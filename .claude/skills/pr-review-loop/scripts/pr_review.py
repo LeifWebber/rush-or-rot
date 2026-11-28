@@ -9,13 +9,16 @@ This script owns the steps that must not depend on an agent's discipline: what t
 asked, which commit a review counts for, where reviews and responses are recorded, and which
 conditions a merge has to meet.
 
-Reviewers are delegate-skills lanes (https://github.com/amElnagdy/delegate-skills), always run
-read-only. Requirements: git, an authenticated gh, node, delegate-skills with a reviewer lane, and
-a pull request whose head branch lives in the same repository as its base. Nothing here is
+The reviewer is the Codex CLI in its read-only sandbox, or a built-in subagent of the orchestrating
+agent's harness. This script cannot start a subagent, so for that reviewer it prepares the brief
+and records the reply the orchestrator hands back (`submit`). When Codex has run out of quota,
+`review` switches to the subagent by itself and exits with status 3.
+
+Requirements: git, an authenticated gh, the codex CLI unless the subagent reviews, and a pull
+request whose head branch lives in the same repository as its base. Nothing here is
 project-specific.
 """
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 import argparse
@@ -23,31 +26,34 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_LANE = 'critic-codex'
+REVIEWERS = ('codex', 'subagent')
+SUBAGENT_MODEL, SUBAGENT_EFFORT = 'fable', 'medium'
+FALLBACK_EXIT = 3  # Codex ran out of quota; the round now waits for a subagent review and `submit`
 MAX_ROUNDS = 3
 MAX_COMMENT_CHARS = 60000
 CHECKS_APPEAR_SECONDS = 180
 CHECKS_FINISH_SECONDS = 45 * 60
 
 # Both markers must open the comment: a review that quotes a marker further down is not a record.
-REVIEW_MARKER = re.compile(r'<!-- pr-review-loop review round=(\d+) head=([0-9a-f]{40}) lane=([\w.-]+) -->')
+REVIEW_MARKER = re.compile(r'<!-- pr-review-loop review round=(\d+) head=([0-9a-f]{40}) (?:reviewer|lane)=([\w.-]+) -->')
 RESPONSE_MARKER = re.compile(r'<!-- pr-review-loop response round=(\d+) -->')
 FINDING = re.compile(r'^\s*[-*]\s*\[(P[0-3])\]', re.MULTILINE)
 REVIEWED_HEAD = re.compile(r'^\W*REVIEWED-HEAD:\W*([0-9a-fA-F]{7,40})\W*$', re.MULTILINE)
 REVIEW_STATUS = re.compile(r'^\W*REVIEW-STATUS:\W*(\w+)\W*$', re.MULTILINE)
-LANE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
+QUOTA = re.compile(r'usage limit|usage_limit|quota|out of credits', re.IGNORECASE)
 
 
 @dataclass
 class Round:
     number: int
     head: str = ''
-    reviews: dict = field(default_factory=dict)  # lane -> the review comment as posted
+    reviews: dict = field(default_factory=dict)  # reviewer -> the review comment as posted
     response: str = ''  # the author's response comment; empty until there is one
 
     @property
@@ -129,16 +135,6 @@ def verify_review(text, head):
     return (body, None) if body else (None, '评审正文是空的')
 
 
-def completed_review(result, head):
-    if result is None:
-        return None, 'relay 没有写出 result.json'
-    if result.get('status') != 'completed':
-        tail = result.get('stderrTail') or result.get('error') or ''
-        tail = ' / '.join(tail) if isinstance(tail, list) else str(tail)
-        return None, f'relay 状态是 {result.get("status")}（退出码 {result.get("exitCode")}）{tail[-600:]}'
-    return verify_review(result.get('finalMessage') or '', head)
-
-
 def publishable(text, root, home, blob_url):
     """Reviewers cite absolute local paths; a PR comment gets links to the reviewed commit instead."""
     text = text.replace(f']({root}/', f']({blob_url}/')
@@ -214,54 +210,73 @@ def state_dir(pr_number):
     return Path(git('rev-parse', '--absolute-git-dir')) / 'pr-review-loop' / str(pr_number)
 
 
-def delegate_skills(root):
-    candidates = [os.environ.get('DELEGATE_SKILLS_DIR'), Path.home() / '.claude/skills', Path.home() / '.agents/skills',
-                  root / '.claude/skills', root / '.agents/skills']
-    for candidate in filter(None, candidates):
-        if (Path(candidate) / 'delegate-setup/scripts/config.mjs').is_file():
-            return Path(candidate)
-    sys.exit('找不到 delegate-skills（需要其中的 delegate-setup）。安装后重试，或用环境变量 DELEGATE_SKILLS_DIR 指明它所在的 skills 目录。')
+def seconds(duration):
+    match = re.fullmatch(r'(\d+)([smh])', duration)
+    if not match:
+        sys.exit(f'时限写成数字加单位，例如 45m、2h：{duration}')
+    return int(match[1]) * {'s': 1, 'm': 60, 'h': 3600}[match[2]]
 
 
-def reviewers(lanes, root):
-    """lane -> (implementer, path of that implementer's relay)."""
-    skills = delegate_skills(root)
-    config = json.loads(run('node', str(skills / 'delegate-setup/scripts/config.mjs'), 'load', '--cwd', str(root)).stdout)
-    found = {}
-    for lane in lanes:
-        if not LANE_NAME.fullmatch(lane):
-            sys.exit(f'lane 名称不合法：{lane}')
-        entry = config.get('lanes', {}).get(lane)
-        if not entry:
-            sys.exit(f'delegate-skills 里没有 lane "{lane}"。已配置的 lane：{"、".join(config.get("lanes", {})) or "无"}')
-        relay = skills / f'{entry["implementer"]}-delegate' / 'scripts/relay.mjs'
-        if not relay.is_file():
-            sys.exit(f'lane "{lane}" 用的 {entry["implementer"]}-delegate 没有安装（找不到 {relay}）。')
-        found[lane] = (entry['implementer'], relay)
-    return found
+def codex_events(lines):
+    """(thread id, the errors that ended the turn) from the output of `codex exec --json`.
+
+    Codex also reports configuration warnings as error items; only a top-level error or a failed
+    turn says why a run produced no review.
+    """
+    thread, errors = None, []
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get('type') == 'thread.started':
+            thread = event.get('thread_id') or thread
+        elif event.get('type') == 'error':
+            errors.append(str(event.get('message') or ''))
+        elif event.get('type') == 'turn.failed':
+            errors.append(str((event.get('error') or {}).get('message') or ''))
+    return thread, list(dict.fromkeys(filter(None, errors)))
 
 
-def dispatch(relay, lane, brief, root, out_dir, timeout, session):
+def run_codex(brief, root, out_dir, timeout, session, model, effort):
+    """One read-only Codex turn: {'text', 'session', 'failure', 'quota'}; `failure` is None when the turn finished."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    brief_file = out_dir.with_suffix('.brief.txt')
-    brief_file.write_text(brief)
-    # --read-only on top of the lane: a reviewer never gets write access, whatever the lane says. A
-    # relay whose implementer has no read-only mode rejects the flag, which is the right outcome.
-    command = ['node', str(relay), '--lane', lane, '--read-only', '--brief', str(brief_file),
-               '--cd', str(root), '--out-dir', str(out_dir), '--timeout', timeout]
-    if session:
-        command += ['--session', session]
-    with out_dir.with_suffix('.relay.log').open('w') as log:
-        subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
-    result = out_dir / 'result.json'
-    return json.loads(result.read_text()) if result.is_file() else None
+    final, events, log = out_dir / 'final.md', out_dir / 'events.jsonl', out_dir / 'stderr.log'
+    (out_dir / 'brief.md').write_text(brief)
+    # The sandbox is named on every call, before `resume`: a user's Codex config may default to full
+    # access, and a resumed thread does not keep the sandbox it started with.
+    command = ['codex', 'exec', '--sandbox', 'read-only', *(['resume', session] if session else []),
+               '--json', '-o', str(final)]
+    if model:
+        command += ['-m', model]
+    if effort:
+        command += ['-c', f'model_reasoning_effort={effort}']
+    command.append('-')  # the brief comes from stdin
+    with events.open('w') as out, log.open('w') as err:
+        process = subprocess.Popen(command, cwd=root, stdin=subprocess.PIPE, stdout=out, stderr=err, text=True,
+                                   start_new_session=True)
+        try:
+            process.communicate(brief, timeout=seconds(timeout))
+            failure = f'codex 退出码 {process.returncode}' if process.returncode else None
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)  # the whole process group: Codex runs shells of its own
+            process.wait()
+            failure = f'超过时限 {timeout}'
+    thread, errors = codex_events(events.read_text().splitlines())
+    if failure is None:
+        return {'text': final.read_text() if final.is_file() else '', 'session': thread, 'failure': None, 'quota': False}
+    detail = ' / '.join(errors) or log.read_text().strip()[-600:]
+    return {'text': '', 'session': thread, 'failure': f'{failure}：{detail}' if detail else failure,
+            'quota': bool(QUOTA.search(detail))}
 
 
-def review_lane(lane, implementer, relay, root, lane_dir, head, fresh_brief, delta_brief, session, timeout):
-    """A verified review of `head` by one lane, or {'lane', 'error'}. Completed work is kept on disk,
-    so a round that failed because of another lane does not pay for this one twice."""
-    lane_dir.mkdir(parents=True, exist_ok=True)
-    cached = lane_dir / 'verified.json'
+def codex_review(root, reviewer_dir, head, fresh_brief, delta_brief, session, args):
+    """A verified Codex review of `head`, or {'error', 'quota'}. A verified review is kept on disk, so a
+    round that could not be recorded afterwards does not pay for the review twice."""
+    reviewer_dir.mkdir(parents=True, exist_ok=True)
+    cached = reviewer_dir / 'verified.json'
     if cached.is_file():
         saved = json.loads(cached.read_text())
         if saved.get('head') == head:
@@ -271,39 +286,65 @@ def review_lane(lane, implementer, relay, root, lane_dir, head, fresh_brief, del
     attempts = ([('resume', delta_brief, session)] if session and delta_brief else []) + [('fresh', fresh_brief, None)]
     problems = []
     for label, brief, resumed in attempts:
-        out_dir = lane_dir / f'{label}-{time.strftime("%Y%m%d-%H%M%S")}'
-        result = dispatch(relay, lane, brief, root, out_dir, timeout, resumed)
-        body, problem = completed_review(result, head)
+        out_dir = reviewer_dir / f'{label}-{time.strftime("%Y%m%d-%H%M%S")}'
+        result = run_codex(brief, root, out_dir, args.timeout, resumed, args.model, args.effort)
+        body, problem = (None, result['failure']) if result['failure'] else verify_review(result['text'], head)
         if body:
-            saved = {'lane': lane, 'implementer': implementer, 'head': head, 'body': body, 'mode': label,
-                     'session': result.get('threadId') or result.get('sessionId')}
+            saved = {'reviewer': 'codex', 'detail': f'Codex CLI，{args.model or "默认模型"}，只读沙箱', 'head': head,
+                     'body': body, 'mode': label, 'session': result['session']}
             cached.write_text(json.dumps(saved, ensure_ascii=False, indent=2))
             return saved
         problems.append(f'{label}：{problem}（产物在 {out_dir}）')
-    return {'lane': lane, 'error': '；'.join(problems)}
+        if result['quota']:
+            return {'error': '；'.join(problems), 'quota': True}  # a second attempt would hit the same limit
+    return {'error': '；'.join(problems), 'quota': False}
 
 
-def previous_session(pr_number, previous, lane):
+def previous_session(pr_number, previous):
     if previous is None:
         return None
-    saved = state_dir(pr_number) / f'round-{previous.number}' / lane / 'verified.json'
+    saved = state_dir(pr_number) / f'round-{previous.number}' / 'codex' / 'verified.json'
     return json.loads(saved.read_text()).get('session') if saved.is_file() else None
+
+
+def hand_to_subagent(reviewer_dir, brief, pending, model, effort):
+    """This script cannot start the harness's built-in subagent: it writes the brief, and the
+    orchestrating agent dispatches the reviewer and hands the reply back through `submit`."""
+    reviewer_dir.mkdir(parents=True, exist_ok=True)
+    brief_file = reviewer_dir / 'brief.md'
+    brief_file.write_text(brief)
+    (reviewer_dir / 'pending.json').write_text(json.dumps({**pending, 'model': model, 'effort': effort}, indent=2))
+    print(f'这一轮由内置 subagent 评审，还没有登记。接下来由你完成两步，期间不要改动工作目录：\n'
+          f'1. 用 Agent 工具派一个评审子代理：subagent_type "general-purpose"，model "{model}"，effort "{effort}"。\n'
+          f'   prompt 只写下面这一句，不要增删，也不要补充背景或你的看法：\n'
+          f'   你是一名独立的代码评审者。读取 {brief_file} 并严格按其中的要求完成评审，你的最终回复就是评审原文。\n'
+          f'2. 子代理完成后，把它的最终回复原样写进一个文件（放在仓库之外，不要改写或删减），然后运行：\n'
+          f'   python3 {Path(__file__).resolve()} submit <文件>', flush=True)
 
 
 def comment(pr_number, body):
     return run('gh', 'pr', 'comment', str(pr_number), '--body-file', '-', stdin=body).stdout.strip()
 
 
+def record(pr_number, number, head, base_ref, base_sha, outcome, root):
+    repository = run('gh', 'repo', 'view', '--json', 'url', '--jq', '.url').stdout.strip()
+    body = publishable(outcome['body'], root, Path.home(), f'{repository}/blob/{head}')
+    url = comment(pr_number, (
+        f'<!-- pr-review-loop review round={number} head={head} reviewer={outcome["reviewer"]} -->\n'
+        f'## 评审 · 第 {number} 轮 · {outcome["reviewer"]}\n\n'
+        f'评审对象：`{head[:7]}`，对比 `{base_ref}`（`{base_sha[:7]}`）。'
+        f'评审者：`{outcome["reviewer"]}`（{outcome["detail"]}）。以下是评审者输出的原文。\n\n{body}\n'))
+    return body, url
+
+
 def review(args):
-    for tool in ('node', 'gh'):
-        if not shutil.which(tool):
-            sys.exit(f'找不到 {tool} 命令。评审跑不了时不要合并，告诉用户。')
+    if not shutil.which('gh'):
+        sys.exit('找不到 gh 命令。评审跑不了时不要合并，告诉用户。')
     pr, rounds = pull_request()
     head = pushed_head(pr)
     if blocker := review_blocker(rounds, args.extra_round):
         sys.exit(blocker)
     root = Path(git('rev-parse', '--show-toplevel'))
-    lanes = reviewers(list(dict.fromkeys(args.lane or [DEFAULT_LANE])), root)
     remote = remote_of(pr['headRefName'])
     git('fetch', remote, pr['baseRefName'])
     base_ref = f'{remote}/{pr["baseRefName"]}'
@@ -319,36 +360,59 @@ def review(args):
         response=without_marker(previous.response) or '（上一轮没有需要处置的意见，作者没有写处置记录。）', **values)
 
     round_dir = state_dir(pr['number']) / f'round-{number}'
-    print(f'PR #{pr["number"]} 第 {number} 轮评审开始：{head[:7]} 对比 {base_ref}，评审者 {"、".join(lanes)}。'
+    pending = {'round': number, 'head': head, 'base_ref': base_ref, 'base_sha': base_sha}
+    print(f'PR #{pr["number"]} 第 {number} 轮评审开始：{head[:7]} 对比 {base_ref}，评审者 {args.reviewer}。'
           f'产物在 {round_dir}', flush=True)
 
-    def one(lane):
-        implementer, relay = lanes[lane]
-        session = None if args.fresh else previous_session(pr['number'], previous, lane)
-        return review_lane(lane, implementer, relay, root, round_dir / lane, head, fresh_brief, delta_brief,
-                           session, args.timeout)
-
-    with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
-        outcomes = list(pool.map(one, lanes))
-    if failed := [outcome for outcome in outcomes if 'error' in outcome]:
-        details = '\n'.join(f'- {outcome["lane"]}：{outcome["error"]}' for outcome in failed)
-        sys.exit(f'评审没有完成，这一轮不登记。这不算通过，不要合并：\n{details}\n'
-                 '已完成的评审者的结果保留在本机，重新运行 review 时不会重跑。')
-    # The reviewers read the live checkout for minutes, and not every implementer's read-only mode is
-    # enforced. If the checkout moved meanwhile, nobody knows which version was reviewed.
+    if args.reviewer == 'subagent':
+        # A built-in subagent starts without the previous reviewer's thread, so it always gets the full brief.
+        return hand_to_subagent(round_dir / 'subagent', fresh_brief, pending,
+                                args.model or SUBAGENT_MODEL, args.effort or SUBAGENT_EFFORT)
+    if not shutil.which('codex'):
+        sys.exit('找不到 codex 命令。告诉用户；用户决定改用内置 subagent 时加 --reviewer subagent。')
+    session = None if args.fresh else previous_session(pr['number'], previous)
+    outcome = codex_review(root, round_dir / 'codex', head, fresh_brief, delta_brief, session, args)
+    if outcome.get('quota'):
+        print(f'Codex 的额度用尽了：{outcome["error"]}\n', flush=True)
+        # --model and --effort were meant for Codex, so the fallback reviewer uses its own defaults.
+        hand_to_subagent(round_dir / 'subagent', fresh_brief, pending, SUBAGENT_MODEL, SUBAGENT_EFFORT)
+        sys.exit(FALLBACK_EXIT)
+    if 'error' in outcome:
+        sys.exit(f'评审没有完成，这一轮不登记。这不算通过，不要合并：\n{outcome["error"]}')
+    # The reviewer read the live checkout for minutes. If the checkout moved meanwhile, nobody knows
+    # which version was reviewed.
     if (git('rev-parse', 'HEAD'), git('status', '--porcelain')) != (head, ''):
         sys.exit('评审期间 HEAD 或工作区变了，无法确定评审者看到的是哪个版本。这一轮不登记：'
                  '恢复到已 push 的提交后重新评审（用 git status 看是谁改了什么）。')
+    body, url = record(pr['number'], number, head, base_ref, base_sha, outcome, root)
+    print(f'\n===== codex =====\n{body}\n\n已贴到 PR：{url}')
 
-    repository = run('gh', 'repo', 'view', '--json', 'url', '--jq', '.url').stdout.strip()
-    for outcome in outcomes:
-        body = publishable(outcome['body'], root, Path.home(), f'{repository}/blob/{head}')
-        url = comment(pr['number'], (
-            f'<!-- pr-review-loop review round={number} head={head} lane={outcome["lane"]} -->\n'
-            f'## 评审 · 第 {number} 轮 · {outcome["lane"]}\n\n'
-            f'评审对象：`{head[:7]}`，对比 `{base_ref}`（`{base_sha[:7]}`）。'
-            f'评审者：`{outcome["lane"]}`（{outcome["implementer"]}，只读）。以下是评审者输出的原文。\n\n{body}\n'))
-        print(f'\n===== {outcome["lane"]} =====\n{body}\n\n已贴到 PR：{url}')
+
+def pending_subagent_review(pr_number, rounds):
+    """The round handed to a built-in subagent that has not been recorded yet, or None."""
+    number = rounds[-1].number + 1 if rounds else 1
+    saved = state_dir(pr_number) / f'round-{number}' / 'subagent' / 'pending.json'
+    return json.loads(saved.read_text()) if saved.is_file() else None
+
+
+def submit(args):
+    pr, rounds = pull_request()
+    head = pushed_head(pr)  # also refuses a checkout that has uncommitted changes
+    pending = pending_subagent_review(pr['number'], rounds)
+    if pending is None:
+        sys.exit('没有等待登记的 subagent 评审。先运行 review --reviewer subagent。')
+    if pending['head'] != head:
+        sys.exit(f'交给 subagent 评审的是 {pending["head"][:7]}，现在的 head 是 {head[:7]}。这一轮作废，重新运行 review。')
+    body, problem = verify_review(Path(args.file).read_text(), head)
+    if not body:
+        sys.exit(f'评审没有完成，这一轮不登记。这不算通过，不要合并：{problem}')
+    outcome = {'reviewer': 'subagent', 'detail': f'Claude Code 内置 subagent，{pending["model"]} · {pending["effort"]}',
+               'body': body}
+    _, url = record(pr['number'], pending['round'], head, pending['base_ref'], pending['base_sha'], outcome,
+                    Path(git('rev-parse', '--show-toplevel')))
+    found = Counter(FINDING.findall(body))
+    print(f'第 {pending["round"]} 轮评审已贴到 PR：{url}\n'
+          f'意见：{" ".join(f"{level}×{found[level]}" for level in sorted(found)) or "没有"}')
 
 
 def respond(args):
@@ -409,6 +473,8 @@ def status(_args):
         print('还没有评审记录。')
     if git('rev-parse', 'HEAD') != head or git('status', '--porcelain'):
         print('注意：本地 HEAD 与 PR 的 head 不一致，或工作区有未提交的改动。')
+    if (pending := pending_subagent_review(pr['number'], rounds)) and pending['head'] == head:
+        print(f'第 {pending["round"]} 轮已经交给内置 subagent 评审，还没有登记：派发子代理后运行 submit。')
     print(f'再评审一轮：{review_blocker(rounds) or "可以"}')
     print(f'合并：{merge_blocker(pr, rounds) or "评审门禁已满足，merge 还会等 CI 通过"}')
 
@@ -418,13 +484,19 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
 
     reviewing = commands.add_parser('review', help='让评审者评审当前分支的 PR，并把结果贴成 PR 评论')
-    reviewing.add_argument('--lane', action='append',
-                           help=f'担任评审者的 delegate-skills lane，可重复（默认 {DEFAULT_LANE}）；多个评审者并行')
-    reviewing.add_argument('--timeout', default='60m', help='每个评审者的时限，如 45m、2h（默认 60m）')
-    reviewing.add_argument('--fresh', action='store_true', help='复审时不续用上一轮的评审会话，换全新的评审者')
+    reviewing.add_argument('--reviewer', choices=REVIEWERS, default='codex',
+                           help='codex：Codex CLI（默认，额度用尽时自动改用 subagent）；subagent：编排者的内置 subagent')
+    reviewing.add_argument('--model', help=f'评审者的模型（codex 默认用它自己的配置；subagent 默认 {SUBAGENT_MODEL}）')
+    reviewing.add_argument('--effort', help=f'评审者的推理强度（codex 默认用它自己的配置；subagent 默认 {SUBAGENT_EFFORT}）')
+    reviewing.add_argument('--timeout', default='60m', help='Codex 评审的时限，如 45m、2h（默认 60m）')
+    reviewing.add_argument('--fresh', action='store_true', help='复审时不续用上一轮的 Codex 会话，换全新的评审者')
     reviewing.add_argument('--extra-round', action='store_true',
                            help=f'超过 {MAX_ROUNDS} 轮后再评审一轮；只在用户明确要求时使用')
     reviewing.set_defaults(action=review)
+
+    submitting = commands.add_parser('submit', help='登记内置 subagent 的评审：核实它的回复并贴成 PR 评论')
+    submitting.add_argument('file', help='子代理最终回复的原文')
+    submitting.set_defaults(action=submit)
 
     responding = commands.add_parser('respond', help='把作者对最近一轮评审意见的逐条处置贴成 PR 评论')
     responding.add_argument('file', help='处置记录的 Markdown 文件')

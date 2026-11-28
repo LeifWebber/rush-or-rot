@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import unittest
 
 import pr_review
@@ -7,8 +8,8 @@ HEAD = 'a' * 40
 OLD = 'b' * 40
 
 
-def review_comment(number, head=HEAD, lane='critic-codex', findings=''):
-    return f'<!-- pr-review-loop review round={number} head={head} lane={lane} -->\n## 评审\n\n总评。\n\n## 意见\n\n{findings}'
+def review_comment(number, head=HEAD, reviewer='codex', findings='', key='reviewer'):
+    return f'<!-- pr-review-loop review round={number} head={head} {key}={reviewer} -->\n## 评审\n\n总评。\n\n## 意见\n\n{findings}'
 
 
 def response_comment(number, body='逐条处置。'):
@@ -24,18 +25,22 @@ class ParseRoundsTest(unittest.TestCase):
         rounds = pr_review.parse_rounds([
             review_comment(2, findings='- [P2] 小问题 — a.py:1'),
             '无关的评论',
-            review_comment(1, OLD, 'critic-codex', '- [P1] 缺陷 — a.py:1\n- [P3] 建议 — b.py:2'),
-            review_comment(1, OLD, 'critic-cursor-grok', '  * [P1] 另一个缺陷 — c.py:3'),
+            review_comment(1, OLD, 'codex', '- [P1] 缺陷 — a.py:1\n- [P3] 建议 — b.py:2'),
+            review_comment(1, OLD, 'subagent', '  * [P1] 另一个缺陷 — c.py:3'),
             response_comment(1),
         ])
         self.assertEqual([1, 2], [recorded.number for recorded in rounds])
-        self.assertEqual({'critic-codex', 'critic-cursor-grok'}, set(rounds[0].reviews))
+        self.assertEqual({'codex', 'subagent'}, set(rounds[0].reviews))
         self.assertEqual(OLD, rounds[0].head)
         self.assertEqual({'P1': 2, 'P3': 1}, dict(rounds[0].findings))
         self.assertEqual(2, rounds[0].blocking)
         self.assertTrue(rounds[0].response)
         self.assertFalse(rounds[1].response)
         self.assertEqual(0, rounds[1].blocking)
+
+    def test_records_written_before_reviewers_replaced_lanes_still_count(self):
+        (recorded,) = pr_review.parse_rounds([review_comment(1, reviewer='critic-codex', key='lane')])
+        self.assertEqual(['critic-codex'], list(recorded.reviews))
 
     def test_marker_only_counts_at_the_start_of_a_comment(self):
         quoted = response_comment(1, f'评审者说：\n{review_comment(5)}')
@@ -125,12 +130,31 @@ class VerifyReviewTest(unittest.TestCase):
             self.assertIsNone(body, text)
             self.assertIn(expected, problem)
 
-    def test_relay_failure_is_not_a_review(self):
-        self.assertIn('result.json', pr_review.completed_review(None, HEAD)[1])
-        failed = {'status': 'timeout', 'exitCode': 124, 'stderrTail': ['line one', 'line two']}
-        self.assertIn('timeout', pr_review.completed_review(failed, HEAD)[1])
-        finished = {'status': 'completed', 'finalMessage': f'REVIEWED-HEAD: {HEAD}\n总评。\nREVIEW-STATUS: complete'}
-        self.assertEqual(('总评。', None), pr_review.completed_review(finished, HEAD))
+
+
+class CodexRunTest(unittest.TestCase):
+    def test_thread_and_fatal_errors_are_read_from_the_event_stream(self):
+        limit = "You\u2019ve hit your usage limit. Upgrade to Pro or try again later."
+        thread, errors = pr_review.codex_events([
+            '{"type":"thread.started","thread_id":"t-1"}',
+            '{"type":"item.completed","item":{"type":"error","message":"a deprecated config key"}}',
+            'not json',
+            '[1]',
+            json.dumps({'type': 'error', 'message': limit}),
+            json.dumps({'type': 'turn.failed', 'error': {'message': limit}}),
+        ])
+        self.assertEqual('t-1', thread)
+        self.assertEqual([limit], errors)
+        self.assertTrue(pr_review.QUOTA.search(errors[0]))
+
+    def test_other_failures_are_not_taken_for_an_exhausted_quota(self):
+        for message in ('stream disconnected before completion', 'Not logged in', 'model is not supported'):
+            self.assertFalse(pr_review.QUOTA.search(message), message)
+
+    def test_time_limits_need_a_unit(self):
+        self.assertEqual((45, 5400, 7200), tuple(map(pr_review.seconds, ('45s', '90m', '2h'))))
+        with self.assertRaises(SystemExit):
+            pr_review.seconds('60')
 
 
 class RenderingTest(unittest.TestCase):
