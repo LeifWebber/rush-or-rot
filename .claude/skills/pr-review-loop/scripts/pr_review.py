@@ -10,8 +10,8 @@ asked, which commit a review counts for, where reviews and responses are recorde
 conditions a merge has to meet.
 
 The reviewer is the Codex CLI in its read-only sandbox, or a built-in subagent of the orchestrating
-agent's harness. This script cannot start a subagent, so for that reviewer it prepares the brief
-and records the reply the orchestrator hands back (`submit`). When Codex has run out of quota,
+agent's harness. This script cannot start a subagent, so for that reviewer it prepares a brief
+that also tells the subagent to record its own review (`submit`). When Codex has run out of quota,
 `review` switches to the subagent by itself and exits with status 3.
 
 Requirements: git, an authenticated gh, the codex CLI unless the subagent reviews, and a pull
@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -307,19 +308,26 @@ def previous_session(pr_number, previous):
     return json.loads(saved.read_text()).get('session') if saved.is_file() else None
 
 
-def hand_to_subagent(reviewer_dir, brief, pending, model, effort):
-    """This script cannot start the harness's built-in subagent: it writes the brief, and the
-    orchestrating agent dispatches the reviewer and hands the reply back through `submit`."""
+def subagent_brief(brief, root):
+    """The reviewer records its own review: an author relaying it could reword it on the way, and
+    would read it twice."""
+    submit = f'python3 {shlex.quote(str(Path(__file__).resolve()))} submit - --cd {shlex.quote(str(root))}'
+    return brief.rstrip() + '\n' + render('subagent-submit.md', submit=submit)
+
+
+def hand_to_subagent(reviewer_dir, brief, root, pending, model, effort):
+    """This script cannot start the harness's built-in subagent: it writes the brief, the orchestrating
+    agent dispatches the reviewer, and the reviewer records its review through `submit`."""
     reviewer_dir.mkdir(parents=True, exist_ok=True)
     brief_file = reviewer_dir / 'brief.md'
-    brief_file.write_text(brief)
+    brief_file.write_text(subagent_brief(brief, root))
     (reviewer_dir / 'pending.json').write_text(json.dumps({**pending, 'model': model, 'effort': effort}, indent=2))
-    print(f'这一轮由内置 subagent 评审，还没有登记。接下来由你完成两步，期间不要改动工作目录：\n'
+    print(f'这一轮由内置 subagent 评审，还没有登记。子代理评审期间不要改动工作目录：\n'
           f'1. 用 Agent 工具派一个评审子代理：subagent_type "general-purpose"，model "{model}"，effort "{effort}"。\n'
           f'   prompt 只写下面这一句，不要增删，也不要补充背景或你的看法：\n'
-          f'   你是一名独立的代码评审者。读取 {brief_file} 并严格按其中的要求完成评审，你的最终回复就是评审原文。\n'
-          f'2. 子代理完成后，把它的最终回复原样写进一个文件（放在仓库之外，不要改写或删减），然后运行：\n'
-          f'   python3 {Path(__file__).resolve()} submit <文件>', flush=True)
+          f'   你是一名独立的代码评审者。读取 {brief_file} 并严格按其中的要求完成评审和登记。\n'
+          f'2. 子代理会自己把评审登记到 PR，它的最终回复就是评审原文。它完成后运行 status 确认这一轮已经登记。',
+          flush=True)
 
 
 def comment(pr_number, body):
@@ -366,7 +374,7 @@ def review(args):
 
     if args.reviewer == 'subagent':
         # A built-in subagent starts without the previous reviewer's thread, so it always gets the full brief.
-        return hand_to_subagent(round_dir / 'subagent', fresh_brief, pending,
+        return hand_to_subagent(round_dir / 'subagent', fresh_brief, root, pending,
                                 args.model or SUBAGENT_MODEL, args.effort or SUBAGENT_EFFORT)
     if not shutil.which('codex'):
         sys.exit('找不到 codex 命令。告诉用户；用户决定改用内置 subagent 时加 --reviewer subagent。')
@@ -375,7 +383,7 @@ def review(args):
     if outcome.get('quota'):
         print(f'Codex 的额度用尽了：{outcome["error"]}\n', flush=True)
         # --model and --effort were meant for Codex, so the fallback reviewer uses its own defaults.
-        hand_to_subagent(round_dir / 'subagent', fresh_brief, pending, SUBAGENT_MODEL, SUBAGENT_EFFORT)
+        hand_to_subagent(round_dir / 'subagent', fresh_brief, root, pending, SUBAGENT_MODEL, SUBAGENT_EFFORT)
         sys.exit(FALLBACK_EXIT)
     if 'error' in outcome:
         sys.exit(f'评审没有完成，这一轮不登记。这不算通过，不要合并：\n{outcome["error"]}')
@@ -396,14 +404,17 @@ def pending_subagent_review(pr_number, rounds):
 
 
 def submit(args):
+    if args.cd:
+        os.chdir(args.cd)  # the reviewing subagent need not share the orchestrator's working directory
+    text = sys.stdin.read() if args.file == '-' else Path(args.file).read_text()
     pr, rounds = pull_request()
     head = pushed_head(pr)  # also refuses a checkout that has uncommitted changes
     pending = pending_subagent_review(pr['number'], rounds)
     if pending is None:
-        sys.exit('没有等待登记的 subagent 评审。先运行 review --reviewer subagent。')
+        sys.exit('没有等待登记的 subagent 评审：这一轮已经登记过，或者还没有运行 review --reviewer subagent。')
     if pending['head'] != head:
         sys.exit(f'交给 subagent 评审的是 {pending["head"][:7]}，现在的 head 是 {head[:7]}。这一轮作废，重新运行 review。')
-    body, problem = verify_review(Path(args.file).read_text(), head)
+    body, problem = verify_review(text, head)
     if not body:
         sys.exit(f'评审没有完成，这一轮不登记。这不算通过，不要合并：{problem}')
     outcome = {'reviewer': 'subagent', 'detail': f'Claude Code 内置 subagent，{pending["model"]} · {pending["effort"]}',
@@ -474,7 +485,7 @@ def status(_args):
     if git('rev-parse', 'HEAD') != head or git('status', '--porcelain'):
         print('注意：本地 HEAD 与 PR 的 head 不一致，或工作区有未提交的改动。')
     if (pending := pending_subagent_review(pr['number'], rounds)) and pending['head'] == head:
-        print(f'第 {pending["round"]} 轮已经交给内置 subagent 评审，还没有登记：派发子代理后运行 submit。')
+        print(f'第 {pending["round"]} 轮已经交给内置 subagent 评审，还没有登记（由评审子代理运行 submit 登记）。')
     print(f'再评审一轮：{review_blocker(rounds) or "可以"}')
     print(f'合并：{merge_blocker(pr, rounds) or "评审门禁已满足，merge 还会等 CI 通过"}')
 
@@ -494,8 +505,9 @@ def main():
                            help=f'超过 {MAX_ROUNDS} 轮后再评审一轮；只在用户明确要求时使用')
     reviewing.set_defaults(action=review)
 
-    submitting = commands.add_parser('submit', help='登记内置 subagent 的评审：核实它的回复并贴成 PR 评论')
-    submitting.add_argument('file', help='子代理最终回复的原文')
+    submitting = commands.add_parser('submit', help='登记内置 subagent 的评审：核实评审原文并贴成 PR 评论，由评审子代理自己运行')
+    submitting.add_argument('file', help='评审原文的文件；- 表示从标准输入读')
+    submitting.add_argument('--cd', help='PR 所在的工作目录（默认是当前目录）')
     submitting.set_defaults(action=submit)
 
     responding = commands.add_parser('respond', help='把作者对最近一轮评审意见的逐条处置贴成 PR 评论')

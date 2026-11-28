@@ -1,0 +1,16 @@
+{
+  "version": "delegate-fleet.v1",
+  "lanes": {
+    "critic-codex": {
+      "implementer": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "xhigh",
+      "readOnly": true
+    },
+    "critic-cursor-gemini": {
+      "implementer": "cursor",
+      "model": "gemini-4-carbon-high",
+      "readOnly": true
+    }
+  }
+}

@@ -180,6 +180,12 @@ class RenderingTest(unittest.TestCase):
         self.assertIn('处置 {x}', delta)
         self.assertIn(f'git diff {OLD}..{HEAD}', delta)
 
+    def test_subagent_brief_tells_the_reviewer_how_to_record_its_review(self):
+        brief = pr_review.subagent_brief('任务书正文\n', Path('/work/my repo'))
+        self.assertTrue(brief.startswith('任务书正文\n\n## 登记评审'))
+        self.assertRegex(brief, r"\npython3 \S*pr_review\.py submit - --cd '/work/my repo' <<'PR_REVIEW_EOF'\n")
+        self.assertIn('\nPR_REVIEW_EOF\n', brief)
+
     def test_history_carries_the_previous_round_without_markers(self):
         self.assertEqual('', pr_review.history_section(None))
         (previous,) = pr_review.parse_rounds([review_comment(1, OLD, findings='- [P1] 缺陷 — a.py:1'),
