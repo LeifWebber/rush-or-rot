@@ -104,7 +104,7 @@ description: 仅当用户明确要求把任务委派给子代理（例如“这�
 
 外部评审者：
 
-- 加载 lane 对应的技能（`codex-delegate` 或 `cursor-delegate`），按它的流程用 relay 派发：`--lane <lane 名>`，`--cd` 指向你当前所在的工作区（在 worktree 里就用 worktree 路径）。模型和只读模式由 lane 决定，不要另外传 `--model`。
+- 用 Read 读取 lane 对应技能的 `SKILL.md`（`.claude/skills/delegate-skills/codex-delegate/SKILL.md` 或 `.claude/skills/delegate-skills/cursor-delegate/SKILL.md`；需要时再按 SKILL.md 里的链接读 `references/`），按它的流程用 relay 派发：`--lane <lane 名>`，`--cd` 指向你当前所在的工作区（在 worktree 里就用 worktree 路径）。模型和只读模式由 lane 决定，不要另外传 `--model`。
 - relay 一律用 Bash 的 `run_in_background: true` 运行。不要轮询，不要读过程输出；只读结果里的 `status`、`exitCode`、`signal`、最终报告和 `touchedFiles`。
 - 回来后确认 `touchedFiles` 为空。Cursor 的只读靠 plan 模式，没有沙箱兜底，尤其要查。`cursor-delegate` 的派发可以加 `--stall-timeout 10m`，防止它卡住不退出。
 - 只读沙箱里跑不了 Gradle，所以不要让外部评审者运行构建或测试；需要的验收输出由你先跑好，把结论写进任务书。
