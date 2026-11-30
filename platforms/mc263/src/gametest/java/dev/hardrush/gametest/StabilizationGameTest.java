@@ -129,6 +129,7 @@ public final class StabilizationGameTest {
             for(int i=0;i<41;i++)targets.add(new LobbyProjections.Target(new GameProfile(UUID.randomUUID(),"ModelFixture"+i),1,LobbyProjections.State.AVAILABLE));
         }
         Object field(Object owner,String name){try{var field=owner.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(owner);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
+        int size(Object container){return container instanceof Map<?,?> map?map.size():((java.util.Collection<?>)container).size();}
         Object service(Class<?> type,String name){try{var field=type.getDeclaredField(name);field.setAccessible(true);return ((Map<?,?>)field.get(null)).get(f.server);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
         Map<?,?> views(){return (Map<?,?>)field(service(HistoryLibrary.class,"SERVICES"),"views");}
         void libraryCloseWhileLoading(){
@@ -198,7 +199,7 @@ public final class StabilizationGameTest {
             test.assertValueEqual(((Map<?,?>)field(router.projections(),"pages")).size(),0,"Round clears all entity mappings");
             test.assertValueEqual(views().size(),0,"Round clears selected history references");
             var binding=service(dev.hardrush.lobby.LobbyRuntime.class,"BINDINGS");
-            for(var name:List.of("slots","deadAt","displays","channels","searches","pending","refunds","retryAt"))test.assertValueEqual(((Map<?,?>)field(binding,name)).size(),0,"Round clears "+name);
+            for(var name:List.of("slots","deadAt","displays","channels","searches","pending","refunds","retryAt"))test.assertValueEqual(size(field(binding,name)),0,"Round clears "+name);
             assertUiReleased(19);
         }
     }
