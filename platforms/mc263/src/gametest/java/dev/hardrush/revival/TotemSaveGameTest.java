@@ -384,7 +384,8 @@ public final class TotemSaveGameTest {
 
         void open(Map<UUID, Participant> players) {
             try {
-                directory = Files.createTempDirectory("hardrush-totem-save");
+                // The round store refuses symbolic links above a database, and macOS keeps its temporary directory below one.
+                directory = Files.createTempDirectory("hardrush-totem-save").toRealPath();
                 var path = directory.resolve("round.sqlite");
                 var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                         100, 0, players, true, false, null);
