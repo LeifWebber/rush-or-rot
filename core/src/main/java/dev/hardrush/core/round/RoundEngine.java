@@ -431,7 +431,7 @@ public final class RoundEngine {
                 // A human's head is worth its stars, paid before the kill sends the monster home to revive.
                 int stars = Bounty.standing(before.rules(), before.participants(), victim).stars();
                 players.put(monster.owner(), creditCoins(before.rules(), players.get(monster.owner()), MonsterCoins.headBounty(before.rules(), stars)));
-                trophy.filter(head -> !Trophies.full(players) && !Trophies.owned(players, head.id()))
+                trophy.filter(head -> !Trophies.owned(players, head.id()) && Trophies.room(before, players, head))
                         .ifPresent(head -> players.computeIfPresent(monster.owner(),
                                 (id, owner) -> owner.withTrophies(owner.trophies().plusHeld(head))));
                 rewardMonsterKill(before.rules(), players, monster.owner());
@@ -934,7 +934,7 @@ public final class RoundEngine {
         RoundSnapshot before = capture();
         Participant player = requireTrophyHolder(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence);
         if (Trophies.owned(before.participants(), trophy.id())) throw new IllegalStateException("这个头颅已有人持有。");
-        if (Trophies.full(before.participants())) throw new IllegalStateException("本轮的头颅数量已达上限。");
+        if (!Trophies.room(before, before.participants(), trophy)) throw new IllegalStateException("本轮放不下更多头颅了。");
         return monsterProposal(eventId, "TROPHY_PICKUP", before, player.withTrophies(player.trophies().plusHeld(trophy)));
     }
 
