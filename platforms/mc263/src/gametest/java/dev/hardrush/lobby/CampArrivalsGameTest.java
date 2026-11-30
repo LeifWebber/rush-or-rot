@@ -6,7 +6,6 @@ import dev.hardrush.core.api.DamagePort.AttackKind;
 import dev.hardrush.core.combat.CombatActor;
 import dev.hardrush.core.combat.CombatOrigin;
 import dev.hardrush.core.config.RulesConfig;
-import dev.hardrush.core.lobby.ArrivalText.Death;
 import dev.hardrush.core.round.*;
 import dev.hardrush.gametest.TestClient;
 import dev.hardrush.gametest.TestTeardown;
@@ -130,7 +129,7 @@ public final class CampArrivalsGameTest {
     public void aHuntWithoutAHeadNamesItsVictimFromTheReport(GameTestHelper test) {
         play(test, f -> {
             f.deploy();
-            f.arrivals.take(f.report(f.alice, Death.MONSTER, f.monster, false, false));
+            f.arrivals.take(f.report(f.alice, f.monsterHit(), false, false));
             f.commit(f.death(f.alice, f.monsterHit()));
             f.ticks(31);
             f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了复生图腾");
@@ -152,7 +151,7 @@ public final class CampArrivalsGameTest {
     public void aMutualKillIsToldAsAHunt(GameTestHelper test) {
         play(test, f -> {
             f.deploy();
-            f.arrivals.take(f.report(f.alice, Death.MONSTER, f.monster, true, false));
+            f.arrivals.take(f.report(f.alice, f.monsterHit(), true, false));
             f.commit(f.death(f.alice, f.monsterHit()).withTrophy(f.head(f.alice)), f.death(f.monster, null));
             f.ticks(31);
             f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了复生图腾");
@@ -186,12 +185,12 @@ public final class CampArrivalsGameTest {
             test.assertValueEqual(f.sounds(f.alice, SoundEvents.SOUL_ESCAPE.value()), 1L, "A soul escapes, heard by itself alone");
             test.assertValueEqual(f.sounds(f.carol, SoundEvents.SOUL_ESCAPE.value()), 0L, "Nobody else hears it");
 
-            f.arrivals.take(f.report(f.bob, Death.HUMAN, f.carol, false, false));
+            f.arrivals.take(f.report(f.bob, f.hit(f.carol, ParticipantRole.HUMAN_ACTIVE, 0), false, false));
             f.commit(f.death(f.bob, f.hit(f.carol, ParticipantRole.HUMAN_ACTIVE, 0)));
             f.ticks(1);
             f.titled(f.bob, "你被击杀了", f.carol.name() + " 击败了你 · 化身怪物复仇吧！");
 
-            f.arrivals.take(f.report(f.dave, Death.OTHER, null, false, false));
+            f.arrivals.take(f.report(f.dave, null, false, false));
             f.commit(f.death(f.dave, null));
             f.ticks(1);
             f.titled(f.dave, "你阵亡了", "化身怪物开始猎杀吧！");
@@ -237,6 +236,24 @@ public final class CampArrivalsGameTest {
         });
     }
 
+    /** The killer's own revival commits between the death and its batch: the engine gives it nothing, and nobody was hunted. */
+    @GameTest(maxTicks = 200)
+    public void aDeathIsWordedAsItsBatchCommitsNotAsItWasSeen(GameTestHelper test) {
+        play(test, f -> {
+            f.accept(f.engine.proposeAdminGrantRevival(UUID.randomUUID(), f.id, f.monster.id(), 1, 0, 1));
+            // What its last sortie left behind kills Alice while the monster, back in camp, is still one.
+            var hit = f.hit(f.monster, ParticipantRole.MONSTER_DEPLOYED, 3);
+            test.assertTrue(TotemDrop.release(f.round(), f.alice.id(), Optional.of(hit)).orElseThrow() instanceof TotemDrop.Release.ToMonster,
+                    "At the death it is a monster's kill");
+            f.arrivals.take(f.report(f.alice, hit, false, false));
+            f.accept(f.engine.proposeRevival(UUID.randomUUID(), f.id, f.monster.id(), 1, 3));
+            f.commit(f.death(f.alice, hit).withTrophy(f.head(f.alice)));
+            f.ticks(1);
+            test.assertTrue(f.round().participants().get(f.monster.id()).trophies().held().isEmpty(), "A human takes no head");
+            f.titled(f.alice, "你阵亡了", "化身怪物开始猎杀吧！");
+        });
+    }
+
     @GameTest(maxTicks = 200)
     public void leavingForgetsTheQueueAndANewLifeDropsIt(GameTestHelper test) {
         play(test, f -> {
@@ -248,7 +265,7 @@ public final class CampArrivalsGameTest {
             test.assertTrue(f.titles(f.monster).isEmpty(), "A title still to come is not told after a reconnect");
 
             // A departure in mid-fight whose player is already back: the death was reported on another connection.
-            f.arrivals.take(new CampArrivals.DeathReport(f.id, f.bob.id(), 1, Death.MONSTER, Optional.of(f.monster.id()), true, false,
+            f.arrivals.take(new CampArrivals.DeathReport(f.id, f.bob.id(), 1, Optional.of(f.monsterHit()), true, false,
                     f.carol.player().connection));
             f.commit(f.death(f.bob, f.monsterHit()).withTrophy(f.head(f.bob)));
             f.accept(f.engine.proposeRevival(UUID.randomUUID(), f.id, f.monster.id(), 1, 4));
@@ -261,8 +278,8 @@ public final class CampArrivalsGameTest {
     @GameTest(maxTicks = 200)
     public void aReportIsTakenOncePerLife(GameTestHelper test) {
         play(test, f -> {
-            test.assertTrue(f.arrivals.take(f.report(f.alice, Death.MONSTER, f.monster, true, false)), "The first report of a life is taken");
-            test.assertFalse(f.arrivals.take(f.report(f.alice, Death.OTHER, null, false, false)), "A second capture of it never replaces the first");
+            test.assertTrue(f.arrivals.take(f.report(f.alice, f.monsterHit(), true, false)), "The first report of a life is taken");
+            test.assertFalse(f.arrivals.take(f.report(f.alice, null, false, false)), "A second capture of it never replaces the first");
         });
     }
 
@@ -319,7 +336,7 @@ public final class CampArrivalsGameTest {
 
         /** The monster kills {@code victim}, head and report prepared as {@code RoundRuntime} does. */
         void kill(TestClient victim, boolean kept, boolean avenged) {
-            require(arrivals.take(report(victim, Death.MONSTER, monster, kept, avenged)));
+            require(arrivals.take(report(victim, monsterHit(), kept, avenged)));
             commit(death(victim, monsterHit()).withTrophy(head(victim)));
         }
 
@@ -327,8 +344,8 @@ public final class CampArrivalsGameTest {
             var p = round().participants().get(victim.id());
             return new RoundDeath(p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), Optional.empty(), Optional.ofNullable(credit), false);
         }
-        CampArrivals.DeathReport report(TestClient victim, Death kind, TestClient killer, boolean kept, boolean avenged) {
-            return new CampArrivals.DeathReport(id, victim.id(), 1, kind, Optional.ofNullable(killer).map(TestClient::id), kept, avenged,
+        CampArrivals.DeathReport report(TestClient victim, CombatOrigin credit, boolean kept, boolean avenged) {
+            return new CampArrivals.DeathReport(id, victim.id(), 1, Optional.ofNullable(credit), kept, avenged,
                     victim.player().connection);
         }
         Trophy head(TestClient victim) {

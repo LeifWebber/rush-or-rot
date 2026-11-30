@@ -1,5 +1,6 @@
 package dev.hardrush.lobby;
 
+import dev.hardrush.core.combat.CombatOrigin;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.lobby.ArrivalText;
 import dev.hardrush.core.lobby.ArrivalText.Death;
@@ -8,6 +9,7 @@ import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundSnapshot;
+import dev.hardrush.core.round.TotemDrop;
 import dev.hardrush.core.round.Trophy;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.observe.Observation;
@@ -38,9 +40,16 @@ import net.minecraft.world.item.component.DeathProtection;
  * which also stops every sound. Main thread, memory only: nothing is told after a reconnect or a restart.
  */
 public final class CampArrivals {
-    /** A human's death as {@code AFTER_DEATH} judged it; {@code killer} is the monster or human it went to. */
-    public record DeathReport(UUID roundId, UUID player, int life, Death kind, Optional<UUID> killer, boolean kept,
+    /**
+     * A human's death as {@code AFTER_DEATH} saw it. Whom it went to is not in here: the engine judges {@code
+     * killCredit} on the snapshot the batch commits from, and so does {@link #verdict}.
+     */
+    public record DeathReport(UUID roundId, UUID player, int life, Optional<CombatOrigin> killCredit, boolean kept,
                               boolean avenged, ServerGamePacketListenerImpl connection) {}
+    /** How a death is worded, and the monster or human it went to. */
+    private record Verdict(Death kind, Optional<UUID> killer) {
+        static final Verdict OTHER = new Verdict(Death.OTHER, Optional.empty());
+    }
     /** The round as arrivals see it. */
     interface Access {
         Optional<RoundSnapshot> committed();
@@ -188,7 +197,7 @@ public final class CampArrivals {
             return fell ? note(player, p, ArrivalText.defeated(wary, LobbyRuntime.paidCreeper(after.rules(), old))) : null;
         }
         return deaths && old.role() == ParticipantRole.HUMAN_ACTIVE && p.role() == ParticipantRole.MONSTER_LOBBY
-                ? death(player, after, old, p) : null;
+                ? death(player, before, after, old, p) : null;
     }
 
     private Arrival hunt(ServerPlayer player, RoundSnapshot before, RoundSnapshot after, Participant hunter, List<Trophy> heads, int totems) {
@@ -201,8 +210,8 @@ public final class CampArrivals {
         for (var victim : after.participants().values()) {
             var old = before.participants().get(victim.id());
             if (old != null && old.role() == ParticipantRole.HUMAN_ACTIVE && victim.role() == ParticipantRole.MONSTER_LOBBY
-                    && reportOf(after, old).filter(report -> report.kind() == Death.MONSTER
-                            && report.killer().filter(hunter.id()::equals).isPresent()).isPresent())
+                    && reportOf(after, old).map(report -> verdict(before, report)).filter(verdict ->
+                            verdict.kind() == Death.MONSTER && verdict.killer().filter(hunter.id()::equals).isPresent()).isPresent())
                 killed.putIfAbsent(victim.id(), victim.name());
         }
         killed.forEach((id, name) -> {
@@ -213,13 +222,14 @@ public final class CampArrivals {
         return hunt;
     }
 
-    private Arrival death(ServerPlayer player, RoundSnapshot after, Participant old, Participant p) {
+    private Arrival death(ServerPlayer player, RoundSnapshot before, RoundSnapshot after, Participant old, Participant p) {
         var report = reportOf(after, old).orElse(null);
         // It left in mid-fight and is already back on another connection: nothing is told after a reconnect.
         if (report != null && report.connection() != player.connection) return null;
         var death = new Arrival(Kind.DEATH, player, p);
-        String killer = report == null ? "" : report.killer().map(after.participants()::get).map(k -> Notices.key(k.name())).orElse("");
-        death.fixed = ArrivalText.death(report == null ? Death.OTHER : report.kind(), report != null && report.kept(), killer,
+        var verdict = report == null ? Verdict.OTHER : verdict(before, report);
+        String killer = verdict.killer().map(after.participants()::get).map(k -> Notices.key(k.name())).orElse("");
+        death.fixed = ArrivalText.death(verdict.kind(), report != null && report.kept(), killer,
                 p.revivalEntitled(), MonsterCoins.enabled(after.rules()), altarSeconds());
         return death;
     }
@@ -234,6 +244,18 @@ public final class CampArrivals {
         var note = new Arrival(Kind.NOTE, player, p);
         note.note = text;
         return note;
+    }
+
+    /**
+     * Whom the death of {@code report} went to in the batch that committed from {@code before}: the engine's own
+     * judgement, which may differ from the one at the death (its killer revived at the altar in between).
+     */
+    private static Verdict verdict(RoundSnapshot before, DeathReport report) {
+        return switch (TotemDrop.release(before, report.player(), report.killCredit()).orElse(null)) {
+            case TotemDrop.Release.ToMonster monster -> new Verdict(Death.MONSTER, Optional.of(monster.owner()));
+            case TotemDrop.Release.Dropped dropped when dropped.killer().isPresent() -> new Verdict(Death.HUMAN, dropped.killer());
+            case null, default -> Verdict.OTHER;
+        };
     }
 
     private Optional<DeathReport> reportOf(RoundSnapshot round, Participant human) {

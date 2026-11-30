@@ -86,21 +86,6 @@ public final class RoundRuntime {
     }
 
     /** What camp tells the dead human, judged by the same {@code release} that decided its head. */
-    private static dev.hardrush.lobby.CampArrivals.DeathReport deathReport(RoundSnapshot round, ServerPlayer player,
-            dev.hardrush.core.round.Participant participant, dev.hardrush.core.round.TotemDrop.Release release,
-            boolean kept, boolean avenged) {
-        var kind = dev.hardrush.core.lobby.ArrivalText.Death.OTHER;
-        Optional<UUID> killer = Optional.empty();
-        if (release instanceof dev.hardrush.core.round.TotemDrop.Release.ToMonster monster) {
-            kind = dev.hardrush.core.lobby.ArrivalText.Death.MONSTER;
-            killer = Optional.of(monster.owner());
-        } else if (release instanceof dev.hardrush.core.round.TotemDrop.Release.Dropped dropped && dropped.killer().isPresent()) {
-            kind = dev.hardrush.core.lobby.ArrivalText.Death.HUMAN;
-            killer = dropped.killer();
-        }
-        return new dev.hardrush.lobby.CampArrivals.DeathReport(round.roundId(), player.getUUID(), participant.lifeSequence(),
-                kind, killer, kept, avenged, player.connection);
-    }
     private static final Map<MinecraftServer, Map<java.util.UUID, String>> ADMITTED = new IdentityHashMap<>();
     /** Player → round whose life began after the challenge started. In memory; after a restart, challenge time decides. */
     private static final Map<MinecraftServer, Map<java.util.UUID, java.util.UUID>> LATE_ENTRANTS = new IdentityHashMap<>();
@@ -464,8 +449,9 @@ public final class RoundRuntime {
                                         .orElseGet(() -> dev.hardrush.revival.TrophyHead.plainEpitaph(participant.name())))
                         : Optional.<dev.hardrush.core.round.Trophy>empty();
                 // Reported first: the batch may commit before captureDeath returns.
-                var report = deathReport(round, player, participant, release, kept,
-                        epitaph.filter(dev.hardrush.death.DeathNarration.Epitaph::avenged).isPresent());
+                var report = new dev.hardrush.lobby.CampArrivals.DeathReport(round.roundId(), player.getUUID(),
+                        participant.lifeSequence(), killCredit, kept,
+                        epitaph.filter(dev.hardrush.death.DeathNarration.Epitaph::avenged).isPresent(), player.connection);
                 boolean reported = dev.hardrush.lobby.CampArrivals.report(player.level().getServer(), report);
                 boolean captured = session.captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(),
                         participant.monsterDeploymentSequence(), CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
