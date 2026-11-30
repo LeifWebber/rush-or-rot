@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 public record Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                           long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
@@ -181,26 +182,17 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
 
     /** A committed human life whose connected player still waits for the profile adapter's unlock. */
     Participant awaitingAdmission() {
-        return new Participant(id, name, role, false, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                revivalCharges, monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
-                monsterSkillReadyAtMillis, wallet, lifeHumanNanos, connected(), threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> { c.online = false; c.entering = connected(); });
     }
 
-    Participant withThreat(HumanThreat value) {
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                revivalCharges, monsterRole, monsterDimension, monsterCooldownNanos,
-                monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, value, huntLocks, witch, sortie, shelterWaived);
-    }
+    Participant withThreat(HumanThreat value) { return copy(c -> c.threat = value); }
 
-    Participant withWallet(MonsterWallet value) {
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                revivalCharges, monsterRole, monsterDimension, monsterCooldownNanos,
-                monsterDeploymentSequence, monsterSkillReadyAtMillis, value, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, shelterWaived);
-    }
+    Participant withWallet(MonsterWallet value) { return copy(c -> c.wallet = value); }
 
     /** Preserve participation history; this generation grants no further life or monster actions. */
     public Participant exitCompetition(ParticipantRole destination) {
         if (!destination.isExcluded()) throw new IllegalArgumentException("退出身份必须为主动退出或取消资格");
+        // Deliberately not a copy(): only the history survives, so any field added later is cleared on exit.
         return new Participant(id, name, destination, connected(), false, humanNanos, joinedAtChallengeNanos,
                 lifeSequence, 0, monsterRole, monsterDimension, 0,
                 monsterDeploymentSequence, Map.of());
@@ -225,66 +217,54 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     }
 
     public Participant withSession(String newName, boolean connected) {
-        return new Participant(id, newName, role, connected, ready, humanNanos,
-                joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, false, threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> { c.name = newName; c.online = connected; c.entering = false; });
     }
 
-    public Participant withReady(boolean value) {
-        return new Participant(id, name, role, online, value, humanNanos,
-                joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, shelterWaived);
-    }
+    public Participant withReady(boolean value) { return copy(c -> c.ready = value); }
 
     public Participant withRole(ParticipantRole value) {
-        return new Participant(id, name, value, online, false, humanNanos,
-                joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch,
-                sortie);
+        // The shelter waiver is deliberately not carried over: a role change leaves it false.
+        return copy(c -> { c.role = value; c.ready = false; c.shelterWaived = false; });
     }
 
     Participant accrue(long elapsed) {
-        return new Participant(id, name, role, online, ready, Math.addExact(humanNanos, elapsed),
-                joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet,
-                Math.addExact(lifeHumanNanos, elapsed), entering, threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> {
+            c.humanNanos = Math.addExact(humanNanos, elapsed);
+            c.lifeHumanNanos = Math.addExact(lifeHumanNanos, elapsed);
+        });
     }
 
     Participant start(long joinedAt) {
         // Survival time is per life: the opening start and a mid-round join begin from zero.
-        return new Participant(id, name, ParticipantRole.HUMAN_ACTIVE, online, false, humanNanos,
-                joinedAt, Math.max(1, lifeSequence), revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, 0, false, threat, huntLocks, witch, Sortie.NONE, false);
+        return copy(c -> {
+            c.role = ParticipantRole.HUMAN_ACTIVE; c.ready = false; c.joinedAtChallengeNanos = joinedAt;
+            c.lifeSequence = Math.max(1, lifeSequence); c.lifeHumanNanos = 0; c.entering = false;
+            c.sortie = Sortie.NONE; c.shelterWaived = false;
+        });
     }
 
     Participant selectMonster(MonsterRole selection, MonsterDimension dimension) {
-        return new Participant(id, name, role, online, false, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, revivalCharges, selection, dimension,
-                monsterCooldownNanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> { c.ready = false; c.monsterRole = selection; c.monsterDimension = dimension; });
     }
 
     /** PERSONAL_TARGET never changes the historical dimension preference. */
     Participant selectMonsterRole(MonsterRole selection) { return selectMonster(selection, monsterDimension); }
 
     Participant monsterLobby(long cooldown) {
-        return new Participant(id, name, ParticipantRole.MONSTER_LOBBY, online, false, humanNanos,
-                joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, cooldown, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, false, threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> {
+            c.role = ParticipantRole.MONSTER_LOBBY; c.ready = false; c.monsterCooldownNanos = cooldown; c.entering = false;
+        });
     }
 
     Participant withRevivalEntitlement(boolean entitled) {
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, entitled ? Math.max(1, revivalCharges) : 0, monsterRole, monsterDimension,
-                monsterCooldownNanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> c.revivalCharges = entitled ? Math.max(1, revivalCharges) : 0);
     }
 
     Participant addRevivalCharges(int count) {
         if (count <= 0 || count > Integer.MAX_VALUE - revivalCharges) {
             throw new IllegalArgumentException("发放次数必须为正整数，且累计次数不能超过 " + Integer.MAX_VALUE + "。");
         }
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, revivalCharges + count, monsterRole, monsterDimension,
-                monsterCooldownNanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> c.revivalCharges = revivalCharges + count);
     }
 
     /** An administrator takes back {@code count} charges; the balance never goes below zero. */
@@ -292,32 +272,22 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         if (count <= 0 || count > revivalCharges) {
             throw new IllegalArgumentException("收回数量必须为正整数，且不能超过现有的 " + revivalCharges + " 个。");
         }
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, revivalCharges - count, monsterRole, monsterDimension,
-                monsterCooldownNanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> c.revivalCharges = revivalCharges - count);
     }
 
     /** An administrator sets the remaining deployment cooldown. */
     Participant withMonsterCooldown(long nanos) {
         if (nanos < 0) throw new IllegalArgumentException("冷却时间不能为负数。");
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, revivalCharges, monsterRole, monsterDimension,
-                nanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> c.monsterCooldownNanos = nanos);
     }
 
     /** An administrator ended this life's 初入荒野; only a first life is ever sheltered, so it never needs resetting. */
-    Participant waiveShelter() {
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, revivalCharges, monsterRole, monsterDimension,
-                monsterCooldownNanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, true);
-    }
+    Participant waiveShelter() { return copy(c -> c.shelterWaived = true); }
 
     /** One charge spent where the human stands (a revival totem saved this life); the life itself goes on. */
     Participant spendRevivalCharge() {
         if (revivalCharges == 0) throw new IllegalStateException("No revival charge to spend");
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, revivalCharges - 1, monsterRole, monsterDimension,
-                monsterCooldownNanos, monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> c.revivalCharges = revivalCharges - 1);
     }
 
     Participant revive(boolean admissionPending) {
@@ -326,24 +296,27 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         var supplies = new java.util.EnumMap<ShopOffer, Integer>(ShopOffer.class);
         wallet.order().forEach((offer, count) -> { if (offer.revival()) supplies.put(offer, count); });
         var record = supplies.isEmpty() ? witch : witch.supplied(life, supplies);
-        return new Participant(id, name, ParticipantRole.HUMAN_ACTIVE, online && !admissionPending,
-                false, humanNanos, joinedAtChallengeNanos, life, revivalCharges - 1,
-                // A revived human starts a new life with no survival time; coins, other paid goods and hunt locks never
-                // outlive the monster.
-                monsterRole, monsterDimension, 0, monsterDeploymentSequence, monsterSkillReadyAtMillis, MonsterWallet.EMPTY, 0,
-                online && admissionPending, threat, Map.of(), record);
+        return copy(c -> {
+            c.role = ParticipantRole.HUMAN_ACTIVE; c.online = online && !admissionPending; c.ready = false;
+            c.lifeSequence = life; c.revivalCharges = revivalCharges - 1;
+            // A revived human starts a new life with no survival time; coins, other paid goods and hunt locks never
+            // outlive the monster.
+            c.monsterCooldownNanos = 0; c.wallet = MonsterWallet.EMPTY; c.lifeHumanNanos = 0;
+            c.entering = online && admissionPending; c.huntLocks = Map.of(); c.witch = record;
+            c.sortie = Sortie.NONE; c.shelterWaived = false;
+        });
     }
 
     Participant deployMonster() {
-        return new Participant(id, name, ParticipantRole.MONSTER_DEPLOYED, online, false, humanNanos,
-                joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, 0, Math.addExact(monsterDeploymentSequence, 1), monsterSkillReadyAtMillis, wallet, lifeHumanNanos, false, threat, huntLocks, witch, Sortie.NONE, shelterWaived);
+        return copy(c -> {
+            c.role = ParticipantRole.MONSTER_DEPLOYED; c.ready = false; c.monsterCooldownNanos = 0;
+            c.monsterDeploymentSequence = Math.addExact(monsterDeploymentSequence, 1);
+            c.entering = false; c.sortie = Sortie.NONE;
+        });
     }
 
     Participant elapseMonsterCooldown(long elapsed) {
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, revivalCharges, monsterRole, monsterDimension,
-                Math.max(0, monsterCooldownNanos - Math.min(monsterCooldownNanos, elapsed)), monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> c.monsterCooldownNanos = Math.max(0, monsterCooldownNanos - Math.min(monsterCooldownNanos, elapsed)));
     }
 
     /** Remaining nanoseconds before this monster may hunt {@code human} again; zero when it may. */
@@ -368,26 +341,14 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         return withHuntLocks(locks);
     }
 
-    Participant withSortie(Sortie value) {
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                revivalCharges, monsterRole, monsterDimension, monsterCooldownNanos,
-                monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, value, shelterWaived);
-    }
+    Participant withSortie(Sortie value) { return copy(c -> c.sortie = value); }
 
     /** The human this deployed monster was sent onto from the camp; empty for any other outing. */
     public Optional<UUID> quarry() { return sortie.quarry(); }
 
-    Participant withWitch(WitchRecord value) {
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                revivalCharges, monsterRole, monsterDimension, monsterCooldownNanos,
-                monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, value, sortie, shelterWaived);
-    }
+    Participant withWitch(WitchRecord value) { return copy(c -> c.witch = value); }
 
-    Participant withHuntLocks(Map<UUID, Long> locks) {
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, revivalCharges, monsterRole, monsterDimension, monsterCooldownNanos,
-                monsterDeploymentSequence, monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, locks, witch, sortie, shelterWaived);
-    }
+    Participant withHuntLocks(Map<UUID, Long> locks) { return copy(c -> c.huntLocks = locks); }
 
     /** Wall-clock deadline: disconnect, role changes, death and server downtime do not reset it. */
     public long monsterSkillRemainingMillis(MonsterSkill skill, long nowEpochMillis) {
@@ -401,8 +362,45 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         Objects.requireNonNull(skill);
         if (readyAtEpochMillis == 0) cooldowns.remove(skill);
         else cooldowns.put(skill, readyAtEpochMillis);
-        return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, revivalCharges, monsterRole, monsterDimension,
-                monsterCooldownNanos, monsterDeploymentSequence, cooldowns, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, shelterWaived);
+        return copy(c -> c.monsterSkillReadyAtMillis = cooldowns);
+    }
+
+    /** Runs {@code change} against a mutable copy of every field, then builds the result through the canonical constructor. */
+    private Participant copy(Consumer<Copy> change) {
+        var copy = new Copy(this);
+        change.accept(copy);
+        return copy.build();
+    }
+
+    /**
+     * Every instance copy goes through here: a field added to the record only needs adding to this class's fields,
+     * its constructor and {@link #build()} to be carried by all of them.
+     */
+    private static final class Copy {
+        UUID id; String name; ParticipantRole role; boolean online; boolean ready;
+        long humanNanos; long joinedAtChallengeNanos; int lifeSequence; int revivalCharges;
+        MonsterRole monsterRole; MonsterDimension monsterDimension;
+        long monsterCooldownNanos; int monsterDeploymentSequence;
+        Map<MonsterSkill, Long> monsterSkillReadyAtMillis; MonsterWallet wallet;
+        long lifeHumanNanos; boolean entering; HumanThreat threat; Map<UUID, Long> huntLocks;
+        WitchRecord witch; Sortie sortie; boolean shelterWaived;
+
+        Copy(Participant from) {
+            id = from.id; name = from.name; role = from.role; online = from.online; ready = from.ready;
+            humanNanos = from.humanNanos; joinedAtChallengeNanos = from.joinedAtChallengeNanos;
+            lifeSequence = from.lifeSequence; revivalCharges = from.revivalCharges;
+            monsterRole = from.monsterRole; monsterDimension = from.monsterDimension;
+            monsterCooldownNanos = from.monsterCooldownNanos; monsterDeploymentSequence = from.monsterDeploymentSequence;
+            monsterSkillReadyAtMillis = from.monsterSkillReadyAtMillis; wallet = from.wallet;
+            lifeHumanNanos = from.lifeHumanNanos; entering = from.entering; threat = from.threat;
+            huntLocks = from.huntLocks; witch = from.witch; sortie = from.sortie; shelterWaived = from.shelterWaived;
+        }
+
+        Participant build() {
+            return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
+                    revivalCharges, monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                    monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
+                    shelterWaived);
+        }
     }
 }
