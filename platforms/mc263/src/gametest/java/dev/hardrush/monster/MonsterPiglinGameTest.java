@@ -254,6 +254,10 @@ public final class MonsterPiglinGameTest {
             human.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 2000, 4));
             human.teleportTo(owner.getX(), owner.getY(), owner.getZ() + 2);
             piglin[0] = (ZombifiedPiglin) hatch(test, owner, MonsterForm.ZOMBIFIED_PIGLIN);
+            // One hatchling in twenty takes a golden spear instead (ZombifiedPiglin.populateDefaultEquipmentSlots), and a
+            // spear's charge runs through whoever stands in its line, kin included: the wild piglin walking up to the
+            // human gets stabbed, turns on the companion, and the two fight each other instead of answering the calls.
+            piglin[0].setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.GOLDEN_SWORD));
             var zombie = hatch(test, owner, MonsterForm.ZOMBIE);
             wild[0] = EntityTypes.ZOMBIFIED_PIGLIN.create(level, EntitySpawnReason.COMMAND);
             wild[0].snapTo(owner.getX() - 3, owner.getY(), owner.getZ(), 0, 0);
@@ -289,11 +293,7 @@ public final class MonsterPiglinGameTest {
             test.assertTrue(piglin[0].getTarget() == null && wild[0].getTarget() == null, "Within four seconds the piglin player calls no one again");
         }).thenIdle(MonsterPiglinAnger.ALERT_INTERVAL_TICKS - 30).thenExecute(() -> {
             test.assertTrue(owner.hurtServer(level, human.damageSources().playerAttack(human), 1), "The human strikes once more");
-            test.assertTrue(piglin[0].getTarget() == human && wild[0].getTarget() == human, "After the rest it calls them again; companion="
-                    + piglin[0].getTarget() + " alive=" + piglin[0].isAlive() + " wild=" + wild[0].getTarget() + " alive=" + wild[0].isAlive()
-                    + " sight=" + owner.hasLineOfSight(human) + " legal=" + MonsterRoles.legalTarget(owner.getUUID(), (net.minecraft.server.level.ServerLevel) level, human)
-                    + " form=" + MonsterRoles.currentForm(owner) + " owner=" + owner.position() + " human=" + human.position() + " wildAt=" + wild[0].position()
-                    + " tick=" + level.getServer().getTickCount());
+            test.assertTrue(piglin[0].getTarget() == human && wild[0].getTarget() == human, "After the rest it calls them again");
             calm(piglin[0], wild[0]);
             test.assertTrue(piglin[0].hurtServer(level, human.damageSources().playerAttack(human), 1), "The human strikes the companion");
         }).thenIdle(10).thenExecute(() -> {
