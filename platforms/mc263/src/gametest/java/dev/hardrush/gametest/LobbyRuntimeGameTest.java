@@ -238,10 +238,12 @@ public final class LobbyRuntimeGameTest {
                     // The resumed body lands 8-24 blocks from the human, often right beside this loot, and would natively
                     // pick it up again while the deployment settles. Pinned, it stays on the floor until the cycles clear it.
                     f.pinWorldGear();
-                    f.monster.hunt(f.target.profile.id());
-                })
+                });
+        CampGearFixtures.drawArmorDuringPause(sequence, f, f.monster);
+        sequence.thenExecute(() -> f.monster.hunt(f.target.profile.id()))
                 .thenWaitUntil(() -> f.await(f.deployed(2), "The paused sortie resumes at once"))
                 .thenExecute(() -> {
+                    CampGearFixtures.assertResumeWearsChoice(f, f.monster);
                     var inventory = f.monster.player.getInventory();
                     f.test.assertTrue(MonsterRoles.nativeModel(f.monster.player).getType() == EntityTypes.DROWNED,
                             "The resumed body keeps the drowned form the water gave it");

@@ -223,25 +223,18 @@ public final class MonsterRoles {
         bind(player, role, true);
         var kit = MonsterRoundRuntime.sortieKit(player);
         if (parked != null) {
-            resume(player, role, parked, kit, landing != null);
+            resume(player, parked, kit, landing != null);
             return new Selected("已继续上次暂存的出场。" + status(player), true, turned);
         }
-        // Vault gear takes its slot; the newest piece is worn and the rest are spares in the backpack.
-        var bought = new java.util.EnumMap<EquipmentSlot, ItemStack>(EquipmentSlot.class);
-        var spares = new ArrayList<ItemStack>();
-        var pieces = new ArrayList<>(kit.activeGear());
-        pieces.sort(java.util.Comparator.comparingInt(dev.hardrush.core.round.MonsterWallet.GearPiece::serial).reversed());
-        for (var piece : pieces) {
-            var stack = MonsterGacha.decode(player.level().registryAccess(), piece.item());
-            if (stack.isEmpty()) continue;
-            var slot = MonsterGacha.equipmentSlot(piece.slot());
-            if (bought.containsKey(slot)) spares.add(stack); else bought.put(slot, stack);
-        }
+        var gear = MonsterVaultGear.arrange(player.level().registryAccess(), kit.activeGear(), form.role);
+        var taken = new java.util.HashSet<EquipmentSlot>();
+        for (var piece : gear) if (piece.worn()) taken.add(piece.slot());
+        List<ItemStack> spares = List.of();
         // The quarry's stars decide what this sortie brings of its own (docs/plan/悬赏分档与追猎强度.md §5).
         int tier = MonsterRoundRuntime.sortieTier(player);
         if (form != MonsterForm.CREEPER) {
-            wearSpawnEquipment(player, role, form, tier, bought.keySet());
-            bought.forEach((slot, stack) -> player.setItemSlot(slot, MonsterItems.bind(player, stack, "gear")));
+            wearSpawnEquipment(player, role, form, tier, taken);
+            spares = MonsterVaultGear.wear(player, gear, false);
         }
         if (form.zombie()) {
             // Baby eggs only come from the witch; adult eggs by tier, bought ones on top.
@@ -265,11 +258,11 @@ public final class MonsterRoles {
     /**
      * A paused sortie resumes in the parked body: the same bound items in the same slots, rebound to
      * this deployment, its form, charge and the camp body's health. Goods bought during the pause
-     * join it; new vault gear waits in the backpack instead of replacing what is worn.
+     * join it: vault armour the camp showed on the body is worn, what it replaces waits in the backpack, and so does a new weapon.
      * {@code landed}: the sortie was just put down, so a form weapon it lacks goes straight into its hand.
      */
-    private static void resume(ServerPlayer player, Role role, MonsterParking.Body body, dev.hardrush.core.round.MonsterWallet kit,
-                               boolean landed) {
+    static void resume(ServerPlayer player, MonsterParking.Body body, dev.hardrush.core.round.MonsterWallet kit, boolean landed) {
+        var role = ROLES.get(player.getUUID());
         var inventory = player.getInventory();
         int tier = MonsterRoundRuntime.sortieTier(player);
         // Resumed onto a weaker human: what the sortie brought of its own beyond this tier goes back (§5.1).
@@ -299,6 +292,10 @@ public final class MonsterRoles {
             else leftovers.add(stack);
         }
         for (var stack : leftovers) inventory.add(stack);
+        // Before the lowered tier rolls its own armour, which only fills what is left bare. What it replaces is stowed
+        // last, with the purchases, so it never takes the hand a form weapon is due.
+        var spares = role.form == MonsterForm.CREEPER ? List.<ItemStack>of() : MonsterVaultGear.wear(player,
+                MonsterVaultGear.arrange(player.level().registryAccess(), kit.activeGear(), role.form.role), true);
         if (lowered && role.form != MonsterForm.CREEPER) {
             var worn = new java.util.HashSet<EquipmentSlot>();
             for (var slot : EquipmentSlot.VALUES) if (!player.getItemBySlot(slot).isEmpty()) worn.add(slot);
@@ -319,11 +316,6 @@ public final class MonsterRoles {
         if (role.form.zombie()) {
             addEggs(player, role, true, kit.carried(dev.hardrush.core.round.ShopOffer.BABY_EGG));
             addEggs(player, role, false, kit.carried(dev.hardrush.core.round.ShopOffer.ADULT_EGG));
-        }
-        var spares = new ArrayList<ItemStack>();
-        for (var piece : kit.activeGear()) {
-            var stack = MonsterGacha.decode(player.level().registryAccess(), piece.item());
-            if (!stack.isEmpty()) spares.add(stack);
         }
         applyPurchases(player, kit, role.form, spares);
         repairLoadout(player);
@@ -403,9 +395,9 @@ public final class MonsterRoles {
     /** Witch goods paid in the camp; everything left over is cleared with the rest of the sortie kit. */
     private static void applyPurchases(ServerPlayer player, dev.hardrush.core.round.MonsterWallet kit, MonsterForm form,
                                        List<ItemStack> spares) {
+        for (var spare : spares) MonsterVaultGear.stow(player, spare);
         var rules = MonsterRoundRuntime.rules(player).orElse(DEFAULT_RULES);
         if (!dev.hardrush.core.round.MonsterCoins.enabled(rules)) return;
-        if (form != MonsterForm.CREEPER) for (var spare : spares) player.getInventory().add(MonsterItems.bind(player, spare, "gear"));
         int arrows = dev.hardrush.core.round.MonsterCoins.amount(rules, dev.hardrush.core.round.MonsterCoins.ARROWS_PER_BUNDLE);
         for (var entry : java.util.Map.of(dev.hardrush.core.round.ShopOffer.SLOWNESS_ARROWS, net.minecraft.world.item.alchemy.Potions.SLOWNESS,
                 dev.hardrush.core.round.ShopOffer.POISON_ARROWS, net.minecraft.world.item.alchemy.Potions.POISON).entrySet()) {

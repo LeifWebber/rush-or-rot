@@ -2,10 +2,9 @@ package dev.hardrush.lobby;
 
 import dev.hardrush.core.round.MonsterCoins;
 import dev.hardrush.core.round.MonsterRole;
-import dev.hardrush.core.round.MonsterWallet;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ShopOffer;
-import dev.hardrush.monster.MonsterGacha;
+import dev.hardrush.monster.MonsterVaultGear;
 import dev.hardrush.notice.ItemText;
 import dev.hardrush.notice.Notices;
 import java.util.*;
@@ -213,19 +212,12 @@ public final class CampKit {
                             List.of("已购 ×" + Notices.key(entry.getValue()) + " · 出击结束时用剩的作废，返回营地则随身暂存"))));
         }
         // Each slot shows the newest wearable piece on the body, the one last put on; the rest wait in the backpack.
-        var worn = EnumSet.noneOf(EquipmentSlot.class);
-        var gear = new ArrayList<>(wallet.gear());
-        gear.sort(Comparator.comparingInt(MonsterWallet.GearPiece::serial).reversed());
-        for (var piece : gear) {
-            var stack = MonsterGacha.decode(player.level().registryAccess(), piece.item());
-            if (stack.isEmpty()) continue;
-            var slot = MonsterGacha.equipmentSlot(piece.slot());
-            var fits = piece.wearableBy(p.monsterRole()) && slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR ? slot : null;
-            boolean wear = fits != null && worn.add(slot);
-            String key = GEAR + piece.serial();
-            String verb = slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR ? "穿上" : "带上";
-            wants.add(new Want(key, tagged(stack, key, piece.wearableBy(p.monsterRole()) ? "下次出击时" + verb + "，只用一次"
-                    : "以 " + Notices.key(roles(piece.roles())) + " 出击时才会" + verb, List.of()), wear ? slot : null, fits));
+        for (var piece : MonsterVaultGear.arrange(player.level().registryAccess(), wallet.gear(), p.monsterRole())) {
+            var fits = piece.usable() && piece.armor() ? piece.slot() : null;
+            String key = GEAR + piece.source().serial();
+            String verb = piece.armor() ? "穿上" : "带上";
+            wants.add(new Want(key, tagged(piece.stack(), key, piece.usable() ? "下次出击时" + verb + "，只用一次"
+                    : "以 " + Notices.key(roles(piece.source().roles())) + " 出击时才会" + verb, List.of()), piece.worn() ? fits : null, fits));
         }
         return wants;
     }

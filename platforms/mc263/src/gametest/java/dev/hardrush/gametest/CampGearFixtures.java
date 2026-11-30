@@ -30,15 +30,8 @@ final class CampGearFixtures {
 
     /** Before the first deployment of the zombie camp monster {@code m}, with every earlier write settled. */
     static void wearOlderHelmetInCamp(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
-        step(sequence, f, "Grant coins for two trial keys", reply -> f.session.adminCoins(f.round().roundId(), m.profile.id(),
-                m.participant().lifeSequence(), m.participant().wallet().coins(), 6, "gametest", "两把试炼钥匙", reply));
-        for (int i = 0; i < 2; i++) step(sequence, f, "Buy a trial key", reply -> f.session.requestShopPurchase(f.round().roundId(),
-                m.profile.id(), m.participant().lifeSequence(), m.participant().monsterDeploymentSequence(), ShopOffer.TRIAL_KEY,
-                m.participant().wallet().nextPrice(f.round().rules(), ShopOffer.TRIAL_KEY), reply));
-        for (var helmet : new Item[] {Items.IRON_HELMET, Items.GOLDEN_HELMET}) step(sequence, f, "Open a vault", reply ->
-                f.session.requestVaultOpen(f.round().roundId(), m.profile.id(), m.participant().lifeSequence(),
-                        m.participant().monsterDeploymentSequence(), ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.HEAD,
-                        Set.of(MonsterRole.ZOMBIE), MonsterGacha.encode(f.server.registryAccess(), new ItemStack(helmet)), reply));
+        draw(sequence, f, m, MonsterWallet.GearSlot.HEAD, Items.IRON_HELMET);
+        draw(sequence, f, m, MonsterWallet.GearSlot.HEAD, Items.GOLDEN_HELMET);
         sequence.thenExecute(() -> {
             var player = m.current();
             CampKit.tick(f.server);
@@ -87,6 +80,43 @@ final class CampGearFixtures {
         f.test.assertTrue(resynced(m, packets), "The swap is sent back to the client");
         MonsterRoles.repairLoadout(player);
         f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET), "The loadout keeps the monster's own choice");
+    }
+
+    /** While the sortie that wears the golden helmet is paused: a new helmet and a chestplate, both worn in the camp. */
+    static void drawArmorDuringPause(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
+        draw(sequence, f, m, MonsterWallet.GearSlot.HEAD, Items.DIAMOND_HELMET);
+        draw(sequence, f, m, MonsterWallet.GearSlot.CHEST, Items.DIAMOND_CHESTPLATE);
+        sequence.thenExecute(() -> {
+            CampKit.tick(f.server);
+            f.test.assertTrue(m.current().getItemBySlot(EquipmentSlot.HEAD).is(Items.DIAMOND_HELMET)
+                    && m.current().getItemBySlot(EquipmentSlot.CHEST).is(Items.DIAMOND_CHESTPLATE), "The camp wears what was drawn during the pause");
+        });
+    }
+
+    static void assertResumeWearsChoice(LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
+        var player = m.player;
+        for (var slot : new EquipmentSlot[] {EquipmentSlot.HEAD, EquipmentSlot.CHEST}) {
+            var stack = player.getItemBySlot(slot);
+            f.test.assertTrue(stack.is(slot == EquipmentSlot.HEAD ? Items.DIAMOND_HELMET : Items.DIAMOND_CHESTPLATE)
+                    && MonsterItems.matches(player, stack, "gear"), "The resumed sortie wears the camp's " + slot + ": " + stack);
+        }
+        boolean kept = java.util.stream.IntStream.range(0, 36).mapToObj(player.getInventory()::getItem)
+                .anyMatch(stack -> stack.is(Items.GOLDEN_HELMET) && MonsterItems.matches(player, stack, "gear"));
+        f.test.assertTrue(kept, "The helmet it replaced waits in the backpack");
+    }
+
+    /** Pays for one trial key and opens it into exactly {@code item}. */
+    private static void draw(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m,
+                             MonsterWallet.GearSlot slot, Item item) {
+        step(sequence, f, "Grant coins for a trial key", reply -> f.session.adminCoins(f.round().roundId(), m.profile.id(),
+                m.participant().lifeSequence(), m.participant().wallet().coins(),
+                m.participant().wallet().nextPrice(f.round().rules(), ShopOffer.TRIAL_KEY), "gametest", "试炼钥匙", reply));
+        step(sequence, f, "Buy a trial key", reply -> f.session.requestShopPurchase(f.round().roundId(),
+                m.profile.id(), m.participant().lifeSequence(), m.participant().monsterDeploymentSequence(), ShopOffer.TRIAL_KEY,
+                m.participant().wallet().nextPrice(f.round().rules(), ShopOffer.TRIAL_KEY), reply));
+        step(sequence, f, "Open a vault", reply -> f.session.requestVaultOpen(f.round().roundId(), m.profile.id(),
+                m.participant().lifeSequence(), m.participant().monsterDeploymentSequence(), ShopOffer.TRIAL_KEY, slot,
+                Set.of(MonsterRole.ZOMBIE), MonsterGacha.encode(f.server.registryAccess(), new ItemStack(item)), reply));
     }
 
     private static ItemStack newestHelmet(LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
