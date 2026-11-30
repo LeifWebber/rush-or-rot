@@ -28,7 +28,10 @@ public final class RoundSnapshotCodec {
 
     private RoundSnapshotCodec() {}
 
-    public static byte[] encode(RoundSnapshot snapshot) {
+    public static byte[] encode(RoundSnapshot snapshot) { return encode(snapshot, MAX_BYTES); }
+
+    /** {@code limit} is {@link #MAX_BYTES} for everything but a test of what {@link #decode} refuses. */
+    static byte[] encode(RoundSnapshot snapshot, int limit) {
         try {
             var bytes = new ByteArrayOutputStream();
             var out = new DataOutputStream(bytes);
@@ -112,7 +115,7 @@ public final class RoundSnapshotCodec {
             out.writeInt(waived.size());
             for (var id : waived) writeUuid(out, id);
             out.flush();
-            if (bytes.size() > MAX_BYTES) throw new IllegalArgumentException("Snapshot exceeds size limit");
+            if (bytes.size() > limit) throw new IllegalArgumentException("Snapshot exceeds size limit");
             // Schema 21: the heads, last and outside that limit, bounded by their number instead.
             int rest = bytes.size();
             writeTrophies(out, snapshot);
@@ -404,6 +407,9 @@ public final class RoundSnapshotCodec {
                 }
             }
             // Schemas 1–20 predate trophies: nobody owns a head.
+            // Read as written: the limit every schema had bounds what precedes the heads, never the heads with it.
+            if (bytes.length - in.available() > MAX_BYTES) throw new IOException("Snapshot exceeds size limit");
+            if (in.available() > MAX_TROPHY_BYTES) throw new IOException("Too many trophies in snapshot");
             if (schema >= 21) readTrophies(in, players);
             if (in.available() != 0) throw new IOException("Trailing snapshot data");
             if (remaining < 0) throw new IOException("Invalid remaining phase time");

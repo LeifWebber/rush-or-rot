@@ -241,7 +241,27 @@ class TrophyTest {
 
         // What the rest may not hold is refused with heads exactly as without them.
         crowd.add(camp(new UUID(7, 999), 0).withWallet(MonsterWallet.EMPTY.park("x".repeat(MonsterWallet.MAX_PARKED_TEXT))));
-        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.encode(snapshot(RULES, crowd.toArray(Participant[]::new))));
+        var withHeads = snapshot(RULES, crowd.toArray(Participant[]::new));
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.encode(withHeads));
+        corrupt(RoundSnapshotCodec.encode(withHeads, Integer.MAX_VALUE));
+        crowd.set(3, camp(RIVAL, 0));
+        var over = snapshot(RULES, crowd.toArray(Participant[]::new));
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.encode(over));
+        // Nor is it read: not as written now, and not as the schema before heads wrote it, without their empty tail.
+        byte[] unread = RoundSnapshotCodec.encode(over, Integer.MAX_VALUE);
+        assertTrue(unread.length <= 4 * 1024 * 1024 + RoundSnapshotCodec.MAX_TROPHY_BYTES);
+        corrupt(unread);
+        corrupt(schema20(unread));
+        crowd.removeLast();
+        var within = snapshot(RULES, crowd.toArray(Participant[]::new));
+        assertEquals(within, RoundSnapshotCodec.decode(schema20(RoundSnapshotCodec.encode(within))));
+    }
+
+    /** A snapshot without heads as schema 20 wrote it: the same bytes but for the heads' two empty counts. */
+    private static byte[] schema20(byte[] headless) {
+        byte[] bytes = java.util.Arrays.copyOf(headless, headless.length - 8);
+        java.nio.ByteBuffer.wrap(bytes).putInt(4, 20);
+        return bytes;
     }
 
     @Test void bothRevivalPathsCarryEverythingHeldIntoTheNewLifeOnce() {
