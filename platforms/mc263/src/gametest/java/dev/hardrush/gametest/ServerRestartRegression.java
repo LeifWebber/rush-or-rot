@@ -7,6 +7,8 @@ import com.mojang.authlib.GameProfile;
 import dev.hardrush.core.api.MonotonicClock;
 import dev.hardrush.core.round.*;
 import dev.hardrush.round.RoundRuntime;
+import dev.hardrush.lobby.LobbyInteractions;
+import dev.hardrush.lobby.LobbyRuntime;
 import dev.hardrush.world.LobbyWorld;
 import dev.hardrush.round.RoundSession;
 import dev.hardrush.book.WrittenBookPort;
@@ -421,7 +423,7 @@ public final class ServerRestartRegression implements ModInitializer {
                 a.player=server.getPlayerList().getPlayer(a.profile.id());
                 return idle()&&a.player.isAlive()&&round().participants().get(a.profile.id()).role()==ParticipantRole.MONSTER_LOBBY&&profiles.isReady(a.profile.id(),round());
             });
-            act("model-directed sortie", () -> {advance(31);hunt(a,b);});
+            sortie(a, b);
             waitFor("persisted deployed role", () -> idle()&&round().participants().get(a.profile.id()).role()==ParticipantRole.MONSTER_DEPLOYED&&!PlayerProfiles.isLocked(a.player));
             act("native last-human attack", () -> {
                 move(a,b.player.level(),b.player.position().add(1,0,0));b.player.removeAllEffects();b.player.setAbsorptionAmount(0);b.player.setHealth(1);b.player.setInvulnerableTime(0);
@@ -673,8 +675,23 @@ public final class ServerRestartRegression implements ModInitializer {
             actor.player.teleport(new TeleportTransition(level, pos, Vec3.ZERO, 0, 0, TeleportTransition.DO_NOTHING));
             actor.client.acknowledge(); actor.client.clearPackets();
         }
-        void hunt(Actor hunter, Actor target) {
-            HuntInputFixtures.hunt(hunter.client, target.profile.id());
+        /**
+         * A new monster's first sortie: its deployment cooldown elapses by the round's own rules, then it clicks the
+         * target's model. A refused click fails at once, showing both identities, instead of as a timeout on a landing that
+         * cannot come.
+         */
+        void sortie(Actor hunter, Actor target) {
+            act("elapse deployment cooldown", () -> CLOCK.addAndGet(RoundEngine.deployCooldownNanos(round().rules())));
+            waitFor("deployment cooldown over", () -> idle()
+                    && session.view().orElseThrow().participants().get(hunter.profile.id()).monsterCooldownNanos() == 0);
+            act("model-directed sortie", () -> {
+                HuntInputFixtures.hunt(hunter.client, target.profile.id());
+                var live = session.view().orElseThrow();
+                require(LobbyRuntime.huntTarget(hunter.player).filter(target.profile.id()::equals).isPresent(),
+                        "hunt click starts a sortie: click=" + LobbyInteractions.get(server).orElseThrow().lastResult(hunter.player)
+                                + " hunter=" + live.participants().get(hunter.profile.id())
+                                + " target=" + live.participants().get(target.profile.id()));
+            });
         }
         <T> T service(String name, Class<T> type) { return type.cast(((Map<?, ?>) getStatic(RoundRuntime.class, name)).get(server)); }
     }
