@@ -165,12 +165,90 @@ loom.runs.named('clientGameTest') {
     vmArg "-Dhardrush.root=${rootProject.projectDir}"
 }
 
+// Dedicated GameTest suites, in one table. Each owns its JVM: -Phardrush<Name>=true on runGameTest selects one, and
+// scripts/gametest.py starts several side by side from writeGameTestLaunchSpec. A new suite is one row here.
+//   competition  runs on the production competition runtime (the switch then implies -PhardrushCompetition=true);
+//                the other suites refuse it
+//   mode         -Dhardrush.round.initialMode of that runtime
+//   filter       the suite's tests; -PhardrushGameTestFilter narrows them
+//   storage      a fresh directory below .local/<storage>/ for every launch; without it, the baseline's
+//   flag: false  plain fixtures that the baseline runs too, so the switch is only a name for their filter; every
+//                other suite's tests stay inert without -Dhardrush.test.<name>=true
+//   faults       -Phardrush<Name>Fault scenarios, the default first
+def gameTestSuites = [
+    // The production round lifecycle alone: other GameTests intentionally mutate the shared lobby.
+    tenRounds        : [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'ten-rounds'],
+    celebration      : [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'celebration-regression'],
+    // The deliberately impossible disk reserve, away from every production-runtime regression.
+    storageReserve   : [filter: 'storage_reserve_game_test*', storage: 'storage-reserve'],
+    // Recovery mutates the formal runtime deliberately.
+    recovery         : [competition: true, filter: 'recovery_game_test*', storage: 'recovery'],
+    // The formal identity listener/SQLite/profile flow, separate from legacy lobby fixtures.
+    identityRuntime  : [competition: true, mode: 'hardcore', filter: 'identity_runtime_game_test*', storage: 'identity-runtime'],
+    // Leaving mid-fight (docs/plan/战斗中断线.md): five native humans in a fresh hardcore round.
+    combatDeparture  : [competition: true, mode: 'hardcore', filter: 'combat_departure_game_test*', storage: 'combat-departure'],
+    // Formal lobby/sortie lifecycle.
+    lobbyRuntime     : [competition: true, mode: 'hardcore', filter: 'lobby_runtime_game_test*', storage: 'lobby-runtime'],
+    // Shared lobby movement over real packets and the production lifecycle.
+    lobbyMovement    : [competition: true, mode: 'normal', filter: 'lobby_movement_game_test*', storage: 'lobby-movement'],
+    // Round-1 native protocol proof: cannot share a server with fixtures that replace production services.
+    lobbyFoundation  : [competition: true, mode: 'normal', filter: 'lobby_foundation_game_test*', storage: 'lobby-foundation'],
+    // Round-2 spatial human entry owns the production lobby.
+    humanEntry       : [competition: true, mode: 'normal', filter: 'human_entry_game_test*', storage: 'lobby-human-entry'],
+    // Workshop drafts and builder bodies on the production lifecycle and protection binding.
+    workshop         : [competition: true, mode: 'normal', filter: 'workshop_game_test*', storage: 'lobby-workshop'],
+    participationExit: [competition: true, mode: 'normal', filter: 'participation_exit_game_test*', storage: 'participation-exit'],
+    adminSpectator   : [competition: true, mode: 'normal', filter: 'administrative_spectator_game_test*', storage: 'admin-spectator'],
+    personalHunt     : [competition: true, mode: 'hardcore', filter: 'personal_hunt_game_test*', storage: 'personal-hunt',
+                        faults: ['adapter', 'storage']],
+    // Paid creeper booths and tickets (docs/plan/苦力怕付费解锁.md) on a real hardcore round.
+    creeperUnlock    : [competition: true, mode: 'hardcore', filter: 'creeper_unlock_game_test*', storage: 'creeper-unlock'],
+    // Round 4: the full player flow.
+    fullFlow         : [competition: true, mode: 'hardcore', filter: 'full_flow_game_test*', storage: 'lobby-full-flow',
+                        faults: ['none', 'revival']],
+    // Round 5 owns the production camp, twenty native connections and sequential worlds.
+    stabilization    : [competition: true, mode: 'hardcore', filter: 'stabilization_game_test*', storage: 'lobby-stabilization'],
+    // Installing and rolling back lobby packs replaces the production lobby dimension.
+    lobbyAdmin       : [competition: true, mode: 'normal', filter: 'lobby_admin_game_test*', storage: 'lobby-admin'],
+    // In-place revival by a held revival totem binds the combat runtime to the test world, so it never runs beside
+    // other fixtures.
+    totemSave        : [filter: 'totem_save_game_test*'],
+    duskPact         : [flag: false, filter: 'dusk_pact_game_test*'],
+    revivalTotems    : [flag: false, filter: 'revival_totem_game_test*'],
+    totemDrops       : [flag: false, filter: 'totem_drop_game_test*'],
+    totemTab         : [flag: false, filter: 'totem_tab_game_test*'],
+]
+def baselineStorage = 'baseline-check'
+def gameTestFilterArg = '-Dfabric-api.gametest.filter=hardrush-gametest:'
+def competitionVmArgs = ['-Dhardrush.competition.enabled=true', '--enable-native-access=ALL-UNNAMED']
+def suiteSwitch = { String name -> "hardrush${name.capitalize()}".toString() }
+// A suite's own JVM arguments, apart from the competition runtime's and the test filter.
+def suiteVmArgs = { String name, String fault ->
+    def suite = gameTestSuites[name]
+    def args = []
+    if (suite.flag != false) args << "-Dhardrush.test.${name}=true".toString()
+    if (suite.faults) {
+        if (fault != null && !suite.faults.contains(fault))
+            throw new GradleException("Unknown -P${suiteSwitch(name)}Fault scenario '${fault}'; expected one of ${suite.faults.join(', ')}")
+        args << "-Dhardrush.test.${name}Fault=${fault ?: suite.faults[0]}".toString()
+    }
+    if (suite.mode) args << "-Dhardrush.round.initialMode=${suite.mode}".toString()
+    args
+}
+
+def competitionRequested = providers.gradleProperty('hardrushCompetition').orNull == 'true'
+def requestedSuites = gameTestSuites.keySet().findAll { providers.gradleProperty(suiteSwitch(it)).orNull == 'true' }
+if (requestedSuites.size() > 1)
+    throw new GradleException("Every GameTest suite owns its JVM; choose one of ${requestedSuites.collect { '-P' + suiteSwitch(it) }.join(', ')}")
+def selectedSuite = requestedSuites.find()
+if (selectedSuite != null && competitionRequested && !gameTestSuites[selectedSuite].competition)
+    throw new GradleException("-P${suiteSwitch(selectedSuite)} runs without -PhardrushCompetition=true")
+
 // Explicit opt-in for the server-only competition runtime; never enables a graphical test client.
 ['server', 'debugServer', 'gameTest'].each { name ->
     loom.runs.named(name) {
-        if (providers.gradleProperty('hardrushCompetition').orNull == 'true') {
-            vmArg '-Dhardrush.competition.enabled=true'
-            vmArg '--enable-native-access=ALL-UNNAMED'
+        if (competitionRequested || (name == 'gameTest' && selectedSuite != null && gameTestSuites[selectedSuite].competition)) {
+            competitionVmArgs.each { vmArg it }
             if (providers.gradleProperty('hardrushInitialMode').isPresent()) {
                 vmArg "-Dhardrush.round.initialMode=${providers.gradleProperty('hardrushInitialMode').get()}"
             }
@@ -191,10 +269,17 @@ tasks.register('checkAcceptedEula') {
     }
 }
 
-// Every default headless regression uses a new directory; never touch a daily instance.
-// Dedicated suites below replace runDir with their own fresh directory.
-def baselineCheckRunDir = rootProject.file(".local/baseline-check/${UUID.randomUUID()}")
-loom.runs.named('gameTest') { runDir baselineCheckRunDir.absolutePath }
+// Every headless regression uses a new directory; never touch a daily instance. Without a suite switch this is the
+// baseline: every fixture that needs no dedicated runtime, or those matching -PhardrushGameTestFilter=monster_*.
+loom.runs.named('gameTest') {
+    def suite = selectedSuite == null ? null : gameTestSuites[selectedSuite]
+    runDir rootProject.file(".local/${suite?.storage ?: baselineStorage}/${UUID.randomUUID()}").absolutePath
+    if (suite != null) {
+        suiteVmArgs(selectedSuite, providers.gradleProperty("${suiteSwitch(selectedSuite)}Fault").orNull).each { vmArg it }
+    }
+    def filter = providers.gradleProperty('hardrushGameTestFilter').orNull ?: suite?.filter
+    if (filter != null) vmArg "${gameTestFilterArg}${filter}"
+}
 tasks.named('runGameTest') {
     dependsOn 'checkAcceptedEula'
     doFirst {
@@ -205,87 +290,61 @@ tasks.named('runGameTest') {
     }
 }
 
-// Run the production round lifecycle alone: other GameTests intentionally mutate the shared lobby.
-def tenRoundsRunDir = rootProject.file(".local/ten-rounds/${UUID.randomUUID()}")
-def celebrationRunDir = rootProject.file(".local/celebration-regression/${UUID.randomUUID()}")
+// Headless lobby pack build (docs/plan/建筑清单与大厅包构建.md 2), started by scripts/lobby-pack.py with the source
+// directory's absolute path. It needs no competition runtime and owns its JVM; without the property its test does nothing.
+def lobbyPack = providers.gradleProperty('hardrushLobbyPack').orNull
 loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushCelebration').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true'
-                || ['hardrushTenRounds', 'hardrushIdentityRuntime', 'hardrushLobbyRuntime', 'hardrushLobbyMovement', 'hardrushRecovery', 'hardrushStorageReserve'].any {
-                    providers.gradleProperty(it).orNull == 'true'
-                }) throw new GradleException('Celebration regression requires -PhardrushCompetition=true and its own isolated run')
-        vmArg '-Dhardrush.test.celebration=true'
-        vmArg '-Dhardrush.round.initialMode=normal'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:ten_round_game_test*'
-        runDir celebrationRunDir.absolutePath
-    }
-}
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushTenRounds').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true') {
-            throw new GradleException('The ten-round regression requires -PhardrushCompetition=true')
-        }
-        vmArg '-Dhardrush.test.tenRounds=true'
-        vmArg '-Dhardrush.round.initialMode=normal'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:ten_round_game_test*'
-        runDir tenRoundsRunDir.absolutePath
+    if (lobbyPack != null) {
+        if (selectedSuite != null || competitionRequested || providers.gradleProperty('hardrushGameTestFilter').isPresent())
+            throw new GradleException('The lobby pack build runs alone, without -PhardrushCompetition=true or any other suite')
+        def source = new File(lobbyPack)
+        if (!source.isAbsolute() || !source.isDirectory())
+            throw new GradleException("-PhardrushLobbyPack must be the absolute path of a lobby pack source directory: ${lobbyPack}")
+        vmArg "-Dhardrush.test.lobbyPack=${source.toPath().normalize()}"
+        vmArg "${gameTestFilterArg}lobby_pack_build_game_test*"
+        runDir rootProject.file(".local/lobby-pack/${UUID.randomUUID()}").absolutePath
     }
 }
 
-// Isolate the deliberately impossible disk reserve from all production-runtime regressions.
-def storageReserveRunDir = rootProject.file(".local/storage-reserve/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushStorageReserve').orNull == 'true') {
-        if (['hardrushCompetition', 'hardrushTenRounds', 'hardrushIdentityRuntime', 'hardrushLobbyRuntime'].any {
-            providers.gradleProperty(it).orNull == 'true'
-        }) throw new GradleException('Storage reserve admission requires its own isolated run without -PhardrushCompetition=true')
-        vmArg '-Dhardrush.test.storageReserve=true'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:storage_reserve_game_test*'
-        runDir storageReserveRunDir.absolutePath
-    }
-}
-
-// Recovery mutates the formal runtime deliberately and cannot share another regression's storage.
-def recoveryRunDir = rootProject.file(".local/recovery/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushRecovery').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true'
-                || ['hardrushTenRounds', 'hardrushIdentityRuntime', 'hardrushLobbyRuntime', 'hardrushStorageReserve'].any {
-                    providers.gradleProperty(it).orNull == 'true'
-                }) throw new GradleException('Recovery requires -PhardrushCompetition=true and its own isolated run')
-        vmArg '-Dhardrush.test.recovery=true'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:recovery_game_test*'
-        runDir recoveryRunDir.absolutePath
-    }
-}
-
-// The formal identity listener/SQLite/profile flow needs a fresh runtime, separate from legacy lobby fixtures.
-def identityRuntimeRunDir = rootProject.file(".local/identity-runtime/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushIdentityRuntime').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true'
-                || providers.gradleProperty('hardrushTenRounds').orNull == 'true') {
-            throw new GradleException('Identity runtime regression requires -PhardrushCompetition=true and its own run')
-        }
-        vmArg '-Dhardrush.test.identityRuntime=true'
-        vmArg '-Dhardrush.round.initialMode=hardcore'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:identity_runtime_game_test*'
-        runDir identityRuntimeRunDir.absolutePath
-    }
-}
-
-// Leaving mid-fight on the production runtime (docs/plan/战斗中断线.md): five native humans in a fresh hardcore round.
-def combatDepartureRunDir = rootProject.file(".local/combat-departure/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushCombatDeparture').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true'
-                || ['hardrushTenRounds', 'hardrushIdentityRuntime', 'hardrushLobbyRuntime', 'hardrushRecovery', 'hardrushStorageReserve'].any {
-                    providers.gradleProperty(it).orNull == 'true'
-                }) throw new GradleException('Combat departure regression requires -PhardrushCompetition=true and its own run')
-        vmArg '-Dhardrush.test.combatDeparture=true'
-        vmArg '-Dhardrush.round.initialMode=hardcore'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:combat_departure_game_test*'
-        runDir combatDepartureRunDir.absolutePath
+// Resolve and build the GameTest launch once, with every suite's own arguments beside it. scripts/gametest.py starts
+// Java directly from this file, so several suites run side by side after a single Gradle invocation.
+tasks.register('writeGameTestLaunchSpec') {
+    group = 'verification'
+    description = 'Build the headless GameTest launch and describe every suite, without starting a server.'
+    def launchTask = tasks.named('runGameTest')
+    dependsOn { launchTask.get().taskDependencies.getDependencies(launchTask.get()) }
+    dependsOn sourceSets.gametest.runtimeClasspath
+    doLast {
+        if (selectedSuite != null || competitionRequested || lobbyPack != null
+                || ['hardrushGameTestFilter', 'hardrushInitialMode'].any { providers.gradleProperty(it).isPresent() })
+            throw new GradleException('writeGameTestLaunchSpec describes every suite itself; run it without suite switches')
+        def launch = launchTask.get()
+        def programArgs = new ArrayList(launch.args ?: [])
+        launch.argumentProviders.each { programArgs.addAll(it.asArguments().toList()) }
+        def spec = [schema: 1,
+                    java: launch.javaLauncher.get().executablePath.asFile.absolutePath,
+                    // Loom's argument file only repeats the classpath, and exists only once runGameTest has run.
+                    jvmArgs: launch.allJvmArgs.findAll { !it.startsWith('@') },
+                    classpath: launch.classpath.files.collect { it.absolutePath },
+                    mainClass: launch.mainClass.get(),
+                    programArgs: programArgs,
+                    environment: loom.runs.named('gameTest').get().environmentVars.get(),
+                    acceptedEula: acceptedEula.absolutePath,
+                    storageRoot: rootProject.file('.local').absolutePath,
+                    filterArg: gameTestFilterArg,
+                    baseline: [storage: baselineStorage],
+                    suites: gameTestSuites.collectEntries { name, suite ->
+                        def jvmArgs = { String fault -> (suite.competition ? competitionVmArgs : []) + suiteVmArgs(name, fault) }
+                        [name, [storage: suite.storage ?: baselineStorage,
+                                filter: suite.filter,
+                                inBaseline: suite.flag == false,
+                                jvmArgs: jvmArgs(null),
+                                faults: (suite.faults ?: []).collectEntries { [it, jvmArgs(it)] }]]
+                    }]
+        def target = layout.buildDirectory.file('gametest-launch.json').get().asFile
+        target.parentFile.mkdirs()
+        target.text = JsonOutput.prettyPrint(JsonOutput.toJson(spec)) + '\n'
+        logger.lifecycle("GameTest launch specification: ${target}")
     }
 }
 
@@ -333,59 +392,6 @@ tasks.named('jar') {
     from(rootProject.file('licenses')) { into 'META-INF/licenses' }
 }
 
-// Any suites alone in the default fresh storage, e.g. -PhardrushGameTestFilter=monster_digging_game_test*
-loom.runs.named('gameTest') {
-    def filter = providers.gradleProperty('hardrushGameTestFilter').orNull
-    if (filter != null) vmArg "-Dfabric-api.gametest.filter=hardrush-gametest:${filter}"
-}
-
-// Native dusk-pact policy/UI regression in the default fresh, headless GameTest storage.
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushDuskPact').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull == 'true')
-            throw new GradleException('Dusk pact fixtures require their own run without the competition runtime');
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:dusk_pact_game_test*'
-    }
-}
-
-// Revival totems as held items (projection states, death, never leaving the holder) in the default fresh storage.
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushRevivalTotems').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull == 'true')
-            throw new GradleException('Revival totem fixtures require their own run without the competition runtime');
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:revival_totem_game_test*'
-    }
-}
-
-// Revival totems dropped by a human's death (spawn, registration, pickup, announcement, patrol) in the default fresh storage.
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushTotemDrops').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull == 'true')
-            throw new GradleException('Totem drop fixtures require their own run without the competition runtime');
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:totem_drop_game_test*'
-    }
-}
-
-// In-place revival by a held revival totem (hand order, ledger, kill credit, coin credit). It binds the combat runtime
-// to the test world, so it never runs beside other fixtures: only through this switch, in the default fresh storage.
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushTotemSave').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull == 'true')
-            throw new GradleException('Totem save fixtures require their own run without the competition runtime');
-        vmArg '-Dhardrush.test.totemSave=true'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:totem_save_game_test*'
-    }
-}
-
-// Revival charges in the player list (packet-only objective, login resend, per-change diffs) in the default fresh storage.
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushTotemTab').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull == 'true')
-            throw new GradleException('Totem TAB fixtures require their own run without the competition runtime');
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:totem_tab_game_test*'
-    }
-}
-
 // Only production artifacts: no Loom classpath, test mod, MCPFabric or debug tools.
 configurations { demoFabricApi { transitive = false } }
 dependencies { demoFabricApi "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}" }
@@ -398,196 +404,5 @@ tasks.register('stageDemoMods', Sync) {
     into layout.buildDirectory.dir('demo-mods')
 }
 
-
-// Formal lobby/sortie lifecycle, isolated from legacy fixtures and other dedicated matrices.
-def lobbyRuntimeRunDir = rootProject.file(".local/lobby-runtime/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushLobbyRuntime').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true'
-                || providers.gradleProperty('hardrushTenRounds').orNull == 'true'
-                || providers.gradleProperty('hardrushIdentityRuntime').orNull == 'true') {
-            throw new GradleException('Lobby runtime regression requires -PhardrushCompetition=true and its own run')
-        }
-        vmArg '-Dhardrush.test.lobbyRuntime=true'
-        vmArg '-Dhardrush.round.initialMode=hardcore'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:lobby_runtime_game_test*'
-        runDir lobbyRuntimeRunDir.absolutePath
-    }
-}
-
-// Shared lobby movement exercises real packets and the production lifecycle in its own storage.
-def lobbyMovementRunDir = rootProject.file(".local/lobby-movement/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushLobbyMovement').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true'
-                || ['hardrushTenRounds', 'hardrushIdentityRuntime', 'hardrushLobbyRuntime', 'hardrushRecovery', 'hardrushStorageReserve'].any {
-                    providers.gradleProperty(it).orNull == 'true'
-                }) throw new GradleException('Lobby movement requires -PhardrushCompetition=true and its own isolated run')
-        vmArg '-Dhardrush.test.lobbyMovement=true'
-        vmArg '-Dhardrush.round.initialMode=normal'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:lobby_movement_game_test*'
-        runDir lobbyMovementRunDir.absolutePath
-    }
-}
-
-// Round-1 native protocol proof: cannot share a server with fixtures that replace production services.
-def lobbyFoundationRunDir = rootProject.file(".local/lobby-foundation/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushLobbyFoundation').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true'
-                || ['hardrushTenRounds', 'hardrushIdentityRuntime', 'hardrushLobbyRuntime', 'hardrushRecovery',
-                    'hardrushStorageReserve', 'hardrushLobbyMovement', 'hardrushCelebration'].any {
-                    providers.gradleProperty(it).orNull == 'true'
-                }) throw new GradleException('Lobby foundation requires competition mode and its own isolated run')
-        vmArg '-Dhardrush.test.lobbyFoundation=true'
-        vmArg '-Dhardrush.round.initialMode=normal'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:lobby_foundation_game_test*'
-        runDir lobbyFoundationRunDir.absolutePath
-    }
-}
-
-// Round-2 spatial human entry owns the production lobby and must run alone.
-def humanEntryRunDir = rootProject.file(".local/lobby-human-entry/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushHumanEntry').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true' || ['hardrushTenRounds', 'hardrushIdentityRuntime',
-                'hardrushLobbyRuntime', 'hardrushRecovery', 'hardrushStorageReserve', 'hardrushLobbyMovement', 'hardrushCelebration',
-                'hardrushLobbyFoundation'].any { providers.gradleProperty(it).orNull == 'true' })
-            throw new GradleException('Human entry requires competition mode and its own isolated run')
-        vmArg '-Dhardrush.test.humanEntry=true'
-        vmArg '-Dhardrush.round.initialMode=normal'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:human_entry_game_test*'
-        runDir humanEntryRunDir.absolutePath
-    }
-}
-
-// Workshop drafts and builder bodies on the production lifecycle and protection binding.
-def workshopRunDir = rootProject.file(".local/lobby-workshop/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushWorkshop').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true') throw new GradleException('Workshop requires competition mode')
-        vmArg '-Dhardrush.test.workshop=true'
-        vmArg '-Dhardrush.round.initialMode=normal'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:workshop_game_test*'
-        runDir workshopRunDir.absolutePath
-    }
-}
-
-// Every -Phardrush<Suite>=true switch that selects a dedicated GameTest suite, in one place: a new suite goes into
-// exactly one of these two lists. A single production runtime suite owns each JVM; every launch receives a new directory.
-def isolatedSuites = ['hardrushParticipationExit', 'hardrushAdminSpectator', 'hardrushTenRounds', 'hardrushCelebration', 'hardrushStorageReserve', 'hardrushRecovery',
-    'hardrushIdentityRuntime', 'hardrushLobbyRuntime', 'hardrushLobbyMovement', 'hardrushLobbyFoundation', 'hardrushHumanEntry', 'hardrushPersonalHunt', 'hardrushCreeperUnlock', 'hardrushFullFlow', 'hardrushStabilization',
-    'hardrushLobbyAdmin', 'hardrushWorkshop']
-if (isolatedSuites.count { providers.gradleProperty(it).orNull == 'true' } > 1)
-    throw new GradleException('Production runtime suites must use separate isolated JVMs')
-// The other suites: fixtures filtered in the default fresh storage, and runtimes with their own storage that are not part
-// of the check above.
-def otherSuites = ['hardrushDuskPact', 'hardrushRevivalTotems', 'hardrushTotemDrops', 'hardrushTotemSave', 'hardrushTotemTab',
-    'hardrushCombatDeparture']
-def allSuites = isolatedSuites + otherSuites
-
-// Headless lobby pack build (docs/plan/建筑清单与大厅包构建.md 2), started by scripts/lobby-pack.py with the source
-// directory's absolute path. It needs no competition runtime and owns its JVM; without the property its test does nothing.
-def lobbyPackRunDir = rootProject.file(".local/lobby-pack/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    def lobbyPack = providers.gradleProperty('hardrushLobbyPack').orNull
-    if (lobbyPack != null) {
-        if ((allSuites + 'hardrushCompetition').any { providers.gradleProperty(it).orNull == 'true' }
-                || providers.gradleProperty('hardrushGameTestFilter').isPresent())
-            throw new GradleException('The lobby pack build runs alone, without -PhardrushCompetition=true or any other suite')
-        def source = new File(lobbyPack)
-        if (!source.isAbsolute() || !source.isDirectory())
-            throw new GradleException("-PhardrushLobbyPack must be the absolute path of a lobby pack source directory: ${lobbyPack}")
-        vmArg "-Dhardrush.test.lobbyPack=${source.toPath().normalize()}"
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:lobby_pack_build_game_test*'
-        runDir lobbyPackRunDir.absolutePath
-    }
-}
-def participationExitRunDir = rootProject.file(".local/participation-exit/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushParticipationExit').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true')
-            throw new GradleException('Participation exit regression requires -PhardrushCompetition=true')
-        vmArg '-Dhardrush.test.participationExit=true'
-        vmArg '-Dhardrush.round.initialMode=normal'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:participation_exit_game_test*'
-        runDir participationExitRunDir.absolutePath
-    }
-}
-def adminSpectatorRunDir = rootProject.file(".local/admin-spectator/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushAdminSpectator').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true')
-            throw new GradleException('Administrative spectator regression requires -PhardrushCompetition=true')
-        vmArg '-Dhardrush.test.adminSpectator=true'
-        vmArg '-Dhardrush.round.initialMode=normal'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:administrative_spectator_game_test*'
-        runDir adminSpectatorRunDir.absolutePath
-    }
-}
-def personalHuntRunDir = rootProject.file(".local/personal-hunt/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushPersonalHunt').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true') throw new GradleException('Personal hunt requires competition mode')
-        vmArg '-Dhardrush.test.personalHunt=true'
-        def fault = providers.gradleProperty('hardrushPersonalHuntFault').orElse('adapter').get()
-        if (!['adapter', 'storage'].contains(fault)) throw new GradleException('Unknown personal hunt fault scenario')
-        vmArg "-Dhardrush.test.personalHuntFault=${fault}"
-        vmArg '-Dhardrush.round.initialMode=hardcore'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:personal_hunt_game_test*'
-        runDir personalHuntRunDir.absolutePath
-    }
-}
-
-// Paid creeper booths and tickets (docs/plan/苦力怕付费解锁.md) on a real hardcore round.
-def creeperUnlockRunDir = rootProject.file(".local/creeper-unlock/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushCreeperUnlock').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true') throw new GradleException('Creeper unlock requires competition mode')
-        vmArg '-Dhardrush.test.creeperUnlock=true'
-        vmArg '-Dhardrush.round.initialMode=hardcore'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:creeper_unlock_game_test*'
-        runDir creeperUnlockRunDir.absolutePath
-    }
-}
-
-// Round 4: full player flow, isolated from every other runtime fixture.
-def fullFlowRunDir = rootProject.file(".local/lobby-full-flow/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushFullFlow').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true') throw new GradleException('Full flow requires competition mode')
-        vmArg '-Dhardrush.test.fullFlow=true'
-        def fault = providers.gradleProperty('hardrushFullFlowFault').orElse('none').get()
-        if (!['none','revival'].contains(fault)) throw new GradleException('Unknown full-flow fault')
-        vmArg "-Dhardrush.test.fullFlowFault=${fault}"
-        vmArg '-Dhardrush.round.initialMode=hardcore'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:full_flow_game_test*'
-        runDir fullFlowRunDir.absolutePath
-    }
-}
-
-// Round 5 owns the production camp, twenty native connections and sequential worlds.
-def stabilizationRunDir = rootProject.file(".local/lobby-stabilization/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushStabilization').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true') throw new GradleException('Stabilization requires competition mode')
-        vmArg '-Dhardrush.test.stabilization=true'
-        vmArg '-Dhardrush.round.initialMode=hardcore'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:stabilization_game_test*'
-        runDir stabilizationRunDir.absolutePath
-    }
-}
-
-// Installing and rolling back lobby packs replaces the production lobby dimension: its own JVM.
-def lobbyAdminRunDir = rootProject.file(".local/lobby-admin/${UUID.randomUUID()}")
-loom.runs.named('gameTest') {
-    if (providers.gradleProperty('hardrushLobbyAdmin').orNull == 'true') {
-        if (providers.gradleProperty('hardrushCompetition').orNull != 'true') throw new GradleException('Lobby admin requires competition mode')
-        vmArg '-Dhardrush.test.lobbyAdmin=true'
-        vmArg '-Dhardrush.round.initialMode=normal'
-        vmArg '-Dfabric-api.gametest.filter=hardrush-gametest:lobby_admin_game_test*'
-        runDir lobbyAdminRunDir.absolutePath
-    }
-}
-
 apply from: rootProject.file('gradle/test-server.gradle')
+
