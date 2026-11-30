@@ -109,11 +109,6 @@ description: 仅当用户明确要求把任务委派给子代理（例如“这�
 - 回来后确认 `touchedFiles` 为空。Cursor 的只读靠 plan 模式，没有沙箱兜底，尤其要查。`cursor-delegate` 的派发可以加 `--stall-timeout 10m`，防止它卡住不退出。
 - 只读沙箱里跑不了 Gradle，所以不要让外部评审者运行构建或测试；需要的验收输出由你先跑好，把结论写进任务书。
 - 追问同一个评审者时用 `--session <threadId>` 续聊，只写增量。
-- relay 报 `project fleet config is not trusted` 时：仓库里的 lane 配置要在每个克隆、每个 worktree 里各批准一次，改动过之后也要重新批准。先看 `git diff main -- .delegate/config.json`：没有差异就直接运行下面的命令批准，并在汇报里提一句；有差异就先让用户看过差异，同意后再批准。
-
-  ```bash
-  node .claude/skills/delegate-skills/delegate-setup/scripts/config.mjs write --scope project --cwd . .delegate/config.json
-  ```
 
 ## 任务书必须写明
 
