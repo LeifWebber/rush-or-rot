@@ -34,6 +34,10 @@ public enum Refusal {
     HUNT_FULL,
     /** An administrator paused the race; monsters wait in the camp until it resumes. */
     PAUSED,
+    /** The witch's totem trade needs more net spending at her first ({@link TotemTrade#SPENT_THRESHOLD}). */
+    TOTEM_SPENT_SHORT,
+    /** The witch has no revival totem in stock to trade. */
+    TOTEM_OUT_OF_STOCK,
     /** Any other rule rejection; the caller supplies the wording for its own context. */
     REJECTED;
 

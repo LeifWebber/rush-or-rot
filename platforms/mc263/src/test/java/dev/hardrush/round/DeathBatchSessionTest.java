@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class DeathBatchSessionTest {
+    private static final dev.hardrush.core.round.TotemPlace PLACE = new dev.hardrush.core.round.TotemPlace("minecraft:overworld", 0, 64, 0);
+
     @TempDir Path temp;
     final UUID round = UUID.randomUUID(), hunter = UUID.randomUUID(), victim = UUID.randomUUID();
     final AtomicLong clock = new AtomicLong();
@@ -62,8 +64,8 @@ class DeathBatchSessionTest {
             var cause = new CombatEvent(round, UUID.randomUUID(), batch, 1, victim, Optional.of(origin),
                     CombatEvent.Attribution.HUMAN, "minecraft:player_attack", Optional.of(hunter), Optional.of(hunter),
                     20, true, clock.get());
-            assertTrue(session.captureDeath(round, victim, 1, 0, batch, cause.origin(), false, Optional.of(token)));
-            assertFalse(session.captureDeath(round, victim, 1, 0, batch, cause.origin(), false, Optional.of(UUID.randomUUID())),
+            assertTrue(session.captureDeath(round, victim, 1, 0, batch, cause.origin(), false, Optional.of(new dev.hardrush.core.round.TotemDropSpot(token, PLACE))));
+            assertFalse(session.captureDeath(round, victim, 1, 0, batch, cause.origin(), false, Optional.of(new dev.hardrush.core.round.TotemDropSpot(UUID.randomUUID(), PLACE))),
                     "The same death is captured once; a second drop would not be registered");
             session.captureLethalEvidence(cause);
             session.finishDamageBatch(round, batch);
@@ -110,6 +112,38 @@ class DeathBatchSessionTest {
             assertTrue(saved.looseTotems().isEmpty());
             assertEquals(1, store.participantRecord(round, hunter).orElseThrow().revivalCount());
             assertEquals(1, store.participantRecord(round, victim).orElseThrow().deathCount());
+        }
+    }
+
+    @Test void aCapturedHeadSurvivesTheEvidenceAndIsDroppedAndTakenThroughTheSession() throws Exception {
+        Path path = seed();
+        var head = new Trophy(UUID.randomUUID(), victim, "Human", 1, "overworld", 100, "\"epitaph\"", "");
+        try (var session = open(path)) {
+            UUID batch = UUID.randomUUID();
+            assertTrue(session.captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false, Optional.empty(),
+                    Optional.empty(), Optional.of(head)));
+            session.captureLethalEvidence(lethal(batch));
+            session.finishDamageBatch(round, batch);
+            pump(() -> !session.mutationPending());
+            assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
+            assertEquals(List.of(head), session.snapshot().orElseThrow().participants().get(hunter).trophies().held());
+            var dropped = new AtomicReference<RoundSession.Reply>();
+            session.requestTrophyDrop(round, hunter, 1, 1, head.id(), dropped::set);
+            pump(() -> dropped.get() != null);
+            assertTrue(dropped.get().success(), dropped.get().message());
+            assertEquals(Trophies.NONE, session.snapshot().orElseThrow().participants().get(hunter).trophies());
+            var again = new AtomicReference<RoundSession.Reply>();
+            session.requestTrophyDrop(round, hunter, 1, 1, head.id(), again::set);
+            pump(() -> again.get() != null);
+            assertFalse(again.get().success(), "A head already dropped is not there to drop");
+            var taken = new AtomicReference<RoundSession.Reply>();
+            session.requestTrophyPickup(round, hunter, 1, 1, head, taken::set);
+            pump(() -> taken.get() != null);
+            assertTrue(taken.get().success(), taken.get().message());
+        }
+        try (var store = new SqliteRoundStore(path)) {
+            var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
+            assertEquals(List.of(head), saved.participants().get(hunter).trophies().held());
         }
     }
 

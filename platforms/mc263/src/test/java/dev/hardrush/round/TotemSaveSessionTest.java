@@ -16,6 +16,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** {@link RoundSession#captureTotemSave}: the synchronous booking of an in-place revival (docs/plan/复生图腾掉落.md 2.5). */
 class TotemSaveSessionTest {
+    private static final dev.hardrush.core.round.TotemPlace PLACE = new dev.hardrush.core.round.TotemPlace("minecraft:overworld", 0, 64, 0);
+
     @TempDir Path temp;
     final UUID round = UUID.randomUUID(), hunter = UUID.randomUUID(), human = UUID.randomUUID(), rival = UUID.randomUUID();
     final AtomicLong clock = new AtomicLong();
@@ -152,7 +154,7 @@ class TotemSaveSessionTest {
                 if (session.committedEventType().startsWith("TOTEM_SAVE")) seen.add(session.totemSaveDropInFlight(token));
                 committed.add(session.committedEventType());
             });
-            assertTrue(session.captureTotemSave(round, human, 1, Optional.of(hit), Optional.of(token)));
+            assertTrue(session.captureTotemSave(round, human, 1, Optional.of(hit), Optional.of(new dev.hardrush.core.round.TotemDropSpot(token, PLACE))));
             assertTrue(session.totemSaveDropInFlight(token), "In flight until its save commits");
             assertFalse(session.totemSaveDropInFlight(unknown));
             pump(() -> !session.mutationPending() && session.pendingTotemSaves(human) == 0);
@@ -161,7 +163,7 @@ class TotemSaveSessionTest {
             var after = session.snapshot().orElseThrow();
             assertEquals(1, after.participants().get(human).revivalCharges());
             assertEquals(0, after.participants().get(rival).revivalCharges(), "The attacker earns nothing by itself");
-            assertEquals(new LooseTotem(human, 1, LooseTotem.Source.HUMAN, Optional.of(rival), after.looseTotems().get(token).droppedAtChallengeNanos()),
+            assertEquals(new LooseTotem(human, 1, LooseTotem.Source.HUMAN, Optional.of(rival), after.looseTotems().get(token).droppedAtChallengeNanos(), PLACE),
                     after.looseTotems().get(token));
         }
     }
@@ -173,7 +175,7 @@ class TotemSaveSessionTest {
             UUID batch = UUID.randomUUID(), token = UUID.randomUUID();
             assertTrue(session.captureDeath(round, human, 1, 0, batch, Optional.empty(), false, Optional.empty()));
             session.finishDamageBatch(round, batch);
-            assertTrue(session.captureTotemSave(round, human, 1, Optional.of(hit), Optional.of(token)));
+            assertTrue(session.captureTotemSave(round, human, 1, Optional.of(hit), Optional.of(new dev.hardrush.core.round.TotemDropSpot(token, PLACE))));
             pump(() -> !session.mutationPending() && saves().contains("TOTEM_SAVE_VOID"));
             assertFalse(session.totemSaveDropInFlight(token));
             assertTrue(session.snapshot().orElseThrow().looseTotems().isEmpty());

@@ -84,6 +84,8 @@ public final class RoundRuntime {
                 instanceof dev.hardrush.core.round.TotemDrop.Release.ToMonster)) return;
         if (profiles.keepBelongings(player, round.roundId(), participant.lifeSequence())) KEPT.add(player);
     }
+
+    /** What camp tells the dead human, judged by the same {@code release} that decided its head. */
     private static final Map<MinecraftServer, Map<java.util.UUID, String>> ADMITTED = new IdentityHashMap<>();
     /** Player → round whose life began after the challenge started. In memory; after a restart, challenge time decides. */
     private static final Map<MinecraftServer, Map<java.util.UUID, java.util.UUID>> LATE_ENTRANTS = new IdentityHashMap<>();
@@ -188,7 +190,8 @@ public final class RoundRuntime {
                 return player != null && session.snapshot().filter(round -> round.roundId().equals(tag.roundId())).isPresent()
                         && canReceiveBook(player);
             }, new BookInventorySaver(server)), MonotonicClock.system()));
-            session.onCommitted((before, after) -> applyPlayers(server, before, after));
+            session.onCommitted((before, after) -> applyPlayers(server, session.committedEventType(), before, after));
+            session.totemAttendance(round -> dev.hardrush.revival.TotemDrops.attended(server, round));
             session.onRecordsChanged(() -> refreshTab(server, true));
             ProgressRuntime.configure(server, player -> {
                 var round = session.view().orElse(null);
@@ -374,6 +377,12 @@ public final class RoundRuntime {
                 // Every phase, including rotation and settling, so a round's end clears the list at once.
                 try { dev.hardrush.revival.TotemTab.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Revival totem TAB update failed", error); }
+                // Every phase too, so the end of a round, a return to the lobby or a camp body sheds the totems' luck at once.
+                try { dev.hardrush.revival.TotemLuck.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("Revival totem luck update failed", error); }
+                // Every phase too, so a round's end, a change of dimension or a camp body takes the totems' bowties away at once.
+                try { dev.hardrush.locator.TotemWaypoints.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("Revival totem waypoint update failed", error); }
                 // Observers follow the same committed phase; their hints also feed the action bar.
                 try {
                     dev.hardrush.observe.Observation.tick(server);
@@ -417,6 +426,8 @@ public final class RoundRuntime {
         });
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (!(entity instanceof ServerPlayer player)) return;
+            // Taken for every death, like the credit below, so that the next one never reads this one's.
+            var epitaph = dev.hardrush.death.DeathNarration.takeEpitaph(player);
             // Resolved for every death so that the next body never inherits this one's memory.
             var killCredit = CombatRuntime.killCredit(player.level(), player, source);
             var session = SESSIONS.get(player.level().getServer());
@@ -433,17 +444,31 @@ public final class RoundRuntime {
                 if (profiles != null) profiles.holdDeath(player);
                 // Every ended human life releases a revival totem; one no monster earned drops at the body, judged now as
                 // the engine will on commit.
-                var drop = dev.hardrush.revival.TotemDrops.prepare(player, round, killCredit);
+                var drop = dev.hardrush.revival.TotemDrops.prepareDrop(player, round, killCredit);
+                // The mark is taken whatever the capture says, so a later death of the same body never reads it.
+                boolean kept = KEPT.remove(player);
+                var release = dev.hardrush.core.round.TotemDrop.release(round, player.getUUID(), killCredit).orElse(null);
+                // Only provisions: whether the head goes to the monster is the engine's own judgement on commit.
+                var trophy = release instanceof dev.hardrush.core.round.TotemDrop.Release.ToMonster
+                        ? dev.hardrush.revival.TrophyHead.of(player,
+                                session.view().filter(view -> view.roundId().equals(round.roundId())).orElse(round),
+                                epitaph.map(dev.hardrush.death.DeathNarration.Epitaph::message)
+                                        .orElseGet(() -> dev.hardrush.revival.TrophyHead.plainEpitaph(participant.name())))
+                        : Optional.<dev.hardrush.core.round.Trophy>empty();
+                // Reported first: the batch may commit before captureDeath returns.
+                var report = new dev.hardrush.lobby.CampArrivals.DeathReport(round.roundId(), player.getUUID(),
+                        participant.lifeSequence(), killCredit, kept,
+                        epitaph.filter(dev.hardrush.death.DeathNarration.Epitaph::avenged).isPresent(), player.connection);
+                boolean reported = dev.hardrush.lobby.CampArrivals.report(player.level().getServer(), report);
                 boolean captured = session.captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(),
                         participant.monsterDeploymentSequence(), CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
-                        false, drop);
-                drop.ifPresent(token -> dev.hardrush.revival.TotemDrops.captured(player, round.roundId(), token, captured));
+                        false, drop, Optional.empty(), trophy);
+                if (reported && !captured) dev.hardrush.lobby.CampArrivals.withdraw(player.level().getServer(), report);
+                drop.ifPresent(spot -> dev.hardrush.revival.TotemDrops.captured(player, round.roundId(), spot.token(), captured));
                 // A monster back in the camp learns what its cloud or slimes did; the totem would otherwise come from nowhere.
                 if (captured) killCredit.ifPresent(credit -> dev.hardrush.monster.MonsterLegacy.killed(
                         player.level().getServer(), credit, player, drop.isEmpty()));
-                // Nothing lies where a life that kept its belongings fell, so there is nothing to point back at. The mark is
-                // taken whatever the capture says, so a later death of the same body never reads it.
-                boolean kept = KEPT.remove(player);
+                // Nothing lies where a life that kept its belongings fell, so there is nothing to point back at.
                 if (captured && !kept) dev.hardrush.revival.FallenCompass.died(player, round.roundId(), participant.lifeSequence());
             } else if (participant != null && participant.role() == ParticipantRole.MONSTER_DEPLOYED
                     && RoundWorldBundle.owns(player.level())) {
@@ -672,7 +697,7 @@ public final class RoundRuntime {
                 : dev.hardrush.notice.Notices.name(winner.name()) + " 击败了末影龙，挑战成功！" + time);
     }
 
-    private static void applyPlayers(MinecraftServer server, RoundSnapshot before, RoundSnapshot after) {
+    private static void applyPlayers(MinecraftServer server, String eventType, RoundSnapshot before, RoundSnapshot after) {
         dev.hardrush.participation.ParticipationControl.reconcile(server);
         for (var p : after.participants().values()) {
             var previous = before.participants().get(p.id());
@@ -685,8 +710,9 @@ public final class RoundRuntime {
         refreshTab(server, true);
         dev.hardrush.pact.DuskPactRuntime.tick(server);
         if (before.result() == null && CelebrationRuntime.successful(after)) CelebrationRuntime.start(server, after);
-        dev.hardrush.revival.TotemDrops.onCommitted(server, before, after);
+        dev.hardrush.revival.TotemDrops.onCommitted(server, eventType, before, after);
         LobbyRuntime.onCommitted(server, before, after);
+        dev.hardrush.lobby.MonsterShop.onCommitted(server, before, after);
         if (!before.roundId().equals(after.roundId())) {
             CelebrationRuntime.nextRound(server);
             WORLDS.remove(server);

@@ -213,10 +213,14 @@ def gameTestSuites = [
     // In-place revival by a held revival totem binds the combat runtime to the test world, so it never runs beside
     // other fixtures.
     totemSave        : [filter: 'totem_save_game_test*'],
+    // The totems' luck and looting script the one revival totem binding of the server, so they never run beside
+    // the projection fixtures; the item check of the same class also runs in the baseline.
+    totemBlessing    : [filter: 'totem_blessing_game_test*'],
     duskPact         : [flag: false, filter: 'dusk_pact_game_test*'],
     revivalTotems    : [flag: false, filter: 'revival_totem_game_test*'],
     totemDrops       : [flag: false, filter: 'totem_drop_game_test*'],
     totemTab         : [flag: false, filter: 'totem_tab_game_test*'],
+    totemWaypoints   : [flag: false, filter: 'totem_waypoint_game_test*'],
 ]
 def baselineStorage = 'baseline-check'
 def gameTestFilterArg = '-Dfabric-api.gametest.filter=hardrush-gametest:'
@@ -274,6 +278,9 @@ tasks.register('checkAcceptedEula') {
 loom.runs.named('gameTest') {
     def suite = selectedSuite == null ? null : gameTestSuites[selectedSuite]
     runDir rootProject.file(".local/${suite?.storage ?: baselineStorage}/${UUID.randomUUID()}").absolutePath
+    // Without a limit the JVM takes up to a quarter of the host's memory, and several GameTest JVMs run side by side
+    // (scripts/gametest.py). The baseline, the largest of them, keeps about 2 GB of its heap in use.
+    vmArg '-Xmx3G'
     if (suite != null) {
         suiteVmArgs(selectedSuite, providers.gradleProperty("${suiteSwitch(selectedSuite)}Fault").orNull).each { vmArg it }
     }

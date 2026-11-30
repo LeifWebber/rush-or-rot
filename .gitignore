@@ -12,6 +12,8 @@
 *.log
 **/node_modules/
 .codex/config.toml
+# Worktrees of parallel Claude Code sessions; untracked here, they fail the clean-tree check of a PR review
+.claude/worktrees/
 **/__pycache__/
 
 /test-server/

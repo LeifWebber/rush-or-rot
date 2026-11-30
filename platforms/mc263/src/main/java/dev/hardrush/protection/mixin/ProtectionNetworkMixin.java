@@ -52,7 +52,7 @@ public abstract class ProtectionNetworkMixin {
                 }
             }
             case DROP_ITEM, DROP_ALL_ITEMS -> {
-                // Monster coins are the only lobby items that may be thrown.
+                // Monster coins and victims' heads are the only lobby items that may be thrown.
                 if (ProtectionRuntime.protectedEntity(player)
                         && !CampTransfers.is(player.getInventory().getSelectedItem())) {
                     dev.hardrush.revival.RevivalTotems.refuse(player, player.getInventory().getSelectedItem());

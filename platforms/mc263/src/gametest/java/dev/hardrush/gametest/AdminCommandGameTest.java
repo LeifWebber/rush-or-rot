@@ -399,7 +399,7 @@ public final class AdminCommandGameTest {
         players.put(monster, monster(monster, "Monster", Map.of(human, 45_000_000_000L)));
         var live = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.NONE, 5, 0, players, false, true, null);
         var rescue = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RESCUE, PauseReason.ADMIN, 5, 30_000_000_000L,
-                players, false, true, null, Map.of(), true);
+                players, false, true, null, Map.of(), true, 0);
         var dialogs = new ArrayList<net.minecraft.server.dialog.Dialog>();
         for (var round : java.util.List.of(live, rescue)) {
             dialogs.add(dev.hardrush.admin.AdminPanel.mainDialog(round, round, true));

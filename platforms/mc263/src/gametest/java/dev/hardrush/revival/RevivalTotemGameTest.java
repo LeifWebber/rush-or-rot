@@ -120,7 +120,7 @@ public final class RevivalTotemGameTest {
             access.set(round, f.player, ParticipantRole.MONSTER_LOBBY, 1, 5, 0, true);
             RevivalTotems.refresh(f.player);
             test.assertTrue(offhand(f.player) == 5 && total(f.player) == 5, "A holder change keeps the count");
-            test.assertValueEqual(lore(f.player.getOffhandItem(), 0), "站上营地北侧祭坛的金块 4 秒复生", "The description follows the holder");
+            test.assertValueEqual(lore(f.player.getOffhandItem(), 0), "站上祭坛 4 秒，重返人间", "The description follows the holder");
             test.assertValueEqual(lore(f.player.getOffhandItem(), 1), "每个图腾复生一次，复生后空手出发，其余图腾随身带走",
                     "The camp line says the other totems come along");
             test.assertValueEqual(lore(f.player.getOffhandItem(), 2), "不能丢弃或放进容器 · 本轮结束时清空", "Third camp line");
@@ -175,7 +175,7 @@ public final class RevivalTotemGameTest {
         TestTeardown.atEnd(test, f::close);
         test.startSequence().thenWaitUntil(f::awaitArena).thenExecute(() -> {
             var inventory = f.player.getInventory();
-            inventory.setItem(0, RevivalTotems.held(new Identity(UUID.randomUUID(), ParticipantRole.HUMAN_ACTIVE, 1, 0), 3, 3));
+            inventory.setItem(0, RevivalTotems.held(f.level.registryAccess(), new Identity(UUID.randomUUID(), ParticipantRole.HUMAN_ACTIVE, 1, 0), 3, 3));
             f.select(0);
 
             // Q and Ctrl+Q, Q over an inventory slot, a cursor stack dropped outside the window, any direct drop.

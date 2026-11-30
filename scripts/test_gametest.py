@@ -2,9 +2,12 @@
 """Target selection and verdicts of the GameTest runner; no Gradle, server or filesystem fixture required."""
 
 from pathlib import Path
+from unittest.mock import patch
 import contextlib
 import io
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -86,6 +89,72 @@ class VerdictTest(unittest.TestCase):
     def test_a_stopped_run_fails_whatever_it_logged(self):
         self.assertEqual((False, 'stopped: still running after 600s'),
                          gametest.verdict(log('(Minecraft) All 3 required tests passed :)'), 0, 'still running after 600s')[:2])
+
+
+class SlotsTest(unittest.TestCase):
+    def test_the_machine_offers_only_its_slots_and_a_released_one_is_free_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            slots = gametest.Slots(directory, 2)
+            first, second = slots.take(), slots.take()
+            self.addCleanup(os.close, second)
+            # Another checkout's runner sees the same files.
+            self.assertIsNone(gametest.Slots(directory, 2).take())
+            os.close(first)
+            third = slots.take()
+            self.addCleanup(os.close, third)
+            self.assertIsNotNone(third)
+
+    def test_a_slot_stays_taken_for_as_long_as_the_process_it_was_handed_to_lives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            slots = gametest.Slots(directory, 1)
+            slot = slots.take()
+            child = subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE, pass_fds=(slot,))
+            os.close(slot)  # The runner lets go, as Run does; a runner that died would have done the same.
+            try:
+                self.assertIsNone(slots.take())
+            finally:
+                child.communicate()
+            freed = slots.take()
+            self.assertIsNotNone(freed)
+            os.close(freed)
+
+    def test_the_slot_count_comes_from_the_environment_and_must_be_positive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {gametest.SLOT_COUNT_VARIABLE: '5'}):
+                self.assertEqual(5, gametest.Slots(directory).count)
+            for value in ('0', 'many'):
+                with patch.dict(os.environ, {gametest.SLOT_COUNT_VARIABLE: value}), self.assertRaisesRegex(ValueError, 'positive'):
+                    gametest.Slots(directory)
+
+    def test_a_target_waits_for_a_slot_instead_of_starting_beside_a_full_machine(self):
+        class Finished:
+            """A run that already ended and passed."""
+            def __init__(self, spec, target, slot):
+                self.target, self.process = target, self
+                os.close(slot)
+
+            def poll(self):
+                return 0
+
+            def finish(self, stopped, keep):
+                return True
+
+        with tempfile.TemporaryDirectory() as directory:
+            slots = gametest.Slots(directory, 1)
+            taken = slots.take()
+
+            def another_run_ends(_):
+                nonlocal taken
+                if taken is not None and sleeps.call_count == 3:
+                    os.close(taken)
+                    taken = None
+
+            with patch.object(gametest, 'Run', Finished), patch.object(gametest.time, 'sleep', side_effect=another_run_ends) as sleeps, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                failed = gametest.run_all(SPEC, [gametest.resolve(SPEC, 'baseline'), gametest.resolve(SPEC, 'lobbyRuntime')], 2, 600, False, slots)
+            self.assertEqual([], failed)
+            self.assertEqual(['WAIT baseline: every GameTest slot of this machine is busy (1); it starts when another run ends',
+                              'RUN  baseline', 'RUN  lobbyRuntime'], output.getvalue().splitlines())
 
 
 class PruneTest(unittest.TestCase):

@@ -18,6 +18,8 @@ import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.DragonDeathArbiter;
 import dev.hardrush.core.round.RoundDeath;
+import dev.hardrush.core.round.TotemDropSpot;
+import dev.hardrush.core.round.Trophy;
 import dev.hardrush.core.combat.CombatEvent;
 import dev.hardrush.core.combat.CombatOrigin;
 import dev.hardrush.core.combat.CombatEventCodec;
@@ -317,21 +319,30 @@ public final class RoundSession implements AutoCloseable {
     }
 
     /**
-     * As above; {@code dropToken} names the revival totem the adapter is dropping at this death
-     * ({@link RoundDeath#dropToken}). Returns whether the death was taken into a batch: a refused death drops nothing.
+     * As above; {@code drop} names the revival totem the adapter is dropping at this death, and where
+     * ({@link RoundDeath#drop}). Returns whether the death was taken into a batch: a refused death drops nothing.
      * The batch may commit before this returns when it closes at once and the write completes on this thread.
      */
     public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
-            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<UUID> dropToken) {
+            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop) {
         return captureDeath(roundId, playerId, lifeSequence, deploymentSequence, batchId, killCredit, recentlyHurtByPlayer,
-                dropToken, Optional.empty());
+                drop, Optional.empty());
     }
 
     /** As above; {@code detonation} is present when a deployed creeper died in its own blast ({@link RoundDeath#detonation}). */
     public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
-            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<UUID> dropToken,
+            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop,
             Optional<RoundDeath.Detonation> detonation) {
-        Objects.requireNonNull(killCredit); Objects.requireNonNull(dropToken); Objects.requireNonNull(detonation);
+        return captureDeath(roundId, playerId, lifeSequence, deploymentSequence, batchId, killCredit, recentlyHurtByPlayer,
+                drop, detonation, Optional.empty());
+    }
+
+    /** As above; {@code trophy} is the dying human's head, given only if the engine credits a monster ({@link RoundDeath#trophy}). */
+    public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
+            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop,
+            Optional<RoundDeath.Detonation> detonation, Optional<Trophy> trophy) {
+        Objects.requireNonNull(killCredit); Objects.requireNonNull(drop); Objects.requireNonNull(detonation);
+        Objects.requireNonNull(trophy);
         if (engine == null || stopping || state != State.OPEN || !roundId.equals(engine.committed().roundId())
                 || engine.committed().result() != null || terminalQueued) return false;
         var participant = engine.committed().participants().get(playerId);
@@ -343,7 +354,7 @@ public final class RoundSession implements AutoCloseable {
         capturedDeaths.put(playerId, identity);
         UUID batch = batchId == null ? UUID.randomUUID() : batchId;
         var death = new RoundDeath(playerId, lifeSequence, deploymentSequence, Optional.empty(), killCredit, recentlyHurtByPlayer,
-                dropToken, detonation);
+                drop, detonation, trophy);
         boolean taken = deathBatches.computeIfAbsent(batch, ignored -> new LinkedHashMap<>()).putIfAbsent(playerId, death) == null;
         if (batchId == null) finishDamageBatch(roundId, batch);
         return taken;
@@ -359,13 +370,13 @@ public final class RoundSession implements AutoCloseable {
      * the competition is not locked, the player is the committed active human of {@code lifeSequence} and still has a
      * committed charge beyond the saves already in flight. The save then counts as in flight
      * ({@link #pendingTotemSaves}) until its event's commit callback, whether it commits, voids or fails.
-     * {@code dropToken} names the revival totem the adapter drops at the save unless a monster earned it
+     * {@code drop} names the revival totem the adapter drops at the save unless a monster earned it, and where
      * ({@code RoundEngine.proposeTotemSave}); it is {@linkplain #totemSaveDropInFlight in flight} for as long.
      */
     public boolean captureTotemSave(UUID roundId, UUID playerId, int lifeSequence, Optional<CombatOrigin> killCredit,
-            Optional<UUID> dropToken) {
+            Optional<TotemDropSpot> drop) {
         Objects.requireNonNull(roundId); Objects.requireNonNull(playerId); Objects.requireNonNull(killCredit);
-        Objects.requireNonNull(dropToken);
+        Objects.requireNonNull(drop);
         long now = clock.nanoTime();
         if (stopping || state != State.OPEN || !adaptersReady || adminBoundary != null
                 || shutdownBoundary != null && now > shutdownBoundary || events.size() >= EVENT_BUDGET
@@ -379,9 +390,9 @@ public final class RoundSession implements AutoCloseable {
         UUID eventId = UUID.randomUUID();
         // Counted before queueing: the event may apply and even commit inside enqueueAt.
         totemSaves.merge(key, 1, Integer::sum);
-        totemSaveEvents.put(eventId, new TotemSaveEvent(key, dropToken));
+        totemSaveEvents.put(eventId, new TotemSaveEvent(key, drop.map(TotemDropSpot::token)));
         boolean queued = enqueueAt(now, e -> {
-            try { return e.proposeTotemSave(eventId, roundId, playerId, lifeSequence, killCredit, dropToken); }
+            try { return e.proposeTotemSave(eventId, roundId, playerId, lifeSequence, killCredit, drop); }
             catch (RuntimeException error) { releaseTotemSave(eventId); throw error; }
         });
         if (!queued) releaseTotemSave(eventId);
@@ -916,7 +927,7 @@ public final class RoundSession implements AutoCloseable {
         engine = RoundEngine.restoreForRecovery(loaded.snapshot(), this::engineTime);
         nextRules = loaded.nextRules();
         endEntrants = loaded.endEntrants();
-        events.clear(); queuedConnections.clear(); queuedDamage.clear(); queuedMilestones.clear(); requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear();
+        events.clear(); queuedConnections.clear(); queuedDamage.clear(); queuedMilestones.clear(); queuedMoves.clear(); requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear();
         clearTotemSaves();
         terminalCandidate = null; firstDragonId = null; terminalQueued = false;
         evidenceFailure = null; failureBoundary = null; adminBoundary = null;
@@ -1095,6 +1106,16 @@ public final class RoundSession implements AutoCloseable {
     private java.util.Set<UUID> stopAssemblyEligible;
     private final java.util.Set<UUID> restoredReady = new java.util.HashSet<>();
     public void assemblyGuard(java.util.function.Predicate<UUID> guard) { assemblyGuard = Objects.requireNonNull(guard); }
+
+    /**
+     * Drop tokens of the committed round's loose totems someone is near right now (within
+     * {@code TotemExpiry.attendRadius}), asked once a second for the tick; an expired totem with someone near does not
+     * yet return to the witch. The platform installs {@code TotemDrops.attended}; without it nobody is ever near.
+     */
+    private java.util.function.Function<RoundSnapshot, java.util.Set<UUID>> totemAttendance = round -> java.util.Set.of();
+    public void totemAttendance(java.util.function.Function<RoundSnapshot, java.util.Set<UUID>> attendance) {
+        totemAttendance = Objects.requireNonNull(attendance);
+    }
     /** Per-player reservation begins only after the final native position proof has been accepted. */
     public boolean admissionReserved(UUID id) {
         if (pendingTransition == null) return false;
@@ -1170,6 +1191,12 @@ public final class RoundSession implements AutoCloseable {
                 lifeSequence, deploymentSequence, offer, price), reply, "已购买" + offer.title() + "。");
     }
 
+    /** The witch's revival totem trade (issue #110); never a {@link dev.hardrush.core.round.ShopOffer}. */
+    public void requestTotemTrade(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeTotemTrade(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence),
+                reply, "已从女巫处换得复生图腾。");
+    }
+
     public void requestWitchGuideSeen(UUID roundId, UUID playerId, Consumer<Reply> reply) {
         requestAction(() -> engine.proposeWitchGuideSeen(UUID.randomUUID(), roundId, playerId), reply, "女巫的碎碎念已读。");
     }
@@ -1191,6 +1218,18 @@ public final class RoundSession implements AutoCloseable {
                 lifeSequence, deploymentSequence, count), reply, "怪物币已拾取。");
     }
 
+    public void requestTrophyDrop(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
+            UUID trophyId, Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeTrophyDrop(UUID.randomUUID(), roundId, playerId,
+                lifeSequence, deploymentSequence, trophyId), reply, "头颅已丢出。");
+    }
+
+    public void requestTrophyPickup(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
+            Trophy trophy, Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeTrophyPickup(UUID.randomUUID(), roundId, playerId,
+                lifeSequence, deploymentSequence, trophy), reply, "头颅已拾取。");
+    }
+
     /**
      * A human, or a monster out on sortie {@code deploymentSequence}, takes the registered floor totem {@code token};
      * refused (busy, frozen, taken, its own) like any action.
@@ -1200,6 +1239,35 @@ public final class RoundSession implements AutoCloseable {
         requestAction(() -> engine.proposeLooseTotemPickup(UUID.randomUUID(), roundId, token, playerId, lifeSequence,
                 deploymentSequence),
                 reply, "复生图腾已拾取。");
+    }
+
+    /**
+     * The floor totem {@code token} now lies at {@code place} (the void returned it, water carried it, ...). Queued
+     * fire-and-forget like a milestone, once per token and place: a totem no longer registered there by the time the
+     * event applies (taken, returned, its round over, already moved) settles as a plain checkpoint. An unregistered token,
+     * or a frozen competition, is ignored; {@code TotemDrops}' patrol asks again every second until the registration
+     * reads the place.
+     */
+    public void looseTotemMoved(UUID roundId, UUID token, dev.hardrush.core.round.TotemPlace place) {
+        var key = token + "/" + place;
+        if (engine == null || stopping || state != State.OPEN || competitionLocked() || queuedMoves.contains(key)
+                || !engine.committed().roundId().equals(roundId) || !movable(projected(), roundId, token, place)) return;
+        queuedMoves.add(key);
+        if (!enqueueAt(clock.nanoTime(), e -> {
+            queuedMoves.remove(key);
+            return movable(e.committed(), roundId, token, place)
+                    ? e.proposeLooseTotemMoved(UUID.randomUUID(), roundId, token, place)
+                    : e.proposeCheckpoint(UUID.randomUUID(), false);
+        })) queuedMoves.remove(key);
+    }
+
+    // Moves waiting in the event queue, so the drops' once-a-second patrol does not queue the same move twice.
+    private final java.util.Set<String> queuedMoves = new java.util.HashSet<>();
+
+    private static boolean movable(RoundSnapshot round, UUID roundId, UUID token, dev.hardrush.core.round.TotemPlace place) {
+        return round.roundId().equals(roundId)
+                && (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE && round.remainingPhaseNanos() > 0)
+                && round.looseTotem(token).filter(totem -> !totem.place().equals(place)).isPresent();
     }
 
     public void requestVaultOpen(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
@@ -1564,7 +1632,7 @@ public final class RoundSession implements AutoCloseable {
             if (adaptersReady) {
                 var eligible = assemblyGuard == null ? null : engine.committed().participants().keySet().stream()
                         .filter(assemblyGuard).collect(java.util.stream.Collectors.toSet());
-                submit(eligible == null ? engine.proposeAdmissionTick(UUID.randomUUID()) : engine.proposeAdmissionTick(UUID.randomUUID(), eligible));
+                submit(engine.proposeAdmissionTick(UUID.randomUUID(), eligible, java.util.Set.copyOf(totemAttendance.apply(engine.committed()))));
             }
             else submit(engine.proposeCheckpoint(UUID.randomUUID(), false));
         }

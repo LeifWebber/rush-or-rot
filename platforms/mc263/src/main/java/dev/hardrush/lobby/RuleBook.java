@@ -2,11 +2,13 @@ package dev.hardrush.lobby;
 
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.lobby.RuleBookText;
+import dev.hardrush.notice.Notices;
 import java.util.ArrayList;
 import java.util.regex.Pattern;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
 import net.minecraft.network.protocol.game.ClientboundOpenBookPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -38,17 +40,17 @@ public final class RuleBook {
         player.connection.send(new ClientboundSetPlayerInventoryPacket(slot, player.getInventory().getItem(slot).copy()));
     }
 
-    /** Plain text, with each {@code {key:…}} shown as the reader's own binding. */
+    /** Plain text, with each {@code {key:…}} shown as the reader's own binding and the totem's name in its gold. */
     static Component page(String text) {
         MutableComponent out = Component.empty();
         var matcher = KEY.matcher(text);
         int last = 0;
         while (matcher.find()) {
-            out.append(Component.literal(text.substring(last, matcher.start())));
+            out.append(Notices.styled(text.substring(last, matcher.start()), Style.EMPTY));
             out.append(Component.keybind(matcher.group(1)));
             last = matcher.end();
         }
-        out.append(Component.literal(text.substring(last)));
+        out.append(Notices.styled(text.substring(last), Style.EMPTY));
         return out;
     }
 }

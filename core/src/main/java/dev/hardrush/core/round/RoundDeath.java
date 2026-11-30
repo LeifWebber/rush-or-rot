@@ -14,15 +14,19 @@ import java.util.UUID;
  * last attributed hit within {@link dev.hardrush.core.combat.KillCreditMemory#WINDOW_TICKS}. A fall or
  * burn after a player's hit is therefore still that player's kill.
  *
- * <p>{@code dropToken} names the revival totem the adapter dropped at this death because
+ * <p>{@code drop} names the revival totem the adapter dropped at this death, and where, because
  * {@link TotemDrop#release} dropped it in the world when it died; the engine registers it only if that still holds on commit.
  *
  * <p>{@code detonation} is present when a deployed creeper's body was spent in its own blast; it decides whom the
  * defeat locks instead of the kill credit alone (docs/plan/击败锁定与怪物平衡.md §1).
+ *
+ * <p>{@code trophy} is this human's head, prepared by the adapter in case a monster earned the kill; whether one did is
+ * decided by {@link TotemDrop#release} on commit alone.
  */
 public record RoundDeath(UUID playerId, int lifeSequence, int deploymentSequence,
                          Optional<CombatEvent> cause, Optional<CombatOrigin> killCredit,
-                         boolean recentlyHurtByPlayer, Optional<UUID> dropToken, Optional<Detonation> detonation) {
+                         boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop, Optional<Detonation> detonation,
+                         Optional<Trophy> trophy) {
     /**
      * A creeper player's blast that killed its own body.
      *
@@ -33,11 +37,18 @@ public record RoundDeath(UUID playerId, int lifeSequence, int deploymentSequence
         public Detonation { Objects.requireNonNull(quarry); Objects.requireNonNull(igniter); }
     }
 
+    /** A death no head was prepared for. */
+    public RoundDeath(UUID playerId, int lifeSequence, int deploymentSequence,
+                      Optional<CombatEvent> cause, Optional<CombatOrigin> killCredit,
+                      boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop, Optional<Detonation> detonation) {
+        this(playerId, lifeSequence, deploymentSequence, cause, killCredit, recentlyHurtByPlayer, drop, detonation, Optional.empty());
+    }
+
     /** A death that was not a creeper's own blast. */
     public RoundDeath(UUID playerId, int lifeSequence, int deploymentSequence,
                       Optional<CombatEvent> cause, Optional<CombatOrigin> killCredit,
-                      boolean recentlyHurtByPlayer, Optional<UUID> dropToken) {
-        this(playerId, lifeSequence, deploymentSequence, cause, killCredit, recentlyHurtByPlayer, dropToken, Optional.empty());
+                      boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop) {
+        this(playerId, lifeSequence, deploymentSequence, cause, killCredit, recentlyHurtByPlayer, drop, Optional.empty());
     }
 
     /** A death that dropped no revival totem. */
@@ -60,22 +71,31 @@ public record RoundDeath(UUID playerId, int lifeSequence, int deploymentSequence
 
     public RoundDeath {
         Objects.requireNonNull(playerId); Objects.requireNonNull(cause); Objects.requireNonNull(killCredit);
-        Objects.requireNonNull(dropToken); Objects.requireNonNull(detonation);
+        Objects.requireNonNull(drop); Objects.requireNonNull(detonation);
+        Objects.requireNonNull(trophy);
         if (lifeSequence < 1 || deploymentSequence < 0) throw new IllegalArgumentException("Invalid death identity");
         cause.ifPresent(event -> {
             if (!event.lethal() || !event.victimId().equals(playerId)) {
                 throw new IllegalArgumentException("Death cause must be this player's actual lethal event");
             }
         });
+        trophy.ifPresent(head -> {
+            if (!head.victim().equals(playerId)) throw new IllegalArgumentException("A death's trophy must be this player's head");
+        });
     }
 
-    public RoundDeath withDropToken(UUID token) {
+    public RoundDeath withDrop(TotemDropSpot spot) {
         return new RoundDeath(playerId, lifeSequence, deploymentSequence, cause, killCredit, recentlyHurtByPlayer,
-                Optional.of(token), detonation);
+                Optional.of(spot), detonation, trophy);
     }
 
     public RoundDeath withCause(CombatEvent event) {
         return new RoundDeath(playerId, lifeSequence, deploymentSequence, Optional.of(event), killCredit, recentlyHurtByPlayer,
-                dropToken, detonation);
+                drop, detonation, trophy);
+    }
+
+    public RoundDeath withTrophy(Trophy head) {
+        return new RoundDeath(playerId, lifeSequence, deploymentSequence, cause, killCredit, recentlyHurtByPlayer,
+                drop, detonation, Optional.of(head));
     }
 }

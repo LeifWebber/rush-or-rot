@@ -121,7 +121,7 @@ public final class RoundEngine {
         boolean paused = stored.adminPaused() && (phase == RoundPhase.RUNNING || phase == RoundPhase.RESCUE);
         RoundSnapshot restored = new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(),
                 stored.rules(), phase, paused ? PauseReason.ADMIN : pause(phase, players), stored.challengeNanos(), remaining,
-                players, stored.cleanShutdown(), uncertain, stored.result(), stored.looseTotems(), paused);
+                players, stored.cleanShutdown(), uncertain, stored.result(), stored.looseTotems(), paused, stored.witchTotemStock());
         return new RoundEngine(restored, clock);
     }
 
@@ -135,7 +135,7 @@ public final class RoundEngine {
     public static RoundEngine restoreForRecovery(RoundSnapshot stored, MonotonicClock clock) {
         return restore(new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(), stored.rules(),
                 stored.phase(), stored.pauseReason(), stored.challengeNanos(), stored.remainingPhaseNanos(),
-                stored.participants(), false, true, stored.result(), stored.looseTotems()), clock);
+                stored.participants(), false, true, stored.result(), stored.looseTotems(), false, stored.witchTotemStock()), clock);
     }
 
     /** Only a complete, verified world + profile + database checkpoint permits crash continuation. */
@@ -147,7 +147,8 @@ public final class RoundEngine {
         stored.participants().forEach((id, p) -> players.put(id, p.withSession(p.name(), false)));
         return new RoundEngine(new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(),
                 stored.rules(), RoundPhase.RUNNING, PauseReason.NO_ONLINE_HUMANS, stored.challengeNanos(),
-                stored.remainingPhaseNanos(), players, false, true, null, stored.looseTotems(), stored.adminPaused()), clock);
+                stored.remainingPhaseNanos(), players, false, true, null, stored.looseTotems(), stored.adminPaused(),
+                stored.witchTotemStock()), clock);
     }
 
     /** A full checkpoint pauses native simulation; its disk-copy interval is not challenge time. */
@@ -379,7 +380,8 @@ public final class RoundEngine {
         if (before.rules().mode() == GameMode.HARDCORE) {
             for (RoundDeath death : deaths) {
                 TotemDrop.release(before, death).ifPresent(release ->
-                        release(before, players, looseTotems, release, death.playerId(), death.lifeSequence(), death.dropToken()));
+                        release(before, players, looseTotems, release, death.playerId(), death.lifeSequence(),
+                                death.drop(), death.trophy()));
             }
             // Use vanilla's player-damage memory captured at death, including subsequent environmental damage.
             for (RoundDeath death : deaths) {
@@ -419,19 +421,24 @@ public final class RoundEngine {
 
     /**
      * Applies one released totem (docs/plan/复生图腾守恒.md 1.1): a monster's is paid as a kill; a dropped one registers
-     * the adapter's {@code dropToken}, the totem it spawned in the world. Without a token nothing lies there to take.
+     * the adapter's {@code drop}, the totem it spawned in the world, with its place. Without one nothing lies there to take.
+     * A prepared {@code trophy} only ever goes to the monster, and silently to nobody when the round cannot take it: a
+     * death batch never fails over a head.
      */
     private static void release(RoundSnapshot before, Map<UUID, Participant> players, Map<UUID, LooseTotem> looseTotems,
-            TotemDrop.Release release, UUID victim, int life, Optional<UUID> dropToken) {
+            TotemDrop.Release release, UUID victim, int life, Optional<TotemDropSpot> drop, Optional<Trophy> trophy) {
         switch (release) {
             case TotemDrop.Release.ToMonster monster -> {
                 // A human's head is worth its stars, paid before the kill sends the monster home to revive.
                 int stars = Bounty.standing(before.rules(), before.participants(), victim).stars();
                 players.put(monster.owner(), creditCoins(before.rules(), players.get(monster.owner()), MonsterCoins.headBounty(before.rules(), stars)));
+                trophy.filter(head -> !Trophies.full(players) && !Trophies.owned(players, head.id()))
+                        .ifPresent(head -> players.computeIfPresent(monster.owner(),
+                                (id, owner) -> owner.withTrophies(owner.trophies().plusHeld(head))));
                 rewardMonsterKill(before.rules(), players, monster.owner());
             }
-            case TotemDrop.Release.Dropped dropped -> dropToken.ifPresent(token -> looseTotems.putIfAbsent(token,
-                    new LooseTotem(victim, life, dropped.source(), dropped.killer(), before.challengeNanos())));
+            case TotemDrop.Release.Dropped dropped -> drop.ifPresent(spot -> looseTotems.putIfAbsent(spot.token(),
+                    new LooseTotem(victim, life, dropped.source(), dropped.killer(), before.challengeNanos(), spot.place())));
         }
     }
 
@@ -467,19 +474,44 @@ public final class RoundEngine {
                 before.result(), false, before.timingUncertain(), looseTotems);
     }
 
+    /** The event type of {@link #proposeLooseTotemMoved}. */
+    public static final String TOTEM_MOVED = "TOTEM_MOVED";
+
+    /**
+     * The registered loose totem {@code token} now lies at {@code place} (the void returned it, water or a fall carried
+     * it): its registration follows, so who is near it and where the locator bar points read the new place. Nothing else of the
+     * totem changes, and the round's {@link TotemLedger#total} neither. Refused for another round, a round no longer
+     * running or rescuing, or a token that is not registered (taken, returned, or never committed): the platform checks
+     * these against the committed round, which the queued event applies to, and settles anything stale as a checkpoint
+     * instead. Like {@link #proposeThreatMilestone}, and unlike an action, an expired rescue does not refuse it: the
+     * platform cannot see the deadline pass between its check and the event's time, and a stale place harms nothing.
+     */
+    public RoundTransition proposeLooseTotemMoved(UUID eventId, UUID roundId, UUID token, TotemPlace place) {
+        Objects.requireNonNull(eventId); Objects.requireNonNull(roundId);
+        Objects.requireNonNull(token); Objects.requireNonNull(place);
+        RoundSnapshot before = capture();
+        requirePhase(before, RoundPhase.RUNNING, RoundPhase.RESCUE);
+        if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale round for a moved totem");
+        LooseTotem totem = before.looseTotem(token).orElseThrow(() -> new IllegalStateException("Unregistered loose totem"));
+        var looseTotems = new LinkedHashMap<>(before.looseTotems());
+        looseTotems.put(token, totem.movedTo(place));
+        return proposal(eventId, TOTEM_MOVED, before, before.phase(), before.remainingPhaseNanos(), before.participants(),
+                before.result(), false, before.timingUncertain(), looseTotems);
+    }
+
     /**
      * A revival totem already saved this human in the world; the ledger follows. Total by design: the event
      * sits in the adapter's critical queue, so any stale or unqualified state (another round or phase, a
      * changed life, no charge left) commits {@code TOTEM_SAVE_VOID}, which changes no participant, instead of
      * failing. A valid save spends one charge without ending the life and releases one totem as the same hit's death
      * would ({@link TotemDrop#release}): a monster it credits is paid exactly as for killing this human; otherwise
-     * {@code dropToken}, the totem the adapter dropped at the save, is registered for others to take, whether a human
+     * {@code drop}, the totem the adapter dropped at the save and where, is registered for others to take, whether a human
      * forced it out or the environment did. Nothing is registered by a void save, so it leaves no takeable drop.
      */
     public RoundTransition proposeTotemSave(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
-            Optional<CombatOrigin> killCredit, Optional<UUID> dropToken) {
+            Optional<CombatOrigin> killCredit, Optional<TotemDropSpot> drop) {
         Objects.requireNonNull(eventId); Objects.requireNonNull(roundId);
-        Objects.requireNonNull(playerId); Objects.requireNonNull(killCredit); Objects.requireNonNull(dropToken);
+        Objects.requireNonNull(playerId); Objects.requireNonNull(killCredit); Objects.requireNonNull(drop);
         RoundSnapshot before = capture();
         Participant player = before.participants().get(playerId);
         boolean open = before.phase() == RoundPhase.RUNNING
@@ -494,7 +526,7 @@ public final class RoundEngine {
         players.put(playerId, player.spendRevivalCharge());
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
         TotemDrop.release(before, playerId, killCredit).ifPresent(release ->
-                release(before, players, looseTotems, release, playerId, expectedLifeSequence, dropToken));
+                release(before, players, looseTotems, release, playerId, expectedLifeSequence, drop, Optional.empty()));
         return proposal(eventId, "TOTEM_SAVE", before, before.phase(), before.remainingPhaseNanos(), players,
                 before.result(), false, before.timingUncertain(), looseTotems);
     }
@@ -822,7 +854,7 @@ public final class RoundEngine {
         return new RoundSnapshot(base.roundId(), base.sequence(), base.seed(), base.version(), base.rules(), base.phase(),
                 base.pauseReason(), base.challengeNanos(), base.remainingPhaseNanos(),
                 creditDamageCoins(base, roundId, entries), base.cleanShutdown(), base.timingUncertain(), base.result(),
-                base.looseTotems(), base.adminPaused());
+                base.looseTotems(), base.adminPaused(), base.witchTotemStock());
     }
 
     /** A flushed damage batch waiting in the adapter's event queue, credited at its own event time. */
@@ -859,6 +891,37 @@ public final class RoundEngine {
         }
         return monsterProposal(eventId, "SHOP_PURCHASE_" + offer.name(), before, player.withWallet(
                 player.wallet().buy(before.rules(), player.monsterRole(), offer, expectedPrice)));
+    }
+
+    /**
+     * The witch's totem trade (issue #110): a camp monster that has spent {@link TotemTrade#SPENT_THRESHOLD} net at
+     * her pays {@link TotemTrade#PRICE} coin for one revival totem from her stock, and then revives as any holder does.
+     * Refused with {@link Refusal#REVIVAL_FIRST} while it already holds one, {@link Refusal#TOTEM_SPENT_SHORT} before the
+     * threshold (even with nothing in stock), {@link Refusal#TOTEM_OUT_OF_STOCK} and {@link Refusal#NOT_ENOUGH_COINS}.
+     * The totem moves from the stock to the buyer, so {@link TotemLedger#total} is unchanged.
+     */
+    public RoundTransition proposeTotemTrade(UUID eventId, UUID roundId, UUID playerId,
+            int expectedLifeSequence, int expectedDeploymentSequence) {
+        RoundSnapshot before = capture();
+        if (!MonsterCoins.enabled(before.rules())) throw new IllegalStateException("本轮没有开放怪物币商店。");
+        Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
+                expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
+        requireOpenRescue(before);
+        var availability = TotemTrade.availability(before, playerId);
+        var obstacles = availability.obstacles();
+        if (obstacles.contains(TotemTrade.Obstacle.HOLDS_TOTEM)) throw new Refusal.Exception(Refusal.REVIVAL_FIRST, REVIVAL_FIRST);
+        if (obstacles.contains(TotemTrade.Obstacle.SPENT_SHORT)) {
+            throw new Refusal.Exception(Refusal.TOTEM_SPENT_SHORT, "还需在女巫处消费 " + availability.spentShort() + " 币。");
+        }
+        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) throw new Refusal.Exception(Refusal.TOTEM_OUT_OF_STOCK, "女巫手上没有复生图腾。");
+        if (!obstacles.isEmpty() && !obstacles.equals(java.util.Set.of(TotemTrade.Obstacle.NOT_ENOUGH_COINS))) {
+            throw new IllegalStateException("图腾交易现在不可用：" + obstacles);
+        }
+        Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
+        players.put(playerId, player.withWallet(player.wallet().tradeTotem()).addRevivalCharges(1));
+        return proposal(eventId, "TOTEM_TRADE", before, before.phase(), before.remainingPhaseNanos(), players,
+                before.result(), false, before.timingUncertain(), before.looseTotems(), before.adminPaused(),
+                before.witchTotemStock() - 1);
     }
 
     /** The witch's guide was shown to this player; it is shown once per round, across lives. */
@@ -910,6 +973,38 @@ public final class RoundEngine {
         return player;
     }
 
+    /** A camp monster throws one of its heads to the ground, for whichever camp monster takes it ({@link #proposeTrophyPickup}). */
+    public RoundTransition proposeTrophyDrop(UUID eventId, UUID roundId, UUID playerId,
+            int expectedLifeSequence, int expectedDeploymentSequence, UUID trophyId) {
+        Objects.requireNonNull(trophyId);
+        RoundSnapshot before = capture();
+        Participant player = requireTrophyHolder(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence);
+        if (player.trophies().held().stream().noneMatch(trophy -> trophy.id().equals(trophyId)))
+            throw new IllegalStateException("你没有这个头颅。");
+        return monsterProposal(eventId, "TROPHY_DROP", before, player.withTrophies(player.trophies().minusHeld(trophyId)));
+    }
+
+    /** A camp monster takes a head lying in the camp; the adapter knows the heads on the ground, the snapshot does not. */
+    public RoundTransition proposeTrophyPickup(UUID eventId, UUID roundId, UUID playerId,
+            int expectedLifeSequence, int expectedDeploymentSequence, Trophy trophy) {
+        Objects.requireNonNull(trophy);
+        RoundSnapshot before = capture();
+        Participant player = requireTrophyHolder(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence);
+        if (Trophies.owned(before.participants(), trophy.id())) throw new IllegalStateException("这个头颅已有人持有。");
+        if (Trophies.full(before.participants())) throw new IllegalStateException("本轮的头颅数量已达上限。");
+        return monsterProposal(eventId, "TROPHY_PICKUP", before, player.withTrophies(player.trophies().plusHeld(trophy)));
+    }
+
+    /** Rounds without monster coins have heads too, and a monster holding a revival may still hand its own on. */
+    private static Participant requireTrophyHolder(RoundSnapshot before, UUID roundId, UUID playerId,
+            int expectedLifeSequence, int expectedDeploymentSequence) {
+        if (before.rules().mode() != GameMode.HARDCORE) throw new IllegalStateException("仅极限模式有受害者头颅。");
+        Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
+                expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
+        requireOpenRescue(before);
+        return player;
+    }
+
     /** The adapter rolls the native item first; this commit spends the key and keeps the result. */
     public RoundTransition proposeVaultOpen(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
             int expectedDeploymentSequence, ShopOffer key, MonsterWallet.GearSlot slot,
@@ -943,7 +1038,7 @@ public final class RoundEngine {
     }
 
     /** Diagnostic text of {@link Refusal#REVIVAL_FIRST}; player wording lives in the platform layer. */
-    public static final String REVIVAL_FIRST = "你持有复生次数，请先走上营地北侧的复生祭坛站立 4 秒复生。";
+    public static final String REVIVAL_FIRST = "你持有复生次数，请先走上营地的复生祭坛站立 4 秒复生。";
 
     /** In a coin round, a monster holding a revival returns to the race instead of hunting on. */
     private static void requireNoRevival(RulesConfig rules, Participant player) {
@@ -1088,8 +1183,12 @@ public final class RoundEngine {
                 withoutEntitlements(before.participants()), result, false);
     }
 
+    /**
+     * A tick without the platform's guards: no assembly circle and nobody reported near a loose totem. Only the tests
+     * drive it; the platform's tick is {@link #proposeAdmissionTick}.
+     */
     public RoundTransition proposeTick(UUID eventId) {
-        return proposeTick(eventId, false);
+        return proposeTick(eventId, false, null, java.util.Set.of());
     }
 
     /** The world adapter has verified every currently connected player is durably back in the lobby. */
@@ -1102,8 +1201,6 @@ public final class RoundEngine {
         return proposal(eventId, "CELEBRATION_COMPLETE", before, RoundPhase.ROTATING, 0,
                 before.participants(), before.result(), false);
     }
-
-    public RoundTransition proposeAdmissionTick(UUID eventId) { return proposeTick(eventId, true); }
 
     /**
      * Starts the already verified waiting round without its remaining countdown. Admission,
@@ -1318,21 +1415,34 @@ public final class RoundEngine {
         RoundResult result = before.result() == null
                 ? new RoundResult(RoundResult.Kind.ABORTED, null, checkedReason) : before.result();
         return proposal(eventId, "RECOVERY_CLOSE", before, RoundPhase.ROTATING, 0,
-                before.participants(), result, false, true);
+                withoutTrophies(before.participants()), result, false, true);
     }
 
-    /** The server supplies current verified positions immediately before countdown arbitration. */
-    public RoundTransition proposeAdmissionTick(UUID eventId, java.util.Set<UUID> eligible) {
-        return proposeTick(eventId, true, eligible);
+    /**
+     * The platform's once-a-second tick in full. {@code eligible}, when the server guards the assembly circle, holds the
+     * participants verified inside it; {@code null} without such a guard. {@code attendedTotems} holds the drop tokens of
+     * loose totems the platform found someone near ({@link TotemExpiry#attendRadius}); unregistered tokens are ignored.
+     */
+    public RoundTransition proposeAdmissionTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems) {
+        return proposeTick(eventId, true, eligible, Objects.requireNonNull(attendedTotems));
     }
-    private RoundTransition proposeTick(UUID eventId, boolean admissionPending) {
-        return proposeTick(eventId, admissionPending, null);
-    }
-    private RoundTransition proposeTick(UUID eventId, boolean admissionPending, java.util.Set<UUID> eligible) {
+
+
+    /**
+     * Event type of a tick on which at least one loose totem returned to the witch; the returned tokens are those
+     * registered before and not after, and the stock grew by as many.
+     */
+    public static final String TOTEM_RETURN = "TOTEM_RETURN";
+
+    private RoundTransition proposeTick(UUID eventId, boolean admissionPending, java.util.Set<UUID> eligible,
+            java.util.Set<UUID> attendedTotems) {
         RoundSnapshot before = capture();
         RoundPhase phase = before.phase();
         long remaining = before.remainingPhaseNanos();
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
+        var looseTotems = new LinkedHashMap<>(before.looseTotems());
+        int returned = phase == RoundPhase.RUNNING && TotemExpiry.enabled(before.rules())
+                ? expireLooseTotems(before, looseTotems, attendedTotems) : 0;
         if (phase == RoundPhase.COUNTDOWN) {
             if (eligible != null) players.replaceAll((id, p) -> p.ready() && p.online() && !eligible.contains(id) ? p.withReady(false) : p);
             if (readyOnline(players) == 0) {
@@ -1350,7 +1460,27 @@ public final class RoundEngine {
             phase = remaining == 0 ? RoundPhase.ROTATING
                     : before.result().kind() == RoundResult.Kind.COMPLETED ? RoundPhase.CELEBRATING : RoundPhase.SETTLING;
         }
-        return proposal(eventId, "TICK", before, phase, remaining, players, before.result(), false);
+        return proposal(eventId, returned > 0 ? TOTEM_RETURN : "TICK", before, phase, remaining, players, before.result(), false,
+                before.timingUncertain(), looseTotems, before.adminPaused(), Math.addExact(before.witchTotemStock(), returned));
+    }
+
+    /**
+     * Applies {@link TotemExpiry#judge} to every registered totem of a running coin round: an attended expired one
+     * remembers this challenge time, a returning one leaves {@code looseTotems}. Returns how many returned.
+     */
+    private static int expireLooseTotems(RoundSnapshot before, Map<UUID, LooseTotem> looseTotems,
+            java.util.Set<UUID> attendedTotems) {
+        int returned = 0;
+        for (var entry : before.looseTotems().entrySet()) {
+            var verdict = TotemExpiry.judge(before.rules(), entry.getValue(), before.challengeNanos(),
+                    attendedTotems.contains(entry.getKey()));
+            switch (verdict) {
+                case KEEP -> {}
+                case ATTENDED -> looseTotems.put(entry.getKey(), entry.getValue().attendedAt(before.challengeNanos()));
+                case RETURN -> { looseTotems.remove(entry.getKey()); returned++; }
+            }
+        }
+        return returned;
     }
 
     public RoundTransition proposeCheckpoint(UUID eventId, boolean cleanShutdown) {
@@ -1373,7 +1503,8 @@ public final class RoundEngine {
         RoundSnapshot before = transition.before();
         committed = new RoundSnapshot(before.roundId(), before.sequence(), before.seed(), before.version(), before.rules(),
                 RoundPhase.RECOVERY_REQUIRED, PauseReason.RECOVERY_REQUIRED, before.challengeNanos(),
-                before.remainingPhaseNanos(), before.participants(), false, true, before.result(), before.looseTotems());
+                before.remainingPhaseNanos(), before.participants(), false, true, before.result(), before.looseTotems(),
+                false, before.witchTotemStock());
         boundary = transition.capturedNanos();
         pending = null;
         return true;
@@ -1409,6 +1540,13 @@ public final class RoundEngine {
     private RoundTransition proposal(UUID id, String type, RoundSnapshot before, RoundPhase phase, long remaining,
                                      Map<UUID, Participant> players, RoundResult result, boolean clean, boolean uncertain,
                                      Map<UUID, LooseTotem> looseTotems, boolean adminPaused) {
+        return proposal(id, type, before, phase, remaining, players, result, clean, uncertain, looseTotems, adminPaused,
+                before.witchTotemStock());
+    }
+
+    private RoundTransition proposal(UUID id, String type, RoundSnapshot before, RoundPhase phase, long remaining,
+                                     Map<UUID, Participant> players, RoundResult result, boolean clean, boolean uncertain,
+                                     Map<UUID, LooseTotem> looseTotems, boolean adminPaused, int witchTotemStock) {
         // capture() and proposal() share one event timestamp, even if the clock advances between calls.
         long captured = capturedTime;
         // Every transition of a live round passes here, so no path can leave it running without a
@@ -1424,20 +1562,19 @@ public final class RoundEngine {
                 Math.addExact(before.version(), 1), before.rules(), phase,
                 clean ? PauseReason.SERVER_STOPPED : paused ? PauseReason.ADMIN : pause(phase, players),
                 before.challengeNanos(), remaining, players, clean, before.timingUncertain() || uncertain, result,
-                retainedLooseTotems(phase, result, looseTotems), paused);
+                retainedLooseTotems(phase, result, looseTotems), paused, settled(phase, result) ? 0 : witchTotemStock);
         pending = new RoundTransition(id, type, before, after, captured);
         return pending;
     }
 
     /**
      * The loose-totem registry a transition leaves, applied to every transition alike: a settled round keeps
-     * none; otherwise every entry stays (a registered totem never expires), and beyond
+     * none; otherwise every entry stays (only the tick returns expired ones to the witch), and beyond
      * {@link LooseTotem#MAX_REGISTERED} the earliest drops (then the lowest tokens) give way. It never fails.
      */
     private static Map<UUID, LooseTotem> retainedLooseTotems(RoundPhase phase, RoundResult result,
                                                              Map<UUID, LooseTotem> looseTotems) {
-        boolean terminal = phase == RoundPhase.SETTLING || phase == RoundPhase.CELEBRATING || phase == RoundPhase.ROTATING;
-        if (terminal || result != null || looseTotems.isEmpty()) return Map.of();
+        if (settled(phase, result) || looseTotems.isEmpty()) return Map.of();
         var retained = new LinkedHashMap<UUID, LooseTotem>(looseTotems);
         if (retained.size() > LooseTotem.MAX_REGISTERED) {
             retained.entrySet().stream()
@@ -1448,6 +1585,11 @@ public final class RoundEngine {
                     .forEach(retained::remove);
         }
         return retained;
+    }
+
+    /** A settled round keeps no loose totem and no witch's stock: nothing of either outlives the race. */
+    private static boolean settled(RoundPhase phase, RoundResult result) {
+        return phase == RoundPhase.SETTLING || phase == RoundPhase.CELEBRATING || phase == RoundPhase.ROTATING || result != null;
     }
 
     private long capturedTime;
@@ -1477,7 +1619,7 @@ public final class RoundEngine {
         return new RoundSnapshot(base.roundId(), base.sequence(), base.seed(), base.version(), base.rules(), base.phase(),
                 base.cleanShutdown() ? PauseReason.SERVER_STOPPED : base.adminPaused() ? PauseReason.ADMIN : pause(base.phase(), players),
                 challenge, remaining, players, base.cleanShutdown(), base.timingUncertain(), base.result(), base.looseTotems(),
-                base.adminPaused());
+                base.adminPaused(), base.witchTotemStock());
     }
 
     private static PauseReason pause(RoundPhase phase, Map<UUID, Participant> players) {
@@ -1508,8 +1650,9 @@ public final class RoundEngine {
     }
 
     /**
-     * No human is left in the race. A monster holding a revival opens (or keeps) the rescue; with
-     * nobody able to return the round fails for {@code reason}.
+     * No human is left in the race. A monster holding a revival opens (or keeps) the rescue, and so does a totem in the
+     * witch's stock that a monster could buy now ({@link TotemTrade#rescueInStock}); with nobody able to return the round
+     * fails for {@code reason}. No caller changes the stock, so {@code before}'s is the one that stands.
      */
     private RoundTransition lastHumanGone(UUID eventId, String type, RoundSnapshot before,
             Map<UUID, Participant> players, String reason, boolean uncertain) {
@@ -1518,7 +1661,8 @@ public final class RoundEngine {
 
     private RoundTransition lastHumanGone(UUID eventId, String type, RoundSnapshot before,
             Map<UUID, Participant> players, String reason, boolean uncertain, Map<UUID, LooseTotem> looseTotems) {
-        if (players.values().stream().noneMatch(p -> p.role().isMonster() && p.revivalEntitled())) {
+        if (players.values().stream().noneMatch(p -> p.role().isMonster() && p.revivalEntitled())
+                && !TotemTrade.rescueInStock(before.rules(), before.witchTotemStock(), players.values())) {
             return failureProposal(eventId, type, before, players, reason, uncertain);
         }
         long remaining = rescueNanos(before.rules());
@@ -1530,8 +1674,15 @@ public final class RoundEngine {
     }
 
     private static Map<UUID, Participant> withoutEntitlements(Map<UUID, Participant> players) {
-        Map<UUID, Participant> result = new LinkedHashMap<>(players);
+        Map<UUID, Participant> result = withoutTrophies(players);
         result.replaceAll((id, p) -> p.revivalEntitled() ? p.withRevivalEntitlement(false) : p);
+        return result;
+    }
+
+    /** Heads nobody took into a new life end with the round. */
+    private static Map<UUID, Participant> withoutTrophies(Map<UUID, Participant> players) {
+        Map<UUID, Participant> result = new LinkedHashMap<>(players);
+        result.replaceAll((id, p) -> p.trophies().equals(Trophies.NONE) ? p : p.withTrophies(Trophies.NONE));
         return result;
     }
 

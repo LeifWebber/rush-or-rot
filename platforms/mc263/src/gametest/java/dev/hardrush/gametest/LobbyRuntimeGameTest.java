@@ -511,6 +511,8 @@ public final class LobbyRuntimeGameTest {
                                 // The refused throw's one-shot notice outranks the altar for a few wall-clock seconds by
                                 // design; how long the steps above took must not decide which line is read.
                                 hints.clear("notice");
+                                // Nor must which bought supply or head has just come into the hand.
+                                hints.clear("item");
                                 hunter.command("hardrush revive");
                                 dev.hardrush.lobby.RevivalAltar.tick(f.server, f.round(), f.session);
                                 var hint = hints.current(System.nanoTime() / 1_000_000).orElse("");
@@ -583,7 +585,11 @@ public final class LobbyRuntimeGameTest {
                         // What the previous life kept, and in the first cycle what it bought from the witch; never role controls.
                         var expected = new java.util.HashMap<>(kept.getOrDefault(hunter.profile.id(), java.util.Map.of()));
                         if (iteration == 0) { expected.merge(Items.OAK_LOG, 5, Integer::sum); expected.merge(Items.COAL, 8, Integer::sum); expected.merge(Items.SHIELD, 1, Integer::sum); }
-                        f.test.assertValueEqual(carried(inventory), expected, "Revival brings back exactly the kept belongings and the bought supplies");
+                        // The cycle's one kill earned the totem this revival spent, and the killed human's head.
+                        f.test.assertValueEqual(hunter.participant().trophies().carriedBy(hunter.participant().lifeSequence()).size(), 1,
+                                "Each cycle's kill gives one head");
+                        expected.merge(Items.PLAYER_HEAD, 1, Integer::sum);
+                        f.test.assertValueEqual(carried(inventory), expected, "Revival brings back exactly the kept belongings, the bought supplies and the head");
                         if (iteration == 0) f.test.assertTrue(hunter.player.getOffhandItem().is(Items.SHIELD), "The bought shield waits in the off hand");
                         if (iteration > 0) {
                             f.test.assertValueEqual(compasses(inventory), keptCompasses.get(hunter.profile.id()),
@@ -621,6 +627,11 @@ public final class LobbyRuntimeGameTest {
                         f.test.assertValueEqual(first.deathCount(), 11, "Initial human death plus ten later native deaths count once");
                         f.test.assertValueEqual(second.deathCount(), 10, "The second peer has ten native human deaths");
                     } catch (Exception error) { throw new IllegalStateException(error); }
+                });
+        // Issue #110, after the records above: the witch's level, her totem trade, a rescue her stock holds and a race.
+        WitchTotemFixtures.append(sequence, f);
+        sequence.thenExecute(() -> {
+                    f.monster.player = f.monster.current(); f.target.player = f.target.current();
                     f.monster.disconnect(); f.target.disconnect();
                 }).thenSucceed();
     }
@@ -921,11 +932,10 @@ public final class LobbyRuntimeGameTest {
             test.assertTrue(monster.player.getLookAngle().multiply(1, 0, 1).normalize().dot(toward) > .9, "The landed monster faces its target");
             test.assertFalse(ProtectionRuntime.protectedEntity(monster.player), "Actual monster never enters spawn protection");
             var kind = monster.participant().monsterRole();
-            test.assertValueEqual(MonsterRoles.nativeModel(monster.player).getType(), switch (kind) {
-                case ZOMBIE -> EntityTypes.ZOMBIE;
-                case SKELETON -> EntityTypes.SKELETON;
-                case CREEPER -> EntityTypes.CREEPER;
-            }, "Persisted role choice drives the real native body");
+            // The landing site may turn the body into a variant of its role (docs/plan/怪物环境变种.md).
+            var form = MonsterRoles.currentForm(monster.player);
+            test.assertValueEqual(form.role, kind, "Persisted role choice drives the body's form");
+            test.assertValueEqual(MonsterRoles.nativeModel(monster.player).getType(), form.type, "The form drives the real native body");
             String key = kind.name().toLowerCase(java.util.Locale.ROOT);
             var values = round().rules().combatValues();
             test.assertValueEqual((double)monster.player.getMaxHealth(), values.get(key + ".maxHealth"), "Formal health comes from the immutable round rules");
@@ -967,11 +977,12 @@ public final class LobbyRuntimeGameTest {
             test.assertValueEqual(after, before, "Raw drop packets never release the fixed-role controls");
             test.assertTrue(monster.player.getInventory().getItem(skillSlot).is(control), "The fixed skill control remains equipped");
         }
-        void clickWitch() {
-            HuntInputFixtures.move(monster.player, LobbyPlanFixtures.model(server, dev.hardrush.core.lobby.plan.LobbyFunction.MERCHANT).add(0, 0, 2));
+        void clickWitch() { clickWitch(monster); }
+        void clickWitch(Peer peer) {
+            HuntInputFixtures.move(peer.player, LobbyPlanFixtures.model(server, dev.hardrush.core.lobby.plan.LobbyFunction.MERCHANT).add(0, 0, 2));
             dev.hardrush.lobby.LobbyInteractions.tick(server);
-            var ids = dev.hardrush.lobby.LobbyInteractions.get(server).orElseThrow().roleModels().view(monster.player);
-            HuntInputFixtures.click(monster.player, ids.get(dev.hardrush.core.lobby.plan.LobbyFunction.MERCHANT).getFirst(), net.minecraft.world.InteractionHand.MAIN_HAND);
+            var ids = dev.hardrush.lobby.LobbyInteractions.get(server).orElseThrow().roleModels().view(peer.player);
+            HuntInputFixtures.click(peer.player, ids.get(dev.hardrush.core.lobby.plan.LobbyFunction.MERCHANT).getFirst(), net.minecraft.world.InteractionHand.MAIN_HAND);
         }
         /** The first right click of the round tells the witch's guide in a native dialog instead of trading. */
         void meetWitch() {

@@ -165,8 +165,8 @@ public final class DuskPactRuntime {
     }
     private static void title(ServerPlayer player, int fadeIn, int stay, int fadeOut, String title, String subtitle) {
         player.connection.send(new ClientboundSetTitlesAnimationPacket(fadeIn, stay, fadeOut));
-        player.connection.send(new ClientboundSetSubtitleTextPacket(Component.literal(subtitle)));
-        player.connection.send(new ClientboundSetTitleTextPacket(Component.literal(title)));
+        player.connection.send(new ClientboundSetSubtitleTextPacket(dev.hardrush.notice.Notices.styled(subtitle, net.minecraft.network.chat.Style.EMPTY)));
+        player.connection.send(new ClientboundSetTitleTextPacket(dev.hardrush.notice.Notices.styled(title, net.minecraft.network.chat.Style.EMPTY)));
     }
     public static void tick(MinecraftServer server) {
         var binding = BINDINGS.get(server);
@@ -194,7 +194,7 @@ public final class DuskPactRuntime {
         binding.viewers.keySet().removeIf(player -> server.getPlayerList().getPlayer(player.getUUID()) != player);
         if (display != null) {
             if (barShown) {
-                binding.bar.setName(Component.literal(display.text()));
+                binding.bar.setName(dev.hardrush.notice.Notices.styled(display.text(), net.minecraft.network.chat.Style.EMPTY));
                 binding.bar.setColor(BossEvent.BossBarColor.valueOf(display.color().name()));
                 binding.bar.setProgress(display.progress());
             }

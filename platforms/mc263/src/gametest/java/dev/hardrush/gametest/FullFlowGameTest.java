@@ -198,7 +198,10 @@ public final class FullFlowGameTest {
                 .thenExecute(()->{
                     test.assertValueEqual(f.monster.participant().lifeSequence(),2,"Exactly one qualification was consumed");
                     var inv=f.monster.player.getInventory();
-                    test.assertTrue(java.util.stream.IntStream.range(0,inv.getContainerSize()).allMatch(i->inv.getItem(i).isEmpty()||dev.hardrush.revival.FallenCompass.is(inv.getItem(i))),"Control and return items removed from human inventory; only the 遗落之地 compass remains");
+                    test.assertTrue(java.util.stream.IntStream.range(0,inv.getContainerSize()).allMatch(i->inv.getItem(i).isEmpty()||dev.hardrush.revival.FallenCompass.is(inv.getItem(i))||inv.getItem(i).is(net.minecraft.world.item.Items.PLAYER_HEAD)),"Control and return items removed from human inventory; only the 遗落之地 compass and the killed human's head remain");
+                    var heads=java.util.stream.IntStream.range(0,inv.getContainerSize()).mapToObj(inv::getItem).filter(stack->stack.is(net.minecraft.world.item.Items.PLAYER_HEAD)).toList();
+                    test.assertTrue(heads.size()==1&&heads.getFirst().getCount()==1&&!heads.getFirst().has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)
+                            &&heads.getFirst().has(net.minecraft.core.component.DataComponents.EQUIPPABLE),"The altar revival brings the one killed human's head along as a plain vanilla head: "+heads);
                     test.assertValueEqual((int)java.util.stream.IntStream.range(0,inv.getContainerSize()).filter(i->dev.hardrush.revival.FallenCompass.is(inv.getItem(i))).count(),1,"The altar revival after a human death lands with exactly one 遗落之地 compass");
                     // Moved here from the lobby runtime cycle, whose deaths are monster kills and so leave no compass now.
                     int compass=java.util.stream.IntStream.range(0,9).filter(i->dev.hardrush.revival.FallenCompass.is(inv.getItem(i))).findFirst().orElse(-1);

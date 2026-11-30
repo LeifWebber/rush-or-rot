@@ -1,5 +1,6 @@
 package dev.hardrush.core.lobby;
 
+import dev.hardrush.core.round.TotemTrade;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,10 +18,10 @@ public final class WitchGuideText {
     public enum Look { PLAIN, BOLD, KEY, ASIDE }
 
     /** The item drawn beside a paragraph. */
-    public enum Icon { TOTEM, MONSTER_COIN, BREAD }
+    public enum Icon { TOTEM, MONSTER_COIN }
 
     /** A monster form whose head is drawn inline; the name is the form's owner-skin key. */
-    public enum Head { ZOMBIE, SKELETON, CREEPER }
+    public enum Head { ZOMBIE, SKELETON, CREEPER, ZOMBIFIED_PIGLIN }
 
     /** A sound the witch makes when a page opens. */
     public enum Cue { GIGGLE }
@@ -68,8 +69,7 @@ public final class WitchGuideText {
                     beside(Icon.TOTEM, line(plain("众所周知，")), line(plain("MC 的极限模式可没法复活捏..."))),
                     says("（偷笑）")), Optional.of(Cue.GIGGLE)),
             new Page(List.of(
-                    says("但是没关系，"),
-                    says("事情还没结束！"),
+                    says("但是没关系，事情还没结束！"),
                     says(line(plain("你可以右键我旁边的几个家伙，"), face(Head.ZOMBIE), plain(" "), face(Head.SKELETON), plain(" "),
                             face(Head.CREEPER))),
                     says("化身成他们，向人类发起猎杀 （冲啊"),
@@ -81,11 +81,14 @@ public final class WitchGuideText {
                     says("下面有 2 件事我觉得你肯定想知道（敲黑板！）："),
                     RULE,
                     beside(Icon.MONSTER_COIN,
-                            line(plain("首先，")), line(plain("我只收怪物币")), line(plain("（只有猪灵这些东西才对金子感兴趣吧...")),
+                            line(plain("首先，我只收怪物币")),
+                            line(plain("（只有"), face(Head.ZOMBIFIED_PIGLIN), plain("这些东西才对金子感兴趣吧...")),
                             line(key("而怪物币可以通过对人类造成伤害，或者被人类杀死获得。")), line(plain("追猎被我悬赏的人，能获得更多怪物币！"))),
                     RULE,
-                    beside(Icon.BREAD,
-                            line(plain("其次，")), line(plain("如果你成功猎杀人类，获得复生机会后，也可以来找我")),
-                            line(key("我可以给你卖点人类需要用的装备")))), Optional.empty()),
+                    beside(Icon.TOTEM,
+                            line(plain("其次，")),
+                            line(plain("在我这里累计消费满 " + TotemTrade.SPENT_THRESHOLD + " 币，等我手上有货时")),
+                            // The platform draws the totem's name in gold wherever it stands, so bold makes it gold and bold.
+                            line(plain("就能换走"), bold("复生图腾"), plain("！")))), Optional.empty()),
             new Page(List.of(says("购物愉快 o.O")), Optional.empty()));
 }

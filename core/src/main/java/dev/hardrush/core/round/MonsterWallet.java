@@ -30,12 +30,16 @@ import java.util.UUID;
  * @param sortieInvestment milli-coins actually paid for what the current or most recently ended deployment carries
  *                     (issue #106), so a round-long upgrade's tenth is exact; like {@code sortieDamage} it is reset
  *                     only by the next fresh deployment, so a slain body's worth can still read it
+ * @param netSpent     coins this monster life has spent at the witch and the creeper booth, less what the witch
+ *                     refunded (issue #110); never below zero. Coins given away or taken by an administrator never
+ *                     count, nor does any income. It unlocks the witch's totem trade ({@link TotemTrade}); a revival
+ *                     empties the wallet and with it this progress
  */
 public record MonsterWallet(int coins, boolean roleChosen,
                             Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                             Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                             int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, CreeperTicket creeperTicket,
-                            long sortieInvestment) {
+                            long sortieInvestment, int netSpent) {
     public static final int MAX_GEAR = 16;
     public static final int MAX_GEAR_TEXT = 8192;
     public static final int MAX_DAMAGE_VICTIMS = 256;
@@ -80,7 +84,8 @@ public record MonsterWallet(int coins, boolean roleChosen,
         sortieDamage = Map.copyOf(sortieDamage);
         Objects.requireNonNull(parked); Objects.requireNonNull(creeperTicket);
         if (coins < 0 || nextGearSerial < 0 || gear.size() + activeGear.size() > MAX_GEAR
-                || sortieDamage.size() > MAX_DAMAGE_VICTIMS || parked.length() > MAX_PARKED_TEXT || sortieInvestment < 0) {
+                || sortieDamage.size() > MAX_DAMAGE_VICTIMS || parked.length() > MAX_PARKED_TEXT || sortieInvestment < 0
+                || netSpent < 0) {
             throw new IllegalArgumentException("Invalid monster wallet");
         }
         if (active.keySet().stream().anyMatch(ShopOffer::key)) {
@@ -92,14 +97,14 @@ public record MonsterWallet(int coins, boolean roleChosen,
     public MonsterWallet(int coins, boolean roleChosen, Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                          Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                          int nextGearSerial, Map<UUID, DamageCredit> sortieDamage) {
-        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, "", CreeperTicket.NONE, 0);
+        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, "", CreeperTicket.NONE, 0, 0);
     }
 
     /** A wallet without a paid creeper ticket. */
     public MonsterWallet(int coins, boolean roleChosen, Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                          Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                          int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked) {
-        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, parked, CreeperTicket.NONE, 0);
+        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, parked, CreeperTicket.NONE, 0, 0);
     }
 
     private static Map<ShopOffer, Integer> counts(Map<ShopOffer, Integer> source) {
@@ -132,22 +137,29 @@ public record MonsterWallet(int coins, boolean roleChosen,
                                List<GearPiece> newGear, List<GearPiece> newActiveGear, int serial,
                                Map<UUID, DamageCredit> damage) {
         return new MonsterWallet(newCoins, chosen, newBought, newOrder, newActive, newGear, newActiveGear,
-                serial, damage, parked, creeperTicket, sortieInvestment);
+                serial, damage, parked, creeperTicket, sortieInvestment, netSpent);
+    }
+
+    /** This wallet with {@code delta} coins more (or, negative, fewer) net spent, never below zero. */
+    private MonsterWallet spent(long delta) {
+        int total = (int) Math.max(0, Math.min(Integer.MAX_VALUE, (long) netSpent + delta));
+        return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
+                nextGearSerial, sortieDamage, parked, creeperTicket, sortieInvestment, total);
     }
 
     private MonsterWallet withParked(String body) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, body, creeperTicket, sortieInvestment);
+                nextGearSerial, sortieDamage, body, creeperTicket, sortieInvestment, netSpent);
     }
 
     private MonsterWallet withInvestment(long investment) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, creeperTicket, investment);
+                nextGearSerial, sortieDamage, parked, creeperTicket, investment, netSpent);
     }
 
     private MonsterWallet withTicket(int newCoins, CreeperTicket ticket, long investment) {
         return new MonsterWallet(newCoins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, ticket, investment);
+                nextGearSerial, sortieDamage, parked, ticket, investment, netSpent);
     }
 
     public MonsterWallet credit(int amount) {
@@ -173,7 +185,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         if (creeperTicket.unlocked()) throw new IllegalStateException("已经持有苦力怕出击资格。");
         if (price < 0) throw new IllegalArgumentException("苦力怕解锁价格不能为负数。");
         if (coins < price) throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
-        return withTicket(coins - price, CreeperTicket.PLAIN, sortieInvestment);
+        return withTicket(coins - price, CreeperTicket.PLAIN, sortieInvestment).spent(price);
     }
 
     /**
@@ -187,7 +199,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         if (coins < price) throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
         long investment = hasParkedBody() && MonsterWorth.spoilsEnabled(rules)
                 ? Math.addExact(sortieInvestment, Math.multiplyExact(price, 1000L)) : sortieInvestment;
-        return withTicket(coins - price, CreeperTicket.CHARGED, investment);
+        return withTicket(coins - price, CreeperTicket.CHARGED, investment).spent(price);
     }
 
     /** Lightning charges an unlocked creeper for free, as it powers a native one; any other ticket is unchanged. */
@@ -219,7 +231,19 @@ public record MonsterWallet(int coins, boolean roleChosen,
         if (price != expectedPrice) throw new IllegalStateException("价格已变化，请重新选择交易。");
         if (coins < price) throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
         return with(coins - price, roleChosen, add(bought, offer, 1), offer.permanent() ? order : add(order, offer, 1), active,
-                gear, activeGear, nextGearSerial, sortieDamage);
+                gear, activeGear, nextGearSerial, sortieDamage).spent(price);
+    }
+
+    /**
+     * Pays the witch {@link TotemTrade#PRICE} for a revival totem from her stock; it counts as spending. Whether the
+     * trade is open to this monster at all is the engine's ({@link TotemTrade#availability}).
+     */
+    public MonsterWallet tradeTotem() {
+        if (coins < TotemTrade.PRICE) {
+            throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + TotemTrade.PRICE + "，现有 " + coins + "。");
+        }
+        return with(coins - TotemTrade.PRICE, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage)
+                .spent(TotemTrade.PRICE);
     }
 
     /** Steps of a round-long upgrade bought so far. */
@@ -251,8 +275,9 @@ public record MonsterWallet(int coins, boolean roleChosen,
             newBought.put(entry.getKey(), had - count);
             newOrder.remove(entry.getKey());
         }
+        // A refund takes back the spending it undoes, so buying and returning goods never climbs toward the totem trade.
         return with((int) Math.min(Integer.MAX_VALUE, total), roleChosen, newBought, newOrder, active,
-                gear, activeGear, nextGearSerial, sortieDamage);
+                gear, activeGear, nextGearSerial, sortieDamage).spent(-(total - coins));
     }
 
     public boolean gearFull() { return gear.size() + activeGear.size() >= MAX_GEAR; }
@@ -301,7 +326,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         var kept = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
         wallet.order.forEach((offer, count) -> (offer.sellableTo(role) ? carried : kept).put(offer, count));
         boolean fresh = !hasParkedBody();
-        var deployed = with(wallet.coins, roleChosen, wallet.bought, kept, carried, keptGear, carriedGear,
+        var deployed = wallet.with(wallet.coins, roleChosen, wallet.bought, kept, carried, keptGear, carriedGear,
                 nextGearSerial, fresh ? Map.of() : sortieDamage);
         if (!MonsterWorth.spoilsEnabled(rules)) return deployed.withInvestment(0);
         long investment = Math.addExact(fresh ? 0 : sortieInvestment, deployed.frozenInvestment(rules));
@@ -373,7 +398,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
     public MonsterWallet park(String body) {
         if (Objects.requireNonNull(body).isEmpty()) throw new IllegalArgumentException("Empty parked body");
         return new MonsterWallet(coins, roleChosen, bought, order, Map.of(), gear, List.of(),
-                nextGearSerial, sortieDamage, body, creeperTicket, sortieInvestment);
+                nextGearSerial, sortieDamage, body, creeperTicket, sortieInvestment, netSpent);
     }
 
     /**
@@ -386,7 +411,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         var waiting = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
         bought.forEach((offer, count) -> { if (order.containsKey(offer) || offer.permanent()) waiting.put(offer, count); });
         return new MonsterWallet(coins, roleChosen, waiting, order, Map.of(), gear, List.of(), nextGearSerial, sortieDamage,
-                "", creeperTicket, sortieInvestment);
+                "", creeperTicket, sortieInvestment, netSpent);
     }
 
     /**

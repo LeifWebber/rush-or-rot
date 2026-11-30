@@ -34,7 +34,7 @@ class RevivalStoreTest {
             UUID firstDrop = UUID.randomUUID();
             var first = fixture.engine.proposeDeathBatch(UUID.randomUUID(), fixture.round(),
                     List.of(death(fixture.player(BOB), Optional.of(lethal(fixture.round(),
-                            fixture.player(ALICE), BOB, AttackKind.MELEE))).withDropToken(firstDrop)), null);
+                            fixture.player(ALICE), BOB, AttackKind.MELEE))).withDrop(drop(firstDrop))), null);
             var replay = write(first);
             fixture.commit(first);
             assertEquals(0, fixture.player(ALICE).revivalCharges(), "A human kill only drops the totem");
@@ -53,7 +53,7 @@ class RevivalStoreTest {
             fixture.commit(fixture.engine.proposeJoin(UUID.randomUUID(), newcomer, "Newcomer"));
             fixture.commit(fixture.engine.proposeDeathBatch(UUID.randomUUID(), fixture.round(),
                     List.of(death(fixture.player(newcomer), Optional.of(lethal(fixture.round(),
-                            fixture.player(ALICE), newcomer, AttackKind.ARROW))).withDropToken(secondDrop)), null));
+                            fixture.player(ALICE), newcomer, AttackKind.ARROW))).withDrop(drop(secondDrop))), null));
             fixture.commit(fixture.engine.proposeLooseTotemPickup(UUID.randomUUID(), fixture.round(), secondDrop, ALICE,
                     fixture.player(ALICE).lifeSequence(), 0));
             fixture.reopen();
@@ -308,5 +308,9 @@ class RevivalStoreTest {
             }
         }
         @Override public void close() throws Exception { store.close(); }
+    }
+
+    private static dev.hardrush.core.round.TotemDropSpot drop(java.util.UUID token) {
+        return new dev.hardrush.core.round.TotemDropSpot(token, new dev.hardrush.core.round.TotemPlace("minecraft:overworld", 0, 64, 0));
     }
 }

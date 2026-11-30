@@ -135,7 +135,7 @@ public final class TotemSaveGameTest {
             var ip = c.get("I").player();
             test.assertValueEqual(total(ip), 0, "No committed charge projects no totem");
             // A stale copy of this very life, from before its charge was spent: the projection would take it back.
-            ip.setItemInHand(InteractionHand.MAIN_HAND, RevivalTotems.held(Identity.of(h.round, h.committed(ip.getUUID())), 1, 1));
+            ip.setItemInHand(InteractionHand.MAIN_HAND, RevivalTotems.held(ip.registryAccess(), Identity.of(h.round, h.committed(ip.getUUID())), 1, 1));
             ip.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.TOTEM_OF_UNDYING));
             for (var client : c.values()) {
                 client.player().setInvulnerableTime(0);
@@ -264,7 +264,8 @@ public final class TotemSaveGameTest {
             for (var tag : List.of("B", "L", "M")) {
                 var token = h.drops.get(tag);
                 test.assertValueEqual(registry.get(token), new LooseTotem(c.get(tag).id(), 1, LooseTotem.Source.HUMAN,
-                        Optional.of(c.get("K").id()), registry.get(token).droppedAtChallengeNanos()), "Registered for others to take: " + tag);
+                        Optional.of(c.get("K").id()), registry.get(token).droppedAtChallengeNanos(), registry.get(token).place()),
+                        "Registered for others to take: " + tag);
                 test.assertFalse(h.session.totemSaveDropInFlight(token), "No longer in flight: " + tag);
                 test.assertTrue(floorTotems(f, c.get(tag).player()).stream().anyMatch(item -> RevivalTotems.dropToken(item.getItem())
                         .equals(Optional.of(token))), "It still lies in the world: " + tag);
@@ -416,7 +417,7 @@ public final class TotemSaveGameTest {
             // Monster melee scales with difficulty and does nothing on peaceful.
             server.setDifficulty(Difficulty.NORMAL, true);
             session.onCommitted((before, after) -> {
-                TotemDrops.onCommitted(server, before, after);
+                TotemDrops.onCommitted(server, session.committedEventType(), before, after);
                 types.add(session.committedEventType());
                 after.participants().forEach((id, p) -> {
                     var old = before.participants().get(id);
@@ -444,6 +445,9 @@ public final class TotemSaveGameTest {
                     session.requestLooseTotemPickup(round, token, player, life, sortie, reply);
                 }
                 @Override public boolean saveInFlight(UUID token) { return session.totemSaveDropInFlight(token); }
+                @Override public void relocate(UUID round, UUID token, dev.hardrush.core.round.TotemPlace place) {
+                    session.looseTotemMoved(round, token, place);
+                }
             });
             // The deployed monster's model may only hit within its own running round.
             dev.hardrush.combat.MonsterCombatRuntime.configure(server, new dev.hardrush.combat.MonsterCombatRuntime.Access() {

@@ -140,7 +140,6 @@ public final class WitchGuide {
             case TOTEM -> new ItemStackTemplate(Items.TOTEM_OF_UNDYING);
             // The coin itself, so hovering it shows the same name the camp backpack and the shop use.
             case MONSTER_COIN -> ItemStackTemplate.fromNonEmptyStack(CampKit.coin(1));
-            case BREAD -> new ItemStackTemplate(Items.BREAD);
         };
     }
 
@@ -156,15 +155,13 @@ public final class WitchGuide {
     private static MutableComponent span(WitchGuideText.Span span) {
         return switch (span) {
             case WitchGuideText.Face face -> Component.object(new PlayerSprite(MonsterSkin.head(face.head().name().toLowerCase(Locale.ROOT)), true));
-            case WitchGuideText.Words words -> {
-                var text = Component.literal(words.text());
-                yield switch (words.look()) {
-                    case PLAIN -> text;
-                    case BOLD -> text.withStyle(ChatFormatting.BOLD);
-                    case KEY -> text.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD, ChatFormatting.UNDERLINE);
-                    case ASIDE -> text.withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC);
-                };
-            }
+            // The totem's name keeps its gold in every look; a key line is gold already.
+            case WitchGuideText.Words words -> dev.hardrush.notice.Notices.styled(words.text(), switch (words.look()) {
+                case PLAIN -> net.minecraft.network.chat.Style.EMPTY;
+                case BOLD -> net.minecraft.network.chat.Style.EMPTY.applyFormat(ChatFormatting.BOLD);
+                case KEY -> net.minecraft.network.chat.Style.EMPTY.applyFormats(ChatFormatting.GOLD, ChatFormatting.BOLD, ChatFormatting.UNDERLINE);
+                case ASIDE -> net.minecraft.network.chat.Style.EMPTY.applyFormats(ChatFormatting.GRAY, ChatFormatting.ITALIC);
+            });
         };
     }
 }

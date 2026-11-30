@@ -15,7 +15,9 @@ import java.util.function.IntSupplier;
 import java.util.function.ObjIntConsumer;
 import java.util.function.ToIntFunction;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
@@ -24,6 +26,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.enchantment.Enchantments;
 
 /**
  * Active humans and camp monsters carry their revival charges as one native stack of totems. The committed round
@@ -81,7 +84,7 @@ public final class RevivalTotems {
 
     // The first line of each description is also what the action bar shows while the totem is held.
     private static final String HUMAN_USAGE = "拿在手上阵亡时原地复生，消耗 " + Notices.key(1) + " 个";
-    private static final String MONSTER_USAGE = "站上营地北侧祭坛的金块 " + Notices.key(dev.hardrush.lobby.RevivalAltar.DWELL_TICKS / 20) + " 秒复生";
+    private static final String MONSTER_USAGE = dev.hardrush.core.lobby.ArrivalText.altar(dev.hardrush.lobby.RevivalAltar.DWELL_TICKS / 20);
 
     private static String usage(Holder holder) { return holder == Holder.HUMAN ? HUMAN_USAGE : MONSTER_USAGE; }
 
@@ -94,14 +97,34 @@ public final class RevivalTotems {
     public static void refuse(ServerPlayer player, ItemStack stack) {
         if (!is(stack)) return;
         Notices.refuse(player, holder(stack) == Holder.CAMP_MONSTER
-                ? "复生图腾不能丢弃 · 站上营地北侧祭坛的金块复生" : "复生图腾不能丢弃");
+                ? "复生图腾不能丢弃 · 站上祭坛复生" : "复生图腾不能丢弃");
     }
 
-    /** The stack {@code identity} holds; its count is the balance capped at {@link #MAX_STACK}. */
-    static ItemStack held(Identity identity, int charges, int count) {
+    /** What a human's copy adds to its description: the blessing its real Looting I line and the luck icon stand for. */
+    static final List<String> HUMAN_BLESSING = List.of("该图腾能保佑持有者额外获得幸运与抢夺之力", "抢夺效果随着图腾数量至高叠到 III 级");
+
+    /**
+     * The stack {@code identity} holds; its count is the balance capped at {@link #MAX_STACK}. A human's copy carries a
+     * real Looting I, so the vanilla client draws the line itself; it stands for {@link TotemLuck} and
+     * {@link TotemLooting}, and is never read as a weapon's ({@link TotemLooting}). The projection compares whole
+     * stacks, so the enchantment is part of what "already the expected copy" means.
+     */
+    static ItemStack held(HolderLookup.Provider registries, Identity identity, int charges, int count) {
+        var stack = look(identity, charges, count);
+        if (identity.holder() == Holder.HUMAN)
+            stack.enchant(registries.lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.LOOTING), 1);
+        return stack;
+    }
+
+    /**
+     * Everything of {@link #held} but a human copy's enchantment: the shared look and the holder's description, which
+     * a floor or shelf copy then replaces with its own.
+     */
+    private static ItemStack look(Identity identity, int charges, int count) {
         var lore = new ArrayList<>(identity.holder() == Holder.HUMAN
                 ? List.of(HUMAN_USAGE, "没拿在手上就阵亡，可到营地祭坛复生", "阵亡不掉落 · 不能丢弃或放进容器")
                 : List.of(MONSTER_USAGE, "每个图腾复生一次，复生后空手出发，其余图腾随身带走", "不能丢弃或放进容器 · 本轮结束时清空"));
+        if (identity.holder() == Holder.HUMAN) lore.addAll(HUMAN_BLESSING);
         // Beyond a full stack the item count no longer shows every charge.
         if (charges > MAX_STACK) lore.add(1, "共 " + Notices.key(charges) + " 个");
         var stack = new ItemStack(Items.TOTEM_OF_UNDYING, count);
@@ -130,7 +153,7 @@ public final class RevivalTotems {
      * It also remembers where it was dropped, so the void returns it there instead of destroying it.
      */
     static ItemStack dropped(UUID token, UUID round, TotemDrops.Place place) {
-        var stack = held(new Identity(round, ParticipantRole.HUMAN_ACTIVE, 0, 0), 1, 1);
+        var stack = look(new Identity(round, ParticipantRole.HUMAN_ACTIVE, 0, 0), 1, 1);
         ItemText.lore(stack, DROP_USAGE);
         var data = new CompoundTag();
         data.putString(DROP, token.toString());
@@ -142,6 +165,24 @@ public final class RevivalTotems {
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
         return stack;
     }
+
+    /**
+     * The witch's shelf copy of a totem (issue #110): the held look with the shelf's own description, and no holder
+     * identity, so it never passes for a projected copy. Taking the trade commits it; the bought charge then reaches the
+     * inventory through the projection like any other, never as this stack.
+     */
+    public static ItemStack offered(List<String> lore) {
+        var stack = look(new Identity(new UUID(0, 0), ParticipantRole.MONSTER_LOBBY, 0, 0), 1, 1);
+        ItemText.lore(stack, lore);
+        var data = new CompoundTag();
+        data.putBoolean(OFFERED, true);
+        var tag = new CompoundTag();
+        tag.put(KEY, data);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        return stack;
+    }
+
+    private static final String OFFERED = "offered";
 
     /** What a dropped totem's description says; also the gametest's reference. */
     static final List<String> DROP_USAGE = List.of("人类捡起即得 · 拿在手上阵亡时原地复生", "出击中的怪物也能捡 · 放出它的那条命捡不回来");
@@ -236,6 +277,23 @@ public final class RevivalTotems {
     }
 
     /**
+     * The charges an active human carries into the world right now, for {@link TotemLuck} and {@link TotemLooting}: the
+     * balance its inventory projects ({@link State#PROJECT} for a human), except that the competition lock does not
+     * count, so a periodic checkpoint, which only freezes the copies in place, never blinks the luck off. 0 for a camp
+     * monster, anyone outside the round and a body that is not this life's verified one.
+     */
+    public static int humanCharges(ServerPlayer player) {
+        var totems = INSTANCES.get(player.level().getServer());
+        if (totems == null) return 0;
+        var r = totems.access.committed().orElse(null);
+        var p = r == null ? null : r.participants().get(player.getUUID());
+        if (p == null || p.role() != ParticipantRole.HUMAN_ACTIVE) return 0;
+        var decision = TotemProjection.decide(r, player.getUUID(), player.isSpectator(), false,
+                totems.access.bodyReady(player, p), totems.pendingSaves.applyAsInt(p.id()));
+        return decision.state() == State.PROJECT ? decision.charges() : 0;
+    }
+
+    /**
      * Converges every copy the player holds, including cursor and 2x2 grid, to the decision: exactly the balance as
      * the current identity's template; or, while frozen, the current identity's copies untouched and every other copy
      * gone; or nothing. A full inventory simply keeps fewer copies: the balance stays in the round snapshot.
@@ -249,7 +307,7 @@ public final class RevivalTotems {
                 new Slot(inventory::getContainerSize, i -> inventory.getItem(inventory.getContainerSize() - 1 - i),
                         (stack, i) -> inventory.setItem(inventory.getContainerSize() - 1 - i, stack)));
         boolean projecting = decision.state() == State.PROJECT;
-        var template = projecting ? held(decision.identity(), decision.charges(), 1) : ItemStack.EMPTY;
+        var template = projecting ? held(player.registryAccess(), decision.identity(), decision.charges(), 1) : ItemStack.EMPTY;
         int want = projecting ? Math.min(MAX_STACK, decision.charges()) : 0;
         int have = 0;
         for (var slot : slots) {

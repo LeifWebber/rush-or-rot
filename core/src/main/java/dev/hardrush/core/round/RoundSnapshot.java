@@ -7,20 +7,25 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Durable accumulated values. No process-local clock origin or wall-clock race arithmetic. */
+/**
+ * Durable accumulated values. No process-local clock origin or wall-clock race arithmetic.
+ *
+ * @param witchTotemStock revival totems the witch holds for her totem trade ({@link TotemTrade}): loose totems nobody
+ *                        took returned to her ({@link TotemExpiry}). The round's end empties it, like the registry
+ */
 public record RoundSnapshot(UUID roundId, long sequence, long seed, long version, RulesConfig rules,
                             RoundPhase phase, PauseReason pauseReason, long challengeNanos,
                             long remainingPhaseNanos, Map<UUID, Participant> participants,
                             boolean cleanShutdown, boolean timingUncertain, RoundResult result,
-                            Map<UUID, LooseTotem> looseTotems, boolean adminPaused) {
-    /** A snapshot an administrator has not paused. */
+                            Map<UUID, LooseTotem> looseTotems, boolean adminPaused, int witchTotemStock) {
+    /** A snapshot an administrator has not paused, whose witch holds no revival totem. */
     public RoundSnapshot(UUID roundId, long sequence, long seed, long version, RulesConfig rules,
                          RoundPhase phase, PauseReason pauseReason, long challengeNanos,
                          long remainingPhaseNanos, Map<UUID, Participant> participants,
                          boolean cleanShutdown, boolean timingUncertain, RoundResult result,
                          Map<UUID, LooseTotem> looseTotems) {
         this(roundId, sequence, seed, version, rules, phase, pauseReason, challengeNanos, remainingPhaseNanos,
-                participants, cleanShutdown, timingUncertain, result, looseTotems, false);
+                participants, cleanShutdown, timingUncertain, result, looseTotems, false, 0);
     }
 
     /** A snapshot with no revival totem lying in the world. */
@@ -36,7 +41,7 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
         Objects.requireNonNull(roundId); Objects.requireNonNull(rules);
         Objects.requireNonNull(phase); Objects.requireNonNull(pauseReason); Objects.requireNonNull(participants);
         Objects.requireNonNull(looseTotems);
-        if (sequence < 1 || version < 0 || challengeNanos < 0 || remainingPhaseNanos < 0) {
+        if (sequence < 1 || version < 0 || challengeNanos < 0 || remainingPhaseNanos < 0 || witchTotemStock < 0) {
             throw new IllegalArgumentException("Invalid round counters");
         }
         participants.forEach((id, player) -> {
@@ -64,7 +69,7 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
         }
     }
 
-    /** The registered loose totem behind {@code token}; registrations never expire within a round. */
+    /** The registered loose totem behind {@code token}; in a coin round an expired one returns to the witch. */
     public java.util.Optional<LooseTotem> looseTotem(UUID token) {
         return java.util.Optional.ofNullable(looseTotems.get(token));
     }

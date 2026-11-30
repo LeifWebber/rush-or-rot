@@ -13,6 +13,8 @@ import dev.hardrush.monster.MonsterCreeper;
 import dev.hardrush.monster.MonsterRoles;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -21,6 +23,7 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.game.ClientboundPlayerCombatKillPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -31,6 +34,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -40,6 +44,16 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class DeathNarrationGameTest {
     private static final AtomicInteger ARENAS = new AtomicInteger();
+    /** What each body's AFTER_DEATH found, read before the runtime's own listener takes it. */
+    private static final Map<UUID, DeathNarration.Epitaph> EPITAPHS = new HashMap<>();
+    static {
+        var early = Identifier.fromNamespaceAndPath("hardrush-gametest", "before_round");
+        ServerLivingEntityEvents.AFTER_DEATH.addPhaseOrdering(early, Event.DEFAULT_PHASE);
+        ServerLivingEntityEvents.AFTER_DEATH.register(early, (entity, source) -> {
+            if (entity instanceof ServerPlayer player)
+                DeathNarration.epitaph(player).ifPresent(epitaph -> EPITAPHS.put(player.getUUID(), epitaph));
+        });
+    }
     private static final int ARENA_SPACING = 256;
 
     @GameTest(maxTicks = 200)
@@ -141,6 +155,88 @@ public final class DeathNarrationGameTest {
                 var blasted = f.death(1);
                 test.assertValueEqual(key(blasted), "death.attack.explosion.player", "The victim keeps vanilla's blast sentence");
                 test.assertValueEqual(arg(blasted, 1).getString(), creeper, "The blast names the player behind the creeper");
+            }
+            test.succeed();
+        });
+    }
+
+    /** The epitaph a head will bear is the very message everybody read, and stands even when the rule shows nobody one. */
+    @GameTest(maxTicks = 200)
+    public void theEpitaphIsTheBroadcastMessageAndOutlivesTheRuleThatHidesIt(GameTestHelper test) {
+        var f = new Fixture(test, MonsterRole.SKELETON, 5);
+        TestTeardown.atEnd(test, f::close);
+        test.runAfterDelay(80, () -> {
+            var rules = f.level.getGameRules();
+            boolean shown = rules.get(GameRules.SHOW_DEATH_MESSAGES);
+            try (var ignored = f.installCombat()) {
+                MonsterRoles.select(f.owner, "skeleton");
+                var model = MonsterRoles.nativeModel(f.owner);
+                rules.set(GameRules.SHOW_DEATH_MESSAGES, true, f.level.getServer());
+                var told = f.players.get(1);
+                told.hurtServer(f.level, f.level.damageSources().mobAttack(model), 1000);
+                test.assertValueEqual(f.epitaph(1).message().getString(), f.chat(0).getLast(), "The epitaph is the broadcast");
+                test.assertFalse(f.epitaph(1).avenged(), "No debt was settled");
+                test.assertTrue(DeathNarration.epitaph(told).isEmpty(), "AFTER_DEATH took it: the next death never reads it");
+
+                rules.set(GameRules.SHOW_DEATH_MESSAGES, false, f.level.getServer());
+                int heard = f.chat(0).size();
+                // A fall after the hit: the combat tracker, cleared at the end of the death, still remembers it.
+                var hidden = f.players.get(2);
+                hidden.hurtServer(f.level, f.level.damageSources().mobAttack(model), 1);
+                hidden.fallDistance = 20;
+                hidden.hurtServer(f.level, f.level.damageSources().fall(), 1000);
+                test.assertValueEqual(f.chat(0).size(), heard, "The rule keeps the message from everybody");
+                test.assertValueEqual(key(f.epitaph(2).message()), "death.fell.assist", "The epitaph still tells the whole death");
+                test.assertValueEqual(arg(f.epitaph(2).message(), 1).getString(), monster(EntityTypes.SKELETON, f.owner), "and who was behind it");
+                test.assertTrue(DeathNarration.epitaph(hidden).isEmpty(), "Taken as well");
+
+                f.owner.hurtServer(f.level, f.level.damageSources().playerAttack(f.players.get(3)), 1000);
+                test.assertValueEqual(key(f.epitaph(0).message()), "death.attack.player", "A monster's death is told the same way");
+                test.assertTrue(DeathNarration.epitaph(f.owner).isEmpty(), "and taken, though no head comes of it");
+            } finally { rules.set(GameRules.SHOW_DEATH_MESSAGES, shown, f.level.getServer()); }
+            test.succeed();
+        });
+    }
+
+    /** Reading the epitaph of a hidden message never asks the ledger again: a second asking would find the debt settled. */
+    @GameTest(maxTicks = 200)
+    public void aHiddenRevengeSpendsItsDebtOnce(GameTestHelper test) {
+        if (dev.hardrush.HardRushProperties.competitionEnabled()) { test.succeed(); return; }
+        var f = new Fixture(test, MonsterRole.ZOMBIE, 2);
+        TestTeardown.atEnd(test, f::close);
+        test.runAfterDelay(80, () -> {
+            var server = f.level.getServer();
+            var rules = f.level.getGameRules();
+            boolean shown = rules.get(GameRules.SHOW_DEATH_MESSAGES);
+            try (var ignored = f.installCombat()) {
+                DeathNarration.configure(server, new DeathNarration.Access() {
+                    public Optional<RoundSnapshot> snapshot() { return Optional.of(f.snapshot()); }
+                    public boolean formalLevel(ServerLevel level) { return level == f.level; }
+                });
+                var victim = f.players.get(1);
+                // Books the debt alone, without a body dying: the owner's last human death was the victim's doing.
+                var monster = f.participants.get(f.owner.getUUID());
+                f.participants.put(monster.id(), new Participant(monster.id(), monster.name(), ParticipantRole.HUMAN_ACTIVE, true, false,
+                        0, 0, 1, false, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 1));
+                DeathNarration.dying(f.owner, f.level.damageSources().playerAttack(victim));
+                DeathNarration.died(f.owner);
+                f.participants.put(monster.id(), monster);
+
+                rules.set(GameRules.SHOW_DEATH_MESSAGES, false, server);
+                MonsterRoles.select(f.owner, "zombie");
+                var blow = f.level.damageSources().mobAttack(MonsterRoles.nativeModel(f.owner));
+                victim.hurtServer(f.level, blow, 1000);
+                test.assertTrue(f.epitaph(1).avenged(), "The death settles the debt");
+                test.assertValueEqual(f.epitaph(1).message().getString(), monster(EntityTypes.ZOMBIE, f.owner) + "终于杀死了"
+                        + victim.getName().getString() + "：“这次我要夺回失去的一切！”", "The epitaph tells the revenge");
+
+                DeathNarration.dying(victim, blow);
+                DeathNarration.narrated(victim, blow);
+                DeathNarration.died(victim);
+                test.assertFalse(DeathNarration.takeEpitaph(victim).orElseThrow().avenged(), "The debt is spent: the next death is no revenge");
+            } finally {
+                DeathNarration.unconfigure(server);
+                rules.set(GameRules.SHOW_DEATH_MESSAGES, shown, server);
             }
             test.succeed();
         });
@@ -288,10 +384,20 @@ public final class DeathNarrationGameTest {
             owner = players.getFirst();
         }
 
+        RoundSnapshot snapshot() {
+            return new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE, 0, 0,
+                    participants, false, false, null);
+        }
+
+        DeathNarration.Epitaph epitaph(int index) {
+            var epitaph = EPITAPHS.get(players.get(index).getUUID());
+            if (epitaph == null) throw new IllegalStateException("No epitaph for player " + index);
+            return epitaph;
+        }
+
         MonsterCombatRuntime.Scope installCombat() {
             var combat = RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
-                public Optional<RoundSnapshot> snapshot() { return Optional.of(new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(),
-                        RoundPhase.RUNNING, PauseReason.NONE, 0, 0, participants, false, false, null)); }
+                public Optional<RoundSnapshot> snapshot() { return Optional.of(Fixture.this.snapshot()); }
                 public boolean competitionLocked() { return false; }
                 public boolean formalLevel(ServerLevel candidate) { return candidate == level; }
             });

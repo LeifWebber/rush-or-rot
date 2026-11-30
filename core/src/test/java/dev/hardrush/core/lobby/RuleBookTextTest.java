@@ -29,7 +29,8 @@ class RuleBookTextTest {
         assertTrue(totem.contains("阵亡时自己的图腾不会掉落"));
         var revival = page(hardcore, "复生");
         assertTrue(revival.contains("拿在手上阵亡时原地复生，消耗 1 个"));
-        assertTrue(revival.contains("营地北侧的祭坛站上金块 4 秒复生，可先用怪物币在女巫处买复生补给"));
+        assertTrue(revival.contains("营地的祭坛站 4 秒复生，可先用怪物币在女巫处买复生补给"));
+        assertTrue(page(hardcore, "受害者头颅").contains("复生时自动带走"), "A hunter learns what the head is for");
         assertTrue(revival.contains("持续 90 秒"), "The blessing is 90 seconds before any longer one is bought");
         var coins = page(hardcore, "怪物币");
         assertTrue(coins.contains("药水出击时自己喝，药水盲盒喝下才揭晓；亡灵喝伤害药水会回血"), "The witch's potions are drunk");
@@ -38,6 +39,34 @@ class RuleBookTextTest {
         var normal = pages(GameMode.NORMAL);
         assertNull(page(normal, "复生图腾"));
         assertNull(page(normal, "复生"));
+        assertNull(page(normal, "受害者头颅"));
+    }
+
+    @Test void theTotemWhereaboutsPageNamesTheMarkersTheBlessingAndTheReturnOnlyWithCoins() {
+        var hardcore = pages(GameMode.HARDCORE);
+        var page = page(hardcore, "图腾去向与幸运");
+        assertTrue(page.contains("定位栏上的金色蝴蝶结是地上的图腾，其他蝴蝶结是带着图腾的人类。"), page);
+        assertTrue(page.contains("人类带着图腾时获得幸运，击杀掉落如同抢夺。"), page);
+        assertTrue(page.contains("地上的图腾 15 分钟没人捡就回到营地，附近有人时多等一会儿。累计消费满 250 币的怪物可以找女巫换。"), page);
+        assertEquals(hardcore.indexOf(page(hardcore, "复生")) + 1, hardcore.indexOf(page), "Right after the revival page");
+        assertTrue(page(hardcore, "救场").contains("有图腾的怪物可以复生（女巫有货时也能找她换），也可以从集结区加入。"));
+
+        var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
+        values.put("totem.expireMillis", 30_000.0);
+        var rules = RulesConfig.defaults();
+        rules = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(), rules.generationRule(),
+                values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        assertTrue(page(RuleBookText.pages(rules), "图腾去向与幸运").contains("地上的图腾 30 秒没人捡就回到营地"));
+
+        values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
+        values.remove(dev.hardrush.core.round.MonsterCoins.STARTER);
+        var noCoins = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        assertFalse(dev.hardrush.core.round.MonsterCoins.enabled(noCoins));
+        var withoutCoins = page(RuleBookText.pages(noCoins), "图腾去向与幸运");
+        assertFalse(withoutCoins.contains("营地") || withoutCoins.contains("女巫"), withoutCoins);
+        assertFalse(page(RuleBookText.pages(noCoins), "救场").contains("女巫"));
+        assertNull(page(pages(GameMode.NORMAL), "图腾去向与幸运"));
     }
 
     @Test void diggingPageReadsTheRoundsCapAndOnlyHardcoreHuntsHaveIt() {
