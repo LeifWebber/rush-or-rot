@@ -31,7 +31,7 @@ public abstract class ProtectionServerPlayerMixin {
             ci.cancel();
         }
     }
-    /** Every throw path (key, inventory screen, closing menus) reaches here after removing the stack. */
+    /** Coins and victims' heads: every throw path (key, inventory screen, closing menus) reaches here after removing the stack. */
     @Inject(method="drop(Lnet/minecraft/world/item/ItemStack;ZLnet/minecraft/util/Prediction;)Lnet/minecraft/world/entity/item/ItemEntity;",
             at=@At("HEAD"), cancellable=true)
     private void dropMonsterCoins(ItemStack stack, boolean thrown, Prediction prediction, CallbackInfoReturnable<ItemEntity> ci) {

@@ -125,7 +125,7 @@ public abstract class PlayerIsolationNetworkMixin {
                     player.connection.ackBlockChangesUpTo(packet.getSequence());
                     player.connection.send(new ClientboundBlockUpdatePacket(player.level(), packet.getPos()));
                 }
-                // Monster coins are committed before their floor stacks appear.
+                // Monster coins and victims' heads are committed before their floor stacks appear.
                 case DROP_ITEM, DROP_ALL_ITEMS -> {
                     if (CampTransfers.is(player.getInventory().getSelectedItem())) return;
                     dev.hardrush.revival.RevivalTotems.refuse(player, player.getInventory().getSelectedItem());
