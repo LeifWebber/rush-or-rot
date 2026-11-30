@@ -70,7 +70,7 @@ public final class TotemTab {
     private final Access access;
     private final Scoreboard scoreboard = new Scoreboard();
     private final Objective objective = scoreboard.addObjective(OBJECTIVE, ObjectiveCriteria.DUMMY,
-            Component.literal("复生图腾"), ObjectiveCriteria.RenderType.INTEGER, false, null);
+            dev.hardrush.notice.Notices.styled(dev.hardrush.notice.Notices.TOTEM, net.minecraft.network.chat.Style.EMPTY), ObjectiveCriteria.RenderType.INTEGER, false, null);
     private final Map<ServerGamePacketListenerImpl, View> views = new IdentityHashMap<>();
     private long lastCompare = Long.MIN_VALUE;
     /** Whether the last comparison took over the list slot: a change is applied at once, not within the second. */

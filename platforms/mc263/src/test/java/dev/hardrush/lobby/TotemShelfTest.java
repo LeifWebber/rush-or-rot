@@ -23,13 +23,13 @@ class TotemShelfTest {
     @Test void anEmptyStockStrikesTheTradeOut() {
         var shelf = shelf(Set.of(Obstacle.OUT_OF_STOCK), 0, 0);
         assertTrue(shelf.soldOut());
-        assertEquals(List.of(TotemShelf.NONE_IDLE, TotemShelf.AFTERWARDS), shelf.lore());
+        assertEquals(List.of(TotemShelf.NO_STOCK, TotemShelf.AFTERWARDS), shelf.lore());
     }
 
     @Test void bothReasonsAreTold() {
         var shelf = shelf(Set.of(Obstacle.SPENT_SHORT, Obstacle.OUT_OF_STOCK), 250, 0);
         assertTrue(shelf.soldOut());
-        assertEquals(List.of(TotemShelf.spentShort(250), TotemShelf.NONE_IDLE, TotemShelf.AFTERWARDS), shelf.lore());
+        assertEquals(List.of(TotemShelf.spentShort(250), TotemShelf.NO_STOCK, TotemShelf.AFTERWARDS), shelf.lore());
     }
 
     @Test void anOpenTradeSaysHowManyTheWitchHolds() {

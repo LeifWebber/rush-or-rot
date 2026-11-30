@@ -100,9 +100,10 @@ public final class DeathNarration {
                     : source.getDirectEntity() != null ? source.getDirectEntity() : player.getKillCredit();
             if (killer == player) killer = null;
             return killer == null
-                    ? Component.empty().append(player.getDisplayName()).append("险些丧命，靠复生图腾挺了过来")
+                    ? Component.empty().append(player.getDisplayName())
+                            .append(dev.hardrush.notice.Notices.styled("险些丧命，靠" + dev.hardrush.notice.Notices.TOTEM + "挺了过来", net.minecraft.network.chat.Style.EMPTY))
                     : Component.empty().append(player.getDisplayName()).append("险些被").append(killer.getDisplayName())
-                            .append("杀死，靠复生图腾挺了过来");
+                            .append(dev.hardrush.notice.Notices.styled("杀死，靠" + dev.hardrush.notice.Notices.TOTEM + "挺了过来", net.minecraft.network.chat.Style.EMPTY));
         });
         server.getPlayerList().broadcastSystemMessage(line, false);
     }

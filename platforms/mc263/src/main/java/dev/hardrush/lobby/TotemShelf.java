@@ -26,7 +26,7 @@ record TotemShelf(boolean soldOut, List<String> lore) {
         var obstacles = availability.obstacles();
         var lore = new ArrayList<String>();
         if (obstacles.contains(TotemTrade.Obstacle.SPENT_SHORT)) lore.add(spentShort(availability.spentShort()));
-        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) lore.add(NONE_IDLE);
+        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) lore.add(NO_STOCK);
         if (lore.isEmpty()) lore.add(open(stock));
         lore.add(AFTERWARDS);
         // Only coins are vanilla's to refuse; anything else the engine would refuse anyway, so it is never offered.
@@ -36,7 +36,7 @@ record TotemShelf(boolean soldOut, List<String> lore) {
 
     static String spentShort(int coins) { return "还需要在商店消费 " + Notices.key(coins) + " 币"; }
 
-    static final String NONE_IDLE = "场上还没有闲置的图腾";
+    static final String NO_STOCK = "女巫手上还没有复生图腾";
 
     static String open(int stock) { return "累计消费已达标 · 女巫手上有 " + Notices.key(stock) + " 个"; }
 

@@ -158,7 +158,7 @@ final class WitchTotemFixtures {
                     f.test.assertTrue(MonsterShop.isShop(m.player), "M opens the shop");
                     var totem = totem(f, (MerchantMenu) m.player.containerMenu);
                     var lines = lore(totem);
-                    f.test.assertTrue(totem.isOutOfStock() && lines.contains("场上还没有闲置的图腾") && !lines.contains("还需要在商店消费"),
+                    f.test.assertTrue(totem.isOutOfStock() && lines.contains("女巫手上还没有复生图腾") && !lines.contains("还需要在商店消费"),
                             "A qualified buyer facing an empty stock sees the trade struck out and why: " + lines);
                     m.player.closeContainer();
                 });

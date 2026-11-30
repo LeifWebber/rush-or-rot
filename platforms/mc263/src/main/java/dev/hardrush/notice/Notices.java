@@ -23,7 +23,9 @@ import net.minecraft.sounds.SoundSource;
  *
  * <p>Text is written in a small markup so the core rule layer can produce hints without Minecraft types:
  * {@code **key**} is white, {@code [[name]]} is a bold white player name, {@code ·} is dark gray and everything else
- * is gray, and {@code {{…}}} wears the coin item's green, the one colour the rules allow (see {@link #COINS}).
+ * is gray, and {@code {{…}}} wears the coin item's green (see {@link #COINS}). The other colour the rules allow needs
+ * no markup: every {@link #TOTEM} in player-facing text wears the totem item's gold wherever it is said, applied here at
+ * the outlets ({@link #format}, {@link #bar}, {@link #title}, and {@link #styled} for text that never passes them).
  * Wrap dynamic values with {@link #key} or {@link #name} so they cannot inject markup.
  */
 public final class Notices {
@@ -36,6 +38,11 @@ public final class Notices {
     private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
     /** The coin currency's name in the colour of its item. */
     public static final String COINS = "{{怪物币}}";
+    /**
+     * The revival totem's name. Each outlet draws it in the gold of the totem item's own name, keeping the rest of the
+     * text's style, so new wording follows the convention without marking it (docs/plan/玩家消息分级.md, 颜色).
+     */
+    public static final String TOTEM = "复生图腾";
     /** Server → player → tip → round in which it was last taught. Memory only, so every round teaches again. */
     private static final java.util.Map<MinecraftServer, java.util.Map<java.util.UUID, java.util.Map<String, java.util.UUID>>> TAUGHT =
             new java.util.WeakHashMap<>();
@@ -66,11 +73,36 @@ public final class Notices {
 
     /**
      * T3 status bar text: plain white like a vanilla boss bar name, since the bar itself already stands out.
-     * Highlight markers in shared wording are dropped rather than coloured.
+     * Highlight markers in shared wording are dropped rather than coloured; only {@link #TOTEM} keeps its gold.
      */
     public static Component bar(String markup) {
-        return Component.literal(markup.replace("**", "").replace("[[", "").replace("]]", "")
-                .replace("{{", "").replace("}}", "")).setStyle(KEY);
+        return styled(markup.replace("**", "").replace("[[", "").replace("]]", "")
+                .replace("{{", "").replace("}}", ""), KEY);
+    }
+
+    /**
+     * {@code text} in {@code style}, with every {@link #TOTEM} in it gold and otherwise in the same style. Without one
+     * it is exactly {@code Component.literal(text).setStyle(style)}. For player-facing text built outside
+     * {@link #format}: death messages, boss bar and title names, dialog and book pages.
+     */
+    public static MutableComponent styled(String text, Style style) {
+        var parts = parts(text, style);
+        if (parts.size() == 1) return parts.getFirst();
+        MutableComponent out = Component.empty();
+        parts.forEach(out::append);
+        return out;
+    }
+
+    /** The runs {@link #styled} joins: one literal without the term, else the term's gold runs between the rest. */
+    private static java.util.List<MutableComponent> parts(String text, Style style) {
+        var parts = new java.util.ArrayList<MutableComponent>(1);
+        int from = 0;
+        for (int at; (at = text.indexOf(TOTEM, from)) >= 0; from = at + TOTEM.length()) {
+            if (at > from) parts.add(Component.literal(text.substring(from, at)).setStyle(style));
+            parts.add(Component.literal(TOTEM).setStyle(style.withColor(ChatFormatting.GOLD)));
+        }
+        if (from < text.length() || parts.isEmpty()) parts.add(Component.literal(text.substring(from)).setStyle(style));
+        return parts;
     }
 
     public static Component format(String markup) {
@@ -100,7 +132,9 @@ public final class Notices {
 
     private static void flush(MutableComponent out, StringBuilder text, Style style) {
         if (text.isEmpty()) return;
-        out.append(Component.literal(text.toString()).setStyle(style));
+        // A player name is never the term, even if it happens to spell it.
+        if (style == NAME) out.append(Component.literal(text.toString()).setStyle(style));
+        else parts(text.toString(), style).forEach(out::append);
         text.setLength(0);
     }
 
@@ -156,7 +190,7 @@ public final class Notices {
         if (!online(player)) return;
         player.connection.send(new ClientboundSetTitlesAnimationPacket(10, 60, 20));
         player.connection.send(new ClientboundSetSubtitleTextPacket(format(subtitleMarkup)));
-        player.connection.send(new ClientboundSetTitleTextPacket(Component.literal(plain(title)).setStyle(KEY)));
+        player.connection.send(new ClientboundSetTitleTextPacket(styled(plain(title), KEY)));
     }
 
     /** T4: something the player may need to scroll back to, visible nowhere else. */

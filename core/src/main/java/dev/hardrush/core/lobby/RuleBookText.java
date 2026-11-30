@@ -79,8 +79,15 @@ public final class RuleBookText {
                     + (MonsterCoins.enabled(rules) ? "可先用怪物币在女巫处买复生补给。" : "空手出发。")
                     + "落地获得图腾之力庇护：生命恢复 II、伤害吸收 IV、抗火，持续 "
                     + seconds(dev.hardrush.core.round.WitchRecord.BLESSING_MILLIS) + " 秒。");
+            // Issue #110: the markers and the blessing in every hardcore round; the return to the witch only with coins.
+            pages.add("图腾去向与幸运\n\n定位栏上的金色蝴蝶结是地上的图腾，其他蝴蝶结是带着图腾的人类。\n\n"
+                    + "人类带着图腾时获得幸运，击杀掉落如同抢夺。"
+                    + (dev.hardrush.core.round.TotemExpiry.enabled(rules) ? "\n\n地上的图腾 " + minutesOrSeconds(
+                    dev.hardrush.core.round.TotemExpiry.expireNanos(rules)) + "没人捡就回到营地，附近有人时多等一会儿。累计消费满 "
+                    + dev.hardrush.core.round.TotemTrade.SPENT_THRESHOLD + " 币的怪物可以找女巫换。" : ""));
             pages.add("救场\n\n所有人类阵亡后进入 " + seconds(RoundEngine.rescueMillis(rules))
-                    + " 秒救场：有图腾的怪物可以复生，也可以从集结区加入。");
+                    + " 秒救场：有图腾的怪物可以复生"
+                    + (MonsterCoins.enabled(rules) ? "（女巫有货时也能找她换）" : "") + "，也可以从集结区加入。");
         }
         pages.add("结局\n\n通关后所有人到末地为胜者庆祝，最长 " + seconds(RoundEngine.successCelebrationMillis(rules))
                 + " 秒，胜者跳进末地传送门即结束。\n\n历届战绩在书屋查看。");
@@ -93,6 +100,12 @@ public final class RuleBookText {
     }
 
     private static long seconds(double millis) { return Math.max(1, (long) Math.ceil(millis / 1000)); }
+
+    /** "15 分钟" for whole minutes, otherwise seconds: the same span the drop announcement gives ({@code TotemDrops.span}). */
+    private static String minutesOrSeconds(long nanos) {
+        long seconds = Math.max(1, (nanos + 999_999_999L) / 1_000_000_000L);
+        return seconds % 60 == 0 ? seconds / 60 + " 分钟" : seconds + " 秒";
+    }
 
     /** "7.5", "3": tenths only when the setting has them. */
     private static String decimalSeconds(long millis) {

@@ -156,15 +156,18 @@ public final class WitchGuide {
     private static MutableComponent span(WitchGuideText.Span span) {
         return switch (span) {
             case WitchGuideText.Face face -> Component.object(new PlayerSprite(MonsterSkin.head(face.head().name().toLowerCase(Locale.ROOT)), true));
-            case WitchGuideText.Words words -> {
-                var text = Component.literal(words.text());
-                yield switch (words.look()) {
-                    case PLAIN -> text;
-                    case BOLD -> text.withStyle(ChatFormatting.BOLD);
-                    case KEY -> text.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD, ChatFormatting.UNDERLINE);
-                    case ASIDE -> text.withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC);
-                };
-            }
+            // No pinned skin exists for a piglin, so its vanilla spawn egg stands for it; item sprites need no resource pack.
+            case WitchGuideText.Glyph glyph -> Component.object(new net.minecraft.network.chat.contents.objects.AtlasSprite(
+                    net.minecraft.data.AtlasIds.ITEMS, switch (glyph.creature()) {
+                        case PIGLIN -> Identifier.withDefaultNamespace("item/piglin_spawn_egg");
+                    }));
+            // The totem's name keeps its gold in every look; a key line is gold already.
+            case WitchGuideText.Words words -> dev.hardrush.notice.Notices.styled(words.text(), switch (words.look()) {
+                case PLAIN -> net.minecraft.network.chat.Style.EMPTY;
+                case BOLD -> net.minecraft.network.chat.Style.EMPTY.applyFormat(ChatFormatting.BOLD);
+                case KEY -> net.minecraft.network.chat.Style.EMPTY.applyFormats(ChatFormatting.GOLD, ChatFormatting.BOLD, ChatFormatting.UNDERLINE);
+                case ASIDE -> net.minecraft.network.chat.Style.EMPTY.applyFormats(ChatFormatting.GRAY, ChatFormatting.ITALIC);
+            });
         };
     }
 }

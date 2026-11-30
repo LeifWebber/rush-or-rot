@@ -22,7 +22,7 @@ class WitchGuideTextTest {
     }
 
     @Test void theKeyPromisesStandOut() {
-        assertEquals(List.of("你还能变回人类！", "而怪物币可以通过对人类造成伤害，或者被人类杀死获得。", "我可以给你卖点人类需要用的装备"),
+        assertEquals(List.of("你还能变回人类！", "而怪物币可以通过对人类造成伤害，或者被人类杀死获得。"),
                 words().filter(w -> w.look() == Look.KEY).map(Words::text).toList());
     }
 
@@ -32,6 +32,21 @@ class WitchGuideTextTest {
                 .flatMap(line -> line.spans().stream()).flatMap(span -> span instanceof Face f ? Stream.of(f.head()) : Stream.empty()).toList();
         assertEquals(List.of(Head.ZOMBIE, Head.SKELETON, Head.CREEPER), heads);
         assertTrue(words().anyMatch(w -> w.text().equals("你可以右键我旁边的几个家伙，")));
+    }
+
+    @Test void theThirdPageDrawsThePiglinAndNamesTheTotemTradeInBold() {
+        var spans = WitchGuideText.PAGES.get(2).blocks().stream()
+                .flatMap(block -> block instanceof Paragraph paragraph ? paragraph.lines().stream() : Stream.empty())
+                .flatMap(line -> line.spans().stream()).toList();
+        assertTrue(spans.contains(new WitchGuideText.Glyph(WitchGuideText.Creature.PIGLIN)));
+        assertTrue(spans.contains(new Words("首先，我只收怪物币", Look.PLAIN)));
+        assertTrue(spans.contains(new Words("在我这里累计消费满 250 币，等我手上有货时", Look.PLAIN)));
+        assertTrue(spans.contains(new Words("复生图腾", Look.BOLD)));
+        assertTrue(words().noneMatch(w -> w.text().contains("猪灵")));
+    }
+
+    @Test void theSecondPageKeepsItsOpeningOnOneLine() {
+        assertTrue(words().anyMatch(w -> w.text().equals("但是没关系，事情还没结束！")));
     }
 
     @Test void theLastPageIsJustTheFarewell() {

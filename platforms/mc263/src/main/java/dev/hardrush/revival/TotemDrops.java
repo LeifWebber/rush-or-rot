@@ -322,7 +322,7 @@ public final class TotemDrops {
     static String faded(String victim) { return Notices.name(victim) + " 留下的复生图腾的图腾之力已消散"; }
 
     static String stockedLine(int totems) {
-        return "女巫那里多了 " + Notices.key(totems) + " 个复生图腾 · 累计消费满 " + Notices.key(TotemTrade.SPENT_THRESHOLD) + " 币可领取";
+        return "女巫那里多了 " + Notices.key(totems) + " 个复生图腾 · 累计消费满 " + Notices.key(TotemTrade.SPENT_THRESHOLD) + " 币可换取";
     }
 
     /**
