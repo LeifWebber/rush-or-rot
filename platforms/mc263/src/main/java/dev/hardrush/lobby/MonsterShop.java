@@ -181,13 +181,18 @@ public final class MonsterShop {
 
     /** Near any merchant: a model, or a clicked block or entity bound as one. */
     private static boolean nearMerchant(ServerPlayer player) {
+        return nearestMerchant(player).filter(m -> player.position().distanceToSqr(m) <= REACH * REACH).isPresent();
+    }
+
+    /** Where the camp merchant nearest to a player in camp stands: a model, or a block or entity bound as one. */
+    static Optional<net.minecraft.world.phys.Vec3> nearestMerchant(ServerPlayer player) {
         var lobby = LobbyWorld.open(player.level().getServer());
-        if (!lobby.ready() || !LobbyWorld.isLobby(player.level())) return false;
+        if (!lobby.ready() || !LobbyWorld.isLobby(player.level())) return Optional.empty();
         var plan = lobby.plan();
         var merchants = new java.util.ArrayList<dev.hardrush.core.lobby.plan.Point>();
         plan.models(LobbyFunction.MERCHANT).forEach(m -> merchants.add(m.point()));
         plan.triggers(LobbyFunction.MERCHANT).forEach(t -> merchants.add(t.anchor()));
-        return merchants.stream().anyMatch(m -> player.position().distanceToSqr(LobbyWorld.position(m)) <= REACH * REACH);
+        return merchants.stream().map(LobbyWorld::position).min(java.util.Comparator.comparingDouble(player.position()::distanceToSqr));
     }
 
     private static boolean trading(ServerPlayer player, CampAccess access, dev.hardrush.core.round.RoundSnapshot r, Participant p) {

@@ -434,6 +434,8 @@ public final class LobbyRuntimeGameTest {
                                 "A revival totem cannot be thrown: the charge stays with its owner");
                     });
             if (iteration == 0) CampTransferFixtures.append(sequence, f, hunter, prey);
+            // The witch's calls heard once she was answered; buying supplies silences her for every later rite.
+            final var witchHeard = new java.util.concurrent.atomic.AtomicLong();
             if (iteration == 0) {
                 // A totem holder spends what is left on revival supplies (docs/plan/复生补给与女巫说明.md 2).
                 var steps = new java.util.ArrayList<java.util.function.Consumer<java.util.function.Consumer<dev.hardrush.round.RoundSession.Reply>>>();
@@ -451,6 +453,25 @@ public final class LobbyRuntimeGameTest {
                             .thenExecute(() -> step.accept(done::set))
                             .thenWaitUntil(() -> f.await(done.get() != null && !f.session.mutationPending(), "Supply step answered"))
                             .thenExecute(() -> f.test.assertTrue(done.get().success(), "Supply step succeeds: " + done.get().message()));
+                    if (step != steps.getFirst()) continue;
+                    // docs/plan/复生补给与女巫说明.md 2.6: coins to spare and nothing bought yet, so the witch calls the
+                    // monster back from the altar; the rite runs on, and stepping off is the answer.
+                    final var calls = new java.util.concurrent.atomic.AtomicLong();
+                    sequence.thenExecute(() -> { calls.set(witchCalls(hunter)); hunter.command("hardrush revive"); })
+                            .thenWaitUntil(() -> f.await(dev.hardrush.lobby.RevivalAltar.channeling(hunter.player), "The rite starts with coins to spare"))
+                            .thenExecute(() -> {
+                                var hint = dev.hardrush.lobby.LobbyInteractions.get(f.server).orElseThrow().hints(hunter.player)
+                                        .current(System.nanoTime() / 1_000_000).orElse("");
+                                f.test.assertTrue(hint.contains("女巫") && hint.contains(String.valueOf(hunter.participant().wallet().coins())),
+                                        "The witch names the coins a revival would clear: " + hint);
+                                f.test.assertTrue(witchCalls(hunter) == calls.get() + 1, "Only this monster hears her call once");
+                                witchHeard.set(calls.get() + 1);
+                                var off = LobbyPlanFixtures.offAltar(f.server);
+                                hunter.player.teleportTo(LobbyWorld.open(f.server).holdingLevel(), off.x, off.y, off.z, java.util.Set.of(), 0, 0, true);
+                                hunter.acknowledge();
+                            })
+                            .thenWaitUntil(() -> f.await(!dev.hardrush.lobby.RevivalAltar.channeling(hunter.player)
+                                    && hunter.participant().revivalEntitled(), "Stepping off to shop cancels the rite and keeps the totem"));
                 }
                 sequence.thenExecute(() -> {
                     var order = hunter.participant().wallet().order();
@@ -504,7 +525,10 @@ public final class LobbyRuntimeGameTest {
                 // revival it is; the checks below are the ones every revival passes.
                 final var campLife = new java.util.concurrent.atomic.AtomicInteger();
                 sequence.thenWaitUntil(() -> f.await(dev.hardrush.lobby.RevivalAltar.channeling(hunter.player), "The rite starts on the altar"))
-                        .thenExecute(() -> { campLife.set(hunter.participant().lifeSequence()); f.holdCommits(); })
+                        .thenExecute(() -> {
+                            f.test.assertTrue(witchCalls(hunter) == witchHeard.get(), "Supplies bought: the witch lets the monster go");
+                            campLife.set(hunter.participant().lifeSequence()); f.holdCommits();
+                        })
                         .thenWaitUntil(() -> f.await(dev.hardrush.lobby.RevivalAltar.submitting(hunter.player), "The rite submits its revival"))
                         .thenExecute(() -> { hunter.disconnect(); f.releaseCommits(); })
                         .thenWaitUntil(() -> f.await(hunter.participant().role() == ParticipantRole.HUMAN_ACTIVE
@@ -639,6 +663,12 @@ public final class LobbyRuntimeGameTest {
                     int stars = Bounty.standing(round.rules(), round.participants(), quarryId).stars();
                     await.accept(CampTransferFixtures.actionsReady(current) && stars == 3, "Creeper quarry's three stars committed");
                 });
+    }
+
+    /** The witch's call from where she stands, as heard by this monster's client. */
+    private static long witchCalls(Fixture.Peer peer) {
+        return peer.client.packets().stream().filter(packet -> packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+                && sound.getSound().value() == net.minecraft.sounds.SoundEvents.WITCH_AMBIENT).count();
     }
 
     static final class Fixture {

@@ -146,7 +146,7 @@ public final class RevivalAltar {
                 if (rite.dwell > 0) fizzle(player);
                 stop(rite); hint(player, LobbyHints.Priority.READY, refusal); continue;
             }
-            advance(rite, round.participants().get(player.getUUID()));
+            advance(rite, round, round.participants().get(player.getUUID()));
         }
         arrivals.entrySet().removeIf(e -> {
             var arrival = e.getValue();
@@ -204,18 +204,20 @@ public final class RevivalAltar {
                 dev.hardrush.core.round.WitchRecord.BLESSING_MILLIS + dev.hardrush.core.round.WitchRecord.BLESSING_STEP_MILLIS * bought)) : "");
     }
 
-    private void advance(Rite rite, dev.hardrush.core.round.Participant monster) {
+    private void advance(Rite rite, RoundSnapshot round, dev.hardrush.core.round.Participant monster) {
         var player = rite.player;
         if (rite.dwell == 0) {
             // Until the revival commits, the supplies are still the monster's paid orders.
-            var order = monster == null ? java.util.Map.<dev.hardrush.core.round.ShopOffer, Integer>of() : monster.wallet().order();
-            boolean supplied = order.keySet().stream().anyMatch(dev.hardrush.core.round.ShopOffer::revival);
+            var wallet = monster == null ? dev.hardrush.core.round.MonsterWallet.EMPTY : monster.wallet();
+            boolean supplied = wallet.revivalSupplied();
             String text = "复生仪式 · " + (supplied ? "带着女巫的补给" : "空手降落在远方荒野") + " · "
-                    + blessingText(order.getOrDefault(dev.hardrush.core.round.ShopOffer.LONGER_BLESSING, 0));
+                    + blessingText(wallet.ordered(dev.hardrush.core.round.ShopOffer.LONGER_BLESSING));
             rite.bar = new ServerBossEvent(UUID.randomUUID(), Component.literal(text),
                     BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.PROGRESS);
             dev.hardrush.notice.StatusBars.show(player, dev.hardrush.notice.StatusBars.Slot.PERSONAL, rite.bar);
             play(player, SoundEvents.BEACON_POWER_SELECT, .8f, 1f);
+            if (dev.hardrush.core.round.MonsterCoins.enabled(round.rules()) && !supplied && wallet.affordsRevivalSupply(round.rules()))
+                witchCalls(player, wallet.coins());
         }
         rite.dwell++;
         rite.bar.setProgress(Math.max(0, 1 - (float) rite.dwell / DWELL_TICKS));
@@ -234,6 +236,24 @@ public final class RevivalAltar {
         rite.spent = true;
         rite.bar.setName(Component.literal("正在复生……"));
         LobbyRuntime.beginRevival(player);
+    }
+
+    /**
+     * Every time a monster with coins to spare and no revival supply bought starts the rite, the witch calls it back
+     * (docs/plan/复生补给与女巫说明.md 2.6). The rite runs on regardless: stepping off is how the player answers her.
+     * Only this player hears her, from where she stands, so the sound points the way.
+     */
+    private static void witchCalls(ServerPlayer player, int coins) {
+        // A notice outranks the rite's own line and replaces an older one, such as the coins just earned.
+        dev.hardrush.notice.Notices.hint(player,
+                "女巫：剩下的 " + dev.hardrush.notice.Notices.key(coins) + " 枚怪物币，复生后可就清空啦～ 走下祭坛来我这买点补给？");
+        MonsterShop.nearestMerchant(player).ifPresent(witch -> {
+            // A positioned sound carries max(volume, 1) × 16 blocks; at half that range she is still clearly heard.
+            float volume = (float) Math.max(1, Math.sqrt(player.position().distanceToSqr(witch)) / 8);
+            player.connection.send(new net.minecraft.network.protocol.game.ClientboundSoundPacket(
+                    net.minecraft.core.Holder.direct(SoundEvents.WITCH_AMBIENT), SoundSource.NEUTRAL,
+                    witch.x, witch.y + 1.6, witch.z, volume, 1f, player.getRandom().nextLong()));
+        });
     }
 
     /** The revived body has loaded into the formal world: the client plays its own totem animation. */
