@@ -1181,6 +1181,12 @@ public final class RoundSession implements AutoCloseable {
                 lifeSequence, deploymentSequence, offer, price), reply, "已购买" + offer.title() + "。");
     }
 
+    /** The witch's revival totem trade (issue #110); never a {@link dev.hardrush.core.round.ShopOffer}. */
+    public void requestTotemTrade(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeTotemTrade(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence),
+                reply, "已从女巫处换得复生图腾。");
+    }
+
     public void requestWitchGuideSeen(UUID roundId, UUID playerId, Consumer<Reply> reply) {
         requestAction(() -> engine.proposeWitchGuideSeen(UUID.randomUUID(), roundId, playerId), reply, "女巫的碎碎念已读。");
     }

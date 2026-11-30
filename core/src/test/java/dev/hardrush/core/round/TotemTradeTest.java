@@ -3,10 +3,12 @@ package dev.hardrush.core.round;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.hardrush.core.api.MonotonicClock;
+import dev.hardrush.core.combat.CombatEvent;
 import dev.hardrush.core.config.RulesConfig;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -171,6 +173,52 @@ class TotemTradeTest {
         assertThrows(IllegalStateException.class, () -> engine.proposeTotemTrade(UUID.randomUUID(), round, human, 1, 0));
         assertEquals(Set.of(TotemTrade.Obstacle.NOT_IN_CAMP), TotemTrade.availability(engine.view(), human).obstacles());
         assertEquals(1, engine.view().witchTotemStock());
+    }
+
+    // ---- The rescue (the last human gone) ----
+
+    /** The round's only human dies to nothing in particular; its totem drops unclaimed. */
+    private RoundTransition lastHumanDies(RoundEngine engine) {
+        var p = engine.view().participants().get(human);
+        Optional<dev.hardrush.core.combat.CombatOrigin> none = Optional.empty();
+        var lethal = new CombatEvent(round, UUID.randomUUID(), UUID.randomUUID(), 1, human, none, CombatEvent.classify(round, none),
+                "test:actual_lethal", Optional.empty(), Optional.empty(), 20, true, 0);
+        var death = new RoundDeath(human, p.lifeSequence(), p.monsterDeploymentSequence(), Optional.of(lethal), none, false,
+                Optional.of(new TotemDropSpot(UUID.randomUUID(), new TotemPlace("minecraft:overworld", 0, 64, 0))));
+        return engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(death), null);
+    }
+
+    @Test void aTotemTheWitchCanSellKeepsTheRescueOpen() {
+        var engine = engine(1, camp(buyer, 0, spent(5, 250)));
+        apply(engine, lastHumanDies(engine));
+        assertEquals(RoundPhase.RESCUE, engine.view().phase(), "Nobody holds a totem, yet the buyer can get one");
+        assertNull(engine.view().result());
+        // The buyer trades during the rescue and revives as any holder does.
+        apply(engine, trade(engine, buyer));
+        assertEquals(0, engine.view().witchTotemStock());
+        apply(engine, engine.proposeRevival(UUID.randomUUID(), round, buyer, 1, 3));
+        assertEquals(ParticipantRole.HUMAN_ACTIVE, engine.view().participants().get(buyer).role());
+        assertEquals(RoundPhase.RUNNING, engine.view().phase());
+    }
+
+    @Test void aBuyerOutOnASortieCountsToo() {
+        var deployed = camp(buyer, 0, spent(5, 300));
+        deployed = new Participant(buyer, "Monster", ParticipantRole.MONSTER_DEPLOYED, true, false,
+                70, 20, 1, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 3, Map.of()).withWallet(deployed.wallet());
+        assertTrue(TotemTrade.rescueInStock(RULES, 1, List.of(deployed)), "It can come back to the witch and buy");
+    }
+
+    @Test void withoutABuyerOrAStockTheRoundFailsAtOnce() {
+        for (var setup : List.of(
+                engine(1, camp(buyer, 0, spent(5, 249))),   // in stock, nobody spent enough
+                engine(1, camp(buyer, 0, spent(0, 250))),   // spent enough, no coin left
+                engine(0, camp(buyer, 0, spent(5, 250))))) { // nothing in stock
+            apply(setup, lastHumanDies(setup));
+            assertEquals(RoundPhase.SETTLING, setup.view().phase());
+            assertEquals(RoundResult.Kind.FAILED, setup.view().result().kind());
+        }
+        assertFalse(TotemTrade.rescueInStock(RULES, 1, List.of(new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE,
+                true, false, 100, 50, 1, false).withWallet(spent(5, 250)))), "Only a monster buys");
     }
 
     @Test void theRoundsEndEmptiesTheStock() {

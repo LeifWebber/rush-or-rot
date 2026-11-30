@@ -596,6 +596,11 @@ public final class LobbyRuntimeGameTest {
                         f.test.assertValueEqual(first.deathCount(), 11, "Initial human death plus ten later native deaths count once");
                         f.test.assertValueEqual(second.deathCount(), 10, "The second peer has ten native human deaths");
                     } catch (Exception error) { throw new IllegalStateException(error); }
+                });
+        // Issue #110, after the records above: the witch's level, her totem trade, a rescue her stock holds and a race.
+        WitchTotemFixtures.append(sequence, f);
+        sequence.thenExecute(() -> {
+                    f.monster.player = f.monster.current(); f.target.player = f.target.current();
                     f.monster.disconnect(); f.target.disconnect();
                 }).thenSucceed();
     }
@@ -936,11 +941,12 @@ public final class LobbyRuntimeGameTest {
             test.assertValueEqual(after, before, "Raw drop packets never release the fixed-role controls");
             test.assertTrue(monster.player.getInventory().getItem(skillSlot).is(control), "The fixed skill control remains equipped");
         }
-        void clickWitch() {
-            HuntInputFixtures.move(monster.player, LobbyPlanFixtures.model(server, dev.hardrush.core.lobby.plan.LobbyFunction.MERCHANT).add(0, 0, 2));
+        void clickWitch() { clickWitch(monster); }
+        void clickWitch(Peer peer) {
+            HuntInputFixtures.move(peer.player, LobbyPlanFixtures.model(server, dev.hardrush.core.lobby.plan.LobbyFunction.MERCHANT).add(0, 0, 2));
             dev.hardrush.lobby.LobbyInteractions.tick(server);
-            var ids = dev.hardrush.lobby.LobbyInteractions.get(server).orElseThrow().roleModels().view(monster.player);
-            HuntInputFixtures.click(monster.player, ids.get(dev.hardrush.core.lobby.plan.LobbyFunction.MERCHANT).getFirst(), net.minecraft.world.InteractionHand.MAIN_HAND);
+            var ids = dev.hardrush.lobby.LobbyInteractions.get(server).orElseThrow().roleModels().view(peer.player);
+            HuntInputFixtures.click(peer.player, ids.get(dev.hardrush.core.lobby.plan.LobbyFunction.MERCHANT).getFirst(), net.minecraft.world.InteractionHand.MAIN_HAND);
         }
         /** The first right click of the round tells the witch's guide in a native dialog instead of trading. */
         void meetWitch() {

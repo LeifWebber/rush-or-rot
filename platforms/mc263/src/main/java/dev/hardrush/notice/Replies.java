@@ -34,9 +34,9 @@ public final class Replies {
             case HUNT_LOCKED -> "你刚在追猎这名人类时倒下，暂时不能再追他";
             case HUNT_FULL -> "追猎这名人类的怪物已满";
             case PAUSED -> "比赛已暂停，暂时不能出击";
-            // TODO: placeholder wording; the shop task settles it (and may name the coins still to spend).
-            case TOTEM_SPENT_SHORT -> "在女巫这里再多消费一些，她才肯换出复生图腾";
-            case TOTEM_OUT_OF_STOCK -> "女巫手上暂时没有复生图腾";
+            // The coins still to spend are on the trade's own description; the engine's message only reaches the log.
+            case TOTEM_SPENT_SHORT -> "在女巫这里累计消费满 " + dev.hardrush.core.round.TotemTrade.SPENT_THRESHOLD + " 币，她才肯换出复生图腾";
+            case TOTEM_OUT_OF_STOCK -> "女巫手上没有复生图腾了";
             case CREEPER_LOCKED -> "苦力怕的出击资格已用掉 · 回展位付费解锁";
             case CREEPER_NO_QUARRY -> CREEPER_NO_QUARRY;
             case CREEPER_LOW_STARS -> CREEPER_LOW_STARS;

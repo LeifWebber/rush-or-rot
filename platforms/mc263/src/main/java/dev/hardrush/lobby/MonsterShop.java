@@ -4,7 +4,10 @@ import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.round.MonsterCoins;
 import dev.hardrush.core.round.MonsterRole;
 import dev.hardrush.core.round.Participant;
+import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.core.round.ShopOffer;
+import dev.hardrush.core.round.TotemTrade;
+import dev.hardrush.round.RoundSession;
 import dev.hardrush.world.LobbyWorld;
 import java.util.*;
 import net.minecraft.ChatFormatting;
@@ -36,6 +39,10 @@ import net.minecraft.world.item.trading.MerchantOffers;
  * The camp witch's native trading screen. Coins in the payment slots are projections; taking the
  * result commits the purchase durably instead of handing out an item, and the wallet carries the
  * goods into the next sortie.
+ *
+ * <p>The sortie shelf wears the native villager level: its experience is the buyer's net spending at the witch
+ * ({@link dev.hardrush.core.round.MonsterWallet#netSpent}), and at the last level her revival totem trade opens
+ * ({@link TotemTrade}). A bought totem reaches the inventory through the revival projection like any other charge.
  */
 public final class MonsterShop {
     private static final Map<MinecraftServer, CampAccess> INSTANCES = new IdentityHashMap<>();
@@ -173,10 +180,28 @@ public final class MonsterShop {
             dev.hardrush.notice.Notices.hint(player, "女巫：先去展位选个角色，再来找我"); sound(player, SoundEvents.WITCH_AMBIENT); return;
         }
         var trader = new Trader(player, p.monsterRole(), revival);
-        trader.rebuild(r.rules(), p);
+        trader.rebuild(r, p);
         var id = player.openMenu(new SimpleMenuProvider((containerId, inventory, ignored) ->
                 new ShopMenu(containerId, inventory, trader), Component.literal(revival ? "女巫商人 · 复生补给" : "女巫商人")));
-        if (id.isPresent()) player.sendMerchantOffers(id.getAsInt(), trader.offers, 1, 0, false, false);
+        if (id.isPresent() && player.containerMenu instanceof ShopMenu menu) menu.send();
+    }
+
+    /**
+     * After every commit: an open shop follows what it shows. The witch's stock (another monster's trade, a totem back
+     * from the world), the viewer's own spending, and its totem: a monster that now holds one is shown the revival
+     * shelf instead, as a fresh screen, and one that no longer does is shown the sortie shelf.
+     */
+    public static void onCommitted(MinecraftServer server, RoundSnapshot before, RoundSnapshot after) {
+        if (!before.roundId().equals(after.roundId())) return;
+        boolean stock = before.witchTotemStock() != after.witchTotemStock();
+        for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
+            if (!(player.containerMenu instanceof ShopMenu menu)) continue;
+            var was = before.participants().get(player.getUUID());
+            var now = after.participants().get(player.getUUID());
+            if (now == null) continue;
+            if (stock || was == null || was.revivalEntitled() != now.revivalEntitled()
+                    || was.wallet().netSpent() != now.wallet().netSpent()) menu.refresh();
+        }
     }
 
     /** Near any merchant: a model, or a clicked block or entity bound as one. */
@@ -196,14 +221,29 @@ public final class MonsterShop {
         return false;
     }
 
+    /** One durable trade request on behalf of the screen's buyer. */
+    private interface Request {
+        void send(RoundSession session, RoundSnapshot round, Participant buyer, java.util.function.Consumer<RoundSession.Reply> reply);
+    }
+
     private static void purchase(ServerPlayer player, ShopMenu menu, ShopOffer offer, int price) {
+        trade(player, menu, (session, r, p, reply) -> session.requestShopPurchase(r.roundId(), p.id(), p.lifeSequence(),
+                p.monsterDeploymentSequence(), offer, price, reply));
+    }
+
+    /** The totem trade goes to its own engine rule, never through the goods' catalogue. */
+    private static void buyTotem(ServerPlayer player, ShopMenu menu) {
+        trade(player, menu, (session, r, p, reply) -> session.requestTotemTrade(r.roundId(), p.id(), p.lifeSequence(),
+                p.monsterDeploymentSequence(), reply));
+    }
+
+    private static void trade(ServerPlayer player, ShopMenu menu, Request request) {
         var access = INSTANCES.get(player.level().getServer());
         var r = access == null ? null : access.committed().orElse(null);
         var p = r == null ? null : r.participants().get(player.getUUID());
         if (p == null || !access.eligible(player) || access.busy(p.id())) { menu.resync(); return; }
         menu.buying = true;
-        access.session().requestShopPurchase(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(),
-                offer, price, reply -> {
+        request.send(access.session(), r, p, reply -> {
                     menu.buying = false;
                     if (player.level().getServer().getPlayerList().getPlayer(player.getUUID()) != player) return;
                     // The answer is told even to a player who already closed the screen; only the screen itself
@@ -219,7 +259,8 @@ public final class MonsterShop {
                     // A refusal still waiting under this screen is out of date once a retry goes through.
                     if (open && menu.refusal != null) { dev.hardrush.notice.Notices.withdraw(player, menu.refusal); menu.refusal = null; }
                     sound(player, SoundEvents.WITCH_CELEBRATE);
-                    // The witch's cheer, the coin count and the goods' description tell the rest.
+                    // The witch's cheer, the coin count and the goods' description tell the rest. A bought totem
+                    // already moved the buyer to the revival shelf on commit (onCommitted), so this screen is gone.
                     if (open) menu.afterPurchase();
                 });
     }
@@ -237,12 +278,22 @@ public final class MonsterShop {
         private final boolean revival;
         private MerchantOffers offers = new MerchantOffers();
         private final Map<MerchantOffer, ShopOffer> mapping = new IdentityHashMap<>();
+        /** The totem trade on the sortie shelf; null on the revival shelf. */
+        private MerchantOffer totem;
+        /** The buyer's net spending: the native experience bar of the sortie shelf. */
+        private int xp;
 
         Trader(ServerPlayer player, MonsterRole role, boolean revival) { this.player = player; this.role = role; this.revival = revival; }
 
-        void rebuild(dev.hardrush.core.config.RulesConfig rules, Participant buyer) {
+        /** The native villager level the screen shows: the sortie shelf's follows the spending, the revival shelf has none. */
+        int level() { return revival ? 1 : TotemTrade.villagerLevel(xp); }
+
+        void rebuild(RoundSnapshot round, Participant buyer) {
+            var rules = round.rules();
             var built = new MerchantOffers();
             mapping.clear();
+            totem = null;
+            xp = revival ? 0 : buyer.wallet().netSpent();
             for (var offer : ShopOffer.values()) {
                 if (offer.revival() != revival || !revival && !offer.sellableTo(role) || !MonsterCoins.offered(rules, offer)) continue;
                 int bought = buyer.wallet().bought(offer), limit = MonsterCoins.limit(rules, offer);
@@ -250,17 +301,26 @@ public final class MonsterShop {
                 int price = MonsterCoins.price(rules, offer, Math.min(bought, limit - 1));
                 var goods = goods(offer, rules, role, Math.min(bought, limit - 1));
                 MerchantOffer trade;
+                // The sortie shelf previews on the experience bar what the trade adds to the spending.
+                int gain = revival ? 0 : price;
                 if (price <= MonsterCoins.STACK_PRICE) {
-                    trade = new MerchantOffer(coins(base), Optional.empty(), goods, Math.min(bought, limit), limit, 0, 0);
+                    trade = new MerchantOffer(coins(base), Optional.empty(), goods, Math.min(bought, limit), limit, gain, 0);
                     // The native screen strikes through the base price once the doubling ladder has started.
                     trade.setSpecialPriceDiff(price - base);
                 } else {
                     // One native stack per payment slot: the remainder asks for the second slot.
                     trade = new MerchantOffer(coins(MonsterCoins.STACK_PRICE), Optional.of(coins(price - MonsterCoins.STACK_PRICE)),
-                            goods, Math.min(bought, limit), limit, 0, 0);
+                            goods, Math.min(bought, limit), limit, gain, 0);
                 }
                 built.add(trade);
                 mapping.put(trade, offer);
+            }
+            if (!revival) {
+                // Always on the shelf, last: struck out with the reason until the buyer may take it.
+                var shelf = TotemShelf.of(TotemTrade.availability(round, buyer.id()), round.witchTotemStock());
+                totem = new MerchantOffer(coins(TotemTrade.PRICE), Optional.empty(), dev.hardrush.revival.RevivalTotems.offered(shelf.lore()),
+                        shelf.soldOut() ? 1 : 0, 1, TotemTrade.PRICE, 0);
+                built.add(totem);
             }
             offers = built;
         }
@@ -277,9 +337,11 @@ public final class MonsterShop {
         @Override public void overrideOffers(MerchantOffers offers) {}
         @Override public void notifyTrade(MerchantOffer offer) {}
         @Override public void notifyTradeUpdated(ItemStack stack) {}
-        @Override public int getVillagerXp() { return 0; }
+        @Override public int getVillagerXp() { return xp; }
         @Override public void overrideXp(int xp) {}
-        @Override public boolean showProgressBar() { return false; }
+        @Override public boolean showProgressBar() { return !revival; }
+        /** Never the native restock tooltip under a struck-out trade: the witch does not restock, her reasons are in it. */
+        @Override public boolean canRestock() { return false; }
         @Override public SoundEvent getNotifyTradeSound() { return SoundEvents.WITCH_CELEBRATE; }
         @Override public boolean isClientSide() { return false; }
         @Override public boolean stillValid(Player player) { return true; }
@@ -297,12 +359,22 @@ public final class MonsterShop {
             this.trader = trader;
         }
 
+        /** Sends the shelf, its level and experience; the server side of the menu holds the same values the client shows. */
+        void send() {
+            setMerchantLevel(trader.level());
+            setShowProgressBar(trader.showProgressBar());
+            setCanRestock(false);
+            ((ServerPlayer) trader.player).sendMerchantOffers(containerId, trader.offers, trader.level(), trader.getVillagerXp(),
+                    trader.showProgressBar(), false);
+        }
+
         @Override public void clicked(int slot, int button, ContainerInput input, Player player) {
             if (slot == 2 && !buying && (input == ContainerInput.PICKUP || input == ContainerInput.QUICK_MOVE)
                     && player instanceof ServerPlayer server
                     && slots.get(2).container instanceof MerchantContainer container && container.getActiveOffer() != null
                     && !slots.get(2).getItem().isEmpty()) {
                 var active = container.getActiveOffer();
+                if (active == trader.totem) { buyTotem(server, this); resync(); return; }
                 var offer = trader.mapping.get(active);
                 if (offer != null) {
                     purchase(server, this, offer, active.getCostA().getCount() + active.getCostB().getCount()); resync(); return;
@@ -333,11 +405,27 @@ public final class MonsterShop {
         void afterPurchase() {
             var server = (ServerPlayer) trader.player;
             slots.get(0).set(ItemStack.EMPTY); slots.get(1).set(ItemStack.EMPTY);
-            var access = INSTANCES.get(server.level().getServer());
-            var r = access.committed().orElseThrow();
-            trader.rebuild(r.rules(), r.participants().get(server.getUUID()));
             CampKit.refresh(server);
-            server.sendMerchantOffers(containerId, trader.offers, 1, 0, false, false);
+            refresh();
+        }
+
+        /**
+         * Rebuilds the shelf from the committed round and sends it again, keeping the selected trade; a buyer whose totem
+         * changed which shelf it may see gets the other one as a fresh screen, since the native screen cannot retitle.
+         */
+        void refresh() {
+            var server = (ServerPlayer) trader.player;
+            if (server.containerMenu != this) return;
+            var access = INSTANCES.get(server.level().getServer());
+            var r = access == null ? null : access.committed().orElse(null);
+            var p = r == null ? null : r.participants().get(server.getUUID());
+            // A buyer who left the round or the camp is closed out by stillValid.
+            if (p == null) return;
+            if (p.revivalEntitled() != trader.revival) { openShop(server); return; }
+            trader.rebuild(r, p);
+            send();
+            // The active trade was the old shelf's: find it again in the new one, struck out or not.
+            updateSellItem();
             resync();
         }
 

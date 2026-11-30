@@ -143,6 +143,24 @@ public final class RevivalTotems {
         return stack;
     }
 
+    /**
+     * The witch's shelf copy of a totem (issue #110): the held look with the shelf's own description, and no holder
+     * identity, so it never passes for a projected copy. Taking the trade commits it; the bought charge then reaches the
+     * inventory through the projection like any other, never as this stack.
+     */
+    public static ItemStack offered(List<String> lore) {
+        var stack = held(new Identity(new UUID(0, 0), ParticipantRole.MONSTER_LOBBY, 0, 0), 1, 1);
+        ItemText.lore(stack, lore);
+        var data = new CompoundTag();
+        data.putBoolean(OFFERED, true);
+        var tag = new CompoundTag();
+        tag.put(KEY, data);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        return stack;
+    }
+
+    private static final String OFFERED = "offered";
+
     /** What a dropped totem's description says; also the gametest's reference. */
     static final List<String> DROP_USAGE = List.of("人类捡起即得 · 拿在手上阵亡时原地复生", "出击中的怪物也能捡 · 放出它的那条命捡不回来");
     private static final String DROP = "drop";

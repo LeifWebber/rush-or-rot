@@ -1598,8 +1598,9 @@ public final class RoundEngine {
     }
 
     /**
-     * No human is left in the race. A monster holding a revival opens (or keeps) the rescue; with
-     * nobody able to return the round fails for {@code reason}.
+     * No human is left in the race. A monster holding a revival opens (or keeps) the rescue, and so does a totem in the
+     * witch's stock that a monster could buy now ({@link TotemTrade#rescueInStock}); with nobody able to return the round
+     * fails for {@code reason}. No caller changes the stock, so {@code before}'s is the one that stands.
      */
     private RoundTransition lastHumanGone(UUID eventId, String type, RoundSnapshot before,
             Map<UUID, Participant> players, String reason, boolean uncertain) {
@@ -1608,7 +1609,8 @@ public final class RoundEngine {
 
     private RoundTransition lastHumanGone(UUID eventId, String type, RoundSnapshot before,
             Map<UUID, Participant> players, String reason, boolean uncertain, Map<UUID, LooseTotem> looseTotems) {
-        if (players.values().stream().noneMatch(p -> p.role().isMonster() && p.revivalEntitled())) {
+        if (players.values().stream().noneMatch(p -> p.role().isMonster() && p.revivalEntitled())
+                && !TotemTrade.rescueInStock(before.rules(), before.witchTotemStock(), players.values())) {
             return failureProposal(eventId, type, before, players, reason, uncertain);
         }
         long remaining = rescueNanos(before.rules());

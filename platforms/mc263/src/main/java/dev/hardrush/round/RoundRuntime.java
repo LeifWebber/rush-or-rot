@@ -688,6 +688,7 @@ public final class RoundRuntime {
         if (before.result() == null && CelebrationRuntime.successful(after)) CelebrationRuntime.start(server, after);
         dev.hardrush.revival.TotemDrops.onCommitted(server, eventType, before, after);
         LobbyRuntime.onCommitted(server, before, after);
+        dev.hardrush.lobby.MonsterShop.onCommitted(server, before, after);
         if (!before.roundId().equals(after.roundId())) {
             CelebrationRuntime.nextRound(server);
             WORLDS.remove(server);

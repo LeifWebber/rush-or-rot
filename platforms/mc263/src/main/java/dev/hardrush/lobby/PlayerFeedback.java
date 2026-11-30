@@ -55,7 +55,8 @@ public final class PlayerFeedback {
         String text;
         if (recovery) text = "比赛已暂停 · 等待管理员处理";
         else if (paused) text = "比赛已暂停 · 管理员暂停了比赛，计时已冻结";
-        else if (rescue) text = (round.awaitingReconnect() ? "人类全部离线 · 等待重连或救场" : "救场 · 祭坛复生或集结区加入")
+        else if (rescue) text = (round.awaitingReconnect() ? "人类全部离线 · 等待重连或救场"
+                : witchRescue(round) ? "救场 · 找女巫换图腾到祭坛复生，或集结区加入" : "救场 · 祭坛复生或集结区加入")
                 + " · " + Notices.key((round.remainingPhaseMillis() + 999) / 1000) + " 秒";
         else if (displaying && round.result().kind() == RoundResult.Kind.FAILED) text = "挑战失败，等待下一局";
         else text = displaying ? RoundResultText.stageLabel(round.result(), celebrating ? "通关庆祝" : "挑战成功") : "";
@@ -71,6 +72,12 @@ public final class PlayerFeedback {
             StatusBars.hide(player, pauseSlot ? StatusBars.Slot.STAGE : StatusBars.Slot.PAUSE);
             StatusBars.show(player, slot, stageBar);
         }
+    }
+
+    /** A rescue that nobody's held totem keeps open, only the witch's stock (RoundEngine.lastHumanGone). */
+    private static boolean witchRescue(RoundSnapshot round) {
+        return round.participants().values().stream().noneMatch(p -> p.role().isMonster() && p.revivalEntitled())
+                && dev.hardrush.core.round.TotemTrade.rescueInStock(round.rules(), round.witchTotemStock(), round.participants().values());
     }
 
     public static void tick(MinecraftServer server, RoundSnapshot r, RoundSession session) {

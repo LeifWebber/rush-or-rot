@@ -1,5 +1,7 @@
 package dev.hardrush.core.round;
 
+import dev.hardrush.core.config.RulesConfig;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Objects;
@@ -65,6 +67,18 @@ public final class TotemTrade {
         }
 
         public boolean available() { return obstacles.isEmpty(); }
+    }
+
+    /**
+     * Whether the witch's stock can still put a totem in a monster's hands: something in {@code stock}, and a monster of
+     * {@code players}, in camp or out on a sortie it can return from, that has spent {@link #SPENT_THRESHOLD} and holds
+     * {@link #PRICE}. A round whose last human is gone keeps its rescue open on this as on a held totem; the trade itself
+     * still asks {@link #availability} when that monster comes to buy.
+     */
+    public static boolean rescueInStock(RulesConfig rules, int stock, Collection<Participant> players) {
+        Objects.requireNonNull(rules); Objects.requireNonNull(players);
+        return MonsterCoins.enabled(rules) && stock > 0 && players.stream().anyMatch(p -> p.role().isMonster()
+                && p.wallet().netSpent() >= SPENT_THRESHOLD && p.wallet().coins() >= PRICE);
     }
 
     /** Whether {@code playerId} could trade for a totem in {@code round} as committed; the engine decides by the same. */
