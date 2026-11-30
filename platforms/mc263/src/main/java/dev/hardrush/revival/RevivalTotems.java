@@ -84,7 +84,7 @@ public final class RevivalTotems {
 
     // The first line of each description is also what the action bar shows while the totem is held.
     private static final String HUMAN_USAGE = "拿在手上阵亡时原地复生，消耗 " + Notices.key(1) + " 个";
-    private static final String MONSTER_USAGE = "站上营地北侧祭坛的金块 " + Notices.key(dev.hardrush.lobby.RevivalAltar.DWELL_TICKS / 20) + " 秒复生";
+    private static final String MONSTER_USAGE = dev.hardrush.core.lobby.ArrivalText.altar(dev.hardrush.lobby.RevivalAltar.DWELL_TICKS / 20);
 
     private static String usage(Holder holder) { return holder == Holder.HUMAN ? HUMAN_USAGE : MONSTER_USAGE; }
 
@@ -97,7 +97,7 @@ public final class RevivalTotems {
     public static void refuse(ServerPlayer player, ItemStack stack) {
         if (!is(stack)) return;
         Notices.refuse(player, holder(stack) == Holder.CAMP_MONSTER
-                ? "复生图腾不能丢弃 · 站上营地北侧祭坛的金块复生" : "复生图腾不能丢弃");
+                ? "复生图腾不能丢弃 · 站上祭坛复生" : "复生图腾不能丢弃");
     }
 
     /** What a human's copy adds to its description: the blessing its real Looting I line and the luck icon stand for. */

@@ -40,5 +40,5 @@ record TotemShelf(boolean soldOut, List<String> lore) {
 
     static String open(int stock) { return "累计消费已达标 · 女巫手上有 " + Notices.key(stock) + " 个"; }
 
-    static final String AFTERWARDS = "换到后站上营地祭坛的金块复生";
+    static final String AFTERWARDS = "换到后站上营地祭坛复生";
 }

@@ -75,7 +75,7 @@ public final class RuleBookText {
                     + "人类和出击中的怪物都能捡，但放出它的那条命捡不回来。\n\n"
                     + "没有被人击杀或逼出时，掉落会公布坐标。图腾不能丢弃，阵亡时自己的图腾不会掉落。");
             pages.add("复生\n\n把复生图腾拿在手上阵亡时原地复生，消耗 1 个。\n\n"
-                    + "没拿在手上就阵亡，可到营地北侧的祭坛站上金块 4 秒复生，"
+                    + "没拿在手上就阵亡，可到营地的祭坛站 4 秒复生，"
                     + (MonsterCoins.enabled(rules) ? "可先用怪物币在女巫处买复生补给。" : "空手出发。")
                     + "落地获得图腾之力庇护：生命恢复 II、伤害吸收 IV、抗火，持续 "
                     + seconds(dev.hardrush.core.round.WitchRecord.BLESSING_MILLIS) + " 秒。");
@@ -85,6 +85,8 @@ public final class RuleBookText {
                     + (dev.hardrush.core.round.TotemExpiry.enabled(rules) ? "\n\n地上的图腾 " + minutesOrSeconds(
                     dev.hardrush.core.round.TotemExpiry.expireNanos(rules)) + "没人捡就回到营地，附近有人时多等一会儿。累计消费满 "
                     + dev.hardrush.core.round.TotemTrade.SPENT_THRESHOLD + " 币的怪物可以找女巫换。" : ""));
+            pages.add("受害者头颅\n\n怪物猎杀人类会得到他的头颅，刻着他的死因，复生时自动带走。在营地丢出，可以送给其他怪物。\n\n"
+                    + "人类戴上玩家头颅，别人的定位栏上就看不到他。");
             pages.add("救场\n\n所有人类阵亡后进入 " + seconds(RoundEngine.rescueMillis(rules))
                     + " 秒救场：有图腾的怪物可以复生"
                     + (MonsterCoins.enabled(rules) ? "（女巫有货时也能找她换）" : "") + "，也可以从集结区加入。");

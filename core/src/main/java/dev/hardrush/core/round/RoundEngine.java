@@ -380,7 +380,8 @@ public final class RoundEngine {
         if (before.rules().mode() == GameMode.HARDCORE) {
             for (RoundDeath death : deaths) {
                 TotemDrop.release(before, death).ifPresent(release ->
-                        release(before, players, looseTotems, release, death.playerId(), death.lifeSequence(), death.drop()));
+                        release(before, players, looseTotems, release, death.playerId(), death.lifeSequence(),
+                                death.drop(), death.trophy()));
             }
             // Use vanilla's player-damage memory captured at death, including subsequent environmental damage.
             for (RoundDeath death : deaths) {
@@ -421,14 +422,19 @@ public final class RoundEngine {
     /**
      * Applies one released totem (docs/plan/复生图腾守恒.md 1.1): a monster's is paid as a kill; a dropped one registers
      * the adapter's {@code drop}, the totem it spawned in the world, with its place. Without one nothing lies there to take.
+     * A prepared {@code trophy} only ever goes to the monster, and silently to nobody when the round cannot take it: a
+     * death batch never fails over a head.
      */
     private static void release(RoundSnapshot before, Map<UUID, Participant> players, Map<UUID, LooseTotem> looseTotems,
-            TotemDrop.Release release, UUID victim, int life, Optional<TotemDropSpot> drop) {
+            TotemDrop.Release release, UUID victim, int life, Optional<TotemDropSpot> drop, Optional<Trophy> trophy) {
         switch (release) {
             case TotemDrop.Release.ToMonster monster -> {
                 // A human's head is worth its stars, paid before the kill sends the monster home to revive.
                 int stars = Bounty.standing(before.rules(), before.participants(), victim).stars();
                 players.put(monster.owner(), creditCoins(before.rules(), players.get(monster.owner()), MonsterCoins.headBounty(before.rules(), stars)));
+                trophy.filter(head -> !Trophies.full(players) && !Trophies.owned(players, head.id()))
+                        .ifPresent(head -> players.computeIfPresent(monster.owner(),
+                                (id, owner) -> owner.withTrophies(owner.trophies().plusHeld(head))));
                 rewardMonsterKill(before.rules(), players, monster.owner());
             }
             case TotemDrop.Release.Dropped dropped -> drop.ifPresent(spot -> looseTotems.putIfAbsent(spot.token(),
@@ -520,7 +526,7 @@ public final class RoundEngine {
         players.put(playerId, player.spendRevivalCharge());
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
         TotemDrop.release(before, playerId, killCredit).ifPresent(release ->
-                release(before, players, looseTotems, release, playerId, expectedLifeSequence, drop));
+                release(before, players, looseTotems, release, playerId, expectedLifeSequence, drop, Optional.empty()));
         return proposal(eventId, "TOTEM_SAVE", before, before.phase(), before.remainingPhaseNanos(), players,
                 before.result(), false, before.timingUncertain(), looseTotems);
     }
@@ -967,6 +973,38 @@ public final class RoundEngine {
         return player;
     }
 
+    /** A camp monster throws one of its heads to the ground, for whichever camp monster takes it ({@link #proposeTrophyPickup}). */
+    public RoundTransition proposeTrophyDrop(UUID eventId, UUID roundId, UUID playerId,
+            int expectedLifeSequence, int expectedDeploymentSequence, UUID trophyId) {
+        Objects.requireNonNull(trophyId);
+        RoundSnapshot before = capture();
+        Participant player = requireTrophyHolder(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence);
+        if (player.trophies().held().stream().noneMatch(trophy -> trophy.id().equals(trophyId)))
+            throw new IllegalStateException("你没有这个头颅。");
+        return monsterProposal(eventId, "TROPHY_DROP", before, player.withTrophies(player.trophies().minusHeld(trophyId)));
+    }
+
+    /** A camp monster takes a head lying in the camp; the adapter knows the heads on the ground, the snapshot does not. */
+    public RoundTransition proposeTrophyPickup(UUID eventId, UUID roundId, UUID playerId,
+            int expectedLifeSequence, int expectedDeploymentSequence, Trophy trophy) {
+        Objects.requireNonNull(trophy);
+        RoundSnapshot before = capture();
+        Participant player = requireTrophyHolder(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence);
+        if (Trophies.owned(before.participants(), trophy.id())) throw new IllegalStateException("这个头颅已有人持有。");
+        if (Trophies.full(before.participants())) throw new IllegalStateException("本轮的头颅数量已达上限。");
+        return monsterProposal(eventId, "TROPHY_PICKUP", before, player.withTrophies(player.trophies().plusHeld(trophy)));
+    }
+
+    /** Rounds without monster coins have heads too, and a monster holding a revival may still hand its own on. */
+    private static Participant requireTrophyHolder(RoundSnapshot before, UUID roundId, UUID playerId,
+            int expectedLifeSequence, int expectedDeploymentSequence) {
+        if (before.rules().mode() != GameMode.HARDCORE) throw new IllegalStateException("仅极限模式有受害者头颅。");
+        Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
+                expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
+        requireOpenRescue(before);
+        return player;
+    }
+
     /** The adapter rolls the native item first; this commit spends the key and keeps the result. */
     public RoundTransition proposeVaultOpen(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
             int expectedDeploymentSequence, ShopOffer key, MonsterWallet.GearSlot slot,
@@ -1000,7 +1038,7 @@ public final class RoundEngine {
     }
 
     /** Diagnostic text of {@link Refusal#REVIVAL_FIRST}; player wording lives in the platform layer. */
-    public static final String REVIVAL_FIRST = "你持有复生次数，请先走上营地北侧的复生祭坛站立 4 秒复生。";
+    public static final String REVIVAL_FIRST = "你持有复生次数，请先走上营地的复生祭坛站立 4 秒复生。";
 
     /** In a coin round, a monster holding a revival returns to the race instead of hunting on. */
     private static void requireNoRevival(RulesConfig rules, Participant player) {
@@ -1377,7 +1415,7 @@ public final class RoundEngine {
         RoundResult result = before.result() == null
                 ? new RoundResult(RoundResult.Kind.ABORTED, null, checkedReason) : before.result();
         return proposal(eventId, "RECOVERY_CLOSE", before, RoundPhase.ROTATING, 0,
-                before.participants(), result, false, true);
+                withoutTrophies(before.participants()), result, false, true);
     }
 
     /**
@@ -1636,8 +1674,15 @@ public final class RoundEngine {
     }
 
     private static Map<UUID, Participant> withoutEntitlements(Map<UUID, Participant> players) {
-        Map<UUID, Participant> result = new LinkedHashMap<>(players);
+        Map<UUID, Participant> result = withoutTrophies(players);
         result.replaceAll((id, p) -> p.revivalEntitled() ? p.withRevivalEntitlement(false) : p);
+        return result;
+    }
+
+    /** Heads nobody took into a new life end with the round. */
+    private static Map<UUID, Participant> withoutTrophies(Map<UUID, Participant> players) {
+        Map<UUID, Participant> result = new LinkedHashMap<>(players);
+        result.replaceAll((id, p) -> p.trophies().equals(Trophies.NONE) ? p : p.withTrophies(Trophies.NONE));
         return result;
     }
 

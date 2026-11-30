@@ -110,6 +110,20 @@ class SnapshotHeaderTest(unittest.TestCase):
             with self.subTest(size=size), self.assertRaisesRegex(RuntimeError, 'exceeds size limit'):
                 RUNNER.read_snapshot_header(prefix() + bytes(size - len(prefix())))
 
+    def test_heads_have_their_own_allowance_from_the_schema_that_added_them(self):
+        limit = RUNNER.MAX_SNAPSHOT_BYTES + RUNNER.MAX_TROPHY_BYTES
+        source = f'static final int SCHEMA = {RUNNER.TROPHY_SCHEMA};'
+        with declared_codec(source):
+            def sized(schema, size):
+                return prefix(schema) + bytes(size - len(prefix(schema)))
+            self.assertEqual(RUNNER.read_snapshot_header(sized(RUNNER.TROPHY_SCHEMA, limit))['schema'], RUNNER.TROPHY_SCHEMA)
+            with self.assertRaisesRegex(RuntimeError, 'exceeds size limit'):
+                RUNNER.read_snapshot_header(sized(RUNNER.TROPHY_SCHEMA, limit + 1))
+            self.assertEqual(RUNNER.read_snapshot_header(
+                sized(RUNNER.TROPHY_SCHEMA - 1, RUNNER.MAX_SNAPSHOT_BYTES))['schema'], RUNNER.TROPHY_SCHEMA - 1)
+            with self.assertRaisesRegex(RuntimeError, 'exceeds size limit'):
+                RUNNER.read_snapshot_header(sized(RUNNER.TROPHY_SCHEMA - 1, RUNNER.MAX_SNAPSHOT_BYTES + 1))
+
     def test_clean_and_uncertain_flags_are_preserved_and_validated(self):
         for clean in (0, 1):
             for uncertain in (0, 1):

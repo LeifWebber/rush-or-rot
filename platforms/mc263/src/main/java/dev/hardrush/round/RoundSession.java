@@ -19,6 +19,7 @@ import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.DragonDeathArbiter;
 import dev.hardrush.core.round.RoundDeath;
 import dev.hardrush.core.round.TotemDropSpot;
+import dev.hardrush.core.round.Trophy;
 import dev.hardrush.core.combat.CombatEvent;
 import dev.hardrush.core.combat.CombatOrigin;
 import dev.hardrush.core.combat.CombatEventCodec;
@@ -332,7 +333,16 @@ public final class RoundSession implements AutoCloseable {
     public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
             Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop,
             Optional<RoundDeath.Detonation> detonation) {
+        return captureDeath(roundId, playerId, lifeSequence, deploymentSequence, batchId, killCredit, recentlyHurtByPlayer,
+                drop, detonation, Optional.empty());
+    }
+
+    /** As above; {@code trophy} is the dying human's head, given only if the engine credits a monster ({@link RoundDeath#trophy}). */
+    public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
+            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop,
+            Optional<RoundDeath.Detonation> detonation, Optional<Trophy> trophy) {
         Objects.requireNonNull(killCredit); Objects.requireNonNull(drop); Objects.requireNonNull(detonation);
+        Objects.requireNonNull(trophy);
         if (engine == null || stopping || state != State.OPEN || !roundId.equals(engine.committed().roundId())
                 || engine.committed().result() != null || terminalQueued) return false;
         var participant = engine.committed().participants().get(playerId);
@@ -344,7 +354,7 @@ public final class RoundSession implements AutoCloseable {
         capturedDeaths.put(playerId, identity);
         UUID batch = batchId == null ? UUID.randomUUID() : batchId;
         var death = new RoundDeath(playerId, lifeSequence, deploymentSequence, Optional.empty(), killCredit, recentlyHurtByPlayer,
-                drop, detonation);
+                drop, detonation, trophy);
         boolean taken = deathBatches.computeIfAbsent(batch, ignored -> new LinkedHashMap<>()).putIfAbsent(playerId, death) == null;
         if (batchId == null) finishDamageBatch(roundId, batch);
         return taken;
@@ -1206,6 +1216,18 @@ public final class RoundSession implements AutoCloseable {
             int count, Consumer<Reply> reply) {
         requestAction(() -> engine.proposeMonsterCoinPickup(UUID.randomUUID(), roundId, playerId,
                 lifeSequence, deploymentSequence, count), reply, "怪物币已拾取。");
+    }
+
+    public void requestTrophyDrop(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
+            UUID trophyId, Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeTrophyDrop(UUID.randomUUID(), roundId, playerId,
+                lifeSequence, deploymentSequence, trophyId), reply, "头颅已丢出。");
+    }
+
+    public void requestTrophyPickup(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
+            Trophy trophy, Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeTrophyPickup(UUID.randomUUID(), roundId, playerId,
+                lifeSequence, deploymentSequence, trophy), reply, "头颅已拾取。");
     }
 
     /**

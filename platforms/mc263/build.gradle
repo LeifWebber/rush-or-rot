@@ -278,6 +278,9 @@ tasks.register('checkAcceptedEula') {
 loom.runs.named('gameTest') {
     def suite = selectedSuite == null ? null : gameTestSuites[selectedSuite]
     runDir rootProject.file(".local/${suite?.storage ?: baselineStorage}/${UUID.randomUUID()}").absolutePath
+    // Without a limit the JVM takes up to a quarter of the host's memory, and several GameTest JVMs run side by side
+    // (scripts/gametest.py). The baseline, the largest of them, keeps about 2 GB of its heap in use.
+    vmArg '-Xmx3G'
     if (suite != null) {
         suiteVmArgs(selectedSuite, providers.gradleProperty("${suiteSwitch(selectedSuite)}Fault").orNull).each { vmArg it }
     }

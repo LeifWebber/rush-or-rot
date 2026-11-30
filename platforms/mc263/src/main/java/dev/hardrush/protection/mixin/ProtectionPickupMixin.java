@@ -16,7 +16,7 @@ public abstract class ProtectionPickupMixin {
     @Inject(method="playerTouch", at=@At("HEAD"), cancellable=true)
     private void touch(Player player, CallbackInfo ci) {
         if ((Object)this instanceof ItemEntity item && CampTransfers.is(item.getItem())) {
-            // Native pickup never applies: the balance moves only through a committed transfer.
+            // Native pickup never applies: coins and heads move only through a committed transfer.
             if (player instanceof ServerPlayer server) CampTransfers.touch(server, item);
             ci.cancel(); return;
         }
