@@ -158,6 +158,8 @@ public final class CampKit {
             int serial = Integer.parseInt(want.key.substring(GEAR.length()));
             access.session().requestGearWorn(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), serial, reply -> {
                 WEARING.remove(player.getUUID());
+                // Another write got in first: the piece stays on and the next tick asks again.
+                if (!reply.success() && reply.refusal() == dev.hardrush.core.round.Refusal.BUSY) return;
                 if (!reply.success()) Notices.hint(player, dev.hardrush.notice.Replies.text(reply, "没能换上这件装备"));
                 refresh(player);
             });
