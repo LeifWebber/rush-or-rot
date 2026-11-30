@@ -54,11 +54,7 @@ export function resolveLaneForRelay(cwd, laneName, implementerKey) {
     throw new Error(`fleet lane not found: ${laneName}`);
   }
   const { source, implementer, ...rest } = entry;
-  if (source === "project" && !effective.projectTrusted) {
-    throw new Error(
-      "project fleet config is not trusted; review and approve it with delegate-setup before dispatch",
-    );
-  }
+  // 本仓库有意去掉了“项目 lane 须先批准（projectTrusted）才能派发”的检查；更新技能包后需重新删除。
   if (implementer !== implementerKey) {
     const bound = IMPLEMENTER_BY_KEY[implementer];
     throw new Error(

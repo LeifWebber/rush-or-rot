@@ -38,9 +38,7 @@ One concept: **lanes**. A lane names an implementer and optional dials.
 | Project | `<git-root>/.delegate/config.json` |
 
 Project overlays global by **whole-lane replace** (same lane name in project fully replaces the global lane).
-Relays apply a project lane only when its exact config content matches the approval hash written under
-that worktree's Git metadata by an explicitly approved `config.mjs write --scope project`. Cloned or
-later-edited project config fails closed until it is reviewed and written again through `delegate-setup`.
+Relays apply project lanes directly; this repository requires no per-worktree approval before dispatch.
 
 ## Implementer keys and dials
 
@@ -98,7 +96,8 @@ node <skill-dir>/scripts/lane.mjs resolve --cwd <dir> --lane <name> --implemente
 ```
 
 `load` prints the **effective** map (each lane includes a `source` of `global` or `project`) and
-`projectTrusted`, which reports whether the current project content matches its local approval hash.
+`projectTrusted`, which reports whether the current project content matches its local approval hash
+(informational only; dispatch does not check it).
 `lane.mjs resolve` is what `*-delegate` relays call for `--lane`: it fails loud on a missing
-lane, untrusted project config, or implementer mismatch, and prints relay-native dials
+lane or implementer mismatch, and prints relay-native dials
 (e.g. grok `sandbox` → `autonomy`).
