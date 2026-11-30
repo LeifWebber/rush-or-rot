@@ -890,11 +890,10 @@ public final class LobbyRuntimeGameTest {
             test.assertTrue(monster.player.getLookAngle().multiply(1, 0, 1).normalize().dot(toward) > .9, "The landed monster faces its target");
             test.assertFalse(ProtectionRuntime.protectedEntity(monster.player), "Actual monster never enters spawn protection");
             var kind = monster.participant().monsterRole();
-            test.assertValueEqual(MonsterRoles.nativeModel(monster.player).getType(), switch (kind) {
-                case ZOMBIE -> EntityTypes.ZOMBIE;
-                case SKELETON -> EntityTypes.SKELETON;
-                case CREEPER -> EntityTypes.CREEPER;
-            }, "Persisted role choice drives the real native body");
+            // The landing site may turn the body into a variant of its role (docs/plan/怪物环境变种.md).
+            var form = MonsterRoles.currentForm(monster.player);
+            test.assertValueEqual(form.role, kind, "Persisted role choice drives the body's form");
+            test.assertValueEqual(MonsterRoles.nativeModel(monster.player).getType(), form.type, "The form drives the real native body");
             String key = kind.name().toLowerCase(java.util.Locale.ROOT);
             var values = round().rules().combatValues();
             test.assertValueEqual((double)monster.player.getMaxHealth(), values.get(key + ".maxHealth"), "Formal health comes from the immutable round rules");

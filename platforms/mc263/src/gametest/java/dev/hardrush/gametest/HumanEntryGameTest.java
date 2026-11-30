@@ -169,7 +169,10 @@ public final class HumanEntryGameTest {
                     test.assertValueEqual(f.round().participants().get(f.b.profile.id()).lifeSequence(), 1, "One middle admission");
                     var worlds = (dev.hardrush.world.RoundWorldBundle) f.service("WORLDS");
                     double far = Math.hypot(f.b.player.getX() - worlds.spawn().getX() - .5, f.b.player.getZ() - worlds.spawn().getZ() - .5);
-                    test.assertTrue(f.b.player.level() == worlds.level(net.minecraft.world.level.Level.OVERWORLD) && far >= 127 && far <= 1001
+                    // The chosen column lies in the ring; an unfit one gives way to another of its chunk, up to a diagonal away.
+                    double chunk = 16 * Math.sqrt(2);
+                    test.assertTrue(f.b.player.level() == worlds.level(net.minecraft.world.level.Level.OVERWORLD)
+                            && far >= 128 - chunk && far <= 1000 + chunk
                             && dev.hardrush.world.RoundWorldBundle.safeStanding(f.b.player.level(), f.b.player.blockPosition()), "A mid-round life lands in the far ring: " + far);
                     f.b.client.reportLoaded();
                 })
