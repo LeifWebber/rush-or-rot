@@ -3,6 +3,7 @@ package dev.hardrush.monster;
 import dev.hardrush.gametest.MonsterRoleGameTest;
 import dev.hardrush.gametest.RuntimeFixtures;
 import dev.hardrush.gametest.TestClient;
+import dev.hardrush.gametest.TestEnvironments;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
@@ -30,7 +31,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Headless native player/door tests; actual client prediction and appearance remain manual checks. */
 public final class MonsterMiningGameTest {
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void woodAndCopperDoorsUseNativeDurationWithoutClickResets(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             var doors = new ArrayList<>(Blocks.COPPER_DOOR.asList());
@@ -60,7 +61,7 @@ public final class MonsterMiningGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void onlyEligibleDoorsAndBodiesCanStartBreaking(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             f.player.setOnGround(true);
@@ -118,7 +119,7 @@ public final class MonsterMiningGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void interruptionsDiscardProgressAndProtectionIsCheckedWhileBreaking(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             var origin = f.player.position();
@@ -160,14 +161,17 @@ public final class MonsterMiningGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 400)
+    /**
+     * The one test here that waits on real server ticks. Hard difficulty and mob griefing have to hold through all
+     * 342 of them, which they do as this suite's environment, not by anything the test sets itself.
+     */
+    @GameTest(maxTicks = 400, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void regularServerTicksDriveTheAdventurePlayerAction(GameTestHelper test) {
         var f = new Fixture(test);
         boolean[] held = {false};
         test.onEachTick(() -> { if (held[0]) f.punch(); });
         test.runAfterDelay(80, () -> {
             try {
-                f.level.getServer().setDifficulty(Difficulty.HARD, true); f.griefing(true);
                 f.door(Blocks.OAK_DOOR); f.faceDoor();
                 f.mining(ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, f.lower);
                 f.punch();
@@ -193,7 +197,7 @@ public final class MonsterMiningGameTest {
         });
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void releasingAttackResetsProgressAndRightClickNeverStartsIt(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             f.door(Blocks.OAK_DOOR);
@@ -222,7 +226,7 @@ public final class MonsterMiningGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void inputPacketsKeepAdventureAuthorityAndRestoreMiningAttributes(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             var speed = f.player.getAttribute(Attributes.BLOCK_BREAK_SPEED);
@@ -261,17 +265,14 @@ public final class MonsterMiningGameTest {
         final ServerPlayer player;
         final ServerLevel level;
         final BlockPos lower;
-        final Difficulty difficulty;
-        final boolean mobGriefing;
         final TestClient client;
         int sequence;
 
         Fixture(GameTestHelper test) {
+            TestEnvironments.requireHardMobGriefing(test.getLevel());
             player = MonsterRoleGameTest.actor(test); level = player.level(); lower = player.blockPosition().south();
             client = new TestClient(level.getServer(), player.getGameProfile());
             client.attach(player);
-            difficulty = level.getDifficulty(); mobGriefing = level.getGameRules().get(GameRules.MOB_GRIEFING);
-            level.getServer().setDifficulty(Difficulty.HARD, true); griefing(true);
             MonsterRoles.select(player, "zombie"); emptyHand(); faceDoor();
         }
 
@@ -322,7 +323,7 @@ public final class MonsterMiningGameTest {
             MonsterRoles.clear(player);
             client.close();
             MonsterRoleGameTest.remove(player);
-            level.getServer().setDifficulty(difficulty, true); griefing(mobGriefing);
+            TestEnvironments.restoreHardMobGriefing(level);
         }
     }
 

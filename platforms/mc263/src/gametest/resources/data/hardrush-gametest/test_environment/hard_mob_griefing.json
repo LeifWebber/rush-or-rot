@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:all_of",
+  "definitions": [
+    {
+      "type": "minecraft:difficulty",
+      "difficulty": "hard"
+    },
+    {
+      "type": "minecraft:game_rules",
+      "rules": {
+        "minecraft:mob_griefing": true
+      }
+    }
+  ]
+}

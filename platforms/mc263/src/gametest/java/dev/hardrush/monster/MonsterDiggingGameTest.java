@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import dev.hardrush.gametest.MonsterRoleGameTest;
 import dev.hardrush.gametest.RuntimeFixtures;
 import dev.hardrush.gametest.TestClient;
+import dev.hardrush.gametest.TestEnvironments;
 import dev.hardrush.lobby.LobbyInteractions;
 import java.util.List;
 import java.util.UUID;
@@ -38,7 +39,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Headless digging rules; the feel of cracks on a real client remains a manual check. */
 public final class MonsterDiggingGameTest {
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void bareHandedTimeIsCappedAtStoneAndTheSlowerBlockTimesThePair(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             int cap = 150;
@@ -104,7 +105,7 @@ public final class MonsterDiggingGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void thePairFitsTheBodyAndClimbsOneStepAtATime(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             // Head height beside the body: feet and head open.
@@ -134,7 +135,7 @@ public final class MonsterDiggingGameTest {
     }
 
     /** Soul sand (14/16 high) and a bottom slab floor the feet inside the floor block; the pair still fits the body. */
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void lowFloorsStillOpenTheCellsTheBodyFills(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             for (var floor : List.of(Blocks.SOUL_SAND.defaultBlockState(), Blocks.STONE_SLAB.defaultBlockState())) {
@@ -154,7 +155,7 @@ public final class MonsterDiggingGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void onlyHandsOnPlainGroundOutsideProtectionMayDig(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             for (var block : List.of(Blocks.IRON_ORE, Blocks.OBSIDIAN, Blocks.BEDROCK)) {
@@ -206,7 +207,7 @@ public final class MonsterDiggingGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void interruptionsDiscardProgressAndCracksShowOnBothBlocks(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             for (int scenario = 0; scenario < 5; scenario++) {
@@ -247,7 +248,7 @@ public final class MonsterDiggingGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void excludedBlocksNameTheirVerdictAndAShortLimitMakesIronTooHard(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             test.assertValueEqual(MonsterDiggable.maxTicks(f.player), 600, "The default limit is 30 seconds");
@@ -272,7 +273,7 @@ public final class MonsterDiggingGameTest {
     }
 
     /** Burrows hide monsters in natural ground, so that ground is judged by its capped time and is never too hard. */
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void naturalGroundIsJudgedByItsCappedTime(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             var pos = f.feet.north(2);
@@ -291,7 +292,7 @@ public final class MonsterDiggingGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void theFloorUnderADoorAnswersForTheDoor(GameTestHelper test) {
         var f = new Fixture(test);
         try {
@@ -322,7 +323,7 @@ public final class MonsterDiggingGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void anAirPartnerLeavesTheDigToItsPrimary(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             f.wall(Blocks.STONE, Blocks.AIR);
@@ -342,7 +343,7 @@ public final class MonsterDiggingGameTest {
     }
 
     /** A real client: an adventure swing arms survival input, then a held button sends START and a punch every tick. */
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void aHeldItemDigsOnlyWhileTheBreakIsHeld(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             for (boolean viaStart : List.of(false, true)) {
@@ -395,7 +396,7 @@ public final class MonsterDiggingGameTest {
     }
 
     /** The arming grace is measured in server ticks, so this one waits for real ones. */
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void aLoneSwingWithAHeldItemGivesUpWithoutDigging(GameTestHelper test) {
         var f = new Fixture(test);
         try {
@@ -420,7 +421,7 @@ public final class MonsterDiggingGameTest {
         });
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void heldToolsDigAtBareHandedSpeedUntilTheBowIsDrawn(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             for (var held : List.of(Items.IRON_PICKAXE, Items.BOW)) {
@@ -442,7 +443,7 @@ public final class MonsterDiggingGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void aSkeletonOpensALeafCage(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             MonsterRoles.select(f.player, "skeleton");
@@ -473,7 +474,7 @@ public final class MonsterDiggingGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void breakingInfestedStoneDoesNotSpawnSilverfish(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             f.wall(Blocks.INFESTED_STONE, Blocks.INFESTED_STONE);
@@ -488,7 +489,7 @@ public final class MonsterDiggingGameTest {
         test.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void aSwingNamesWhyTheBlockStays(GameTestHelper test) {
         var f = new Fixture(test);
         try {
@@ -518,10 +519,8 @@ public final class MonsterDiggingGameTest {
             f.close();
             throw failure;
         }
-        // Give the global difficulty and griefing rule back before the wait. The pig punch does not
-        // need them, and restoring them only when the chunk ticks would clobber a test that started later.
-        f.level.getServer().setDifficulty(f.difficulty, true);
-        f.griefing(f.mobGriefing);
+        // Hard again before the wait: the rest of the batch relies on the environment across ticks.
+        f.level.getServer().setDifficulty(Difficulty.HARD, true);
         // Forced arena chunks become entity-ticking asynchronously. Until then getEntities skips
         // the pig's section, so a same-tick punch reads as a clear shot at the obsidian behind it.
         // That finishes inline when this test runs alone, and not yet when monster_* is busy.
@@ -548,7 +547,7 @@ public final class MonsterDiggingGameTest {
         });
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void heldItemsKeepAdventureInputUntilTheSwing(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             f.wall(Blocks.OAK_PLANKS, Blocks.OAK_PLANKS);
@@ -583,20 +582,17 @@ public final class MonsterDiggingGameTest {
         final ServerPlayer player;
         final ServerLevel level;
         final BlockPos feet, front;
-        final Difficulty difficulty;
-        final boolean mobGriefing;
         final TestClient client;
         final GameTestHelper test;
         int sequence;
 
         Fixture(GameTestHelper test) {
             this.test = test;
+            TestEnvironments.requireHardMobGriefing(test.getLevel());
             player = MonsterRoleGameTest.actor(test); level = player.level();
             feet = player.blockPosition(); front = feet.south();
             client = new TestClient(level.getServer(), player.getGameProfile());
             client.attach(player);
-            difficulty = level.getDifficulty(); mobGriefing = level.getGameRules().get(GameRules.MOB_GRIEFING);
-            level.getServer().setDifficulty(Difficulty.HARD, true); griefing(true);
             // The arena's barrier caps the column three blocks up; digging the own ceiling needs a block there instead.
             set(feet.above(3), Blocks.OBSIDIAN);
             MonsterRoles.select(player, "zombie"); emptyHand(); player.setOnGround(true);
@@ -681,7 +677,7 @@ public final class MonsterDiggingGameTest {
             MonsterRoles.clear(player);
             client.close();
             MonsterRoleGameTest.remove(player);
-            level.getServer().setDifficulty(difficulty, true); griefing(mobGriefing);
+            TestEnvironments.restoreHardMobGriefing(level);
         }
     }
 }
