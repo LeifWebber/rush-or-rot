@@ -5,6 +5,7 @@ import com.mojang.authlib.GameProfile;
 import dev.hardrush.core.api.MonotonicClock;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.round.*;
+import dev.hardrush.lobby.CampKit;
 import dev.hardrush.round.RoundRuntime;
 import dev.hardrush.world.LobbyWorld;
 import dev.hardrush.round.RoundSession;
@@ -13,6 +14,7 @@ import dev.hardrush.world.RoundWorldBundle;
 import dev.hardrush.protection.ProtectionRuntime;
 import dev.hardrush.persistence.SqliteRoundStore;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -80,7 +82,7 @@ public final class IdentityRuntimeGameTest {
                         "A genuinely admitted offline human preserves the round during this identity-only regression"))
                 .thenExecute(fixture::testUnprotectedSpawn)
                 .thenExecute(fixture::leaveAndDie)
-                .thenWaitUntil(() -> fixture.await(fixture.monsterReady(), "Production death listener replaces the dead human in the monster lobby"))
+                .thenWaitUntil(() -> fixture.await(fixture.campReady(), "Production death listener replaces the dead human in the monster lobby"))
                 .thenExecute(() -> {
                     fixture.player = fixture.server.getPlayerList().getPlayer(fixture.profile.id());
                     fixture.assertMonster("after native respawn");
@@ -89,8 +91,8 @@ public final class IdentityRuntimeGameTest {
                 })
                 .thenWaitUntil(() -> fixture.await(!fixture.participant().online() && !fixture.session.mutationPending(), "Native disconnect preserves an offline monster identity"));
         fixture.login(sequence);
-        sequence.thenWaitUntil(() -> fixture.await(fixture.monsterReady() && fixture.participant().online()
-                        && !fixture.session.mutationPending(), "Native UUID reconnect restores the committed monster lobby"))
+        sequence.thenWaitUntil(() -> fixture.await(fixture.campReady() && fixture.participant().online(),
+                        "Native UUID reconnect restores the committed monster lobby"))
                 .thenExecute(fixture::rejectMidroundGate)
                 .thenWaitUntil(() -> fixture.await(!fixture.session.mutationPending(), "Rejected middle gate preserves the committed identity"))
                 .thenExecute(() -> {
@@ -209,6 +211,17 @@ public final class IdentityRuntimeGameTest {
                     && profiles.isReady(profile.id(), round()) && !session.mutationPending();
         }
 
+        /**
+         * The camp kit projects the committed wallet into the backpack on its own tick, after the replacement body's
+         * profile write lands; until then an empty backpack says nothing about what the body holds.
+         */
+        boolean campReady() { return monsterReady() && coins() > 0; }
+
+        int coins() {
+            return occupied(server.getPlayerList().getPlayer(profile.id())).values().stream()
+                    .filter(CampKit::isCoin).mapToInt(ItemStack::getCount).sum();
+        }
+
         /** {@code stage} names which of the two checkpoints is asserting, so a failure says where the body changed. */
         void assertMonster(String stage) {
             player = server.getPlayerList().getPlayer(profile.id());
@@ -223,9 +236,14 @@ public final class IdentityRuntimeGameTest {
             test.assertTrue(player.connection.player == player,
                     "The native connection must bind the replacement monster, not the removed dead human: listed="
                             + identity(player) + ",listener=" + identity(player.connection.player) + ",dead=" + identity(dead));
-            test.assertTrue(player.getInventory().isEmpty(), "Native respawn and reconnect cannot duplicate the dropped human inventory ("
-                    + stage + "): " + inventory(player));
-            test.assertValueEqual(player.getEnderChestInventory().getItem(0).getCount(), 6, "This round's ender storage survives death and native reconnect");
+            int starter = MonsterCoins.amount(round().rules(), MonsterCoins.STARTER);
+            test.assertValueEqual(participant().wallet().coins(), starter, "Becoming a monster pays the starter coins exactly once (" + stage + ")");
+            test.assertValueEqual(coins(), starter, "The backpack shows the committed wallet's coins (" + stage + "): " + inventory(player));
+            test.assertTrue(occupied(player).values().stream().allMatch(CampKit::isCoin),
+                    "Native respawn and reconnect cannot duplicate the dropped human inventory (" + stage + "): " + inventory(player));
+            var ender = player.getEnderChestInventory().getItem(0);
+            test.assertTrue(ender.is(Items.EMERALD) && !CampKit.isCoin(ender), "The ender storage keeps the human's plain emeralds, not coins");
+            test.assertValueEqual(ender.getCount(), 6, "This round's ender storage survives death and native reconnect");
             var advancement = server.getAdvancements().get(Identifier.parse("minecraft:story/mine_stone"));
             test.assertTrue(player.getAdvancements().getOrStartProgress(advancement).isDone(), "This round's native completed advancement survives");
             test.assertValueEqual(player.getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.JUMP)), 11,
@@ -233,15 +251,21 @@ public final class IdentityRuntimeGameTest {
             test.assertValueEqual(diamonds(), 3, "Exactly one set of native death drops remains in the original round");
         }
 
-        /** Every occupied slot of {@code value}'s inventory (armour and offhand included), with its component patch. */
-        String inventory(ServerPlayer value) {
-            var items = new java.util.ArrayList<String>();
+        /** Every occupied slot of {@code value}'s inventory, armour and offhand included. */
+        Map<Integer, ItemStack> occupied(ServerPlayer value) {
+            var items = new TreeMap<Integer, ItemStack>();
             var inventory = value.getInventory();
             for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
                 var stack = inventory.getItem(slot);
-                if (!stack.isEmpty()) items.add(slot + "=" + stack.getCount() + "x" + stack.getItem() + stack.getComponentsPatch());
+                if (!stack.isEmpty()) items.put(slot, stack);
             }
-            return items.toString();
+            return items;
+        }
+
+        /** {@link #occupied} for failure messages, with each stack's component patch. */
+        String inventory(ServerPlayer value) {
+            return occupied(value).entrySet().stream().map(entry -> entry.getKey() + "=" + entry.getValue().getCount() + "x"
+                    + entry.getValue().getItem() + entry.getValue().getComponentsPatch()).toList().toString();
         }
 
         void assertStoredIdentity() {
