@@ -16,7 +16,8 @@ import java.util.UUID;
  * @param source a human's qualifying attack, or anything else ({@link Source#UNCLAIMED})
  * @param killer the credited human attacker, present exactly for {@link Source#HUMAN}; it earns nothing by itself
  * @param droppedAtChallengeNanos challenge time of the death batch or totem save that registered it
- * @param place where the platform dropped it; a void return may since have moved the entity, which is accepted
+ * @param place where it lies: where the platform dropped it, or where the void since returned it
+ *              ({@link RoundEngine#proposeLooseTotemMoved})
  * @param attendedAtChallengeNanos the latest challenge time, after it expired, at which the platform reported someone
  *                                 near it; empty until then
  */
@@ -52,6 +53,11 @@ public record LooseTotem(UUID victim, int victimLife, Source source, Optional<UU
     /** The same totem, with someone reported near it at {@code challengeNanos}. */
     public LooseTotem attendedAt(long challengeNanos) {
         return new LooseTotem(victim, victimLife, source, killer, droppedAtChallengeNanos, place, OptionalLong.of(challengeNanos));
+    }
+
+    /** The same totem, now lying at {@code place} (the void returned it there). */
+    public LooseTotem movedTo(TotemPlace place) {
+        return new LooseTotem(victim, victimLife, source, killer, droppedAtChallengeNanos, place, attendedAtChallengeNanos);
     }
 
     /**

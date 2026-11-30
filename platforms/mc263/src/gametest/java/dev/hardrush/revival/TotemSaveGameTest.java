@@ -445,6 +445,9 @@ public final class TotemSaveGameTest {
                     session.requestLooseTotemPickup(round, token, player, life, sortie, reply);
                 }
                 @Override public boolean saveInFlight(UUID token) { return session.totemSaveDropInFlight(token); }
+                @Override public void relocate(UUID round, UUID token, dev.hardrush.core.round.TotemPlace place) {
+                    session.looseTotemMoved(round, token, place);
+                }
             });
             // The deployed monster's model may only hit within its own running round.
             dev.hardrush.combat.MonsterCombatRuntime.configure(server, new dev.hardrush.combat.MonsterCombatRuntime.Access() {

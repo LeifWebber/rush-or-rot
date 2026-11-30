@@ -84,6 +84,7 @@
       "dev.hardrush.revival.TotemSaveGameTest",
       "dev.hardrush.revival.TotemBlessingGameTest",
       "dev.hardrush.revival.TotemTabGameTest",
+      "dev.hardrush.locator.TotemWaypointGameTest",
       "dev.hardrush.lobby.pack.PackRoundTripGameTest",
       "dev.hardrush.lobby.pack.LobbyInstallGameTest",
       "dev.hardrush.gametest.LobbyAdminGameTest",

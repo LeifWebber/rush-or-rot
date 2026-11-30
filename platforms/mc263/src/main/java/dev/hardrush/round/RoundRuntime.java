@@ -378,6 +378,9 @@ public final class RoundRuntime {
                 // Every phase too, so the end of a round, a return to the lobby or a camp body sheds the totems' luck at once.
                 try { dev.hardrush.revival.TotemLuck.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Revival totem luck update failed", error); }
+                // Every phase too, so a round's end, a change of dimension or a camp body takes the totems' bowties away at once.
+                try { dev.hardrush.locator.TotemWaypoints.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("Revival totem waypoint update failed", error); }
                 // Observers follow the same committed phase; their hints also feed the action bar.
                 try {
                     dev.hardrush.observe.Observation.tick(server);

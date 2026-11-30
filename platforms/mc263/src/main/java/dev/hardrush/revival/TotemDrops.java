@@ -58,7 +58,7 @@ import net.minecraft.world.scores.TeamColor;
  * committed {@code TOTEM_PICKUP} first, as camp coins do. Its gold outline comes from a team that exists in packets
  * only ({@value #TEAM}), whose members are the drops' entity UUIDs; the server scoreboard is never written. A drop
  * whose death was below the world lies where the fall began; a registered drop the void takes returns once to where it
- * was dropped, then to the dimension's arrival point ({@link #returnFromVoid}).
+ * was dropped, then to the dimension's arrival point ({@link #returnFromVoid}), and its registration follows it there.
  */
 public final class TotemDrops {
     /** The packet-only team that gives floor totems their gold glow. */
@@ -91,6 +91,11 @@ public final class TotemDrops {
         void requestPickup(UUID round, UUID token, UUID player, int life, int sortie, Consumer<RoundSession.Reply> reply);
         /** {@code RoundSession.totemSaveDropInFlight}: the save that dropped {@code token} may still register it. */
         boolean saveInFlight(UUID token);
+        /**
+         * {@code RoundSession.looseTotemMoved}: asks the round to register the void's return of {@code token} to
+         * {@code place}; asked again every tick until the registration reads it, so it may be a no-op.
+         */
+        void relocate(UUID round, UUID token, TotemPlace place);
     }
 
     /** Where a floor totem lies, or is to lie. */
@@ -113,6 +118,11 @@ public final class TotemDrops {
     private final Map<UUID, Place> unspawned = new HashMap<>();
     /** Tokens whose pickup is being committed; a second toucher waits for the answer. */
     private final Set<UUID> claimed = new HashSet<>();
+    /**
+     * Where the void last returned each drop, until its registration says so ({@link #relocate}): a registered drop's
+     * move is committed at once, a pending one's once its registration commits with the place it was dropped at.
+     */
+    private final Map<UUID, TotemPlace> relocated = new HashMap<>();
     private final Scoreboard scoreboard = new Scoreboard();
     private PlayerTeam team = goldTeam(scoreboard);
     /** Player to the connection that last received the team: a reconnect or a new round sends it again. */
@@ -529,6 +539,7 @@ public final class TotemDrops {
             for (var player : RoundAudience.of(level.getServer(), round)) Notices.personal(player, line);
         }
         RevivalTotems.markReturnedFromVoid(item.getItem());
+        drops.relocated.put(token, corePlace(target));
         item.setDeltaMovement(Vec3.ZERO);
         item.resetFallDistance();
         if (target.level() == level) item.teleportTo(target.at().x, target.at().y, target.at().z);
@@ -544,7 +555,26 @@ public final class TotemDrops {
         var drops = INSTANCES.get(server);
         if (drops == null) return;
         drops.inform(server);
+        drops.relocate();
         if (server.getTickCount() % 20 == 0) drops.patrol(server);
+    }
+
+    /**
+     * Brings each registration the void moved to where the drop now lies, so attendance and the locator bar
+     * ({@code TotemWaypoints}) follow it. A drop still pending waits for its registration; one neither pending nor
+     * registered (taken, returned, the round over) is forgotten.
+     */
+    private void relocate() {
+        if (relocated.isEmpty()) return;
+        var r = access.view().orElse(null);
+        // A copy: the request may commit at once, and the commit's listeners run inside it.
+        for (var entry : List.copyOf(relocated.entrySet())) {
+            var registered = r == null ? null : r.looseTotems().get(entry.getKey());
+            if (registered == null) {
+                if (!pending.containsKey(entry.getKey())) relocated.remove(entry.getKey());
+            } else if (registered.place().equals(entry.getValue())) relocated.remove(entry.getKey());
+            else access.relocate(r.roundId(), entry.getKey(), entry.getValue());
+        }
     }
 
     /** Sends the glow team to whoever does not have it for this connection and round yet. */
@@ -553,6 +583,7 @@ public final class TotemDrops {
         if (!Objects.equals(current, round)) {
             round = current;
             claimed.clear();
+            relocated.clear();
             for (var player : server.getPlayerList().getPlayers()) {
                 if (informed.get(player.getUUID()) == player.connection) player.connection.send(ClientboundSetPlayerTeamPacket.createRemovePacket(team));
             }

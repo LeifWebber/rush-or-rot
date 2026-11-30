@@ -172,6 +172,10 @@ public final class LobbyRuntime {
                     || !session.captureTotemSave(round, player.getUUID(), life, killCredit, drop)) return OptionalInt.empty();
             return OptionalInt.of(session.totemChargesLeft(player.getUUID()));
         });
+        dev.hardrush.locator.TotemWaypoints.configure(server, new dev.hardrush.locator.TotemWaypoints.Access() {
+            @Override public Optional<RoundSnapshot> committed() { return session.snapshot(); }
+            @Override public int humanCharges(ServerPlayer player) { return dev.hardrush.revival.RevivalTotems.humanCharges(player); }
+        });
         dev.hardrush.revival.TotemTab.configure(server, new dev.hardrush.revival.TotemTab.Access() {
             @Override public Optional<RoundSnapshot> committed() { return session.snapshot(); }
             @Override public int chargesLeft(UUID player) { return session.totemChargesLeft(player); }
@@ -189,6 +193,9 @@ public final class LobbyRuntime {
                 session.requestLooseTotemPickup(round, token, player, life, sortie, reply);
             }
             @Override public boolean saveInFlight(UUID token) { return session.totemSaveDropInFlight(token); }
+            @Override public void relocate(UUID round, UUID token, dev.hardrush.core.round.TotemPlace place) {
+                session.looseTotemMoved(round, token, place);
+            }
         });
         CampTransfers.configure(server, camp);
         CampKit.configure(server, camp);
@@ -226,7 +233,8 @@ public final class LobbyRuntime {
     public static void unconfigure(MinecraftServer server) {
         BINDINGS.remove(server); LobbyInteractions.close(server); LobbyMenus.unconfigure(server); dev.hardrush.revival.RevivalTotems.unconfigure(server);
         dev.hardrush.revival.TotemDrops.unconfigure(server); dev.hardrush.revival.TotemSave.unconfigure(server);
-        dev.hardrush.revival.TotemTab.unconfigure(server); CampTransfers.unconfigure(server);
+        dev.hardrush.revival.TotemTab.unconfigure(server); dev.hardrush.locator.TotemWaypoints.unconfigure(server);
+        CampTransfers.unconfigure(server);
         CampKit.unconfigure(server); MonsterShop.unconfigure(server); MonsterVaults.unconfigure(server);
         MonsterRoundRuntime.unconfigure(server); MonsterCombatRuntime.unconfigure(server);
     }

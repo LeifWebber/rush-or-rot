@@ -315,6 +315,47 @@ class LooseTotemTest {
         assertTrue(rejected.view().looseTotems().containsKey(token), "Recovery keeps the durable registry");
     }
 
+    // ---- Moved by the void (issue #110 §4) ----
+
+    @Test void aVoidReturnMovesTheRegistrationAndNothingElse() {
+        var token = UUID.randomUUID();
+        var engine = dropped(token);
+        var before = engine.view();
+        long total = TotemLedger.total(before);
+        var arrival = new TotemPlace("minecraft:the_end", 0, 49, 0);
+        var moved = engine.proposeLooseTotemMoved(UUID.randomUUID(), round, token, arrival);
+        assertEquals(RoundEngine.TOTEM_MOVED, moved.eventType());
+        apply(engine, moved);
+        var after = engine.view();
+        assertEquals(before.looseTotem(token).orElseThrow().movedTo(arrival), after.looseTotem(token).orElseThrow());
+        assertEquals(arrival, after.looseTotem(token).orElseThrow().place());
+        assertEquals(before.looseTotem(token).orElseThrow().droppedAtChallengeNanos(),
+                after.looseTotem(token).orElseThrow().droppedAtChallengeNanos(), "Its age is unchanged");
+        assertEquals(before.participants(), after.participants());
+        assertEquals(total, TotemLedger.total(after), "Moving a totem keeps the ledger");
+        var stored = RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(engine.committed()));
+        assertEquals(arrival, stored.looseTotem(token).orElseThrow().place(), "The new place survives a restart");
+        apply(engine, pickup(engine, token, bystander));
+        assertEquals(1, player(engine, bystander).revivalCharges(), "A moved totem is taken as any other");
+    }
+
+    @Test void aMoveOfAnUnregisteredTokenAnotherRoundOrASettledRoundIsRefused() {
+        var token = UUID.randomUUID();
+        var place = new TotemPlace("minecraft:overworld", 0, 70, 0);
+        var engine = dropped(token);
+        assertThrows(IllegalStateException.class,
+                () -> engine.proposeLooseTotemMoved(UUID.randomUUID(), round, UUID.randomUUID(), place), "Never registered");
+        assertThrows(IllegalStateException.class,
+                () -> engine.proposeLooseTotemMoved(UUID.randomUUID(), UUID.randomUUID(), token, place), "Another round");
+        apply(engine, pickup(engine, token, bystander));
+        assertThrows(IllegalStateException.class,
+                () -> engine.proposeLooseTotemMoved(UUID.randomUUID(), round, token, place), "Taken already");
+        var settled = dropped(token);
+        apply(settled, settled.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.FAILED, null, "test")));
+        assertThrows(IllegalStateException.class,
+                () -> settled.proposeLooseTotemMoved(UUID.randomUUID(), round, token, place), "The round is over");
+    }
+
     // ---- Pickup (守恒 1.4) ----
 
     @Test void anOnlineHumanOfThisLifeTakesTheTotemOnce() {

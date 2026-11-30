@@ -220,6 +220,7 @@ def gameTestSuites = [
     revivalTotems    : [flag: false, filter: 'revival_totem_game_test*'],
     totemDrops       : [flag: false, filter: 'totem_drop_game_test*'],
     totemTab         : [flag: false, filter: 'totem_tab_game_test*'],
+    totemWaypoints   : [flag: false, filter: 'totem_waypoint_game_test*'],
 ]
 def baselineStorage = 'baseline-check'
 def gameTestFilterArg = '-Dfabric-api.gametest.filter=hardrush-gametest:'

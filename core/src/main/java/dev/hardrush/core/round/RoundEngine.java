@@ -468,6 +468,30 @@ public final class RoundEngine {
                 before.result(), false, before.timingUncertain(), looseTotems);
     }
 
+    /** The event type of {@link #proposeLooseTotemMoved}. */
+    public static final String TOTEM_MOVED = "TOTEM_MOVED";
+
+    /**
+     * The void returned the registered loose totem {@code token} to {@code place} (the platform's arrival point): its
+     * registration follows, so who is near it and where the locator bar points read the new place. Nothing else of the
+     * totem changes, and the round's {@link TotemLedger#total} neither. Refused, like a pickup, for another round, a round
+     * no longer running or rescuing, or a token that is not registered (taken, returned, or never committed): the
+     * platform checks first and settles anything stale as a checkpoint instead.
+     */
+    public RoundTransition proposeLooseTotemMoved(UUID eventId, UUID roundId, UUID token, TotemPlace place) {
+        Objects.requireNonNull(eventId); Objects.requireNonNull(roundId);
+        Objects.requireNonNull(token); Objects.requireNonNull(place);
+        RoundSnapshot before = capture();
+        requirePhase(before, RoundPhase.RUNNING, RoundPhase.RESCUE);
+        requireOpenRescue(before);
+        if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale round for a moved totem");
+        LooseTotem totem = before.looseTotem(token).orElseThrow(() -> new IllegalStateException("Unregistered loose totem"));
+        var looseTotems = new LinkedHashMap<>(before.looseTotems());
+        looseTotems.put(token, totem.movedTo(place));
+        return proposal(eventId, TOTEM_MOVED, before, before.phase(), before.remainingPhaseNanos(), before.participants(),
+                before.result(), false, before.timingUncertain(), looseTotems);
+    }
+
     /**
      * A revival totem already saved this human in the world; the ledger follows. Total by design: the event
      * sits in the adapter's critical queue, so any stale or unqualified state (another round or phase, a

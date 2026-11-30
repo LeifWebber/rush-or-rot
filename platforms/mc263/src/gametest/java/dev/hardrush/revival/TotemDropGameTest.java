@@ -362,6 +362,13 @@ public final class TotemDropGameTest {
             aged.tick();
             var spawn = Vec3.atBottomCenterOf(f.level.getRespawnData().pos());
             test.assertTrue(aged.position().distanceTo(spawn) < 1, "Then to the arrival point: " + aged.position());
+            var agedToken = RevivalTotems.dropToken(aged.getItem()).orElseThrow();
+            TotemDrops.tick(f.server);
+            test.assertValueEqual(s.registry.get(agedToken).place(), TotemDrops.corePlace(TotemDrops.arrival(f.level)),
+                    "Its registration follows it to the arrival point");
+            int relocationsAsked = s.relocations;
+            TotemDrops.tick(f.server);
+            test.assertValueEqual(s.relocations, relocationsAsked, "Once registered there, nothing more is asked");
             var moved = Notices.format(TotemDrops.movedLine("一名人类", new TotemDrops.Place(f.level, spawn))).getString();
             test.assertValueEqual(human.chat(), List.of(moved), "Everyone still playing hears where it went");
             test.assertValueEqual(outsider.chat().size(), 0, "Outsiders do not");
@@ -575,6 +582,8 @@ public final class TotemDropGameTest {
         int stock;
         boolean open = true, defer;
         int requests;
+        /** Moves the drops asked the scripted session to register. */
+        int relocations;
         private Runnable deferred;
         private Consumer<RoundSession.Reply> deferredReply;
 
@@ -656,6 +665,12 @@ public final class TotemDropGameTest {
             RevivalTotems.project(player, new Decision(State.PROJECT, Identity.of(roundId, p), p.revivalCharges()));
         }
         @Override public boolean saveInFlight(UUID token) { return inFlight.contains(token); }
+        /** The scripted session commits a void's move at once, as {@code RoundSession.looseTotemMoved} queues it. */
+        @Override public void relocate(UUID round, UUID token, dev.hardrush.core.round.TotemPlace place) {
+            relocations++;
+            if (!round.equals(roundId) || !registry.containsKey(token)) return;
+            commit(dev.hardrush.core.round.RoundEngine.TOTEM_MOVED, () -> registry.put(token, registry.get(token).movedTo(place)));
+        }
         @Override public boolean hunts(ServerPlayer player) {
             var p = players.get(player.getUUID());
             return p != null && p.role() == ParticipantRole.MONSTER_DEPLOYED;

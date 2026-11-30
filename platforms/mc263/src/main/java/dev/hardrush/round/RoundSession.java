@@ -917,7 +917,7 @@ public final class RoundSession implements AutoCloseable {
         engine = RoundEngine.restoreForRecovery(loaded.snapshot(), this::engineTime);
         nextRules = loaded.nextRules();
         endEntrants = loaded.endEntrants();
-        events.clear(); queuedConnections.clear(); queuedDamage.clear(); queuedMilestones.clear(); requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear();
+        events.clear(); queuedConnections.clear(); queuedDamage.clear(); queuedMilestones.clear(); queuedMoves.clear(); requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear();
         clearTotemSaves();
         terminalCandidate = null; firstDragonId = null; terminalQueued = false;
         evidenceFailure = null; failureBoundary = null; adminBoundary = null;
@@ -1217,6 +1217,34 @@ public final class RoundSession implements AutoCloseable {
         requestAction(() -> engine.proposeLooseTotemPickup(UUID.randomUUID(), roundId, token, playerId, lifeSequence,
                 deploymentSequence),
                 reply, "复生图腾已拾取。");
+    }
+
+    /**
+     * The void returned the floor totem {@code token} to {@code place}. Queued fire-and-forget like a milestone, once
+     * per token and place: a totem no longer registered there by the time the event applies (taken, returned, its round
+     * over, already moved) settles as a plain checkpoint. A drop still pending is moved once its registration commits
+     * ({@code TotemDrops} asks again).
+     */
+    public void looseTotemMoved(UUID roundId, UUID token, dev.hardrush.core.round.TotemPlace place) {
+        var key = token + "/" + place;
+        if (engine == null || stopping || state != State.OPEN || competitionLocked() || queuedMoves.contains(key)
+                || !engine.committed().roundId().equals(roundId) || !movable(projected(), roundId, token, place)) return;
+        queuedMoves.add(key);
+        if (!enqueueAt(clock.nanoTime(), e -> {
+            queuedMoves.remove(key);
+            return movable(e.committed(), roundId, token, place)
+                    ? e.proposeLooseTotemMoved(UUID.randomUUID(), roundId, token, place)
+                    : e.proposeCheckpoint(UUID.randomUUID(), false);
+        })) queuedMoves.remove(key);
+    }
+
+    // Void returns waiting in the event queue, so the drops' per-tick reconcile does not queue the same move twice.
+    private final java.util.Set<String> queuedMoves = new java.util.HashSet<>();
+
+    private static boolean movable(RoundSnapshot round, UUID roundId, UUID token, dev.hardrush.core.round.TotemPlace place) {
+        return round.roundId().equals(roundId)
+                && (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE && round.remainingPhaseNanos() > 0)
+                && round.looseTotem(token).filter(totem -> !totem.place().equals(place)).isPresent();
     }
 
     public void requestVaultOpen(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
