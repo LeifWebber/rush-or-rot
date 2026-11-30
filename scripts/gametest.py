@@ -11,9 +11,14 @@
 Each run owns a fresh directory below .local/, removed again once it passes; a failing run keeps it with its log.
 The watchdog stops a run that exceeds --timeout or writes more than 300 MB of log. Java is this script's own child,
 so stopping a run never signals anything else.
+
+Every checkout on this machine shares one limit on GameTest JVMs (3, or HARDRUSH_GAMETEST_SLOTS). A run that finds
+them all busy prints WAIT and starts when another one ends, so tests launched from several checkouts at once queue
+instead of exhausting the host's memory together. Waiting is normal; do not start the JVM some other way to skip it.
 """
 from pathlib import Path
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -35,6 +40,50 @@ COMPLETE = re.compile(r'=+ (\d+) GAME TESTS COMPLETE IN')
 REQUIRED_FAILED = re.compile(r'(\d+) required tests failed')
 NOTHING_SELECTED = ') found no tests'
 RUN_DIRECTORY = re.compile(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+SLOT_COUNT = 3
+SLOT_COUNT_VARIABLE = 'HARDRUSH_GAMETEST_SLOTS'
+
+
+class Slots:
+    """The machine-wide limit on GameTest JVMs. --jobs only bounds one invocation; several checkouts testing at once
+    used to add their JVMs together until the host ran out of memory. A slot is a locked file below the user's cache
+    directory, and the lock is handed to the JVM itself: it is free again the moment that JVM is gone, however its
+    runner ended."""
+
+    def __init__(self, directory=None, count=None):
+        cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
+        self.directory = Path(directory or cache / 'hardrush/gametest-slots')
+        try:
+            self.count = int(os.environ.get(SLOT_COUNT_VARIABLE, SLOT_COUNT)) if count is None else count
+        except ValueError:
+            self.count = 0
+        if self.count < 1:
+            raise ValueError(f'{SLOT_COUNT_VARIABLE} must be a positive number of JVMs')
+
+    def take(self):
+        """A descriptor holding a free slot, or None while every slot is taken."""
+        self.directory.mkdir(parents=True, exist_ok=True)
+        for index in range(self.count):
+            slot = os.open(self.directory / f'{index}.lock', os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return slot
+            except BlockingIOError:
+                os.close(slot)
+        return None
+
+    def busy(self, label):
+        return f'WAIT {label}: every GameTest slot of this machine is busy ({self.count}); it starts when another run ends'
+
+    def wait(self, label):
+        """Block until a slot is free, saying once that this run is queued."""
+        slot = self.take()
+        if slot is None:
+            print(self.busy(label), flush=True)
+        while slot is None:
+            time.sleep(0.5)
+            slot = self.take()
+        return slot
 
 
 class Target:
@@ -119,20 +168,26 @@ def stop(process):
 
 
 class Run:
-    def __init__(self, spec, target, log=None):
-        """The log stays in the run's own directory unless the caller keeps it elsewhere."""
-        self.target = target
-        self.directory = Path(spec['storageRoot']) / target.storage / str(uuid.uuid4())
-        self.directory.mkdir(parents=True)
-        # GameTest runs only reuse the acceptance the user already recorded (Gradle's checkAcceptedEula verified it).
-        shutil.copy(spec['acceptedEula'], self.directory / 'eula.txt')
-        self.log = log or self.directory / 'gametest.log'
-        self.started = time.monotonic()
-        environment = {**os.environ, **{key: str(value) for key, value in spec['environment'].items()}}
-        self.command = command(spec, target)
-        with self.log.open('wb') as output:
-            self.process = subprocess.Popen(self.command, cwd=self.directory, env=environment, stdout=output,
-                                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    def __init__(self, spec, target, log=None, slot=None):
+        """The log stays in the run's own directory unless the caller keeps it elsewhere. `slot` comes from
+        Slots.take(); a caller without one waits here for its turn."""
+        slot = Slots().wait(target.label) if slot is None else slot
+        try:
+            self.target = target
+            self.directory = Path(spec['storageRoot']) / target.storage / str(uuid.uuid4())
+            self.directory.mkdir(parents=True)
+            # GameTest runs only reuse the acceptance the user already recorded (Gradle's checkAcceptedEula verified it).
+            shutil.copy(spec['acceptedEula'], self.directory / 'eula.txt')
+            self.log = log or self.directory / 'gametest.log'
+            self.started = time.monotonic()
+            environment = {**os.environ, **{key: str(value) for key, value in spec['environment'].items()}}
+            self.command = command(spec, target)
+            with self.log.open('wb') as output:
+                self.process = subprocess.Popen(self.command, cwd=self.directory, env=environment, stdout=output,
+                                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+                                                pass_fds=(slot,))
+        finally:
+            os.close(slot)  # The JVM holds the slot from here on and frees it by exiting.
 
     def overrun(self, timeout):
         """Why the watchdog stops this run, once it has to."""
@@ -159,13 +214,20 @@ class Run:
         return passed
 
 
-def run_all(spec, targets, jobs, timeout, keep):
-    """Run every target, at most `jobs` at once; the labels that did not pass."""
-    waiting, running, failed = list(targets), [], []
+def run_all(spec, targets, jobs, timeout, keep, slots):
+    """Run every target, at most `jobs` at once and never beyond the machine's free slots; the labels that did not pass."""
+    waiting, running, failed, queued = list(targets), [], [], False
     try:
         while waiting or running:
             while waiting and len(running) < jobs:
-                running.append(Run(spec, waiting.pop(0)))
+                slot = slots.take()
+                if slot is None:
+                    if not queued:
+                        print(slots.busy(waiting[0].label), flush=True)
+                    queued = True
+                    break
+                queued = False
+                running.append(Run(spec, waiting.pop(0), slot=slot))
                 print(f'RUN  {running[-1].target.label}', flush=True)
             time.sleep(0.5)
             for run in list(running):
@@ -231,7 +293,8 @@ def main(arguments=None):
     parser.add_argument('targets', nargs='*', metavar='target', help="a suite, 'suite=fault', 'baseline' or a test-name glob")
     parser.add_argument('--all', action='store_true', help='the baseline, every dedicated suite and every fault scenario')
     parser.add_argument('--list', action='store_true', help='name the dedicated suites and exit')
-    parser.add_argument('--jobs', type=int, default=2, help='JVMs side by side (default 2; one already keeps about four cores busy)')
+    parser.add_argument('--jobs', type=int, default=2,
+                        help='JVMs side by side (default 2; one already keeps about four cores busy), within the machine-wide slots')
     parser.add_argument('--timeout', type=int, default=600, help='seconds before the watchdog stops one run (default 600)')
     parser.add_argument('--keep', action='store_true', help='keep the directories of passing runs too')
     parser.add_argument('--prune', action='store_true', help='delete run directories left below .local/ by earlier launches and exit')
@@ -240,6 +303,10 @@ def main(arguments=None):
         parser.error('--jobs and --timeout must be positive')
     if options.all and options.targets:
         parser.error('--all already selects every target')
+    try:
+        slots = Slots()
+    except ValueError as error:
+        parser.error(str(error))
 
     spec = build_launch_spec()
     if options.list:
@@ -258,7 +325,7 @@ def main(arguments=None):
     signal.signal(signal.SIGTERM, interrupt)
     started = time.monotonic()
     try:
-        failed = run_all(spec, targets, options.jobs, options.timeout, options.keep)
+        failed = run_all(spec, targets, options.jobs, options.timeout, options.keep, slots)
     except KeyboardInterrupt:
         print('Interrupted; every started run was stopped.', file=sys.stderr)
         return 130
