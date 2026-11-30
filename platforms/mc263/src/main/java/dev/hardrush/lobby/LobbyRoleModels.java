@@ -6,6 +6,7 @@ import dev.hardrush.core.lobby.LobbyContext;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.monster.mixin.CreeperPoweredAccessor;
+import dev.hardrush.player.ClientLevelLoad;
 import dev.hardrush.world.LobbyWorld;
 import dev.hardrush.world.mixin.BlockDisplayAccessor;
 import dev.hardrush.world.mixin.DisplayAccessor;
@@ -69,6 +70,8 @@ public final class LobbyRoleModels {
     private static final class Viewer {
         final ServerPlayer owner;
         final ServerGamePacketListenerImpl connection;
+        /** The client level the models were spawned into; see {@link ClientLevelLoad#hardrush$levelEpoch()}. */
+        final int epoch;
         final UUID round;
         final List<Point> creeperPoints;
         final Map<Integer, Model> models = new LinkedHashMap<>();
@@ -86,6 +89,7 @@ public final class LobbyRoleModels {
         Viewer(ServerPlayer owner, UUID round, List<Point> creeperPoints, CreeperBooth creeper, boolean open) {
             this.owner = owner;
             this.connection = owner.connection;
+            this.epoch = ClientLevelLoad.epoch(owner);
             this.round = round;
             this.creeperPoints = creeperPoints;
             this.creeper = creeper;
@@ -126,8 +130,8 @@ public final class LobbyRoleModels {
     /** Clickable IDs belong to this exact connection and round, like the human hunt projections. */
     public Map<LobbyFunction, List<Integer>> view(ServerPlayer observer) {
         router.requireThread();
-        var display = displays.get(observer.getUUID());
-        if (display == null || display.owner != observer || display.connection != observer.connection) return Map.of();
+        var display = current(observer);
+        if (display == null) return Map.of();
         var ids = new EnumMap<LobbyFunction, List<Integer>>(LobbyFunction.class);
         display.models.forEach((id, model) -> ids.computeIfAbsent(model.function, ignored -> new ArrayList<>()).add(id));
         ids.replaceAll((function, list) -> List.copyOf(list));
@@ -137,16 +141,16 @@ public final class LobbyRoleModels {
     /** The cage pieces a locked creeper booth currently shows this viewer; empty in any other state. */
     public List<Integer> cage(ServerPlayer observer) {
         router.requireThread();
-        var display = displays.get(observer.getUUID());
-        if (display == null || display.owner != observer) return List.of();
+        var display = current(observer);
+        if (display == null) return List.of();
         return display.cage.stream().map(bar -> bar.display.getId()).toList();
     }
 
     void tick(MinecraftServer server) {
         router.requireThread();
         for (var display : List.copyOf(displays.values())) {
-            if (!available(display.owner, display.round) || display.connection != display.owner.connection)
-                remove(display.owner);
+            // A display the client may have dropped is rebuilt below with fresh IDs, in this same tick.
+            if (!available(display.owner, display.round) || current(display.owner) != display) remove(display.owner);
         }
         var round = router.round();
         boolean open = LobbyRuntime.courtyardOpen(server);
@@ -311,8 +315,8 @@ public final class LobbyRoleModels {
      */
     void hiss(ServerPlayer observer) {
         router.requireThread();
-        var display = displays.get(observer.getUUID());
-        if (display == null || display.owner != observer || display.creeper.price <= 0) return;
+        var display = current(observer);
+        if (display == null || display.creeper.price <= 0) return;
         var nearest = display.creepers().stream()
                 .min(Comparator.comparingDouble(model -> model.mob.distanceToSqr(observer))).orElse(null);
         if (nearest == null) return;
@@ -453,9 +457,8 @@ public final class LobbyRoleModels {
     }
 
     LobbyInteractions.Result click(ServerPlayer observer, ServerboundInteractPacket packet) {
-        var display = displays.get(observer.getUUID());
-        if (display == null || display.owner != observer || display.connection != observer.connection)
-            return LobbyInteractions.Result.UNREGISTERED;
+        var display = current(observer);
+        if (display == null) return LobbyInteractions.Result.UNREGISTERED;
         var model = display.models.get(packet.entityId());
         if (model == null) return LobbyInteractions.Result.UNREGISTERED;
         var result = router.validate(observer, display.round, LobbyContext.RULES, model.mob.position().add(0, .5, 0));
@@ -467,6 +470,13 @@ public final class LobbyRoleModels {
                 && observer.level().getServer().getTickCount() < display.deafUntil) return result;
         if (result == LobbyInteractions.Result.ACCEPTED) LobbyRuntime.activate(observer, model.function, null, true);
         return result;
+    }
+
+    /** This exact connection's display, as long as no respawn packet since it spawned may have dropped its models. */
+    private Viewer current(ServerPlayer observer) {
+        var display = displays.get(observer.getUUID());
+        return display != null && display.owner == observer && display.connection == observer.connection
+                && display.epoch == ClientLevelLoad.epoch(observer) ? display : null;
     }
 
     void remove(ServerPlayer observer) {

@@ -25,6 +25,7 @@ public abstract class PlayerLevelLoadMixin implements ClientLevelLoad {
     @Unique private boolean hardrush$levelLoading;
     @Unique private int hardrush$arrivalTeleport = NO_TELEPORT;
     @Unique private boolean hardrush$arrived;
+    @Unique private int hardrush$levelEpoch;
 
     @Shadow public abstract boolean hasClientLoaded();
 
@@ -42,7 +43,10 @@ public abstract class PlayerLevelLoadMixin implements ClientLevelLoad {
 
     @Override public boolean hardrush$levelLoaded() { return !hardrush$levelLoading && hasClientLoaded(); }
 
+    @Override public int hardrush$levelEpoch() { return hardrush$levelEpoch; }
+
     @Override public void hardrush$levelChanged() {
+        hardrush$levelEpoch++;
         hardrush$levelLoading = true;
         hardrush$arrivalTeleport = NO_TELEPORT;
         hardrush$arrived = false;
