@@ -24,6 +24,11 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / '.local/server-restart'
 PHASES = ('PREPARING', 'WAITING', 'COUNTDOWN', 'RUNNING', 'RESCUE', 'SETTLING', 'CELEBRATING', 'ROTATING')
+# The one place the snapshot format states its version; every schema bump edits it, never this script.
+SNAPSHOT_CODEC = ROOT / 'core/src/main/java/dev/hardrush/core/round/RoundSnapshotCodec.java'
+# The first schema with the prefix read_snapshot_header reads. A layout change raises it to the schema that
+# made the change, so older payloads are refused instead of misread.
+FIRST_PREFIX_SCHEMA = 1
 RESTART_PROPERTIES = ('phase', 'operation', 'directory')
 SAVE_FAILURE = re.compile(
     r'Exception closing the level|Failed to unlock level|Failed to save|Could not save|'
@@ -120,14 +125,21 @@ def build_launch(run, timeout):
     return spec
 
 
-def read_snapshot_header(payload):
-    """Read the shared schema-1..5 prefix through its clean-stop marker.
+def current_snapshot_schema():
+    """The schema RoundSnapshotCodec writes, read from its declaration; anything but exactly one is an error."""
+    declared = re.findall(r'^\s*(?:(?:public|private|static|final)\s+)+int\s+SCHEMA\s*=\s*(\d+)\s*;',
+                          SNAPSHOT_CODEC.read_text(encoding='utf-8'), re.MULTILINE)
+    if len(declared) != 1:
+        raise RuntimeError(f'Expected one literal SCHEMA declaration in {SNAPSHOT_CODEC}, found {len(declared)}')
+    return int(declared[0])
 
-    RoundSnapshotCodec added protection (2), monster deployment (3), and skill
-    cooldowns (4) only after this prefix, inside participant entries. Schema 5
-    changes legacy terminal migration without changing the wire prefix. The JVM
-    fixture decodes that complete payload; this independent check reads its
-    bounded identity/timing prefix and compares the exact checkpoint bytes.
+
+def read_snapshot_header(payload):
+    """Read the identity and timing prefix of a round snapshot, through its stop markers.
+
+    Every schema from FIRST_PREFIX_SCHEMA up to the codec's current one starts with this prefix; what later
+    schemas added follows it and is not read here. RoundSnapshotCodecMigrationTest pins the layout on the Java
+    side and fails when it changes. The JVM decodes the complete payload; this is an independent bounded check.
     """
     if len(payload) > 4 * 1024 * 1024:
         raise RuntimeError('Round snapshot exceeds size limit')
@@ -154,9 +166,10 @@ def read_snapshot_header(payload):
     if number('>I') != 0x48525331:
         raise RuntimeError('Unsupported round snapshot format')
     schema = number('>i')
-    # Schemas 1-18 share this header prefix (RoundSnapshotCodec.encode); later fields are not read here.
-    if not 1 <= schema <= 18:
-        raise RuntimeError('Unsupported round snapshot schema')
+    current = current_snapshot_schema()
+    if not FIRST_PREFIX_SCHEMA <= schema <= current:
+        raise RuntimeError(f'Unsupported round snapshot schema {schema}; '
+                           f'this checkout reads {FIRST_PREFIX_SCHEMA} to {current}')
     result = {'schema': schema, 'roundId': str(uuid.UUID(bytes=take(16))), 'sequence': number('>q'),
               'seed': number('>q'), 'version': number('>q'), 'rules': text(131072),
               'phase': text(64), 'pauseReason': text(64), 'challengeNanos': number('>q'),
@@ -166,6 +179,16 @@ def read_snapshot_header(payload):
         raise RuntimeError('Invalid snapshot stop markers')
     result.update(cleanShutdown=bool(clean), timingUncertain=bool(uncertain))
     return result
+
+
+def check_fixture_agreement(snapshot, fixture):
+    """The JVM decoded the same checkpoint with the production codec; a shifted prefix cannot match all of it."""
+    for key in ('roundId', 'sequence', 'challengeNanos', 'remainingPhaseNanos'):
+        if snapshot[key] != fixture[key]:
+            raise RuntimeError(f'Snapshot prefix {key} differs from the JVM-decoded checkpoint')
+    # The fixture only passes on a clean, trusted stop.
+    if not snapshot['cleanShutdown'] or snapshot['timingUncertain']:
+        raise RuntimeError('Normal-stop marker is missing or timing is uncertain')
 
 
 def storage_evidence(directory, fixture):
@@ -191,8 +214,7 @@ def storage_evidence(directory, fixture):
             raise RuntimeError('Round snapshot payload digest does not match its store event')
         if row[0] != snapshot['roundId'] or row[1] != snapshot['version']:
             raise RuntimeError('Round snapshot row identity or version mismatch')
-        if snapshot['roundId'] != fixture['roundId'] or not snapshot['cleanShutdown']:
-            raise RuntimeError('Fixture round differs from latest snapshot or normal-stop marker is missing')
+        check_fixture_agreement(snapshot, fixture)
         if base64.b64decode(fixture['checkpoint'], validate=True) != row[2]:
             raise RuntimeError('SERVER_STOPPED fixture checkpoint differs from persisted SQLite bytes')
         sqlite_evidence = {'path': str(database.relative_to(directory)), 'integrityCheck': integrity,
