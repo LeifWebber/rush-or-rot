@@ -237,6 +237,8 @@ public final class HumanEntryGameTest {
                     test.assertFalse(dev.hardrush.lobby.HumanEntry.guiding(f.a.player), "A dead UUID cannot start admission guidance");
                     // The held-coin usage line (ITEM) outranks the circle's explanation by design.
                     LobbyInteractions.get(f.server).orElseThrow().hints(f.a.player).clear("item");
+                    // So does what the death paid, told only once the client shows the camp.
+                    LobbyInteractions.get(f.server).orElseThrow().hints(f.a.player).clear("notice");
                     test.assertTrue(f.hint(f.a).contains("去庭院或祭坛"), "The circle points a monster to the courtyard and altar: " + f.hint(f.a));
                     test.assertValueEqual(f.round().participants().get(f.a.profile.id()).role(), dev.hardrush.core.round.ParticipantRole.MONSTER_LOBBY, "The circle cannot restore a dead UUID");
                     test.assertTrue(f.altarGlass().is(Blocks.STAINED_GLASS.pick(net.minecraft.world.item.DyeColor.YELLOW)), "A hardcore challenge lights the altar's beam");

@@ -1,0 +1,83 @@
+package dev.hardrush.core.lobby;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * What a player reads back in camp after a kill or a death (docs/plan/猎杀成功与阵亡播报.md 1.1, 1.2). Player names arrive
+ * already highlighted by the platform, which strips their markup; numbers are highlighted here.
+ */
+public final class ArrivalText {
+    /** Whom a dead human's revival totem went to. */
+    public enum Death { MONSTER, HUMAN, OTHER }
+    /** {@code altarNext}: the altar is pointed to once the title has faded, if the player holds a totem. */
+    public record Title(String title, String subtitle, boolean altarNext) {}
+
+    private ArrivalText() {}
+
+    /**
+     * A monster's kills. {@code victims} in the order they were credited; empty when nobody can be named. Someone killed
+     * without a name on the list still counts among the people, so the two numbers never contradict each other.
+     */
+    public static Title hunt(List<String> victims, int totems, boolean avenged) {
+        int people = Math.max(victims.size(), totems);
+        String subtitle = victims.isEmpty() ? "你获得了复生机会"
+                : people == 1 ? "通过击杀 " + victims.getFirst() + " 获得了复生图腾"
+                : "通过击杀 " + victims.getFirst() + " 等 " + key(people) + " 人获得了 " + key(totems) + " 个复生图腾";
+        return new Title(avenged ? "大仇得报" : "猎杀成功", subtitle, true);
+    }
+
+    /** A revival totem forced out of {@code victim}'s hand. */
+    public static Title forcedOut(String victim) {
+        return new Title("夺得图腾", "你夺得了 " + Objects.requireNonNull(victim) + " 的复生图腾", true);
+    }
+
+    /** A revival totem taken from the floor. */
+    public static Title pickedUp() { return new Title("夺得图腾", "你获得了复生机会", true); }
+
+    /**
+     * A human's death. {@code killer} is only read for {@link Death#HUMAN}. A totem's holder cannot set out in a round
+     * with monster coins, so it is sent to the altar there; without coins everybody is told to hunt.
+     */
+    public static Title death(Death death, boolean kept, String killer, boolean totem, boolean coins, int altarSeconds) {
+        boolean altar = totem && coins;
+        String next = altar ? altar(altarSeconds)
+                : death == Death.OTHER ? "化身怪物开始猎杀吧！" : "化身怪物复仇吧！";
+        return switch (death) {
+            case MONSTER -> new Title("你被猎杀了", kept ? "你的装备会在下一次复生保留" : next, altar);
+            case HUMAN -> new Title("你被击杀了", killer + " 击败了你 · " + next, false);
+            case OTHER -> new Title("你阵亡了", next, false);
+        };
+    }
+
+    public static String altar(int seconds) { return "站上祭坛 " + key(seconds) + " 秒，重返人间"; }
+
+    /** A monster's defeat without a kill; {@code wary} names the humans it may not hunt for a while. */
+    public static String defeated(List<String> wary, boolean paidCreeper) {
+        return wary.isEmpty()
+                ? "你在出击中倒下，回到了庭院 · " + (paidCreeper ? "苦力怕需重新解锁" : "可以马上再出击")
+                : "你在出击中倒下 · " + String.join("、", wary) + " 暂时会提防你"
+                        + (paidCreeper ? " · 苦力怕需重新解锁" : "，可以先去追猎别人");
+    }
+
+    /** Totems a monster was handed outright. */
+    public static String granted(int totems) { return "获得 " + key(totems) + " 个复生图腾 · 可在营地祭坛复生"; }
+
+    /**
+     * Why monster coins came in with the committed {@code event}; empty for a hit, whose reason is obvious. A dead
+     * human's payout is not called a monster's ("阵亡不等于变成怪物"). {@code hunted}: the same commit paid a totem.
+     */
+    public static Optional<String> coinReason(String event, boolean human, boolean hunted) {
+        return Optional.ofNullable(switch (event) {
+            case "MONSTER_DAMAGE_COINS" -> null;
+            case "DEATH_BATCH" -> human ? "阵亡补给" : hunted ? "猎杀奖励" : "阵亡奖励";
+            case "TOTEM_SAVE" -> "逼出图腾奖励";
+            case "MONSTER_DEPLOY", "MONSTER_SELECTION" -> "出击退回";
+            case "ADMIN_COINS" -> "管理员发放";
+            default -> "奖励";
+        });
+    }
+
+    private static String key(int number) { return "**" + number + "**"; }
+}

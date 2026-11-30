@@ -72,8 +72,6 @@ public final class LobbyRuntime {
     private record Refund(Deployment deployment, boolean resume) {}
     private record Display(ServerPlayer player, net.minecraft.server.network.ServerGamePacketListenerImpl connection,
                            List<LobbyProjections.Target> targets) {}
-    /** A death told once the body lands in camp; {@code wary} names the humans a monster's defeat locked. */
-    private record Arrival(boolean human, List<String> wary, boolean paidCreeper) {}
     private static final class Binding {
         final RoundSession session;
         final PlayerProfiles profiles;
@@ -103,8 +101,6 @@ public final class LobbyRuntime {
         final Map<UUID, Long> retryAt = new HashMap<>();
         final Set<UUID> committing = new HashSet<>();
         final Map<UUID, AbandonAsk> abandoning = new HashMap<>();
-        /** Deaths waiting for the respawned body to stand in camp before they are told. */
-        final Map<UUID, Arrival> arrivals = new HashMap<>();
         Binding(RoundSession session, PlayerProfiles profiles, Supplier<RoundWorldBundle> worlds) {
             this.session = session; this.profiles = profiles; this.worlds = worlds;
         }
@@ -190,6 +186,19 @@ public final class LobbyRuntime {
             }
             @Override public boolean saveInFlight(UUID token) { return session.totemSaveDropInFlight(token); }
         });
+        CampArrivals.configure(server, new CampArrivals.Access() {
+            @Override public Optional<RoundSnapshot> committed() { return session.snapshot(); }
+            /** Never isLocked: a camp body is not admitted to the round, so it is always locked. */
+            @Override public boolean bodyReady(ServerPlayer player, Participant participant) {
+                return switch (participant.role()) {
+                    case MONSTER_LOBBY -> PlayerProfiles.verifiedLobbyBody(player);
+                    // Without monster coins a kill leaves its hunter in the field.
+                    case MONSTER_DEPLOYED -> worlds.get() != null && worlds.get().ready()
+                            && RoundWorldBundle.sameRound(worlds.get().level(Level.OVERWORLD), player.level());
+                    default -> false;
+                };
+            }
+        });
         CampTransfers.configure(server, camp);
         CampKit.configure(server, camp);
         MonsterShop.configure(server, camp);
@@ -226,13 +235,14 @@ public final class LobbyRuntime {
     public static void unconfigure(MinecraftServer server) {
         BINDINGS.remove(server); LobbyInteractions.close(server); LobbyMenus.unconfigure(server); dev.hardrush.revival.RevivalTotems.unconfigure(server);
         dev.hardrush.revival.TotemDrops.unconfigure(server); dev.hardrush.revival.TotemSave.unconfigure(server);
-        dev.hardrush.revival.TotemTab.unconfigure(server); CampTransfers.unconfigure(server);
+        dev.hardrush.revival.TotemTab.unconfigure(server); CampArrivals.unconfigure(server); CampTransfers.unconfigure(server);
         CampKit.unconfigure(server); MonsterShop.unconfigure(server); MonsterVaults.unconfigure(server);
         MonsterRoundRuntime.unconfigure(server); MonsterCombatRuntime.unconfigure(server);
     }
     public static void prepareStop(MinecraftServer server) {
         var b = BINDINGS.get(server); if (b == null) return;
         b.pending.values().forEach(d -> d.cancelled = true);
+        CampArrivals.clear(server);
         b.channels.clear(); b.returning.clear(); b.retracks.clear(); b.searches.clear(); b.resumptions.clear(); b.displays.clear(); b.cooling.clear(); b.abandoning.clear();
         LobbyInteractions.get(server).ifPresent(r -> r.projections().clear());
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
@@ -372,7 +382,7 @@ public final class LobbyRuntime {
         var p = round == null ? null : round.participants().get(hunter.getUUID());
         return p == null || p.role() != ParticipantRole.MONSTER_LOBBY ? Optional.empty() : creeperRefusal(round, p, target);
     }
-    private static boolean paidCreeper(RulesConfig rules, Participant p) {
+    static boolean paidCreeper(RulesConfig rules, Participant p) {
         return p.monsterRole() == MonsterRole.CREEPER && MonsterCoins.creeperPaid(rules);
     }
     private static boolean personalOpen(Binding b, RoundSnapshot r) {
@@ -405,7 +415,7 @@ public final class LobbyRuntime {
         MonsterVaults.tick(server);
         var round = b.session.view().orElse(null);
         updateDisplays(server, b);
-        tellArrivals(server, b);
+        CampArrivals.tick(server);
         boolean active = round != null && (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE)
                 && !b.session.competitionLocked();
         HuntRetracks.tick(server, active ? round : null, LobbyRuntime::retrackReady);
@@ -888,6 +898,9 @@ public final class LobbyRuntime {
     }
     public static void onCommitted(MinecraftServer server, RoundSnapshot before, RoundSnapshot after) {
         var b = BINDINGS.get(server); if (b == null) return;
+        // Before any body moves. A completed round tells its own ending.
+        if (dev.hardrush.celebration.CelebrationRuntime.successful(after)) CampArrivals.clear(server);
+        else CampArrivals.committed(server, before, after, b.session.committedEventType());
         if (!before.roundId().equals(after.roundId())) {
             for (var player : server.getPlayerList().getPlayers()) if (MonsterRoles.isMonster(player)) MonsterRoles.clear(player);
             b.pending.values().forEach(d -> d.cancelled = true);
@@ -909,32 +922,6 @@ public final class LobbyRuntime {
                 if (revived != null && MonsterRoles.isMonster(revived)) MonsterRoles.clear(revived);
                 b.channels.remove(p.id()); b.retracks.remove(p.id()); b.searches.remove(p.id()); b.resumptions.remove(p.id());
             }
-            if (old != null && p.wallet().coins() > old.wallet().coins()) {
-                var owner = server.getPlayerList().getPlayer(p.id());
-                if (owner != null) coinFeedback(owner, b.session.committedEventType(), old, p);
-            }
-            // A human's pickup tells itself (TotemDrops); a human's other gains are used in the world, a monster's at the
-            // altar, a monster's pickup included: it is paid like a kill.
-            boolean humanPickup = p.role() == ParticipantRole.HUMAN_ACTIVE && "TOTEM_PICKUP".equals(b.session.committedEventType());
-            if (old != null && p.revivalCharges() > old.revivalCharges() && !humanPickup) {
-                var owner = server.getPlayerList().getPlayer(p.id());
-                if (owner != null) {
-                    boolean recalled = old.role() == ParticipantRole.MONSTER_DEPLOYED && p.role() == ParticipantRole.MONSTER_LOBBY
-                            && dev.hardrush.core.round.MonsterCoins.enabled(after.rules());
-                    String gained = "获得 " + Notices.key(p.revivalCharges() - old.revivalCharges()) + " 个复生图腾 · ";
-                    Notices.hint(owner, p.role() == ParticipantRole.HUMAN_ACTIVE ? gained + "拿在手上阵亡时原地复生"
-                            : recalled ? "获得复生图腾，可在营地祭坛复生" : gained + "可在营地祭坛复生");
-                    sound(owner, true);
-                }
-            }
-            // Both deaths are told after the respawn lands in camp; a death screen would hide them.
-            if (old != null && old.role() == ParticipantRole.HUMAN_ACTIVE && p.role() == ParticipantRole.MONSTER_LOBBY)
-                b.arrivals.put(p.id(), new Arrival(true, List.of(), false));
-            // Deaths commit as a batch; the single monster death event only remains for older callers.
-            var event = b.session.committedEventType();
-            if (old != null && old.role() == ParticipantRole.MONSTER_DEPLOYED && p.role() == ParticipantRole.MONSTER_LOBBY
-                    && ("DEATH_BATCH".equals(event) || "MONSTER_DEATH".equals(event)))
-                b.arrivals.put(p.id(), new Arrival(false, defeated(server, after, old, p), paidCreeper(after.rules(), old)));
             if (p.role() != ParticipantRole.MONSTER_LOBBY || old == null || old.role() != ParticipantRole.MONSTER_DEPLOYED) continue;
             var player = server.getPlayerList().getPlayer(p.id());
             if (player == null || !b.profiles.manages(player)) continue;
@@ -956,26 +943,6 @@ public final class LobbyRuntime {
         Notices.refuse(player, Replies.REVIVAL_FIRST);
         sound(player, false);
         return true;
-    }
-    /** Only the earner hears the native experience chime; the reason follows the committed event. */
-    private static void coinFeedback(ServerPlayer player, String event, dev.hardrush.core.round.Participant before,
-                                     dev.hardrush.core.round.Participant after) {
-        int gained = after.wallet().coins() - before.wallet().coins();
-        // A hit pays at once, like a hit marker: its reason is obvious. Only the other payouts name theirs, and
-        // a dead human's payout is not called a monster's ("阵亡不等于变成怪物").
-        String reason = switch (event) {
-            case "MONSTER_DAMAGE_COINS" -> null;
-            case "DEATH_BATCH" -> before.role().isActiveHuman() ? "阵亡补给" : "阵亡奖励";
-            case "MONSTER_DEPLOY", "MONSTER_SELECTION" -> "出击退回";
-            case "ADMIN_COINS" -> "管理员发放";
-            default -> "奖励";
-        };
-        Notices.hint(player, Notices.key("+" + gained) + " " + Notices.COINS + (reason == null ? "" : "（" + reason + "）")
-                + " · 共 " + Notices.key(after.wallet().coins()));
-        player.connection.send(new net.minecraft.network.protocol.game.ClientboundSoundPacket(
-                net.minecraft.core.registries.BuiltInRegistries.SOUND_EVENT.wrapAsHolder(net.minecraft.sounds.SoundEvents.EXPERIENCE_ORB_PICKUP),
-                net.minecraft.sounds.SoundSource.PLAYERS, player.getX(), player.getY(), player.getZ(), 0.3f, 1.2f,
-                player.getRandom().nextLong()));
     }
     /** The courtyard seats in display order; observers cycle through players in the same order. */
     public static List<UUID> courtyardOrder(MinecraftServer server) {
@@ -1000,6 +967,7 @@ public final class LobbyRuntime {
     public static void disconnected(ServerPlayer player) {
         LobbyInteractions.disconnected(player);
         MonsterVaults.disconnected(player);
+        CampArrivals.disconnected(player);
         CreeperUnlockDialog.disconnected(player);
         var b = BINDINGS.get(player.level().getServer()); if (b == null) return;
         b.channels.remove(player.getUUID()); b.retracks.remove(player.getUUID()); b.displays.remove(player.getUUID());
@@ -1018,42 +986,6 @@ public final class LobbyRuntime {
             b.round = round.roundId(); b.searchRandom = new Random(round.seed() ^ 0x4841524452555348L);
             b.slots.clear(); b.deadAt.clear(); b.displays.clear(); b.cooling.clear(); b.locked.clear(); b.abandoning.clear(); b.reviving.clear();
         }
-    }
-    /**
-     * The humans a monster's defeat just locked (docs/plan/击败锁定与怪物平衡.md §1), each told at once that it will
-     * leave them alone for a while; their names are returned for the monster's own arrival line.
-     */
-    private static List<String> defeated(MinecraftServer server, RoundSnapshot after, Participant before, Participant monster) {
-        var names = new ArrayList<String>();
-        monster.huntLocks().forEach((human, remaining) -> {
-            if (remaining <= before.huntLockNanos(human)) return;
-            var quarry = after.participants().get(human);
-            if (quarry == null) return;
-            names.add(quarry.name());
-            var body = server.getPlayerList().getPlayer(human);
-            if (body != null) Notices.hint(body, Notices.key(monster.name()) + " 倒下了 · 一段时间内它不会再来找你");
-        });
-        return names;
-    }
-    /** A death is told once the respawned body stands in camp, so the death screen cannot swallow it. */
-    private static void tellArrivals(MinecraftServer server, Binding b) {
-        b.arrivals.entrySet().removeIf(entry -> {
-            var player = server.getPlayerList().getPlayer(entry.getKey());
-            if (player == null) return true;
-            var arrival = entry.getValue();
-            // TODO: [Refactor] A verified camp body is never admitted to the round, so isLocked alone holds competition arrivals
-            // forever. Only the paid creeper's line, which says the ticket is spent, uses the camp-body check for now: widening it
-            // to every arrival made the lobby runtime GameTest's parked-sword step flaky, which needs its own investigation.
-            boolean ready = arrival.paidCreeper() ? PlayerProfiles.verifiedLobbyBody(player) : !PlayerProfiles.isLocked(player);
-            if (!player.isAlive() || !dev.hardrush.world.LobbyWorld.isLobby(player.level()) || !ready
-                    || player.connection == null || !player.connection.hasClientLoaded()) return false;
-            if (arrival.human()) Notices.title(player, "你阵亡了", "已回到营地 · 可以在展位化身怪物出击");
-            else if (arrival.wary().isEmpty()) Notices.hint(player, "你在出击中倒下，回到了庭院"
-                    + (arrival.paidCreeper() ? " · 苦力怕需重新解锁" : " · 可以马上再出击"));
-            else Notices.hint(player, "你在出击中倒下 · " + String.join("、", arrival.wary().stream().map(Notices::key).toList())
-                    + " 暂时会提防你" + (arrival.paidCreeper() ? " · 苦力怕需重新解锁" : "，可以先去追猎别人"));
-            return true;
-        });
     }
     /** Which router context gates a clicked lobby function. */
     public static LobbyContext context(LobbyFunction function) {
@@ -1649,7 +1581,7 @@ public final class LobbyRuntime {
         return switch (role) { case ZOMBIE -> "僵尸"; case SKELETON -> "骷髅"; case CREEPER -> "苦力怕"; };
     }
     private static long seconds(long nanos) { return nanos / 1_000_000_000L + (nanos % 1_000_000_000L == 0 ? 0 : 1); }
-    private static void sound(ServerPlayer player, boolean success) {
+    static void sound(ServerPlayer player, boolean success) {
         if (player.connection != null && player.connection.isAcceptingMessages()) player.connection.send(
                 new net.minecraft.network.protocol.game.ClientboundSoundPacket(
                         success ? net.minecraft.core.Holder.direct(net.minecraft.sounds.SoundEvents.EXPERIENCE_ORB_PICKUP)
