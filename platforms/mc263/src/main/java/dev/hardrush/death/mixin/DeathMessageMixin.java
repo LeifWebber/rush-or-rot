@@ -31,6 +31,13 @@ public abstract class DeathMessageMixin {
         return DeathNarration.deathMessage((ServerPlayer) (Object) this, source, () -> original.call(tracker));
     }
 
+    /** The first call after both branches of the rule; {@code recheckStatus} comes later. */
+    @Inject(method = "die", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/server/level/ServerPlayer;removeEntitiesOnShoulder()V"))
+    private void hardrush$narrated(DamageSource source, CallbackInfo callback) {
+        DeathNarration.narrated((ServerPlayer) (Object) this, source);
+    }
+
     @Inject(method = "die", at = @At("RETURN"))
     private void hardrush$died(DamageSource source, CallbackInfo callback) {
         DeathNarration.died((ServerPlayer) (Object) this);

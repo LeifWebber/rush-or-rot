@@ -169,7 +169,10 @@ public final class HumanEntryGameTest {
                     test.assertValueEqual(f.round().participants().get(f.b.profile.id()).lifeSequence(), 1, "One middle admission");
                     var worlds = (dev.hardrush.world.RoundWorldBundle) f.service("WORLDS");
                     double far = Math.hypot(f.b.player.getX() - worlds.spawn().getX() - .5, f.b.player.getZ() - worlds.spawn().getZ() - .5);
-                    test.assertTrue(f.b.player.level() == worlds.level(net.minecraft.world.level.Level.OVERWORLD) && far >= 127 && far <= 1001
+                    // The chosen column lies in the ring; an unfit one gives way to another of its chunk, up to a diagonal away.
+                    double chunk = 16 * Math.sqrt(2);
+                    test.assertTrue(f.b.player.level() == worlds.level(net.minecraft.world.level.Level.OVERWORLD)
+                            && far >= 128 - chunk && far <= 1000 + chunk
                             && dev.hardrush.world.RoundWorldBundle.safeStanding(f.b.player.level(), f.b.player.blockPosition()), "A mid-round life lands in the far ring: " + far);
                     f.b.client.reportLoaded();
                 })
@@ -234,6 +237,8 @@ public final class HumanEntryGameTest {
                     test.assertFalse(dev.hardrush.lobby.HumanEntry.guiding(f.a.player), "A dead UUID cannot start admission guidance");
                     // The held-coin usage line (ITEM) outranks the circle's explanation by design.
                     LobbyInteractions.get(f.server).orElseThrow().hints(f.a.player).clear("item");
+                    // So does what the death paid, told only once the client shows the camp.
+                    LobbyInteractions.get(f.server).orElseThrow().hints(f.a.player).clear("notice");
                     test.assertTrue(f.hint(f.a).contains("去庭院或祭坛"), "The circle points a monster to the courtyard and altar: " + f.hint(f.a));
                     test.assertValueEqual(f.round().participants().get(f.a.profile.id()).role(), dev.hardrush.core.round.ParticipantRole.MONSTER_LOBBY, "The circle cannot restore a dead UUID");
                     test.assertTrue(f.altarGlass().is(Blocks.STAINED_GLASS.pick(net.minecraft.world.item.DyeColor.YELLOW)), "A hardcore challenge lights the altar's beam");

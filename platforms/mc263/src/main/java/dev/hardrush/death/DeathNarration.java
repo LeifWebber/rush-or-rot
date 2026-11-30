@@ -18,16 +18,20 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.function.Supplier;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Death messages that say who was behind a monster (docs/plan/死亡消息.md). Vanilla still chooses every sentence and
@@ -43,8 +47,14 @@ import net.minecraft.world.entity.LivingEntity;
  * committed death batch would need the narration to wait for the commit, which vanilla's synchronous die() cannot.
  */
 public final class DeathNarration {
+    private static final Logger LOGGER = LoggerFactory.getLogger("hardrush-death");
+
     /** The round as death messages see it. */
-    public interface Access { Optional<RoundSnapshot> snapshot(); }
+    public interface Access {
+        Optional<RoundSnapshot> snapshot();
+        /** Whether deaths in {@code level} are the round's. */
+        default boolean formalLevel(ServerLevel level) { return RoundWorldBundle.owns(level); }
+    }
 
     /** A death message being built: names are rewritten, and {@code victim}'s vanilla kill credit is {@code credited}. */
     private record Naming(MinecraftServer server, LivingEntity victim, LivingEntity credited) {}
@@ -57,6 +67,12 @@ public final class DeathNarration {
     // Main thread only; an entry lives from the head of ServerPlayer.die to its return.
     private static final Map<ServerPlayer, Dying> DYING = new IdentityHashMap<>();
 
+    /** The message of a player's death; {@code avenged}: it settled a revenge, whatever the message says. */
+    public record Epitaph(Component message, boolean avenged) {}
+    // Main thread only; from the message being built until AFTER_DEATH takes it. Not part of DYING, which the return of
+    // die clears in no reliable order with AFTER_DEATH: both are injected at that same return.
+    private static final Map<ServerPlayer, Epitaph> EPITAPHS = new WeakHashMap<>();
+
     private DeathNarration() {}
 
     public static void configure(MinecraftServer server, Access access) { INSTANCES.put(server, Objects.requireNonNull(access)); }
@@ -68,14 +84,38 @@ public final class DeathNarration {
      */
     public static void dying(ServerPlayer victim, DamageSource source) {
         var credit = CombatRuntime.peekKillCredit(victim.level(), victim, source);
+        EPITAPHS.remove(victim);
         DYING.put(victim, new Dying(credit, settle(victim, credit)));
     }
 
     /** The return of {@code ServerPlayer.die}. */
     public static void died(ServerPlayer victim) { DYING.remove(victim); }
 
+    /**
+     * Past the {@code showDeathMessages} branches of {@code ServerPlayer.die}, before the combat tracker forgets the
+     * fight: a death whose message the rule kept vanilla from building has it built once here, shown to nobody.
+     */
+    public static void narrated(ServerPlayer victim, DamageSource source) {
+        if (!DYING.containsKey(victim) || EPITAPHS.containsKey(victim)) return;
+        try { deathMessage(victim, source, () -> victim.getCombatTracker().getDeathMessage()); }
+        catch (RuntimeException error) { LOGGER.warn("The hidden death message of {} could not be built", victim.getUUID(), error); }
+    }
+
+    /** {@code AFTER_DEATH} of every player death, whatever the round: the next death of this body never reads it. */
+    public static Optional<Epitaph> takeEpitaph(ServerPlayer victim) { return Optional.ofNullable(EPITAPHS.remove(victim)); }
+
+    /** Test seam: what {@link #takeEpitaph} would take. */
+    static Optional<Epitaph> epitaph(ServerPlayer victim) { return Optional.ofNullable(EPITAPHS.get(victim)); }
+
     /** {@code ServerPlayer.die}'s death message, built by {@code vanilla} under monster naming. */
     public static Component deathMessage(ServerPlayer victim, DamageSource source, Supplier<Component> vanilla) {
+        var message = narrate(victim, source, vanilla);
+        var dying = DYING.get(victim);
+        if (dying != null) EPITAPHS.put(victim, new Epitaph(message, dying.avenger().isPresent()));
+        return message;
+    }
+
+    private static Component narrate(ServerPlayer victim, DamageSource source, Supplier<Component> vanilla) {
         var server = victim.level().getServer();
         var dying = DYING.get(victim);
         var credit = dying == null ? CombatRuntime.peekKillCredit(victim.level(), victim, source) : dying.credit();
@@ -167,7 +207,7 @@ public final class DeathNarration {
         var server = victim.level().getServer();
         var access = INSTANCES.get(server);
         var round = access == null ? null : access.snapshot().orElse(null);
-        if (round == null || CelebrationRuntime.successful(round) || !RoundWorldBundle.owns(victim.level())) return Optional.empty();
+        if (round == null || CelebrationRuntime.successful(round) || !access.formalLevel(victim.level())) return Optional.empty();
         var participant = round.participants().get(victim.getUUID());
         if (participant == null || participant.role() != ParticipantRole.HUMAN_ACTIVE) return Optional.empty();
         return LEDGERS.computeIfAbsent(server, ignored -> new RevengeLedger()).humanDied(round.roundId(), victim.getUUID(), credit);

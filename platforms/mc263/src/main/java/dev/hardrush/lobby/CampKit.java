@@ -4,9 +4,11 @@ import dev.hardrush.core.round.MonsterCoins;
 import dev.hardrush.core.round.MonsterRole;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ShopOffer;
+import dev.hardrush.core.round.Trophy;
 import dev.hardrush.monster.MonsterVaultGear;
 import dev.hardrush.notice.ItemText;
 import dev.hardrush.notice.Notices;
+import dev.hardrush.revival.TrophyHead;
 import java.util.*;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
@@ -16,14 +18,15 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
 
 /**
- * A camp monster's coins, paid orders, unopened keys and vault gear, projected from the committed
- * wallet. None of these stacks is a real possession: they converge to the snapshot every tick, and
+ * A camp monster's coins, paid orders, unopened keys, vault gear and victims' heads, projected from the committed
+ * wallet and trophies. None of these stacks is a real possession: they converge to the snapshot every tick, and
  * purchases, vault openings and deployments read the wallet rather than the inventory.
  */
 public final class CampKit {
@@ -32,6 +35,13 @@ public final class CampKit {
     private static final String USAGE = "hardrush_camp_kit_usage";
     /** Key prefix of a vault piece's projection, followed by its wallet serial. */
     private static final String GEAR = "gear:";
+    /** Key prefix of a head: followed by its id in a projection, by its transfer token on the ground. */
+    private static final String TROPHY = "trophy:";
+    /**
+     * Backpack slots the heads never take: the revival totem and the history books come in on their own, and must
+     * find room in a backpack the heads would otherwise fill.
+     */
+    static final int RESERVED_SLOTS = 2;
     private static final String COIN_USAGE = "在庭院右键女巫，购买出击增强";
     /** Coins beyond three stacks are still counted; the lore names the true total. */
     public static final int MAX_SHOWN_COINS = 3 * 64;
@@ -75,6 +85,28 @@ public final class CampKit {
                 || stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().contains(KEY));
     }
 
+    /** A head of the camp, projected or on the ground. */
+    static boolean isTrophy(ItemStack stack) { return stack.is(Items.PLAYER_HEAD) && tag(stack).startsWith(TROPHY); }
+
+    /** The id a projected head claims to stand for; only the committed trophies say whether its holder has that head. */
+    static Optional<UUID> trophyId(ItemStack stack) {
+        if (!isTrophy(stack)) return Optional.empty();
+        try { return Optional.of(UUID.fromString(tag(stack).substring(TROPHY.length()))); }
+        catch (IllegalArgumentException unreadable) { return Optional.empty(); }
+    }
+
+    static CompoundTag trophyData(UUID id) {
+        var data = new CompoundTag();
+        data.putString(KEY, TROPHY + id);
+        return data;
+    }
+
+    private static ItemStack trophy(ServerPlayer player, Trophy trophy) {
+        var data = trophyData(trophy.id());
+        data.putString(USAGE, TrophyHead.CAMP_USAGE);
+        return TrophyHead.camp(trophy, player.registryAccess(), data);
+    }
+
     /** The projected key a player must hold to open a vault of this tier. */
     public static boolean holdsKey(ServerPlayer player, ShopOffer key) {
         var held = player.getMainHandItem();
@@ -102,7 +134,7 @@ public final class CampKit {
         return stack;
     }
 
-    /** What a coin, a paid order or a piece of vault gear is for, on the action bar while held. */
+    /** What a coin, a paid order, a piece of vault gear or a head is for, on the action bar while held. */
     public static Optional<String> heldHint(ServerPlayer player, ItemStack stack) {
         if (isCoin(stack)) return Optional.of(COIN_USAGE);
         if (!is(stack)) return Optional.empty();
@@ -119,9 +151,9 @@ public final class CampKit {
             if (player.containerMenu instanceof MonsterShop.ShopMenu shop) { if (!shop.stillValid(player)) player.closeContainer(); continue; }
             if (HELD.contains(player.getUUID())) continue;
             var p = r == null ? null : r.participants().get(player.getUUID());
-            boolean shown = p != null && MonsterCoins.enabled(r.rules()) && access.eligible(player);
+            boolean shown = p != null && access.eligible(player);
             var wants = shown ? desired(player, r.rules(), p) : List.<Want>of();
-            if (!shown || !wear(access, player, r, p, wants)) converge(player, wants);
+            if (!shown || !wear(access, player, r, p, wants)) converge(player, wants, shown ? trophies(player, p) : List.of());
         }
     }
 
@@ -173,7 +205,7 @@ public final class CampKit {
         if (access == null) return;
         var r = access.committed().orElse(null);
         var p = r == null ? null : r.participants().get(player.getUUID());
-        if (p != null && MonsterCoins.enabled(r.rules()) && access.eligible(player)) converge(player, desired(player, r.rules(), p));
+        if (p != null && access.eligible(player)) converge(player, desired(player, r.rules(), p), trophies(player, p));
     }
 
     /**
@@ -184,9 +216,17 @@ public final class CampKit {
         Want(String key, ItemStack stack) { this(key, stack, null, null); }
     }
 
+    /** The heads shown, in every round, with or without monster coins; one being thrown has already left the backpack. */
+    private static List<Trophy> trophies(ServerPlayer player, Participant p) {
+        var thrown = CampTransfers.pendingTrophies(player);
+        return p.trophies().held().stream().filter(trophy -> !thrown.contains(trophy.id())).toList();
+    }
+
+    /** The coins and everything bought with them; nothing in a round without them. */
     private static List<Want> desired(ServerPlayer player, dev.hardrush.core.config.RulesConfig rules, Participant p) {
-        var wallet = p.wallet();
         var wants = new ArrayList<Want>();
+        if (!MonsterCoins.enabled(rules)) return wants;
+        var wallet = p.wallet();
         int available = Math.max(0, wallet.coins() - CampTransfers.pending(player));
         int shown = Math.min(available, MAX_SHOWN_COINS);
         if (shown > 0) {
@@ -230,8 +270,16 @@ public final class CampKit {
         return String.join("或", names);
     }
 
-    /** Rebuilds only when the projected keys, counts or worn slots differ; personal sorting survives. */
-    private static void converge(ServerPlayer player, List<Want> wants) {
+    private static void converge(ServerPlayer player, List<Want> wants, List<Trophy> trophies) {
+        convergeKit(player, wants);
+        convergeTrophies(player, trophies);
+    }
+
+    /**
+     * Rebuilds only when the projected keys, counts or worn slots differ; personal sorting survives. Heads are no part
+     * of it, except that they give way where the rebuilt kit finds no room.
+     */
+    private static void convergeKit(ServerPlayer player, List<Want> wants) {
         var inventory = player.getInventory();
         var craft = player.inventoryMenu.getCraftSlots();
         var present = new HashMap<String, Integer>();
@@ -250,15 +298,17 @@ public final class CampKit {
         for (var want : wants) if (want.slot != null) worn.put(want.slot, want.key);
         PROJECTED_WORN.put(player, worn);
         if (matches && expected.equals(present)) return;
-        for (int i = 0; i < inventory.getContainerSize(); i++) if (is(inventory.getItem(i))) inventory.setItem(i, ItemStack.EMPTY);
-        for (int i = 0; i < craft.getContainerSize(); i++) if (is(craft.getItem(i))) craft.setItem(i, ItemStack.EMPTY);
-        if (is(player.containerMenu.getCarried())) player.containerMenu.setCarried(ItemStack.EMPTY);
+        for (int i = 0; i < inventory.getContainerSize(); i++) if (isKit(inventory.getItem(i))) inventory.setItem(i, ItemStack.EMPTY);
+        for (int i = 0; i < craft.getContainerSize(); i++) if (isKit(craft.getItem(i))) craft.setItem(i, ItemStack.EMPTY);
+        if (isKit(player.containerMenu.getCarried())) player.containerMenu.setCarried(ItemStack.EMPTY);
         for (var want : wants) {
             if (want.slot != null && player.getItemBySlot(want.slot).isEmpty()) { player.setItemSlot(want.slot, want.stack.copy()); continue; }
             var stack = want.stack.copy();
             while (!stack.isEmpty()) {
                 var part = stack.split(Math.min(stack.getCount(), stack.getMaxStackSize()));
-                if (!inventory.add(part)) break;
+                inventory.add(part);
+                while (!part.isEmpty() && evictTrophy(inventory)) inventory.add(part);
+                if (!part.isEmpty()) break;
             }
         }
         player.inventoryMenu.broadcastChanges();
@@ -266,11 +316,61 @@ public final class CampKit {
 
     /** Returns true for a projected stack that no longer belongs to the current projection format. */
     private static boolean count(Map<String, Integer> present, ItemStack stack, ItemStack coinTemplate) {
-        if (!is(stack)) return false;
+        if (!isKit(stack)) return false;
         String key = isCoin(stack) ? "coin" : tag(stack);
         if (key.isEmpty()) return true;
         present.merge(key, stack.getCount(), Integer::sum);
         // The displayed three stacks may stay full while a transfer changes the true balance.
         return isCoin(stack) && !ItemStack.isSameItemSameComponents(stack, coinTemplate);
+    }
+
+    private static boolean isKit(ItemStack stack) { return is(stack) && !isTrophy(stack); }
+
+    /**
+     * Heads come and go one by one, each in whatever slot it has, so they move nothing else. As many are shown as fit
+     * beside {@link #RESERVED_SLOTS} free slots: one is taken back only when fewer are left free, and one is added only
+     * when more are, so a full backpack stays as it is from tick to tick and a freed slot is filled again. The rest are
+     * only in the record; a revival brings them all.
+     */
+    private static void convergeTrophies(ServerPlayer player, List<Trophy> trophies) {
+        var inventory = player.getInventory();
+        var craft = player.inventoryMenu.getCraftSlots();
+        int backpack = inventory.getNonEquipmentItems().size();
+        var missing = new LinkedHashMap<UUID, Trophy>();
+        for (var trophy : trophies) missing.put(trophy.id(), trophy);
+        boolean changed = false;
+        // A head of no record, a second copy of one or a worn one is no projection.
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            var stack = inventory.getItem(i);
+            boolean carries = i < backpack || i == Inventory.SLOT_OFFHAND;
+            if (isTrophy(stack) && !(carries && claim(missing, stack))) { inventory.setItem(i, ItemStack.EMPTY); changed = true; }
+        }
+        for (int i = 0; i < craft.getContainerSize(); i++) {
+            if (isTrophy(craft.getItem(i)) && !claim(missing, craft.getItem(i))) { craft.setItem(i, ItemStack.EMPTY); changed = true; }
+        }
+        var carried = player.containerMenu.getCarried();
+        if (isTrophy(carried) && !claim(missing, carried)) { player.containerMenu.setCarried(ItemStack.EMPTY); changed = true; }
+        int free = (int) inventory.getNonEquipmentItems().stream().filter(ItemStack::isEmpty).count();
+        for (; free < RESERVED_SLOTS && evictTrophy(inventory); free++) changed = true;
+        // The slot a stack on the cursor came from is only free until it is put down.
+        if (player.containerMenu.getCarried().isEmpty()) for (var trophy : missing.values()) {
+            if (free <= RESERVED_SLOTS) break;
+            inventory.setItem(inventory.getFreeSlot(), trophy(player, trophy));
+            free--; changed = true;
+        }
+        if (changed) player.inventoryMenu.broadcastChanges();
+    }
+
+    /** Whether {@code stack} is the projection of a head not seen yet; it is seen from here on. */
+    private static boolean claim(Map<UUID, Trophy> missing, ItemStack stack) {
+        return stack.getCount() == 1 && trophyId(stack).map(missing::remove).isPresent();
+    }
+
+    /** Takes the last head out of the backpack; false without one. */
+    private static boolean evictTrophy(Inventory inventory) {
+        for (int i = inventory.getNonEquipmentItems().size() - 1; i >= 0; i--) {
+            if (isTrophy(inventory.getItem(i))) { inventory.setItem(i, ItemStack.EMPTY); return true; }
+        }
+        return false;
     }
 }

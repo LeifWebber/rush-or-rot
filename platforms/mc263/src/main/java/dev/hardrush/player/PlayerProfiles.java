@@ -978,6 +978,8 @@ public final class PlayerProfiles implements AutoCloseable {
             boolean restored = restoreBelongings(player, round.roundId(), participant.lifeSequence(), leftovers);
             // The witch's carried revival supplies are part of this body, so they enter the resume snapshot below with it.
             dev.hardrush.revival.RevivalSupplies.fill(player, participant, leftovers);
+            // Last, so the heads this life revived with take the room of neither.
+            dev.hardrush.revival.TrophyHead.give(player, participant, leftovers);
             ((ProfileTagged) player).hardrush$lifeSequence(participant.lifeSequence());
             ((ProfileTagged) player).hardrush$respawnPermitted(false);
             // The respawn packet of this crossing carries it: the vanilla recovery compass points at the last human death.
