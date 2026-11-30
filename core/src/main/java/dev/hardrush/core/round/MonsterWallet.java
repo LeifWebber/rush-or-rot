@@ -117,6 +117,16 @@ public record MonsterWallet(int coins, boolean roleChosen,
     public int carried(ShopOffer offer) { return active.getOrDefault(offer, 0); }
     public boolean hasParkedBody() { return !parked.isEmpty(); }
 
+    /** Whether any revival supply waits for the human life the altar starts next. */
+    public boolean revivalSupplied() { return order.keySet().stream().anyMatch(ShopOffer::revival); }
+
+    /** Whether the coins still buy a revival supply the witch stocks this round and has not sold out. */
+    public boolean affordsRevivalSupply(RulesConfig rules) {
+        for (var offer : ShopOffer.values())
+            if (offer.revival() && MonsterCoins.offered(rules, offer) && !soldOut(rules, offer) && nextPrice(rules, offer) <= coins) return true;
+        return false;
+    }
+
     private MonsterWallet with(int newCoins, boolean chosen, Map<ShopOffer, Integer> newBought,
                                Map<ShopOffer, Integer> newOrder, Map<ShopOffer, Integer> newActive,
                                List<GearPiece> newGear, List<GearPiece> newActiveGear, int serial,
