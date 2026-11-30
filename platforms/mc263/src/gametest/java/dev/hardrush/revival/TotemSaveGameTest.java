@@ -135,7 +135,7 @@ public final class TotemSaveGameTest {
             var ip = c.get("I").player();
             test.assertValueEqual(total(ip), 0, "No committed charge projects no totem");
             // A stale copy of this very life, from before its charge was spent: the projection would take it back.
-            ip.setItemInHand(InteractionHand.MAIN_HAND, RevivalTotems.held(Identity.of(h.round, h.committed(ip.getUUID())), 1, 1));
+            ip.setItemInHand(InteractionHand.MAIN_HAND, RevivalTotems.held(ip.registryAccess(), Identity.of(h.round, h.committed(ip.getUUID())), 1, 1));
             ip.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.TOTEM_OF_UNDYING));
             for (var client : c.values()) {
                 client.player().setInvulnerableTime(0);

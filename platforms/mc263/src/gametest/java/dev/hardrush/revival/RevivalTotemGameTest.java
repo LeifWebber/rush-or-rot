@@ -175,7 +175,7 @@ public final class RevivalTotemGameTest {
         TestTeardown.atEnd(test, f::close);
         test.startSequence().thenWaitUntil(f::awaitArena).thenExecute(() -> {
             var inventory = f.player.getInventory();
-            inventory.setItem(0, RevivalTotems.held(new Identity(UUID.randomUUID(), ParticipantRole.HUMAN_ACTIVE, 1, 0), 3, 3));
+            inventory.setItem(0, RevivalTotems.held(f.level.registryAccess(), new Identity(UUID.randomUUID(), ParticipantRole.HUMAN_ACTIVE, 1, 0), 3, 3));
             f.select(0);
 
             // Q and Ctrl+Q, Q over an inventory slot, a cursor stack dropped outside the window, any direct drop.

@@ -18,6 +18,7 @@
     "TotemDeathProtectionInvoker",
     "TotemFallStartAccessor",
     "TotemVoidMixin",
+    "TotemLootingMixin",
     "FallenCompassDropMixin"
   ],
   "injectors": { "defaultRequire": 1 }
