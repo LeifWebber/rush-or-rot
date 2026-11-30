@@ -261,7 +261,7 @@ class LooseTotemTest {
                 PauseReason.SERVER_STOPPED, 100, 0, players, true, false, null, Map.of(token, byHuman(100))), clock);
         for (var p : players.values()) apply(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
         clock.seconds(3 * 3_600);
-        var tick = engine.proposeTick(UUID.randomUUID(), Set.of());
+        var tick = engine.proposeTick(UUID.randomUUID());
         assertEquals("TICK", tick.eventType());
         apply(engine, tick);
         assertTrue(engine.view().looseTotem(token).isPresent(), "Still lying there hours later");
@@ -354,6 +354,22 @@ class LooseTotemTest {
         apply(settled, settled.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.FAILED, null, "test")));
         assertThrows(IllegalStateException.class,
                 () -> settled.proposeLooseTotemMoved(UUID.randomUUID(), round, token, place), "The round is over");
+    }
+
+    @Test void aMoveStillAppliesOnceTheRescueDeadlinePassed() {
+        // The platform queues the move against the committed round; the deadline may pass before the event's time,
+        // and the queue fails the whole round on a refusal, so the move never checks the deadline.
+        var token = UUID.randomUUID();
+        var engine = dropped(token);
+        apply(engine, engine.proposeOnline(UUID.randomUUID(), killer, "Human", false));
+        apply(engine, engine.proposeOnline(UUID.randomUUID(), bystander, "Human", false));
+        assertEquals(RoundPhase.RESCUE, engine.view().phase());
+        clock.seconds(RoundEngine.reconnectMillis(engine.view().rules()) / 1000);
+        assertEquals(0, engine.view().remainingPhaseNanos());
+        var arrival = new TotemPlace("minecraft:the_end", 0, 49, 0);
+        var moved = assertDoesNotThrow(() -> engine.proposeLooseTotemMoved(UUID.randomUUID(), round, token, arrival));
+        apply(engine, moved);
+        assertEquals(arrival, engine.view().looseTotem(token).orElseThrow().place());
     }
 
     // ---- Pickup (守恒 1.4) ----

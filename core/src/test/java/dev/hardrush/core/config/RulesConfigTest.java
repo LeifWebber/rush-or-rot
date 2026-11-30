@@ -160,7 +160,7 @@ class RulesConfigTest {
         // A round stored before the keys reads the defaults.
         assertEquals(128, dev.hardrush.core.round.TotemExpiry.attendRadius(stored));
         assertEquals(900_000_000_000L, dev.hardrush.core.round.TotemExpiry.expireNanos(stored));
-        for (double invalid : new double[] {0, 1.5, 30_000_001}) {
+        for (double invalid : new double[] {0, -1, 1.5, 30_000_001}) {
             assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.hardrush.core.round.TotemExpiry.RADIUS_KEY, invalid)));
         }
         assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.hardrush.core.round.TotemExpiry.EXPIRE_KEY, 0.0)));

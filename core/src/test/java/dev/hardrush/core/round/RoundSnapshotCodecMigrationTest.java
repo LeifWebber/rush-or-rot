@@ -197,7 +197,7 @@ class RoundSnapshotCodecMigrationTest {
     @Test void schemaEighteenReadsNoInvestmentAndNineteenKeepsIt() {
         var piece = new MonsterWallet.GearPiece(0, MonsterWallet.GearSlot.HEAD, java.util.Set.of(MonsterRole.ZOMBIE), "helmet", 3);
         var wallet = new MonsterWallet(15, true, Map.of(), Map.of(), Map.of(), List.of(piece), List.of(), 1, Map.of(),
-                "parked-body", CreeperTicket.NONE, 12_345);
+                "parked-body", CreeperTicket.NONE, 12_345, 0);
         byte[] v19 = RoundSnapshotCodec.encode(withTotems(Map.of(), wallet));
         assertEquals(21, ByteBuffer.wrap(v19).getInt(4));
         var decoded = RoundSnapshotCodec.decode(v19).participants().get(VICTIM).wallet();
@@ -216,7 +216,7 @@ class RoundSnapshotCodecMigrationTest {
     @Test void schemaTwentyStoresEveryCreeperTicketGrade() {
         for (var ticket : CreeperTicket.values()) {
             var wallet = new MonsterWallet(15, true, Map.of(), Map.of(), Map.of(), List.of(), List.of(), 0, Map.of(),
-                    "parked-body", ticket, 5_000);
+                    "parked-body", ticket, 5_000, 0);
             var snapshot = withTotems(Map.of(), wallet);
             byte[] bytes = RoundSnapshotCodec.encode(snapshot);
             assertEquals(21, ByteBuffer.wrap(bytes).getInt(4));
@@ -247,7 +247,7 @@ class RoundSnapshotCodecMigrationTest {
     private static MonsterWallet unspent(MonsterWallet wallet) {
         return new MonsterWallet(wallet.coins(), wallet.roleChosen(), wallet.bought(), wallet.order(), wallet.active(),
                 wallet.gear(), wallet.activeGear(), wallet.nextGearSerial(), wallet.sortieDamage(), wallet.parked(),
-                wallet.creeperTicket(), wallet.sortieInvestment());
+                wallet.creeperTicket(), wallet.sortieInvestment(), 0);
     }
 
     @Test void schemaTwentyReadsNoNetSpendingNoStockAndDropsEveryUnplacedTotem() {

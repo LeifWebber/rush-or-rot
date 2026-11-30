@@ -104,7 +104,7 @@ class MonsterWorthTest {
 
     private static MonsterWallet invested(long milliCoins) {
         return new MonsterWallet(0, false, Map.of(), Map.of(), Map.of(), List.of(), List.of(), 0, Map.of(), "",
-                CreeperTicket.NONE, milliCoins);
+                CreeperTicket.NONE, milliCoins, 0);
     }
 
     @Test void projectedCreditMatchesWhatTheEngineCommits() {

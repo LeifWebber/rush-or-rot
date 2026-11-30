@@ -216,9 +216,14 @@ public final class MonsterShop {
     }
 
     private static boolean trading(ServerPlayer player, CampAccess access, dev.hardrush.core.round.RoundSnapshot r, Participant p) {
-        if (p != null && MonsterCoins.enabled(r.rules()) && access.eligible(player)) return true;
+        if (mayTrade(player, access, r, p)) return true;
         dev.hardrush.notice.Notices.hint(player, "女巫：我只和庭院里待命的怪物做生意"); sound(player, SoundEvents.WITCH_AMBIENT);
         return false;
+    }
+
+    /** Whether the witch deals with {@code player} at all: a camp monster of a coin round ({@link #trading}, silently). */
+    private static boolean mayTrade(ServerPlayer player, CampAccess access, dev.hardrush.core.round.RoundSnapshot r, Participant p) {
+        return p != null && MonsterCoins.enabled(r.rules()) && access.eligible(player);
     }
 
     /** One durable trade request on behalf of the screen's buyer. */
@@ -411,7 +416,9 @@ public final class MonsterShop {
 
         /**
          * Rebuilds the shelf from the committed round and sends it again, keeping the selected trade; a buyer whose totem
-         * changed which shelf it may see gets the other one as a fresh screen, since the native screen cannot retitle.
+         * changed which shelf it may see gets the other one as a fresh screen, since the native screen cannot retitle. A
+         * buyer the witch no longer deals with (the round ended, which also takes its totem) is closed out without a word:
+         * nobody asked her anything.
          */
         void refresh() {
             var server = (ServerPlayer) trader.player;
@@ -421,7 +428,10 @@ public final class MonsterShop {
             var p = r == null ? null : r.participants().get(server.getUUID());
             // A buyer who left the round or the camp is closed out by stillValid.
             if (p == null) return;
-            if (p.revivalEntitled() != trader.revival) { openShop(server); return; }
+            if (p.revivalEntitled() != trader.revival) {
+                if (mayTrade(server, access, r, p)) openShop(server); else server.closeContainer();
+                return;
+            }
             trader.rebuild(r, p);
             send();
             // The active trade was the old shelf's: find it again in the new one, struck out or not.

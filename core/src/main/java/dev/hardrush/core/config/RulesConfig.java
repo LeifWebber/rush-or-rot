@@ -588,7 +588,8 @@ public record RulesConfig(
             throw new IllegalArgumentException("盲盒概率以千分比表示，不能超过 1000: " + key);
         if (key.startsWith("coin.potionBox.") && key.endsWith("Seconds") && value > dev.hardrush.core.round.PotionBox.MAX_SECONDS)
             throw new IllegalArgumentException("盲盒效果时长不能超过 " + dev.hardrush.core.round.PotionBox.MAX_SECONDS + " 秒: " + key);
-        if (key.equals(dev.hardrush.core.round.TotemExpiry.RADIUS_KEY) && (value != Math.rint(value) || value > 30_000_000)) {
+        // Positive also by the "Distance" suffix above; stated here so the radius' own rule matches its message.
+        if (key.equals(dev.hardrush.core.round.TotemExpiry.RADIUS_KEY) && (value <= 0 || value != Math.rint(value) || value > 30_000_000)) {
             throw new IllegalArgumentException("图腾判定半径必须是不超过 30000000 的正整数格数: " + key);
         }
         if (key.equals("zombie.summonMaxDistance") && value > 30_000_000) {

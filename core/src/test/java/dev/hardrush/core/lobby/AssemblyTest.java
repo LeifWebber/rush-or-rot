@@ -28,10 +28,10 @@ class AssemblyTest {
     }
     @Test void finalPositionProofCanCancelEvenAtZeroAndSingleValidHumanStarts() {
         open(); ready(a); clock.addAndGet(30_000_000_000L);
-        accept(engine.proposeAdmissionTick(UUID.randomUUID(), Set.of()));
+        accept(engine.proposeAdmissionTick(UUID.randomUUID(), Set.of(), Set.of()));
         assertEquals(RoundPhase.WAITING, engine.committed().phase());
         ready(a); clock.addAndGet(30_000_000_000L);
-        accept(engine.proposeAdmissionTick(UUID.randomUUID(), Set.of(a)));
+        accept(engine.proposeAdmissionTick(UUID.randomUUID(), Set.of(a), Set.of()));
         assertEquals(ParticipantRole.HUMAN_ACTIVE, engine.committed().participants().get(a).role());
         assertFalse(engine.committed().participants().get(a).online());
     }
@@ -40,7 +40,7 @@ class AssemblyTest {
         accept(engine.proposeOnline(UUID.randomUUID(), a, "A", false));
         assertFalse(engine.committed().participants().get(a).ready());
         assertTrue(engine.committed().participants().get(b).ready());
-        clock.addAndGet(30_000_000_000L); accept(engine.proposeAdmissionTick(UUID.randomUUID(), Set.of(b)));
+        clock.addAndGet(30_000_000_000L); accept(engine.proposeAdmissionTick(UUID.randomUUID(), Set.of(b), Set.of()));
         assertThrows(IllegalStateException.class, () -> engine.proposeAssembly(UUID.randomUUID(), id, b, "B", true));
     }
     @Test void unsafeOriginalDoesNotDiscardOtherAbsentOriginalAndOneProofPreservesRemainder() {

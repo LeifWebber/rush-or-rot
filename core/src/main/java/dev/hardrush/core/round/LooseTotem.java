@@ -55,7 +55,7 @@ public record LooseTotem(UUID victim, int victimLife, Source source, Optional<UU
         return new LooseTotem(victim, victimLife, source, killer, droppedAtChallengeNanos, place, OptionalLong.of(challengeNanos));
     }
 
-    /** The same totem, now lying at {@code place} (the void returned it there). */
+    /** The same totem, now lying at {@code place} ({@link RoundEngine#proposeLooseTotemMoved}). */
     public LooseTotem movedTo(TotemPlace place) {
         return new LooseTotem(victim, victimLife, source, killer, droppedAtChallengeNanos, place, attendedAtChallengeNanos);
     }

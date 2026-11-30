@@ -58,7 +58,8 @@ import net.minecraft.world.scores.TeamColor;
  * committed {@code TOTEM_PICKUP} first, as camp coins do. Its gold outline comes from a team that exists in packets
  * only ({@value #TEAM}), whose members are the drops' entity UUIDs; the server scoreboard is never written. A drop
  * whose death was below the world lies where the fall began; a registered drop the void takes returns once to where it
- * was dropped, then to the dimension's arrival point ({@link #returnFromVoid}), and its registration follows it there.
+ * was dropped, then to the dimension's arrival point ({@link #returnFromVoid}). Wherever a registered drop goes (the
+ * void, water, a fall, a portal), the patrol brings its registration along ({@link #follow}).
  */
 public final class TotemDrops {
     /** The packet-only team that gives floor totems their gold glow. */
@@ -74,6 +75,12 @@ public final class TotemDrops {
     private static final String FORCED_TOLD = "revival_totem_forced";
     private static final String OWN_TOLD = "revival_totem_own";
     static final String OWN_TIP = "这是你用掉的复生图腾，自己捡不回来";
+    /**
+     * How far, in blocks, a registered drop may lie from its registration before the patrol moves the registration
+     * ({@link #follow}). A drop carried by flowing water is not re-registered every second, and an offset this small
+     * means nothing to the {@link TotemAttendance} radius (128 blocks by default) nor to the locator bar.
+     */
+    static final int FOLLOW_SLACK_BLOCKS = 8;
 
     /** What the floor totems read from and ask of the round runtime. */
     public interface Access {
@@ -92,8 +99,8 @@ public final class TotemDrops {
         /** {@code RoundSession.totemSaveDropInFlight}: the save that dropped {@code token} may still register it. */
         boolean saveInFlight(UUID token);
         /**
-         * {@code RoundSession.looseTotemMoved}: asks the round to register the void's return of {@code token} to
-         * {@code place}; asked again every tick until the registration reads it, so it may be a no-op.
+         * {@code RoundSession.looseTotemMoved}: asks the round to register that {@code token} now lies at {@code place};
+         * asked again every patrol until the registration reads it, so it may be a no-op.
          */
         void relocate(UUID round, UUID token, TotemPlace place);
     }
@@ -118,11 +125,6 @@ public final class TotemDrops {
     private final Map<UUID, Place> unspawned = new HashMap<>();
     /** Tokens whose pickup is being committed; a second toucher waits for the answer. */
     private final Set<UUID> claimed = new HashSet<>();
-    /**
-     * Where the void last returned each drop, until its registration says so ({@link #relocate}): a registered drop's
-     * move is committed at once, a pending one's once its registration commits with the place it was dropped at.
-     */
-    private final Map<UUID, TotemPlace> relocated = new HashMap<>();
     private final Scoreboard scoreboard = new Scoreboard();
     private PlayerTeam team = goldTeam(scoreboard);
     /** Player to the connection that last received the team: a reconnect or a new round sends it again. */
@@ -150,11 +152,6 @@ public final class TotemDrops {
         return prepare(victim, round, killCredit, false);
     }
 
-    /** {@link #prepareDrop}'s token alone. */
-    public static Optional<UUID> prepare(ServerPlayer victim, RoundSnapshot round, Optional<CombatOrigin> killCredit) {
-        return prepareDrop(victim, round, killCredit).map(TotemDropSpot::token);
-    }
-
     /**
      * In {@code TotemSave}, before the save is booked: whether this hit, which a revival totem is about to survive, drops
      * a totem, by the same {@link TotemDrop#release} as a death, against the round as the session sees it now. The
@@ -164,11 +161,6 @@ public final class TotemDrops {
         var drops = INSTANCES.get(victim.level().getServer());
         var round = drops == null ? null : drops.access.view().orElse(null);
         return round == null ? Optional.empty() : prepare(victim, round, killCredit, true);
-    }
-
-    /** {@link #prepareSaveDrop}'s token alone. */
-    public static Optional<UUID> prepareSave(ServerPlayer victim, Optional<CombatOrigin> killCredit) {
-        return prepareSaveDrop(victim, killCredit).map(TotemDropSpot::token);
     }
 
     private static Optional<TotemDropSpot> prepare(ServerPlayer victim, RoundSnapshot round, Optional<CombatOrigin> killCredit, boolean save) {
@@ -520,8 +512,8 @@ public final class TotemDrops {
      * the first time to where it was dropped, after that (it was dropped over open air) to the dimension's arrival
      * point, which is normally standing ground (the End platform can be mined away; vanilla rebuilds it when a player
      * arrives). Reaching the arrival point is told again, with its coordinates, to everyone of the round still playing:
-     * whoever followed the first coordinates would find nothing. Anything else falls as vanilla's void decides. True
-     * when it was returned.
+     * whoever followed the first coordinates would find nothing. A registered drop's registration moves with it at
+     * once, and the patrol repeats that from the entity ({@link #follow}). Anything else falls as vanilla's void decides. True when it was returned.
      */
     public static boolean returnFromVoid(ItemEntity item) {
         if (!(item.level() instanceof ServerLevel level)) return false;
@@ -539,12 +531,14 @@ public final class TotemDrops {
             for (var player : RoundAudience.of(level.getServer(), round)) Notices.personal(player, line);
         }
         RevivalTotems.markReturnedFromVoid(item.getItem());
-        drops.relocated.put(token, corePlace(target));
         item.setDeltaMovement(Vec3.ZERO);
         item.resetFallDistance();
         if (target.level() == level) item.teleportTo(target.at().x, target.at().y, target.at().z);
         else item.teleport(new net.minecraft.world.level.portal.TeleportTransition(target.level(), target.at(), Vec3.ZERO,
                 item.getYRot(), item.getXRot(), net.minecraft.world.level.portal.TeleportTransition.DO_NOTHING));
+        // Asked here and not left to the patrol alone: the arrival point's chunk may be unloaded, and the patrol sees
+        // only loaded entities. The patrol still repeats it should this request not commit (a restart, a pending drop).
+        if (registered != null) drops.access.relocate(round.roundId(), token, corePlace(target));
         return true;
     }
 
@@ -555,26 +549,7 @@ public final class TotemDrops {
         var drops = INSTANCES.get(server);
         if (drops == null) return;
         drops.inform(server);
-        drops.relocate();
         if (server.getTickCount() % 20 == 0) drops.patrol(server);
-    }
-
-    /**
-     * Brings each registration the void moved to where the drop now lies, so attendance and the locator bar
-     * ({@code TotemWaypoints}) follow it. A drop still pending waits for its registration; one neither pending nor
-     * registered (taken, returned, the round over) is forgotten.
-     */
-    private void relocate() {
-        if (relocated.isEmpty()) return;
-        var r = access.view().orElse(null);
-        // A copy: the request may commit at once, and the commit's listeners run inside it.
-        for (var entry : List.copyOf(relocated.entrySet())) {
-            var registered = r == null ? null : r.looseTotems().get(entry.getKey());
-            if (registered == null) {
-                if (!pending.containsKey(entry.getKey())) relocated.remove(entry.getKey());
-            } else if (registered.place().equals(entry.getValue())) relocated.remove(entry.getKey());
-            else access.relocate(r.roundId(), entry.getKey(), entry.getValue());
-        }
     }
 
     /** Sends the glow team to whoever does not have it for this connection and round yet. */
@@ -583,7 +558,6 @@ public final class TotemDrops {
         if (!Objects.equals(current, round)) {
             round = current;
             claimed.clear();
-            relocated.clear();
             for (var player : server.getPlayerList().getPlayers()) {
                 if (informed.get(player.getUUID()) == player.connection) player.connection.send(ClientboundSetPlayerTeamPacket.createRemovePacket(team));
             }
@@ -611,8 +585,9 @@ public final class TotemDrops {
     }
 
     /**
-     * Once a second over every loaded world: a floor revival totem stays only while it is pending or registered. Copies without a token (a projected copy that slipped out) and drops of another round go too, so
-     * a new round's empty registry clears the last round's drops.
+     * Once a second over every loaded world: a floor revival totem stays only while it is pending or registered. Copies
+     * without a token (a projected copy that slipped out) and drops of another round go too, so a new round's empty
+     * registry clears the last round's drops. A registered drop's registration follows where it lies ({@link #follow}).
      */
     static void patrol(MinecraftServer server) {
         var drops = INSTANCES.get(server);
@@ -627,9 +602,27 @@ public final class TotemDrops {
         for (var level : server.getAllLevels()) {
             for (var item : level.getEntities(EntityTypeTest.forClass(ItemEntity.class), item -> RevivalTotems.is(item.getItem()))) {
                 var token = RevivalTotems.dropToken(item.getItem()).orElse(null);
-                if (token != null && (pending.containsKey(token) || r != null && r.looseTotem(token).isPresent())) member(server, item);
+                var registered = token == null || r == null ? null : r.looseTotem(token).orElse(null);
+                if (registered != null) { member(server, item); follow(r, token, registered, new Place(level, item.position())); }
+                else if (token != null && pending.containsKey(token)) member(server, item);
                 else item.discard();
             }
         }
+    }
+
+    /**
+     * Brings a registration to where its drop now lies, once that is in another dimension or more than
+     * {@link #FOLLOW_SLACK_BLOCKS} away, so attendance and the locator bar ({@code TotemWaypoints}) follow it: the void's
+     * return, water, a fall, a portal. Read from the entity every patrol, so a move not committed before a restart is
+     * made after it. A pending drop waits: its registration records where it was dropped, and the next patrol corrects it.
+     */
+    private void follow(RoundSnapshot r, UUID token, LooseTotem registered, Place now) {
+        var place = corePlace(now);
+        var at = registered.place();
+        long dx = place.x() - at.x(), dy = place.y() - at.y(), dz = place.z() - at.z();
+        if (place.dimension().equals(at.dimension())
+                && dx * dx + dy * dy + dz * dz <= (long) FOLLOW_SLACK_BLOCKS * FOLLOW_SLACK_BLOCKS) return;
+        // The request may commit at once, its listeners inside it; the patrol's entity list is already a copy.
+        access.relocate(r.roundId(), token, place);
     }
 }

@@ -93,27 +93,18 @@ public record MonsterWallet(int coins, boolean roleChosen,
         }
     }
 
-    /** A wallet with nothing spent yet, as stored before net spending was counted. */
-    public MonsterWallet(int coins, boolean roleChosen, Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
-                         Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
-                         int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, CreeperTicket creeperTicket,
-                         long sortieInvestment) {
-        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, parked, creeperTicket,
-                sortieInvestment, 0);
-    }
-
     /** A wallet with no paused sortie, as stored before deliberate returns could pause one. */
     public MonsterWallet(int coins, boolean roleChosen, Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                          Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                          int nextGearSerial, Map<UUID, DamageCredit> sortieDamage) {
-        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, "", CreeperTicket.NONE, 0);
+        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, "", CreeperTicket.NONE, 0, 0);
     }
 
     /** A wallet without a paid creeper ticket. */
     public MonsterWallet(int coins, boolean roleChosen, Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                          Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                          int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked) {
-        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, parked, CreeperTicket.NONE, 0);
+        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, parked, CreeperTicket.NONE, 0, 0);
     }
 
     private static Map<ShopOffer, Integer> counts(Map<ShopOffer, Integer> source) {

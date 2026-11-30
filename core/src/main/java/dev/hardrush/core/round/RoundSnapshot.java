@@ -18,24 +18,14 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
                             long remainingPhaseNanos, Map<UUID, Participant> participants,
                             boolean cleanShutdown, boolean timingUncertain, RoundResult result,
                             Map<UUID, LooseTotem> looseTotems, boolean adminPaused, int witchTotemStock) {
-    /** A snapshot whose witch holds no revival totem. */
-    public RoundSnapshot(UUID roundId, long sequence, long seed, long version, RulesConfig rules,
-                         RoundPhase phase, PauseReason pauseReason, long challengeNanos,
-                         long remainingPhaseNanos, Map<UUID, Participant> participants,
-                         boolean cleanShutdown, boolean timingUncertain, RoundResult result,
-                         Map<UUID, LooseTotem> looseTotems, boolean adminPaused) {
-        this(roundId, sequence, seed, version, rules, phase, pauseReason, challengeNanos, remainingPhaseNanos,
-                participants, cleanShutdown, timingUncertain, result, looseTotems, adminPaused, 0);
-    }
-
-    /** A snapshot an administrator has not paused. */
+    /** A snapshot an administrator has not paused, whose witch holds no revival totem. */
     public RoundSnapshot(UUID roundId, long sequence, long seed, long version, RulesConfig rules,
                          RoundPhase phase, PauseReason pauseReason, long challengeNanos,
                          long remainingPhaseNanos, Map<UUID, Participant> participants,
                          boolean cleanShutdown, boolean timingUncertain, RoundResult result,
                          Map<UUID, LooseTotem> looseTotems) {
         this(roundId, sequence, seed, version, rules, phase, pauseReason, challengeNanos, remainingPhaseNanos,
-                participants, cleanShutdown, timingUncertain, result, looseTotems, false);
+                participants, cleanShutdown, timingUncertain, result, looseTotems, false, 0);
     }
 
     /** A snapshot with no revival totem lying in the world. */

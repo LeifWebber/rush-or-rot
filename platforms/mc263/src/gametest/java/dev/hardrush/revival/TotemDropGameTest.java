@@ -98,20 +98,20 @@ public final class TotemDropGameTest {
             var round = s.snapshot();
             var monsterKill = Optional.of(new CombatOrigin(s.roundId, UUID.randomUUID(),
                     new CombatActor(deployed.id(), ParticipantRole.MONSTER_DEPLOYED, 1, 1), AttackKind.CREEPER, Optional.empty(), List.of()));
-            test.assertTrue(TotemDrops.prepare(victim.player, round, monsterKill).isEmpty(), "A monster's kill drops nothing");
+            test.assertTrue(prepare(victim.player, round, monsterKill).isEmpty(), "A monster's kill drops nothing");
             s.rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
-            test.assertTrue(TotemDrops.prepare(victim.player, s.snapshot(), s.melee(killer.id())).isEmpty(), "Normal mode drops nothing");
+            test.assertTrue(prepare(victim.player, s.snapshot(), s.melee(killer.id())).isEmpty(), "Normal mode drops nothing");
             s.rules = RulesConfig.defaults();
             // A suicide and a death without credit release an unclaimed totem (守恒 1.1).
             for (var credit : List.of(s.melee(victim.id()), Optional.<CombatOrigin>empty())) {
-                var token = TotemDrops.prepare(victim.player, s.snapshot(), credit);
+                var token = prepare(victim.player, s.snapshot(), credit);
                 test.assertTrue(token.isPresent(), "Every ended human life releases one: " + credit);
                 TotemDrops.captured(victim.player, s.roundId, token.get(), false);
             }
             // Below the world: where the fall began, on the nearest standing ground; with no recorded fall, the arrival point.
             victim.move(new Vec3(f.base.getX() + .5, f.level.getMinY() - 10, f.base.getZ() + 4.5));
             fallStart(victim.player, null);
-            var voidToken = TotemDrops.prepare(victim.player, s.snapshot(), s.melee(killer.id()));
+            var voidToken = prepare(victim.player, s.snapshot(), s.melee(killer.id()));
             test.assertTrue(voidToken.isPresent(), "A death in the void drops too");
             TotemDrops.captured(victim.player, s.roundId, voidToken.get(), false);
             var arrival = TotemDrops.place(victim.player);
@@ -142,12 +142,12 @@ public final class TotemDropGameTest {
             victim.move(f.base.offset(0, 0, 4));
 
             // A death the session did not capture drops nothing either.
-            var refused = TotemDrops.prepare(victim.player, s.snapshot(), s.melee(killer.id())).orElseThrow();
+            var refused = prepare(victim.player, s.snapshot(), s.melee(killer.id())).orElseThrow();
             TotemDrops.captured(victim.player, s.roundId, refused, false);
             test.assertTrue(f.drops(refused).isEmpty(), "An uncaptured death spawns no totem");
 
             // A captured death drops one at the body, pending until its batch commits.
-            var vetoed = TotemDrops.prepare(victim.player, s.snapshot(), s.melee(killer.id())).orElseThrow();
+            var vetoed = prepare(victim.player, s.snapshot(), s.melee(killer.id())).orElseThrow();
             TotemDrops.captured(victim.player, s.roundId, vetoed, true);
             refs.vetoed = only(test, f.drops(vetoed), "The captured death drops exactly one totem");
             var item = refs.vetoed;
@@ -182,8 +182,8 @@ public final class TotemDropGameTest {
             // Two humans fall in one batch, both registered: everyone else still playing is told once.
             s.put(victim.id(), victim.name(), ParticipantRole.HUMAN_ACTIVE, 2, 0, 0, true);
             var round2 = s.snapshot();
-            refs.firstToken = TotemDrops.prepare(victim.player, round2, s.melee(killer.id())).orElseThrow();
-            refs.otherToken = TotemDrops.prepare(second.player, round2, s.melee(killer.id())).orElseThrow();
+            refs.firstToken = prepare(victim.player, round2, s.melee(killer.id())).orElseThrow();
+            refs.otherToken = prepare(second.player, round2, s.melee(killer.id())).orElseThrow();
             TotemDrops.captured(victim.player, s.roundId, refs.firstToken, true);
             TotemDrops.captured(second.player, s.roundId, refs.otherToken, true);
             refs.first = only(test, f.drops(refs.firstToken), "First drop");
@@ -191,8 +191,8 @@ public final class TotemDropGameTest {
             s.commit(() -> {
                 s.put(victim.id(), victim.name(), ParticipantRole.MONSTER_LOBBY, 2, 0, 0, true);
                 s.put(second.id(), second.name(), ParticipantRole.MONSTER_LOBBY, 1, 0, 0, true);
-                s.register(refs.firstToken, victim.id(), 2, killer.id());
-                s.register(refs.otherToken, second.id(), 1, killer.id());
+                s.register(refs.firstToken, victim.id(), 2, killer.id(), lying(refs.first));
+                s.register(refs.otherToken, second.id(), 1, killer.id(), lying(refs.other));
             });
             test.assertTrue(!refs.first.isRemoved() && !refs.other.isRemoved(), "Registered drops stay");
             String both = victim.name() + " 等 2 人被人类击杀，掉落了复生图腾";
@@ -335,11 +335,12 @@ public final class TotemDropGameTest {
                     MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, true));
             s.put(second.id(), second.name(), ParticipantRole.HUMAN_ACTIVE, 2, 0, 0, true);
             int humanBars = human.bars.size(), campBars = camp.bars.size();
-            var single = TotemDrops.prepare(second.player, s.snapshot(), s.melee(killer.id())).orElseThrow();
+            var single = prepare(second.player, s.snapshot(), s.melee(killer.id())).orElseThrow();
             TotemDrops.captured(second.player, s.roundId, single, true);
+            var singlePlace = lying(only(test, f.drops(single), "The single drop"));
             s.commit(() -> {
                 s.put(second.id(), second.name(), ParticipantRole.MONSTER_LOBBY, 2, 0, 0, true);
-                s.register(single, second.id(), 2, killer.id());
+                s.register(single, second.id(), 2, killer.id(), singlePlace);
             });
             test.assertValueEqual(late.bars, List.of(second.name() + " 被人类击杀，掉落了复生图腾"), "A single victim is named alone");
             test.assertValueEqual(entering.bars, late.bars, "A player still entering is told too");
@@ -363,12 +364,26 @@ public final class TotemDropGameTest {
             var spawn = Vec3.atBottomCenterOf(f.level.getRespawnData().pos());
             test.assertTrue(aged.position().distanceTo(spawn) < 1, "Then to the arrival point: " + aged.position());
             var agedToken = RevivalTotems.dropToken(aged.getItem()).orElseThrow();
-            TotemDrops.tick(f.server);
-            test.assertValueEqual(s.registry.get(agedToken).place(), TotemDrops.corePlace(TotemDrops.arrival(f.level)),
-                    "Its registration follows it to the arrival point");
+            var arrivalPlace = TotemDrops.corePlace(TotemDrops.arrival(f.level));
+            test.assertValueEqual(s.registry.get(agedToken).place(), arrivalPlace,
+                    "Its registration moves to the arrival point with it, whether or not that chunk is loaded");
             int relocationsAsked = s.relocations;
-            TotemDrops.tick(f.server);
+            TotemDrops.patrol(f.server);
             test.assertValueEqual(s.relocations, relocationsAsked, "Once registered there, nothing more is asked");
+            // A move that did not commit before a restart: the registration still reads where it was dropped, and the
+            // patrol, reading the entity, makes the move again.
+            // The patrol sees loaded entities only, so the drop is brought back into the test's own chunks for this.
+            var loaded = dropped.add(TotemDrops.FOLLOW_SLACK_BLOCKS + 4, 0, 0);
+            var loadedPlace = TotemDrops.corePlace(new TotemDrops.Place(f.level, loaded));
+            aged.setPos(loaded);
+            TotemDrops.patrol(f.server);
+            test.assertValueEqual(s.registry.get(agedToken).place(), loadedPlace, "Restored from the entity after a restart");
+            // A drift within the slack (water pushing it along) is not registered.
+            relocationsAsked = s.relocations;
+            aged.setPos(aged.position().add(TotemDrops.FOLLOW_SLACK_BLOCKS - 3, 0, 0));
+            TotemDrops.patrol(f.server);
+            test.assertTrue(s.relocations == relocationsAsked && s.registry.get(agedToken).place().equals(loadedPlace),
+                    "A few blocks away: nothing is asked");
             var moved = Notices.format(TotemDrops.movedLine("一名人类", new TotemDrops.Place(f.level, spawn))).getString();
             test.assertValueEqual(human.chat(), List.of(moved), "Everyone still playing hears where it went");
             test.assertValueEqual(outsider.chat().size(), 0, "Outsiders do not");
@@ -391,7 +406,7 @@ public final class TotemDropGameTest {
             killer.move(f.base.offset(-3, 0, 4));
             s.put(killer.id(), killer.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0, true);
             s.put(human.id(), human.name(), ParticipantRole.HUMAN_ACTIVE, 1, 3, 0, true);
-            var orphan = TotemDrops.prepare(human.player, s.snapshot(), s.melee(killer.id())).orElseThrow();
+            var orphan = prepare(human.player, s.snapshot(), s.melee(killer.id())).orElseThrow();
             TotemDrops.captured(human.player, s.roundId, orphan, true);
             var orphaned = only(test, f.drops(orphan), "Pending drop");
             s.open = false;
@@ -404,14 +419,14 @@ public final class TotemDropGameTest {
             // announced on its own line, once a round, when registered.
             s.put(second.id(), second.name(), ParticipantRole.HUMAN_ACTIVE, 3, 1, 0, true);
             for (var credit : List.of(s.melee(second.id()), Optional.<CombatOrigin>empty())) {
-                var saveToken = TotemDrops.prepareSave(second.player, credit);
+                var saveToken = prepareSave(second.player, credit);
                 test.assertTrue(saveToken.isPresent(), "One's own hit or the environment forces out an unclaimed totem: " + credit);
                 TotemDrops.captured(second.player, s.roundId, saveToken.get(), false);
             }
-            var refusedSave = TotemDrops.prepareSave(second.player, s.melee(killer.id())).orElseThrow();
+            var refusedSave = prepareSave(second.player, s.melee(killer.id())).orElseThrow();
             TotemDrops.captured(second.player, s.roundId, refusedSave, false);
             test.assertTrue(f.drops(refusedSave).isEmpty(), "A save the session refused drops nothing");
-            var voided = TotemDrops.prepareSave(second.player, s.melee(killer.id())).orElseThrow();
+            var voided = prepareSave(second.player, s.melee(killer.id())).orElseThrow();
             s.inFlight.add(voided);
             TotemDrops.captured(second.player, s.roundId, voided, true);
             var voidedItem = only(test, f.drops(voided), "A booked save drops one totem");
@@ -423,10 +438,11 @@ public final class TotemDropGameTest {
             s.commit(() -> s.inFlight.remove(voided));
             test.assertTrue(voidedItem.isRemoved(), "Removed once its save commits without registering it");
             test.assertValueEqual(late.bars.size(), lateTold, "Nothing is announced for an unregistered forced drop");
-            var forcedToken = TotemDrops.prepareSave(second.player, s.melee(killer.id())).orElseThrow();
+            var forcedToken = prepareSave(second.player, s.melee(killer.id())).orElseThrow();
             s.inFlight.add(forcedToken);
             TotemDrops.captured(second.player, s.roundId, forcedToken, true);
-            s.commit(() -> { s.inFlight.remove(forcedToken); s.register(forcedToken, second.id(), 3, killer.id()); });
+            var forcedPlace = lying(only(test, f.drops(forcedToken), "The forced-out drop"));
+            s.commit(() -> { s.inFlight.remove(forcedToken); s.register(forcedToken, second.id(), 3, killer.id(), forcedPlace); });
             test.assertFalse(only(test, f.drops(forcedToken), "The forced-out drop").isRemoved(), "A registered forced drop stays");
             String forced = Notices.format(TotemDrops.forcedLine(second.name(), 1)).getString();
             test.assertValueEqual(late.bars.getLast(), forced, "Told on its own line, though the death line was told already");
@@ -447,7 +463,7 @@ public final class TotemDropGameTest {
             // An unclaimed drop tells everyone still playing where it lies, every time, the victim included.
             s.put(late.id(), late.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0, true);
             for (var c : f.clients) c.chat().clear();
-            var accident = TotemDrops.prepare(late.player, s.snapshot(), Optional.empty()).orElseThrow();
+            var accident = prepare(late.player, s.snapshot(), Optional.empty()).orElseThrow();
             var where = TotemDrops.place(late.player);
             TotemDrops.captured(late.player, s.roundId, accident, true);
             s.commit(() -> {
@@ -464,7 +480,7 @@ public final class TotemDropGameTest {
                 test.assertValueEqual(c.chat(), List.of(coordinates), "Told in chat: " + c.name());
             for (var c : List.of(withdrawn, outsider)) test.assertValueEqual(c.chat().size(), 0, "Not told: " + c.name());
             s.put(late.id(), late.name(), ParticipantRole.HUMAN_ACTIVE, 2, 0, 0, true);
-            var again = TotemDrops.prepare(late.player, s.snapshot(), Optional.empty()).orElseThrow();
+            var again = prepare(late.player, s.snapshot(), Optional.empty()).orElseThrow();
             TotemDrops.captured(late.player, s.roundId, again, true);
             s.commit(() -> {
                 s.put(late.id(), late.name(), ParticipantRole.MONSTER_LOBBY, 2, 0, 0, true);
@@ -535,6 +551,21 @@ public final class TotemDropGameTest {
         }).thenIdle(1).thenSucceed();
     }
 
+    /** {@link TotemDrops#prepareDrop}'s token alone. */
+    private static Optional<UUID> prepare(ServerPlayer victim, RoundSnapshot round, Optional<CombatOrigin> killCredit) {
+        return TotemDrops.prepareDrop(victim, round, killCredit).map(TotemDropSpot::token);
+    }
+
+    /** {@link TotemDrops#prepareSaveDrop}'s token alone. */
+    private static Optional<UUID> prepareSave(ServerPlayer victim, Optional<CombatOrigin> killCredit) {
+        return TotemDrops.prepareSaveDrop(victim, killCredit).map(TotemDropSpot::token);
+    }
+
+    /** Where {@code item} lies, as the engine records it. */
+    private static TotemPlace lying(ItemEntity item) {
+        return TotemDrops.corePlace(new TotemDrops.Place((ServerLevel) item.level(), item.position()));
+    }
+
     /** Sets vanilla's private {@code startingToFallPosition}, which only a real fall would record. */
     private static void fallStart(ServerPlayer player, Vec3 at) {
         try {
@@ -594,10 +625,9 @@ public final class TotemDropGameTest {
                     MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, sortie, Map.of(), MonsterWallet.EMPTY, 0, false));
         }
 
-        void register(UUID token, UUID victim, int life, UUID killer) {
-            // The registered place is never read here; the entity's own stack says where it lies.
-            registry.put(token, new LooseTotem(victim, life, LooseTotem.Source.HUMAN, Optional.of(killer), challenge,
-                    new dev.hardrush.core.round.TotemPlace("minecraft:overworld", 0, 0, 0)));
+        /** Registers {@code token} where its entity lies, as the session's commit would; the patrol moves it from there. */
+        void register(UUID token, UUID victim, int life, UUID killer, TotemPlace place) {
+            registry.put(token, new LooseTotem(victim, life, LooseTotem.Source.HUMAN, Optional.of(killer), challenge, place));
         }
 
         Optional<CombatOrigin> melee(UUID attacker) {
@@ -665,8 +695,8 @@ public final class TotemDropGameTest {
             RevivalTotems.project(player, new Decision(State.PROJECT, Identity.of(roundId, p), p.revivalCharges()));
         }
         @Override public boolean saveInFlight(UUID token) { return inFlight.contains(token); }
-        /** The scripted session commits a void's move at once, as {@code RoundSession.looseTotemMoved} queues it. */
-        @Override public void relocate(UUID round, UUID token, dev.hardrush.core.round.TotemPlace place) {
+        /** The scripted session commits a move at once, as {@code RoundSession.looseTotemMoved} queues it. */
+        @Override public void relocate(UUID round, UUID token, TotemPlace place) {
             relocations++;
             if (!round.equals(roundId) || !registry.containsKey(token)) return;
             commit(dev.hardrush.core.round.RoundEngine.TOTEM_MOVED, () -> registry.put(token, registry.get(token).movedTo(place)));
@@ -758,8 +788,9 @@ public final class TotemDropGameTest {
         /** A drop already registered in the scripted round, as if its batch had committed. */
         ItemEntity registered(Script s, Vec3 at) {
             var token = UUID.randomUUID();
-            s.register(token, UUID.randomUUID(), 1, UUID.randomUUID());
-            var item = TotemDrops.spawn(new TotemDrops.Place(level, at), token, s.roundId);
+            var place = new TotemDrops.Place(level, at);
+            s.register(token, UUID.randomUUID(), 1, UUID.randomUUID(), TotemDrops.corePlace(place));
+            var item = TotemDrops.spawn(place, token, s.roundId);
             item.setDeltaMovement(Vec3.ZERO);
             registered.add(item);
             return item;

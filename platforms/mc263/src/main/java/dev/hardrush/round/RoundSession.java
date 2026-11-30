@@ -1220,10 +1220,11 @@ public final class RoundSession implements AutoCloseable {
     }
 
     /**
-     * The void returned the floor totem {@code token} to {@code place}. Queued fire-and-forget like a milestone, once
-     * per token and place: a totem no longer registered there by the time the event applies (taken, returned, its round
-     * over, already moved) settles as a plain checkpoint. A drop still pending is moved once its registration commits
-     * ({@code TotemDrops} asks again).
+     * The floor totem {@code token} now lies at {@code place} (the void returned it, water carried it, ...). Queued
+     * fire-and-forget like a milestone, once per token and place: a totem no longer registered there by the time the
+     * event applies (taken, returned, its round over, already moved) settles as a plain checkpoint. An unregistered token,
+     * or a frozen competition, is ignored; {@code TotemDrops}' patrol asks again every second until the registration
+     * reads the place.
      */
     public void looseTotemMoved(UUID roundId, UUID token, dev.hardrush.core.round.TotemPlace place) {
         var key = token + "/" + place;
@@ -1238,7 +1239,7 @@ public final class RoundSession implements AutoCloseable {
         })) queuedMoves.remove(key);
     }
 
-    // Void returns waiting in the event queue, so the drops' per-tick reconcile does not queue the same move twice.
+    // Moves waiting in the event queue, so the drops' once-a-second patrol does not queue the same move twice.
     private final java.util.Set<String> queuedMoves = new java.util.HashSet<>();
 
     private static boolean movable(RoundSnapshot round, UUID roundId, UUID token, dev.hardrush.core.round.TotemPlace place) {

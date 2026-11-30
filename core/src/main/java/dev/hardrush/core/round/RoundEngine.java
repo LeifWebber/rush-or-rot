@@ -472,18 +472,19 @@ public final class RoundEngine {
     public static final String TOTEM_MOVED = "TOTEM_MOVED";
 
     /**
-     * The void returned the registered loose totem {@code token} to {@code place} (the platform's arrival point): its
-     * registration follows, so who is near it and where the locator bar points read the new place. Nothing else of the
-     * totem changes, and the round's {@link TotemLedger#total} neither. Refused, like a pickup, for another round, a round
-     * no longer running or rescuing, or a token that is not registered (taken, returned, or never committed): the
-     * platform checks first and settles anything stale as a checkpoint instead.
+     * The registered loose totem {@code token} now lies at {@code place} (the void returned it, water or a fall carried
+     * it): its registration follows, so who is near it and where the locator bar points read the new place. Nothing else of the
+     * totem changes, and the round's {@link TotemLedger#total} neither. Refused for another round, a round no longer
+     * running or rescuing, or a token that is not registered (taken, returned, or never committed): the platform checks
+     * these against the committed round, which the queued event applies to, and settles anything stale as a checkpoint
+     * instead. Like {@link #proposeThreatMilestone}, and unlike an action, an expired rescue does not refuse it: the
+     * platform cannot see the deadline pass between its check and the event's time, and a stale place harms nothing.
      */
     public RoundTransition proposeLooseTotemMoved(UUID eventId, UUID roundId, UUID token, TotemPlace place) {
         Objects.requireNonNull(eventId); Objects.requireNonNull(roundId);
         Objects.requireNonNull(token); Objects.requireNonNull(place);
         RoundSnapshot before = capture();
         requirePhase(before, RoundPhase.RUNNING, RoundPhase.RESCUE);
-        requireOpenRescue(before);
         if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale round for a moved totem");
         LooseTotem totem = before.looseTotem(token).orElseThrow(() -> new IllegalStateException("Unregistered loose totem"));
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
@@ -1144,8 +1145,12 @@ public final class RoundEngine {
                 withoutEntitlements(before.participants()), result, false);
     }
 
+    /**
+     * A tick without the platform's guards: no assembly circle and nobody reported near a loose totem. Only the tests
+     * drive it; the platform's tick is {@link #proposeAdmissionTick}.
+     */
     public RoundTransition proposeTick(UUID eventId) {
-        return proposeTick(eventId, false);
+        return proposeTick(eventId, false, null, java.util.Set.of());
     }
 
     /** The world adapter has verified every currently connected player is durably back in the lobby. */
@@ -1158,8 +1163,6 @@ public final class RoundEngine {
         return proposal(eventId, "CELEBRATION_COMPLETE", before, RoundPhase.ROTATING, 0,
                 before.participants(), before.result(), false);
     }
-
-    public RoundTransition proposeAdmissionTick(UUID eventId) { return proposeTick(eventId, true); }
 
     /**
      * Starts the already verified waiting round without its remaining countdown. Admission,
@@ -1377,11 +1380,6 @@ public final class RoundEngine {
                 before.participants(), result, false, true);
     }
 
-    /** The server supplies current verified positions immediately before countdown arbitration. */
-    public RoundTransition proposeAdmissionTick(UUID eventId, java.util.Set<UUID> eligible) {
-        return proposeTick(eventId, true, Objects.requireNonNull(eligible), java.util.Set.of());
-    }
-
     /**
      * The platform's once-a-second tick in full. {@code eligible}, when the server guards the assembly circle, holds the
      * participants verified inside it; {@code null} without such a guard. {@code attendedTotems} holds the drop tokens of
@@ -1391,14 +1389,6 @@ public final class RoundEngine {
         return proposeTick(eventId, true, eligible, Objects.requireNonNull(attendedTotems));
     }
 
-    /** As {@link #proposeTick(UUID)}, with the loose totems the platform found someone near. */
-    public RoundTransition proposeTick(UUID eventId, java.util.Set<UUID> attendedTotems) {
-        return proposeTick(eventId, false, null, Objects.requireNonNull(attendedTotems));
-    }
-
-    private RoundTransition proposeTick(UUID eventId, boolean admissionPending) {
-        return proposeTick(eventId, admissionPending, null, java.util.Set.of());
-    }
 
     /**
      * Event type of a tick on which at least one loose totem returned to the witch; the returned tokens are those
