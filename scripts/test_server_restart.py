@@ -2,8 +2,11 @@
 """Bounded prefix compatibility checks; no server, filesystem fixture or client required."""
 
 from pathlib import Path
+from unittest.mock import patch
+import contextlib
 import importlib.util
 import struct
+import tempfile
 import unittest
 import uuid
 
@@ -25,9 +28,18 @@ def prefix(schema=4, clean=1, uncertain=0):
             + struct.pack('>qqBB', 13_000_000_000, 0, clean, uncertain))
 
 
+@contextlib.contextmanager
+def declared_codec(source):
+    with tempfile.TemporaryDirectory() as directory:
+        codec = Path(directory) / 'RoundSnapshotCodec.java'
+        codec.write_text(source, encoding='utf-8')
+        with patch.object(RUNNER, 'SNAPSHOT_CODEC', codec):
+            yield
+
+
 class SnapshotHeaderTest(unittest.TestCase):
     def test_all_known_schemas_share_the_identity_and_timing_prefix(self):
-        for schema in range(1, 15):
+        for schema in range(RUNNER.FIRST_PREFIX_SCHEMA, RUNNER.current_snapshot_schema() + 1):
             with self.subTest(schema=schema):
                 result = RUNNER.read_snapshot_header(prefix(schema) + b'participant-tail-is-checked-by-JVM')
                 self.assertEqual(result, {
@@ -38,11 +50,42 @@ class SnapshotHeaderTest(unittest.TestCase):
                 })
 
     def test_unknown_schema_and_magic_fail_closed(self):
-        for schema in (-1, 0, 15, 2**31 - 1):
+        for schema in (-1, RUNNER.FIRST_PREFIX_SCHEMA - 1, RUNNER.current_snapshot_schema() + 1, 2**31 - 1):
             with self.subTest(schema=schema), self.assertRaisesRegex(RuntimeError, 'Unsupported round snapshot schema'):
                 RUNNER.read_snapshot_header(prefix(schema))
         with self.assertRaisesRegex(RuntimeError, 'Unsupported round snapshot format'):
             RUNNER.read_snapshot_header(b'BAD!' + prefix()[4:])
+
+    def test_accepted_schemas_follow_the_codec_declaration(self):
+        with declared_codec('    private static final int SCHEMA = 3;\n'):
+            self.assertEqual(RUNNER.current_snapshot_schema(), 3)
+            self.assertEqual(RUNNER.read_snapshot_header(prefix(3))['schema'], 3)
+            with self.assertRaisesRegex(RuntimeError, 'Unsupported round snapshot schema 4; this checkout reads 1 to 3'):
+                RUNNER.read_snapshot_header(prefix(4))
+
+    def test_schemas_before_a_layout_change_are_refused(self):
+        with declared_codec('    public static final int SCHEMA = 5;\n'), patch.object(RUNNER, 'FIRST_PREFIX_SCHEMA', 4):
+            self.assertEqual(RUNNER.read_snapshot_header(prefix(4))['schema'], 4)
+            with self.assertRaisesRegex(RuntimeError, 'Unsupported round snapshot schema 3'):
+                RUNNER.read_snapshot_header(prefix(3))
+
+    def test_a_codec_without_one_literal_schema_fails_closed(self):
+        line = '    private static final int SCHEMA = 3;\n'
+        for source in ('', line * 2, '    private static final int SCHEMA = OTHER + 1;\n', '    // int SCHEMA = 3;\n'):
+            with self.subTest(source=source), declared_codec(source), \
+                    self.assertRaisesRegex(RuntimeError, 'Expected one literal SCHEMA declaration'):
+                RUNNER.read_snapshot_header(prefix(3))
+
+    def test_prefix_must_agree_with_the_jvm_decoded_checkpoint(self):
+        snapshot = RUNNER.read_snapshot_header(prefix())
+        fixture = {key: snapshot[key] for key in ('roundId', 'sequence', 'challengeNanos', 'remainingPhaseNanos')}
+        RUNNER.check_fixture_agreement(snapshot, fixture)
+        for key in fixture:
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, f'prefix {key} differs'):
+                RUNNER.check_fixture_agreement(snapshot, dict(fixture, **{key: 'other'}))
+        for header in (prefix(clean=0), prefix(uncertain=1)):
+            with self.assertRaisesRegex(RuntimeError, 'Normal-stop marker'):
+                RUNNER.check_fixture_agreement(RUNNER.read_snapshot_header(header), fixture)
 
     def test_truncated_prefix_never_reads_partial_fields(self):
         value = prefix()

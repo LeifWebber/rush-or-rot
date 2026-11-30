@@ -108,7 +108,7 @@ public final class ServerCrashRegression implements ModInitializer {
                 return idle() && round().participants().get(a.profile.id()).role() == ParticipantRole.MONSTER_LOBBY
                         && a.player.isAlive() && a.player.level() == LobbyWorld.open(server).holdingLevel() && profiles.isReady(a.profile.id(), round());
             });
-            act("cooldown and formal deployment", () -> { advance(31); hunt(a, b); });
+            sortie(a, b);
             waitFor("formal deployed zombie", () -> idle() && round().participants().get(a.profile.id()).role() == ParticipantRole.MONSTER_DEPLOYED
                     && MonsterRoles.isMonster(a.player) && !PlayerProfiles.isLocked(a.player));
             if (scenario.equals("AWARD")) arm();

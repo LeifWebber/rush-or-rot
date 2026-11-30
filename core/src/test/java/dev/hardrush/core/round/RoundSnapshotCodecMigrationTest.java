@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -47,6 +48,23 @@ class RoundSnapshotCodecMigrationTest {
         out.writeLong(123); out.writeLong(-1); out.writeBoolean(true); out.writeBoolean(false);
         out.writeInt(0); out.writeBoolean(true); text(out, "COMPLETED"); out.writeBoolean(false); text(out, "old finish");
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(bytes.toByteArray()));
+    }
+
+    /**
+     * scripts/server-restart.py reads this prefix without the codec. When this fails, the layout changed: update
+     * read_snapshot_header there and raise its FIRST_PREFIX_SCHEMA to the schema that changed it.
+     */
+    @Test void identityAndTimingPrefixKeepsTheLayoutThatScriptsRead() throws Exception {
+        var expected = new ByteArrayOutputStream();
+        var out = new DataOutputStream(expected);
+        out.writeInt(0x48525331); out.writeInt(RoundSnapshotCodec.SCHEMA);
+        uuid(out, ROUND); out.writeLong(3); out.writeLong(-12345); out.writeLong(14);
+        text(out, RulesConfig.defaults().encode()); text(out, "RUNNING"); text(out, "SERVER_STOPPED");
+        out.writeLong(13_000_000_000L); out.writeLong(77); out.writeBoolean(true); out.writeBoolean(false);
+        out.writeInt(0); // The participant count follows directly.
+        byte[] encoded = RoundSnapshotCodec.encode(new RoundSnapshot(ROUND, 3, -12345, 14, RulesConfig.defaults(),
+                RoundPhase.RUNNING, PauseReason.SERVER_STOPPED, 13_000_000_000L, 77, Map.of(), true, false, null));
+        assertArrayEquals(expected.toByteArray(), Arrays.copyOf(encoded, expected.size()));
     }
 
     @Test void schemaOnePreservesIdentityCounters() throws Exception {
