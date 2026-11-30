@@ -5,6 +5,7 @@ import dev.hardrush.core.combat.CombatActor;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
 import dev.hardrush.gametest.TestClient;
+import dev.hardrush.gametest.TestEnvironments;
 import dev.hardrush.monster.mixin.MonsterLivingAccessor;
 import dev.hardrush.combat.CombatRuntime;
 import dev.hardrush.player.PlayerProfiles;
@@ -370,13 +371,13 @@ public final class MonsterSkillsGameTest {
         throw test.assertionException("The owner received no bow at slot " + slot);
     }
 
-    @GameTest(maxTicks = 400)
+    /** The fuse runs over real server ticks, so mob griefing is off as this test's environment, not by its own hand. */
+    @GameTest(maxTicks = 400, environment = TestEnvironments.NO_MOB_GRIEFING)
     public void creeperCanWalkDuringThirtyTickFuseAndDefeatCancelsPendingBlast(GameTestHelper test) {
         var f = new Fixture(test, 3);
         test.runAfterDelay(80, () -> {
-            // This blast is about the fuse, not blocks: keep it from cratering the shared ground, restored at the end.
-            boolean griefing = f.level.getGameRules().get(GameRules.MOB_GRIEFING);
-            f.level.getGameRules().set(GameRules.MOB_GRIEFING, false, f.level.getServer());
+            // This blast is about the fuse, not blocks: it must not crater the shared ground.
+            test.assertFalse(f.level.getGameRules().get(GameRules.MOB_GRIEFING), "The environment keeps mob griefing off");
             MonsterRoles.select(f.owner, "creeper"); MonsterRoles.select(f.target, "creeper");
             var victim = f.players.get(2);
             victim.teleportTo(f.target.getX() + 2, f.target.getY(), f.target.getZ());
@@ -407,7 +408,6 @@ public final class MonsterSkillsGameTest {
                     test.assertValueEqual(victim.getHealth(), 20f, "An early-defeated body's pending blast never damages a nearby human");
                     test.assertTrue(f.level.getBlockState(f.owner.blockPosition()).isAir(), "The live blast does not create fire");
                 } finally {
-                    f.level.getGameRules().set(GameRules.MOB_GRIEFING, griefing, f.level.getServer());
                     f.close();
                 }
                 test.succeed();
