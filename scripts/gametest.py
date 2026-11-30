@@ -26,6 +26,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCH_SPEC = ROOT / 'platforms/mc263/build/gametest-launch.json'
+LAUNCH_SPEC_COMMAND = [str(ROOT / 'gradlew'), ':platforms:mc263:writeGameTestLaunchSpec', '--console=plain']
 BASELINE = 'baseline'
 LOG_LIMIT = 300 * 1024 * 1024
 STALE_SECONDS = 3600
@@ -118,17 +119,19 @@ def stop(process):
 
 
 class Run:
-    def __init__(self, spec, target):
+    def __init__(self, spec, target, log=None):
+        """The log stays in the run's own directory unless the caller keeps it elsewhere."""
         self.target = target
         self.directory = Path(spec['storageRoot']) / target.storage / str(uuid.uuid4())
         self.directory.mkdir(parents=True)
         # GameTest runs only reuse the acceptance the user already recorded (Gradle's checkAcceptedEula verified it).
         shutil.copy(spec['acceptedEula'], self.directory / 'eula.txt')
-        self.log = self.directory / 'gametest.log'
+        self.log = log or self.directory / 'gametest.log'
         self.started = time.monotonic()
         environment = {**os.environ, **{key: str(value) for key, value in spec['environment'].items()}}
+        self.command = command(spec, target)
         with self.log.open('wb') as output:
-            self.process = subprocess.Popen(command(spec, target), cwd=self.directory, env=environment, stdout=output,
+            self.process = subprocess.Popen(self.command, cwd=self.directory, env=environment, stdout=output,
                                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
 
     def overrun(self, timeout):
@@ -140,10 +143,12 @@ class Run:
                 return f'{log.name} grew past {LOG_LIMIT >> 20} MB'
         return None
 
+    def verdict(self, stopped):
+        return verdict(self.log.read_text(encoding='utf-8', errors='replace'), self.process.returncode, stopped)
+
     def finish(self, stopped, keep):
         """Report this run; True when it passed."""
-        passed, outcome, evidence = verdict(self.log.read_text(encoding='utf-8', errors='replace'),
-                                            self.process.returncode, stopped)
+        passed, outcome, evidence = self.verdict(stopped)
         print(f'{"PASS" if passed else "FAIL"} {self.target.label}: {outcome} ({time.monotonic() - self.started:.0f}s)', flush=True)
         if passed and not keep:
             shutil.rmtree(self.directory, ignore_errors=True)
@@ -178,19 +183,26 @@ def run_all(spec, targets, jobs, timeout, keep):
     return failed
 
 
+def load_launch_spec():
+    spec = json.loads(LAUNCH_SPEC.read_text(encoding='utf-8'))
+    if spec.get('schema') != 1:
+        raise ValueError(f'Unsupported launch specification: {LAUNCH_SPEC}')
+    return spec
+
+
 def build_launch_spec():
     """Compile everything and describe the launch in one Gradle invocation. Gradle starts no game here, so its daemon
     is welcome and nothing of the build needs the watchdog."""
     started = time.monotonic()
-    gradle = subprocess.run([str(ROOT / 'gradlew'), ':platforms:mc263:writeGameTestLaunchSpec', '--console=plain'],
-                            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            encoding='utf-8', errors='replace')
+    gradle = subprocess.run(LAUNCH_SPEC_COMMAND, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, encoding='utf-8', errors='replace')
     if gradle.returncode != 0:
         print('\n'.join(gradle.stdout.splitlines()[-80:]))
         raise SystemExit(f'The build failed (exit code {gradle.returncode}); no test ran.')
-    spec = json.loads(LAUNCH_SPEC.read_text(encoding='utf-8'))
-    if spec.get('schema') != 1:
-        raise SystemExit(f'Unsupported launch specification: {LAUNCH_SPEC}')
+    try:
+        spec = load_launch_spec()
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
     print(f'Built in {time.monotonic() - started:.0f}s', flush=True)
     return spec
 
