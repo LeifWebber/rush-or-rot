@@ -16,14 +16,23 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
 import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ClientboundStopSoundPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.entity.EntityEvent;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 /**
  * Arrivals (docs/plan/猎杀成功与阵亡播报.md 3.2) on real fixture connections: the commits are the round engine's own, the
@@ -58,6 +67,47 @@ public final class CampArrivalsGameTest {
             test.assertValueEqual(f.bar(f.monster), "站上祭坛 " + RevivalAltar.DWELL_TICKS / 20 + " 秒，重返人间", "Then the altar is pointed to");
             f.ticks(200);
             test.assertValueEqual(f.titles(f.monster).size(), 1, "Told once");
+        });
+    }
+
+    @GameTest(maxTicks = 200)
+    public void theHeadPopsForItsHunterAloneFromAnOffHandThatNeverChanges(GameTestHelper test) {
+        play(test, f -> {
+            f.deploy();
+            var shield = new ItemStack(Items.SHIELD);
+            f.monster.player().setItemSlot(EquipmentSlot.OFFHAND, shield);
+            f.kill(f.alice, true, false);
+            f.carol.clearPackets();
+            f.ticks(1);
+            var offhand = f.monster.packets(ClientboundSetPlayerInventoryPacket.class).stream()
+                    .filter(packet -> packet.slot() == Inventory.SLOT_OFFHAND).toList();
+            test.assertValueEqual(offhand.size(), 2, "Handed the head, then its own item again");
+            var shown = offhand.getFirst().contents();
+            test.assertTrue(shown.is(Items.PLAYER_HEAD) && shown.has(DataComponents.DEATH_PROTECTION)
+                    && shown.get(DataComponents.PROFILE).partialProfile().id().equals(f.alice.id()), "The victim's head is what pops: " + shown);
+            test.assertTrue(offhand.getLast().contents().is(Items.SHIELD) && f.monster.player().getOffhandItem() == shield,
+                    "The off hand itself is untouched");
+            var order = f.monster.packets().stream().map(packet -> packet instanceof ClientboundSetPlayerInventoryPacket ? "hand"
+                    : packet instanceof ClientboundEntityEventPacket event && event.getEventId() == EntityEvent.PROTECTED_FROM_DEATH ? "pop"
+                    : packet instanceof ClientboundStopSoundPacket ? "hush"
+                    : packet instanceof ClientboundSoundPacket sound && sound.getSound().value() == SoundEvents.UI_TOAST_CHALLENGE_COMPLETE ? "chime"
+                    : "").filter(step -> !step.isEmpty()).toList();
+            test.assertValueEqual(order, List.of("hand", "pop", "hand", "hush", "chime"), "The native pop, its sound replaced");
+            test.assertTrue(f.carol.packets(ClientboundEntityEventPacket.class).stream()
+                    .noneMatch(event -> event.getEventId() == EntityEvent.PROTECTED_FROM_DEATH), "To others it would look like a totem saving the monster");
+        });
+    }
+
+    @GameTest(maxTicks = 200)
+    public void aMainHandThatWouldPopInsteadSkipsTheHeadOnly(GameTestHelper test) {
+        play(test, f -> {
+            f.deploy();
+            f.monster.player().setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.TOTEM_OF_UNDYING));
+            f.kill(f.alice, true, false);
+            f.ticks(31);
+            test.assertTrue(f.monster.packets(ClientboundEntityEventPacket.class).stream()
+                    .noneMatch(event -> event.getEventId() == EntityEvent.PROTECTED_FROM_DEATH), "The held totem must not pop");
+            f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了复生图腾");
         });
     }
 

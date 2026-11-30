@@ -13,16 +13,24 @@ import dev.hardrush.notice.Notices;
 import dev.hardrush.observe.Observation;
 import dev.hardrush.player.ClientLevelLoad;
 import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.revival.TrophyHead;
 import java.util.*;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
+import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ClientboundStopSoundPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.EntityEvent;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.component.DeathProtection;
 
 /**
  * What a commit brought a player, told once its body stands in camp and the client shows it: kills, seized totems and
@@ -300,8 +308,8 @@ public final class CampArrivals {
             if (arrival.coins > 0) tellCoins(player, arrival.coins, p.wallet().coins(), arrival.coinReason);
             switch (arrival.kind) {
                 case HUNT -> {
-                    sound(player, BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE), 1f);
                     if (!arrival.trophies.isEmpty()) reveal(player, arrival.trophies.getFirst());
+                    sound(player, BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE), 1f);
                 }
                 case SEIZED -> sound(player, BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.PLAYER_LEVELUP), 1f);
                 case DEATH -> sound(player, SoundEvents.SOUL_ESCAPE, .5f);
@@ -315,8 +323,21 @@ public final class CampArrivals {
             Notices.title(player, arrival.title().title(), arrival.title().subtitle());
     }
 
-    private void reveal(ServerPlayer player, Trophy trophy) {
-        // The full-screen head is implemented by milestone M4.
+    /**
+     * The native totem pop, seen by this player alone, showing the victim's head: for entity event 35 the client shows
+     * whichever held item protects from death. It is handed one in the off hand, which a hotbar switch on its way cannot
+     * change, and gets its own back at once; the pop keeps a copy. The server's inventory never changes.
+     */
+    private static void reveal(ServerPlayer player, Trophy trophy) {
+        // The client asks the main hand first, and would show that item instead.
+        if (player.getMainHandItem().has(DataComponents.DEATH_PROTECTION)) return;
+        var shown = TrophyHead.item(trophy, player.registryAccess());
+        shown.set(DataComponents.DEATH_PROTECTION, DeathProtection.TOTEM_OF_UNDYING);
+        player.connection.send(new ClientboundSetPlayerInventoryPacket(Inventory.SLOT_OFFHAND, shown));
+        player.connection.send(new ClientboundEntityEventPacket(player, EntityEvent.PROTECTED_FROM_DEATH));
+        player.connection.send(new ClientboundSetPlayerInventoryPacket(Inventory.SLOT_OFFHAND, player.getOffhandItem().copy()));
+        // The pop's own sound gives way to the challenge's.
+        player.connection.send(new ClientboundStopSoundPacket(SoundEvents.TOTEM_USE.location(), null));
     }
 
     private static void pointToAltar(ServerPlayer player, Participant p, Arrival told, Queue<Arrival> waiting) {
