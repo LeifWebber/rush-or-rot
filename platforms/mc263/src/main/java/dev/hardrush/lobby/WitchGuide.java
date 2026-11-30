@@ -140,7 +140,6 @@ public final class WitchGuide {
             case TOTEM -> new ItemStackTemplate(Items.TOTEM_OF_UNDYING);
             // The coin itself, so hovering it shows the same name the camp backpack and the shop use.
             case MONSTER_COIN -> ItemStackTemplate.fromNonEmptyStack(CampKit.coin(1));
-            case BREAD -> new ItemStackTemplate(Items.BREAD);
         };
     }
 
@@ -156,11 +155,6 @@ public final class WitchGuide {
     private static MutableComponent span(WitchGuideText.Span span) {
         return switch (span) {
             case WitchGuideText.Face face -> Component.object(new PlayerSprite(MonsterSkin.head(face.head().name().toLowerCase(Locale.ROOT)), true));
-            // No pinned skin exists for a piglin, so its vanilla spawn egg stands for it; item sprites need no resource pack.
-            case WitchGuideText.Glyph glyph -> Component.object(new net.minecraft.network.chat.contents.objects.AtlasSprite(
-                    net.minecraft.data.AtlasIds.ITEMS, switch (glyph.creature()) {
-                        case PIGLIN -> Identifier.withDefaultNamespace("item/piglin_spawn_egg");
-                    }));
             // The totem's name keeps its gold in every look; a key line is gold already.
             case WitchGuideText.Words words -> dev.hardrush.notice.Notices.styled(words.text(), switch (words.look()) {
                 case PLAIN -> net.minecraft.network.chat.Style.EMPTY;

@@ -18,10 +18,10 @@ public final class WitchGuideText {
     public enum Look { PLAIN, BOLD, KEY, ASIDE }
 
     /** The item drawn beside a paragraph. */
-    public enum Icon { TOTEM, MONSTER_COIN, BREAD }
+    public enum Icon { TOTEM, MONSTER_COIN }
 
     /** A monster form whose head is drawn inline; the name is the form's owner-skin key. */
-    public enum Head { ZOMBIE, SKELETON, CREEPER }
+    public enum Head { ZOMBIE, SKELETON, CREEPER, ZOMBIFIED_PIGLIN }
 
     /** A sound the witch makes when a page opens. */
     public enum Cue { GIGGLE }
@@ -29,9 +29,6 @@ public final class WitchGuideText {
     public sealed interface Span {}
     public record Words(String text, Look look) implements Span {}
     public record Face(Head head) implements Span {}
-    /** A vanilla creature drawn inline in place of its name. */
-    public enum Creature { PIGLIN }
-    public record Glyph(Creature creature) implements Span {}
 
     public record Line(List<Span> spans) {
         public Line { spans = List.copyOf(spans); }
@@ -56,7 +53,6 @@ public final class WitchGuideText {
     private static Words key(String text) { return new Words(text, Look.KEY); }
     private static Words aside(String text) { return new Words(text, Look.ASIDE); }
     private static Face face(Head head) { return new Face(head); }
-    private static Glyph glyph(Creature creature) { return new Glyph(creature); }
     private static Line line(Span... spans) { return Line.of(spans); }
     private static Paragraph says(Line... lines) { return new Paragraph(Optional.empty(), List.of(lines)); }
     private static Paragraph says(String... lines) {
@@ -86,10 +82,10 @@ public final class WitchGuideText {
                     RULE,
                     beside(Icon.MONSTER_COIN,
                             line(plain("首先，我只收怪物币")),
-                            line(plain("（只有"), glyph(Creature.PIGLIN), plain("这些东西才对金子感兴趣吧...")),
+                            line(plain("（只有"), face(Head.ZOMBIFIED_PIGLIN), plain("这些东西才对金子感兴趣吧...")),
                             line(key("而怪物币可以通过对人类造成伤害，或者被人类杀死获得。")), line(plain("追猎被我悬赏的人，能获得更多怪物币！"))),
                     RULE,
-                    beside(Icon.BREAD,
+                    beside(Icon.TOTEM,
                             line(plain("其次，")),
                             line(plain("在我这里累计消费满 " + TotemTrade.SPENT_THRESHOLD + " 币，等我手上有货时")),
                             // The platform draws the totem's name in gold wherever it stands, so bold makes it gold and bold.
