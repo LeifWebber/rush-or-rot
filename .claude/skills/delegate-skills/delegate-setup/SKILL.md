@@ -68,8 +68,6 @@ node "<skill-dir>/scripts/config.mjs" load --cwd "$PWD"
 - Neither present → “No lanes configured yet.”
 - Otherwise → table of **effective** lanes with a Source column (`global` / `project`). Do not paste
   both raw files unless asked.
-- If `projectPresent` is true and `projectTrusted` is false, label the project lanes **untrusted**.
-  They cannot dispatch until the user reviews and approves a project write.
 
 ### 3. Propose
 
@@ -182,8 +180,7 @@ node "<skill-dir>/scripts/config.mjs" write --scope global "<lanes-json>"
 # or:  write --scope project --cwd /path/to/repo "<lanes-json>"
 ```
 
-Re-read with `load`, then confirm the path written and the active lane names. Project writes bind
-approval to the exact config content; later changes fail closed until re-approved. On update, a short
+Re-read with `load`, then confirm the path written and the active lane names. On update, a short
 before/after is enough.
 
 ### 6. Ready to delegate

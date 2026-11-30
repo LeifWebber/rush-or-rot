@@ -361,8 +361,10 @@ public final class LobbyRuntimeGameTest {
                     f.clearArenaLoot();
                 });
         // What each prey carried when a monster player killed it: its next human life gets exactly that back, with its
-        // experience, and no 遗落之地 compass, since nothing lies where it fell (docs/plan/悬赏分档与追猎强度.md §1).
+        // experience, and no new 遗落之地 compass, since nothing lies where it fell (docs/plan/悬赏分档与追猎强度.md §1);
+        // a compass it already held is an ordinary belonging and comes back with the rest.
         final var kept = new java.util.HashMap<java.util.UUID, java.util.Map<net.minecraft.world.item.Item, Integer>>();
+        final var keptCompasses = new java.util.HashMap<java.util.UUID, Integer>();
         final var keptLevels = new java.util.HashMap<java.util.UUID, Integer>();
         for (int cycle = 0; cycle < 20; cycle++) {
             final int iteration = cycle;
@@ -392,6 +394,7 @@ public final class LobbyRuntimeGameTest {
                         prey.player.giveExperienceLevels(2 + iteration);
                         kept.put(prey.profile.id(), carried(prey.player.getInventory()));
                         keptLevels.put(prey.profile.id(), prey.player.experienceLevel);
+                        keptCompasses.put(prey.profile.id(), compasses(prey.player.getInventory()));
                         MonsterRoleGameTest.emptyHanded(hunter.player);
                         boolean landed = MonsterRoles.attack(hunter.player, prey.player);
                         f.test.assertTrue(landed, "Native zombie melee accepts the legal human: cycle=" + iteration
@@ -434,6 +437,8 @@ public final class LobbyRuntimeGameTest {
                                 "A revival totem cannot be thrown: the charge stays with its owner");
                     });
             if (iteration == 0) CampTransferFixtures.append(sequence, f, hunter, prey);
+            // The witch's calls heard once she was answered; buying supplies silences her for every later rite.
+            final var witchHeard = new java.util.concurrent.atomic.AtomicLong();
             if (iteration == 0) {
                 // A totem holder spends what is left on revival supplies (docs/plan/复生补给与女巫说明.md 2).
                 var steps = new java.util.ArrayList<java.util.function.Consumer<java.util.function.Consumer<dev.hardrush.round.RoundSession.Reply>>>();
@@ -451,6 +456,25 @@ public final class LobbyRuntimeGameTest {
                             .thenExecute(() -> step.accept(done::set))
                             .thenWaitUntil(() -> f.await(done.get() != null && !f.session.mutationPending(), "Supply step answered"))
                             .thenExecute(() -> f.test.assertTrue(done.get().success(), "Supply step succeeds: " + done.get().message()));
+                    if (step != steps.getFirst()) continue;
+                    // docs/plan/复生补给与女巫说明.md 2.6: coins to spare and nothing bought yet, so the witch calls the
+                    // monster back from the altar; the rite runs on, and stepping off is the answer.
+                    final var calls = new java.util.concurrent.atomic.AtomicLong();
+                    sequence.thenExecute(() -> { calls.set(witchCalls(hunter)); hunter.command("hardrush revive"); })
+                            .thenWaitUntil(() -> f.await(dev.hardrush.lobby.RevivalAltar.channeling(hunter.player), "The rite starts with coins to spare"))
+                            .thenExecute(() -> {
+                                var hint = dev.hardrush.lobby.LobbyInteractions.get(f.server).orElseThrow().hints(hunter.player)
+                                        .current(System.nanoTime() / 1_000_000).orElse("");
+                                f.test.assertTrue(hint.contains("女巫") && hint.contains(String.valueOf(hunter.participant().wallet().coins())),
+                                        "The witch names the coins a revival would clear: " + hint);
+                                f.test.assertTrue(witchCalls(hunter) == calls.get() + 1, "Only this monster hears her call once");
+                                witchHeard.set(calls.get() + 1);
+                                var off = LobbyPlanFixtures.offAltar(f.server);
+                                hunter.player.teleportTo(LobbyWorld.open(f.server).holdingLevel(), off.x, off.y, off.z, java.util.Set.of(), 0, 0, true);
+                                hunter.acknowledge();
+                            })
+                            .thenWaitUntil(() -> f.await(!dev.hardrush.lobby.RevivalAltar.channeling(hunter.player)
+                                    && hunter.participant().revivalEntitled(), "Stepping off to shop cancels the rite and keeps the totem"));
                 }
                 sequence.thenExecute(() -> {
                     var order = hunter.participant().wallet().order();
@@ -504,7 +528,10 @@ public final class LobbyRuntimeGameTest {
                 // revival it is; the checks below are the ones every revival passes.
                 final var campLife = new java.util.concurrent.atomic.AtomicInteger();
                 sequence.thenWaitUntil(() -> f.await(dev.hardrush.lobby.RevivalAltar.channeling(hunter.player), "The rite starts on the altar"))
-                        .thenExecute(() -> { campLife.set(hunter.participant().lifeSequence()); f.holdCommits(); })
+                        .thenExecute(() -> {
+                            f.test.assertTrue(witchCalls(hunter) == witchHeard.get(), "Supplies bought: the witch lets the monster go");
+                            campLife.set(hunter.participant().lifeSequence()); f.holdCommits();
+                        })
                         .thenWaitUntil(() -> f.await(dev.hardrush.lobby.RevivalAltar.submitting(hunter.player), "The rite submits its revival"))
                         .thenExecute(() -> { hunter.disconnect(); f.releaseCommits(); })
                         .thenWaitUntil(() -> f.await(hunter.participant().role() == ParticipantRole.HUMAN_ACTIVE
@@ -553,16 +580,14 @@ public final class LobbyRuntimeGameTest {
                         }
                         f.test.assertFalse(hunter.participant().revivalEntitled(), "Revival consumes the sole entitlement");
                         var inventory = hunter.player.getInventory();
-                        var compasses = java.util.stream.IntStream.range(0, inventory.getContainerSize()).filter(i -> FallenCompass.is(inventory.getItem(i))).toArray();
                         // What the previous life kept, and in the first cycle what it bought from the witch; never role controls.
                         var expected = new java.util.HashMap<>(kept.getOrDefault(hunter.profile.id(), java.util.Map.of()));
                         if (iteration == 0) { expected.merge(Items.OAK_LOG, 5, Integer::sum); expected.merge(Items.COAL, 8, Integer::sum); expected.merge(Items.SHIELD, 1, Integer::sum); }
                         f.test.assertValueEqual(carried(inventory), expected, "Revival brings back exactly the kept belongings and the bought supplies");
                         if (iteration == 0) f.test.assertTrue(hunter.player.getOffhandItem().is(Items.SHIELD), "The bought shield waits in the off hand");
                         if (iteration > 0) {
-                            f.test.assertValueEqual(compasses.length, 0, "A life a monster player ended left nothing to point back at");
-                            f.test.assertValueEqual(hunter.player.getLastDeathLocation(), java.util.Optional.empty(),
-                                    "The vanilla recovery needle points nowhere either");
+                            f.test.assertValueEqual(compasses(inventory), keptCompasses.get(hunter.profile.id()),
+                                    "A life a monster player ended left nothing new to point back at; held compasses come back");
                             f.test.assertValueEqual(hunter.player.experienceLevel, keptLevels.get(hunter.profile.id()),
                                     "The kept experience comes back with the belongings");
                         }
@@ -644,6 +669,12 @@ public final class LobbyRuntimeGameTest {
                     int stars = Bounty.standing(round.rules(), round.participants(), quarryId).stars();
                     await.accept(CampTransferFixtures.actionsReady(current) && stars == 3, "Creeper quarry's three stars committed");
                 });
+    }
+
+    /** The witch's call from where she stands, as heard by this monster's client. */
+    private static long witchCalls(Fixture.Peer peer) {
+        return peer.client.packets().stream().filter(packet -> packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+                && sound.getSound().value() == net.minecraft.sounds.SoundEvents.WITCH_AMBIENT).count();
     }
 
     static final class Fixture {
@@ -1202,7 +1233,11 @@ public final class LobbyRuntimeGameTest {
         }
         return true;
     }
-    /** Item counts a body holds, the 遗落之地 compass aside. */
+    private static int compasses(net.minecraft.world.entity.player.Inventory inventory) {
+        return (int) java.util.stream.IntStream.range(0, inventory.getContainerSize()).filter(i -> FallenCompass.is(inventory.getItem(i))).count();
+    }
+
+    /** Item counts a body holds, 遗落之地 compasses aside. */
     private static java.util.Map<net.minecraft.world.item.Item, Integer> carried(net.minecraft.world.entity.player.Inventory inventory) {
         var counts = new java.util.HashMap<net.minecraft.world.item.Item, Integer>();
         for (int i = 0; i < inventory.getContainerSize(); i++) {

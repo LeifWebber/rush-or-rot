@@ -1,6 +1,5 @@
 package dev.hardrush.revival.mixin;
 
-import dev.hardrush.revival.FallenCompass;
 import dev.hardrush.revival.RevivalTotems;
 import dev.hardrush.revival.TotemKeeping;
 import net.minecraft.core.component.DataComponents;
@@ -16,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Neither bundle gesture picks up a totem or a 遗落之地 compass: the click counts as handled and nothing moves. */
+/** Neither bundle gesture picks up a totem: the click counts as handled and nothing moves. */
 @Mixin(BundleItem.class)
 public abstract class TotemBundleMixin {
     /** A carried bundle clicked onto a totem's slot. */
@@ -25,11 +24,6 @@ public abstract class TotemBundleMixin {
         if (action == ClickAction.PRIMARY && self.has(DataComponents.BUNDLE_CONTENTS) && RevivalTotems.is(slot.getItem())
                 && player instanceof ServerPlayer owner) {
             TotemKeeping.refuse(owner, slot.getItem());
-            ci.setReturnValue(true);
-        } else if (action == ClickAction.PRIMARY && self.has(DataComponents.BUNDLE_CONTENTS) && FallenCompass.is(slot.getItem())
-                && player instanceof ServerPlayer owner) {
-            // The compass lives in the inventory only, where its life's take-back can find it.
-            owner.containerMenu.sendAllDataToRemote();
             ci.setReturnValue(true);
         }
     }
@@ -41,10 +35,6 @@ public abstract class TotemBundleMixin {
         if (action == ClickAction.PRIMARY && self.has(DataComponents.BUNDLE_CONTENTS) && RevivalTotems.is(other)
                 && player instanceof ServerPlayer owner) {
             TotemKeeping.refuse(owner, other);
-            ci.setReturnValue(true);
-        } else if (action == ClickAction.PRIMARY && self.has(DataComponents.BUNDLE_CONTENTS) && FallenCompass.is(other)
-                && player instanceof ServerPlayer owner) {
-            owner.containerMenu.sendAllDataToRemote();
             ci.setReturnValue(true);
         }
     }

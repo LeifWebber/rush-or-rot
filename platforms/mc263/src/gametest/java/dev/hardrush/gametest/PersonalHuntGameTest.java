@@ -100,6 +100,16 @@ public final class PersonalHuntGameTest {
                 .thenWaitUntil(() -> f.await(f.idle() && f.c.participant().monsterCooldownNanos() == 0 && f.d.participant().monsterCooldownNanos() == 0
                         && f.c.participant().huntLocks().isEmpty() && f.d.participant().huntLocks().isEmpty(), "second cooldown"))
                 .thenExecute(() -> {
+                    // A left-click and its sneak inside one tick window: the body visits the End and is back in the camp
+                    // before any tick could see it leave, but the client still dropped every courtyard model on the way.
+                    f.c.watch(f.a);
+                    test.assertTrue(f.c.player.level() == f.levels[2], "The quick watch did cross into the End");
+                    f.c.input(new Input(false, false, false, false, false, true, false));
+                    f.c.input(new Input(false, false, false, false, false, false, false));
+                    test.assertTrue(!Observation.observing(f.c.player) && LobbyWorld.isLobby(f.c.player.level()), "The sneak returned to the camp");
+                })
+                .thenWaitUntil(() -> f.await(f.campVisible(f.c), "courtyard models resent after a watch shorter than a tick"))
+                .thenExecute(() -> {
                     // C left-clicks A's courtyard model and rides A's camera from the camp into the End.
                     var camp = f.c.player.position();
                     f.c.watch(f.a);
@@ -609,6 +619,21 @@ public final class PersonalHuntGameTest {
         }
         int model(Peer observer,Peer target) { return LobbyInteractions.get(server).orElseThrow().projections().view(observer.player).orElseThrow()
                 .entities().stream().filter(s -> s.target().equals(target.id())).findFirst().orElseThrow().entityId(); }
+        /** Every courtyard model C's server state counts on was spawned since the client's last level change dropped the rest. */
+        boolean campVisible(Peer observer) {
+            var packets=observer.client.packets();
+            int from=0;
+            for(int i=0;i<packets.size();i++) if(packets.get(i) instanceof ClientboundRespawnPacket) from=i+1;
+            var spawned=new HashSet<Integer>();
+            for(var packet:packets.subList(from,packets.size())) {
+                if(packet instanceof ClientboundAddEntityPacket add) spawned.add(add.getId());
+                else if(packet instanceof ClientboundRemoveEntitiesPacket removed) for(int id:removed.entityIds()) spawned.remove(Integer.valueOf(id));
+            }
+            var router=LobbyInteractions.get(server).orElseThrow();
+            var view=router.projections().view(observer.player).orElse(null);
+            return view!=null && !view.entities().isEmpty() && view.entities().stream().allMatch(m -> spawned.contains(m.entityId()))
+                    && router.roleModels().view(observer.player).values().stream().flatMap(List::stream).allMatch(spawned::contains);
+        }
         void assertModels() {
             test.assertValueEqual(server.getPlayerList().getPlayerCount(),4,"Projection never enters PlayerList");
             var view=LobbyInteractions.get(server).orElseThrow().projections().view(c.player).orElseThrow();

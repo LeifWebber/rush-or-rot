@@ -628,6 +628,27 @@ class MonsterCoinsTest {
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
     }
 
+    @Test void theWitchCallsOnlyWhileARevivalSupplyIsStillAffordable() {
+        // docs/plan/复生补给与女巫说明.md 2.6: the cheapest supply is five oak logs at 10 coins.
+        assertFalse(MonsterWallet.EMPTY.credit(9).affordsRevivalSupply(RULES), "Nine coins buy nothing");
+        var wallet = MonsterWallet.EMPTY.credit(10);
+        assertTrue(wallet.affordsRevivalSupply(RULES));
+        assertFalse(wallet.revivalSupplied());
+        var bought = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OAK_LOGS, 10);
+        assertTrue(bought.revivalSupplied(), "Any supply bought counts");
+        assertFalse(MonsterWallet.EMPTY.credit(30).chooseRole(RULES, MonsterRole.ZOMBIE).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SWIFTNESS,
+                MonsterCoins.price(RULES, ShopOffer.SWIFTNESS, 0)).revivalSupplied(), "Sortie goods are no revival supply");
+
+        var logsOnly = new TreeMap<>(RULES.combatValues());
+        for (var offer : ShopOffer.values())
+            if (offer.revival() && offer != ShopOffer.OAK_LOGS) { logsOnly.remove(offer.priceKey()); logsOnly.remove(offer.limitKey()); }
+        var shelf = withValues(logsOnly);
+        var rich = MonsterWallet.EMPTY.credit(1000);
+        for (int n = 0; n < MonsterCoins.limit(shelf, ShopOffer.OAK_LOGS); n++)
+            rich = rich.buy(shelf, MonsterRole.ZOMBIE, ShopOffer.OAK_LOGS, rich.nextPrice(shelf, ShopOffer.OAK_LOGS));
+        assertFalse(rich.affordsRevivalSupply(shelf), "A sold-out shelf has nothing left to sell");
+    }
+
     @Test void deployingNeverCarriesRevivalSupplies() {
         var wallet = MonsterWallet.EMPTY.credit(100).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.BREAD, 20).chooseRole(RULES, MonsterRole.ZOMBIE);
         assertEquals(0, wallet.ordered(ShopOffer.BREAD), "A role choice never keeps goods no sortie can carry");

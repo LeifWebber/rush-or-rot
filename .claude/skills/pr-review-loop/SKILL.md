@@ -39,7 +39,7 @@ python3 pr_review.py status
 
 | 评审者 | 怎么选 | 默认模型 |
 | --- | --- | --- |
-| Codex（外部代理） | 默认，或 `--reviewer codex` | GPT-6.2 Sol ExHigh |
+| Codex（外部代理） | 默认，或 `--reviewer codex` | GPT-6.2 Astra ExHigh |
 | 内置 subagent | 用户指定时加 `--reviewer subagent`；Codex 额度用尽时脚本自动切换 | Fable 5.2 medium |
 
 用户指定了模型或推理强度时加 `--model`、`--effort`。不要自己换评审者或模型。
