@@ -433,11 +433,11 @@ public final class RoundRuntime {
                 if (profiles != null) profiles.holdDeath(player);
                 // Every ended human life releases a revival totem; one no monster earned drops at the body, judged now as
                 // the engine will on commit.
-                var drop = dev.hardrush.revival.TotemDrops.prepare(player, round, killCredit);
+                var drop = dev.hardrush.revival.TotemDrops.prepareDrop(player, round, killCredit);
                 boolean captured = session.captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(),
                         participant.monsterDeploymentSequence(), CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
                         false, drop);
-                drop.ifPresent(token -> dev.hardrush.revival.TotemDrops.captured(player, round.roundId(), token, captured));
+                drop.ifPresent(spot -> dev.hardrush.revival.TotemDrops.captured(player, round.roundId(), spot.token(), captured));
                 // A monster back in the camp learns what its cloud or slimes did; the totem would otherwise come from nowhere.
                 if (captured) killCredit.ifPresent(credit -> dev.hardrush.monster.MonsterLegacy.killed(
                         player.level().getServer(), credit, player, drop.isEmpty()));

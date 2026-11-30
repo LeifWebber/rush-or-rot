@@ -136,6 +136,37 @@ class RulesConfigTest {
         assertThrows(IllegalArgumentException.class, () -> rules("26.3", "bad\uD800", Map.of("health", 20.0), 30_000, 600_000, 30_000));
     }
 
+    @Test void looseTotemExpiryDefaultsArriveWithTheEconomyAndStayWithinTheBounds() {
+        var rules = RulesConfig.defaults();
+        assertEquals(900_000, rules.combatValues().get(dev.hardrush.core.round.TotemExpiry.EXPIRE_KEY));
+        assertEquals(128, rules.combatValues().get(dev.hardrush.core.round.TotemExpiry.RADIUS_KEY));
+        assertEquals(300_000, rules.combatValues().get(dev.hardrush.core.round.TotemExpiry.EXTEND_MAX_KEY));
+        assertEquals(900_000_000_000L, dev.hardrush.core.round.TotemExpiry.expireNanos(rules));
+        assertEquals(128, dev.hardrush.core.round.TotemExpiry.attendRadius(rules));
+        assertEquals(300_000_000_000L, dev.hardrush.core.round.TotemExpiry.extendMaxNanos(rules));
+        assertTrue(rules.combatValues().size() <= 256, "Every default still fits the rules' bound: " + rules.combatValues().size());
+        assertSame(rules, rules.withEconomyDefaults(), "Current rules already carry them");
+        // Pending rules stored before the keys gain them once, keeping an operator's value.
+        var values = new java.util.TreeMap<>(rules.combatValues());
+        values.remove(dev.hardrush.core.round.TotemExpiry.EXPIRE_KEY);
+        values.remove(dev.hardrush.core.round.TotemExpiry.RADIUS_KEY);
+        values.put(dev.hardrush.core.round.TotemExpiry.EXTEND_MAX_KEY, 60_000.0);
+        var stored = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        var upgraded = stored.withEconomyDefaults();
+        assertEquals(900_000, upgraded.combatValues().get(dev.hardrush.core.round.TotemExpiry.EXPIRE_KEY));
+        assertEquals(128, upgraded.combatValues().get(dev.hardrush.core.round.TotemExpiry.RADIUS_KEY));
+        assertEquals(60_000, upgraded.combatValues().get(dev.hardrush.core.round.TotemExpiry.EXTEND_MAX_KEY));
+        // A round stored before the keys reads the defaults.
+        assertEquals(128, dev.hardrush.core.round.TotemExpiry.attendRadius(stored));
+        assertEquals(900_000_000_000L, dev.hardrush.core.round.TotemExpiry.expireNanos(stored));
+        for (double invalid : new double[] {0, 1.5, 30_000_001}) {
+            assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.hardrush.core.round.TotemExpiry.RADIUS_KEY, invalid)));
+        }
+        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.hardrush.core.round.TotemExpiry.EXPIRE_KEY, 0.0)));
+        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.hardrush.core.round.TotemExpiry.EXTEND_MAX_KEY, 1.5)));
+    }
+
     @Test void fileReloadOnlyAppliesValidatedNextRoundRules() throws IOException {
         RulesConfig active = RulesConfig.defaults();
         var pending = new RulesConfigFile(active);

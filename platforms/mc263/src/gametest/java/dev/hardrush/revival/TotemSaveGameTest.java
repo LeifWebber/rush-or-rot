@@ -264,7 +264,8 @@ public final class TotemSaveGameTest {
             for (var tag : List.of("B", "L", "M")) {
                 var token = h.drops.get(tag);
                 test.assertValueEqual(registry.get(token), new LooseTotem(c.get(tag).id(), 1, LooseTotem.Source.HUMAN,
-                        Optional.of(c.get("K").id()), registry.get(token).droppedAtChallengeNanos()), "Registered for others to take: " + tag);
+                        Optional.of(c.get("K").id()), registry.get(token).droppedAtChallengeNanos(), registry.get(token).place()),
+                        "Registered for others to take: " + tag);
                 test.assertFalse(h.session.totemSaveDropInFlight(token), "No longer in flight: " + tag);
                 test.assertTrue(floorTotems(f, c.get(tag).player()).stream().anyMatch(item -> RevivalTotems.dropToken(item.getItem())
                         .equals(Optional.of(token))), "It still lies in the world: " + tag);

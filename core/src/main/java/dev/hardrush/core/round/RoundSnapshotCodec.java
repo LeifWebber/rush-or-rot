@@ -16,9 +16,12 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 20;
+    static final int SCHEMA = 21;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
+
+    /** Stands in for the place a schema 10–20 entry never recorded, only to validate the entry before dropping it. */
+    private static final TotemPlace LEGACY_PLACE = new TotemPlace("legacy", 0, 0, 0);
 
     private RoundSnapshotCodec() {}
 
@@ -66,6 +69,11 @@ public final class RoundSnapshotCodec {
                 out.writeBoolean(totem.killer().isPresent());
                 if (totem.killer().isPresent()) writeUuid(out, totem.killer().get());
                 out.writeLong(totem.droppedAtChallengeNanos());
+                // Schema 21: where it lies, and when someone was last near it once it expired.
+                writeText(out, totem.place().dimension());
+                out.writeInt(totem.place().x()); out.writeInt(totem.place().y()); out.writeInt(totem.place().z());
+                out.writeBoolean(totem.attendedAtChallengeNanos().isPresent());
+                if (totem.attendedAtChallengeNanos().isPresent()) out.writeLong(totem.attendedAtChallengeNanos().getAsLong());
             }
             // Only lives that have shown some threat are written, after everything older schemas held.
             var threats = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
@@ -105,6 +113,8 @@ public final class RoundSnapshotCodec {
                     .filter(id -> snapshot.participants().get(id).shelterWaived()).toList();
             out.writeInt(waived.size());
             for (var id : waived) writeUuid(out, id);
+            // Schema 21: the witch's stock of returned totems.
+            out.writeInt(snapshot.witchTotemStock());
             out.flush();
             if (bytes.size() > MAX_BYTES) throw new IllegalArgumentException("Snapshot exceeds size limit");
             return bytes.toByteArray();
@@ -220,8 +230,11 @@ public final class RoundSnapshotCodec {
                 UUID winner = in.readBoolean() ? readUuid(in) : null;
                 result = new RoundResult(kind, winner, readText(in, 4096));
             }
-            // Schemas 1–9 predate dropped revival totems: nothing lies in the world.
+            // Schemas 1–9 predate dropped revival totems: nothing lies in the world. Schemas 10–20 recorded no place:
+            // their entries are read and dropped, so those totems can no longer be taken, and the platform's sweep
+            // removes the entities their tokens name (issue #110; the mod was in development, losing them was accepted).
             var looseTotems = new LinkedHashMap<UUID, LooseTotem>();
+            var unplaced = new java.util.HashSet<UUID>();
             if (schema >= 10) {
                 int loose = in.readInt();
                 if (loose < 0 || loose > LooseTotem.MAX_REGISTERED) throw new IOException("Invalid loose totem count");
@@ -232,7 +245,15 @@ public final class RoundSnapshotCodec {
                     // Schemas 10–11 only dropped totems at a human's attack, always naming the killer.
                     LooseTotem.Source source = schema >= 12 ? LooseTotem.Source.valueOf(readText(in, 64)) : LooseTotem.Source.HUMAN;
                     java.util.Optional<UUID> killer = schema < 12 || in.readBoolean() ? java.util.Optional.of(readUuid(in)) : java.util.Optional.empty();
-                    var totem = new LooseTotem(victim, victimLife, source, killer, in.readLong());
+                    long droppedAt = in.readLong();
+                    if (schema < 21) {
+                        if (looseTotems.containsKey(token) || !unplaced.add(token)) throw new IOException("Duplicate loose totem token");
+                        new LooseTotem(victim, victimLife, source, killer, droppedAt, LEGACY_PLACE); // Still validated.
+                        continue;
+                    }
+                    var place = new TotemPlace(readText(in, TotemPlace.MAX_DIMENSION_LENGTH * 4), in.readInt(), in.readInt(), in.readInt());
+                    var attended = in.readBoolean() ? java.util.OptionalLong.of(in.readLong()) : java.util.OptionalLong.empty();
+                    var totem = new LooseTotem(victim, victimLife, source, killer, droppedAt, place, attended);
                     if (looseTotems.put(token, totem) != null) throw new IOException("Duplicate loose totem token");
                 }
             }
@@ -314,6 +335,9 @@ public final class RoundSnapshotCodec {
                     players.put(playerId, p.waiveShelter());
                 }
             }
+            // Schemas 1–20 predate the witch's totem trade: she holds none.
+            int witchTotemStock = schema >= 21 ? in.readInt() : 0;
+            if (witchTotemStock < 0) throw new IOException("Invalid witch totem stock");
             if (in.available() != 0) throw new IOException("Trailing snapshot data");
             if (remaining < 0) throw new IOException("Invalid remaining phase time");
             // Schemas 1–4 stored the configured (formerly ten-minute) success timer.
@@ -324,7 +348,7 @@ public final class RoundSnapshotCodec {
                 remaining = Math.max(0, remaining - removedMillis * 1_000_000L);
             }
             return new RoundSnapshot(id, sequence, seed, version, rules, phase, pause, challenge, remaining,
-                    players, clean, uncertain, result, looseTotems, adminPaused);
+                    players, clean, uncertain, result, looseTotems, adminPaused, witchTotemStock);
         } catch (IOException | IllegalArgumentException invalid) {
             throw new IllegalArgumentException("Invalid round snapshot", invalid);
         }
@@ -359,6 +383,7 @@ public final class RoundSnapshotCodec {
         writeText(out, wallet.parked());
         out.writeByte(ticketCode(wallet.creeperTicket()));
         out.writeLong(wallet.sortieInvestment());
+        out.writeInt(wallet.netSpent());
     }
 
     private static MonsterWallet readWallet(DataInputStream in, int schema) throws IOException {
@@ -431,8 +456,10 @@ public final class RoundSnapshotCodec {
         }
         // Sortie investment (kill spoils) first appears in schema 19.
         long investment = schema >= 19 ? in.readLong() : 0;
+        // Net spending (the witch's totem trade) first appears in schema 21: older wallets start from nothing.
+        int netSpent = schema >= 21 ? in.readInt() : 0;
         return new MonsterWallet(coins, chosen, counts.get(0), counts.get(1), counts.get(2),
-                gear.get(0), gear.get(1), serial, damage, parked, ticket, investment);
+                gear.get(0), gear.get(1), serial, damage, parked, ticket, investment, netSpent);
     }
 
     /** A creeper ticket's stable stored code, independent of the enum's declaration order. */

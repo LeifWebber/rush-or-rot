@@ -28,7 +28,7 @@ class RoundSnapshotCodecMigrationTest {
                 var snapshot = new RoundSnapshot(ROUND, 1, 1, 7, rules, phase, PauseReason.SETTLED, 123, remaining * 1_000_000,
                         Map.of(), true, false, new RoundResult(RoundResult.Kind.COMPLETED, null, "verified old finish"));
                 // Without participants v4 has the same layout up to the result, but the old timer semantics.
-                var bytes = withoutLooseTotems(RoundSnapshotCodec.encode(snapshot));
+                var bytes = withoutLooseTotems(withoutStock(RoundSnapshotCodec.encode(snapshot)));
                 ByteBuffer.wrap(bytes).putInt(4, 4);
                 var migrated = RoundSnapshotCodec.decode(bytes);
                 assertEquals(Math.max(0, remaining - 420_000), migrated.remainingPhaseMillis());
@@ -79,7 +79,7 @@ class RoundSnapshotCodecMigrationTest {
         assertEquals(3, active.lifeSequence());
         assertTrue(active.monsterSkillReadyAtMillis().isEmpty());
         byte[] upgraded = RoundSnapshotCodec.encode(migrated);
-        assertEquals(20, ByteBuffer.wrap(upgraded).getInt(4));
+        assertEquals(21, ByteBuffer.wrap(upgraded).getInt(4));
         assertEquals(migrated, RoundSnapshotCodec.decode(upgraded));
     }
 
@@ -188,7 +188,7 @@ class RoundSnapshotCodecMigrationTest {
 
         var paid = withTotems(Map.of(), wallet.credit(40).unlockCreeper(40));
         byte[] encoded = RoundSnapshotCodec.encode(paid);
-        assertEquals(20, ByteBuffer.wrap(encoded).getInt(4));
+        assertEquals(21, ByteBuffer.wrap(encoded).getInt(4));
         var decoded = RoundSnapshotCodec.decode(encoded);
         assertEquals(paid, decoded);
         assertEquals(CreeperTicket.PLAIN, decoded.participants().get(VICTIM).wallet().creeperTicket());
@@ -199,7 +199,7 @@ class RoundSnapshotCodecMigrationTest {
         var wallet = new MonsterWallet(15, true, Map.of(), Map.of(), Map.of(), List.of(piece), List.of(), 1, Map.of(),
                 "parked-body", CreeperTicket.NONE, 12_345);
         byte[] v19 = RoundSnapshotCodec.encode(withTotems(Map.of(), wallet));
-        assertEquals(20, ByteBuffer.wrap(v19).getInt(4));
+        assertEquals(21, ByteBuffer.wrap(v19).getInt(4));
         var decoded = RoundSnapshotCodec.decode(v19).participants().get(VICTIM).wallet();
         assertEquals(wallet, decoded);
         assertEquals(12_345, decoded.sortieInvestment());
@@ -219,7 +219,7 @@ class RoundSnapshotCodecMigrationTest {
                     "parked-body", ticket, 5_000);
             var snapshot = withTotems(Map.of(), wallet);
             byte[] bytes = RoundSnapshotCodec.encode(snapshot);
-            assertEquals(20, ByteBuffer.wrap(bytes).getInt(4));
+            assertEquals(21, ByteBuffer.wrap(bytes).getInt(4));
             assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
             assertEquals(ticket, RoundSnapshotCodec.decode(bytes).participants().get(VICTIM).wallet().creeperTicket());
         }
@@ -232,15 +232,50 @@ class RoundSnapshotCodecMigrationTest {
         var unpaid = plain.useCreeperTicket();
         for (int at : new int[] {IN_BOUGHT, IN_ORDER, IN_ACTIVE, IN_PARKED_GOODS}) {
             // The human's empty wallet gets the charge too, with no ticket: it is dropped there.
-            assertEquals(withTotems(Map.of(), plain.struckByLightning()),
+            assertEquals(withTotems(Map.of(), unspent(plain.struckByLightning())),
                     RoundSnapshotCodec.decode(asSchemaNineteen(RoundSnapshotCodec.encode(withTotems(Map.of(), plain)), at)));
-            assertEquals(withTotems(Map.of(), unpaid),
+            assertEquals(withTotems(Map.of(), unspent(unpaid)),
                     RoundSnapshotCodec.decode(asSchemaNineteen(RoundSnapshotCodec.encode(withTotems(Map.of(), unpaid)), at)));
         }
         var held = RoundSnapshotCodec.decode(asSchemaNineteen(RoundSnapshotCodec.encode(withTotems(Map.of(), plain)), NOWHERE));
         assertEquals(CreeperTicket.PLAIN, held.participants().get(VICTIM).wallet().creeperTicket());
         assertEquals(1, held.participants().get(VICTIM).wallet().ordered(ShopOffer.POISON));
-        assertEquals(withTotems(Map.of(), plain), held);
+        assertEquals(withTotems(Map.of(), unspent(plain)), held);
+    }
+
+    /** {@code wallet} as a schema before 21 reads it: nothing net spent. */
+    private static MonsterWallet unspent(MonsterWallet wallet) {
+        return new MonsterWallet(wallet.coins(), wallet.roleChosen(), wallet.bought(), wallet.order(), wallet.active(),
+                wallet.gear(), wallet.activeGear(), wallet.nextGearSerial(), wallet.sortieDamage(), wallet.parked(),
+                wallet.creeperTicket(), wallet.sortieInvestment());
+    }
+
+    @Test void schemaTwentyReadsNoNetSpendingNoStockAndDropsEveryUnplacedTotem() {
+        var rules = RulesConfig.defaults();
+        var wallet = MonsterWallet.EMPTY.credit(80).chooseRole(rules, MonsterRole.CREEPER).unlockCreeper(35)
+                .buy(rules, MonsterRole.CREEPER, ShopOffer.POISON, 8);
+        assertEquals(43, wallet.netSpent());
+        var totems = new java.util.LinkedHashMap<UUID, LooseTotem>();
+        totems.put(new UUID(1, 0), byKiller(2, 800_000));
+        totems.put(new UUID(2, 0), byKiller(1, 100).attendedAt(500_000));
+        var current = withStock(withTotems(totems, wallet), 3);
+        byte[] v21 = RoundSnapshotCodec.encode(current);
+        assertEquals(21, ByteBuffer.wrap(v21).getInt(4));
+        assertEquals(current, RoundSnapshotCodec.decode(v21));
+        assertEquals(3, RoundSnapshotCodec.decode(v21).witchTotemStock());
+        assertEquals(43, RoundSnapshotCodec.decode(v21).participants().get(VICTIM).wallet().netSpent());
+
+        var migrated = RoundSnapshotCodec.decode(asOlderSchema(v21, 20, NOWHERE));
+        assertTrue(migrated.looseTotems().isEmpty(), "Entries without a place are dropped; the platform's sweep removes their entities");
+        assertEquals(0, migrated.witchTotemStock());
+        assertEquals(0, migrated.participants().get(VICTIM).wallet().netSpent());
+        assertEquals(withTotems(Map.of(), unspent(wallet)), migrated);
+    }
+
+    private static RoundSnapshot withStock(RoundSnapshot base, int stock) {
+        return new RoundSnapshot(base.roundId(), base.sequence(), base.seed(), base.version(), base.rules(), base.phase(),
+                base.pauseReason(), base.challengeNanos(), base.remainingPhaseNanos(), base.participants(), base.cleanShutdown(),
+                base.timingUncertain(), base.result(), base.looseTotems(), base.adminPaused(), stock);
     }
 
     /** Where {@link #asSchemaNineteen} adds the retired charged offer: a wallet offer map, its parked goods, or nowhere. */
@@ -253,11 +288,12 @@ class RoundSnapshotCodecMigrationTest {
     private static byte[] asSchemaNineteen(byte[] v20, int chargedAt) { return asOlderSchema(v20, 19, chargedAt); }
 
     /**
-     * The current encoding rewritten in the schema-18 or -19 layout: the creeper ticket as a flag followed by the parked
-     * goods, and, before 19, no key price after each gear item and no sortie investment.
+     * The current encoding rewritten in the schema-18, -19 or -20 layout. Before 21: no net spending after each wallet, no
+     * place or attendance after each loose totem, no witch's stock at the end. Before 20: the creeper ticket as a flag
+     * followed by the parked goods, and, before 19, no key price after each gear item and no sortie investment.
      */
-    private static byte[] asOlderSchema(byte[] v20, int schema, int chargedAt) {
-        var in = ByteBuffer.wrap(v20);
+    private static byte[] asOlderSchema(byte[] v21, int schema, int chargedAt) {
+        var in = ByteBuffer.wrap(v21);
         var out = new ByteArrayOutputStream();
         copy(in, out, 4 + 4 + 16 + 8 + 8 + 8);
         for (int i = 0; i < 3; i++) copyText(in, out); // Rules, phase, pause reason.
@@ -281,13 +317,26 @@ class RoundSnapshotCodecMigrationTest {
             }
             for (int n = copyInt(in, out); n > 0; n--) copy(in, out, 16 + 8 + 8 + 4);
             copyText(in, out);
-            out.write(in.get() != 0 ? 1 : 0); // The ticket, as a flag.
-            writeInt(out, chargedAt == IN_PARKED_GOODS ? 1 : 0);
-            if (chargedAt == IN_PARKED_GOODS) writeCharged(out);
+            if (schema >= 20) copy(in, out, 1);
+            else {
+                out.write(in.get() != 0 ? 1 : 0); // The ticket, as a flag.
+                writeInt(out, chargedAt == IN_PARKED_GOODS ? 1 : 0);
+                if (chargedAt == IN_PARKED_GOODS) writeCharged(out);
+            }
             if (schema >= 19) copy(in, out, 8); else in.getLong(); // The sortie investment.
+            in.getInt(); // Net spending.
             copy(in, out, 8);
         }
-        copy(in, out, in.remaining());
+        if (in.get(in.position()) != 0) throw new IllegalArgumentException("Only result-free fixtures are rewritten");
+        copy(in, out, 1);
+        for (int totems = copyInt(in, out); totems > 0; totems--) {
+            copy(in, out, 16 + 16 + 4); copyText(in, out);
+            if (copyBoolean(in, out)) copy(in, out, 16);
+            copy(in, out, 8);
+            in.position(in.position() + 4 + in.getInt(in.position()) + 12); // The place.
+            if (in.get() != 0) in.getLong(); // When someone was last near it.
+        }
+        copy(in, out, in.remaining() - 4); // Everything up to the witch's stock.
         byte[] older = out.toByteArray();
         ByteBuffer.wrap(older).putInt(4, schema);
         return older;
@@ -313,6 +362,12 @@ class RoundSnapshotCodecMigrationTest {
     }
 
     private static void copyText(ByteBuffer in, ByteArrayOutputStream out) { copy(in, out, copyInt(in, out)); }
+
+    private static boolean copyBoolean(ByteBuffer in, ByteArrayOutputStream out) {
+        boolean value = in.get(in.position()) != 0;
+        copy(in, out, 1);
+        return value;
+    }
 
     /** The schema-16 layout for these fixtures: simple wallets, optional loose totems, and empty trailing tables. */
     private static byte[] schemaSixteenFixture(RoundSnapshot snapshot) throws Exception {
@@ -353,6 +408,14 @@ class RoundSnapshotCodecMigrationTest {
 
     /** The v16 tail: the administrator's pause flag and the shelter-waiver count. */
     private static final int ADMIN_TAIL = 1 + 4;
+    /** The current tail: the v16 tail, then the v21 witch's stock. */
+    private static final int TAIL = ADMIN_TAIL + 4;
+
+    /** The current encoding without its trailing v21 witch's stock, which an empty stock writes as 0. */
+    private static byte[] withoutStock(byte[] v21) {
+        assertEquals(0, ByteBuffer.wrap(v21).getInt(v21.length - 4));
+        return java.util.Arrays.copyOf(v21, v21.length - 4);
+    }
 
     /** The current encoding without its trailing v16 pause flag and waiver count, which an unpaused round writes as 0. */
     private static byte[] withoutAdmin(byte[] v16) {
@@ -406,7 +469,7 @@ class RoundSnapshotCodecMigrationTest {
         ByteBuffer.wrap(v17).putInt(4, 17);
         assertEquals(new Sortie(java.util.Optional.of(KILLER), 3), RoundSnapshotCodec.decode(v17).participants().get(VICTIM).sortie());
         // Name the human as the hunter instead: a human is never out on a hunt.
-        int idAt = bytes.length - ADMIN_TAIL - (16 + 4 + 1 + 16 + 1);
+        int idAt = bytes.length - TAIL - (16 + 4 + 1 + 16 + 1);
         ByteBuffer.wrap(bytes).putLong(idAt, KILLER.getMostSignificantBits());
         ByteBuffer.wrap(bytes).putLong(idAt + 8, KILLER.getLeastSignificantBits());
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(bytes));
@@ -439,7 +502,7 @@ class RoundSnapshotCodecMigrationTest {
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
         assertEquals(record, RoundSnapshotCodec.decode(bytes).participants().get(KILLER).witch());
-        int countAt = bytes.length - ADMIN_TAIL - (4 + 4 + 16 + 1 + 4 + 1 + 4 + (4 + "bonusChest".length() + 4) + (4 + "bread".length() + 4));
+        int countAt = bytes.length - TAIL - (4 + 4 + 16 + 1 + 4 + 1 + 4 + (4 + "bonusChest".length() + 4) + (4 + "bread".length() + 4));
         assertEquals(1, ByteBuffer.wrap(bytes).getInt(countAt));
         int idAt = countAt + 4;
         ByteBuffer.wrap(bytes).putLong(idAt, 99);
@@ -453,12 +516,17 @@ class RoundSnapshotCodecMigrationTest {
         return java.util.Arrays.copyOf(v10, v10.length - 4);
     }
 
+    private static final TotemPlace PLACE = new TotemPlace("minecraft:overworld", 1, -2, 3);
+
     private static LooseTotem byKiller(int life, long at) {
-        return new LooseTotem(VICTIM, life, LooseTotem.Source.HUMAN, java.util.Optional.of(KILLER), at);
+        return new LooseTotem(VICTIM, life, LooseTotem.Source.HUMAN, java.util.Optional.of(KILLER), at, PLACE);
     }
 
-    /** One registered HUMAN entry in the current layout: token, victim, life, source text, killer flag, killer, time. */
-    private static final int HUMAN_ENTRY = 16 + 16 + 4 + (4 + "HUMAN".length()) + 1 + 16 + 8;
+    /** What schema 21 writes after an entry's time when nobody was near it: the place, and no attendance. */
+    private static final int PLACE_FIELDS = 4 + PLACE.dimension().length() + 4 + 4 + 4 + 1;
+
+    /** One registered HUMAN entry in the current layout: token, victim, life, source text, killer flag, killer, time, place. */
+    private static final int HUMAN_ENTRY = 16 + 16 + 4 + (4 + "HUMAN".length()) + 1 + 16 + 8 + PLACE_FIELDS;
 
     @Test void theLooseTotemRegistryRoundTripsInTokenOrderWithItsSourceAndKiller() {
         var high = new UUID(2, 0);
@@ -467,10 +535,11 @@ class RoundSnapshotCodecMigrationTest {
         var totems = new java.util.LinkedHashMap<UUID, LooseTotem>();
         totems.put(high, byKiller(2, 800_000));
         totems.put(low, byKiller(1, 100));
-        totems.put(unclaimed, new LooseTotem(VICTIM, 3, LooseTotem.Source.UNCLAIMED, java.util.Optional.empty(), 900_000));
+        totems.put(unclaimed, new LooseTotem(VICTIM, 3, LooseTotem.Source.UNCLAIMED, java.util.Optional.empty(), 900_000,
+                new TotemPlace("hardrush:round/the_nether", -400, 31, 7_000)).attendedAt(950_000));
         var snapshot = withTotems(totems);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
-        assertEquals(20, ByteBuffer.wrap(bytes).getInt(4));
+        assertEquals(21, ByteBuffer.wrap(bytes).getInt(4));
         var decoded = RoundSnapshotCodec.decode(bytes);
         assertEquals(snapshot, decoded);
         assertEquals(List.of(low, high, unclaimed), List.copyOf(decoded.looseTotems().keySet()), "Encoded sorted by token");
@@ -479,16 +548,16 @@ class RoundSnapshotCodecMigrationTest {
         assertArrayEquals(bytes, RoundSnapshotCodec.encode(withTotems(reordered)), "Deterministic regardless of insertion order");
     }
 
-    @Test void schemasTenAndElevenReadEveryEntryAsAHumansDropNamingItsKiller() throws Exception {
+    @Test void schemasTenAndElevenStillParseTheirEntriesButDropThemForWantOfAPlace() throws Exception {
         var token = new UUID(1, 0);
         byte[] v12 = withoutHuntLocks(withoutWitches(schemaSixteenFixture(withTotems(Map.of(token, byKiller(2, 700))))));
         // Drop the source text and the killer flag, which schema 12 added between the life and the killer.
-        int sourceAt = v12.length - 4 - HUMAN_ENTRY + 16 + 16 + 4;
+        int sourceAt = v12.length - 4 - (HUMAN_ENTRY - PLACE_FIELDS) + 16 + 16 + 4;
         byte[] v11 = new byte[v12.length - (4 + "HUMAN".length() + 1)];
         System.arraycopy(v12, 0, v11, 0, sourceAt);
         System.arraycopy(v12, sourceAt + 4 + "HUMAN".length() + 1, v11, sourceAt, v12.length - sourceAt - (4 + "HUMAN".length() + 1));
         ByteBuffer.wrap(v11).putInt(4, 11);
-        assertEquals(withTotems(Map.of(token, byKiller(2, 700))), RoundSnapshotCodec.decode(v11));
+        assertEquals(withTotems(Map.of()), RoundSnapshotCodec.decode(v11));
     }
 
     @Test void schemaNineAndEarlierReadAnEmptyRegistry() throws Exception {
@@ -497,7 +566,7 @@ class RoundSnapshotCodecMigrationTest {
         var migrated = RoundSnapshotCodec.decode(v9);
         assertTrue(migrated.looseTotems().isEmpty());
         assertEquals(withTotems(Map.of()), migrated);
-        assertEquals(20, ByteBuffer.wrap(RoundSnapshotCodec.encode(migrated)).getInt(4));
+        assertEquals(21, ByteBuffer.wrap(RoundSnapshotCodec.encode(migrated)).getInt(4));
         assertTrue(RoundSnapshotCodec.decode(schemaOneFixtureUnchecked()).looseTotems().isEmpty());
     }
 
@@ -525,11 +594,11 @@ class RoundSnapshotCodecMigrationTest {
         assertArrayEquals(bytes, RoundSnapshotCodec.encode(withLocks(plain, reordered)), "Deterministic regardless of insertion order");
         // The last lock's remaining time must stay positive.
         byte[] spent = bytes.clone();
-        ByteBuffer.wrap(spent).putLong(spent.length - ADMIN_TAIL - 4 - 4 - 8, 0);
+        ByteBuffer.wrap(spent).putLong(spent.length - TAIL - 4 - 4 - 8, 0);
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(spent));
         // A holder with no lock is never written.
         byte[] empty = bytes.clone();
-        ByteBuffer.wrap(empty).putInt(bytes.length - ADMIN_TAIL - 4 - 4 - 2 * (16 + 8) - 4, 0);
+        ByteBuffer.wrap(empty).putInt(bytes.length - TAIL - 4 - 4 - 2 * (16 + 8) - 4, 0);
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(empty));
     }
 
@@ -547,7 +616,7 @@ class RoundSnapshotCodecMigrationTest {
                 900_000, 0, Map.of(KILLER, killer), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        int idAt = bytes.length - ADMIN_TAIL - 4 - 4 - (16 + 16);
+        int idAt = bytes.length - TAIL - 4 - 4 - (16 + 16);
         assertEquals(KILLER.getMostSignificantBits(), ByteBuffer.wrap(bytes).getLong(idAt));
         ByteBuffer.wrap(bytes).putLong(idAt, 99);
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(bytes));
@@ -556,7 +625,7 @@ class RoundSnapshotCodecMigrationTest {
     @Test void corruptRegistryCountsAndDuplicatesAreRejected() {
         var token = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
         byte[] one = RoundSnapshotCodec.encode(withTotems(Map.of(token, byKiller(1, 5))));
-        int countAt = one.length - ADMIN_TAIL - (4 + 4 + HUMAN_ENTRY) - 4 - 4 - 4;
+        int countAt = one.length - TAIL - (4 + 4 + HUMAN_ENTRY) - 4 - 4 - 4;
         assertEquals(1, ByteBuffer.wrap(one).getInt(countAt));
         for (int count : new int[]{-1, LooseTotem.MAX_REGISTERED + 1, 2}) {
             byte[] corrupt = one.clone();
@@ -571,7 +640,7 @@ class RoundSnapshotCodecMigrationTest {
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(duplicate));
         // A negative drop time is not a valid entry either.
         byte[] negative = one.clone();
-        ByteBuffer.wrap(negative).putLong(one.length - ADMIN_TAIL - 4 - 4 - 4 - 4 - 8, -1);
+        ByteBuffer.wrap(negative).putLong(one.length - TAIL - 4 - 4 - 4 - 4 - PLACE_FIELDS - 8, -1);
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(negative));
     }
 

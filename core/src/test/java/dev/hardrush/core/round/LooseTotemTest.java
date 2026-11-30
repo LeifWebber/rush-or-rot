@@ -76,8 +76,13 @@ class LooseTotemTest {
         var lethal = new CombatEvent(round, UUID.randomUUID(), batch, 1, id, source, CombatEvent.classify(round, source),
                 "test:actual_lethal", Optional.empty(), Optional.empty(), 20, true, clock.now);
         return new RoundDeath(id, p.lifeSequence(), p.monsterDeploymentSequence(), Optional.of(lethal), source, false,
-                Optional.ofNullable(token));
+                Optional.ofNullable(token).map(t -> new TotemDropSpot(t, PLACE)));
     }
+
+    /** Where every drop of these tests lies; the engine keeps it as given. */
+    static final TotemPlace PLACE = new TotemPlace("minecraft:overworld", 10, 64, -20);
+
+    private static Optional<TotemDropSpot> spot(UUID token) { return Optional.of(new TotemDropSpot(token, PLACE)); }
 
     private RoundTransition batch(RoundEngine engine, RoundDeath... deaths) {
         return engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(deaths), null);
@@ -93,7 +98,7 @@ class LooseTotemTest {
 
     private Participant player(RoundEngine engine, UUID id) { return engine.view().participants().get(id); }
 
-    private LooseTotem byHuman(long at) { return new LooseTotem(victim, 1, LooseTotem.Source.HUMAN, Optional.of(killer), at); }
+    private LooseTotem byHuman(long at) { return new LooseTotem(victim, 1, LooseTotem.Source.HUMAN, Optional.of(killer), at, PLACE); }
 
     private static Optional<TotemDrop.Release> dropped(LooseTotem.Source source, UUID killer) {
         return Optional.of(new TotemDrop.Release.Dropped(source, Optional.ofNullable(killer)));
@@ -162,7 +167,7 @@ class LooseTotemTest {
             assertEquals(UNCLAIMED, TotemDrop.release(engine.view(), death), String.valueOf(credit));
             long at = engine.view().challengeNanos();
             apply(engine, batch(engine, death));
-            assertEquals(Map.of(token, new LooseTotem(victim, 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), at)),
+            assertEquals(Map.of(token, new LooseTotem(victim, 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), at, PLACE)),
                     engine.view().looseTotems());
             assertEquals(0, player(engine, killer).revivalCharges());
         }
@@ -242,12 +247,25 @@ class LooseTotemTest {
 
     // ---- Bound (守恒 1.3) ----
 
-    @Test void aRegisteredDropNeverExpiresWithinTheRound() {
+    @Test void withoutCoinsARegisteredDropNeverExpiresWithinTheRound() {
         var token = UUID.randomUUID();
-        var engine = dropped(token);
+        var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
+        values.keySet().removeIf(key -> key.startsWith("coin."));
+        var base = RulesConfig.defaults();
+        var noCoins = new RulesConfig(base.schemaVersion(), GameMode.HARDCORE, base.minecraftVersion(), base.difficulty(),
+                base.generationRule(), values, base.startCountdownMillis(), base.successCelebrationMillis(), base.failureDisplayMillis());
+        assertFalse(MonsterCoins.enabled(noCoins));
+        var players = new LinkedHashMap<UUID, Participant>();
+        for (var p : List.of(human(killer), human(victim), human(bystander))) players.put(p.id(), p);
+        var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 123, 0, noCoins, RoundPhase.RUNNING,
+                PauseReason.SERVER_STOPPED, 100, 0, players, true, false, null, Map.of(token, byHuman(100))), clock);
+        for (var p : players.values()) apply(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
         clock.seconds(3 * 3_600);
-        apply(engine, engine.proposeCheckpoint(UUID.randomUUID(), false));
+        var tick = engine.proposeTick(UUID.randomUUID(), Set.of());
+        assertEquals("TICK", tick.eventType());
+        apply(engine, tick);
         assertTrue(engine.view().looseTotem(token).isPresent(), "Still lying there hours later");
+        assertEquals(0, engine.view().witchTotemStock());
         apply(engine, pickup(engine, token, bystander));
         assertEquals(1, player(engine, bystander).revivalCharges());
     }
@@ -400,7 +418,7 @@ class LooseTotemTest {
         var engine = fixture(GameMode.HARDCORE, human(killer).addRevivalCharges(1), human(victim), monster(0));
         apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
         assertEquals(Optional.of(monster), TotemDrop.monsterKiller(engine.view(), killer, Optional.of(monsterHit())));
-        apply(engine, engine.proposeTotemSave(UUID.randomUUID(), round, killer, 1, Optional.of(monsterHit()), Optional.of(UUID.randomUUID())));
+        apply(engine, engine.proposeTotemSave(UUID.randomUUID(), round, killer, 1, Optional.of(monsterHit()), spot(UUID.randomUUID())));
         assertEquals(0, player(engine, killer).revivalCharges());
         assertEquals(ParticipantRole.HUMAN_ACTIVE, player(engine, killer).role());
         assertEquals(1, player(engine, monster).revivalCharges());
@@ -427,7 +445,7 @@ class LooseTotemTest {
         var engine = fixture(GameMode.HARDCORE, human(killer), human(victim).addRevivalCharges(2), human(bystander));
         clock.seconds(7);
         long at = engine.view().challengeNanos();
-        apply(engine, engine.proposeTotemSave(UUID.randomUUID(), round, victim, 1, Optional.of(humanHit(killer)), Optional.of(token)));
+        apply(engine, engine.proposeTotemSave(UUID.randomUUID(), round, victim, 1, Optional.of(humanHit(killer)), spot(token)));
         assertEquals(1, player(engine, victim).revivalCharges());
         assertEquals(ParticipantRole.HUMAN_ACTIVE, player(engine, victim).role());
         assertEquals(0, player(engine, killer).revivalCharges(), "The attacker earns nothing by itself");
@@ -445,7 +463,7 @@ class LooseTotemTest {
     @Test void onceTheSavedLifeEndsItsOwnerMayTakeTheTotem() {
         var token = UUID.randomUUID();
         var engine = fixture(GameMode.HARDCORE, human(killer), human(victim).addRevivalCharges(1), human(bystander));
-        apply(engine, engine.proposeTotemSave(UUID.randomUUID(), round, victim, 1, Optional.empty(), Optional.of(token)));
+        apply(engine, engine.proposeTotemSave(UUID.randomUUID(), round, victim, 1, Optional.empty(), spot(token)));
         assertEquals(LooseTotem.Source.UNCLAIMED, engine.view().looseTotems().get(token).source(), "The environment forced it out");
         apply(engine, batch(engine, death(engine, victim, null, UUID.randomUUID())));
         clock.seconds(RoundEngine.deployCooldownNanos(engine.view().rules()) / 1_000_000_000L + 1);
@@ -462,7 +480,7 @@ class LooseTotemTest {
                 AttackKind.TNT, AttackKind.END_CRYSTAL)) {
             var token = UUID.randomUUID();
             apply(engine, engine.proposeTotemSave(UUID.randomUUID(), round, victim, 1,
-                    Optional.of(origin(killer, ParticipantRole.HUMAN_ACTIVE, 1, 0, kind)), Optional.of(token)));
+                    Optional.of(origin(killer, ParticipantRole.HUMAN_ACTIVE, 1, 0, kind)), spot(token)));
             assertTrue(engine.view().looseTotems().containsKey(token), kind.name());
         }
         int registered = engine.view().looseTotems().size();
@@ -475,7 +493,7 @@ class LooseTotemTest {
                 Optional.of(new CombatOrigin(UUID.randomUUID(), UUID.randomUUID(),
                         new CombatActor(killer, ParticipantRole.HUMAN_ACTIVE, 1, 0), AttackKind.MELEE, Optional.empty(), List.of())),
                 Optional.of(humanHit(UUID.randomUUID())))) {
-            var save = engine.proposeTotemSave(UUID.randomUUID(), round, victim, 1, credit, Optional.of(UUID.randomUUID()));
+            var save = engine.proposeTotemSave(UUID.randomUUID(), round, victim, 1, credit, spot(UUID.randomUUID()));
             assertEquals("TOTEM_SAVE", save.eventType(), credit.toString());
             apply(engine, save);
             registered++;
@@ -492,7 +510,7 @@ class LooseTotemTest {
 
     @Test void aVoidSaveRegistersNoDrop() {
         var engine = fixture(GameMode.HARDCORE, human(killer), human(victim));
-        var save = engine.proposeTotemSave(UUID.randomUUID(), round, victim, 1, Optional.of(humanHit(killer)), Optional.of(UUID.randomUUID()));
+        var save = engine.proposeTotemSave(UUID.randomUUID(), round, victim, 1, Optional.of(humanHit(killer)), spot(UUID.randomUUID()));
         assertEquals("TOTEM_SAVE_VOID", save.eventType(), "No charge to spend");
         apply(engine, save);
         assertTrue(engine.view().looseTotems().isEmpty());
@@ -548,7 +566,7 @@ class LooseTotemTest {
 
     private void assertVoid(RoundEngine engine, UUID roundId, UUID playerId, int life, Optional<CombatOrigin> credit) {
         var before = engine.view();
-        var transition = assertDoesNotThrow(() -> engine.proposeTotemSave(UUID.randomUUID(), roundId, playerId, life, credit, Optional.of(UUID.randomUUID())));
+        var transition = assertDoesNotThrow(() -> engine.proposeTotemSave(UUID.randomUUID(), roundId, playerId, life, credit, spot(UUID.randomUUID())));
         assertEquals("TOTEM_SAVE_VOID", transition.eventType());
         assertEquals(before.participants(), transition.after().participants());
         apply(engine, transition);

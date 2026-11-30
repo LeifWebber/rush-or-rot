@@ -290,6 +290,12 @@ public record RulesConfig(
             "entry.lateShelterMillis", 300_000.0);
 
     /**
+     * Loose totems nobody takes return to the witch (issue #110): after 15 minutes of challenge time, extended while
+     * someone is within 128 blocks, but by at most 5 minutes. See {@link dev.hardrush.core.round.TotemExpiry}.
+     */
+    private static final Map<String, Double> TOTEM_DEFAULTS = dev.hardrush.core.round.TotemExpiry.DEFAULTS;
+
+    /**
      * Revision of the defaults that stored pending rules have been migrated to; rules stored before revisions were
      * recorded read as revision 1. A migration runs once, when pending rules are first read under a newer revision:
      * after that the revision is stored with them, so an operator may set any value again, an earlier default included.
@@ -349,7 +355,7 @@ public record RulesConfig(
     }
 
     /**
-     * Adds missing coin, worth and sortie values to stored pending rules and migrates them to the current
+     * Adds missing coin, worth, sortie and totem values to stored pending rules and migrates them to the current
      * {@link #DEFAULTS_REVISION} once; values an operator already set are otherwise kept.
      */
     public RulesConfig withEconomyDefaults() {
@@ -358,6 +364,7 @@ public record RulesConfig(
                 && WORTH_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
                 && SPOILS_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
                 && SORTIE_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
+                && TOTEM_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
                 && BOUNTY_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
                 && combatValues.keySet().stream().noneMatch(RulesConfig::retiredKey)) return this;
         var values = new TreeMap<>(combatValues);
@@ -373,6 +380,7 @@ public record RulesConfig(
         WORTH_DEFAULTS.forEach(values::putIfAbsent);
         SPOILS_DEFAULTS.forEach(values::putIfAbsent);
         SORTIE_DEFAULTS.forEach(values::putIfAbsent);
+        TOTEM_DEFAULTS.forEach(values::putIfAbsent);
         return new RulesConfig(schemaVersion, mode, minecraftVersion, difficulty, generationRule, values,
                 startCountdownMillis, successCelebrationMillis, failureDisplayMillis);
     }
@@ -580,6 +588,9 @@ public record RulesConfig(
             throw new IllegalArgumentException("盲盒概率以千分比表示，不能超过 1000: " + key);
         if (key.startsWith("coin.potionBox.") && key.endsWith("Seconds") && value > dev.hardrush.core.round.PotionBox.MAX_SECONDS)
             throw new IllegalArgumentException("盲盒效果时长不能超过 " + dev.hardrush.core.round.PotionBox.MAX_SECONDS + " 秒: " + key);
+        if (key.equals(dev.hardrush.core.round.TotemExpiry.RADIUS_KEY) && (value != Math.rint(value) || value > 30_000_000)) {
+            throw new IllegalArgumentException("图腾判定半径必须是不超过 30000000 的正整数格数: " + key);
+        }
         if (key.equals("zombie.summonMaxDistance") && value > 30_000_000) {
             throw new IllegalArgumentException("召唤距离超出有效世界范围");
         }

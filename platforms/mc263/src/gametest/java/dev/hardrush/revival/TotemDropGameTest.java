@@ -445,7 +445,8 @@ public final class TotemDropGameTest {
             TotemDrops.captured(late.player, s.roundId, accident, true);
             s.commit(() -> {
                 s.put(late.id(), late.name(), ParticipantRole.MONSTER_LOBBY, 1, 0, 0, true);
-                s.registry.put(accident, new LooseTotem(late.id(), 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), s.challenge));
+                s.registry.put(accident, new LooseTotem(late.id(), 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), s.challenge,
+                        TotemDrops.corePlace(where)));
             });
             String coordinates = Notices.format(TotemDrops.unclaimedLine(late.name(), where)).getString();
             test.assertTrue(coordinates.contains("主世界") && coordinates.contains("(" + BlockPos.containing(where.at()).getX() + ", "),
@@ -458,7 +459,8 @@ public final class TotemDropGameTest {
             TotemDrops.captured(late.player, s.roundId, again, true);
             s.commit(() -> {
                 s.put(late.id(), late.name(), ParticipantRole.MONSTER_LOBBY, 2, 0, 0, true);
-                s.registry.put(again, new LooseTotem(late.id(), 2, LooseTotem.Source.UNCLAIMED, Optional.empty(), s.challenge));
+                s.registry.put(again, new LooseTotem(late.id(), 2, LooseTotem.Source.UNCLAIMED, Optional.empty(), s.challenge,
+                        TotemDrops.corePlace(TotemDrops.place(late.player))));
             });
             test.assertValueEqual(human.chat().size(), 2, "Every unclaimed drop is told, not once a round");
 
@@ -525,7 +527,9 @@ public final class TotemDropGameTest {
         }
 
         void register(UUID token, UUID victim, int life, UUID killer) {
-            registry.put(token, new LooseTotem(victim, life, LooseTotem.Source.HUMAN, Optional.of(killer), challenge));
+            // The registered place is never read here; the entity's own stack says where it lies.
+            registry.put(token, new LooseTotem(victim, life, LooseTotem.Source.HUMAN, Optional.of(killer), challenge,
+                    new dev.hardrush.core.round.TotemPlace("minecraft:overworld", 0, 0, 0)));
         }
 
         Optional<CombatOrigin> melee(UUID attacker) {

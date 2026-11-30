@@ -1,0 +1,90 @@
+package dev.hardrush.core.round;
+
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * The witch's totem trade (issue #110): a camp monster that has spent enough at her ({@link MonsterWallet#netSpent})
+ * buys one revival totem from her stock ({@link RoundSnapshot#witchTotemStock}) for {@link #PRICE} coin, and then
+ * revives at the altar as any totem holder does. The stock is what loose totems nobody took left behind
+ * ({@link TotemExpiry}), so the trade moves a totem without creating one.
+ */
+public final class TotemTrade {
+    /**
+     * Net spending that opens the trade. A constant on purpose: the vanilla client draws the witch's trade window
+     * experience bar against the villager thresholds 10/70/150/250 ({@link #villagerLevel}), so this must be the last of
+     * them; a configurable value would let the bar and the rule disagree.
+     */
+    public static final int SPENT_THRESHOLD = 250;
+    /** Coins the totem costs. */
+    public static final int PRICE = 1;
+    /** Net spending at which each vanilla villager level (1 to 5) begins. */
+    private static final int[] LEVEL_SPENT = {0, 10, 70, 150, SPENT_THRESHOLD};
+
+    private TotemTrade() {}
+
+    /** The vanilla villager level (1 to 5) whose experience range holds {@code netSpent}. */
+    public static int villagerLevel(int netSpent) {
+        if (netSpent < 0) throw new IllegalArgumentException("Net spending is never negative");
+        int level = 1;
+        while (level < LEVEL_SPENT.length && netSpent >= LEVEL_SPENT[level]) level++;
+        return level;
+    }
+
+    /** Why the trade is not open to a player now. */
+    public enum Obstacle {
+        /** The round has no coin economy, or is not live (running, or a rescue still open). */
+        CLOSED,
+        /** The player is not a monster waiting in this round's camp. */
+        NOT_IN_CAMP,
+        /** The player already holds a revival totem: the altar comes first. */
+        HOLDS_TOTEM,
+        /** Not yet {@link #SPENT_THRESHOLD} net spent; see {@link Availability#spentShort}. */
+        SPENT_SHORT,
+        /** The witch has no totem in stock. */
+        OUT_OF_STOCK,
+        /** Fewer coins than {@link #PRICE}. */
+        NOT_ENOUGH_COINS
+    }
+
+    /**
+     * Whether a player could make the trade now.
+     *
+     * @param obstacles  everything standing in the way; empty when the trade is open
+     * @param spentShort coins still to spend before {@link Obstacle#SPENT_SHORT} lifts; 0 once reached
+     */
+    public record Availability(Set<Obstacle> obstacles, int spentShort) {
+        public Availability {
+            obstacles = Collections.unmodifiableSet(obstacles.isEmpty() ? EnumSet.noneOf(Obstacle.class) : EnumSet.copyOf(obstacles));
+            if (spentShort < 0 || (spentShort > 0) != obstacles.contains(Obstacle.SPENT_SHORT)) {
+                throw new IllegalArgumentException("Spending shortfall and its obstacle disagree");
+            }
+        }
+
+        public boolean available() { return obstacles.isEmpty(); }
+    }
+
+    /** Whether {@code playerId} could trade for a totem in {@code round} as committed; the engine decides by the same. */
+    public static Availability availability(RoundSnapshot round, UUID playerId) {
+        Objects.requireNonNull(round); Objects.requireNonNull(playerId);
+        var obstacles = EnumSet.noneOf(Obstacle.class);
+        boolean live = round.phase() == RoundPhase.RUNNING
+                || round.phase() == RoundPhase.RESCUE && round.remainingPhaseNanos() > 0;
+        if (!MonsterCoins.enabled(round.rules()) || !live) obstacles.add(Obstacle.CLOSED);
+        Participant player = round.participants().get(playerId);
+        int shortfall = 0;
+        if (player == null || player.role() != ParticipantRole.MONSTER_LOBBY) {
+            obstacles.add(Obstacle.NOT_IN_CAMP);
+        } else {
+            if (player.revivalEntitled()) obstacles.add(Obstacle.HOLDS_TOTEM);
+            shortfall = Math.max(0, SPENT_THRESHOLD - player.wallet().netSpent());
+            if (shortfall > 0) obstacles.add(Obstacle.SPENT_SHORT);
+            if (player.wallet().coins() < PRICE) obstacles.add(Obstacle.NOT_ENOUGH_COINS);
+        }
+        if (round.witchTotemStock() == 0) obstacles.add(Obstacle.OUT_OF_STOCK);
+        return new Availability(obstacles, shortfall);
+    }
+}

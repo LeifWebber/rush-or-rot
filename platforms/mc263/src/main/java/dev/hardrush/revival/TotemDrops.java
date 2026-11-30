@@ -5,6 +5,8 @@ import dev.hardrush.core.round.LooseTotem;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.RoundSnapshot;
+import dev.hardrush.core.round.TotemDropSpot;
+import dev.hardrush.core.round.TotemPlace;
 import dev.hardrush.core.round.TotemDrop;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.round.RoundSession;
@@ -128,8 +130,13 @@ public final class TotemDrops {
      * kill is paid instead). A death below the world drops where the fall began ({@link #place}). The returned token is
      * pending until {@link #captured}.
      */
-    public static Optional<UUID> prepare(ServerPlayer victim, RoundSnapshot round, Optional<CombatOrigin> killCredit) {
+    public static Optional<TotemDropSpot> prepareDrop(ServerPlayer victim, RoundSnapshot round, Optional<CombatOrigin> killCredit) {
         return prepare(victim, round, killCredit, false);
+    }
+
+    /** {@link #prepareDrop}'s token alone. */
+    public static Optional<UUID> prepare(ServerPlayer victim, RoundSnapshot round, Optional<CombatOrigin> killCredit) {
+        return prepareDrop(victim, round, killCredit).map(TotemDropSpot::token);
     }
 
     /**
@@ -137,13 +144,18 @@ public final class TotemDrops {
      * a totem, by the same {@link TotemDrop#release} as a death, against the round as the session sees it now. The
      * returned token is pending until {@link #captured} and stays so while its save is in flight.
      */
-    public static Optional<UUID> prepareSave(ServerPlayer victim, Optional<CombatOrigin> killCredit) {
+    public static Optional<TotemDropSpot> prepareSaveDrop(ServerPlayer victim, Optional<CombatOrigin> killCredit) {
         var drops = INSTANCES.get(victim.level().getServer());
         var round = drops == null ? null : drops.access.view().orElse(null);
         return round == null ? Optional.empty() : prepare(victim, round, killCredit, true);
     }
 
-    private static Optional<UUID> prepare(ServerPlayer victim, RoundSnapshot round, Optional<CombatOrigin> killCredit, boolean save) {
+    /** {@link #prepareSaveDrop}'s token alone. */
+    public static Optional<UUID> prepareSave(ServerPlayer victim, Optional<CombatOrigin> killCredit) {
+        return prepareSaveDrop(victim, killCredit).map(TotemDropSpot::token);
+    }
+
+    private static Optional<TotemDropSpot> prepare(ServerPlayer victim, RoundSnapshot round, Optional<CombatOrigin> killCredit, boolean save) {
         var drops = INSTANCES.get(victim.level().getServer());
         var participant = round.participants().get(victim.getUUID());
         if (drops == null || participant == null) return Optional.empty();
@@ -153,7 +165,13 @@ public final class TotemDrops {
         var place = place(victim);
         drops.pending.put(token, new Pending(round.roundId(), victim.getUUID(), participant.lifeSequence(), save, place));
         drops.unspawned.put(token, place);
-        return Optional.of(token);
+        return Optional.of(new TotemDropSpot(token, corePlace(place)));
+    }
+
+    /** The engine's record of {@code place}: the level's key and the block the totem lies in. */
+    static TotemPlace corePlace(Place place) {
+        var at = net.minecraft.core.BlockPos.containing(place.at());
+        return new TotemPlace(place.level().dimension().identifier().toString(), at.getX(), at.getY(), at.getZ());
     }
 
     /**

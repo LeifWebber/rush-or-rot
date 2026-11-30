@@ -69,7 +69,7 @@ class DeathBatchRevivalTest {
     private RoundDeath dropping(RoundEngine engine, UUID victim, CombatOrigin credit, UUID token) {
         var p = engine.view().participants().get(victim);
         return new RoundDeath(victim, p.lifeSequence(), p.monsterDeploymentSequence(), Optional.of(lethal(victim, credit)),
-                Optional.ofNullable(credit), false, Optional.of(token));
+                Optional.ofNullable(credit), false, Optional.of(new TotemDropSpot(token, LooseTotemTest.PLACE)));
     }
     private RoundTransition batch(RoundEngine engine, RoundDeath... deaths) {
         return engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(deaths), null);
@@ -91,7 +91,7 @@ class DeathBatchRevivalTest {
             assertTrue(engine.committed().looseTotems().isEmpty(), "Wait for durable commit");
             apply(engine, transition);
             assertEquals(2, engine.view().participants().get(human).revivalCharges(), kind.toString());
-            assertEquals(new LooseTotem(other, 1, LooseTotem.Source.HUMAN, Optional.of(human), engine.view().challengeNanos()),
+            assertEquals(new LooseTotem(other, 1, LooseTotem.Source.HUMAN, Optional.of(human), engine.view().challengeNanos(), LooseTotemTest.PLACE),
                     engine.view().looseTotems().get(token));
             assertEquals(ParticipantRole.HUMAN_ACTIVE, engine.view().participants().get(human).role());
             assertEquals(0, engine.view().participants().get(other).revivalCharges());
@@ -173,7 +173,7 @@ class DeathBatchRevivalTest {
                 origin(human, ParticipantRole.HUMAN_ACTIVE, AttackKind.ARROW))) {
             var engine = fixture(GameMode.HARDCORE, human(human, true), human(other, true));
             var token = UUID.randomUUID();
-            apply(engine, batch(engine, creditedDeath(engine, other, null, attacker).withDropToken(token)));
+            apply(engine, batch(engine, creditedDeath(engine, other, null, attacker).withDrop(new TotemDropSpot(token, LooseTotemTest.PLACE))));
             assertEquals(Optional.of(human), engine.view().looseTotems().get(token).killer(), attacker.kind().toString());
             assertEquals(0, engine.view().participants().get(human).revivalCharges(), attacker.kind().toString());
         }
@@ -213,13 +213,13 @@ class DeathBatchRevivalTest {
         var human = fixture(GameMode.HARDCORE, human(this.human, true), human(other, true));
         var token = UUID.randomUUID();
         apply(human, batch(human, creditedDeath(human, other, null, origin(this.human, ParticipantRole.HUMAN_ACTIVE, AttackKind.MELEE))
-                .withDropToken(token)));
+                .withDrop(new TotemDropSpot(token, LooseTotemTest.PLACE))));
         assertTrue(human.view().looseTotems().containsKey(token));
         // The victim's own earlier hit (vanilla: the last player was themself) earns nothing and drops unclaimed.
         var self = fixture(GameMode.HARDCORE, human(this.human, true), human(other, true));
         var own = UUID.randomUUID();
         apply(self, batch(self, creditedDeath(self, other, null, origin(other, ParticipantRole.HUMAN_ACTIVE, AttackKind.ARROW))
-                .withDropToken(own)));
+                .withDrop(new TotemDropSpot(own, LooseTotemTest.PLACE))));
         assertEquals(LooseTotem.Source.UNCLAIMED, self.view().looseTotems().get(own).source());
         assertEquals(0, self.view().participants().get(other).revivalCharges());
         assertEquals(0, self.view().participants().get(this.human).revivalCharges());

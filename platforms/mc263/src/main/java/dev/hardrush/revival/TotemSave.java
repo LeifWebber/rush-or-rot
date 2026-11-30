@@ -2,6 +2,7 @@ package dev.hardrush.revival;
 
 import dev.hardrush.combat.CombatRuntime;
 import dev.hardrush.core.combat.CombatOrigin;
+import dev.hardrush.core.round.TotemDropSpot;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.revival.TotemProjection.Holder;
 import dev.hardrush.revival.TotemProjection.Identity;
@@ -39,11 +40,11 @@ public final class TotemSave {
         /**
          * Books one in-place revival of {@code player}, whose held copy belongs to {@code life} of {@code round}
          * ({@code RoundSession.captureTotemSave}); {@code killCredit} is this lethal hit's credit, resolved as a death's
-         * would be, and {@code dropToken} the totem a human's hit forces out ({@link TotemDrops#prepareSave}). The
+         * would be, and {@code drop} the totem the hit forces out and where ({@link TotemDrops#prepareSaveDrop}). The
          * charges left once it commits (the committed balance minus every save in flight), or empty when the player
          * cannot be saved and nothing was booked.
          */
-        OptionalInt save(ServerPlayer player, UUID round, int life, Optional<CombatOrigin> killCredit, Optional<UUID> dropToken);
+        OptionalInt save(ServerPlayer player, UUID round, int life, Optional<CombatOrigin> killCredit, Optional<TotemDropSpot> drop);
     }
 
     private static final Map<MinecraftServer, Access> INSTANCES = new IdentityHashMap<>();
@@ -73,9 +74,9 @@ public final class TotemSave {
             if (identity.isEmpty()) continue;
             if (killCredit == null) killCredit = CombatRuntime.peekKillCredit(player.level(), player, source);
             // The save releases a totem exactly as this death would have (守恒 1.1): dropped unless a monster earned it.
-            var drop = TotemDrops.prepareSave(player, killCredit);
+            var drop = TotemDrops.prepareSaveDrop(player, killCredit);
             var left = access.save(player, identity.get().round(), identity.get().life(), killCredit, drop);
-            drop.ifPresent(token -> TotemDrops.captured(player, identity.get().round(), token, left.isPresent()));
+            drop.ifPresent(spot -> TotemDrops.captured(player, identity.get().round(), spot.token(), left.isPresent()));
             // Cannot save: passed over like any item without DEATH_PROTECTION, so vanilla looks at the other hand.
             if (left.isEmpty()) continue;
             pop(player, stack, source, killCredit, left.getAsInt());

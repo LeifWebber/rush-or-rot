@@ -18,6 +18,7 @@ import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.DragonDeathArbiter;
 import dev.hardrush.core.round.RoundDeath;
+import dev.hardrush.core.round.TotemDropSpot;
 import dev.hardrush.core.combat.CombatEvent;
 import dev.hardrush.core.combat.CombatOrigin;
 import dev.hardrush.core.combat.CombatEventCodec;
@@ -317,21 +318,21 @@ public final class RoundSession implements AutoCloseable {
     }
 
     /**
-     * As above; {@code dropToken} names the revival totem the adapter is dropping at this death
-     * ({@link RoundDeath#dropToken}). Returns whether the death was taken into a batch: a refused death drops nothing.
+     * As above; {@code drop} names the revival totem the adapter is dropping at this death, and where
+     * ({@link RoundDeath#drop}). Returns whether the death was taken into a batch: a refused death drops nothing.
      * The batch may commit before this returns when it closes at once and the write completes on this thread.
      */
     public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
-            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<UUID> dropToken) {
+            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop) {
         return captureDeath(roundId, playerId, lifeSequence, deploymentSequence, batchId, killCredit, recentlyHurtByPlayer,
-                dropToken, Optional.empty());
+                drop, Optional.empty());
     }
 
     /** As above; {@code detonation} is present when a deployed creeper died in its own blast ({@link RoundDeath#detonation}). */
     public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
-            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<UUID> dropToken,
+            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop,
             Optional<RoundDeath.Detonation> detonation) {
-        Objects.requireNonNull(killCredit); Objects.requireNonNull(dropToken); Objects.requireNonNull(detonation);
+        Objects.requireNonNull(killCredit); Objects.requireNonNull(drop); Objects.requireNonNull(detonation);
         if (engine == null || stopping || state != State.OPEN || !roundId.equals(engine.committed().roundId())
                 || engine.committed().result() != null || terminalQueued) return false;
         var participant = engine.committed().participants().get(playerId);
@@ -343,7 +344,7 @@ public final class RoundSession implements AutoCloseable {
         capturedDeaths.put(playerId, identity);
         UUID batch = batchId == null ? UUID.randomUUID() : batchId;
         var death = new RoundDeath(playerId, lifeSequence, deploymentSequence, Optional.empty(), killCredit, recentlyHurtByPlayer,
-                dropToken, detonation);
+                drop, detonation);
         boolean taken = deathBatches.computeIfAbsent(batch, ignored -> new LinkedHashMap<>()).putIfAbsent(playerId, death) == null;
         if (batchId == null) finishDamageBatch(roundId, batch);
         return taken;
@@ -359,13 +360,13 @@ public final class RoundSession implements AutoCloseable {
      * the competition is not locked, the player is the committed active human of {@code lifeSequence} and still has a
      * committed charge beyond the saves already in flight. The save then counts as in flight
      * ({@link #pendingTotemSaves}) until its event's commit callback, whether it commits, voids or fails.
-     * {@code dropToken} names the revival totem the adapter drops at the save unless a monster earned it
+     * {@code drop} names the revival totem the adapter drops at the save unless a monster earned it, and where
      * ({@code RoundEngine.proposeTotemSave}); it is {@linkplain #totemSaveDropInFlight in flight} for as long.
      */
     public boolean captureTotemSave(UUID roundId, UUID playerId, int lifeSequence, Optional<CombatOrigin> killCredit,
-            Optional<UUID> dropToken) {
+            Optional<TotemDropSpot> drop) {
         Objects.requireNonNull(roundId); Objects.requireNonNull(playerId); Objects.requireNonNull(killCredit);
-        Objects.requireNonNull(dropToken);
+        Objects.requireNonNull(drop);
         long now = clock.nanoTime();
         if (stopping || state != State.OPEN || !adaptersReady || adminBoundary != null
                 || shutdownBoundary != null && now > shutdownBoundary || events.size() >= EVENT_BUDGET
@@ -379,9 +380,9 @@ public final class RoundSession implements AutoCloseable {
         UUID eventId = UUID.randomUUID();
         // Counted before queueing: the event may apply and even commit inside enqueueAt.
         totemSaves.merge(key, 1, Integer::sum);
-        totemSaveEvents.put(eventId, new TotemSaveEvent(key, dropToken));
+        totemSaveEvents.put(eventId, new TotemSaveEvent(key, drop.map(TotemDropSpot::token)));
         boolean queued = enqueueAt(now, e -> {
-            try { return e.proposeTotemSave(eventId, roundId, playerId, lifeSequence, killCredit, dropToken); }
+            try { return e.proposeTotemSave(eventId, roundId, playerId, lifeSequence, killCredit, drop); }
             catch (RuntimeException error) { releaseTotemSave(eventId); throw error; }
         });
         if (!queued) releaseTotemSave(eventId);
@@ -1095,6 +1096,17 @@ public final class RoundSession implements AutoCloseable {
     private java.util.Set<UUID> stopAssemblyEligible;
     private final java.util.Set<UUID> restoredReady = new java.util.HashSet<>();
     public void assemblyGuard(java.util.function.Predicate<UUID> guard) { assemblyGuard = Objects.requireNonNull(guard); }
+
+    /**
+     * Drop tokens of loose totems someone is near right now (within {@code TotemExpiry.attendRadius}), asked once a
+     * second for the tick; an expired totem with someone near does not yet return to the witch.
+     */
+    private java.util.function.Supplier<java.util.Set<UUID>> totemAttendance = java.util.Set::of;
+    // TODO: [Refactor] nothing calls this yet, so every tick reports nobody near any totem and expired totems return at
+    // once; the platform's radius check (issue #110, next task) installs the real supplier here.
+    public void totemAttendance(java.util.function.Supplier<java.util.Set<UUID>> attendance) {
+        totemAttendance = Objects.requireNonNull(attendance);
+    }
     /** Per-player reservation begins only after the final native position proof has been accepted. */
     public boolean admissionReserved(UUID id) {
         if (pendingTransition == null) return false;
@@ -1564,7 +1576,7 @@ public final class RoundSession implements AutoCloseable {
             if (adaptersReady) {
                 var eligible = assemblyGuard == null ? null : engine.committed().participants().keySet().stream()
                         .filter(assemblyGuard).collect(java.util.stream.Collectors.toSet());
-                submit(eligible == null ? engine.proposeAdmissionTick(UUID.randomUUID()) : engine.proposeAdmissionTick(UUID.randomUUID(), eligible));
+                submit(engine.proposeAdmissionTick(UUID.randomUUID(), eligible, java.util.Set.copyOf(totemAttendance.get())));
             }
             else submit(engine.proposeCheckpoint(UUID.randomUUID(), false));
         }

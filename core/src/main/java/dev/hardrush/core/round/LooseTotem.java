@@ -2,20 +2,26 @@ package dev.hardrush.core.round;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 
 /**
  * A revival totem lying in the world (docs/plan/复生图腾守恒.md 1.1 to 1.4): released by a human life that ended, or by
  * a revival totem that saved one, and not paid to a monster. The snapshot's registry, keyed by the platform's drop
- * token, is the only proof the entity may be picked up. A registered totem never expires; the round's end clears it.
+ * token, is the only proof the entity may be picked up. In a coin round a totem nobody takes returns to the witch once
+ * it expires ({@link TotemExpiry}); otherwise it never expires, and the round's end clears it.
  *
  * @param victim whose death, or used revival totem, released it: its owner
  * @param victimLife the victim's human life that ended, or that the totem saved
  * @param source a human's qualifying attack, or anything else ({@link Source#UNCLAIMED})
  * @param killer the credited human attacker, present exactly for {@link Source#HUMAN}; it earns nothing by itself
  * @param droppedAtChallengeNanos challenge time of the death batch or totem save that registered it
+ * @param place where the platform dropped it; a void return may since have moved the entity, which is accepted
+ * @param attendedAtChallengeNanos the latest challenge time, after it expired, at which the platform reported someone
+ *                                 near it; empty until then
  */
-public record LooseTotem(UUID victim, int victimLife, Source source, Optional<UUID> killer, long droppedAtChallengeNanos) {
+public record LooseTotem(UUID victim, int victimLife, Source source, Optional<UUID> killer, long droppedAtChallengeNanos,
+                         TotemPlace place, OptionalLong attendedAtChallengeNanos) {
     /** Registry bound; registering beyond it evicts the oldest entry instead of failing. */
     public static final int MAX_REGISTERED = 1024;
 
@@ -29,8 +35,23 @@ public record LooseTotem(UUID victim, int victimLife, Source source, Optional<UU
 
     public LooseTotem {
         Objects.requireNonNull(victim); Objects.requireNonNull(source); Objects.requireNonNull(killer);
+        Objects.requireNonNull(place); Objects.requireNonNull(attendedAtChallengeNanos);
         if (victimLife < 0 || droppedAtChallengeNanos < 0) throw new IllegalArgumentException("Invalid loose totem");
         if (killer.isPresent() != (source == Source.HUMAN)) throw new IllegalArgumentException("Only a human's drop has a killer");
+        if (attendedAtChallengeNanos.isPresent() && attendedAtChallengeNanos.getAsLong() < droppedAtChallengeNanos) {
+            throw new IllegalArgumentException("A loose totem is attended only after it was dropped");
+        }
+    }
+
+    /** A freshly registered totem nobody has been reported near yet. */
+    public LooseTotem(UUID victim, int victimLife, Source source, Optional<UUID> killer, long droppedAtChallengeNanos,
+                      TotemPlace place) {
+        this(victim, victimLife, source, killer, droppedAtChallengeNanos, place, OptionalLong.empty());
+    }
+
+    /** The same totem, with someone reported near it at {@code challengeNanos}. */
+    public LooseTotem attendedAt(long challengeNanos) {
+        return new LooseTotem(victim, victimLife, source, killer, droppedAtChallengeNanos, place, OptionalLong.of(challengeNanos));
     }
 
     /**
