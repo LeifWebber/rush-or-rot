@@ -1,14 +1,19 @@
 package dev.hardrush.revival;
 
 import dev.hardrush.core.combat.CombatOrigin;
+import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.LooseTotem;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
+import dev.hardrush.core.round.RoundEngine;
 import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.core.round.TotemDropSpot;
 import dev.hardrush.core.round.TotemPlace;
 import dev.hardrush.core.round.TotemDrop;
+import dev.hardrush.core.round.TotemExpiry;
+import dev.hardrush.core.round.TotemTrade;
 import dev.hardrush.notice.Notices;
+import dev.hardrush.notice.RoundAudience;
 import dev.hardrush.round.RoundSession;
 import java.util.*;
 import java.util.function.Consumer;
@@ -94,10 +99,11 @@ public final class TotemDrops {
     }
 
     /**
-     * A drop spawned at {@code place} at a death of {@code victim}'s human life {@code life}, or at a save of it
-     * ({@code save}), whose event has not committed yet.
+     * A drop spawned at a death of {@code victim}'s human life {@code life}, or at a save of it ({@code save}), whose
+     * event has not committed yet. Once registered, where it lies is read from the snapshot ({@link LooseTotem#place}),
+     * which a restart keeps.
      */
-    private record Pending(UUID round, UUID victim, int life, boolean save, Place place) {}
+    private record Pending(UUID round, UUID victim, int life, boolean save) {}
 
     private static final Map<MinecraftServer, TotemDrops> INSTANCES = new IdentityHashMap<>();
     private final Access access;
@@ -163,7 +169,7 @@ public final class TotemDrops {
         if (!(release instanceof TotemDrop.Release.Dropped)) return Optional.empty();
         var token = UUID.randomUUID();
         var place = place(victim);
-        drops.pending.put(token, new Pending(round.roundId(), victim.getUUID(), participant.lifeSequence(), save, place));
+        drops.pending.put(token, new Pending(round.roundId(), victim.getUUID(), participant.lifeSequence(), save));
         drops.unspawned.put(token, place);
         return Optional.of(new TotemDropSpot(token, corePlace(place)));
     }
@@ -265,24 +271,74 @@ public final class TotemDrops {
     }
 
     /**
-     * Every commit settles pending drops: registered ones become takeable and are announced; those whose death
-     * committed without registering them, or whose round is gone, are removed.
+     * Every commit ({@code eventType} is the committed event's, {@code RoundSession.committedEventType}) settles
+     * pending drops: registered ones become takeable and are announced; those whose death committed without
+     * registering them, or whose round is gone, are removed. A {@link RoundEngine#TOTEM_RETURN} tick then removes and
+     * tells the totems that went back to the witch ({@link #returned(String, RoundSnapshot, RoundSnapshot)}).
      */
-    public static void onCommitted(MinecraftServer server, RoundSnapshot before, RoundSnapshot after) {
+    public static void onCommitted(MinecraftServer server, String eventType, RoundSnapshot before, RoundSnapshot after) {
         var drops = INSTANCES.get(server);
-        if (drops != null) drops.settle(server, after);
+        if (drops == null) return;
+        drops.settle(server, after);
+        var returned = returned(eventType, before, after);
+        if (!returned.isEmpty()) drops.returnToCamp(server, before, after, returned);
+    }
+
+    /**
+     * The registered totems a commit returned to the witch's stock, in registry order: on a
+     * {@link RoundEngine#TOTEM_RETURN} tick, those registered before and not after (nothing else changes the registry
+     * on that tick); empty for any other commit. The hook for anything else that must forget a returned totem.
+     */
+    public static Map<UUID, LooseTotem> returned(String eventType, RoundSnapshot before, RoundSnapshot after) {
+        if (!RoundEngine.TOTEM_RETURN.equals(eventType) || !before.roundId().equals(after.roundId())) return Map.of();
+        var returned = new LinkedHashMap<UUID, LooseTotem>();
+        before.looseTotems().forEach((token, totem) -> { if (!after.looseTotems().containsKey(token)) returned.put(token, totem); });
+        return returned;
+    }
+
+    /**
+     * Totems that returned to the witch: their loaded entities go at once (the patrol would remove them within a
+     * second anyway, and an unloaded one when its chunk is next patrolled); the round's humans are told each totem's
+     * power is gone, and every monster, in camp or out, that the witch now holds that many more.
+     */
+    private void returnToCamp(MinecraftServer server, RoundSnapshot before, RoundSnapshot after, Map<UUID, LooseTotem> returned) {
+        removeLoaded(server, returned.keySet());
+        var lines = returned.values().stream().map(totem -> faded(name(after, totem.victim()))).toList();
+        for (var player : RoundAudience.humans(server, after)) lines.forEach(line -> Notices.personal(player, line));
+        var stocked = stockedLine(returned.size());
+        for (var player : RoundAudience.monsters(server, after)) Notices.personal(player, stocked);
+    }
+
+    static String faded(String victim) { return Notices.name(victim) + " 留下的复生图腾的图腾之力已消散"; }
+
+    static String stockedLine(int totems) {
+        return "女巫那里多了 " + Notices.key(totems) + " 个复生图腾 · 累计消费满 " + Notices.key(TotemTrade.SPENT_THRESHOLD) + " 币可领取";
+    }
+
+    /**
+     * {@code RoundSession.totemAttendance}: which of {@code round}'s registered totems someone is near now
+     * ({@link TotemAttendance}), from where the server's players stand.
+     */
+    public static Set<UUID> attended(MinecraftServer server, RoundSnapshot round) {
+        if (round.looseTotems().isEmpty()) return Set.of();
+        var stands = new HashMap<UUID, TotemAttendance.Stand>();
+        for (var player : server.getPlayerList().getPlayers()) {
+            stands.put(player.getUUID(), new TotemAttendance.Stand(
+                    player.level().dimension().identifier().toString(), player.getX(), player.getZ()));
+        }
+        return TotemAttendance.attended(round, stands);
     }
 
     private void settle(MinecraftServer server, RoundSnapshot after) {
         var killed = new ArrayList<LooseTotem>();
         var forced = new ArrayList<LooseTotem>();
-        var unclaimed = new ArrayList<Pending>();
+        var unclaimed = new ArrayList<LooseTotem>();
         var doomed = new HashSet<UUID>();
         for (var it = pending.entrySet().iterator(); it.hasNext(); ) {
             var entry = it.next();
             var drop = entry.getValue();
             var totem = drop.round().equals(after.roundId()) ? after.looseTotems().get(entry.getKey()) : null;
-            if (totem != null && totem.source() == LooseTotem.Source.UNCLAIMED) unclaimed.add(drop);
+            if (totem != null && totem.source() == LooseTotem.Source.UNCLAIMED) unclaimed.add(totem);
             else if (totem != null) (drop.save() ? forced : killed).add(totem);
             else if (waiting(after, entry.getKey(), drop)) continue;
             else doomed.add(entry.getKey());
@@ -327,7 +383,7 @@ public final class TotemDrops {
         for (var drop : drops) { involved.add(drop.victim()); drop.killer().ifPresent(involved::add); victims.add(drop.victim()); }
         var first = name(after, victims.iterator().next());
         String line = forced ? forcedLine(first, victims.size()) : killedLine(first, victims.size());
-        for (var player : audience(server, after)) {
+        for (var player : RoundAudience.of(server, after)) {
             if (involved.contains(player.getUUID())) continue;
             if (Notices.firstInRound(player, after.roundId(), forced ? FORCED_TOLD : DROP_TOLD)) Notices.hint(player, line);
         }
@@ -339,20 +395,9 @@ public final class TotemDrops {
      * worth fetching once that life is over. The death message, or the in-place revival's line, already says what
      * happened; this line only adds where, so a death and a save read alike.
      */
-    private void announceUnclaimed(MinecraftServer server, RoundSnapshot after, List<Pending> drops) {
-        var lines = drops.stream().map(drop -> unclaimedLine(name(after, drop.victim()), drop.place())).toList();
-        for (var player : audience(server, after)) lines.forEach(line -> Notices.personal(player, line));
-    }
-
-    /** Everyone of the round still playing: humans and monsters, connected (one still entering included), not excluded. */
-    private static List<ServerPlayer> audience(MinecraftServer server, RoundSnapshot after) {
-        var players = new ArrayList<ServerPlayer>();
-        for (var p : after.participants().values()) {
-            if (!p.connected() || p.role().isExcluded()) continue;
-            var player = server.getPlayerList().getPlayer(p.id());
-            if (player != null && !dev.hardrush.player.PlayerProfiles.isAdministrativeSpectator(player)) players.add(player);
-        }
-        return players;
+    private void announceUnclaimed(MinecraftServer server, RoundSnapshot after, List<LooseTotem> drops) {
+        var lines = drops.stream().map(drop -> unclaimedLine(server, name(after, drop.victim()), drop.place(), after.rules())).toList();
+        for (var player : RoundAudience.of(server, after)) lines.forEach(line -> Notices.personal(player, line));
     }
 
     private static String name(RoundSnapshot round, UUID id) {
@@ -366,10 +411,22 @@ public final class TotemDrops {
                 + " " + Notices.key("(" + at.getX() + ", " + at.getY() + ", " + at.getZ() + ")");
     }
 
-    static String unclaimedLine(String victim, Place place) {
-        var at = net.minecraft.core.BlockPos.containing(place.at());
-        return Notices.name(victim) + " 留下的复生图腾在 " + dimension(place.level())
-                + " " + Notices.key("(" + at.getX() + ", " + at.getY() + ", " + at.getZ() + ")");
+    /**
+     * Where a registered unclaimed drop lies, read from the snapshot so it reads the same after a restart; that the
+     * locator bar shows it, and in a round whose totems return to the witch, how long it waits for someone.
+     */
+    static String unclaimedLine(MinecraftServer server, String victim, TotemPlace place, RulesConfig rules) {
+        var id = net.minecraft.resources.Identifier.tryParse(place.dimension());
+        var level = id == null ? null : server.getLevel(net.minecraft.resources.ResourceKey.create(Registries.DIMENSION, id));
+        return Notices.name(victim) + " 留下的复生图腾在 " + (level == null ? "主世界" : dimension(level))
+                + " " + Notices.key("(" + place.x() + ", " + place.y() + ", " + place.z() + ")") + " · 定位栏上可见"
+                + (TotemExpiry.enabled(rules) ? " · " + span(TotemExpiry.expireNanos(rules)) + "内无人拾取将回到营地" : "");
+    }
+
+    /** A rule's span as players read it: whole minutes where it is some, otherwise seconds (a shortened test rule). */
+    private static String span(long nanos) {
+        long seconds = Math.max(1, (nanos + 999_999_999L) / 1_000_000_000L);
+        return seconds % 60 == 0 ? Notices.key(seconds / 60) + " 分钟" : Notices.key(seconds) + " 秒";
     }
 
     private static String dimension(ServerLevel level) {
@@ -469,7 +526,7 @@ public final class TotemDrops {
         var target = first.orElseGet(() -> arrival(level));
         if (first.isEmpty() && registered != null) {
             var line = movedLine(name(round, registered.victim()), target);
-            for (var player : audience(level.getServer(), round)) Notices.personal(player, line);
+            for (var player : RoundAudience.of(level.getServer(), round)) Notices.personal(player, line);
         }
         RevivalTotems.markReturnedFromVoid(item.getItem());
         item.setDeltaMovement(Vec3.ZERO);

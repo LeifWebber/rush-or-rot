@@ -417,7 +417,7 @@ public final class TotemSaveGameTest {
             // Monster melee scales with difficulty and does nothing on peaceful.
             server.setDifficulty(Difficulty.NORMAL, true);
             session.onCommitted((before, after) -> {
-                TotemDrops.onCommitted(server, before, after);
+                TotemDrops.onCommitted(server, session.committedEventType(), before, after);
                 types.add(session.committedEventType());
                 after.participants().forEach((id, p) -> {
                     var old = before.participants().get(id);

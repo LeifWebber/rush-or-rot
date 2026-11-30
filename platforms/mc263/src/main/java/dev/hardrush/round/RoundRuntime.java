@@ -188,7 +188,8 @@ public final class RoundRuntime {
                 return player != null && session.snapshot().filter(round -> round.roundId().equals(tag.roundId())).isPresent()
                         && canReceiveBook(player);
             }, new BookInventorySaver(server)), MonotonicClock.system()));
-            session.onCommitted((before, after) -> applyPlayers(server, before, after));
+            session.onCommitted((before, after) -> applyPlayers(server, session.committedEventType(), before, after));
+            session.totemAttendance(round -> dev.hardrush.revival.TotemDrops.attended(server, round));
             session.onRecordsChanged(() -> refreshTab(server, true));
             ProgressRuntime.configure(server, player -> {
                 var round = session.view().orElse(null);
@@ -672,7 +673,7 @@ public final class RoundRuntime {
                 : dev.hardrush.notice.Notices.name(winner.name()) + " 击败了末影龙，挑战成功！" + time);
     }
 
-    private static void applyPlayers(MinecraftServer server, RoundSnapshot before, RoundSnapshot after) {
+    private static void applyPlayers(MinecraftServer server, String eventType, RoundSnapshot before, RoundSnapshot after) {
         dev.hardrush.participation.ParticipationControl.reconcile(server);
         for (var p : after.participants().values()) {
             var previous = before.participants().get(p.id());
@@ -685,7 +686,7 @@ public final class RoundRuntime {
         refreshTab(server, true);
         dev.hardrush.pact.DuskPactRuntime.tick(server);
         if (before.result() == null && CelebrationRuntime.successful(after)) CelebrationRuntime.start(server, after);
-        dev.hardrush.revival.TotemDrops.onCommitted(server, before, after);
+        dev.hardrush.revival.TotemDrops.onCommitted(server, eventType, before, after);
         LobbyRuntime.onCommitted(server, before, after);
         if (!before.roundId().equals(after.roundId())) {
             CelebrationRuntime.nextRound(server);

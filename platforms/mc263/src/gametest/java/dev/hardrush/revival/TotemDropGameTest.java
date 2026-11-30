@@ -85,7 +85,7 @@ public final class TotemDropGameTest {
         TotemDrops.configure(f.server, s);
         TestTeardown.atEnd(test, () -> TotemDrops.unconfigure(f.server));
         victim.move(f.base.offset(0, 0, 4)); second.move(f.base.offset(3, 0, 4));
-        var refs = new Object() { ItemEntity vetoed, first, other, reload, traveller; UUID firstToken, otherToken, reloadToken; };
+        var refs = new Object() { ItemEntity vetoed, first, other, reload, traveller, returning, kept; UUID firstToken, otherToken, reloadToken; };
 
         test.startSequence().thenWaitUntil(f::awaitArena).thenExecute(() -> {
             TotemDrops.tick(f.server);
@@ -448,9 +448,11 @@ public final class TotemDropGameTest {
                 s.registry.put(accident, new LooseTotem(late.id(), 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), s.challenge,
                         TotemDrops.corePlace(where)));
             });
-            String coordinates = Notices.format(TotemDrops.unclaimedLine(late.name(), where)).getString();
+            String coordinates = Notices.format(TotemDrops.unclaimedLine(f.server, late.name(), TotemDrops.corePlace(where), s.rules)).getString();
             test.assertTrue(coordinates.contains("主世界") && coordinates.contains("(" + BlockPos.containing(where.at()).getX() + ", "),
                     "The line names the dimension and the block: " + coordinates);
+            test.assertTrue(coordinates.contains("定位栏") && coordinates.contains("15 分钟内无人拾取将回到营地"),
+                    "With coins it says the locator bar shows it and when it returns: " + coordinates);
             for (var c : List.of(human, camp, deployed, killer, late, entering, second))
                 test.assertValueEqual(c.chat(), List.of(coordinates), "Told in chat: " + c.name());
             for (var c : List.of(withdrawn, outsider)) test.assertValueEqual(c.chat().size(), 0, "Not told: " + c.name());
@@ -474,6 +476,55 @@ public final class TotemDropGameTest {
             test.assertTrue(human.team(p -> p.getTeamAction() == ClientboundSetPlayerTeamPacket.Action.REMOVE)
                     && human.team(p -> p.getTeamAction() == ClientboundSetPlayerTeamPacket.Action.ADD && p.getPlayers().isEmpty()),
                     "The team is rebuilt empty for the new round");
+        }).thenIdle(1).thenExecute(() -> {
+            // Issue #110, in the new round: a registered totem nobody takes returns to the witch once its time is up,
+            // unless someone who could take it stands near it (horizontally, within the radius), and never without coins.
+            var values = new HashMap<>(RulesConfig.defaults().combatValues());
+            values.put(TotemExpiry.EXPIRE_KEY, 60_000.0);
+            values.put(TotemExpiry.RADIUS_KEY, 4.0);
+            s.rules = withCombat(values);
+            test.assertTrue(TotemExpiry.enabled(s.rules), "The fixture's rules have coins");
+            // Everyone far from the corner the totem lies in.
+            for (int i = 0; i < f.clients.size(); i++) f.clients.get(i).move(f.base.offset(10 - i, 0, -10));
+            var corner = Vec3.atBottomCenterOf(f.base.offset(-10, 0, 10));
+            refs.returning = f.placed(s, corner, victim.id());
+            var token = RevivalTotems.dropToken(refs.returning.getItem()).orElseThrow();
+            for (var c : f.clients) c.chat().clear();
+
+            s.challenge += 59_000_000_000L;
+            test.assertValueEqual(s.tick(), "TICK", "Not expired yet");
+            test.assertTrue(s.registry.containsKey(token) && !refs.returning.isRemoved(), "It stays before its time");
+
+            // Expired, but a human stands near it, two blocks across and high above: it waits.
+            human.move(corner.add(2, 6, 0));
+            s.challenge += 2_000_000_000L;
+            test.assertValueEqual(s.tick(), "TICK", "Someone near: no return");
+            test.assertTrue(s.registry.get(token).attendedAtChallengeNanos().isPresent() && !refs.returning.isRemoved(),
+                    "It remembers someone was near and stays");
+
+            // The human walks away; after the quiet period it returns to the witch.
+            human.move(f.base.offset(10, 0, -8));
+            s.challenge += TotemExpiry.QUIET_NANOS;
+            test.assertValueEqual(s.tick(), RoundEngine.TOTEM_RETURN, "Nobody near for the quiet period: it returns");
+            test.assertTrue(!s.registry.containsKey(token) && s.stock == 1, "It left the registry for the witch's stock");
+            test.assertTrue(refs.returning.isRemoved() && f.drops(token).isEmpty(), "Its entity goes at once");
+            String faded = Notices.format(TotemDrops.faded(victim.name())).getString();
+            String stocked = Notices.format(TotemDrops.stockedLine(1)).getString();
+            test.assertTrue(stocked.contains("250"), "The threshold is the trade's: " + stocked);
+            for (var c : List.of(human, killer, second)) test.assertValueEqual(c.chat(), List.of(faded), "Humans hear the power fade: " + c.name());
+            for (var c : List.of(camp, deployed, victim)) test.assertValueEqual(c.chat(), List.of(stocked), "Monsters hear of the stock: " + c.name());
+            for (var c : List.of(withdrawn, outsider)) test.assertValueEqual(c.chat().size(), 0, "Not told: " + c.name());
+
+            // Without coins nothing returns, however long it lies.
+            var coinless = new HashMap<>(values);
+            coinless.keySet().removeIf(key -> key.startsWith("coin."));
+            s.rules = withCombat(coinless);
+            test.assertFalse(TotemExpiry.enabled(s.rules), "These rules have no coins");
+            refs.kept = f.placed(s, corner, victim.id());
+            var kept = RevivalTotems.dropToken(refs.kept.getItem()).orElseThrow();
+            s.challenge += 3_600_000_000_000L;
+            test.assertValueEqual(s.tick(), "TICK", "No coins: no return");
+            test.assertTrue(s.registry.containsKey(kept) && !refs.kept.isRemoved() && s.stock == 1, "It stays registered");
         }).thenIdle(1).thenSucceed();
     }
 
@@ -484,6 +535,12 @@ public final class TotemDropGameTest {
             field.setAccessible(true);
             field.set(player, at);
         } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+    }
+
+    private static RulesConfig withCombat(Map<String, Double> values) {
+        var rules = RulesConfig.defaults();
+        return new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
     }
 
     private static ItemEntity only(GameTestHelper test, List<ItemEntity> items, String what) {
@@ -514,6 +571,8 @@ public final class TotemDropGameTest {
         final Set<UUID> inFlight = new HashSet<>();
         long challenge = 10L * 60 * 1_000_000_000L;
         long version;
+        /** The witch's stock of returned totems. */
+        int stock;
         boolean open = true, defer;
         int requests;
         private Runnable deferred;
@@ -540,15 +599,41 @@ public final class TotemDropGameTest {
 
         RoundSnapshot snapshot() {
             return new RoundSnapshot(roundId, 1, 1, version, rules, RoundPhase.RUNNING, PauseReason.NONE, challenge, 0,
-                    new LinkedHashMap<>(players), false, false, null, new LinkedHashMap<>(registry));
+                    new LinkedHashMap<>(players), false, false, null, new LinkedHashMap<>(registry), false, stock);
         }
 
         /** A committed transition, then the commit listener as {@code RoundRuntime.applyPlayers} calls it. */
-        void commit(Runnable change) {
+        void commit(Runnable change) { commit("FIXTURE", change); }
+
+        void commit(String type, Runnable change) {
             var before = snapshot();
             change.run();
             version++;
-            TotemDrops.onCommitted(server, before, snapshot());
+            TotemDrops.onCommitted(server, type, before, snapshot());
+        }
+
+        /**
+         * The session's once-a-second tick as far as loose totems go: attendance from where the fixture players stand
+         * ({@link TotemDrops#attended}, as {@code RoundRuntime} installs it), judged as the engine's tick judges it
+         * ({@link TotemExpiry#judge}), committed as a {@link RoundEngine#TOTEM_RETURN} when any returned. Its type.
+         */
+        String tick() {
+            var attended = TotemDrops.attended(server, snapshot());
+            var next = new LinkedHashMap<UUID, LooseTotem>();
+            int returned = 0;
+            for (var entry : registry.entrySet()) {
+                var verdict = TotemExpiry.enabled(rules)
+                        ? TotemExpiry.judge(rules, entry.getValue(), challenge, attended.contains(entry.getKey())) : TotemExpiry.Verdict.KEEP;
+                switch (verdict) {
+                    case KEEP -> next.put(entry.getKey(), entry.getValue());
+                    case ATTENDED -> next.put(entry.getKey(), entry.getValue().attendedAt(challenge));
+                    case RETURN -> returned++;
+                }
+            }
+            int n = returned;
+            String type = n > 0 ? RoundEngine.TOTEM_RETURN : "TICK";
+            commit(type, () -> { registry.clear(); registry.putAll(next); stock += n; });
+            return type;
         }
 
         void answer(boolean success) {
@@ -662,6 +747,17 @@ public final class TotemDropGameTest {
             var item = TotemDrops.spawn(new TotemDrops.Place(level, at), token, s.roundId);
             item.setDeltaMovement(Vec3.ZERO);
             registered.add(item);
+            return item;
+        }
+
+        /** An unclaimed drop of {@code victim} registered at {@code at}, the place the attendance reads. */
+        ItemEntity placed(Script s, Vec3 at, UUID victim) {
+            var token = UUID.randomUUID();
+            var place = new TotemDrops.Place(level, at);
+            s.registry.put(token, new LooseTotem(victim, 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), s.challenge,
+                    TotemDrops.corePlace(place)));
+            var item = TotemDrops.spawn(place, token, s.roundId);
+            item.setDeltaMovement(Vec3.ZERO);
             return item;
         }
 

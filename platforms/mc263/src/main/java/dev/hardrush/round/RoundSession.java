@@ -1098,13 +1098,12 @@ public final class RoundSession implements AutoCloseable {
     public void assemblyGuard(java.util.function.Predicate<UUID> guard) { assemblyGuard = Objects.requireNonNull(guard); }
 
     /**
-     * Drop tokens of loose totems someone is near right now (within {@code TotemExpiry.attendRadius}), asked once a
-     * second for the tick; an expired totem with someone near does not yet return to the witch.
+     * Drop tokens of the committed round's loose totems someone is near right now (within
+     * {@code TotemExpiry.attendRadius}), asked once a second for the tick; an expired totem with someone near does not
+     * yet return to the witch. The platform installs {@code TotemDrops.attended}; without it nobody is ever near.
      */
-    private java.util.function.Supplier<java.util.Set<UUID>> totemAttendance = java.util.Set::of;
-    // TODO: [Refactor] nothing calls this yet, so every tick reports nobody near any totem and expired totems return at
-    // once; the platform's radius check (issue #110, next task) installs the real supplier here.
-    public void totemAttendance(java.util.function.Supplier<java.util.Set<UUID>> attendance) {
+    private java.util.function.Function<RoundSnapshot, java.util.Set<UUID>> totemAttendance = round -> java.util.Set.of();
+    public void totemAttendance(java.util.function.Function<RoundSnapshot, java.util.Set<UUID>> attendance) {
         totemAttendance = Objects.requireNonNull(attendance);
     }
     /** Per-player reservation begins only after the final native position proof has been accepted. */
@@ -1576,7 +1575,7 @@ public final class RoundSession implements AutoCloseable {
             if (adaptersReady) {
                 var eligible = assemblyGuard == null ? null : engine.committed().participants().keySet().stream()
                         .filter(assemblyGuard).collect(java.util.stream.Collectors.toSet());
-                submit(engine.proposeAdmissionTick(UUID.randomUUID(), eligible, java.util.Set.copyOf(totemAttendance.get())));
+                submit(engine.proposeAdmissionTick(UUID.randomUUID(), eligible, java.util.Set.copyOf(totemAttendance.apply(engine.committed()))));
             }
             else submit(engine.proposeCheckpoint(UUID.randomUUID(), false));
         }
