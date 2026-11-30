@@ -3,6 +3,7 @@ package dev.hardrush.lobby;
 import com.mojang.authlib.GameProfile;
 import dev.hardrush.core.lobby.LobbyContext;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
+import dev.hardrush.player.ClientLevelLoad;
 import dev.hardrush.world.LobbyWorld;
 import java.util.*;
 import java.util.function.BiConsumer;
@@ -64,13 +65,16 @@ public final class LobbyProjections {
     }
     private static final class Page {
         final ServerPlayer owner; final ServerGamePacketListenerImpl connection; final UUID round;
+        /** The client level the models were spawned into; see {@link ClientLevelLoad#hardrush$levelEpoch()}. */
+        final int epoch;
         final long generation; final int page; final int pages; final List<Target> targets; final Map<Integer, Model> models;
         final BiConsumer<ServerPlayer, Selection> action, watch;
         Map<UUID, Look> looks;
-        Page(ServerPlayer owner, ServerGamePacketListenerImpl connection, UUID round, long generation, int page, int pages,
+        Page(ServerPlayer owner, UUID round, long generation, int page, int pages,
              List<Target> targets, Map<Integer, Model> models, BiConsumer<ServerPlayer, Selection> action,
              BiConsumer<ServerPlayer, Selection> watch, Map<UUID, Look> looks) {
-            this.owner = owner; this.connection = connection; this.round = round; this.generation = generation; this.page = page;
+            this.owner = owner; connection = owner.connection; epoch = ClientLevelLoad.epoch(owner);
+            this.round = round; this.generation = generation; this.page = page;
             this.pages = pages; this.targets = targets; this.models = models; this.action = action; this.watch = watch; this.looks = looks;
         }
     }
@@ -130,7 +134,7 @@ public final class LobbyProjections {
             models.put(id, built);
         }
         // Build the entire immutable mapping first. There is no target remap window.
-        var display = new Page(observer, observer.connection, round, next, page, count, targets, Map.copyOf(models), action, watch, looks);
+        var display = new Page(observer, round, next, page, count, targets, Map.copyOf(models), action, watch, looks);
         for (var model : models.values()) {
             var entity = model.entity;
             observer.connection.send(new ClientboundAddEntityPacket(entity, 0, entity.blockPosition()));
@@ -150,8 +154,8 @@ public final class LobbyProjections {
     public Optional<View> turn(ServerPlayer observer, int delta) {
         router.requireThread();
         if (delta != -1 && delta != 1) throw new IllegalArgumentException("Page delta must be +/-1");
-        var current = pages.get(observer.getUUID());
-        if (current == null || current.owner != observer || current.connection != observer.connection) return Optional.empty();
+        var current = current(observer);
+        if (current == null) return Optional.empty();
         int next = current.page + delta;
         if (next < 0 || next >= current.pages) return Optional.empty();
         return Optional.of(show(observer, current.round, current.targets, current.looks, next, current.action, current.watch));
@@ -163,8 +167,8 @@ public final class LobbyProjections {
      */
     public void decorate(ServerPlayer observer, Map<UUID, Look> looks) {
         router.requireThread();
-        var page = pages.get(observer.getUUID());
-        if (page == null || page.owner != observer || page.connection != observer.connection) return;
+        var page = current(observer);
+        if (page == null) return;
         page.looks = Map.copyOf(looks);
         for (var model : page.models.values()) {
             var look = lookOf(page.looks, model.target);
@@ -198,29 +202,29 @@ public final class LobbyProjections {
 
     public Optional<View> view(ServerPlayer observer) {
         router.requireThread();
-        var page = pages.get(observer.getUUID());
-        if (page == null || page.owner != observer || page.connection != observer.connection) return Optional.empty();
+        var page = current(observer);
+        if (page == null) return Optional.empty();
         return Optional.of(new View(page.generation, page.page, page.pages,
                 page.models.values().stream().map(Model::selection).sorted(Comparator.comparingInt(Selection::entityId)).toList()));
     }
     /** Whether the selected model is a late entrant's sheltered first life. */
     public boolean sheltered(ServerPlayer observer, Selection selected) {
-        var page = pages.get(observer.getUUID());
+        var page = current(observer);
         var model = page == null ? null : page.models.get(selected.entityId());
         return model != null && model.target.state == State.SHELTERED;
     }
     public Optional<Selection> aimed(ServerPlayer observer) {
         router.requireThread();
-        var page = pages.get(observer.getUUID());
-        if (page == null || page.owner != observer || page.connection != observer.connection) return Optional.empty();
+        var page = current(observer);
+        if (page == null) return Optional.empty();
         var eye = observer.getEyePosition(); var end = eye.add(observer.getViewVector(1).scale(5));
         return page.models.values().stream().filter(m -> huntable(m.target.state))
                 .filter(m -> m.entity.getBoundingBox().inflate(.15).clip(eye, end).isPresent())
                 .min(Comparator.comparingDouble(m -> m.entity.position().distanceToSqr(eye))).map(Model::selection);
     }
     LobbyInteractions.Result click(ServerPlayer observer, ServerboundInteractPacket packet) {
-        var page = pages.get(observer.getUUID());
-        if (page == null || page.owner != observer || page.connection != observer.connection) return LobbyInteractions.Result.UNREGISTERED;
+        var page = current(observer);
+        if (page == null) return LobbyInteractions.Result.UNREGISTERED;
         var model = page.models.get(packet.entityId());
         if (model == null) return LobbyInteractions.Result.UNREGISTERED;
         var result = router.validate(observer, page.round, LobbyContext.DISPLAY, model.entity.position().add(0, 1, 0));
@@ -234,8 +238,8 @@ public final class LobbyProjections {
         return result;
     }
     LobbyInteractions.Result attack(ServerPlayer observer, int entityId) {
-        var page = pages.get(observer.getUUID());
-        if (page == null || page.owner != observer || page.connection != observer.connection) return LobbyInteractions.Result.UNREGISTERED;
+        var page = current(observer);
+        if (page == null) return LobbyInteractions.Result.UNREGISTERED;
         var model = page.models.get(entityId);
         if (model == null) return LobbyInteractions.Result.UNREGISTERED;
         var result = router.validate(observer, page.round, LobbyContext.DISPLAY, model.entity.position().add(0, 1, 0));
@@ -243,6 +247,16 @@ public final class LobbyProjections {
         if (result == LobbyInteractions.Result.ACCEPTED && !huntable(model.target.state)) result = LobbyInteractions.Result.UNAVAILABLE;
         if (result == LobbyInteractions.Result.ACCEPTED) page.watch.accept(observer, model.selection);
         return result;
+    }
+    /**
+     * The page this exact connection still shows. A respawn packet since it was built means the client may have dropped
+     * its models (a watch and its sneak can come and go inside one tick window, so no tick ever saw the body leave); the
+     * page then reads as absent, and the round service rebuilds it with fresh IDs.
+     */
+    private Page current(ServerPlayer observer) {
+        var page = pages.get(observer.getUUID());
+        return page != null && page.owner == observer && page.connection == observer.connection
+                && page.epoch == ClientLevelLoad.epoch(observer) ? page : null;
     }
     private static boolean huntable(State state) { return state == State.AVAILABLE || state == State.SHELTERED; }
     public void remove(ServerPlayer observer) {
