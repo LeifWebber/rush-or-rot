@@ -209,35 +209,39 @@ class TrophyTest {
         assertEquals(full.committed(), RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(full.committed())));
     }
 
-    /** A head whose epitaph and skin both fill their bounds, sharing its skin with no other. */
+    /** A head whose name, epitaph and skin all fill their bounds, sharing its skin with no other. */
     private static Trophy largest(int index, UUID victim) {
         String text = String.format("%04d", index) + "x".repeat(Trophy.MAX_TEXT_BYTES - 4);
-        return new Trophy(new UUID(8, index), victim, "Victim", 5, "overworld", 1_000, text, text);
+        return new Trophy(new UUID(8, index), victim, "\uD83D\uDE00".repeat(32), 5, "overworld", 1_000, text, text);
     }
 
-    @Test void headsThatWouldOutgrowTheirShareOfTheSnapshotAreNotTakenWhileTheBatchStillCommits() {
-        int each = RoundSnapshotCodec.bytes(largest(0, ALICE));
-        // As many of the largest heads as leave room for exactly one more, well short of the bound by count.
+    @Test void headsHaveTheirOwnRoomInASnapshotAndTakeNoneFromTheRest() {
+        // Parked bodies until one more would no longer be written: the rest of the snapshot is as large as it gets.
+        var crowd = new ArrayList<>(List.of(human(ALICE), human(BOB), camp(MONSTER, 0), camp(RIVAL, 0)));
+        while (true) {
+            crowd.add(camp(new UUID(7, crowd.size()), 0).withWallet(MonsterWallet.EMPTY.park("x".repeat(MonsterWallet.MAX_PARKED_TEXT))));
+            try { RoundSnapshotCodec.encode(snapshot(RULES, crowd.toArray(Participant[]::new))); }
+            catch (IllegalArgumentException full) { crowd.removeLast(); break; }
+        }
+        int rest = RoundSnapshotCodec.encode(snapshot(RULES, crowd.toArray(Participant[]::new))).length;
+        assertTrue(rest > 4 * 1024 * 1024 - 2 * MonsterWallet.MAX_PARKED_TEXT, String.valueOf(rest));
+
+        // The round's last head, the largest there is, on top of as many like it: taken, written and read back.
         var owned = new ArrayList<Trophy>();
-        while (RoundSnapshotCodec.encode(snapshot(RULES, human(ALICE), human(BOB), human(CAROL), camp(MONSTER, 0),
-                camp(RIVAL, 0).withTrophies(new Trophies(owned, 0, List.of())))).length + 2L * each
-                <= RoundSnapshotCodec.TROPHY_ROOM_BYTES) owned.add(largest(owned.size(), CAROL));
-        assertTrue(owned.size() + 2 < Trophies.MAX_IN_ROUND, String.valueOf(owned.size()));
-        var engine = fixture(human(ALICE), human(BOB), human(CAROL), camp(MONSTER, 0),
-                camp(RIVAL, 0).withTrophies(new Trophies(owned, 0, List.of())));
-        var first = largest(1_000, ALICE);
-        commit(engine, death(engine, ALICE, monsterHit()).withTrophy(first),
-                death(engine, BOB, monsterHit()).withTrophy(largest(1_001, BOB)));
-        assertEquals(List.of(first), held(engine, MONSTER), "The second head of the batch finds no room left");
-        assertEquals(2, player(engine, MONSTER).revivalCharges(), "Both totems are paid all the same");
+        for (int i = 0; i < Trophies.MAX_IN_ROUND - 1; i++) owned.add(largest(i, BOB));
+        crowd.set(3, camp(RIVAL, 0).withTrophies(new Trophies(owned, 0, List.of())));
+        var engine = fixture(crowd.toArray(Participant[]::new));
+        var last = largest(1_000, ALICE);
+        commit(engine, death(engine, ALICE, monsterHit()).withTrophy(last));
+        assertEquals(List.of(last), held(engine, MONSTER));
         byte[] bytes = RoundSnapshotCodec.encode(engine.committed());
-        assertTrue(bytes.length <= RoundSnapshotCodec.TROPHY_ROOM_BYTES, String.valueOf(bytes.length));
+        assertTrue(bytes.length > 4 * 1024 * 1024, "Past what the rest alone may fill: " + bytes.length);
+        assertTrue(bytes.length - rest <= RoundSnapshotCodec.MAX_TROPHY_BYTES, String.valueOf(bytes.length - rest));
         assertEquals(engine.committed(), RoundSnapshotCodec.decode(bytes));
 
-        // A pickup is refused for the same reason, and taken once a head has left the round.
-        refused(() -> engine.proposeTrophyPickup(UUID.randomUUID(), round, RIVAL, 1, 3, largest(1_002, BOB)));
-        apply(engine, engine.proposeTrophyDrop(UUID.randomUUID(), round, RIVAL, 1, 3, owned.getFirst().id()));
-        apply(engine, engine.proposeTrophyPickup(UUID.randomUUID(), round, RIVAL, 1, 3, largest(1_002, BOB)));
+        // What the rest may not hold is refused with heads exactly as without them.
+        crowd.add(camp(new UUID(7, 999), 0).withWallet(MonsterWallet.EMPTY.park("x".repeat(MonsterWallet.MAX_PARKED_TEXT))));
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.encode(snapshot(RULES, crowd.toArray(Participant[]::new))));
     }
 
     @Test void bothRevivalPathsCarryEverythingHeldIntoTheNewLifeOnce() {

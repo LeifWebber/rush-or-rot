@@ -19,8 +19,12 @@ public final class RoundSnapshotCodec {
     static final int SCHEMA = 21;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
-    /** What heads may fill a snapshot up to. The other half stays everything else's to grow into. */
-    static final int TROPHY_ROOM_BYTES = MAX_BYTES / 2;
+    /**
+     * The heads' own allowance on top of {@link #MAX_BYTES}, which bounds everything written before them: no head ever
+     * takes room from the rest of a snapshot. At least {@link Trophies#MAX_IN_ROUND} heads of the longest name, epitaph
+     * and skin, each with an owner and a skin of its own.
+     */
+    static final int MAX_TROPHY_BYTES = 8 + Trophies.MAX_IN_ROUND * 2 * (Trophy.MAX_TEXT_BYTES + 512);
 
     private RoundSnapshotCodec() {}
 
@@ -107,9 +111,13 @@ public final class RoundSnapshotCodec {
                     .filter(id -> snapshot.participants().get(id).shelterWaived()).toList();
             out.writeInt(waived.size());
             for (var id : waived) writeUuid(out, id);
-            writeTrophies(out, snapshot);
             out.flush();
             if (bytes.size() > MAX_BYTES) throw new IllegalArgumentException("Snapshot exceeds size limit");
+            // Schema 21: the heads, last and outside that limit, bounded by their number instead.
+            int rest = bytes.size();
+            writeTrophies(out, snapshot);
+            out.flush();
+            if (bytes.size() - rest > MAX_TROPHY_BYTES) throw new IllegalArgumentException("Too many trophies in snapshot");
             return bytes.toByteArray();
         } catch (IOException impossible) {
             throw new IllegalStateException(impossible);
@@ -167,15 +175,6 @@ public final class RoundSnapshotCodec {
             writeTrophyList(out, trophies.carried(), skins);
         }
     }
-
-    /** The most bytes {@code trophy} adds to a snapshot: its entry, its skin as if no head shared it, and a new owner's entry. */
-    static int bytes(Trophy trophy) {
-        int entry = 16 + 16 + textBytes(trophy.victimName()) + 4 + textBytes(trophy.dimension()) + 8 + textBytes(trophy.epitaph()) + 4;
-        int owner = 16 + 4 + 4 + 4;
-        return entry + textBytes(trophy.skin()) + owner;
-    }
-
-    private static int textBytes(String text) { return 4 + text.getBytes(StandardCharsets.UTF_8).length; }
 
     private static void writeTrophyList(DataOutputStream out, java.util.List<Trophy> trophies,
                                         java.util.Map<String, Integer> skins) throws IOException {
@@ -253,7 +252,7 @@ public final class RoundSnapshotCodec {
     }
 
     public static RoundSnapshot decode(byte[] bytes) {
-        if (bytes == null || bytes.length > MAX_BYTES) throw new IllegalArgumentException("Invalid snapshot size");
+        if (bytes == null || bytes.length > MAX_BYTES + MAX_TROPHY_BYTES) throw new IllegalArgumentException("Invalid snapshot size");
         try {
             var in = new DataInputStream(new ByteArrayInputStream(bytes));
             if (in.readInt() != MAGIC) throw new IOException("Unsupported snapshot format");

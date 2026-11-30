@@ -14,7 +14,7 @@ import java.util.stream.Stream;
 public record Trophies(List<Trophy> held, int carriedLife, List<Trophy> carried) {
     public static final Trophies NONE = new Trophies(List.of(), 0, List.of());
 
-    /** All participants' held and carried heads together: what a snapshot is read against, not a rule of play. */
+    /** All participants' held and carried heads together: a bound on the snapshot's size, not a rule of play. */
     public static final int MAX_IN_ROUND = 256;
 
     public Trophies {
@@ -53,18 +53,8 @@ public record Trophies(List<Trophy> held, int carriedLife, List<Trophy> carried)
         return players.values().stream().anyMatch(player -> player.trophies().contains(id));
     }
 
-    /**
-     * Whether the round takes {@code head} on top of {@code players}, the participants of {@code before} with what this
-     * event has changed so far. Not a rule of play: a snapshot that cannot be written fails the whole session, so heads
-     * stay within {@link #MAX_IN_ROUND} and within {@link RoundSnapshotCodec#TROPHY_ROOM_BYTES} of the snapshot.
-     */
-    static boolean room(RoundSnapshot before, Map<UUID, Participant> players, Trophy head) {
-        if (players.values().stream().mapToInt(player -> player.trophies().size()).sum() >= MAX_IN_ROUND) return false;
-        // Heads this event has already taken are not in the encoded snapshot yet.
-        long taken = players.values().stream()
-                .flatMap(player -> Stream.concat(player.trophies().held().stream(), player.trophies().carried().stream()))
-                .filter(trophy -> !owned(before.participants(), trophy.id())).mapToLong(RoundSnapshotCodec::bytes).sum();
-        long bytes = RoundSnapshotCodec.encode(before).length + taken + RoundSnapshotCodec.bytes(head);
-        return bytes <= RoundSnapshotCodec.TROPHY_ROOM_BYTES;
+    /** Whether the round already owns as many heads as its snapshot may hold. */
+    static boolean full(Map<UUID, Participant> players) {
+        return players.values().stream().mapToInt(player -> player.trophies().size()).sum() >= MAX_IN_ROUND;
     }
 }
