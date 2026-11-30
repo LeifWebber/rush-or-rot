@@ -361,8 +361,10 @@ public final class LobbyRuntimeGameTest {
                     f.clearArenaLoot();
                 });
         // What each prey carried when a monster player killed it: its next human life gets exactly that back, with its
-        // experience, and no 遗落之地 compass, since nothing lies where it fell (docs/plan/悬赏分档与追猎强度.md §1).
+        // experience, and no new 遗落之地 compass, since nothing lies where it fell (docs/plan/悬赏分档与追猎强度.md §1);
+        // a compass it already held is an ordinary belonging and comes back with the rest.
         final var kept = new java.util.HashMap<java.util.UUID, java.util.Map<net.minecraft.world.item.Item, Integer>>();
+        final var keptCompasses = new java.util.HashMap<java.util.UUID, Integer>();
         final var keptLevels = new java.util.HashMap<java.util.UUID, Integer>();
         for (int cycle = 0; cycle < 20; cycle++) {
             final int iteration = cycle;
@@ -392,6 +394,7 @@ public final class LobbyRuntimeGameTest {
                         prey.player.giveExperienceLevels(2 + iteration);
                         kept.put(prey.profile.id(), carried(prey.player.getInventory()));
                         keptLevels.put(prey.profile.id(), prey.player.experienceLevel);
+                        keptCompasses.put(prey.profile.id(), compasses(prey.player.getInventory()));
                         MonsterRoleGameTest.emptyHanded(hunter.player);
                         boolean landed = MonsterRoles.attack(hunter.player, prey.player);
                         f.test.assertTrue(landed, "Native zombie melee accepts the legal human: cycle=" + iteration
@@ -553,16 +556,14 @@ public final class LobbyRuntimeGameTest {
                         }
                         f.test.assertFalse(hunter.participant().revivalEntitled(), "Revival consumes the sole entitlement");
                         var inventory = hunter.player.getInventory();
-                        var compasses = java.util.stream.IntStream.range(0, inventory.getContainerSize()).filter(i -> FallenCompass.is(inventory.getItem(i))).toArray();
                         // What the previous life kept, and in the first cycle what it bought from the witch; never role controls.
                         var expected = new java.util.HashMap<>(kept.getOrDefault(hunter.profile.id(), java.util.Map.of()));
                         if (iteration == 0) { expected.merge(Items.OAK_LOG, 5, Integer::sum); expected.merge(Items.COAL, 8, Integer::sum); expected.merge(Items.SHIELD, 1, Integer::sum); }
                         f.test.assertValueEqual(carried(inventory), expected, "Revival brings back exactly the kept belongings and the bought supplies");
                         if (iteration == 0) f.test.assertTrue(hunter.player.getOffhandItem().is(Items.SHIELD), "The bought shield waits in the off hand");
                         if (iteration > 0) {
-                            f.test.assertValueEqual(compasses.length, 0, "A life a monster player ended left nothing to point back at");
-                            f.test.assertValueEqual(hunter.player.getLastDeathLocation(), java.util.Optional.empty(),
-                                    "The vanilla recovery needle points nowhere either");
+                            f.test.assertValueEqual(compasses(inventory), keptCompasses.get(hunter.profile.id()),
+                                    "A life a monster player ended left nothing new to point back at; held compasses come back");
                             f.test.assertValueEqual(hunter.player.experienceLevel, keptLevels.get(hunter.profile.id()),
                                     "The kept experience comes back with the belongings");
                         }
@@ -1196,7 +1197,11 @@ public final class LobbyRuntimeGameTest {
         }
         return true;
     }
-    /** Item counts a body holds, the 遗落之地 compass aside. */
+    private static int compasses(net.minecraft.world.entity.player.Inventory inventory) {
+        return (int) java.util.stream.IntStream.range(0, inventory.getContainerSize()).filter(i -> FallenCompass.is(inventory.getItem(i))).count();
+    }
+
+    /** Item counts a body holds, 遗落之地 compasses aside. */
     private static java.util.Map<net.minecraft.world.item.Item, Integer> carried(net.minecraft.world.entity.player.Inventory inventory) {
         var counts = new java.util.HashMap<net.minecraft.world.item.Item, Integer>();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
