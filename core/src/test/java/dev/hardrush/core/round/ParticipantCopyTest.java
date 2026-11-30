@@ -31,6 +31,9 @@ class ParticipantCopyTest {
             Map.of(), Map.of(ShopOffer.SWIFTNESS, 4), Map.of(), List.of(), List.of(), 0, Map.of());
     private static final HumanThreat THREAT = new HumanThreat(3, 2, Set.of());
     private static final WitchRecord WITCH = new WitchRecord(true, 1, Map.of(ShopOffer.IRON_BUCKET, 1), true);
+    private static final Trophy HELD = new Trophy(new UUID(7, 1), QUARRY, "Quarry", 3, "nether", 400, "\"held\"", "skin");
+    private static final Trophy CARRIED = new Trophy(new UUID(7, 2), OTHER, "Other", 0, "end", 300, "\"carried\"", "");
+    private static final Trophies TROPHIES = new Trophies(List.of(HELD), 2, List.of(CARRIED));
     private static final Map<UUID, Long> LOCKS = Map.of(HUNTED_1, 800L, HUNTED_2, 200L);
 
     /** A monster out on a sortie that is still landing: every field but {@code ready} differs from its default. */
@@ -38,7 +41,7 @@ class ParticipantCopyTest {
         return new Participant(ID, "Alpha", ParticipantRole.MONSTER_DEPLOYED, false, false,
                 9_000, 500, 3, 4, MonsterRole.SKELETON, MonsterDimension.NETHER, 7_000, 5,
                 Map.of(MonsterSkill.SKELETON_BURST, 123_456L), WALLET, 2_000, true, THREAT, LOCKS, WITCH,
-                Sortie.onto(QUARRY, 3), true);
+                Sortie.onto(QUARRY, 3), true, TROPHIES);
     }
 
     /** A ready lobby player, online, with leftovers from an earlier monster identity. */
@@ -46,7 +49,7 @@ class ParticipantCopyTest {
         return new Participant(ID, "Bravo", ParticipantRole.LOBBY, true, true,
                 8_000, 400, lifeSequence, 5, MonsterRole.CREEPER, MonsterDimension.END, 6_000, 4,
                 Map.of(MonsterSkill.ZOMBIE_SUMMON, 654_321L), WALLET, 1_500, false, THREAT, LOCKS, WITCH,
-                Sortie.NONE, true);
+                Sortie.NONE, true, TROPHIES);
     }
 
     /** A human mid-life, online, whose shelter was never waived. */
@@ -54,7 +57,7 @@ class ParticipantCopyTest {
         return new Participant(ID, "Charlie", ParticipantRole.HUMAN_ACTIVE, true, false,
                 7_000, 600, 2, 3, MonsterRole.ZOMBIE, MonsterDimension.END, 5_000, 6,
                 Map.of(MonsterSkill.ZOMBIE_SUMMON, 111L, MonsterSkill.SKELETON_BURST, 222L), WALLET, 1_000, false,
-                THREAT, LOCKS, WITCH, Sortie.NONE, false);
+                THREAT, LOCKS, WITCH, Sortie.NONE, false, TROPHIES);
     }
 
     /** A camp monster with a paused sortie and revival supplies on order, online and fully admitted. */
@@ -62,7 +65,7 @@ class ParticipantCopyTest {
         return new Participant(ID, "Delta", ParticipantRole.MONSTER_LOBBY, true, false,
                 6_000, 300, 2, 2, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 4_000, 3,
                 Map.of(MonsterSkill.SKELETON_BURST, 333L), WALLET, 500, false, THREAT, LOCKS, WITCH,
-                new Sortie(Optional.empty(), 3), true);
+                new Sortie(Optional.empty(), 3), true, TROPHIES);
     }
 
     private static List<Participant> everyKind() { return List.of(deployed(), lobby(2), human(), camp()); }
@@ -177,11 +180,11 @@ class ParticipantCopyTest {
         assertChanged(base, base.revive(false), "role", ParticipantRole.HUMAN_ACTIVE, "lifeSequence", 3,
                 "revivalCharges", 1, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
                 "huntLocks", Map.of(), "witch", new WitchRecord(true, 3, Map.of(ShopOffer.BONUS_CHEST, 2), false),
-                "sortie", Sortie.NONE, "shelterWaived", false);
+                "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 3, List.of(HELD)));
         // Online but waiting for the profile adapter.
         assertChanged(base, base.revive(true), "role", ParticipantRole.HUMAN_ACTIVE, "online", false, "lifeSequence", 3,
                 "revivalCharges", 1, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
-                "entering", true, "huntLocks", Map.of(), "witch", supplied, "sortie", Sortie.NONE, "shelterWaived", false);
+                "entering", true, "huntLocks", Map.of(), "witch", supplied, "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 3, List.of(HELD)));
         // Offline (still entering) stays offline and not entering, whether or not admission is pending.
         var away = deployed();
         for (boolean pending : new boolean[] {false, true}) {
@@ -189,13 +192,13 @@ class ParticipantCopyTest {
                     "revivalCharges", 3, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
                     "entering", false, "huntLocks", Map.of(),
                     "witch", new WitchRecord(true, 4, Map.of(ShopOffer.BONUS_CHEST, 2), false),
-                    "sortie", Sortie.NONE, "shelterWaived", false);
+                    "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 4, List.of(HELD)));
         }
         // Nothing revival-related on order: the witch's record stays as it was.
         var plain = deployed().withWallet(OTHER_WALLET);
         assertChanged(plain, plain.revive(false), "role", ParticipantRole.HUMAN_ACTIVE, "lifeSequence", 4,
                 "revivalCharges", 3, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
-                "entering", false, "huntLocks", Map.of(), "sortie", Sortie.NONE, "shelterWaived", false);
+                "entering", false, "huntLocks", Map.of(), "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 4, List.of(HELD)));
     }
 
     @Test void revivalChargesChangeOnlyTheBalance() {
@@ -235,6 +238,7 @@ class ParticipantCopyTest {
     @Test void singleFieldReplacementsChangeOnlyThatField() {
         for (var base : everyKind()) {
             assertChanged(base, base.withThreat(HumanThreat.NONE), "threat", HumanThreat.NONE);
+            assertChanged(base, base.withTrophies(Trophies.NONE), "trophies", Trophies.NONE);
             assertChanged(base, base.withWitch(WitchRecord.NONE), "witch", WitchRecord.NONE);
             assertChanged(base, base.withHuntLocks(Map.of(OTHER, 5L)), "huntLocks", Map.of(OTHER, 5L));
         }
@@ -274,7 +278,7 @@ class ParticipantCopyTest {
                         "ready", false, "revivalCharges", 0, "monsterCooldownNanos", 0L,
                         "monsterSkillReadyAtMillis", Map.of(), "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
                         "entering", false, "threat", HumanThreat.NONE, "huntLocks", Map.of(), "witch", WitchRecord.NONE,
-                        "sortie", Sortie.NONE, "shelterWaived", false);
+                        "sortie", Sortie.NONE, "shelterWaived", false, "trophies", Trophies.NONE);
             }
         }
         assertThrows(IllegalArgumentException.class, () -> human().exitCompetition(ParticipantRole.LOBBY));
@@ -311,6 +315,6 @@ class ParticipantCopyTest {
         if (value instanceof Map<?, ?> map) return map.isEmpty();
         if (value instanceof Enum<?> constant) return constant.ordinal() == 0;
         return value.equals(Sortie.NONE) || value.equals(WitchRecord.NONE) || value.equals(HumanThreat.NONE)
-                || value.equals(MonsterWallet.EMPTY);
+                || value.equals(MonsterWallet.EMPTY) || value.equals(Trophies.NONE);
     }
 }

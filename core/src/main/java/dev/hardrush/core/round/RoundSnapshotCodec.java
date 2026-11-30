@@ -16,7 +16,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 20;
+    static final int SCHEMA = 21;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
 
@@ -105,6 +105,7 @@ public final class RoundSnapshotCodec {
                     .filter(id -> snapshot.participants().get(id).shelterWaived()).toList();
             out.writeInt(waived.size());
             for (var id : waived) writeUuid(out, id);
+            writeTrophies(out, snapshot);
             out.flush();
             if (bytes.size() > MAX_BYTES) throw new IllegalArgumentException("Snapshot exceeds size limit");
             return bytes.toByteArray();
@@ -141,6 +142,84 @@ public final class RoundSnapshotCodec {
         }
         try { return new WitchRecord(seen, life, supply, landed); }
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid witch record", invalid); }
+    }
+
+    /** Schema 21: each skin once, then the heads of every participant that owns any, naming their skin by its index. */
+    private static void writeTrophies(DataOutputStream out, RoundSnapshot snapshot) throws IOException {
+        var owners = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+                .filter(entry -> !entry.getValue().trophies().equals(Trophies.NONE)).toList();
+        var skins = new LinkedHashMap<String, Integer>();
+        for (var entry : owners) {
+            var trophies = entry.getValue().trophies();
+            for (var trophy : trophies.held()) skins.putIfAbsent(trophy.skin(), skins.size());
+            for (var trophy : trophies.carried()) skins.putIfAbsent(trophy.skin(), skins.size());
+        }
+        out.writeInt(skins.size());
+        for (String skin : skins.keySet()) writeText(out, skin);
+        out.writeInt(owners.size());
+        for (var entry : owners) {
+            var trophies = entry.getValue().trophies();
+            writeUuid(out, entry.getKey());
+            writeTrophyList(out, trophies.held(), skins);
+            out.writeInt(trophies.carriedLife());
+            writeTrophyList(out, trophies.carried(), skins);
+        }
+    }
+
+    private static void writeTrophyList(DataOutputStream out, java.util.List<Trophy> trophies,
+                                        java.util.Map<String, Integer> skins) throws IOException {
+        out.writeInt(trophies.size());
+        for (Trophy trophy : trophies) {
+            writeUuid(out, trophy.id()); writeUuid(out, trophy.victim()); writeText(out, trophy.victimName());
+            out.writeInt(trophy.stars()); writeText(out, trophy.dimension()); out.writeLong(trophy.challengeNanos());
+            writeText(out, trophy.epitaph()); out.writeInt(skins.get(trophy.skin()));
+        }
+    }
+
+    private static void readTrophies(DataInputStream in, java.util.Map<UUID, Participant> players) throws IOException {
+        int skinCount = in.readInt();
+        if (skinCount < 0 || skinCount > Trophies.MAX_IN_ROUND) throw new IOException("Invalid trophy skin count");
+        var skins = new java.util.ArrayList<String>();
+        for (int i = 0; i < skinCount; i++) skins.add(readText(in, Trophy.MAX_TEXT_BYTES));
+        int owners = in.readInt();
+        if (owners < 0 || owners > players.size()) throw new IOException("Invalid trophy owner count");
+        var seen = new java.util.HashSet<UUID>();
+        var ids = new java.util.HashSet<UUID>();
+        for (int i = 0; i < owners; i++) {
+            UUID playerId = readUuid(in);
+            Participant p = players.get(playerId);
+            if (p == null || !seen.add(playerId)) throw new IOException("Trophies for an unknown or repeated participant");
+            var held = readTrophyList(in, skins, ids);
+            int life = in.readInt();
+            var carried = readTrophyList(in, skins, ids);
+            Trophies trophies;
+            try { trophies = new Trophies(held, life, carried); }
+            catch (IllegalArgumentException invalid) { throw new IOException("Invalid trophies", invalid); }
+            if (trophies.equals(Trophies.NONE)) throw new IOException("Trophies of a participant that owns none");
+            players.put(playerId, p.withTrophies(trophies));
+        }
+    }
+
+    /** {@code ids} collects every head of the round: none may appear twice, and their number is bounded. */
+    private static java.util.List<Trophy> readTrophyList(DataInputStream in, java.util.List<String> skins,
+                                                         java.util.Set<UUID> ids) throws IOException {
+        int count = in.readInt();
+        if (count < 0 || count > Trophies.MAX_IN_ROUND - ids.size()) throw new IOException("Invalid trophy count");
+        var trophies = new java.util.ArrayList<Trophy>();
+        for (int i = 0; i < count; i++) {
+            UUID id = readUuid(in), victim = readUuid(in);
+            String name = readText(in, 256);
+            int stars = in.readInt();
+            String dimension = readText(in, 64);
+            long time = in.readLong();
+            String epitaph = readText(in, Trophy.MAX_TEXT_BYTES);
+            int skin = in.readInt();
+            if (skin < 0 || skin >= skins.size()) throw new IOException("Invalid trophy skin index");
+            if (!ids.add(id)) throw new IOException("Duplicate trophy");
+            try { trophies.add(new Trophy(id, victim, name, stars, dimension, time, epitaph, skins.get(skin))); }
+            catch (IllegalArgumentException invalid) { throw new IOException("Invalid trophy", invalid); }
+        }
+        return trophies;
     }
 
     private static HumanThreat readThreat(DataInputStream in, int schema) throws IOException {
@@ -314,6 +393,8 @@ public final class RoundSnapshotCodec {
                     players.put(playerId, p.waiveShelter());
                 }
             }
+            // Schemas 1–20 predate trophies: nobody owns a head.
+            if (schema >= 21) readTrophies(in, players);
             if (in.available() != 0) throw new IOException("Trailing snapshot data");
             if (remaining < 0) throw new IOException("Invalid remaining phase time");
             // Schemas 1–4 stored the configured (formerly ten-minute) success timer.

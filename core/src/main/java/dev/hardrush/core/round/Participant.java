@@ -14,9 +14,10 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
                           long monsterCooldownNanos, int monsterDeploymentSequence,
                           Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
                           long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
-                          WitchRecord witch, Sortie sortie, boolean shelterWaived) {
+                          WitchRecord witch, Sortie sortie, boolean shelterWaived, Trophies trophies) {
     public Participant {
         Objects.requireNonNull(threat); Objects.requireNonNull(witch); Objects.requireNonNull(sortie);
+        Objects.requireNonNull(trophies);
         Objects.requireNonNull(wallet); Objects.requireNonNull(role);
         // Only a monster out hunting knows its quarry; only a paused sortie's body keeps the tier in the camp.
         if (role == ParticipantRole.MONSTER_LOBBY) sortie = wallet.hasParkedBody() ? sortie.paused() : Sortie.NONE;
@@ -34,9 +35,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         if (monsterSkillReadyAtMillis.values().stream().anyMatch(readyAt -> readyAt < 0)) {
             throw new IllegalArgumentException("Invalid monster skill cooldown");
         }
-        if (name.isBlank() || name.length() > 64 || name.chars().anyMatch(Character::isISOControl)) {
-            throw new IllegalArgumentException("Invalid participant name");
-        }
+        requireName(name);
         if (humanNanos < 0 || joinedAtChallengeNanos < -1 || lifeSequence < 0
                 || revivalCharges < 0 || monsterCooldownNanos < 0 || monsterDeploymentSequence < 0) {
             throw new IllegalArgumentException("Invalid participant counters");
@@ -46,6 +45,27 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
             throw new IllegalArgumentException("Human identity requires an admitted life");
         }
         if (ready && role != ParticipantRole.LOBBY) throw new IllegalArgumentException("Only lobby players can be ready");
+    }
+
+    static void requireName(String name) {
+        if (name.isBlank() || name.length() > 64 || name.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Invalid participant name");
+        }
+    }
+
+    /** A participant that owns no heads. */
+    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
+                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
+                       int revivalCharges,
+                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       long monsterCooldownNanos, int monsterDeploymentSequence,
+                       Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
+                       long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
+                       WitchRecord witch, Sortie sortie, boolean shelterWaived) {
+        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
+                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
+                shelterWaived, Trophies.NONE);
     }
 
     /** A participant whose 初入荒野 an administrator has not ended. */
@@ -303,7 +323,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
             // outlive the monster.
             c.monsterCooldownNanos = 0; c.wallet = MonsterWallet.EMPTY; c.lifeHumanNanos = 0;
             c.entering = online && admissionPending; c.huntLocks = Map.of(); c.witch = record;
-            c.sortie = Sortie.NONE; c.shelterWaived = false;
+            c.sortie = Sortie.NONE; c.shelterWaived = false; c.trophies = trophies.revived(life);
         });
     }
 
@@ -346,6 +366,8 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     /** The human this deployed monster was sent onto from the camp; empty for any other outing. */
     public Optional<UUID> quarry() { return sortie.quarry(); }
 
+    Participant withTrophies(Trophies value) { return copy(c -> c.trophies = value); }
+
     Participant withWitch(WitchRecord value) { return copy(c -> c.witch = value); }
 
     Participant withHuntLocks(Map<UUID, Long> locks) { return copy(c -> c.huntLocks = locks); }
@@ -383,7 +405,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         long monsterCooldownNanos; int monsterDeploymentSequence;
         Map<MonsterSkill, Long> monsterSkillReadyAtMillis; MonsterWallet wallet;
         long lifeHumanNanos; boolean entering; HumanThreat threat; Map<UUID, Long> huntLocks;
-        WitchRecord witch; Sortie sortie; boolean shelterWaived;
+        WitchRecord witch; Sortie sortie; boolean shelterWaived; Trophies trophies;
 
         Copy(Participant from) {
             id = from.id; name = from.name; role = from.role; online = from.online; ready = from.ready;
@@ -394,13 +416,14 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
             monsterSkillReadyAtMillis = from.monsterSkillReadyAtMillis; wallet = from.wallet;
             lifeHumanNanos = from.lifeHumanNanos; entering = from.entering; threat = from.threat;
             huntLocks = from.huntLocks; witch = from.witch; sortie = from.sortie; shelterWaived = from.shelterWaived;
+            trophies = from.trophies;
         }
 
         Participant build() {
             return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
                     revivalCharges, monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
                     monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
-                    shelterWaived);
+                    shelterWaived, trophies);
         }
     }
 }

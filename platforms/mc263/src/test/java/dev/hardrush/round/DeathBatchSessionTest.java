@@ -113,6 +113,38 @@ class DeathBatchSessionTest {
         }
     }
 
+    @Test void aCapturedHeadSurvivesTheEvidenceAndIsDroppedAndTakenThroughTheSession() throws Exception {
+        Path path = seed();
+        var head = new Trophy(UUID.randomUUID(), victim, "Human", 1, "overworld", 100, "\"epitaph\"", "");
+        try (var session = open(path)) {
+            UUID batch = UUID.randomUUID();
+            assertTrue(session.captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false, Optional.empty(),
+                    Optional.empty(), Optional.of(head)));
+            session.captureLethalEvidence(lethal(batch));
+            session.finishDamageBatch(round, batch);
+            pump(() -> !session.mutationPending());
+            assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
+            assertEquals(List.of(head), session.snapshot().orElseThrow().participants().get(hunter).trophies().held());
+            var dropped = new AtomicReference<RoundSession.Reply>();
+            session.requestTrophyDrop(round, hunter, 1, 1, head.id(), dropped::set);
+            pump(() -> dropped.get() != null);
+            assertTrue(dropped.get().success(), dropped.get().message());
+            assertEquals(Trophies.NONE, session.snapshot().orElseThrow().participants().get(hunter).trophies());
+            var again = new AtomicReference<RoundSession.Reply>();
+            session.requestTrophyDrop(round, hunter, 1, 1, head.id(), again::set);
+            pump(() -> again.get() != null);
+            assertFalse(again.get().success(), "A head already dropped is not there to drop");
+            var taken = new AtomicReference<RoundSession.Reply>();
+            session.requestTrophyPickup(round, hunter, 1, 1, head, taken::set);
+            pump(() -> taken.get() != null);
+            assertTrue(taken.get().success(), taken.get().message());
+        }
+        try (var store = new SqliteRoundStore(path)) {
+            var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
+            assertEquals(List.of(head), saved.participants().get(hunter).trophies().held());
+        }
+    }
+
     @Test void lethalEvidenceAndSelfDeathCommitBeforeRescueAndDuplicateRevivalCannotConsumeAgain() throws Exception {
         Path path = seed();
         try (var session = open(path)) {
