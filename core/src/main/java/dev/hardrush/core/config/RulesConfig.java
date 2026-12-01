@@ -88,6 +88,12 @@ public record RulesConfig(
                 throw new IllegalArgumentException("怪物币最高价不能超过 128，且需配置购买上限: " + key);
             }
         });
+        var starters = java.util.stream.IntStream.rangeClosed(1, 5).mapToObj(star -> "coin.starter.star" + star).toList();
+        long startersPresent = starters.stream().filter(copy::containsKey).count();
+        if (startersPresent != 0 && startersPresent != starters.size()) throw new IllegalArgumentException("启动资金必须按五个星级完整配置: " + starters);
+        for (int i = 1; startersPresent != 0 && i < starters.size(); i++) {
+            if (copy.get(starters.get(i - 1)) > copy.get(starters.get(i))) throw new IllegalArgumentException("启动资金必须逐级不减");
+        }
         if (copy.keySet().stream().anyMatch(key -> key.startsWith("worth."))) {
             if (!copy.keySet().containsAll(WORTH_DEFAULTS.keySet())) {
                 throw new IllegalArgumentException("身价参数必须完整配置: " + WORTH_DEFAULTS.keySet());
@@ -163,7 +169,11 @@ public record RulesConfig(
 
     /** Monster coin economy; an offer's price doubles per purchase within one sortie unless it is flat-priced. */
     private static final Map<String, Double> COIN_DEFAULTS = Map.ofEntries(
-            Map.entry("coin.starter", 6.0),
+            // A dead human's starting fund, by the stars it died with (docs/plan/阵亡启动资金.md); five stars stay
+            // just short of the creeper's unlock.
+            Map.entry("coin.starter.star1", 6.0), Map.entry("coin.starter.star2", 10.0),
+            Map.entry("coin.starter.star3", 15.0), Map.entry("coin.starter.star4", 22.0),
+            Map.entry("coin.starter.star5", 30.0),
             // One creeper sortie ticket, see docs/plan/苦力怕付费解锁.md, and the charge that powers it.
             Map.entry("coin.creeperUnlock", 35.0),
             Map.entry("coin.creeperCharge", 40.0),
@@ -246,12 +256,12 @@ public record RulesConfig(
     /**
      * Retired keys: rounds saved with them still decode, pending rules drop them. Coin bounty and survival keys
      * predate relative bounties; the floor, ratios and hunted points predate absolute stars; the flat coins for a
-     * slain monster and the single volley cooldown predate stars deciding them.
+     * slain monster, the flat starting fund and the single volley cooldown predate stars deciding them.
      */
     private static boolean retiredKey(String key) {
         return key.startsWith("coin.bounty.") || key.startsWith("coin.survival.") || key.equals("bounty.floor")
                 || key.startsWith("bounty.") && key.endsWith("Ratio") || key.equals("bounty.huntedPoints")
-                || key.equals("coin.killedByHuman") || key.equals("skeleton.burstCooldownMillis")
+                || key.equals("coin.killedByHuman") || key.equals("coin.starter") || key.equals("skeleton.burstCooldownMillis")
                 || key.equals("coin.price.regeneration") || key.equals("coin.limit.regeneration")
                 || key.equals("coin.potion.regenerationSeconds")
                 // The witch's charged sortie became the creeper booth's charge (coin.creeperCharge).

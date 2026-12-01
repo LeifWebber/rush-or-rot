@@ -202,6 +202,40 @@ class MonsterCoinsTest {
         assertEquals(6, revived.wallet().becameMonster(6).coins(), "The next monster life gets the gift again");
     }
 
+    @Test void theStartingFundFollowsTheStarsTheHumanDiedWith() {
+        assertEquals(List.of(6, 10, 15, 22, 30), java.util.stream.IntStream.rangeClosed(1, 5)
+                .mapToObj(stars -> MonsterCoins.starter(RULES, stars)).toList());
+        assertTrue(MonsterCoins.starter(RULES, 5) < MonsterCoins.creeperUnlockPrice(RULES), "Five stars still earn the creeper");
+        // 15 kills score 30 threat: four stars, whatever the other human's stars.
+        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        var engine = engine(humanParticipant().withThreat(new HumanThreat(1, 15, Set.of())), other);
+        assertEquals(4, Bounty.standing(RULES, engine.committed().participants(), human).stars());
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
+        assertEquals(22, engine.committed().participants().get(human).wallet().coins());
+    }
+
+    @Test void roundsSavedBeforeTheStarsPayTheirFlatStartingFund() {
+        var values = new TreeMap<>(RULES.combatValues());
+        values.keySet().removeIf(key -> key.startsWith(MonsterCoins.STARTER_PREFIX));
+        values.put(MonsterCoins.STARTER, 7.0);
+        var legacy = rules(values);
+        assertTrue(MonsterCoins.enabled(legacy));
+        assertEquals(7, MonsterCoins.starter(legacy, 1));
+        assertEquals(7, MonsterCoins.starter(legacy, 5));
+        var next = legacy.forNewRound();
+        assertNull(next.combatValues().get(MonsterCoins.STARTER), "Retired: the dead human's stars decide it");
+        assertEquals(30, MonsterCoins.starter(next, 5));
+    }
+
+    @Test void theStartingFundIsConfiguredForEveryStarAndNeverFalls() {
+        var partial = new TreeMap<>(RULES.combatValues());
+        partial.remove(MonsterCoins.STARTER_PREFIX + 3);
+        assertThrows(IllegalArgumentException.class, () -> rules(partial));
+        var falling = new TreeMap<>(RULES.combatValues());
+        falling.put(MonsterCoins.STARTER_PREFIX + 4, 40.0);
+        assertThrows(IllegalArgumentException.class, () -> rules(falling));
+    }
+
     @Test void aKillPaysARevivalAndSendsTheHunterBack() {
         var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
         var engine = engine(humanParticipant(), other, deployedMonster());

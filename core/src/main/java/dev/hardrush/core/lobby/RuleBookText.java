@@ -63,7 +63,7 @@ public final class RuleBookText {
                     + "试炼钥匙可以在宝库开出一次性装备。拿到复生图腾后，女巫改卖复生补给。");
             if (dev.hardrush.core.round.Bounty.enabled(rules)) pages.add("悬赏\n\n速通推进得越远，悬赏星级越高，击杀怪物玩家也会加一点；每条命重新计算。\n\n"
                     + "星级越高，能同时追他的怪物越多，怪物出击带得越好、三连射冷却越短，打他也越赚：★★★★★ 是 ★☆☆☆☆ 的 " + multiplier(rules)
-                    + " 倍。头戴不祥旗帜的是头号悬赏。");
+                    + " 倍；阵亡时，女巫给的启动资金也越多。头戴不祥旗帜的是头号悬赏。");
             if (MonsterWorth.spoilsEnabled(rules)) pages.add("身价\n\n出击时的经验等级就是身价：从 " + (long) value(rules, MonsterWorth.BASE_LEVEL, 10)
                     + " 级起，出击带上的怪物币开销和伤害人类都会让它上涨，最高 " + (long) value(rules, MonsterWorth.MAX_LEVEL, 30) + " 级。\n\n"
                     + "被玩家击杀时掉出经验和铁锭；满 " + (long) value(rules, MonsterWorth.BOOK_MIN_LEVEL, 15)

@@ -5,7 +5,10 @@ import dev.hardrush.core.config.RulesConfig;
 
 /** Monster coin economy values, read from the round's immutable rules snapshot. */
 public final class MonsterCoins {
+    /** Rounds saved before the starting fund followed the dead human's stars paid this flat amount. */
     public static final String STARTER = "coin.starter";
+    /** The starting fund a dead human's monster life begins with, by the stars that human died with. */
+    public static final String STARTER_PREFIX = "coin.starter.star";
     public static final String CREEPER_UNLOCK = "coin.creeperUnlock";
     /** Paid at the creeper booth to charge an unlocked ticket ({@link CreeperTicket#CHARGED}). */
     public static final String CREEPER_CHARGE = "coin.creeperCharge";
@@ -27,7 +30,17 @@ public final class MonsterCoins {
 
     /** Rounds saved before the economy existed keep playing without it. */
     public static boolean enabled(RulesConfig rules) {
-        return rules.mode() == GameMode.HARDCORE && rules.combatValues().containsKey(STARTER);
+        return rules.mode() == GameMode.HARDCORE
+                && (rules.combatValues().containsKey(STARTER) || rules.combatValues().containsKey(STARTER_PREFIX + 1));
+    }
+
+    /**
+     * The starting fund of a human that died with {@code stars} (docs/plan/阵亡启动资金.md); rounds saved before it
+     * followed the stars pay their flat amount whatever the stars.
+     */
+    public static int starter(RulesConfig rules, int stars) {
+        Double value = rules.combatValues().get(STARTER_PREFIX + HuntPressure.tier(stars));
+        return value != null ? (int) Math.round(value) : amount(rules, STARTER);
     }
 
     public static boolean creeperPaid(RulesConfig rules) {

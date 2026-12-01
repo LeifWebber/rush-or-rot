@@ -116,7 +116,7 @@ public final class CreeperUnlockGameTest {
                 .thenExecute(() -> {
                     var p = f.monster.participant();
                     test.assertValueEqual(p.monsterRole(), MonsterRole.CREEPER, "Payment also selects the creeper role");
-                    test.assertValueEqual(p.wallet().coins(), MonsterCoins.amount(f.round().rules(), MonsterCoins.STARTER) + 40,
+                    test.assertValueEqual(p.wallet().coins(), MonsterCoins.starter(f.round().rules(), 1) + 40,
                             "Exactly thirty-five coins were debited");
                     var spawn = booth(f, f.monster);
                     test.assertTrue(spawn.getId() == lockedId[0] && !removed(f, lockedId[0]), "Unlocking keeps the same creeper");
@@ -145,7 +145,7 @@ public final class CreeperUnlockGameTest {
                 .thenWaitUntil(() -> f.await(f.monster.participant().wallet().creeperTicket().charged() && !f.session.mutationPending(),
                         "A second booth click calls the lightning down"))
                 .thenExecute(() -> {
-                    test.assertValueEqual(f.monster.participant().wallet().coins(), MonsterCoins.amount(f.round().rules(), MonsterCoins.STARTER),
+                    test.assertValueEqual(f.monster.participant().wallet().coins(), MonsterCoins.starter(f.round().rules(), 1),
                             "Exactly forty more coins were debited");
                     test.assertValueEqual(booth(f, f.monster).getId(), lockedId[0], "The charged booth is still the same creeper");
                     test.assertTrue(bolts(f.monster) == 1 && bolts(novice) == 0, "Only the buyer is sent the lightning bolt");

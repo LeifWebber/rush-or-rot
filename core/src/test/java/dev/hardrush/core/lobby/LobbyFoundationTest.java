@@ -59,7 +59,7 @@ class LobbyFoundationTest {
                 "skeleton.burstCooldownMillis", "skeleton.burstIntervalMillis");
         legacy.combatValues().forEach((key, value) -> { if (!retuned.contains(key)) assertEquals(value, next.combatValues().get(key)); });
         assertEquals(45_000.0, next.combatValues().get("monster.deployCooldownMillis"));
-        assertEquals(6.0, next.combatValues().get("coin.starter"));
+        assertEquals(6.0, next.combatValues().get("coin.starter.star1"));
         var stored = snapshot(legacy, RoundPhase.RUNNING, null);
         assertEquals(stored, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(stored)));
         assertEquals(encoded, stored.rules().encode());

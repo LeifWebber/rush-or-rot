@@ -236,7 +236,7 @@ public final class IdentityRuntimeGameTest {
             test.assertTrue(player.connection.player == player,
                     "The native connection must bind the replacement monster, not the removed dead human: listed="
                             + identity(player) + ",listener=" + identity(player.connection.player) + ",dead=" + identity(dead));
-            int starter = MonsterCoins.amount(round().rules(), MonsterCoins.STARTER);
+            int starter = MonsterCoins.starter(round().rules(), 1); // a one-star human: only mine_stone scored
             test.assertValueEqual(participant().wallet().coins(), starter, "Becoming a monster pays the starter coins exactly once (" + stage + ")");
             test.assertValueEqual(coins(), starter, "The backpack shows the committed wallet's coins (" + stage + "): " + inventory(player));
             test.assertTrue(occupied(player).values().stream().allMatch(CampKit::isCoin),

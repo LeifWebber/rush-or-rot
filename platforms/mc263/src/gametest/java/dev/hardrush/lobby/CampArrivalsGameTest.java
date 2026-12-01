@@ -23,6 +23,7 @@ import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ClientboundStopSoundPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
@@ -184,11 +185,18 @@ public final class CampArrivalsGameTest {
             f.titled(f.alice, "你被猎杀了", "你的装备会在下一次复生保留");
             test.assertValueEqual(f.sounds(f.alice, SoundEvents.SOUL_ESCAPE.value()), 1L, "A soul escapes, heard by itself alone");
             test.assertValueEqual(f.sounds(f.carol, SoundEvents.SOUL_ESCAPE.value()), 0L, "Nobody else hears it");
+            // Alice died a two-star human: the witch hands her the two-star fund in chat, in place of the coin line.
+            test.assertValueEqual(f.funds(f.alice), List.of("女巫：你生前悬赏 ★★☆☆☆，这 10 枚怪物币拿去，就当启动资金吧～"), "The witch's fund");
+            test.assertValueEqual(f.round().participants().get(f.alice.id()).wallet().coins(), 10, "Paid by the stars she died with");
+            test.assertValueEqual(f.sounds(f.alice, SoundEvents.EXPERIENCE_ORB_PICKUP), 1L, "The coins chime once");
+            test.assertFalse(f.bar(f.alice).contains("怪物币"), "Not told twice: " + f.bar(f.alice));
+            test.assertTrue(f.chat(f.carol).stream().noneMatch(line -> line.contains("启动资金")), "Nobody else reads it: " + f.chat(f.carol));
 
             f.arrivals.take(f.report(f.bob, f.hit(f.carol, ParticipantRole.HUMAN_ACTIVE, 0), false, false));
             f.commit(f.death(f.bob, f.hit(f.carol, ParticipantRole.HUMAN_ACTIVE, 0)));
             f.ticks(1);
             f.titled(f.bob, "你被击杀了", f.carol.name() + " 击败了你 · 化身怪物复仇吧！");
+            test.assertValueEqual(f.funds(f.bob), List.of("女巫：你生前悬赏 ★☆☆☆☆，这 6 枚怪物币拿去，就当启动资金吧～"), "A one-star fund");
 
             f.arrivals.take(f.report(f.dave, null, false, false));
             f.commit(f.death(f.dave, null));
@@ -380,6 +388,12 @@ public final class CampArrivalsGameTest {
             test.assertValueEqual(titles(c).getLast(), title, "Title");
             test.assertValueEqual(c.packets(ClientboundSetSubtitleTextPacket.class).getLast().text().getString(), subtitle, "Subtitle");
         }
+        /** Chat lines, the action bar's overlay lines aside. */
+        List<String> chat(TestClient c) {
+            return c.packets(ClientboundSystemChatPacket.class).stream().filter(packet -> !packet.overlay())
+                    .map(packet -> packet.content().getString()).toList();
+        }
+        List<String> funds(TestClient c) { return chat(c).stream().filter(line -> line.startsWith("女巫：")).toList(); }
         long sounds(TestClient c, SoundEvent sound) {
             return c.packets(ClientboundSoundPacket.class).stream().filter(packet -> packet.getSound().value() == sound).count();
         }
