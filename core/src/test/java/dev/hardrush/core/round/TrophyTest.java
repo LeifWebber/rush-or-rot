@@ -251,10 +251,10 @@ class TrophyTest {
         byte[] unread = RoundSnapshotCodec.encode(over, Integer.MAX_VALUE);
         assertTrue(unread.length <= 4 * 1024 * 1024 + RoundSnapshotCodec.MAX_TROPHY_BYTES);
         corrupt(unread);
-        corrupt(schema20(unread));
+        corrupt(schema20(RoundSnapshotCodecMigrationTest.asSchemaTwentyTwo(unread, over.joinOrder().size())));
         crowd.removeLast();
         var within = snapshot(RULES, crowd.toArray(Participant[]::new));
-        assertEquals(within, RoundSnapshotCodec.decode(schema20(RoundSnapshotCodec.encode(within))));
+        assertEquals(within, RoundSnapshotCodec.decode(schema20(RoundSnapshotCodecMigrationTest.encodeV22(within))));
     }
 
     /**

@@ -1,8 +1,11 @@
 package dev.hardrush.core.round;
 
 import dev.hardrush.core.config.RulesConfig;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -12,12 +15,28 @@ import java.util.UUID;
  *
  * @param witchTotemStock revival totems the witch holds for her totem trade ({@link TotemTrade}): loose totems nobody
  *                        took returned to her ({@link TotemExpiry}). The round's end empties it, like the registry
+ * @param joinOrder       the order participants entered play: each one's id, once, from the moment it first leaves
+ *                        {@link ParticipantRole#LOBBY}. Nobody leaves the list, whatever happens to the participant
+ *                        afterwards. The canonical constructor appends anyone missing, by id, so those who entered
+ *                        together and a snapshot built without it (an older schema, a test) still name everyone in
+ *                        play, deterministically
  */
 public record RoundSnapshot(UUID roundId, long sequence, long seed, long version, RulesConfig rules,
                             RoundPhase phase, PauseReason pauseReason, long challengeNanos,
                             long remainingPhaseNanos, Map<UUID, Participant> participants,
                             boolean cleanShutdown, boolean timingUncertain, RoundResult result,
-                            Map<UUID, LooseTotem> looseTotems, boolean adminPaused, int witchTotemStock) {
+                            Map<UUID, LooseTotem> looseTotems, boolean adminPaused, int witchTotemStock,
+                            List<UUID> joinOrder) {
+    /** A snapshot whose join order is derived from its participants (see {@link #joinOrder}). */
+    public RoundSnapshot(UUID roundId, long sequence, long seed, long version, RulesConfig rules,
+                         RoundPhase phase, PauseReason pauseReason, long challengeNanos,
+                         long remainingPhaseNanos, Map<UUID, Participant> participants,
+                         boolean cleanShutdown, boolean timingUncertain, RoundResult result,
+                         Map<UUID, LooseTotem> looseTotems, boolean adminPaused, int witchTotemStock) {
+        this(roundId, sequence, seed, version, rules, phase, pauseReason, challengeNanos, remainingPhaseNanos,
+                participants, cleanShutdown, timingUncertain, result, looseTotems, adminPaused, witchTotemStock, List.of());
+    }
+
     /** A snapshot an administrator has not paused, whose witch holds no revival totem. */
     public RoundSnapshot(UUID roundId, long sequence, long seed, long version, RulesConfig rules,
                          RoundPhase phase, PauseReason pauseReason, long challengeNanos,
@@ -51,6 +70,7 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
         looseTotems.forEach((token, totem) -> { Objects.requireNonNull(token); Objects.requireNonNull(totem); });
         if (looseTotems.size() > LooseTotem.MAX_REGISTERED) throw new IllegalArgumentException("Too many loose totems");
         looseTotems = Collections.unmodifiableMap(new LinkedHashMap<>(looseTotems));
+        joinOrder = joinOrder(joinOrder, participants);
         boolean terminal = phase == RoundPhase.SETTLING || phase == RoundPhase.CELEBRATING || phase == RoundPhase.ROTATING;
         if (terminal && result == null || !terminal && phase != RoundPhase.RECOVERY_REQUIRED && result != null) {
             throw new IllegalArgumentException("Round phase and result disagree");
@@ -67,6 +87,24 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
                 throw new IllegalArgumentException("Winner must have entered a human life in this round");
             }
         }
+    }
+
+    private static List<UUID> joinOrder(List<UUID> given, Map<UUID, Participant> participants) {
+        var order = new ArrayList<UUID>(participants.size());
+        var seen = new HashSet<UUID>();
+        for (var id : Objects.requireNonNull(given)) {
+            var player = participants.get(Objects.requireNonNull(id));
+            if (player == null || player.role() == ParticipantRole.LOBBY || !seen.add(id)) {
+                throw new IllegalArgumentException("Join order names an unknown, unentered or repeated participant");
+            }
+            order.add(id);
+        }
+        // Those who entered together (the start of the round) or before any order was kept: by id, so the order is a
+        // function of the participants alone and never of a map's iteration order.
+        participants.keySet().stream().sorted()
+                .filter(id -> participants.get(id).role() != ParticipantRole.LOBBY && seen.add(id))
+                .forEach(order::add);
+        return List.copyOf(order);
     }
 
     /** The registered loose totem behind {@code token}; in a coin round an expired one returns to the witch. */

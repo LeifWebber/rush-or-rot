@@ -17,6 +17,11 @@ import java.util.UUID;
 /**
  * Single-thread rule arbiter. The adapter must durably commit a proposal before accept().
  * While a write is in flight conflicting mutations are rejected, not queued against old state.
+ *
+ * <p>A participant is never removed from a round, and once it has entered play it never returns to
+ * {@link ParticipantRole#LOBBY}: {@link RoundSnapshot#joinOrder} relies on both, and every snapshot built here passes
+ * the previous one's join order on. A rule that sent someone back to the lobby would have to decide what becomes of
+ * that order first.
  */
 public final class RoundEngine {
     public static final long MAX_SUCCESS_CELEBRATION_MILLIS = 180_000;
@@ -121,7 +126,8 @@ public final class RoundEngine {
         boolean paused = stored.adminPaused() && (phase == RoundPhase.RUNNING || phase == RoundPhase.RESCUE);
         RoundSnapshot restored = new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(),
                 stored.rules(), phase, paused ? PauseReason.ADMIN : pause(phase, players), stored.challengeNanos(), remaining,
-                players, stored.cleanShutdown(), uncertain, stored.result(), stored.looseTotems(), paused, stored.witchTotemStock());
+                players, stored.cleanShutdown(), uncertain, stored.result(), stored.looseTotems(), paused, stored.witchTotemStock(),
+                stored.joinOrder());
         return new RoundEngine(restored, clock);
     }
 
@@ -135,7 +141,8 @@ public final class RoundEngine {
     public static RoundEngine restoreForRecovery(RoundSnapshot stored, MonotonicClock clock) {
         return restore(new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(), stored.rules(),
                 stored.phase(), stored.pauseReason(), stored.challengeNanos(), stored.remainingPhaseNanos(),
-                stored.participants(), false, true, stored.result(), stored.looseTotems(), false, stored.witchTotemStock()), clock);
+                stored.participants(), false, true, stored.result(), stored.looseTotems(), false, stored.witchTotemStock(),
+                stored.joinOrder()), clock);
     }
 
     /** Only a complete, verified world + profile + database checkpoint permits crash continuation. */
@@ -148,7 +155,7 @@ public final class RoundEngine {
         return new RoundEngine(new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(),
                 stored.rules(), RoundPhase.RUNNING, PauseReason.NO_ONLINE_HUMANS, stored.challengeNanos(),
                 stored.remainingPhaseNanos(), players, false, true, null, stored.looseTotems(), stored.adminPaused(),
-                stored.witchTotemStock()), clock);
+                stored.witchTotemStock(), stored.joinOrder()), clock);
     }
 
     /** A full checkpoint pauses native simulation; its disk-copy interval is not challenge time. */
@@ -422,7 +429,8 @@ public final class RoundEngine {
 
     /**
      * Applies one released totem (docs/plan/复生图腾守恒.md 1.1): a monster's is paid as a kill; a dropped one registers
-     * the adapter's {@code drop}, the totem it spawned in the world, with its place. Without one nothing lies there to take.
+     * the adapter's {@code drop}, the totem it prepared at the death or the save whatever it judged then, with its place,
+     * and the adapter makes it lie there. Without one nothing lies there to take.
      * A prepared {@code trophy} only ever goes to the monster, and silently to nobody when the round cannot take it: a
      * death batch never fails over a head.
      */
@@ -506,7 +514,7 @@ public final class RoundEngine {
      * changed life, no charge left) commits {@code TOTEM_SAVE_VOID}, which changes no participant, instead of
      * failing. A valid save spends one charge without ending the life and releases one totem as the same hit's death
      * would ({@link TotemDrop#release}): a monster it credits is paid exactly as for killing this human; otherwise
-     * {@code drop}, the totem the adapter dropped at the save and where, is registered for others to take, whether a human
+     * {@code drop}, the totem the adapter prepared at the save and where, is registered for others to take, whether a human
      * forced it out or the environment did. Nothing is registered by a void save, so it leaves no takeable drop.
      */
     public RoundTransition proposeTotemSave(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
@@ -855,7 +863,7 @@ public final class RoundEngine {
         return new RoundSnapshot(base.roundId(), base.sequence(), base.seed(), base.version(), base.rules(), base.phase(),
                 base.pauseReason(), base.challengeNanos(), base.remainingPhaseNanos(),
                 creditDamageCoins(base, roundId, entries), base.cleanShutdown(), base.timingUncertain(), base.result(),
-                base.looseTotems(), base.adminPaused(), base.witchTotemStock());
+                base.looseTotems(), base.adminPaused(), base.witchTotemStock(), base.joinOrder());
     }
 
     /** A flushed damage batch waiting in the adapter's event queue, credited at its own event time. */
@@ -1262,7 +1270,11 @@ public final class RoundEngine {
                 before.remainingPhaseNanos(), players, before.result(), false, true);
     }
 
-    /** An administrator gives ({@code delta > 0}) or takes back monster coins; a balance never goes below zero. */
+    /**
+     * An administrator gives ({@code delta > 0}) or takes back monster coins; a balance never goes below zero. During a
+     * rescue held open only by the witch's stock, taking the coins that would buy it settles the round as taking the last
+     * revival does ({@link #proposeAdminRevival}).
+     */
     public RoundTransition proposeAdminCoins(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedCoins, int delta) {
         RoundSnapshot before = capture();
@@ -1280,6 +1292,9 @@ public final class RoundEngine {
         var wallet = delta > 0 ? player.wallet().credit(delta) : player.wallet().spendCoins(-delta);
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(playerId, player.withWallet(wallet));
+        if (before.phase() == RoundPhase.RESCUE && !hasHuman(players)) {
+            return lastHumanGone(eventId, "ADMIN_COINS", before, players, "RESCUE_EXPIRED", true);
+        }
         return proposal(eventId, "ADMIN_COINS", before, before.phase(), before.remainingPhaseNanos(),
                 players, before.result(), false, true);
     }
@@ -1506,7 +1521,7 @@ public final class RoundEngine {
         committed = new RoundSnapshot(before.roundId(), before.sequence(), before.seed(), before.version(), before.rules(),
                 RoundPhase.RECOVERY_REQUIRED, PauseReason.RECOVERY_REQUIRED, before.challengeNanos(),
                 before.remainingPhaseNanos(), before.participants(), false, true, before.result(), before.looseTotems(),
-                false, before.witchTotemStock());
+                false, before.witchTotemStock(), before.joinOrder());
         boundary = transition.capturedNanos();
         pending = null;
         return true;
@@ -1564,7 +1579,8 @@ public final class RoundEngine {
                 Math.addExact(before.version(), 1), before.rules(), phase,
                 clean ? PauseReason.SERVER_STOPPED : paused ? PauseReason.ADMIN : pause(phase, players),
                 before.challengeNanos(), remaining, players, clean, before.timingUncertain() || uncertain, result,
-                retainedLooseTotems(phase, result, looseTotems), paused, settled(phase, result) ? 0 : witchTotemStock);
+                retainedLooseTotems(phase, result, looseTotems), paused, settled(phase, result) ? 0 : witchTotemStock,
+                before.joinOrder());
         pending = new RoundTransition(id, type, before, after, captured);
         return pending;
     }
@@ -1621,7 +1637,7 @@ public final class RoundEngine {
         return new RoundSnapshot(base.roundId(), base.sequence(), base.seed(), base.version(), base.rules(), base.phase(),
                 base.cleanShutdown() ? PauseReason.SERVER_STOPPED : base.adminPaused() ? PauseReason.ADMIN : pause(base.phase(), players),
                 challenge, remaining, players, base.cleanShutdown(), base.timingUncertain(), base.result(), base.looseTotems(),
-                base.adminPaused(), base.witchTotemStock());
+                base.adminPaused(), base.witchTotemStock(), base.joinOrder());
     }
 
     private static PauseReason pause(RoundPhase phase, Map<UUID, Participant> players) {

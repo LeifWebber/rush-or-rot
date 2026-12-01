@@ -44,6 +44,21 @@ class TotemSaveSessionTest {
         }
     }
 
+    @Test void anAdministratorsTakeStillBeingWrittenAlreadyBindsTheSave() throws Exception {
+        try (var session = open(seed(2))) {
+            var reply = new java.util.concurrent.atomic.AtomicReference<RoundSession.Reply>();
+            session.adminRevival(round, human, 1, 2, -2, "operator", "清空", reply::set);
+            assertNull(reply.get(), "The take is still being written");
+            assertEquals(2, charges(session), "Nothing is committed yet");
+            assertEquals(0, session.totemChargesLeft(human), "The inventory already shows none left");
+            assertFalse(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()),
+                    "A totem being taken back cannot pop and then void for free");
+            pump(() -> reply.get() != null && !session.mutationPending());
+            assertTrue(reply.get().success(), reply.get().message());
+            assertEquals(0, charges(session));
+        }
+    }
+
     @Test void onlyTheCommittedActiveHumanOfThisRoundAndLifeWithAChargeCanBeSaved() throws Exception {
         try (var session = open(seed(1))) {
             assertFalse(session.captureTotemSave(UUID.randomUUID(), human, 1, Optional.empty(), Optional.empty()), "Another round");

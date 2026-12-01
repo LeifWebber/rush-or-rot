@@ -73,7 +73,7 @@ public final class TotemSave {
             var identity = humanCopy(stack);
             if (identity.isEmpty()) continue;
             if (killCredit == null) killCredit = CombatRuntime.peekKillCredit(player.level(), player, source);
-            // The save releases a totem exactly as this death would have (守恒 1.1): dropped unless a monster earned it.
+            // The save releases a totem exactly as this death would have (守恒 1.1): dropped unless the commit pays a monster.
             var drop = TotemDrops.prepareSaveDrop(player, killCredit);
             var left = access.save(player, identity.get().round(), identity.get().life(), killCredit, drop);
             drop.ifPresent(spot -> TotemDrops.captured(player, identity.get().round(), spot.token(), left.isPresent()));
