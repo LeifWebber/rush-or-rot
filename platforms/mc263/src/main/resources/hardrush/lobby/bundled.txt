@@ -6,3 +6,4 @@ bundled/end-islands-v1.hrlobby end-islands-v1.hrlobby
 bundled/chinese-garden-v1.hrlobby chinese-garden-v1.hrlobby
 bundled/viking-fjord-v1.hrlobby viking-fjord-v1.hrlobby
 bundled/cloudwhale-airport-v1.hrlobby cloudwhale-airport-v1.hrlobby
+bundled/cherry-sanctum-v1.hrlobby cherry-sanctum-v1.hrlobby
