@@ -137,7 +137,7 @@ public final class MonsterPiglinGameTest {
             p.addEffect(new MobEffectInstance(MobEffects.SPEED, 1200));
 
             var body = MonsterParking.decode(p, MonsterParking.capture(p), MonsterRole.ZOMBIE).orElseThrow();
-            test.assertValueEqual(body.form(), MonsterForm.ZOMBIFIED_PIGLIN, "The piglin parks as itself");
+            test.assertValueEqual(body.role(), MonsterRole.ZOMBIE, "The piglin parks as a zombie-line body; the next landing decides its form");
             test.assertFalse(body.effects().stream().anyMatch(effect -> effect.is(MobEffects.NIGHT_VISION)),
                     "The body's own night vision stays out of the parking; the next bind gives it afresh");
             test.assertTrue(body.effects().stream().anyMatch(effect -> effect.is(MobEffects.FIRE_RESISTANCE)), "The drunk fire resistance parks");

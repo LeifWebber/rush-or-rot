@@ -83,7 +83,7 @@ public final class MonsterVaultGearGameTest {
     private static void resume(ServerPlayer p, int tier, List<GearPiece> gear) {
         var body = MonsterParking.decode(p, MonsterParking.capture(p), MonsterRole.ZOMBIE).orElseThrow();
         bare(p);
-        MonsterRoles.resume(p, new MonsterParking.Body(body.role(), body.form(), body.charged(), body.health(), body.absorption(),
+        MonsterRoles.resume(p, new MonsterParking.Body(body.role(), body.charged(), body.health(), body.absorption(),
                 body.selected(), body.items(), body.effects(), tier), new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(),
                 List.of(), gear, 9, Map.of()), false);
     }

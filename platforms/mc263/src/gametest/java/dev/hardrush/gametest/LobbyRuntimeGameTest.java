@@ -44,7 +44,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.zombie.Zombie;
@@ -164,8 +163,8 @@ public final class LobbyRuntimeGameTest {
                     f.spawnEgg(2, -2);
                     f.test.assertValueEqual(f.summons(), baby ? 2 : 1, "The formal outing owns one companion per egg it hatched");
                     f.test.assertFalse(f.monster.participant().monsterSkillReadyAtMillis().containsKey(MonsterSkill.ZOMBIE_SUMMON), "Egg use does not create retired cooldown state");
-                    // Turned by the water mid-sortie with a full inventory of world loot: no trident this time, but the
-                    // drowned form and its eggs park with the body and the resume tops the trident up (#83).
+                    // Turned by the water mid-sortie with a full inventory of world loot: no trident this time. Its drowned
+                    // eggs park with the body, but the drowned form stays behind: the resume lands as its site gives.
                     for (int i = 0; i < 36; i++) if (f.monster.player.getInventory().getItem(i).isEmpty())
                         f.monster.player.getInventory().setItem(i, new ItemStack(Items.COBBLESTONE));
                     MonsterRoles.convert(f.monster.player, dev.hardrush.monster.MonsterForm.DROWNED);
@@ -245,25 +244,31 @@ public final class LobbyRuntimeGameTest {
                 .thenExecute(() -> {
                     CampGearFixtures.assertResumeWearsChoice(f, f.monster);
                     var inventory = f.monster.player.getInventory();
-                    f.test.assertTrue(MonsterRoles.nativeModel(f.monster.player).getType() == EntityTypes.DROWNED,
-                            "The resumed body keeps the drowned form the water gave it");
+                    // The drowned form stayed behind in the camp: a landing ashore gives whatever its site gives.
+                    var resumed = MonsterRoles.currentForm(f.monster.player);
+                    f.test.assertTrue(resumed != dev.hardrush.monster.MonsterForm.DROWNED && resumed.zombie(),
+                            "A parked drowned resuming ashore lands as its site gives, not as a drowned: " + resumed);
+                    f.test.assertValueEqual(resumed, dev.hardrush.monster.MonsterHabitat.sortie(resumed,
+                            dev.hardrush.monster.MonsterHabitat.at((net.minecraft.server.level.ServerLevel) f.monster.player.level(),
+                                    f.monster.player.blockPosition(), false)), "The landing site alone decides the resumed form");
+                    f.test.assertTrue(MonsterRoles.nativeModel(f.monster.player).getType() == resumed.type, "Its native model follows");
                     f.test.assertFalse(dev.hardrush.monster.MonsterItems.matches(f.monster.player, inventory.getItem(1), "baby_egg"),
                             "The spent baby egg is not handed out again");
                     int tridents = 0, adultEggs = 0;
                     for (int i = 0; i < inventory.getContainerSize(); i++) {
                         var stack = inventory.getItem(i);
                         if (dev.hardrush.monster.MonsterItems.matches(f.monster.player, stack, MonsterRoles.SEA_TRIDENT)) tridents++;
-                        f.test.assertFalse(stack.is(Items.ZOMBIE_SPAWN_EGG), "A resumed drowned carries no zombie egg");
-                        if (dev.hardrush.monster.MonsterItems.matches(f.monster.player, stack, "adult_egg")) adultEggs += stack.getCount();
+                        f.test.assertFalse(stack.is(Items.DROWNED_SPAWN_EGG), "The parked drowned eggs hatch the resumed form now");
+                        if (dev.hardrush.monster.MonsterItems.matches(f.monster.player, stack, "adult_egg")) {
+                            adultEggs += stack.getCount();
+                            f.test.assertTrue(stack.is(resumed.egg), "An adult egg hatches the resumed form: " + stack);
+                        }
                     }
-                    f.test.assertValueEqual(tridents, 1, "A drowned that parked without its trident takes exactly one on resuming");
-                    // The tier's own eggs plus the one bought, less the one hatched before the return. At one star that
-                    // leaves none, so the empty hand took the trident at conversion and it comes back in that slot.
+                    f.test.assertValueEqual(tridents, 0, "No drowned, no trident");
+                    // The tier's own eggs plus the one bought, less the one hatched before the return.
                     f.test.assertValueEqual(adultEggs,
                             dev.hardrush.core.round.HuntPressure.starterAdultEggs(f.monster.participant().sortie().tier()),
                             "The remaining adult eggs come back");
-                    f.test.assertTrue(dev.hardrush.monster.MonsterItems.matches(f.monster.player, f.monster.player.getMainHandItem(), MonsterRoles.SEA_TRIDENT),
-                            "The world loot stayed behind, so the topped-up trident takes the empty hand");
                     f.test.assertTrue(inventory.getItem(7).is(Items.ECHO_SHARD) && dev.hardrush.monster.MonsterItems.owned(f.monster.player, inventory.getItem(7)),
                             "Parked bound items are rebound to the resumed deployment");
                     boolean carried = java.util.stream.IntStream.range(0, inventory.getContainerSize()).anyMatch(i -> inventory.getItem(i).is(Items.DIAMOND_SWORD));

@@ -13,7 +13,8 @@ import net.minecraft.world.level.biome.Biome;
 
 /**
  * Which body a monster lands in (docs/plan/怪物环境变种.md §1): the variant vanilla would have spawned at the
- * landing site instead. Judged only when a body is put down somewhere new, never along the way.
+ * landing site instead. Judged only when a body is put down somewhere new, never along the way: a sortie's landing
+ * always judges afresh ({@link #sortie}), a retrack's keeps a variant the sortie already is ({@link #retrack}).
  */
 public final class MonsterHabitat {
     private MonsterHabitat() {}
@@ -42,24 +43,31 @@ public final class MonsterHabitat {
         return new Site(submerged, nether, snowing, level.canSeeSky(feet), natives);
     }
 
-    /** The form a body that is {@code current} lands as at {@code site} on a sortie: {@link #settle(MonsterForm, Site, boolean)}. */
-    public static MonsterForm settle(MonsterForm current, Site site) { return settle(current, site, false); }
+    /**
+     * The form a body of {@code current}'s role lands as at {@code site} on a sortie, a parked body's resume
+     * included: whatever variant it was before, the site alone decides, starting from the role's base form. A
+     * lightning charge is no form and stays with a parked creeper.
+     */
+    public static MonsterForm sortie(MonsterForm current, Site site) { return landing(current.baseForm(), site, false); }
 
     /**
-     * The form a body that is {@code current} lands as at {@code site}. A variant that may not {@linkplain
-     * MonsterForm#staysAt stay} there lands as its base form. A base form takes the first variant of its role that
-     * suits the site, in {@link MonsterForm} declaration order; a variant keeps itself for the rest of the sortie
-     * unless a landing that {@linkplain MonsterForm.Landing#overridesVariant overrides} it suits.
-     * @param retrack a retrack's landing, which takes only the landings {@linkplain MonsterForm.Landing#onRetrack
-     *        made for it}
+     * The form a body that is {@code current} lands as at {@code site} on a retrack. A variant keeps itself for the
+     * rest of the sortie unless it may not {@linkplain MonsterForm#staysAt stay} there, as a zombified piglin outside
+     * the nether; then, like a base form, it takes the first landing {@linkplain MonsterForm.Landing#onRetrack made
+     * for a retrack} that suits the site.
      */
-    public static MonsterForm settle(MonsterForm current, Site site, boolean retrack) {
-        if (!current.staysAt(site)) current = current.baseForm();
+    public static MonsterForm retrack(MonsterForm current, Site site) {
+        if (!current.base && current.staysAt(site)) return current;
+        return landing(current.baseForm(), site, true);
+    }
+
+    /** The first variant of {@code base}'s role, in {@link MonsterForm} declaration order, whose landing suits {@code site}; else {@code base}. */
+    private static MonsterForm landing(MonsterForm base, Site site, boolean retrack) {
         for (var form : MonsterForm.values()) {
             var landing = form.landing();
-            if (form == current || form.role != current.role || landing == null || retrack && !landing.onRetrack()) continue;
-            if ((current.base || landing.overridesVariant()) && landing.where().test(site)) return form;
+            if (form.role != base.role || landing == null || retrack && !landing.onRetrack()) continue;
+            if (landing.where().test(site)) return form;
         }
-        return current;
+        return base;
     }
 }
