@@ -622,6 +622,41 @@ public final class TotemDropGameTest {
             s.challenge += 3_600_000_000_000L;
             test.assertValueEqual(s.tick(), "TICK", "No coins: no return");
             test.assertTrue(s.registry.containsKey(kept) && !refs.kept.isRemoved() && s.stock == 1, "It stays registered");
+
+            // The last human's death opens a rescue and race time stands still from then on: its drop is takeable once
+            // two seconds of server time have passed since its commit registered it.
+            s.put(human.id(), human.name(), ParticipantRole.HUMAN_ACTIVE, 3, 0, 0, true);
+            s.put(deployed.id(), deployed.name(), ParticipantRole.MONSTER_DEPLOYED, 1, 0, 1, true);
+            var last = prepare(human.player, s.snapshot(), Optional.empty()).orElseThrow();
+            var lastPlace = TotemDrops.place(human.player);
+            TotemDrops.captured(human.player, s.roundId, last, true);
+            s.commit(() -> {
+                s.put(human.id(), human.name(), ParticipantRole.MONSTER_LOBBY, 3, 0, 0, true);
+                s.registry.put(last, new LooseTotem(human.id(), 3, LooseTotem.Source.UNCLAIMED, Optional.empty(), s.challenge,
+                        TotemDrops.corePlace(lastPlace)));
+                s.phase = RoundPhase.RESCUE;
+            });
+            var lastItem = only(test, f.drops(last), "The last human's drop");
+            int beforeRescue = s.requests;
+            s.clock += TotemDrops.PICKUP_DELAY_NANOS - 1;
+            TotemDrops.patrol(f.server);
+            lastItem.playerTouch(deployed.player);
+            test.assertValueEqual(s.requests, beforeRescue, "Race time stands still and server time is not there yet");
+            s.clock += 1;
+            lastItem.playerTouch(deployed.player);
+            test.assertValueEqual(s.requests, beforeRescue + 1, "Two seconds of server time since its registration suffice");
+            test.assertTrue(lastItem.isRemoved() && s.players.get(deployed.id()).revivalCharges() == 1,
+                    "A monster out hunting takes it in the rescue");
+
+            // One registered before a restart (no commit seen by this server): the delay counts from when it is first seen.
+            var restored = f.placed(s, corner, victim.id());
+            restored.playerTouch(deployed.player);
+            test.assertValueEqual(s.requests, beforeRescue + 1, "First seen just now: it waits");
+            s.clock += TotemDrops.PICKUP_DELAY_NANOS;
+            restored.playerTouch(deployed.player);
+            test.assertValueEqual(s.requests, beforeRescue + 2, "Then it is taken");
+            test.assertTrue(restored.isRemoved(), "Taken after its server-time delay");
+            s.phase = RoundPhase.RUNNING;
         }).thenIdle(1).thenSucceed();
     }
 
@@ -682,6 +717,9 @@ public final class TotemDropGameTest {
         /** Drop tokens of saves the scripted session still holds. */
         final Set<UUID> inFlight = new HashSet<>();
         long challenge = 10L * 60 * 1_000_000_000L;
+        /** {@link TotemDrops.Access#nanoTime}: it moves only when a step says so. */
+        long clock;
+        RoundPhase phase = RoundPhase.RUNNING;
         long version;
         /** The witch's stock of returned totems. */
         int stock;
@@ -711,7 +749,8 @@ public final class TotemDropGameTest {
         }
 
         RoundSnapshot snapshot() {
-            return new RoundSnapshot(roundId, 1, 1, version, rules, RoundPhase.RUNNING, PauseReason.NONE, challenge, 0,
+            return new RoundSnapshot(roundId, 1, 1, version, rules, phase, phase == RoundPhase.RESCUE ? PauseReason.RESCUE : PauseReason.NONE, challenge,
+                    phase == RoundPhase.RESCUE ? 60_000_000_000L : 0,
                     new LinkedHashMap<>(players), false, false, null, new LinkedHashMap<>(registry), false, stock);
         }
 
@@ -757,6 +796,7 @@ public final class TotemDropGameTest {
         }
 
         @Override public Optional<RoundSnapshot> view() { return Optional.of(snapshot()); }
+        @Override public long nanoTime() { return clock; }
         @Override public boolean open() { return open; }
         @Override public boolean collects(ServerPlayer player) {
             var p = players.get(player.getUUID());
