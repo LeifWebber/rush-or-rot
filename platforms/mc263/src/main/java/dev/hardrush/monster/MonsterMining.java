@@ -349,8 +349,7 @@ public final class MonsterMining {
 
     private static boolean mayChange(ServerPlayer player, BlockPos pos) {
         var level = player.level();
-        return !ProtectionRuntime.rejectInteraction(player, level) && level.mayInteract(player, pos)
-                && !level.getServer().isUnderSpawnProtection(level, pos, player);
+        return !ProtectionRuntime.rejectInteraction(player, level) && level.mayInteract(player, pos);
     }
 
     private static BlockPos upperDoor(ServerLevel level, BlockPos pos) {

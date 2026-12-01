@@ -222,8 +222,7 @@ public final class BreachLanding implements LandingStrategy {
             // Not loose either: hollowing the pocket next to it would let it fall onto the quarry or out of the floor.
             if (state.getBlock() instanceof FallingBlock
                     || !net.minecraft.world.level.block.Block.isShapeFullBlock(state.getCollisionShape(level, cell))
-                    || MonsterDiggable.verdict(level, cell, cap, max) != MonsterDiggable.Verdict.DIGGABLE
-                    || level.getServer().isUnderSpawnProtection(level, cell, player)) return false;
+                    || MonsterDiggable.verdict(level, cell, cap, max) != MonsterDiggable.Verdict.DIGGABLE) return false;
             for (var side : Direction.values()) if (!level.getFluidState(cell.relative(side)).isEmpty()) return false;
         }
         if (spot.above()) {
@@ -249,7 +248,7 @@ public final class BreachLanding implements LandingStrategy {
             return SafeDeployment.canDeployAt(level, player, point);
         }
         for (var cell : body)
-            if (!MonsterDiggable.natural(level.getBlockState(cell)) || level.getServer().isUnderSpawnProtection(level, cell, player)) return false;
+            if (!MonsterDiggable.natural(level.getBlockState(cell))) return false;
         // Sealed: every face of the pocket meets opaque ground, so nobody sees in and nothing flows in.
         for (var cell : body) for (var side : Direction.values()) {
             var neighbour = cell.relative(side);
