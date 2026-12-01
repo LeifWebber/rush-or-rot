@@ -927,7 +927,7 @@ public final class RoundSession implements AutoCloseable {
         engine = RoundEngine.restoreForRecovery(loaded.snapshot(), this::engineTime);
         nextRules = loaded.nextRules();
         endEntrants = loaded.endEntrants();
-        events.clear(); queuedConnections.clear(); queuedDamage.clear(); queuedMilestones.clear(); queuedMoves.clear(); requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear();
+        events.clear(); queuedOnce.clear(); queuedConnections.clear(); queuedDamage.clear(); requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear();
         clearTotemSaves();
         terminalCandidate = null; firstDragonId = null; terminalQueued = false;
         evidenceFailure = null; failureBoundary = null; adminBoundary = null;
@@ -1249,20 +1249,13 @@ public final class RoundSession implements AutoCloseable {
      * reads the place.
      */
     public void looseTotemMoved(UUID roundId, UUID token, dev.hardrush.core.round.TotemPlace place) {
-        var key = token + "/" + place;
-        if (engine == null || stopping || state != State.OPEN || competitionLocked() || queuedMoves.contains(key)
+        var key = "move/" + token + "/" + place;
+        if (engine == null || stopping || state != State.OPEN || competitionLocked() || queuedOnce.contains(key)
                 || !engine.committed().roundId().equals(roundId) || !movable(projected(), roundId, token, place)) return;
-        queuedMoves.add(key);
-        if (!enqueueAt(clock.nanoTime(), e -> {
-            queuedMoves.remove(key);
-            return movable(e.committed(), roundId, token, place)
-                    ? e.proposeLooseTotemMoved(UUID.randomUUID(), roundId, token, place)
-                    : e.proposeCheckpoint(UUID.randomUUID(), false);
-        })) queuedMoves.remove(key);
+        enqueueOnce(key, e -> movable(e.committed(), roundId, token, place)
+                ? e.proposeLooseTotemMoved(UUID.randomUUID(), roundId, token, place)
+                : e.proposeCheckpoint(UUID.randomUUID(), false));
     }
-
-    // Moves waiting in the event queue, so the drops' once-a-second patrol does not queue the same move twice.
-    private final java.util.Set<String> queuedMoves = new java.util.HashSet<>();
 
     private static boolean movable(RoundSnapshot round, UUID roundId, UUID token, dev.hardrush.core.round.TotemPlace place) {
         return round.roundId().equals(roundId)
@@ -1312,20 +1305,13 @@ public final class RoundSession implements AutoCloseable {
      * longer plain, or whose sortie has moved on, by the time the event applies settles as a plain checkpoint.
      */
     public void creeperStruck(UUID roundId, UUID playerId, int life, int sortie) {
-        var key = playerId + "/" + life + "/" + sortie;
-        if (engine == null || stopping || state != State.OPEN || competitionLocked() || queuedStrikes.contains(key)
+        var key = "strike/" + playerId + "/" + life + "/" + sortie;
+        if (engine == null || stopping || state != State.OPEN || competitionLocked() || queuedOnce.contains(key)
                 || !engine.committed().roundId().equals(roundId) || !chargeable(projected(), roundId, playerId, life, sortie)) return;
-        queuedStrikes.add(key);
-        if (!enqueueAt(clock.nanoTime(), e -> {
-            queuedStrikes.remove(key);
-            return chargeable(e.committed(), roundId, playerId, life, sortie)
-                    ? e.proposeCreeperStruck(UUID.randomUUID(), roundId, playerId, life, sortie)
-                    : e.proposeCheckpoint(UUID.randomUUID(), false);
-        })) queuedStrikes.remove(key);
+        enqueueOnce(key, e -> chargeable(e.committed(), roundId, playerId, life, sortie)
+                ? e.proposeCreeperStruck(UUID.randomUUID(), roundId, playerId, life, sortie)
+                : e.proposeCheckpoint(UUID.randomUUID(), false));
     }
-
-    // Lightning strikes waiting in the event queue, so repeated bolts on one sortie queue a single upgrade.
-    private final java.util.Set<String> queuedStrikes = new java.util.HashSet<>();
 
     private static boolean chargeable(RoundSnapshot round, UUID roundId, UUID playerId, int life, int sortie) {
         var player = round.participants().get(playerId);
@@ -1422,20 +1408,13 @@ public final class RoundSession implements AutoCloseable {
      * queued; anything that changed before the event applies settles as a plain checkpoint.
      */
     public void threatMilestone(UUID roundId, UUID playerId, int lifeSequence, String advancement) {
-        var key = playerId + "/" + lifeSequence + "/" + advancement;
-        if (engine == null || stopping || state != State.OPEN || competitionLocked() || queuedMilestones.contains(key)
+        var key = "milestone/" + playerId + "/" + lifeSequence + "/" + advancement;
+        if (engine == null || stopping || state != State.OPEN || competitionLocked() || queuedOnce.contains(key)
                 || !engine.committed().roundId().equals(roundId) || !counts(projected(), playerId, lifeSequence, advancement)) return;
-        queuedMilestones.add(key);
-        if (!enqueueAt(clock.nanoTime(), e -> {
-            queuedMilestones.remove(key);
-            return counts(e.committed(), playerId, lifeSequence, advancement)
-                    ? e.proposeThreatMilestone(UUID.randomUUID(), roundId, playerId, lifeSequence, advancement)
-                    : e.proposeCheckpoint(UUID.randomUUID(), false);
-        })) queuedMilestones.remove(key);
+        enqueueOnce(key, e -> counts(e.committed(), playerId, lifeSequence, advancement)
+                ? e.proposeThreatMilestone(UUID.randomUUID(), roundId, playerId, lifeSequence, advancement)
+                : e.proposeCheckpoint(UUID.randomUUID(), false));
     }
-
-    // Milestones waiting in the event queue, so the periodic reconcile does not queue the same one twice.
-    private final java.util.Set<String> queuedMilestones = new java.util.HashSet<>();
 
     private static boolean counts(RoundSnapshot round, UUID playerId, int lifeSequence, String advancement) {
         var player = round.participants().get(playerId);
@@ -1531,6 +1510,19 @@ public final class RoundSession implements AutoCloseable {
     private void enqueue(Function<RoundEngine, RoundTransition> action) {
         enqueueAt(clock.nanoTime(), action);
     }
+
+    /**
+     * Queues {@code action} unless an event under {@code key} is already waiting, so callers that ask again before it
+     * applies (a periodic reconcile, repeated bolts on one sortie) queue it once. The key is released when the event
+     * applies or is refused here; {@link #installRecovery} drops it together with the queue it belonged to.
+     */
+    private void enqueueOnce(String key, Function<RoundEngine, RoundTransition> action) {
+        if (!queuedOnce.add(key)) return;
+        if (!enqueueAt(clock.nanoTime(), e -> { queuedOnce.remove(key); return action.apply(e); })) queuedOnce.remove(key);
+    }
+
+    // Keys of the enqueueOnce events still in {@link #events}; namespaced per caller ("move/", "strike/", "milestone/").
+    private final java.util.Set<String> queuedOnce = new java.util.HashSet<>();
 
     private boolean enqueueAt(long time, Function<RoundEngine, RoundTransition> action) {
         if (stopping || state != State.OPEN || !adaptersReady) return false;

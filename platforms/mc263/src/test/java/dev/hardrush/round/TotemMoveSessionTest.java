@@ -85,7 +85,7 @@ class TotemMoveSessionTest {
 
     @SuppressWarnings("unchecked")
     static Set<String> queuedMoves(RoundSession session) throws Exception {
-        var field = RoundSession.class.getDeclaredField("queuedMoves");
+        var field = RoundSession.class.getDeclaredField("queuedOnce");
         field.setAccessible(true);
         return (Set<String>) field.get(session);
     }
