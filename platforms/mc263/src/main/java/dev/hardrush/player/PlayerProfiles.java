@@ -1059,6 +1059,10 @@ public final class PlayerProfiles implements AutoCloseable {
                         entry.resume = snapshot;
                         entry.diskSafe = true;
                         entry.ready = true;
+                        // Pulled back to camp while the write was landing (a failed or rechecking session, an unfinished
+                        // round): the written life resumes through admit, which puts the body back at its landing and
+                        // sets the spillover down there, never in camp.
+                        if (!dev.hardrush.world.RoundWorldBundle.owns(player.level())) return;
                         entry.admitted = true;
                         ((ProfileTagged) player).hardrush$isolated(false);
                         // Only now that the kept belongings are forgotten: a failed write keeps them for a retry, which

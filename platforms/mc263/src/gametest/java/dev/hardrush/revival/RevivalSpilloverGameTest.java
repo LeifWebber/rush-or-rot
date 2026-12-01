@@ -24,14 +24,27 @@ import net.minecraft.world.phys.Vec3;
 
 /** What an altar revival finds no room for in its body is never lost to a disconnect before that body is saved (#112). */
 public final class RevivalSpilloverGameTest {
+    /** How the revived body is taken from its landing in the very tick it revives, before its snapshot is written. */
+    private enum Interruption {
+        /** The player leaves and comes back: the write's callback belongs to a profile entry that no longer exists. */
+        DISCONNECT,
+        /** A failed or rechecking session pulls the body back to camp: the callback still belongs to its entry. */
+        CAMP_RETURN
+    }
+
+    @GameTest(maxTicks = 24000)
+    public void spilloverLandsOnceWhenTheBodyLeavesBeforeItsWrite(GameTestHelper test) { run(test, Interruption.DISCONNECT); }
+
+    @GameTest(maxTicks = 24000)
+    public void spilloverNeverLandsInCampWhenTheBodyIsPulledBackBeforeItsWrite(GameTestHelper test) { run(test, Interruption.CAMP_RETURN); }
+
     /**
      * The real profile service and round worlds. The previous life kept a full backpack, so the revival's heads and
-     * carried supplies spill over; the body leaves in the very tick it revives, before its snapshot is written. The
-     * reconnected life sets them down at its landing exactly once, and a later resumption from the same sealed
+     * carried supplies spill over; {@code interruption} takes the body away before its snapshot is written. Nothing is
+     * set down until the life resumes at its landing, then exactly once, and a later resumption from the same sealed
      * suspension (a restart whose vanilla file predates the admission) does not set them down again.
      */
-    @GameTest(maxTicks = 24000)
-    public void spilloverLandsOnceWhenTheBodyLeavesBeforeItsWrite(GameTestHelper test) {
+    private static void run(GameTestHelper test, Interruption interruption) {
         var server = test.getLevel().getServer();
         var bundle = RoundWorldBundle.open(server, RoundEngine.create(UUID.randomUUID(), 1, 12345, RulesConfig.defaults(), () -> 0).committed());
         var round = new Object() { RoundSnapshot now, camp, revived; };
@@ -39,7 +52,7 @@ public final class RevivalSpilloverGameTest {
         test.getLevel().setBlockAndUpdate(BlockPos.containing(position).below(), Blocks.STONE.defaultBlockState());
         var profiles = new PlayerProfiles(server, server.getWorldPath(LevelResource.ROOT).resolve("hardrush/profile-tests/" + UUID.randomUUID()),
                 test::getLevel, () -> position);
-        var client = new TestClient(server, new GameProfile(UUID.randomUUID(), "HRSpillover")).viewDistance(2);
+        var client = new TestClient(server, new GameProfile(UUID.randomUUID(), interruption == Interruption.DISCONNECT ? "HRSpillAway" : "HRSpillCamp")).viewDistance(2);
         var first = trophy(2, "overworld");
         var second = trophy(3, "nether");
         var closed = new CompletableFuture<?>[1];
@@ -82,10 +95,17 @@ public final class RevivalSpilloverGameTest {
             round.now = round.revived;
             test.assertTrue(profiles.revive(client.player(), round.revived, bundle.level(Level.OVERWORLD), Vec3.atBottomCenterOf(bundle.spawn())),
                     "The body revives: " + profiles.failure(client.id()));
-            // Gone before the write lands: the callback that would have set the spillover down never applies.
-            reconnect.run();
+            switch (interruption) {
+                // Gone before the write lands: the callback that would have set the spillover down never applies.
+                case DISCONNECT -> reconnect.run();
+                // Still its own entry when the write lands, but standing in camp: it must neither enter nor spill there.
+                case CAMP_RETURN -> profiles.returnToLobby(client.player());
+            }
         }).thenWaitUntil(ready).thenExecute(() -> {
             test.assertTrue(spilled(bundle).isEmpty(), "Nothing was set down for the body that left: " + spilled(bundle));
+            test.assertFalse(RoundWorldBundle.owns(client.player().level()), "The body waits in camp");
+            var camp = client.player().level().getEntitiesOfClass(ItemEntity.class, client.player().getBoundingBox().inflate(4));
+            test.assertTrue(camp.isEmpty(), "Nothing was set down in camp: " + camp);
             test.assertFalse(profiles.revivalBodyPending(client.player(), round.revived), "The body was built and written");
             test.assertTrue(profiles.admit(client.player(), round.revived, bundle.level(Level.OVERWORLD),
                     Vec3.atBottomCenterOf(bundle.spawn()), RoundWorldBundle::owns), "The revived life resumes: " + profiles.failure(client.id()));
