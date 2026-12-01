@@ -446,7 +446,7 @@ public final class LobbyRoleModels {
             case NATIVE -> what;
             case LOCKED -> booth.price + " 怪物币解锁";
             case UNLOCKED -> booth.price > 0 ? "已解锁 · 再付 " + booth.price + " 怪物币引雷" : "已解锁 · 右键选择角色";
-            case CHARGED -> "已带电 · 爆炸威力翻倍";
+            case CHARGED -> "已带电";
         };
         model.mob.setCustomName(Component.literal(who + " · " + what));
     }
