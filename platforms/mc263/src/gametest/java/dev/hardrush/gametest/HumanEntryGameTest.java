@@ -68,16 +68,16 @@ public final class HumanEntryGameTest {
                 .thenIdle(3)
                 .thenExecute(() -> { f.place(f.a, Landing.RESTORE_READY); f.hold = false; })
                 .thenWaitUntil(() -> f.await(f.cancelSeen && f.ready(f.a) && f.idle(), "Fresh re-entry after cancelled old intention"))
-                .thenExecute(() -> { test.assertValueEqual(f.round().remainingPhaseMillis(), 30000L, "Full new countdown");
+                .thenExecute(() -> { test.assertValueEqual(f.round().remainingPhaseMillis(), 15000L, "Full new countdown");
                     test.assertFalse(PlayerProfiles.canMoveInLobby(f.b.player), "One pending profile stays individually frozen");
                     test.assertTrue(f.ready(f.a), "Another eligible UUID can prepare independently"); f.profileReady(f.b, true); f.clock.addAndGet(TimeUnit.SECONDS.toNanos(7)); })
                 .thenWaitUntil(() -> f.await(f.idle(), "Seven second checkpoint"))
                 .thenExecute(() -> f.place(f.b, Landing.RESTORE_READY))
                 .thenWaitUntil(() -> f.await(f.ready(f.b) && f.idle(), "Later player joins remaining countdown"))
                 .thenExecute(() -> {
-                    test.assertValueEqual(f.round().remainingPhaseMillis(), 23000L, "Later join does not reset");
+                    test.assertValueEqual(f.round().remainingPhaseMillis(), 8000L, "Later join does not reset");
                     f.a.move(.1, .42, 90, 15, false); f.a.player.connection.handlePlayerInput(new ServerboundPlayerInputPacket(new Input(false,false,false,false,true,false,false)));
-                    f.clock.addAndGet(TimeUnit.SECONDS.toNanos(22)); f.place(f.b, Landing.CENTRAL);
+                    f.clock.addAndGet(TimeUnit.SECONDS.toNanos(7)); f.place(f.b, Landing.CENTRAL);
                 })
                 .thenWaitUntil(() -> f.await(!f.ready(f.b) && f.idle(), "Second leaves in final second"))
                 .thenExecute(() -> { test.assertTrue(f.ready(f.a), "Jump and turn keep preparation"); f.place(f.a, Landing.CENTRAL); f.clock.addAndGet(TimeUnit.SECONDS.toNanos(2)); })

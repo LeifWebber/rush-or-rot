@@ -421,7 +421,7 @@ final class RoundSessionTest {
             inside.set(true); reply.set(null); session.requestAssembly(UUID.randomUUID(), id, "A", true, reply::set);
             assertFalse(reply.get().success()); assertEquals(RoundSession.State.OPEN, session.state());
             reply.set(null); session.requestAssembly(round, id, "A", true, reply::set); pumpUntil(callbacks, () -> reply.get() != null);
-            assertEquals(30_000, session.snapshot().orElseThrow().remainingPhaseMillis());
+            assertEquals(15_000, session.snapshot().orElseThrow().remainingPhaseMillis());
             inside.set(false); session.prepareStop();
         }
         try (var store = new SqliteRoundStore(directory.resolve("assembly.sqlite"))) {
@@ -510,7 +510,7 @@ final class RoundSessionTest {
             session.requestReady(ready, true, reply::set);
             pumpUntil(callbacks, () -> reply.get() != null);
             assertTrue(reply.get().success());
-            assertEquals(TimeUnit.SECONDS.toNanos(30), session.snapshot().orElseThrow().remainingPhaseNanos(), "A fresh countdown uses the full rule duration");
+            assertEquals(TimeUnit.SECONDS.toNanos(15), session.snapshot().orElseThrow().remainingPhaseNanos(), "A fresh countdown uses the full rule duration");
             session.onOnline(ready, "ReadyReconnected", false);
             pumpUntil(callbacks, () -> !session.mutationPending());
             assertEquals(RoundPhase.WAITING, session.snapshot().orElseThrow().phase(), "Last ready disconnect still cancels a live countdown");

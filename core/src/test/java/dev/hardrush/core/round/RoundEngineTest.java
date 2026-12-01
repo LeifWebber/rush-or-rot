@@ -47,18 +47,18 @@ class RoundEngineTest {
         assertTrue(engine.view().participants().isEmpty());
     }
 
-    @Test void countdownCancellationRestartsThirtySecondsAndStartsOnlyReadyOnlinePlayers() {
+    @Test void countdownCancellationRestartsFifteenSecondsAndStartsOnlyReadyOnlinePlayers() {
         RoundEngine engine = waiting();
         apply(engine, engine.proposeJoin(UUID.randomUUID(), A, "Alice"));
         apply(engine, engine.proposeJoin(UUID.randomUUID(), B, "Bob"));
         apply(engine, engine.proposeReady(UUID.randomUUID(), A, true));
-        clock.millis(15_000);
-        assertEquals(15_000, engine.view().remainingPhaseMillis());
+        clock.millis(7_000);
+        assertEquals(8_000, engine.view().remainingPhaseMillis());
         apply(engine, engine.proposeReady(UUID.randomUUID(), A, false));
         assertEquals(RoundPhase.WAITING, engine.view().phase());
         apply(engine, engine.proposeReady(UUID.randomUUID(), A, true));
-        assertEquals(30_000, engine.view().remainingPhaseMillis());
-        clock.millis(30_000);
+        assertEquals(15_000, engine.view().remainingPhaseMillis());
+        clock.millis(15_000);
         apply(engine, engine.proposeTick(UUID.randomUUID()));
         assertEquals(ParticipantRole.HUMAN_ACTIVE, engine.view().participants().get(A).role());
         assertEquals(ParticipantRole.LOBBY, engine.view().participants().get(B).role());
@@ -236,9 +236,9 @@ class RoundEngineTest {
         apply(engine, engine.proposeCheckpoint(UUID.randomUUID(), true));
         clock.millis(3_000_000);
         RoundEngine restored = RoundEngine.restore(engine.committed(), clock);
-        assertEquals(23_000, restored.view().remainingPhaseMillis());
+        assertEquals(8_000, restored.view().remainingPhaseMillis());
         apply(restored, restored.proposeOnline(UUID.randomUUID(), A, "Alice", true));
-        clock.millis(23_000);
+        clock.millis(8_000);
         apply(restored, restored.proposeTick(UUID.randomUUID()));
         assertEquals(RoundPhase.RUNNING, restored.view().phase());
         assertEquals(0, restored.view().challengeMillis());
