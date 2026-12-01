@@ -41,22 +41,24 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChainBlock;
-import net.minecraft.world.level.block.IronBarsBlock;
 import net.minecraft.world.level.block.VaultBlock;
+import net.minecraft.world.level.block.entity.vault.VaultState;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.world.scores.TeamColor;
 import org.joml.Quaternionf;
+import org.joml.Quaternionfc;
 import org.joml.Vector3f;
+import org.joml.Vector3fc;
 
 /** Courtyard models sent to each viewer as packets, without spawning entities in the lobby world. */
 public final class LobbyRoleModels {
-    /** A free creeper, a caged one, one let out for a price, and one a second payment called lightning down on. */
+    /** A free creeper, a chained one, one let out for a price, and one a second payment called lightning down on. */
     enum CreeperState {
         NATIVE, LOCKED, UNLOCKED, CHARGED;
-        boolean caged() { return this == LOCKED; }
+        boolean chained() { return this == LOCKED; }
         boolean paid() { return this == UNLOCKED || this == CHARGED; }
     }
     /** {@code price}: what the next right-click costs, or 0 when it only selects the role. */
@@ -65,8 +67,61 @@ public final class LobbyRoleModels {
     }
 
     private record Model(LobbyFunction function, Point point, Mob mob) {}
-    /** One piece of a locked booth's cage, and where it ends up once the cage falls open. */
-    private record Bar(Display.BlockDisplay display, Transformation fallen) {}
+    /**
+     * One chain segment or the lock on a locked booth creeper, posed in the booth's frame: the display shares the
+     * creeper's position and yaw, so +Z is the creeper's front and Y is height above its feet.
+     */
+    private record Link(Display.BlockDisplay display, boolean chain, Vector3fc center, Quaternionfc rotation, Vector3fc scale) {
+        /**
+         * Slid {@code slide} blocks round the creeper's body and let out by {@code strain} around its chest. Sliding
+         * along the face a link lies on, rather than turning about the spine, keeps the chain off the unturning body.
+         */
+        Transformation posed(float slide, float strain) {
+            var moved = new Vector3f(center).sub(CHEST).mul(strain).add(CHEST).add(around().mul(slide));
+            return frame(moved, rotation, new Vector3f(scale).mul(strain));
+        }
+
+        /**
+         * Slid off onto the booth floor clear of the feet: a chain tips over and lies flat, the lock lands squashed in
+         * front of the toes. Left where they hung, the front and back pieces would land inside the legs and vanish.
+         */
+        Transformation fallen() {
+            boolean face = facing();
+            float z = Math.copySign(LEG_REACH + (chain ? CHAIN_REACH : scale.z() / 2 + .02f), center.z());
+            var floor = new Vector3f(center.x(), 0, face ? z : center.z());
+            if (!chain) {
+                var flat = new Vector3f(scale.x(), scale.y() * .3f, scale.z());
+                return frame(floor.add(0, flat.y / 2, 0), rotation, flat);
+            }
+            var axis = rotation.transform(new Vector3f(0, 1, 0));
+            var level = new Vector3f(axis.x, 0, axis.z);
+            if (level.lengthSquared() < 1e-4f) level.set(1, 0, 0);
+            var lying = new Quaternionf().rotationTo(new Vector3f(0, 1, 0), level.normalize());
+            return frame(floor.add(0, CHAIN_LIE, 0), lying, scale);
+        }
+
+        /** Whether the link hangs on the creeper's front or back rather than on one of its sides. */
+        private boolean facing() { return Math.abs(center.z()) >= BODY_HALF_DEPTH; }
+
+        /** The way round the body, turning left seen from above: along the face this link lies on. */
+        private Vector3f around() {
+            return facing() ? new Vector3f(Math.signum(center.z()), 0, 0) : new Vector3f(0, 0, -Math.signum(center.x()));
+        }
+    }
+    /** The chains and lock on one booth creeper, and when that creeper next struggles against them. */
+    private static final class Shackles {
+        final Model creeper;
+        final List<Link> links;
+        /** Server tick at which the next struggle is due. */
+        int struggleAt;
+        /** Server tick at which the running struggle began, or -1. */
+        int struggleFrom = -1;
+        Shackles(Model creeper, List<Link> links, int struggleAt) {
+            this.creeper = creeper;
+            this.links = links;
+            this.struggleAt = struggleAt;
+        }
+    }
     private static final class Viewer {
         final ServerPlayer owner;
         final ServerGamePacketListenerImpl connection;
@@ -75,12 +130,14 @@ public final class LobbyRoleModels {
         final UUID round;
         final List<Point> creeperPoints;
         final Map<Integer, Model> models = new LinkedHashMap<>();
-        final List<Bar> cage = new ArrayList<>();
-        /** Cage pieces still playing their fall after an unlock, removed at {@link #fallenAt}. */
+        final List<Shackles> shackles = new ArrayList<>();
+        /** Chains and locks still playing their fall after an unlock, removed at {@link #fallenAt}. */
         List<Entity> fallen = List.of();
         int fallenAt;
         /** Server tick at which a refused creeper stops swelling, or -1. */
         int hissUntil = -1;
+        /** The shackles a hissing creeper is straining, let back in when it calms. */
+        Shackles strained;
         /** Server tick until which booth clicks are dropped, so the held click that unlocked does not also pay for the charge. */
         int deafUntil;
         CreeperBooth creeper;
@@ -101,8 +158,9 @@ public final class LobbyRoleModels {
         }
         IntStream ids() {
             return IntStream.concat(models.keySet().stream().mapToInt(Integer::intValue),
-                    Stream.concat(cage.stream().map(Bar::display), fallen.stream()).mapToInt(Entity::getId));
+                    Stream.concat(links().map(Link::display), fallen.stream()).mapToInt(Entity::getId));
         }
+        Stream<Link> links() { return shackles.stream().flatMap(shackled -> shackled.links.stream()); }
     }
 
     private static final List<LobbyFunction> NATIVE_MODELS = List.of(LobbyFunction.ROLE_ZOMBIE, LobbyFunction.ROLE_SKELETON,
@@ -110,11 +168,27 @@ public final class LobbyRoleModels {
     private static final String CREEPER_TEAM_PREFIX = "hardrush_creeper_booth_";
     private static final int BUNDLE_LIMIT = 4000;
     /**
-     * The cage stays inside the booth's own 1x1x2 column, the only space a lobby pack promises around a model point;
-     * it hangs from nothing and rests on nothing, so it fits wherever a pack author moves the booth.
+     * The chains wrap the creeper's own body ({@code CreeperModel}: 8 x 12 x 4 pixels between its legs and head), so
+     * they stay well inside the booth's 1x1x2 column, the only space a lobby pack promises around a model point.
      */
-    private static final float CAGE_HALF = .45f, CAGE_TIER = .9f;
+    private static final float BODY_HALF_WIDTH = .25f, BODY_HALF_DEPTH = .125f, BODY_BOTTOM = .375f, BODY_TOP = 1.125f;
+    /** How far the front legs reach forward, and the hind legs back, from the creeper's middle. */
+    private static final float LEG_REACH = .375f;
+    private static final Vector3fc CHEST = new Vector3f(0, .75f, 0);
+    /** Chain block scale: its 3-pixel links come out about 1.3 creeper pixels wide; segments keep the links square. */
+    private static final float CHAIN = .45f;
+    /** How far a chain's crossed planes reach out from its axis, so the chain sits on the body rather than in it. */
+    private static final float CHAIN_REACH = CHAIN * 1.5f / 16 * (float) Math.sqrt(.5) + .005f;
+    private static final float CHAIN_LIE = CHAIN_REACH;
+    private static final BlockState CHAIN_STATE = Blocks.IRON_CHAIN.defaultBlockState().setValue(ChainBlock.AXIS, Direction.Axis.Y);
     private static final int FALL_TICKS = 8;
+    /** A struggle comes every 5 to 10 seconds, and only while the viewer is close enough to be watched. */
+    private static final int STRUGGLE_MIN = 100, STRUGGLE_SPREAD = 100, STRUGGLE_TICKS = 8;
+    /** How far the chains slide round the body, and the head turns, each way in a struggle. */
+    private static final float STRUGGLE_SLIDE = .03f, STRUGGLE_SHAKE = 20;
+    /** How far the chains give as a refused creeper swells; it only widens a few percent in 14 ticks. */
+    private static final float STRAIN = 1.06f;
+    private static final int STRAIN_TICKS = 3, SLACK_TICKS = 5;
     /** Well short of the 30 ticks a creeper swells before it would burst. */
     private static final int HISS_TICKS = 14;
     /** A native held right-click repeats every 4 ticks. */
@@ -138,12 +212,12 @@ public final class LobbyRoleModels {
         return Collections.unmodifiableMap(ids);
     }
 
-    /** The cage pieces a locked creeper booth currently shows this viewer; empty in any other state. */
-    public List<Integer> cage(ServerPlayer observer) {
+    /** The chains and locks a locked creeper booth currently shows this viewer; empty in any other state. */
+    public List<Integer> shackles(ServerPlayer observer) {
         router.requireThread();
         var display = current(observer);
         if (display == null) return List.of();
-        return display.cage.stream().map(bar -> bar.display.getId()).toList();
+        return display.links().map(link -> link.display.getId()).toList();
     }
 
     void tick(MinecraftServer server) {
@@ -157,7 +231,9 @@ public final class LobbyRoleModels {
         int now = server.getTickCount();
         boolean sparkle = now % 40 == 0;
         for (var display : displays.values()) {
-            Consumer<Packet<? super ClientGamePacketListener>> send = display.connection::send;
+            // One bundle a tick, so the many chain links of a struggle or a fall all start moving on the same client tick.
+            List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
+            Consumer<Packet<? super ClientGamePacketListener>> send = packets::add;
             var creeper = LobbyRuntime.creeperBooth(display.owner);
             if (display.open != open || !display.creeper.equals(creeper)) {
                 for (var model : display.models.values()) {
@@ -172,12 +248,13 @@ public final class LobbyRoleModels {
                 display.fallen = List.of();
             }
             if (display.hissUntil >= 0 && now >= display.hissUntil) calm(display, send);
-            if (display.creeper.state != creeper.state) restate(display, creeper, now);
-            else if (creeper.state == CreeperState.LOCKED) watch(display, send);
+            if (display.creeper.state != creeper.state) restate(display, creeper, now, packets);
+            else if (creeper.state == CreeperState.LOCKED) watch(display, now, send);
             else if (sparkle && creeper.state.paid()) {
                 for (var point : display.creeperPoints) send.accept(particles(point, creeper.state, false));
             }
             display.creeper = creeper;
+            bundle(display, packets);
         }
         for (var observer : server.getPlayerList().getPlayers()) {
             if (!available(observer, round) || displays.containsKey(observer.getUUID())) continue;
@@ -191,46 +268,50 @@ public final class LobbyRoleModels {
                 name(model, open, display.creeper);
                 spawn(model.mob, display.connection::send);
             }
-            dress(display, CreeperState.NATIVE, display.connection::send);
+            dress(display, CreeperState.NATIVE, now, display.connection::send);
         }
     }
 
-    /** The booth keeps its creeper through every state; only the cage, the gold glow and the charge around it change. */
-    private static void restate(Viewer display, CreeperBooth next, int now) {
-        List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
+    /** The booth keeps its creeper through every state; only the chains, the gold glow and the charge around it change. */
+    private static void restate(Viewer display, CreeperBooth next, int now, List<Packet<? super ClientGamePacketListener>> packets) {
         var before = display.creeper.state;
-        if (before.caged() && !next.state.caged()) {
+        if (before.chained() && !next.state.chained()) {
             calm(display, packets::add);
             for (var model : display.creepers()) turn(model.mob, model.point.yaw(), 0, packets::add);
             if (next.state.paid()) {
                 fall(display, now, packets);
                 display.deafUntil = now + DEAF_TICKS;
-            } else packets.add(new ClientboundRemoveEntitiesPacket(display.cage.stream().mapToInt(bar -> bar.display.getId()).toArray()));
-            display.cage.clear();
+            } else packets.add(new ClientboundRemoveEntitiesPacket(display.links().mapToInt(link -> link.display.getId()).toArray()));
+            display.shackles.clear();
         }
         if (before.paid() && !next.state.paid() && display.goldTeam != null) {
             packets.add(ClientboundSetPlayerTeamPacket.createRemovePacket(display.goldTeam));
             display.goldTeam = null;
         }
-        // Lightning strikes a creeper already let out; one found charged on arrival, or re-caged, just changes.
+        // Lightning strikes a creeper already let out; one found charged on arrival, or chained again, just changes.
         if (before == CreeperState.UNLOCKED && next.state == CreeperState.CHARGED) {
             for (var point : display.creeperPoints) packets.add(strike(display.owner, point));
         }
         display.creeper = next;
-        dress(display, before, packets::add);
+        dress(display, before, now, packets::add);
+    }
+
+    private static void bundle(Viewer display, List<Packet<? super ClientGamePacketListener>> packets) {
         // A native client rejects a bundle above 4096 packets; a lobby with many booths spans several, still in order.
         for (int from = 0; from < packets.size(); from += BUNDLE_LIMIT)
             display.connection.send(new ClientboundBundlePacket(packets.subList(from, Math.min(packets.size(), from + BUNDLE_LIMIT))));
     }
 
     /** Brings the already spawned creepers and what surrounds them from {@code before} to the current booth state. */
-    private static void dress(Viewer display, CreeperState before, Consumer<Packet<? super ClientGamePacketListener>> send) {
+    private static void dress(Viewer display, CreeperState before, int now, Consumer<Packet<? super ClientGamePacketListener>> send) {
         var creepers = display.creepers();
         if (creepers.isEmpty()) return;
         var state = display.creeper.state;
-        if (state.caged() && !before.caged()) {
-            for (var point : display.creeperPoints) display.cage.addAll(cage(display.owner, point));
-            for (var bar : display.cage) spawn(bar.display, send);
+        if (state.chained() && !before.chained()) {
+            // A spent ticket chains the creeper again at once; only the unlock is animated.
+            for (var model : creepers) display.shackles.add(new Shackles(model, shackle(display.owner, model.point),
+                    nextStruggle(display.owner, now)));
+            display.links().forEach(link -> spawn(link.display, send));
         }
         for (var model : creepers) {
             model.mob.setGlowingTag(state.paid());
@@ -259,19 +340,18 @@ public final class LobbyRoleModels {
                 0, 0, bolt.getType(), 0, Vec3.ZERO, 0);
     }
 
-    /** The paid-for cage drops flat onto the booth floor, then {@link #tick} removes the pieces. */
+    /**
+     * The paid-for lock springs open and the chains slide off the creeper onto the booth floor, then {@link #tick} removes
+     * the pieces.
+     */
     private static void fall(Viewer display, int now, List<Packet<? super ClientGamePacketListener>> packets) {
-        for (var bar : display.cage) {
-            var accessor = (DisplayAccessor) bar.display;
-            accessor.hardrush$setTransformationInterpolationDuration(FALL_TICKS);
-            // The client only starts a new interpolation when this value arrives with the transformation.
-            accessor.hardrush$setTransformationInterpolationDelay(0);
-            accessor.hardrush$setTransformation(bar.fallen);
-            changed(bar.display, packets::add);
-        }
+        display.links().forEach(link -> {
+            if (!link.chain) ((BlockDisplayAccessor) link.display).hardrush$setBlockState(lock(VaultState.UNLOCKING));
+            pose(link, link.fallen(), FALL_TICKS, packets::add);
+        });
         if (!display.fallen.isEmpty())
             packets.add(new ClientboundRemoveEntitiesPacket(display.fallen.stream().mapToInt(Entity::getId).toArray()));
-        display.fallen = display.cage.stream().<Entity>map(Bar::display).toList();
+        display.fallen = display.links().<Entity>map(Link::display).toList();
         display.fallenAt = now + FALL_TICKS + 2;
         for (var point : display.creeperPoints) {
             packets.add(particles(point, CreeperState.UNLOCKED, true));
@@ -280,21 +360,63 @@ public final class LobbyRoleModels {
         }
     }
 
-    /** A caged creeper follows its viewer with its head, as far as it can without turning its body from the booth's front. */
-    private static void watch(Viewer display, Consumer<Packet<? super ClientGamePacketListener>> send) {
+    /** Sends a link its new pose, played over {@code ticks}. */
+    private static void pose(Link link, Transformation pose, int ticks, Consumer<Packet<? super ClientGamePacketListener>> send) {
+        var accessor = (DisplayAccessor) link.display;
+        accessor.hardrush$setTransformationInterpolationDuration(ticks);
+        // The client only starts a new interpolation when this value arrives with the transformation.
+        accessor.hardrush$setTransformationInterpolationDelay(0);
+        accessor.hardrush$setTransformation(pose);
+        changed(link.display, send);
+    }
+
+    /**
+     * A chained creeper follows its viewer with its head, as far as it can without turning its body from the booth's
+     * front, and every few seconds jerks its head side to side, rattling its chains round its body.
+     */
+    private static void watch(Viewer display, int now, Consumer<Packet<? super ClientGamePacketListener>> send) {
         var eye = display.owner.getEyePosition();
-        for (var model : display.creepers()) {
-            var point = model.point;
+        for (var shackled : display.shackles) {
+            var point = shackled.creeper.point;
             double dx = eye.x - point.x(), dy = eye.y - point.y() - CREEPER_EYE, dz = eye.z - point.z();
             double flat = Math.sqrt(dx * dx + dz * dz);
+            boolean watching = flat > .3 && flat * flat + dy * dy <= WATCH_RANGE * WATCH_RANGE;
             float yaw = point.yaw(), pitch = 0;
-            if (flat > .3 && flat * flat + dy * dy <= WATCH_RANGE * WATCH_RANGE) {
+            if (watching) {
                 float toward = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90;
                 yaw += Mth.clamp(Mth.wrapDegrees(toward - yaw), -WATCH_YAW, WATCH_YAW);
                 pitch = Mth.clamp((float) -Math.toDegrees(Math.atan2(dy, flat)), -WATCH_PITCH, WATCH_PITCH);
             }
-            turn(model.mob, yaw, pitch, send);
+            if (shackled.struggleFrom < 0 && now >= shackled.struggleAt) {
+                // Nobody close enough to see it: wait for the next one rather than saving it up for their approach.
+                if (!watching || display.hissUntil >= 0) shackled.struggleAt = nextStruggle(display.owner, now);
+                else {
+                    shackled.struggleFrom = now;
+                    send.accept(new ClientboundSoundPacket(Holder.direct(SoundEvents.CHAIN_HIT), SoundSource.HOSTILE,
+                            point.x(), point.y() + .75, point.z(), .6f, .8f + display.owner.getRandom().nextFloat() * .3f,
+                            display.owner.getRandom().nextLong()));
+                }
+            }
+            if (shackled.struggleFrom >= 0) {
+                int step = now - shackled.struggleFrom;
+                // Left, right, settle: each phase sets the chains moving and holds the head for 3, 3 and 2 ticks.
+                float side = step < 3 ? 1 : step < 6 ? -1 : 0;
+                if (step == 0 || step == 3 || step == 6) {
+                    for (var link : shackled.links)
+                        pose(link, link.posed(side * STRUGGLE_SLIDE, 1), step == 6 ? 2 : 3, send);
+                }
+                yaw += side * STRUGGLE_SHAKE;
+                if (step >= STRUGGLE_TICKS) {
+                    shackled.struggleFrom = -1;
+                    shackled.struggleAt = nextStruggle(display.owner, now);
+                }
+            }
+            turn(shackled.creeper.mob, yaw, pitch, send);
         }
+    }
+
+    private static int nextStruggle(ServerPlayer observer, int now) {
+        return now + STRUGGLE_MIN + observer.getRandom().nextInt(STRUGGLE_SPREAD + 1);
     }
 
     private static void turn(Mob mob, float yaw, float pitch, Consumer<Packet<? super ClientGamePacketListener>> send) {
@@ -310,8 +432,9 @@ public final class LobbyRoleModels {
     }
 
     /**
-     * The nearest creeper with a price on it answers a click it cannot honour by swelling and hissing for a moment. Only the
-     * client animates it: the template is never ticked, and a client creeper never explodes on its own.
+     * The nearest creeper with a price on it answers a click it cannot honour by swelling and hissing for a moment,
+     * straining any chains it wears. Only the client animates the swelling: the template is never ticked, and a client
+     * creeper never explodes on its own.
      */
     void hiss(ServerPlayer observer) {
         router.requireThread();
@@ -320,12 +443,28 @@ public final class LobbyRoleModels {
         var nearest = display.creepers().stream()
                 .min(Comparator.comparingDouble(model -> model.mob.distanceToSqr(observer))).orElse(null);
         if (nearest == null) return;
+        List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
+        Consumer<Packet<? super ClientGamePacketListener>> send = packets::add;
+        int now = observer.level().getServer().getTickCount();
         ((Creeper) nearest.mob).setSwellDir(1);
-        changed(nearest.mob, display.connection::send);
+        changed(nearest.mob, send);
         var point = nearest.point;
-        display.connection.send(new ClientboundSoundPacket(Holder.direct(SoundEvents.CREEPER_PRIMED), SoundSource.HOSTILE,
+        send.accept(new ClientboundSoundPacket(Holder.direct(SoundEvents.CREEPER_PRIMED), SoundSource.HOSTILE,
                 point.x(), point.y() + 1, point.z(), 1f, .5f, observer.getRandom().nextLong()));
-        display.hissUntil = observer.level().getServer().getTickCount() + HISS_TICKS;
+        var shackled = display.shackles.stream().filter(candidate -> candidate.creeper == nearest).findFirst().orElse(null);
+        // A held click repeats every 4 ticks; chains already strained just stay so; resending the same pose would only
+        // restart its interpolation and make them pulse.
+        if (shackled != null && display.strained != shackled) {
+            if (display.strained != null) slacken(display.strained, send);
+            shackled.struggleFrom = -1;
+            shackled.struggleAt = nextStruggle(observer, now);
+            for (var link : shackled.links) pose(link, link.posed(0, STRAIN), STRAIN_TICKS, send);
+            display.strained = shackled;
+            send.accept(new ClientboundSoundPacket(Holder.direct(SoundEvents.CHAIN_PLACE), SoundSource.HOSTILE,
+                    point.x(), point.y() + .75, point.z(), .8f, .6f, observer.getRandom().nextLong()));
+        }
+        display.hissUntil = now + HISS_TICKS;
+        bundle(display, packets);
     }
 
     private static void calm(Viewer display, Consumer<Packet<? super ClientGamePacketListener>> send) {
@@ -335,6 +474,12 @@ public final class LobbyRoleModels {
             ((Creeper) model.mob).setSwellDir(-1);
             changed(model.mob, send);
         }
+        if (display.strained != null) slacken(display.strained, send);
+        display.strained = null;
+    }
+
+    private static void slacken(Shackles shackled, Consumer<Packet<? super ClientGamePacketListener>> send) {
+        for (var link : shackled.links) pose(link, link.posed(0, 1), SLACK_TICKS, send);
     }
 
     private static Model nativeModel(ServerPlayer observer, LobbyFunction function, Point point) {
@@ -354,40 +499,59 @@ public final class LobbyRoleModels {
         return new Model(function, point, entity);
     }
 
-    /** Iron bars on four sides in two tiers, an iron trapdoor for a roof, and a chained vault on the front as the lock. */
-    private static List<Bar> cage(ServerPlayer observer, Point point) {
-        var parts = new ArrayList<Bar>();
-        // Bars joined along one axis are a flat sheet through the middle of their block; the booth's front is local +Z.
-        var across = Blocks.IRON_BARS.defaultBlockState().setValue(IronBarsBlock.EAST, true).setValue(IronBarsBlock.WEST, true);
-        var along = Blocks.IRON_BARS.defaultBlockState().setValue(IronBarsBlock.NORTH, true).setValue(IronBarsBlock.SOUTH, true);
-        float width = CAGE_HALF * 2;
-        for (int tier = 0; tier < 2; tier++) for (float side : new float[]{-CAGE_HALF, CAGE_HALF}) {
-            parts.add(bar(observer, point, across, new Transformation(
-                    new Vector3f(-CAGE_HALF, tier * CAGE_TIER, side - .5f), null, new Vector3f(width, CAGE_TIER, 1), null)));
-            parts.add(bar(observer, point, along, new Transformation(
-                    new Vector3f(side - .5f, tier * CAGE_TIER, -CAGE_HALF), null, new Vector3f(1, CAGE_TIER, width), null)));
+    /**
+     * Chains wrapped round the creeper's body below its turning head: an X across its front, another across its back,
+     * and a belt round its waist, all meeting on its chest where a small vault hangs as the lock.
+     */
+    private static List<Link> shackle(ServerPlayer observer, Point point) {
+        var links = new ArrayList<Link>();
+        float front = BODY_HALF_DEPTH + CHAIN_REACH, side = BODY_HALF_WIDTH + CHAIN_REACH;
+        float low = BODY_BOTTOM + .05f, high = BODY_TOP - .05f, waist = CHEST.y();
+        for (float face : new float[]{front, -front}) {
+            // The two strands of an X stand a hair apart so they never fight over the same pixels where they cross.
+            float apart = Math.copySign(.01f, face);
+            strand(links, observer, point, new Vector3f(-BODY_HALF_WIDTH, low, face), new Vector3f(BODY_HALF_WIDTH, high, face));
+            strand(links, observer, point, new Vector3f(BODY_HALF_WIDTH, low, face + apart),
+                    new Vector3f(-BODY_HALF_WIDTH, high, face + apart));
+            float belt = face - apart / 2;
+            strand(links, observer, point, new Vector3f(-side, waist, belt), new Vector3f(side, waist, belt));
         }
-        parts.add(bar(observer, point, Blocks.IRON_TRAPDOOR.defaultBlockState(), new Transformation(
-                new Vector3f(-.48f, 2 * CAGE_TIER, -.48f), null, new Vector3f(.96f, 1, .96f), null)));
-        var chain = Blocks.IRON_CHAIN.defaultBlockState().setValue(ChainBlock.AXIS, Direction.Axis.Y);
-        for (int angle : new int[]{-35, 35}) {
-            var rotation = new Quaternionf().rotationZ((float) Math.toRadians(angle));
-            var scale = new Vector3f(.32f, .88f, .32f);
-            var min = new Vector3f(0, .825f, CAGE_HALF + .02f).sub(rotation.transform(new Vector3f(scale).mul(.5f)));
-            parts.add(bar(observer, point, chain, new Transformation(min, rotation, scale, null)));
-        }
-        var vault = Blocks.VAULT.defaultBlockState().setValue(VaultBlock.FACING, Direction.SOUTH);
-        parts.add(bar(observer, point, vault, new Transformation(
-                new Vector3f(-.125f, .7f, CAGE_HALF - .09f), null, new Vector3f(.25f), null)));
-        return List.copyOf(parts);
+        for (float x : new float[]{side, -side})
+            strand(links, observer, point, new Vector3f(x, waist, -front), new Vector3f(x, waist, front));
+        var lockScale = new Vector3f(.2f, .2f, .1f);
+        var lockCenter = new Vector3f(0, waist - lockScale.y / 2, front + CHAIN_REACH + lockScale.z / 2);
+        links.add(link(observer, point, lock(VaultState.ACTIVE), false, lockCenter, new Quaternionf(), lockScale));
+        return List.copyOf(links);
     }
 
-    private static Bar bar(ServerPlayer observer, Point point, BlockState state, Transformation shut) {
-        var translation = shut.translation();
-        var scale = shut.scale();
-        return new Bar(blockDisplay(observer, point, state, shut), new Transformation(
-                new Vector3f(translation.x(), 0, translation.z()), shut.leftRotation(),
-                new Vector3f(scale.x(), scale.y() * .02f, scale.z()), shut.rightRotation()));
+    /** A chain from {@code from} to {@code to}, cut into segments about as long as the chain is wide. */
+    private static void strand(List<Link> links, ServerPlayer observer, Point point, Vector3f from, Vector3f to) {
+        var along = new Vector3f(to).sub(from);
+        float length = along.length();
+        int segments = Math.max(1, Math.round(length / CHAIN));
+        var rotation = new Quaternionf().rotationTo(new Vector3f(0, 1, 0), new Vector3f(along).normalize());
+        var scale = new Vector3f(CHAIN, length / segments, CHAIN);
+        for (int i = 0; i < segments; i++) {
+            var center = new Vector3f(along).mul((i + .5f) / segments).add(from);
+            links.add(link(observer, point, CHAIN_STATE, true, center, rotation, scale));
+        }
+    }
+
+    private static Link link(ServerPlayer observer, Point point, BlockState state, boolean chain, Vector3fc center,
+            Quaternionfc rotation, Vector3fc scale) {
+        return new Link(blockDisplay(observer, point, state, frame(center, rotation, scale)), chain,
+                new Vector3f(center), new Quaternionf(rotation), new Vector3f(scale));
+    }
+
+    /** The lock's face, keyhole forward: lit while locked, open once paid. */
+    private static BlockState lock(VaultState state) {
+        return Blocks.VAULT.defaultBlockState().setValue(VaultBlock.FACING, Direction.SOUTH).setValue(VaultBlock.STATE, state);
+    }
+
+    /** A unit block scaled and turned about its own middle, which lands on {@code center}. */
+    private static Transformation frame(Vector3fc center, Quaternionfc rotation, Vector3fc scale) {
+        var corner = new Vector3f(center).sub(rotation.transform(new Vector3f(scale).mul(.5f), new Vector3f()));
+        return new Transformation(corner, new Quaternionf(rotation), new Vector3f(scale), null);
     }
 
     private static Display.BlockDisplay blockDisplay(ServerPlayer observer, Point point, BlockState state, Transformation transform) {
@@ -446,7 +610,7 @@ public final class LobbyRoleModels {
             case NATIVE -> what;
             case LOCKED -> booth.price + " 怪物币解锁";
             case UNLOCKED -> booth.price > 0 ? "已解锁 · 再付 " + booth.price + " 怪物币引雷" : "已解锁 · 右键选择角色";
-            case CHARGED -> "已带电 · 爆炸威力翻倍";
+            case CHARGED -> "已带电";
         };
         model.mob.setCustomName(Component.literal(who + " · " + what));
     }
