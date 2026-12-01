@@ -1,5 +1,5 @@
 {
-  "use": "Signed textures per monster form, shown on the owner's own player model and on every player's TAB head; the authenticated player profile stays unchanged. Values and Mojang signatures are copied verbatim from the MineSkin entries named in source; textures are hosted on textures.minecraft.net. Vanilla clients render another player's skin only when it is signed, so both value and signature are required. Entries with generator were produced by that script from the vanilla texture and uploaded through MineSkin; the others are picked from its public gallery.",
+  "use": "Signed textures per monster form, shown on the owner's own player model and on every player's TAB head; the authenticated player profile stays unchanged. piglin is no monster form: it only draws a head in the witch's guide. Values and Mojang signatures are copied verbatim from the MineSkin entries named in source; textures are hosted on textures.minecraft.net. Vanilla clients render another player's skin only when it is signed, so both value and signature are required. Entries with generator were produced by that script from the vanilla texture and uploaded through MineSkin; the others are picked from its public gallery.",
   "skins": {
     "zombie": {
       "source": "https://api.mineskin.org/v2/skins/72d4a47409bb4e0e80c3894aa499ca30",
@@ -60,6 +60,14 @@
       "model": "classic",
       "value": "ewogICJ0aW1lc3RhbXAiIDogMTc5NTc3NzI0NjEwNywKICAicHJvZmlsZUlkIiA6ICIzYjliNTdkY2Y4ZDE0NjlkODg5NTk1ZjM5NTY5MWNiZCIsCiAgInByb2ZpbGVOYW1lIiA6ICJUc3VuZWkiLAogICJzaWduYXR1cmVSZXF1aXJlZCIgOiB0cnVlLAogICJ0ZXh0dXJlcyIgOiB7CiAgICAiU0tJTiIgOiB7CiAgICAgICJ1cmwiIDogImh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvNjA4NzgzYWExNzU4NzdjNmQ0NjdjMDkwMzNmZmFjOTk0OTYzZTc4YTdlYTZmYTIzMWE3ZTFiMjRkNThlOTlhYiIKICAgIH0KICB9Cn0=",
       "signature": "gT86NK0H97+yqhSwfSDyB8NBtaboGAfVd7UTcBS+YTdDIsdEkG99VO6lR0Dr6FFgqfVRmJaO/1cTVpQd+4xBeE9TtnZxpd2FVgdTiLENJ1ti1eV7bLyL8sa5+4IZIBlqWBVmgHTVpplH7Nbh7p/pJ/CNHk8fsq8GKxH6c5yx4sEOypEGTWGYoaLpdM4S+IxGxC4tHw0Xc9H2ZPAVe0O/emvMebIqtkhEI1ieZXhhXUwX3DZVSpk1ldBrfjDyrKm5BTwstc3uZeqiSmw+/E9EpnTjz8DanYnBfOSjTG5kzESq7hxt9OtJtytDt6+dZKHX7Nfe6VlI7qoyDEwnGARZ3vH8AN+/d5ziPHMz8eoF3zuu8K17XWoIjiiwy7o14Je0dEBK8WuJB/jYJIwVZhWJf8qu4rYAeyS0XUk/PK2jCdcDf2K3c8cpK386a/f++aH02bI9qRZAQ85GpNOI4lZmfIRxOhMafUbfFNFqXzHN6o9wfo6CtJ+WClm4nrfk8k77+nYOQtm2hm+Kdvb20rQrnx+xgPf2FnPY8Ae4Mf2lrlFtXWzaQ+CldacD4lL8GqrgwY3OTvDWiyO3iOLdpyoJuqSwQPKR1gJx+xE0K4tIm3WyEZ4duC86ToALioWnUZ7uoh/7tvPmZ2fhbDOjhtwQFJILm7lNafSI5cpsnsYak8g="
+    },
+    "piglin": {
+      "source": "https://api.mineskin.org/v2/skins/86c673ec2f1946139133509e922d534e",
+      "generator": "scripts/OwnerSkinGenerator.java",
+      "texture": "http://textures.minecraft.net/texture/ed88a8ce6fa9c69b63a36bd87964a3cee21a063aff1928aecc4da9e0392750a3",
+      "model": "classic",
+      "value": "ewogICJ0aW1lc3RhbXAiIDogMTc5NjEwMzIxODg0NSwKICAicHJvZmlsZUlkIiA6ICI5MGQ1NDY0OGEzNWE0YmExYTI2Yjg1YTg4NTU4OGJlOSIsCiAgInByb2ZpbGVOYW1lIiA6ICJFdW4wbWlhIiwKICAic2lnbmF0dXJlUmVxdWlyZWQiIDogdHJ1ZSwKICAidGV4dHVyZXMiIDogewogICAgIlNLSU4iIDogewogICAgICAidXJsIiA6ICJodHRwOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2VkODhhOGNlNmZhOWM2OWI2M2EzNmJkODc5NjRhM2NlZTIxYTA2M2FmZjE5MjhhZWNjNGRhOWUwMzkyNzUwYTMiCiAgICB9CiAgfQp9",
+      "signature": "PThopSRkYDSWBBr0LHIBa+lkjXXr7felgAT3/ueJgzwoV44jhoFEV8KvfwgC5uSEouJ+6CpcTPUEVr2xmo8uH12a3Y1z0bQkdI3B3nBhHLkrPB2eQ+nuZIofF2AiZSxaFyjpzTDXjREqrTOE1Y1BuP54kpyNaoozB2Fo3QpJ5GpjlNJ4/LcznDuDXZYo1tMRhAjla11m61Gagd9S5RjrthssIZhd+ctqkP9Z2HCQWb6qSYIUpKbI3uMVHkh0MwsujwR/424+JCuoGENp6uLSAPSbu0lI56xKdimdh8eal2GhKne7nUwr3NBqofBrwf6C5QifdMolkgEVztcA7Y3f56QDmu/y5gsWpEtJfLVEjZuytg5iqNCdVlhl2L+bpjEgGjOBCJQCmoaaceomgOrFwq6JpEjA32Q1DUGjRStn6RQmoltdR4DqWnA43F4jy3jriUy6GiQnsk0l2Z0RYSAbMI1P2uGi/dIgksEcGDOGItZlQQSXshTnN9vtFY6rH+2jQRNbWtRox/HGBuzUsgjdyaOc0DPfv1CRBADq6cu0KUDZX2P8Mfvnx2bl6hNuyio7Up3zqlIIlifT2k7HSs6CDTgFb2ld19EdPnuN4GlK+knMlN3rh4Vp5DXB3lAp0wNyfVstW+dfFVqtJ58ofM9JkbAT34NQTp16ajwf2hXtU40="
     },
     "bogged": {
       "source": "https://api.mineskin.org/v2/skins/c522515b55834ee9aac1f96728dee878",

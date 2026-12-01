@@ -34,11 +34,11 @@ class WitchGuideTextTest {
         assertTrue(words().anyMatch(w -> w.text().equals("你可以右键我旁边的几个家伙，")));
     }
 
-    @Test void theThirdPageDrawsTheZombifiedPiglinAndNamesTheTotemTradeInBold() {
+    @Test void theThirdPageDrawsThePiglinAndNamesTheTotemTradeInBold() {
         var spans = WitchGuideText.PAGES.get(2).blocks().stream()
                 .flatMap(block -> block instanceof Paragraph paragraph ? paragraph.lines().stream() : Stream.empty())
                 .flatMap(line -> line.spans().stream()).toList();
-        assertTrue(spans.contains(new Face(Head.ZOMBIFIED_PIGLIN)));
+        assertTrue(spans.contains(new Face(Head.PIGLIN)));
         assertEquals(List.of(Optional.of(WitchGuideText.Icon.MONSTER_COIN), Optional.of(WitchGuideText.Icon.TOTEM)),
                 WitchGuideText.PAGES.get(2).blocks().stream()
                         .flatMap(block -> block instanceof Paragraph paragraph && paragraph.icon().isPresent() ? Stream.of(paragraph.icon()) : Stream.empty())
