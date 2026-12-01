@@ -58,7 +58,8 @@ public final class AdminCommandGameTest {
                 "hardrush admin retry-world 测试原因", "hardrush admin next-mode normal 测试原因",
                 "hardrush admin recheck-storage 测试原因",
                 "hardrush admin give Tester totem 3 测试补偿", "hardrush admin take Tester coins 2",
-                "hardrush admin give all-monsters coins 5", "hardrush admin skip", "hardrush admin timer 10 调试",
+                "hardrush admin give all-monsters coins 5", "hardrush admin take Tester totem all",
+                "hardrush admin take all-players totem all 清空", "hardrush admin take Monster coins all", "hardrush admin skip", "hardrush admin timer 10 调试",
                 "hardrush admin pause", "hardrush admin resume 继续", "hardrush admin cooldown all-monsters clear",
                 "hardrush admin cooldown Monster 30", "hardrush admin unlock Monster all",
                 "hardrush admin unlock Monster Tester 原因", "hardrush admin shelter Tester end",
@@ -82,7 +83,7 @@ public final class AdminCommandGameTest {
         // Retired duplicates: operator entries live under /hardrush admin only.
         for (String command : new String[]{"hardrush admin grant-revival Tester 3 测试补偿",
                 "hardrush retry-world 测试原因", "hardrush config next-mode normal 测试原因",
-                "hardrush admin give Tester totem 0", "hardrush admin timer -1",
+                "hardrush admin give Tester totem 0", "hardrush admin give Tester totem all", "hardrush admin timer -1",
                 // Ending a round cannot be undone, so abort alone keeps its reason mandatory.
                 "hardrush admin abort"}) {
             parses(test, dispatcher, owner, command, false);
@@ -298,9 +299,20 @@ public final class AdminCommandGameTest {
             pumpUntil(test, callbacks, () -> !session.mutationPending());
             test.assertValueEqual(session.snapshot().orElseThrow().participants().get(target).revivalCharges(), 4,
                     "Taking back lowers the balance");
+            execute(dispatcher, admin, "hardrush admin take Human totem all");
+            test.assertTrue(output.last().contains("Human 身上没有复生图腾"), "Clearing a target holding none is refused");
+            execute(dispatcher, admin, "hardrush admin take Monster totem all 清空");
+            pumpUntil(test, callbacks, () -> !session.mutationPending());
+            test.assertValueEqual(session.snapshot().orElseThrow().participants().get(target).revivalCharges(), 0,
+                    "Clearing takes the whole balance without the operator naming it");
+            test.assertTrue(output.last().contains("已收回 4 个复生图腾，剩余 0 个"), "Clearing reports the amount it took");
+            execute(dispatcher, admin, "hardrush admin take Monster totem all");
+            test.assertTrue(output.last().contains("身上没有复生图腾"), "Clearing an empty balance is refused before any write");
+            execute(dispatcher, admin, "hardrush admin take all-players totem all");
+            test.assertTrue(output.last().contains("分组里没有人持有复生图腾"), "A group holding nothing is refused as a whole");
             test.assertFalse(output.hasTicketAfter(firstMessage), "No adjustment requires confirm");
             var audits = query(test, callbacks, session.audits(roundId, 20, 0));
-            test.assertValueEqual(audits.size(), 3, "Only the three successful adjustments are audited");
+            test.assertValueEqual(audits.size(), 4, "Only the four successful adjustments are audited");
             test.assertTrue(audits.stream().allMatch(a -> a.action().equals("REVIVAL_ADJUST") && a.afterValue().contains("player=" + target)),
                     "Audit records the target and resulting balance");
             test.assertTrue(audits.stream().anyMatch(a -> a.reason().equals(AdminCommands.DEFAULT_REASON)),
@@ -381,9 +393,25 @@ public final class AdminCommandGameTest {
                         && audits.stream().anyMatch(a -> a.action().equals("RESUME"))
                         && audits.stream().anyMatch(a -> a.action().equals("DEPLOY_COOLDOWN"))
                         && audits.stream().anyMatch(a -> a.action().equals("HUNT_UNLOCK")), "Every adjustment is audited");
-                session.close();
+                execute(dispatcher, admin, "hardrush admin take First coins all");
+                pumpUntil(test, callbacks, () -> !session.mutationPending());
+                test.assertValueEqual(now.apply(first).wallet().coins(), 0, "A named clear empties the wallet");
+                // Clearing a group takes each member's own balance at its own step and skips an empty one.
+                execute(dispatcher, admin, "hardrush admin take all-monsters coins all 清空");
+                pumpUntil(test, callbacks, () -> !session.mutationPending());
             } catch (Exception error) { throw new IllegalStateException(error); }
-            test.succeed();
+            test.runAfterDelay(20, () -> {
+                try {
+                    pumpUntil(test, callbacks, () -> now.apply(second).wallet().coins() == 0 && !session.mutationPending());
+                    test.assertTrue(output.messages.stream().anyMatch(m -> m.equals("First：身上已经没有怪物币，已跳过。")),
+                            "The group skips the empty wallet and says so");
+                    var audits = query(test, callbacks, session.audits(roundId, 50, 0));
+                    test.assertValueEqual(audits.stream().filter(a -> a.action().equals("COINS_ADJUST")).count(), 5L,
+                            "Only the wallets actually emptied are audited");
+                    session.close();
+                } catch (Exception error) { throw new IllegalStateException(error); }
+                test.succeed();
+            });
         });
     }
 
