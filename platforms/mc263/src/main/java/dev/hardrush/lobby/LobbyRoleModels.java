@@ -72,24 +72,40 @@ public final class LobbyRoleModels {
      * creeper's position and yaw, so +Z is the creeper's front and Y is height above its feet.
      */
     private record Link(Display.BlockDisplay display, boolean chain, Vector3fc center, Quaternionfc rotation, Vector3fc scale) {
-        /** Twisted {@code twist} degrees around the creeper's spine and let out by {@code strain} around its chest. */
-        Transformation posed(float twist, float strain) {
-            var turn = new Quaternionf().rotationY((float) Math.toRadians(twist));
-            var moved = turn.transform(new Vector3f(center).sub(CHEST).mul(strain)).add(CHEST);
-            return frame(moved, turn.mul(rotation), new Vector3f(scale).mul(strain));
+        /**
+         * Slid {@code slide} blocks round the creeper's body and let out by {@code strain} around its chest. Sliding
+         * along the face a link lies on, rather than turning about the spine, keeps the chain off the unturning body.
+         */
+        Transformation posed(float slide, float strain) {
+            var moved = new Vector3f(center).sub(CHEST).mul(strain).add(CHEST).add(around().mul(slide));
+            return frame(moved, rotation, new Vector3f(scale).mul(strain));
         }
 
-        /** Slid off onto the booth floor: a chain tips over and lies flat, the lock lands squashed beside the feet. */
+        /**
+         * Slid off onto the booth floor clear of the feet: a chain tips over and lies flat, the lock lands squashed in
+         * front of the toes. Left where they hung, the front and back pieces would land inside the legs and vanish.
+         */
         Transformation fallen() {
+            boolean face = facing();
+            float z = Math.copySign(LEG_REACH + (chain ? CHAIN_REACH : scale.z() / 2 + .02f), center.z());
+            var floor = new Vector3f(center.x(), 0, face ? z : center.z());
             if (!chain) {
                 var flat = new Vector3f(scale.x(), scale.y() * .3f, scale.z());
-                return frame(new Vector3f(center.x(), flat.y / 2, center.z()), rotation, flat);
+                return frame(floor.add(0, flat.y / 2, 0), rotation, flat);
             }
             var axis = rotation.transform(new Vector3f(0, 1, 0));
             var level = new Vector3f(axis.x, 0, axis.z);
             if (level.lengthSquared() < 1e-4f) level.set(1, 0, 0);
             var lying = new Quaternionf().rotationTo(new Vector3f(0, 1, 0), level.normalize());
-            return frame(new Vector3f(center.x(), CHAIN_LIE, center.z()), lying, scale);
+            return frame(floor.add(0, CHAIN_LIE, 0), lying, scale);
+        }
+
+        /** Whether the link hangs on the creeper's front or back rather than on one of its sides. */
+        private boolean facing() { return Math.abs(center.z()) >= BODY_HALF_DEPTH; }
+
+        /** The way round the body, turning left seen from above: along the face this link lies on. */
+        private Vector3f around() {
+            return facing() ? new Vector3f(Math.signum(center.z()), 0, 0) : new Vector3f(0, 0, -Math.signum(center.x()));
         }
     }
     /** The chains and lock on one booth creeper, and when that creeper next struggles against them. */
@@ -156,6 +172,8 @@ public final class LobbyRoleModels {
      * they stay well inside the booth's 1x1x2 column, the only space a lobby pack promises around a model point.
      */
     private static final float BODY_HALF_WIDTH = .25f, BODY_HALF_DEPTH = .125f, BODY_BOTTOM = .375f, BODY_TOP = 1.125f;
+    /** How far the front legs reach forward, and the hind legs back, from the creeper's middle. */
+    private static final float LEG_REACH = .375f;
     private static final Vector3fc CHEST = new Vector3f(0, .75f, 0);
     /** Chain block scale: its 3-pixel links come out about 1.3 creeper pixels wide; segments keep the links square. */
     private static final float CHAIN = .45f;
@@ -166,7 +184,8 @@ public final class LobbyRoleModels {
     private static final int FALL_TICKS = 8;
     /** A struggle comes every 5 to 10 seconds, and only while the viewer is close enough to be watched. */
     private static final int STRUGGLE_MIN = 100, STRUGGLE_SPREAD = 100, STRUGGLE_TICKS = 8;
-    private static final float STRUGGLE_TWIST = 6, STRUGGLE_SHAKE = 20;
+    /** How far the chains slide round the body, and the head turns, each way in a struggle. */
+    private static final float STRUGGLE_SLIDE = .03f, STRUGGLE_SHAKE = 20;
     /** How far the chains give as a refused creeper swells; it only widens a few percent in 14 ticks. */
     private static final float STRAIN = 1.06f;
     private static final int STRAIN_TICKS = 3, SLACK_TICKS = 5;
@@ -212,7 +231,9 @@ public final class LobbyRoleModels {
         int now = server.getTickCount();
         boolean sparkle = now % 40 == 0;
         for (var display : displays.values()) {
-            Consumer<Packet<? super ClientGamePacketListener>> send = display.connection::send;
+            // One bundle a tick, so the many chain links of a struggle or a fall all start moving on the same client tick.
+            List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
+            Consumer<Packet<? super ClientGamePacketListener>> send = packets::add;
             var creeper = LobbyRuntime.creeperBooth(display.owner);
             if (display.open != open || !display.creeper.equals(creeper)) {
                 for (var model : display.models.values()) {
@@ -227,12 +248,13 @@ public final class LobbyRoleModels {
                 display.fallen = List.of();
             }
             if (display.hissUntil >= 0 && now >= display.hissUntil) calm(display, send);
-            if (display.creeper.state != creeper.state) restate(display, creeper, now);
+            if (display.creeper.state != creeper.state) restate(display, creeper, now, packets);
             else if (creeper.state == CreeperState.LOCKED) watch(display, now, send);
             else if (sparkle && creeper.state.paid()) {
                 for (var point : display.creeperPoints) send.accept(particles(point, creeper.state, false));
             }
             display.creeper = creeper;
+            bundle(display, packets);
         }
         for (var observer : server.getPlayerList().getPlayers()) {
             if (!available(observer, round) || displays.containsKey(observer.getUUID())) continue;
@@ -251,8 +273,7 @@ public final class LobbyRoleModels {
     }
 
     /** The booth keeps its creeper through every state; only the chains, the gold glow and the charge around it change. */
-    private static void restate(Viewer display, CreeperBooth next, int now) {
-        List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
+    private static void restate(Viewer display, CreeperBooth next, int now, List<Packet<? super ClientGamePacketListener>> packets) {
         var before = display.creeper.state;
         if (before.chained() && !next.state.chained()) {
             calm(display, packets::add);
@@ -273,6 +294,9 @@ public final class LobbyRoleModels {
         }
         display.creeper = next;
         dress(display, before, now, packets::add);
+    }
+
+    private static void bundle(Viewer display, List<Packet<? super ClientGamePacketListener>> packets) {
         // A native client rejects a bundle above 4096 packets; a lobby with many booths spans several, still in order.
         for (int from = 0; from < packets.size(); from += BUNDLE_LIMIT)
             display.connection.send(new ClientboundBundlePacket(packets.subList(from, Math.min(packets.size(), from + BUNDLE_LIMIT))));
@@ -348,7 +372,7 @@ public final class LobbyRoleModels {
 
     /**
      * A chained creeper follows its viewer with its head, as far as it can without turning its body from the booth's
-     * front, and every few seconds jerks its head side to side, twisting its chains with a rattle.
+     * front, and every few seconds jerks its head side to side, rattling its chains round its body.
      */
     private static void watch(Viewer display, int now, Consumer<Packet<? super ClientGamePacketListener>> send) {
         var eye = display.owner.getEyePosition();
@@ -368,7 +392,7 @@ public final class LobbyRoleModels {
                 if (!watching || display.hissUntil >= 0) shackled.struggleAt = nextStruggle(display.owner, now);
                 else {
                     shackled.struggleFrom = now;
-                    display.connection.send(new ClientboundSoundPacket(Holder.direct(SoundEvents.CHAIN_HIT), SoundSource.HOSTILE,
+                    send.accept(new ClientboundSoundPacket(Holder.direct(SoundEvents.CHAIN_HIT), SoundSource.HOSTILE,
                             point.x(), point.y() + .75, point.z(), .6f, .8f + display.owner.getRandom().nextFloat() * .3f,
                             display.owner.getRandom().nextLong()));
                 }
@@ -379,7 +403,7 @@ public final class LobbyRoleModels {
                 float side = step < 3 ? 1 : step < 6 ? -1 : 0;
                 if (step == 0 || step == 3 || step == 6) {
                     for (var link : shackled.links)
-                        pose(link, link.posed(side * STRUGGLE_TWIST, 1), step == 6 ? 2 : 3, send);
+                        pose(link, link.posed(side * STRUGGLE_SLIDE, 1), step == 6 ? 2 : 3, send);
                 }
                 yaw += side * STRUGGLE_SHAKE;
                 if (step >= STRUGGLE_TICKS) {
@@ -419,7 +443,8 @@ public final class LobbyRoleModels {
         var nearest = display.creepers().stream()
                 .min(Comparator.comparingDouble(model -> model.mob.distanceToSqr(observer))).orElse(null);
         if (nearest == null) return;
-        Consumer<Packet<? super ClientGamePacketListener>> send = display.connection::send;
+        List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
+        Consumer<Packet<? super ClientGamePacketListener>> send = packets::add;
         int now = observer.level().getServer().getTickCount();
         ((Creeper) nearest.mob).setSwellDir(1);
         changed(nearest.mob, send);
@@ -427,8 +452,10 @@ public final class LobbyRoleModels {
         send.accept(new ClientboundSoundPacket(Holder.direct(SoundEvents.CREEPER_PRIMED), SoundSource.HOSTILE,
                 point.x(), point.y() + 1, point.z(), 1f, .5f, observer.getRandom().nextLong()));
         var shackled = display.shackles.stream().filter(candidate -> candidate.creeper == nearest).findFirst().orElse(null);
-        if (shackled != null) {
-            if (display.strained != null && display.strained != shackled) slacken(display.strained, send);
+        // A held click repeats every 4 ticks; chains already strained just stay so; resending the same pose would only
+        // restart its interpolation and make them pulse.
+        if (shackled != null && display.strained != shackled) {
+            if (display.strained != null) slacken(display.strained, send);
             shackled.struggleFrom = -1;
             shackled.struggleAt = nextStruggle(observer, now);
             for (var link : shackled.links) pose(link, link.posed(0, STRAIN), STRAIN_TICKS, send);
@@ -437,6 +464,7 @@ public final class LobbyRoleModels {
                     point.x(), point.y() + .75, point.z(), .8f, .6f, observer.getRandom().nextLong()));
         }
         display.hissUntil = now + HISS_TICKS;
+        bundle(display, packets);
     }
 
     private static void calm(Viewer display, Consumer<Packet<? super ClientGamePacketListener>> send) {

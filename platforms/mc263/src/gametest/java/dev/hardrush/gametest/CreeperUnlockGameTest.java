@@ -11,6 +11,8 @@ import dev.hardrush.lobby.LobbyRuntime;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.round.RoundRuntime;
 import dev.hardrush.round.RoundSession;
+import dev.hardrush.world.mixin.DisplayAccessor;
+import com.mojang.math.Transformation;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -20,10 +22,19 @@ import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket;
+import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.VaultBlock;
+import net.minecraft.world.level.block.entity.vault.VaultState;
+import net.minecraft.world.level.block.state.BlockState;
+import org.joml.Vector3f;
 
 /** Isolated real-round test using client packets and the same native admission path as LobbyRuntimeGameTest. */
 public final class CreeperUnlockGameTest {
+    /** The chain links' block scale let out by the hiss strain (0.45 x 1.06, see LobbyRoleModels). */
+    private static final float STRAINED_CHAIN = .45f * 1.06f;
+
     @GameTest(maxTicks = 60000)
     public void paidBoothChangesPerViewerAndTicketSurvivesOnlyVoluntaryReturn(GameTestHelper test) {
         if (!Boolean.getBoolean(TestProperties.CREEPER_UNLOCK)) { test.succeed(); return; }
@@ -42,7 +53,6 @@ public final class CreeperUnlockGameTest {
         int[] lockedId = new int[1];
         int[] unlockedAt = new int[1];
         var shackles = new java.util.ArrayList<Integer>();
-        long[] shackleData = new long[1];
         String[] glowTeam = new String[1];
         var sequence = test.startSequence().thenWaitUntil(() -> f.await(RoundRuntime.sessionState(f.server)
                 .filter(state -> state == RoundSession.State.OPEN).isPresent(), "Paid creeper bootstrap"))
@@ -83,9 +93,9 @@ public final class CreeperUnlockGameTest {
                     test.assertTrue(!shackles.isEmpty() && shackles.stream().allMatch(id -> f.monster.client.packets(ClientboundAddEntityPacket.class).stream()
                             .anyMatch(packet -> packet.getId() == id && packet.getType() == EntityTypes.BLOCK_DISPLAY)),
                             "A locked booth chains its creeper in block displays");
-                    long before = data(f, shackles);
                     HuntInputFixtures.role(f.monster.player, "creeper");
-                    test.assertTrue(data(f, shackles) > before, "The refused creeper strains its chains as it swells");
+                    test.assertTrue(shackles.stream().anyMatch(id -> Math.abs(pose(f, id).scale().x() - STRAINED_CHAIN) < 1e-3f),
+                            "The refused creeper strains its chains as it swells");
                     test.assertFalse(f.session.mutationPending(), "Insufficient coins are refused before a role write");
                     test.assertTrue(hint(f).contains("解锁苦力怕需要 35 怪物币，现有 " + f.monster.participant().wallet().coins()),
                             "The coin refusal shows the exact price and balance");
@@ -113,7 +123,6 @@ public final class CreeperUnlockGameTest {
                     test.assertValueEqual(Bounty.standing(f.round().rules(), f.round().participants(), novice.profile.id()).stars(),
                             1, "The second model is a one-star human");
                     test.assertValueEqual(MonsterCoins.creeperUnlockPrice(f.round().rules()), 35, "Default price");
-                    shackleData[0] = data(f, shackles);
                     HuntInputFixtures.role(f.monster.player, "creeper");
                 })
                 .thenWaitUntil(() -> f.await(f.monster.participant().wallet().creeperTicket().unlocked() && !f.session.mutationPending(), "Native booth click buys a ticket"))
@@ -125,7 +134,14 @@ public final class CreeperUnlockGameTest {
                     var spawn = booth(f, f.monster);
                     test.assertTrue(spawn.getId() == lockedId[0] && !removed(f, lockedId[0]), "Unlocking keeps the same creeper");
                     test.assertTrue(shackles(f).isEmpty(), "Unlocking takes the chains off");
-                    test.assertTrue(data(f, shackles) >= shackleData[0] + shackles.size(), "Every chain and the lock are sent their fall");
+                    for (int id : shackles) {
+                        var center = pose(f, id).getMatrix().transformPosition(new Vector3f(.5f));
+                        test.assertTrue(center.y < .1f, "Every chain and the lock fall to the floor, got " + center);
+                        boolean underLegs = Math.abs(center.x) < .25f && Math.abs(center.z) > .125f && Math.abs(center.z) < .375f;
+                        test.assertFalse(underLegs, "Fallen pieces land clear of the legs, got " + center);
+                    }
+                    test.assertTrue(shackles.stream().map(id -> block(f, id)).anyMatch(state -> state.is(Blocks.VAULT)
+                            && state.getValue(VaultBlock.STATE) == VaultState.UNLOCKING), "The lock springs open");
                     var team = f.monster.client.packets(ClientboundSetPlayerTeamPacket.class).stream()
                             .filter(packet -> packet.getTeamAction() == ClientboundSetPlayerTeamPacket.Action.ADD
                                     && packet.getPlayers().contains(spawn.getUUID().toString()))
@@ -217,9 +233,21 @@ public final class CreeperUnlockGameTest {
         return LobbyInteractions.get(f.server).orElseThrow().roleModels().shackles(f.monster.player);
     }
 
-    /** Entity data updates this viewer has been sent for these pieces so far. */
-    private static long data(LobbyRuntimeGameTest.Fixture f, List<Integer> pieces) {
-        return f.monster.client.packets(ClientboundSetEntityDataPacket.class).stream().filter(packet -> pieces.contains(packet.id())).count();
+    /** The pose the viewer's client last got for this display, read back from every data update it was sent. */
+    private static Transformation pose(LobbyRuntimeGameTest.Fixture f, int id) {
+        var shadow = new Display.BlockDisplay(EntityTypes.BLOCK_DISPLAY, f.level);
+        for (var packet : updates(f, id)) shadow.getEntityData().assignValues(packet.packedItems());
+        return DisplayAccessor.hardrush$createTransformation(shadow.getEntityData());
+    }
+
+    /** The block the viewer's client last got for this display. */
+    private static BlockState block(LobbyRuntimeGameTest.Fixture f, int id) {
+        return updates(f, id).stream().flatMap(packet -> packet.packedItems().stream()).map(value -> value.value())
+                .filter(BlockState.class::isInstance).map(BlockState.class::cast).reduce((first, last) -> last).orElseThrow();
+    }
+
+    private static List<ClientboundSetEntityDataPacket> updates(LobbyRuntimeGameTest.Fixture f, int id) {
+        return f.monster.client.packets(ClientboundSetEntityDataPacket.class).stream().filter(packet -> packet.id() == id).toList();
     }
 
     private static long bolts(LobbyRuntimeGameTest.Fixture.Peer viewer) {
