@@ -68,6 +68,8 @@ public final class PlayerProfiles implements AutoCloseable {
     private static final ThreadLocal<net.minecraft.world.level.portal.TeleportTransition> CELEBRATION_RESPAWN = new ThreadLocal<>();
     private static final String FRESH = "hardrush_fresh_profile";
     private static final String SUSPENSION_ID = "hardrush_suspension_id";
+    /** What a revival found no room for in its body, kept in that body's suspension until it lies at the landing. */
+    private static final String PENDING_DROPS = "hardrush_pending_drops";
     private final MinecraftServer server;
     private final Supplier<ServerLevel> lobby;
     private final Supplier<Vec3> lobbySpawn;
@@ -635,6 +637,36 @@ public final class PlayerProfiles implements AutoCloseable {
         return true;
     }
 
+    /** {@code snapshot} carrying {@code drops} as what its body is still owed at its feet; itself when there are none. */
+    private CompoundTag withPendingDrops(CompoundTag snapshot, java.util.List<ItemStack> drops) {
+        var owed = drops.stream().filter(stack -> !stack.isEmpty()).toList();
+        if (owed.isEmpty()) return snapshot;
+        var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, server.registryAccess());
+        var list = output.list(PENDING_DROPS, ItemStack.CODEC);
+        owed.forEach(stack -> list.add(stack.copy()));
+        var tag = snapshot.copy();
+        tag.put(PENDING_DROPS, output.buildResult().get(PENDING_DROPS));
+        return tag;
+    }
+
+    /**
+     * Sets down at the admitted body's feet, in the round world, what its revival found no room for, then seals its
+     * suspension without them, so the next resumption of this life never hands them out again.
+     */
+    private void deliverPendingDrops(Entry entry) {
+        if (entry.resume == null || !entry.resume.contains(PENDING_DROPS)) return;
+        var player = entry.player;
+        var owed = TagValueInput.create(ProblemReporter.DISCARDING, server.registryAccess(), entry.resume)
+                .listOrEmpty(PENDING_DROPS, ItemStack.CODEC).stream().toList();
+        var delivered = entry.resume.copy();
+        delivered.remove(PENDING_DROPS);
+        entry.resume = delivered;
+        var target = entry.target;
+        // Queued behind the write that sealed them, so the suspension never goes back to owing them.
+        supply(() -> { journal.join().suspend(player.getUUID(), target, encode(delivered)); return null; });
+        for (var stack : owed) player.spawnAtLocation(player.level(), stack);
+    }
+
     public static boolean isRespawnAllowed(ServerPlayer player) {
         return HardRushProperties.competitionEnabled() && ((ProfileTagged) player).hardrush$respawnPermitted()
                 && isLocked(player);
@@ -1012,7 +1044,9 @@ public final class PlayerProfiles implements AutoCloseable {
             entry.admitted = false;
             entry.ready = false;
             entry.fresh = false;
-            var snapshot = capture(player, false);
+            // What found no room is written with the body it belongs to: a disconnect or restart before the write
+            // completes (which drops this callback) still finds it there, and the resumed life sets it down instead.
+            var snapshot = withPendingDrops(capture(player, false), leftovers);
             supply(() -> {
                 journal.join().suspend(player.getUUID(), entry.target, encode(snapshot));
                 // The revived body now holds them durably; matching only the previous life, a stale file is harmless.
@@ -1022,15 +1056,14 @@ public final class PlayerProfiles implements AutoCloseable {
                     .whenComplete((ignored, error) -> callbacks.execute(() -> {
                         if (!current(entry, generation(round))) return;
                         if (error != null) { fail(entry, error); moveToLobby(player); return; }
-                        // What found no room in the revived body lands at its feet in the wild, never in camp, and only now
-                        // that the kept belongings are forgotten: a failed write keeps them for a retry, which would
-                        // otherwise hand these out a second time.
-                        for (var stack : leftovers) player.spawnAtLocation(player.level(), stack);
                         entry.resume = snapshot;
                         entry.diskSafe = true;
                         entry.ready = true;
                         entry.admitted = true;
                         ((ProfileTagged) player).hardrush$isolated(false);
+                        // Only now that the kept belongings are forgotten: a failed write keeps them for a retry, which
+                        // would otherwise hand these out a second time.
+                        deliverPendingDrops(entry);
                         player.resetSentInfo();
                         player.onUpdateAbilities();
                         player.inventoryMenu.sendAllDataToRemote();
@@ -1601,6 +1634,8 @@ public final class PlayerProfiles implements AutoCloseable {
                 var input = TagValueInput.create(ProblemReporter.DISCARDING, server.registryAccess(), entry.resume);
                 player.loadAndSpawnParentVehicle(input);
                 player.loadAndSpawnEnderPearls(input);
+                // A revived body whose write completed only after it left: it stands at its landing again.
+                deliverPendingDrops(entry);
             }
             player.resetSentInfo();
             player.onUpdateAbilities();
