@@ -21,6 +21,7 @@ import net.minecraft.network.protocol.game.ServerboundSpectatorActionPacket;
 import net.minecraft.network.protocol.game.ServerboundTeleportToEntityPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerBossEvent;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.sounds.SoundEvents;
@@ -50,8 +51,10 @@ public final class Observation {
         final ServerPlayer player;
         final ServerGamePacketListenerImpl connection;
         final Group group;
+        /** Where the body stood in the camp when it started watching; sneaking stands it back there. */
+        final ServerLevel homeLevel;
         final Vec3 home;
-        final float homeYaw;
+        final float homeYaw, homePitch;
         final ServerBossEvent bar = new ServerBossEvent(UUID.randomUUID(), Component.literal("正在观察"),
                 BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS);
         UUID target;
@@ -62,7 +65,8 @@ public final class Observation {
         String shownTitle = "";
         Session(ServerPlayer player, Group group) {
             this.player = player; connection = player.connection; this.group = group;
-            home = player.position(); homeYaw = player.getYRot(); input = player.getLastClientInput();
+            homeLevel = player.level(); home = player.position(); homeYaw = player.getYRot(); homePitch = player.getXRot();
+            input = player.getLastClientInput();
         }
     }
     private static final class Binding {
@@ -190,8 +194,7 @@ public final class Observation {
             hint(player, group == Group.MONSTER ? "只能观察挑战中的人类" : "只能观察挑战中的人类或出击中的怪物");
             return false;
         }
-        var s = new Session(player, group);
-        if (!PlayerProfiles.beginObservation(player)) { hint(player, "正在整理行囊，稍等片刻……"); return false; }
+        var s = new Session(player, group);        if (!PlayerProfiles.beginObservation(player)) { hint(player, "正在整理行囊，稍等片刻……"); return false; }
         b.sessions.put(player.getUUID(), s);
         dev.hardrush.notice.StatusBars.show(player, dev.hardrush.notice.StatusBars.Slot.OBSERVE, s.bar);
         attach(server, s, target);
@@ -214,7 +217,7 @@ public final class Observation {
     private static void end(MinecraftServer server, Binding b, Session s, String message) {
         drop(b, s);
         try {
-            b.profiles.endObservation(s.player, s.home, s.homeYaw, s.group == Group.MONSTER ? Landing.MONSTER : Landing.CENTRAL);
+            b.profiles.endObservation(s.player, s.homeLevel, s.home, s.homeYaw, s.homePitch, s.group == Group.MONSTER ? Landing.MONSTER : Landing.CENTRAL);
         } catch (RuntimeException failure) {
             LOGGER.error("Observer {} could not return to the camp", s.player.getUUID(), failure);
             b.profiles.returnToLobby(s.player);
