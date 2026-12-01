@@ -165,11 +165,17 @@ public final class AdminPanel {
         boolean adjustable = (p.role().isMonster() || p.role().isActiveHuman()) && p.lifeSequence() > 0 && p.joinedAtChallengeNanos() >= 0;
         if (racing && hardcore && adjustable) {
             buttons.add(button("发图腾", "do/totem-give" + at));
-            if (live.revivalCharges() > 0) buttons.add(button("扣图腾", "do/totem-take" + at));
+            if (live.revivalCharges() > 0) {
+                buttons.add(button("扣图腾", "do/totem-take" + at));
+                buttons.add(button("清空图腾", "do/totem-clear" + at));
+            }
         }
         if (racing && coins && p.role().isMonster()) {
             buttons.add(button("发怪物币", "do/coins-give" + at));
-            if (live.wallet().coins() > 0) buttons.add(button("扣怪物币", "do/coins-take" + at));
+            if (live.wallet().coins() > 0) {
+                buttons.add(button("扣怪物币", "do/coins-take" + at));
+                buttons.add(button("清空怪物币", "do/coins-clear" + at));
+            }
         }
         if (racing && p.role().isMonster() && live.monsterCooldownNanos() > 0) buttons.add(button("清出击冷却", "do/cooldown" + at));
         if (racing && p.role().isMonster() && !live.huntLocks().isEmpty()) buttons.add(button("清击败锁定", "do/unlock" + at));
@@ -258,6 +264,8 @@ public final class AdminPanel {
             case "totem-take" -> commands.adjust(source, target, AdminCommands.Item.TOTEM, -count, reason, refresh);
             case "coins-give" -> commands.adjust(source, target, AdminCommands.Item.COINS, count, reason, refresh);
             case "coins-take" -> commands.adjust(source, target, AdminCommands.Item.COINS, -count, reason, refresh);
+            case "totem-clear" -> commands.takeAll(source, target, AdminCommands.Item.TOTEM, reason, refresh);
+            case "coins-clear" -> commands.takeAll(source, target, AdminCommands.Item.COINS, reason, refresh);
             case "cooldown" -> commands.cooldown(source, target, 0, reason, refresh);
             case "unlock" -> commands.unlock(source, target, null, reason, refresh);
             case "shelter" -> commands.shelter(source, target, reason, refresh);

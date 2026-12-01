@@ -4,6 +4,7 @@ import dev.hardrush.core.combat.CombatOrigin;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.lobby.ArrivalText;
 import dev.hardrush.core.lobby.ArrivalText.Death;
+import dev.hardrush.core.round.Bounty;
 import dev.hardrush.core.round.MonsterCoins;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
@@ -76,6 +77,8 @@ public final class CampArrivals {
         int tick;
         int totems, coins;
         String coinReason = "";
+        /** A dead human's stars, when the witch hands it the starting fund herself; 0 for the plain coin line. */
+        int fundStars;
         boolean avenged;
         /** The wording of everything but hunts, which merge until they play. */
         ArrivalText.Title fixed;
@@ -158,6 +161,9 @@ public final class CampArrivals {
                     ? arrival(player, before, after, old, p, event, fell, wary) : null;
             if (arrival != null) {
                 arrival.coins = Math.max(0, coins); arrival.coinReason = reason;
+                // The fund follows the stars the human died with, read as the engine read them (docs/plan/阵亡启动资金.md).
+                if (arrival.kind == Kind.DEATH && Bounty.enabled(before.rules()))
+                    arrival.fundStars = Bounty.standing(before.rules(), before.participants(), p.id()).stars();
                 enqueue(p.id(), arrival);
                 continue;
             }
@@ -327,7 +333,10 @@ public final class CampArrivals {
 
     private void play(ServerPlayer player, Participant p, Arrival arrival) {
         if (arrival.tick == 0) {
-            if (arrival.coins > 0) tellCoins(player, arrival.coins, p.wallet().coins(), arrival.coinReason);
+            if (arrival.coins > 0 && arrival.fundStars > 0) {
+                Notices.personal(player, ArrivalText.startupFund(arrival.fundStars, arrival.coins));
+                coinChime(player);
+            } else if (arrival.coins > 0) tellCoins(player, arrival.coins, p.wallet().coins(), arrival.coinReason);
             switch (arrival.kind) {
                 case HUNT -> {
                     if (!arrival.trophies.isEmpty()) reveal(player, arrival.trophies.getFirst());
@@ -375,6 +384,10 @@ public final class CampArrivals {
     private static void tellCoins(ServerPlayer player, int gained, int balance, String reason) {
         Notices.hint(player, Notices.key("+" + gained) + " " + Notices.COINS + (reason.isEmpty() ? "" : "（" + reason + "）")
                 + " · 共 " + Notices.key(balance));
+        coinChime(player);
+    }
+
+    private static void coinChime(ServerPlayer player) {
         player.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.EXPERIENCE_ORB_PICKUP),
                 SoundSource.PLAYERS, player.getX(), player.getY(), player.getZ(), 0.3f, 1.2f, player.getRandom().nextLong()));
     }

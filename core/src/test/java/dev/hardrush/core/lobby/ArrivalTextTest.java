@@ -79,7 +79,8 @@ class ArrivalTextTest {
     @Test void coinReasonsFollowTheCommit() {
         assertEquals(Optional.of("猎杀奖励"), ArrivalText.coinReason("DEATH_BATCH", false, true));
         assertEquals(Optional.of("阵亡奖励"), ArrivalText.coinReason("DEATH_BATCH", false, false));
-        assertEquals(Optional.of("阵亡补给"), ArrivalText.coinReason("DEATH_BATCH", true, false));
+        assertEquals(Optional.of("启动资金"), ArrivalText.coinReason("DEATH_BATCH", true, false));
+        assertEquals("女巫：你生前悬赏 ★★★★☆，这 **22** 枚怪物币拿去，就当启动资金吧～", ArrivalText.startupFund(4, 22));
         assertEquals(Optional.of("逼出图腾奖励"), ArrivalText.coinReason("TOTEM_SAVE", false, true));
         assertEquals(Optional.empty(), ArrivalText.coinReason("MONSTER_DAMAGE_COINS", false, false));
         assertEquals(Optional.of("出击退回"), ArrivalText.coinReason("MONSTER_DEPLOY", false, false));

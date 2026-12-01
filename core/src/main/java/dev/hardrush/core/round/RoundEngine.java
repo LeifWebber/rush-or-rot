@@ -372,7 +372,8 @@ public final class RoundEngine {
                                 player.lifeSequence(), player.revivalCharges(), MonsterRole.ZOMBIE,
                                 MonsterDimension.OVERWORLD, deployCooldownNanos(before.rules()),
                                 player.monsterDeploymentSequence(), player.monsterSkillReadyAtMillis(),
-                                becameMonster(before.rules(), player.wallet())).withWitch(player.witch()));
+                                becameMonster(before.rules(), player.wallet(), Bounty.standing(before.rules(),
+                                        before.participants(), player.id()).stars())).withWitch(player.witch()));
             } else {
                 // A defeat no longer benches the monster: only the humans it locks get their respite (applied below).
                 players.put(player.id(), endSortie(before.rules(), player, 0));
@@ -1058,8 +1059,9 @@ public final class RoundEngine {
                 ? endSortie(rules, player, deployCooldownNanos(rules)) : player;
     }
 
-    private static MonsterWallet becameMonster(RulesConfig rules, MonsterWallet wallet) {
-        return MonsterCoins.enabled(rules) ? wallet.becameMonster(MonsterCoins.amount(rules, MonsterCoins.STARTER)) : wallet;
+    /** {@code stars}: what the human died with, read before its death is applied (docs/plan/阵亡启动资金.md). */
+    private static MonsterWallet becameMonster(RulesConfig rules, MonsterWallet wallet, int stars) {
+        return MonsterCoins.enabled(rules) ? wallet.becameMonster(MonsterCoins.starter(rules, stars)) : wallet;
     }
 
     /** Choosing another role gives up a paused sortie: its parked body could not become the new one. */
@@ -1268,7 +1270,11 @@ public final class RoundEngine {
                 before.remainingPhaseNanos(), players, before.result(), false, true);
     }
 
-    /** An administrator gives ({@code delta > 0}) or takes back monster coins; a balance never goes below zero. */
+    /**
+     * An administrator gives ({@code delta > 0}) or takes back monster coins; a balance never goes below zero. During a
+     * rescue held open only by the witch's stock, taking the coins that would buy it settles the round as taking the last
+     * revival does ({@link #proposeAdminRevival}).
+     */
     public RoundTransition proposeAdminCoins(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedCoins, int delta) {
         RoundSnapshot before = capture();
@@ -1286,6 +1292,9 @@ public final class RoundEngine {
         var wallet = delta > 0 ? player.wallet().credit(delta) : player.wallet().spendCoins(-delta);
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(playerId, player.withWallet(wallet));
+        if (before.phase() == RoundPhase.RESCUE && !hasHuman(players)) {
+            return lastHumanGone(eventId, "ADMIN_COINS", before, players, "RESCUE_EXPIRED", true);
+        }
         return proposal(eventId, "ADMIN_COINS", before, before.phase(), before.remainingPhaseNanos(),
                 players, before.result(), false, true);
     }
