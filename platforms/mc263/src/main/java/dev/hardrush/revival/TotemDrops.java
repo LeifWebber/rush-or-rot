@@ -44,8 +44,14 @@ import net.minecraft.world.scores.TeamColor;
  * {@code looseTotems} registry is the only proof a floor totem may be taken, and a floor totem is known by its drop
  * token alone, never by its entity object: a chunk unload removes the object and a portal replaces it.
  *
- * <p>A drop goes through two states. <em>Pending</em> (memory only): spawned at the death or the save, its event not
- * committed yet; touching it does nothing and the patrol leaves it alone. <em>Registered</em>: the committed snapshot lists its
+ * <p>The platform judges the release at the death or the save, and the engine judges it again on commit, against a round
+ * that may have changed in between (the killing monster revived at the altar while its leftover struck). Every release
+ * therefore prepares a drop, and the engine's judgement alone decides whether it lies in the world: one judged a
+ * monster's kill is <em>held</em>, not spawned, and spawned where it was prepared only if the commit registers it after all;
+ * one judged dropped is spawned at once and removed if the commit pays it to a monster instead.
+ *
+ * <p>A drop goes through two states. <em>Pending</em> (memory only): spawned (or held) at the death or the save, its event
+ * not committed yet; touching it does nothing and the patrol leaves it alone. <em>Registered</em>: the committed snapshot lists its
  * token; it can be taken once {@link #PICKUP_DELAY_NANOS} of race time have passed since it was registered, until the
  * round ends. The entity never despawns on its own ({@code setUnlimitedLifetime}): vanilla's lifetime
  * counts entity ticks, which a faster tick rate or a paused race with chunks still simulating would run ahead of the
@@ -111,11 +117,11 @@ public final class TotemDrops {
     }
 
     /**
-     * A drop spawned at a death of {@code victim}'s human life {@code life}, or at a save of it ({@code save}), whose
-     * event has not committed yet. Once registered, where it lies is read from the snapshot ({@link LooseTotem#place}),
-     * which a restart keeps.
+     * A drop prepared at a death of {@code victim}'s human life {@code life}, or at a save of it ({@code save}), whose
+     * event has not committed yet; {@code paid} when it was judged a monster's kill then, so it is held rather than
+     * spawned. Once registered, where it lies is read from the snapshot ({@link LooseTotem#place}), which a restart keeps.
      */
-    private record Pending(UUID round, UUID victim, int life, boolean save) {}
+    private record Pending(UUID round, UUID victim, int life, boolean save, boolean paid) {}
 
     private static final Map<MinecraftServer, TotemDrops> INSTANCES = new IdentityHashMap<>();
     private final Access access;
@@ -123,6 +129,8 @@ public final class TotemDrops {
     private final Map<UUID, Pending> pending = new LinkedHashMap<>();
     /** Where each prepared drop is to be spawned once its event is captured; a commit inside the capture keeps it. */
     private final Map<UUID, Place> unspawned = new HashMap<>();
+    /** Where each captured drop judged a monster's kill would lie, spawned there only if its commit registers it anyway. */
+    private final Map<UUID, Place> held = new HashMap<>();
     /** Tokens whose pickup is being committed; a second toucher waits for the answer. */
     private final Set<UUID> claimed = new HashSet<>();
     private final Scoreboard scoreboard = new Scoreboard();
@@ -143,19 +151,19 @@ public final class TotemDrops {
     }
 
     /**
-     * {@code AFTER_DEATH}, before the death is captured: whether this death drops a totem in the world, judged by the
-     * same {@link TotemDrop#release} the engine applies on commit against the session's committed round (a monster's
-     * kill is paid instead). A death below the world drops where the fall began ({@link #place}). The returned token is
-     * pending until {@link #captured}.
+     * {@code AFTER_DEATH}, before the death is captured: the drop of every death that releases a totem
+     * ({@link TotemDrop#release} against the session's committed round), whoever it is judged to go to now, since the
+     * engine judges again on commit and alone decides whether it lies in the world. A death below the world drops where
+     * the fall began ({@link #place}). The returned token is pending until {@link #captured}.
      */
     public static Optional<TotemDropSpot> prepareDrop(ServerPlayer victim, RoundSnapshot round, Optional<CombatOrigin> killCredit) {
         return prepare(victim, round, killCredit, false);
     }
 
     /**
-     * In {@code TotemSave}, before the save is booked: whether this hit, which a revival totem is about to survive, drops
-     * a totem, by the same {@link TotemDrop#release} as a death, against the round as the session sees it now. The
-     * returned token is pending until {@link #captured} and stays so while its save is in flight.
+     * In {@code TotemSave}, before the save is booked: the drop of this hit, which a revival totem is about to survive,
+     * prepared as for a death ({@link #prepareDrop}), against the round as the session sees it now. The returned token is
+     * pending until {@link #captured} and stays so while its save is in flight.
      */
     public static Optional<TotemDropSpot> prepareSaveDrop(ServerPlayer victim, Optional<CombatOrigin> killCredit) {
         var drops = INSTANCES.get(victim.level().getServer());
@@ -168,10 +176,11 @@ public final class TotemDrops {
         var participant = round.participants().get(victim.getUUID());
         if (drops == null || participant == null) return Optional.empty();
         var release = TotemDrop.release(round, victim.getUUID(), killCredit).orElse(null);
-        if (!(release instanceof TotemDrop.Release.Dropped)) return Optional.empty();
+        if (release == null) return Optional.empty();
         var token = UUID.randomUUID();
         var place = place(victim);
-        drops.pending.put(token, new Pending(round.roundId(), victim.getUUID(), participant.lifeSequence(), save));
+        drops.pending.put(token, new Pending(round.roundId(), victim.getUUID(), participant.lifeSequence(), save,
+                release instanceof TotemDrop.Release.ToMonster));
         drops.unspawned.put(token, place);
         return Optional.of(new TotemDropSpot(token, corePlace(place)));
     }
@@ -242,7 +251,8 @@ public final class TotemDrops {
     /**
      * After {@code captureDeath} or {@code captureTotemSave}: a captured death drops its totem at the body, in the same
      * tick as vanilla's death loot, and a booked save at the saved human's feet as its totem pops; a death the session
-     * did not take, or a save it refused, drops nothing. A commit that already ran inside the capture has decided.
+     * did not take, or a save it refused, drops nothing. A drop judged a monster's kill is held until its commit
+     * ({@link #settle}). A commit that already ran inside the capture has decided.
      */
     public static void captured(ServerPlayer victim, UUID round, UUID token, boolean accepted) {
         var drops = INSTANCES.get(victim.level().getServer());
@@ -250,7 +260,9 @@ public final class TotemDrops {
         var place = drops.unspawned.remove(token);
         if (!accepted) { drops.pending.remove(token); return; }
         boolean registered = drops.access.view().filter(r -> r.looseTotems().containsKey(token)).isPresent();
-        if (place == null || !drops.pending.containsKey(token) && !registered) return;
+        var pending = drops.pending.get(token);
+        if (place == null || pending == null && !registered) return;
+        if (!registered && pending.paid()) { drops.held.put(token, place); return; }
         drops.member(victim.level().getServer(), spawn(place, token, round));
     }
 
@@ -274,8 +286,8 @@ public final class TotemDrops {
 
     /**
      * Every commit ({@code eventType} is the committed event's, {@code RoundSession.committedEventType}) settles
-     * pending drops: registered ones become takeable and are announced; those whose death committed without
-     * registering them, or whose round is gone, are removed. A {@link RoundEngine#TOTEM_RETURN} tick then removes and
+     * pending drops: registered ones become takeable and are announced, a held one spawned first where it was prepared;
+     * those whose death committed without registering them, or whose round is gone, are removed. A {@link RoundEngine#TOTEM_RETURN} tick then removes and
      * tells the totems that went back to the witch ({@link #returned(String, RoundSnapshot, RoundSnapshot)}).
      */
     public static void onCommitted(MinecraftServer server, String eventType, RoundSnapshot before, RoundSnapshot after) {
@@ -340,9 +352,12 @@ public final class TotemDrops {
             var entry = it.next();
             var drop = entry.getValue();
             var totem = drop.round().equals(after.roundId()) ? after.looseTotems().get(entry.getKey()) : null;
+            if (totem == null && waiting(after, entry.getKey(), drop)) continue;
+            // Judged a monster's kill at the death, yet the engine dropped it: it lies where it was prepared after all.
+            var hold = held.remove(entry.getKey());
+            if (totem != null && hold != null) member(server, spawn(hold, entry.getKey(), drop.round()));
             if (totem != null && totem.source() == LooseTotem.Source.UNCLAIMED) unclaimed.add(totem);
             else if (totem != null) (drop.save() ? forced : killed).add(totem);
-            else if (waiting(after, entry.getKey(), drop)) continue;
             else doomed.add(entry.getKey());
             it.remove();
         }
@@ -599,6 +614,7 @@ public final class TotemDrops {
         pending.entrySet().removeIf(entry -> !waiting(r, entry.getKey(), entry.getValue()));
         // A drop is spawned in the same call that captured its event; one left here was never captured (that call threw).
         unspawned.keySet().retainAll(pending.keySet());
+        held.keySet().retainAll(pending.keySet());
         for (var level : server.getAllLevels()) {
             for (var item : level.getEntities(EntityTypeTest.forClass(ItemEntity.class), item -> RevivalTotems.is(item.getItem()))) {
                 var token = RevivalTotems.dropToken(item.getItem()).orElse(null);

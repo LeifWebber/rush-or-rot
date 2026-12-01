@@ -442,8 +442,8 @@ public final class RoundRuntime {
                     && RoundWorldBundle.owns(player.level())) {
                 var profiles = PROFILES.get(player.level().getServer());
                 if (profiles != null) profiles.holdDeath(player);
-                // Every ended human life releases a revival totem; one no monster earned drops at the body, judged now as
-                // the engine will on commit.
+                // Every ended human life releases a revival totem. Its drop is prepared whoever it goes to: the engine's
+                // judgement on commit, not this one, decides whether it lies at the body (issue #113).
                 var drop = dev.hardrush.revival.TotemDrops.prepareDrop(player, round, killCredit);
                 // The mark is taken whatever the capture says, so a later death of the same body never reads it.
                 boolean kept = KEPT.remove(player);
@@ -467,7 +467,8 @@ public final class RoundRuntime {
                 drop.ifPresent(spot -> dev.hardrush.revival.TotemDrops.captured(player, round.roundId(), spot.token(), captured));
                 // A monster back in the camp learns what its cloud or slimes did; the totem would otherwise come from nowhere.
                 if (captured) killCredit.ifPresent(credit -> dev.hardrush.monster.MonsterLegacy.killed(
-                        player.level().getServer(), credit, player, drop.isEmpty()));
+                        player.level().getServer(), credit, player,
+                        release instanceof dev.hardrush.core.round.TotemDrop.Release.ToMonster));
                 // Nothing lies where a life that kept its belongings fell, so there is nothing to point back at.
                 if (captured && !kept) dev.hardrush.revival.FallenCompass.died(player, round.roundId(), participant.lifeSequence());
             } else if (participant != null && participant.role() == ParticipantRole.MONSTER_DEPLOYED

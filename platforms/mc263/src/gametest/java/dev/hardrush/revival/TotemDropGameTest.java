@@ -94,11 +94,47 @@ public final class TotemDropGameTest {
                     "Everyone online receives the packet-only gold team: " + c.name());
             test.assertTrue(f.server.getScoreboard().getPlayerTeam(TotemDrops.TEAM) == null, "The server scoreboard is never written");
 
-            // Deaths that drop nothing in the world: a monster's kill (it is paid), normal mode.
+            // Deaths that drop nothing in the world: a monster's kill (it is paid), normal mode. A monster's kill still
+            // prepares its drop, held unspawned: the engine judges again on commit (issue #113).
             var round = s.snapshot();
             var monsterKill = Optional.of(new CombatOrigin(s.roundId, UUID.randomUUID(),
                     new CombatActor(deployed.id(), ParticipantRole.MONSTER_DEPLOYED, 1, 1), AttackKind.CREEPER, Optional.empty(), List.of()));
-            test.assertTrue(prepare(victim.player, round, monsterKill).isEmpty(), "A monster's kill drops nothing");
+            var paid = prepare(victim.player, round, monsterKill);
+            test.assertTrue(paid.isPresent(), "A monster's kill prepares a drop too");
+            TotemDrops.captured(victim.player, s.roundId, paid.get(), true);
+            test.assertTrue(f.drops(paid.get()).isEmpty(), "Held: nothing lies at the body while the monster is to be paid");
+            s.commit(() -> s.put(victim.id(), victim.name(), ParticipantRole.MONSTER_LOBBY, 1, 0, 0, true));
+            TotemDrops.patrol(f.server);
+            test.assertTrue(f.drops(paid.get()).isEmpty(), "The monster was paid on commit: nothing ever lies there");
+            s.put(victim.id(), victim.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0, true);
+            // Issue #113: the monster revived at the altar before the death committed, so the engine dropped it after all.
+            for (var c : f.clients) c.chat().clear();
+            var revived = prepare(victim.player, s.snapshot(), monsterKill).orElseThrow();
+            var prepared = TotemDrops.place(victim.player);
+            TotemDrops.captured(victim.player, s.roundId, revived, true);
+            test.assertTrue(f.drops(revived).isEmpty(), "Held until the commit decides");
+            s.commit(() -> s.put(deployed.id(), deployed.name(), ParticipantRole.HUMAN_ACTIVE, 2, 0, 1, true));
+            test.assertTrue(f.drops(revived).isEmpty(), "Still held while its death has not committed");
+            s.commit(() -> {
+                s.put(victim.id(), victim.name(), ParticipantRole.MONSTER_LOBBY, 1, 0, 0, true);
+                s.registry.put(revived, new LooseTotem(victim.id(), 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), s.challenge,
+                        TotemDrops.corePlace(prepared)));
+            });
+            var heldDrop = only(test, f.drops(revived), "The commit dropped it: it lies where it was prepared");
+            test.assertTrue(heldDrop.position().distanceTo(prepared.at()) < .01 && heldDrop.hasGlowingTag() && heldDrop.isInvulnerable(),
+                    "At the prepared place, a floor totem like any other");
+            test.assertTrue(human.team(p -> p.getPlayerAction() == ClientboundSetPlayerTeamPacket.Action.ADD
+                    && p.getPlayers().contains(heldDrop.getStringUUID())), "Its UUID joins the gold team");
+            String heldLine = Notices.format(TotemDrops.unclaimedLine(f.server, victim.name(), TotemDrops.corePlace(prepared), s.rules)).getString();
+            test.assertValueEqual(human.chat(), List.of(heldLine), "Announced as an unclaimed drop");
+            TotemDrops.patrol(f.server);
+            test.assertFalse(heldDrop.isRemoved(), "The patrol keeps it, registered");
+            s.registry.remove(revived);
+            TotemDrops.patrol(f.server);
+            test.assertTrue(heldDrop.isRemoved(), "Cleared for the steps below");
+            for (var c : f.clients) c.chat().clear();
+            s.put(deployed.id(), deployed.name(), ParticipantRole.MONSTER_DEPLOYED, 1, 0, 1, true);
+            s.put(victim.id(), victim.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0, true);
             s.rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
             test.assertTrue(prepare(victim.player, s.snapshot(), s.melee(killer.id())).isEmpty(), "Normal mode drops nothing");
             s.rules = RulesConfig.defaults();

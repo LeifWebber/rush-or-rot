@@ -319,7 +319,7 @@ public final class RoundSession implements AutoCloseable {
     }
 
     /**
-     * As above; {@code drop} names the revival totem the adapter is dropping at this death, and where
+     * As above; {@code drop} names the revival totem the adapter prepared at this death, and where
      * ({@link RoundDeath#drop}). Returns whether the death was taken into a batch: a refused death drops nothing.
      * The batch may commit before this returns when it closes at once and the write completes on this thread.
      */
@@ -370,8 +370,8 @@ public final class RoundSession implements AutoCloseable {
      * the competition is not locked, the player is the committed active human of {@code lifeSequence} and still has a
      * committed charge beyond the saves already in flight. The save then counts as in flight
      * ({@link #pendingTotemSaves}) until its event's commit callback, whether it commits, voids or fails.
-     * {@code drop} names the revival totem the adapter drops at the save unless a monster earned it, and where
-     * ({@code RoundEngine.proposeTotemSave}); it is {@linkplain #totemSaveDropInFlight in flight} for as long.
+     * {@code drop} names the revival totem the adapter prepared at the save, and where, registered unless the commit pays
+     * it to a monster ({@code RoundEngine.proposeTotemSave}); it is {@linkplain #totemSaveDropInFlight in flight} for as long.
      */
     public boolean captureTotemSave(UUID roundId, UUID playerId, int lifeSequence, Optional<CombatOrigin> killCredit,
             Optional<TotemDropSpot> drop) {
