@@ -14,8 +14,9 @@ import java.util.UUID;
  * last attributed hit within {@link dev.hardrush.core.combat.KillCreditMemory#WINDOW_TICKS}. A fall or
  * burn after a player's hit is therefore still that player's kill.
  *
- * <p>{@code drop} names the revival totem the adapter dropped at this death, and where, because
- * {@link TotemDrop#release} dropped it in the world when it died; the engine registers it only if that still holds on commit.
+ * <p>{@code drop} names the revival totem the adapter prepared at this death, and where, for every death that releases
+ * one, whoever {@link TotemDrop#release} gave it to when it died: the engine registers it whenever its own judgement on
+ * commit drops it, and the adapter then makes sure it lies there.
  *
  * <p>{@code detonation} is present when a deployed creeper's body was spent in its own blast; it decides whom the
  * defeat locks instead of the kill credit alone (docs/plan/击败锁定与怪物平衡.md §1).
@@ -51,7 +52,7 @@ public record RoundDeath(UUID playerId, int lifeSequence, int deploymentSequence
         this(playerId, lifeSequence, deploymentSequence, cause, killCredit, recentlyHurtByPlayer, drop, Optional.empty());
     }
 
-    /** A death that dropped no revival totem. */
+    /** A death with no revival totem drop prepared. */
     public RoundDeath(UUID playerId, int lifeSequence, int deploymentSequence,
                       Optional<CombatEvent> cause, Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer) {
         this(playerId, lifeSequence, deploymentSequence, cause, killCredit, recentlyHurtByPlayer, Optional.empty());
