@@ -927,7 +927,8 @@ public final class RoundSession implements AutoCloseable {
         engine = RoundEngine.restoreForRecovery(loaded.snapshot(), this::engineTime);
         nextRules = loaded.nextRules();
         endEntrants = loaded.endEntrants();
-        events.clear(); queuedOnce.clear(); queuedConnections.clear(); queuedDamage.clear(); requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear();
+        events.clear(); queuedOnce.clear(); queuedConnections.clear(); queuedDamage.clear(); damageCoins.clear(); openRuns.clear();
+        requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear();
         clearTotemSaves();
         terminalCandidate = null; firstDragonId = null; terminalQueued = false;
         evidenceFailure = null; failureBoundary = null; adminBoundary = null;
