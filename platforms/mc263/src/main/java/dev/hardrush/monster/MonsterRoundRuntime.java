@@ -73,6 +73,11 @@ public final class MonsterRoundRuntime {
         var p = r == null ? null : r.participants().get(player.getUUID());
         return p == null ? "prototype:" + player.getUUID() : r.roundId() + ":" + p.lifeSequence() + ":" + p.monsterDeploymentSequence();
     }
+    /**
+     * Whether this monster's body may act in the world now: skills, attacks, mining, pickups, its inventory. A formal
+     * sortie acts while the race is live, in the rescue as much as in the challenge (the engine accepts every monster
+     * action in both); an expired rescue locks the competition, and so does anything else that freezes it.
+     */
     public static boolean canAct(ServerPlayer player) {
         var b = BINDINGS.get(player.level().getServer());
         var r = b == null ? null : b.session.snapshot().orElse(null);
@@ -86,7 +91,8 @@ public final class MonsterRoundRuntime {
                     && player.level().getServer().getPlayerList().getPlayer(p.id()) == player;
         }
         return b.session.state() == RoundSession.State.OPEN && !b.session.competitionLocked()
-                && r.phase() == RoundPhase.RUNNING && p.role() == ParticipantRole.MONSTER_DEPLOYED && p.online()
+                && (r.phase() == RoundPhase.RUNNING || r.phase() == RoundPhase.RESCUE)
+                && p.role() == ParticipantRole.MONSTER_DEPLOYED && p.online()
                 && player.isAlive() && !player.isSpectator() && !PlayerProfiles.isLocked(player) && b.profiles.isReady(p.id(), r)
                 && player.level().getServer().getPlayerList().getPlayer(p.id()) == player
                 && worlds != null && worlds.ready()
