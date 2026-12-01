@@ -90,12 +90,13 @@ public final class TotemWaypoints {
      * The floor totems each player should see now, by player id, then by drop token: {@code round}'s registered loose
      * totems lying in the dimension the player stands in ({@code dimensions}, by player id, in
      * {@link TotemPlace#dimension}'s form; a player without one is not on the server or has the locator bar off),
-     * for an online active human or a monster out hunting other than the human life that released the totem. A player
-     * who should see none is absent.
+     * for an online active human or a monster out hunting other than the human life that released the totem, while the
+     * round is live ({@link PlayerMarkers#live}: a recovery keeps the registry, but nobody plays and the players' colours
+     * are vanilla's again). A player who should see none is absent.
      */
     public static Map<UUID, Map<UUID, TotemPlace>> visible(RoundSnapshot round, Map<UUID, String> dimensions) {
         var visible = new HashMap<UUID, Map<UUID, TotemPlace>>();
-        if (round == null || round.looseTotems().isEmpty()) return visible;
+        if (!PlayerMarkers.live(round) || round.looseTotems().isEmpty()) return visible;
         for (var p : round.participants().values()) {
             if (!p.online() || p.role() != ParticipantRole.HUMAN_ACTIVE && p.role() != ParticipantRole.MONSTER_DEPLOYED) continue;
             var dimension = dimensions.get(p.id());
@@ -145,11 +146,11 @@ public final class TotemWaypoints {
                 var was = held.get(token);
                 if (was == null || !was.place().equals(place)) {
                     // A track replaces whatever the client holds under this id, so a moved totem is tracked again.
-                    var point = Projection.target(eyes, feet, reference);
+                    var point = Projection.target(eyes, feet, reference, true);
                     player.connection.send(ClientboundTrackedWaypointPacket.addWaypointPosition(token, floorIcon(), point));
                     held.put(token, new Sent(place, point));
                 } else {
-                    Projection.resend(eyes, feet, reference, was.point()).ifPresent(point -> {
+                    Projection.resend(eyes, feet, reference, true, was.point()).ifPresent(point -> {
                         player.connection.send(ClientboundTrackedWaypointPacket.updateWaypointPosition(token, floorIcon(), point));
                         held.put(token, new Sent(place, point));
                     });

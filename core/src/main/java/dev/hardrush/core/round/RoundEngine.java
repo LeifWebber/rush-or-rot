@@ -17,6 +17,11 @@ import java.util.UUID;
 /**
  * Single-thread rule arbiter. The adapter must durably commit a proposal before accept().
  * While a write is in flight conflicting mutations are rejected, not queued against old state.
+ *
+ * <p>A participant is never removed from a round, and once it has entered play it never returns to
+ * {@link ParticipantRole#LOBBY}: {@link RoundSnapshot#joinOrder} relies on both, and every snapshot built here passes
+ * the previous one's join order on. A rule that sent someone back to the lobby would have to decide what becomes of
+ * that order first.
  */
 public final class RoundEngine {
     public static final long MAX_SUCCESS_CELEBRATION_MILLIS = 180_000;

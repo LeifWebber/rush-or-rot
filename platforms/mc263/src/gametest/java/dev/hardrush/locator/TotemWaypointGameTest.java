@@ -73,6 +73,7 @@ public final class TotemWaypointGameTest {
         var chunk = join(test, clients, "HRWayC", 2, overworld, spot.add(160, 20, 0));
         var far = join(test, clients, "HRWayZ", 10, overworld, spot.add(400, 20, 0));
         var monster = join(test, clients, "HRWayQ", 10, overworld, spot.add(4, 0, 3));
+        var stranger = join(test, clients, "HRWayS", 10, overworld, spot.add(6, 0, 6));
         var observers = List.of(near, block, chunk, far);
         var token = UUID.randomUUID();
         var place = new TotemPlace(here, (int) Math.floor(origin.x) + 3, (int) Math.floor(origin.y) + 5, (int) Math.floor(origin.z) - 7);
@@ -97,6 +98,9 @@ public final class TotemWaypointGameTest {
                 test.assertTrue(isTrack(sent) && goldBowtie(sent.waypoint().icon()), "A gold bowtie for " + c.name());
                 test.assertTrue(new BlockPos(place.x(), place.y(), place.z()).equals(point(sent.waypoint())), "Near: its place");
             }
+            // The round is live: a player who is no participant is drawn in its own colour, out of gold's hues.
+            test.assertTrue(last(near, stranger.id()).filter(p -> p.waypoint().icon().color.equals(Optional.of(MarkerColors.fallback(stranger.id()))))
+                    .isPresent(), "No participant: its fallback colour " + describe(near, stranger.id()));
             test.assertFalse(saw(victim, token, "TRACK"), "Not for the life that released it");
             test.assertFalse(saw(camp, token, "TRACK"), "Not for a camp monster");
             test.assertFalse(saw(away, token, "TRACK"), "Not for a human in another dimension");
@@ -181,6 +185,26 @@ public final class TotemWaypointGameTest {
             test.assertTrue(String.valueOf(walked.operation()).equals("UPDATE"), "Moving sends a new point");
             bowtieTowards(test, far.player(), walked.waypoint(), reference(PlayerMarkers.Tier.AZIMUTH, holder.player(), far.player()), "After a walk");
 
+            // The holder steps a block: the near observer is sent its new block.
+            clients.forEach(TestClient::clearPackets);
+            holder.player().teleportTo(spot.x, spot.y, spot.z + 1);
+            test.assertTrue(last(near, holder.id()).filter(p -> String.valueOf(p.operation()).equals("UPDATE")
+                    && point(p.waypoint()).equals(holder.player().blockPosition())).isPresent(), "A step: the new block " + describe(near, holder.id()));
+            // Then runs off beyond 332 blocks: vanilla's precision drops to a direction, the bowtie stays one, without height.
+            clients.forEach(TestClient::clearPackets);
+            holder.player().teleportTo(spot.x - 400, spot.y - 20, spot.z);
+            test.assertTrue(tier(holder.player(), near.player()) == PlayerMarkers.Tier.AZIMUTH, "Beyond 332 blocks of the near observer");
+            var gone = last(near, holder.id()).orElseThrow();
+            test.assertTrue(isTrack(gone) && ownBowtie(gone.waypoint().icon(), colors.get(holder.id())), "Remade as a bowtie");
+            bowtieTowards(test, near.player(), gone.waypoint(), reference(PlayerMarkers.Tier.AZIMUTH, holder.player(), near.player()), "Gone far");
+            test.assertTrue(point(gone.waypoint()).getY() == Math.floor(near.player().getEyeY()), "A direction carries no height");
+            test.assertTrue(about(near, holder.id()).stream().noneMatch(p -> String.valueOf(p.operation()).equals("UNTRACK")), "Replaced, never removed");
+            // And back: its very block again.
+            clients.forEach(TestClient::clearPackets);
+            holder.player().teleportTo(spot.x, spot.y, spot.z);
+            test.assertTrue(last(near, holder.id()).filter(p -> isTrack(p) && point(p.waypoint()).equals(holder.player().blockPosition())).isPresent(),
+                    "Back near: its block " + describe(near, holder.id()));
+
             // Invisibility hides the holder as it hides anyone.
             clients.forEach(TestClient::clearPackets);
             holder.player().addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, 1200));
@@ -245,6 +269,12 @@ public final class TotemWaypointGameTest {
             for (var c : observers) {
                 test.assertTrue(last(c, holder.id()).filter(p -> isTrack(p) && vanilla.test(p.waypoint().icon())).isPresent(), "Vanilla's dot for " + c.name());
             }
+            // A bowtie a player's own icon still holds (#110 saved one there) is vanilla's default again.
+            clients.forEach(TestClient::clearPackets);
+            holder.player().waypointIcon().style = WaypointStyleAssets.BOWTIE;
+            TotemWaypoints.tick(server);
+            test.assertTrue(holder.player().waypointIcon().style.equals(WaypointStyleAssets.DEFAULT), "No stale bowtie on the player");
+            test.assertTrue(last(near, holder.id()).filter(p -> isTrack(p) && vanilla.test(p.waypoint().icon())).isPresent(), "Sent again as vanilla's dot");
         }).thenSucceed();
     }
 

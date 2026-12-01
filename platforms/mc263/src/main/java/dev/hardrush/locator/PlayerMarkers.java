@@ -67,12 +67,25 @@ final class PlayerMarkers {
             var id = player.getUUID();
             online.add(id);
             var want = marker(round, id, charges.applyAsInt(player));
-            if (Objects.equals(want, markers.get(id))) continue;
+            boolean stale = clearBowtie(player);
+            if (!stale && Objects.equals(want, markers.get(id))) continue;
             if (want == null) markers.remove(id); else markers.put(id, want);
             remake(player);
         }
         // Whoever comes back is built afresh: vanilla's marker until the next tick here.
         markers.keySet().retainAll(online);
+    }
+
+    /**
+     * The bowtie means revival totems, so no player's own icon is one: a bowtie #110 wrote there (saved with the player,
+     * copied on respawn and through profile swaps) or a command set goes back to vanilla's default. Whether it did.
+     */
+    private static boolean clearBowtie(ServerPlayer player) {
+        var icon = player.waypointIcon();
+        if (!icon.style.equals(WaypointStyleAssets.BOWTIE)) return false;
+        icon.style = WaypointStyleAssets.DEFAULT;
+        icon.color = Optional.empty();
+        return true;
     }
 
     /**
@@ -159,8 +172,11 @@ final class PlayerMarkers {
             };
         }
 
+        /** Whether the reference is a place vanilla would send, which may go as it is when near; not a direction. */
+        private boolean exact() { return tier != Tier.AZIMUTH; }
+
         @Override public void connect() {
-            sent = Projection.target(receiver.getEyePosition(), receiver.position(), reference());
+            sent = Projection.target(receiver.getEyePosition(), receiver.position(), reference(), exact());
             receiver.connection.send(ClientboundTrackedWaypointPacket.addWaypointPosition(source.getUUID(), icon, sent));
         }
 
@@ -172,7 +188,7 @@ final class PlayerMarkers {
         @Override public void update() {
             lastBlock = source.blockPosition();
             lastChunk = source.chunkPosition();
-            Projection.resend(receiver.getEyePosition(), receiver.position(), reference(), sent).ifPresent(point -> {
+            Projection.resend(receiver.getEyePosition(), receiver.position(), reference(), exact(), sent).ifPresent(point -> {
                 sent = point;
                 receiver.connection.send(ClientboundTrackedWaypointPacket.updateWaypointPosition(source.getUUID(), icon, point));
             });
