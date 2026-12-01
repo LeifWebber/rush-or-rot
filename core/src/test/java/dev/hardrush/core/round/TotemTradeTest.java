@@ -221,6 +221,17 @@ class TotemTradeTest {
                 true, false, 100, 50, 1, false).withWallet(spent(5, 250)))), "Only a monster buys");
     }
 
+    @Test void takingTheCoinsTheBuyerWouldPayWithFailsTheRescueAtOnce() {
+        var engine = engine(1, camp(buyer, 0, spent(5, 250)));
+        apply(engine, lastHumanDies(engine));
+        int life = engine.view().participants().get(buyer).lifeSequence();
+        apply(engine, engine.proposeAdminCoins(UUID.randomUUID(), round, buyer, life, 5, -4));
+        assertEquals(RoundPhase.RESCUE, engine.view().phase(), "One coin still buys the witch's totem");
+        apply(engine, engine.proposeAdminCoins(UUID.randomUUID(), round, buyer, life, 1, -1));
+        assertEquals(RoundPhase.SETTLING, engine.view().phase(), "Nobody can buy it any more");
+        assertEquals(RoundResult.Kind.FAILED, engine.view().result().kind());
+    }
+
     @Test void theRoundsEndEmptiesTheStock() {
         var engine = engine(2, camp(buyer, 0, spent(5, 250)));
         apply(engine, trade(engine, buyer));

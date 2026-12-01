@@ -1268,7 +1268,11 @@ public final class RoundEngine {
                 before.remainingPhaseNanos(), players, before.result(), false, true);
     }
 
-    /** An administrator gives ({@code delta > 0}) or takes back monster coins; a balance never goes below zero. */
+    /**
+     * An administrator gives ({@code delta > 0}) or takes back monster coins; a balance never goes below zero. During a
+     * rescue held open only by the witch's stock, taking the coins that would buy it settles the round as taking the last
+     * revival does ({@link #proposeAdminRevival}).
+     */
     public RoundTransition proposeAdminCoins(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedCoins, int delta) {
         RoundSnapshot before = capture();
@@ -1286,6 +1290,9 @@ public final class RoundEngine {
         var wallet = delta > 0 ? player.wallet().credit(delta) : player.wallet().spendCoins(-delta);
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(playerId, player.withWallet(wallet));
+        if (before.phase() == RoundPhase.RESCUE && !hasHuman(players)) {
+            return lastHumanGone(eventId, "ADMIN_COINS", before, players, "RESCUE_EXPIRED", true);
+        }
         return proposal(eventId, "ADMIN_COINS", before, before.phase(), before.remainingPhaseNanos(),
                 players, before.result(), false, true);
     }
