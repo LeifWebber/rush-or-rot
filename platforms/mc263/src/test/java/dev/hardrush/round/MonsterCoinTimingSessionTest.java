@@ -132,6 +132,40 @@ class MonsterCoinTimingSessionTest {
         }
     }
 
+    /** Online recovery rewinds to a save point: hits buffered in the rewound stretch are never paid (issue #114). */
+    @Test void damageBufferedWhenTheRoundFailsIsForgottenByARollback() throws Exception {
+        Path path = seed();
+        Path savePoint = path.resolveSibling("save-point.sqlite");
+        try (var session = open(path)) {
+            clock.set(seconds(5));
+            session.tick();
+            pump(() -> !session.mutationPending());
+            assertTrue(session.beginFullCheckpoint());
+            var saved = session.exportFullCheckpoint(savePoint);
+            session.endFullCheckpoint();
+            int before = coins(session);
+
+            session.recordMonsterDamage(round, monster, 1, 3, human, 4_000);
+            session.adapterFailure("测试故障", new IllegalStateException("test"));
+            pump(() -> !session.mutationPending());
+            assertEquals(RoundSession.State.FAILED, session.state());
+
+            session.suspendForOnlineRecovery();
+            for (var suffix : List.of("", "-wal", "-shm")) java.nio.file.Files.deleteIfExists(Path.of(path + suffix));
+            java.nio.file.Files.copy(savePoint, path);
+            session.reloadOnlineCheckpoint(saved, "console:test", 1234);
+            session.adaptersReady(round);
+            pump(() -> !session.mutationPending());
+            clock.addAndGet(seconds(1));
+            session.tick();
+            pump(() -> !session.mutationPending());
+            assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
+            assertEquals(3, session.snapshot().orElseThrow().participants().get(monster).monsterDeploymentSequence(),
+                    "The save point is inside the same sortie the hits were for");
+            assertEquals(before, coins(session), "The rewound hits are not credited");
+        }
+    }
+
     @Test void recentPlayerDamageSurvivesEnvironmentalEvidenceAndDuplicateDeathCallbacks() throws Exception {
         Path path = seed();
         try (var session = open(path)) {
