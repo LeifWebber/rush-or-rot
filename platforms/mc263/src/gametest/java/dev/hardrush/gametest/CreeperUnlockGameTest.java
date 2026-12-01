@@ -97,11 +97,11 @@ public final class CreeperUnlockGameTest {
                     test.assertTrue(shackles.stream().anyMatch(id -> Math.abs(pose(f, id).scale().x() - STRAINED_CHAIN) < 1e-3f),
                             "The refused creeper strains its chains as it swells");
                     test.assertFalse(f.session.mutationPending(), "Insufficient coins are refused before a role write");
-                    test.assertTrue(hint(f).contains("解锁苦力怕需要 35 怪物币，现有 " + f.monster.participant().wallet().coins()),
+                    test.assertTrue(hint(f).contains("解锁苦力怕需要 30 怪物币，现有 " + f.monster.participant().wallet().coins()),
                             "The coin refusal shows the exact price and balance");
                     var p = f.monster.participant();
                     f.session.requestMonsterCoinPickup(f.round().roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(),
-                            75, credit::set);
+                            70, credit::set);
                 })
                 .thenWaitUntil(() -> f.await(credit.get() != null && !f.session.mutationPending(), "Fixture coins credited"))
                 .thenExecute(() -> {
@@ -122,7 +122,7 @@ public final class CreeperUnlockGameTest {
                 .thenExecute(() -> {
                     test.assertValueEqual(Bounty.standing(f.round().rules(), f.round().participants(), novice.profile.id()).stars(),
                             1, "The second model is a one-star human");
-                    test.assertValueEqual(MonsterCoins.creeperUnlockPrice(f.round().rules()), 35, "Default price");
+                    test.assertValueEqual(MonsterCoins.creeperUnlockPrice(f.round().rules()), 30, "Default price");
                     HuntInputFixtures.role(f.monster.player, "creeper");
                 })
                 .thenWaitUntil(() -> f.await(f.monster.participant().wallet().creeperTicket().unlocked() && !f.session.mutationPending(), "Native booth click buys a ticket"))
@@ -130,7 +130,7 @@ public final class CreeperUnlockGameTest {
                     var p = f.monster.participant();
                     test.assertValueEqual(p.monsterRole(), MonsterRole.CREEPER, "Payment also selects the creeper role");
                     test.assertValueEqual(p.wallet().coins(), MonsterCoins.starter(f.round().rules(), 1) + 40,
-                            "Exactly thirty-five coins were debited");
+                            "Exactly thirty coins were debited");
                     var spawn = booth(f, f.monster);
                     test.assertTrue(spawn.getId() == lockedId[0] && !removed(f, lockedId[0]), "Unlocking keeps the same creeper");
                     test.assertTrue(shackles(f).isEmpty(), "Unlocking takes the chains off");
@@ -214,7 +214,7 @@ public final class CreeperUnlockGameTest {
                 .thenWaitUntil(() -> f.await(hint(f).contains("苦力怕需重新解锁"), "Respawned creeper is told it must unlock again"))
                 .thenExecute(() -> {
                     f.monster.hunt(f.target.profile.id());
-                    assertRejected(f, "回苦力怕展位付 35 怪物币解锁");
+                    assertRejected(f, "回苦力怕展位付 30 怪物币解锁");
                     test.assertValueEqual(f.monster.participant().monsterDeploymentSequence(), 2, "The locked role cannot reserve a third sortie");
                 }).thenSucceed();
     }

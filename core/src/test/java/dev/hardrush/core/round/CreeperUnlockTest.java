@@ -23,28 +23,28 @@ class CreeperUnlockTest {
     private final UUID twoStars = UUID.randomUUID();
     private final UUID threeStars = UUID.randomUUID();
 
-    @Test void selectingCreeperCostsThirtyFiveAndReselectingCostsNothing() {
+    @Test void selectingCreeperCostsThirtyAndReselectingCostsNothing() {
         var engine = engine();
         select(engine, MonsterRole.CREEPER);
         assertEquals(MonsterRole.CREEPER, hunter(engine).monsterRole());
-        assertEquals(15, hunter(engine).wallet().coins());
+        assertEquals(20, hunter(engine).wallet().coins());
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
         assertTrue(hunter(engine).wallet().roleChosen());
 
         online(engine, threeStars, false);
         accept(engine, engine.proposeMonsterSelection(UUID.randomUUID(), round, hunter, 1, 0,
                 MonsterRole.CREEPER, MonsterDimension.OVERWORLD));
-        assertEquals(15, hunter(engine).wallet().coins());
+        assertEquals(20, hunter(engine).wallet().coins());
     }
 
     @Test void insufficientCoinsRejectSelectionAndKeepTheParkedBody() {
-        var zombie = camp(34);
+        var zombie = camp(29);
         var engine = engine(RULES, zombie.withWallet(zombie.wallet().park("zombie-body")), true);
         var before = engine.committed();
         var error = assertThrows(Refusal.Exception.class, () -> engine.proposeMonsterSelection(UUID.randomUUID(), round,
                 hunter, 1, 0, MonsterRole.CREEPER, MonsterDimension.OVERWORLD));
         assertEquals(Refusal.NOT_ENOUGH_COINS, error.refusal());
-        assertTrue(error.getMessage().contains("需要 35，现有 34"));
+        assertTrue(error.getMessage().contains("需要 30，现有 29"));
         assertFalse(engine.pending());
         assertEquals(before, engine.committed());
     }
@@ -63,7 +63,7 @@ class CreeperUnlockTest {
         accept(engine, engine.proposeMonsterSelection(UUID.randomUUID(), round, hunter, 1, 0,
                 MonsterRole.CREEPER, MonsterDimension.OVERWORLD));
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
-        assertEquals(15, hunter(engine).wallet().coins());
+        assertEquals(20, hunter(engine).wallet().coins());
     }
 
     @Test void changingRoleDiscardsThePauseButKeepsTheCreeperTicket() {
@@ -77,7 +77,7 @@ class CreeperUnlockTest {
         select(engine, MonsterRole.CREEPER);
         assertEquals(MonsterRole.CREEPER, hunter(engine).monsterRole());
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
-        assertEquals(15, hunter(engine).wallet().coins());
+        assertEquals(20, hunter(engine).wallet().coins());
     }
 
     @Test void bothDeploymentEntriesRequireATicketEvenWhenTheQuarryHasAHuntLock() {
@@ -136,7 +136,7 @@ class CreeperUnlockTest {
             assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
             hunt(engine, threeStars);
             assertEquals(2, hunter(engine).monsterDeploymentSequence());
-            assertEquals(15, hunter(engine).wallet().coins());
+            assertEquals(20, hunter(engine).wallet().coins());
             assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
         }
     }
@@ -174,7 +174,7 @@ class CreeperUnlockTest {
         var engine = engine(RULES, camp(100), true);
         assertEquals("请先选择苦力怕。", assertThrows(IllegalStateException.class, () -> charge(engine, 40)).getMessage());
         select(engine, MonsterRole.CREEPER);
-        assertEquals(65, hunter(engine).wallet().coins());
+        assertEquals(70, hunter(engine).wallet().coins());
         var before = engine.committed();
         assertEquals("价格已变化，请重新右键苦力怕展位。",
                 assertThrows(IllegalStateException.class, () -> charge(engine, 39)).getMessage());
@@ -182,7 +182,7 @@ class CreeperUnlockTest {
         assertEquals(before, engine.committed());
         accept(engine, charge(engine, MonsterCoins.creeperChargePrice(RULES)));
         assertEquals(CreeperTicket.CHARGED, hunter(engine).wallet().creeperTicket());
-        assertEquals(25, hunter(engine).wallet().coins());
+        assertEquals(30, hunter(engine).wallet().coins());
         assertThrows(IllegalStateException.class, () -> charge(engine, 40));
         // Out on a sortie the booth is out of reach.
         hunt(engine, threeStars);
@@ -226,7 +226,7 @@ class CreeperUnlockTest {
             assertEquals(ParticipantRole.MONSTER_LOBBY, hunter(engine).role(), ending);
             assertEquals(CreeperTicket.CHARGED, hunter(engine).wallet().creeperTicket(), ending + " keeps the charge");
             select(engine, MonsterRole.CREEPER);
-            assertEquals(25, hunter(engine).wallet().coins(), ending + " needs no second unlock or charge");
+            assertEquals(30, hunter(engine).wallet().coins(), ending + " needs no second unlock or charge");
         }
     }
 
@@ -245,7 +245,7 @@ class CreeperUnlockTest {
                 "an earlier sortie's strike is stale");
         accept(engine, engine.proposeCreeperStruck(UUID.randomUUID(), round, hunter, 1, 1));
         assertEquals(CreeperTicket.CHARGED, hunter(engine).wallet().creeperTicket());
-        assertEquals(15, hunter(engine).wallet().coins());
+        assertEquals(20, hunter(engine).wallet().coins());
         assertThrows(IllegalStateException.class, () -> engine.proposeCreeperStruck(UUID.randomUUID(), round, hunter, 1, 1),
                 "an already charged creeper");
         // The strike's charge stays with the ticket through a deliberate return.
@@ -274,7 +274,7 @@ class CreeperUnlockTest {
         assertEquals(ParticipantRole.MONSTER_LOBBY, hunter(engine).role());
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
         hunt(engine, threeStars);
-        assertEquals(15, hunter(engine).wallet().coins());
+        assertEquals(20, hunter(engine).wallet().coins());
     }
 
     @Test void aDisconnectBeforeLandingKeepsTheTicketWithNoWait() {
@@ -323,7 +323,7 @@ class CreeperUnlockTest {
     }
 
     @Test void oldRulesAndRulesWithoutBountiesKeepCreepersFreeAndUnrestricted() {
-        var old = RulesConfig.decode(RULES.encode().replace("combat.coin.creeperUnlock=35.0\n", ""));
+        var old = RulesConfig.decode(RULES.encode().replace("combat.coin.creeperUnlock=30.0\n", ""));
         var noBounties = RulesConfig.decode(RULES.encode().replaceAll("(?m)^combat\\.bounty\\..*\n", ""));
         assertFalse(old.combatValues().containsKey(MonsterCoins.CREEPER_UNLOCK));
         assertFalse(MonsterCoins.creeperPaid(RULES.withMode(GameMode.NORMAL)));
