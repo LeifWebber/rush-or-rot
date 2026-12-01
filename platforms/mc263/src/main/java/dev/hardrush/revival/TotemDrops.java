@@ -52,9 +52,8 @@ import net.minecraft.world.scores.TeamColor;
  *
  * <p>A drop goes through two states. <em>Pending</em> (memory only): spawned (or held) at the death or the save, its event
  * not committed yet; touching it does nothing and the patrol leaves it alone. <em>Registered</em>: the committed snapshot lists its
- * token; it can be taken once {@link #PICKUP_DELAY_NANOS} of race time have passed since it was registered, until the
- * round ends. The entity never despawns on its own ({@code setUnlimitedLifetime}): vanilla's lifetime
- * counts entity ticks, which a faster tick rate or a paused race with chunks still simulating would run ahead of the
+ * token; it can be taken once {@link #PICKUP_DELAY_NANOS} have passed since it was registered, until the round ends.
+ * The entity never despawns on its own ({@code setUnlimitedLifetime}): vanilla's lifetime counts entity ticks, which a faster tick rate or a paused race with chunks still simulating would run ahead of the
  * registry, so the patrol alone removes it once its registration is gone. A pending drop
  * whose death committed without registering it (vetoed on commit, a settling or round-ending batch, a failed commit,
  * another round) is removed, and only a registered drop is announced. Registration lives in the snapshot, so it
@@ -71,8 +70,10 @@ public final class TotemDrops {
     /** The packet-only team that gives floor totems their gold glow. */
     public static final String TEAM = "hardrush_totem_drop";
     /**
-     * Like the 40 ticks of {@code Inventory.dropAll}, two seconds, but of race time since registration: nobody snatches
-     * a drop the instant its owner falls, and the registry it counts from survives a restart or a reload.
+     * Like the 40 ticks of {@code Inventory.dropAll}, two seconds since registration: nobody snatches a drop the instant
+     * its owner falls. Counted in race time, whose registry survives a restart or a reload, or else in server time since
+     * this server saw it registered ({@link #takeable}): race time stands still in a rescue, an administrator's pause and
+     * a race without a connected human, and the drop of the death that opened a rescue would otherwise never be takeable.
      */
     static final long PICKUP_DELAY_NANOS = 2_000_000_000L;
     static final String PICKUP_TIP = "获得复生图腾 · 拿在手上阵亡时原地复生";
@@ -109,6 +110,8 @@ public final class TotemDrops {
          * asked again every patrol until the registration reads it, so it may be a no-op.
          */
         void relocate(UUID round, UUID token, TotemPlace place);
+        /** A monotonic server clock, in nanoseconds, for the pickup delay while race time stands still. */
+        default long nanoTime() { return System.nanoTime(); }
     }
 
     /** Where a floor totem lies, or is to lie. */
@@ -133,6 +136,11 @@ public final class TotemDrops {
     private final Map<UUID, Place> held = new HashMap<>();
     /** Tokens whose pickup is being committed; a second toucher waits for the answer. */
     private final Set<UUID> claimed = new HashSet<>();
+    /**
+     * {@link Access#nanoTime} when this server first saw each token registered: at the commit that registered it, or,
+     * for one registered before a restart, at the first patrol or touch after it. Memory only; registered tokens only.
+     */
+    private final Map<UUID, Long> seenRegistered = new HashMap<>();
     private final Scoreboard scoreboard = new Scoreboard();
     private PlayerTeam team = goldTeam(scoreboard);
     /** Player to the connection that last received the team: a reconnect or a new round sends it again. */
@@ -369,6 +377,7 @@ public final class TotemDrops {
             var drop = entry.getValue();
             var totem = drop.round().equals(after.roundId()) ? after.looseTotems().get(entry.getKey()) : null;
             if (totem == null && waiting(after, entry.getKey(), drop)) continue;
+            if (totem != null) seenRegistered.putIfAbsent(entry.getKey(), access.nanoTime());
             // Judged a monster's kill at the death, yet the engine dropped it: it lies where it was prepared after all.
             var hold = held.remove(entry.getKey());
             if (totem != null && hold != null) member(server, spawn(hold, entry.getKey(), drop.round()));
@@ -482,7 +491,7 @@ public final class TotemDrops {
 
     /**
      * {@code ItemEntity.playerTouch} on any floor revival totem, after native pickup was cancelled: a drop registered at
-     * least {@link #PICKUP_DELAY_NANOS} of race time ago and not being claimed is taken by a human whose inventory shows
+     * least {@link #PICKUP_DELAY_NANOS} ago ({@link #takeable}) and not being claimed is taken by a human whose inventory shows
      * the balance and has room for one more (the stack it already holds, a balance already beyond a full stack, or a
      * free slot; otherwise, like vanilla, nothing happens), or by a monster out hunting, which needs no room: its balance
      * shows at the altar. The human life that released it is told once a round that it never takes it back. The entity
@@ -503,7 +512,7 @@ public final class TotemDrops {
         // runs first.
         var r = access.view().orElse(null);
         var registered = r == null ? null : r.looseTotem(token).orElse(null);
-        if (registered == null || r.challengeNanos() - registered.droppedAtChallengeNanos() < PICKUP_DELAY_NANOS) return;
+        if (registered == null || !takeable(r, token, registered)) return;
         var p = r.participants().get(player.getUUID());
         if (p == null || !p.online()) return;
         if (registered.ownedBy(p)) {
@@ -524,6 +533,16 @@ public final class TotemDrops {
             // A monster's gain is told like a kill's, with the altar (LobbyRuntime).
             if (human && Notices.firstInRound(player, roundId, PICKUP_TAUGHT)) Notices.hint(player, PICKUP_TIP);
         });
+    }
+
+    /**
+     * Whether {@link #PICKUP_DELAY_NANOS} have passed since {@code registered} was registered, of race time or of server
+     * time, whichever reaches it first. Race time is ahead only across a restart, which forgets when the drop was seen.
+     */
+    private boolean takeable(RoundSnapshot r, UUID token, LooseTotem registered) {
+        if (r.challengeNanos() - registered.droppedAtChallengeNanos() >= PICKUP_DELAY_NANOS) return true;
+        long now = access.nanoTime();
+        return now - seenRegistered.computeIfAbsent(token, t -> now) >= PICKUP_DELAY_NANOS;
     }
 
     /** Whether the projection has room for one more totem (design 1.3). */
@@ -590,6 +609,7 @@ public final class TotemDrops {
         if (!Objects.equals(current, round)) {
             round = current;
             claimed.clear();
+            seenRegistered.clear();
             for (var player : server.getPlayerList().getPlayers()) {
                 if (informed.get(player.getUUID()) == player.connection) player.connection.send(ClientboundSetPlayerTeamPacket.createRemovePacket(team));
             }
@@ -632,11 +652,17 @@ public final class TotemDrops {
         // A drop is spawned in the same call that captured its event; one left here was never captured (that call threw).
         unspawned.keySet().retainAll(pending.keySet());
         held.keySet().retainAll(pending.keySet());
+        if (r == null) seenRegistered.clear();
+        else seenRegistered.keySet().retainAll(r.looseTotems().keySet());
         for (var level : server.getAllLevels()) {
             for (var item : level.getEntities(EntityTypeTest.forClass(ItemEntity.class), item -> RevivalTotems.is(item.getItem()))) {
                 var token = RevivalTotems.dropToken(item.getItem()).orElse(null);
                 var registered = token == null || r == null ? null : r.looseTotem(token).orElse(null);
-                if (registered != null) { member(server, item); follow(r, token, registered, new Place(level, item.position())); }
+                if (registered != null) {
+                    seenRegistered.putIfAbsent(token, access.nanoTime());
+                    member(server, item);
+                    follow(r, token, registered, new Place(level, item.position()));
+                }
                 else if (token != null && pending.containsKey(token)) member(server, item);
                 else item.discard();
             }

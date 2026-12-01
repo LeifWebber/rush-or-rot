@@ -897,7 +897,7 @@ public final class LobbyRuntime {
             return !owner.equals(target.getUUID()) && target instanceof ServerPlayer player && player.level() == level
                     && player.isAlive() && !player.isSpectator() && !PlayerProfiles.isLocked(player);
         }
-        return round.phase() == RoundPhase.RUNNING && !b.session.competitionLocked()
+        return (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE) && !b.session.competitionLocked()
                 && origin.lifeSequence() > 0 && !owner.equals(target.getUUID())
                 && target instanceof ServerPlayer player && !dimension(b, level).equals("lobby")
                 && player.level() == level && player.isAlive() && !PlayerProfiles.isLocked(player)

@@ -137,6 +137,7 @@ public final class FullFlowGameTest {
                 .thenExecute(()->{
                     test.assertValueEqual(f.round().phase(),RoundPhase.RESCUE,"The last human leaving starts a rescue instead of idling forever");
                     test.assertTrue(f.round().awaitingReconnect(),"The rescue waits for the offline human to reconnect");
+                    test.assertTrue(MonsterRoundRuntime.canAct(f.monster.player),"A monster out hunting still acts in the rescue: skills, pickups, a floor revival totem");
                     test.assertValueEqual(f.target.participant().role(),ParticipantRole.HUMAN_ACTIVE,"Offline human retains eligibility without a wipe");
                 });
         f.target.login(seq);
