@@ -196,7 +196,7 @@ public final class ServerRestartRegression implements ModInitializer {
             waitFor("elapsed countdown checkpoint committed", this::idle);
             act("second human remains inside circle", () -> require(LobbyWorld.open(server).inAssembly(b.player, true), "second human inside"));
             waitFor("both ready identities committed", () -> idle() && round().participants().get(b.profile.id()).ready());
-            act("finish default countdown", () -> advance(24));
+            act("finish default countdown", () -> advance(9));
             waitFor("native ordinary admission", () -> round().phase() == RoundPhase.RUNNING && idle()
                     && !PlayerProfiles.isLocked(a.player) && !PlayerProfiles.isLocked(b.player));
             if (target == RoundPhase.RESCUE) { writeRescue(); return; }
@@ -360,7 +360,7 @@ public final class ServerRestartRegression implements ModInitializer {
                 login(b);
                 waitFor("late second original safely restored without resetting timer", () -> idle() && round().participants().get(b.profile.id()).online()
                         && LobbyWorld.open(server).inAssembly(b.player, true));
-                act("late original preserves the resumed nineteen seconds", () -> {
+                act("late original preserves the resumed four seconds", () -> {
                     require(round().remainingPhaseNanos() == expected.remainingPhaseNanos() - TimeUnit.SECONDS.toNanos(4), "late original never resets countdown");
                     details.addProperty("lateOriginalRestoresInsideWithoutReset", true);
                     stop();
@@ -608,7 +608,7 @@ public final class ServerRestartRegression implements ModInitializer {
                     require(saved.cleanShutdown() && !saved.timingUncertain(), "normal production stop must persist clean trusted checkpoint");
                     if (operation.equals("write")) {
                         require(saved.phase() == target, "writer stopped at requested durable phase: " + saved.phase());
-                        if (target == RoundPhase.COUNTDOWN) require(saved.remainingPhaseNanos() == TimeUnit.SECONDS.toNanos(23), "writer saves 30 minus 7 countdown seconds");
+                        if (target == RoundPhase.COUNTDOWN) require(saved.remainingPhaseNanos() == TimeUnit.SECONDS.toNanos(8), "writer saves 15 minus 7 countdown seconds");
                         if (target == RoundPhase.RESCUE) require(saved.remainingPhaseNanos() == TimeUnit.SECONDS.toNanos(50), "writer saves sixty minus ten rescue seconds");
                         if (target == RoundPhase.CELEBRATING) require(saved.remainingPhaseNanos() == TimeUnit.SECONDS.toNanos(60), "writer saves 90 minus 30 celebration seconds");
                         if (target == RoundPhase.RUNNING || saved.result() != null) {

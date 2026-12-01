@@ -159,7 +159,7 @@ public record RulesConfig(
                 Map.entry("monster.deployCooldownMillis", 45_000.0),
                 Map.entry("monster.returnChannelMillis", 4_000.0),
                 Map.entry("round.rescueMillis", 60_000.0)),
-                30_000, 90_000, 30_000).withEconomyDefaults();
+                START_COUNTDOWN_MILLIS, 90_000, 30_000).withEconomyDefaults();
     }
 
     /** Longer blessings that still lengthen the altar's blessing before it reaches its five-minute cap. */
@@ -359,8 +359,17 @@ public record RulesConfig(
             // Revision 11: the creeper's charge moved from the witch to its booth, and the plain unlock got cheaper.
             Map.of("coin.creeperUnlock", Map.entry(40.0, 35.0)),
             // Revision 12 (docs/plan/苦力怕付费解锁.md 第 1 节): the plain unlock got cheaper again.
-            Map.of("coin.creeperUnlock", Map.entry(35.0, 30.0)));
+            Map.of("coin.creeperUnlock", Map.entry(35.0, 30.0)),
+            // Revision 13 (docs/plan/集结区统一入场.md 第 1 节): the start countdown is a fixed field, not a combat value,
+            // so this step is empty and withEconomyDefaults moves it; see START_COUNTDOWN_REVISION.
+            Map.of());
     private static final int DEFAULTS_REVISION = 1 + RETUNED_DEFAULTS.size();
+
+    /** How long the assembly circle counts down once someone is ready (2026-12-01: 30 seconds became 15). */
+    private static final long START_COUNTDOWN_MILLIS = 15_000;
+    /** The revision that shortened the start countdown; stored rules below it still on the old default move to the new. */
+    private static final int START_COUNTDOWN_REVISION = 13;
+    private static final long OLD_START_COUNTDOWN_MILLIS = 30_000;
 
     private int defaultsRevision() {
         return combatValues.getOrDefault(DEFAULTS_REVISION_KEY, 1.0).intValue();
@@ -381,7 +390,11 @@ public record RulesConfig(
                 && combatValues.keySet().stream().noneMatch(RulesConfig::retiredKey)) return this;
         var values = new TreeMap<>(combatValues);
         values.keySet().removeIf(RulesConfig::retiredKey);
+        long countdown = startCountdownMillis;
         if (!current) {
+            if (defaultsRevision() < START_COUNTDOWN_REVISION && countdown == OLD_START_COUNTDOWN_MILLIS) {
+                countdown = START_COUNTDOWN_MILLIS;
+            }
             for (int revision = Math.max(defaultsRevision(), 1) + 1; revision <= DEFAULTS_REVISION; revision++) {
                 migrateStep(values, RETUNED_DEFAULTS.get(revision - 2));
             }
@@ -394,7 +407,7 @@ public record RulesConfig(
         SORTIE_DEFAULTS.forEach(values::putIfAbsent);
         TOTEM_DEFAULTS.forEach(values::putIfAbsent);
         return new RulesConfig(schemaVersion, mode, minecraftVersion, difficulty, generationRule, values,
-                startCountdownMillis, successCelebrationMillis, failureDisplayMillis);
+                countdown, successCelebrationMillis, failureDisplayMillis);
     }
 
     /**

@@ -19,12 +19,12 @@ class AssemblyTest {
         open(); var transition = engine.proposeAssembly(UUID.randomUUID(), id, a, "A", true);
         assertTrue(engine.committed().participants().isEmpty()); assertTrue(transition.after().participants().get(a).ready());
         accept(transition); clock.addAndGet(7_000_000_000L); ready(b);
-        assertEquals(23_000, engine.committed().remainingPhaseMillis());
+        assertEquals(8_000, engine.committed().remainingPhaseMillis());
         accept(engine.proposeAssembly(UUID.randomUUID(), id, a, "A", false));
         assertEquals(RoundPhase.COUNTDOWN, engine.committed().phase());
         accept(engine.proposeAssembly(UUID.randomUUID(), id, b, "B", false));
         assertEquals(RoundPhase.WAITING, engine.committed().phase()); ready(a);
-        assertEquals(30_000, engine.committed().remainingPhaseMillis());
+        assertEquals(15_000, engine.committed().remainingPhaseMillis());
     }
     @Test void finalPositionProofCanCancelEvenAtZeroAndSingleValidHumanStarts() {
         open(); ready(a); clock.addAndGet(30_000_000_000L);
@@ -50,7 +50,7 @@ class AssemblyTest {
         assertTrue(restored.accept(restored.proposeRestoredReady(UUID.randomUUID(), id, a, "A", false)));
         assertEquals(RoundPhase.COUNTDOWN, restored.committed().phase()); assertTrue(restored.committed().participants().get(b).ready());
         assertTrue(restored.accept(restored.proposeRestoredReady(UUID.randomUUID(), id, b, "B", true)));
-        assertEquals(21_000, restored.committed().remainingPhaseMillis());
+        assertEquals(6_000, restored.committed().remainingPhaseMillis());
         assertThrows(IllegalStateException.class, () -> restored.proposeRestoredReady(UUID.randomUUID(), UUID.randomUUID(), b, "B", true));
     }
     @Test void allFacilitiesAndLandingsFitTheClaimedCampAndSpawnCannotAutoPrepare() {
