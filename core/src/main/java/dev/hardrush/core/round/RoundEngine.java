@@ -121,7 +121,8 @@ public final class RoundEngine {
         boolean paused = stored.adminPaused() && (phase == RoundPhase.RUNNING || phase == RoundPhase.RESCUE);
         RoundSnapshot restored = new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(),
                 stored.rules(), phase, paused ? PauseReason.ADMIN : pause(phase, players), stored.challengeNanos(), remaining,
-                players, stored.cleanShutdown(), uncertain, stored.result(), stored.looseTotems(), paused, stored.witchTotemStock());
+                players, stored.cleanShutdown(), uncertain, stored.result(), stored.looseTotems(), paused, stored.witchTotemStock(),
+                stored.joinOrder());
         return new RoundEngine(restored, clock);
     }
 
@@ -135,7 +136,8 @@ public final class RoundEngine {
     public static RoundEngine restoreForRecovery(RoundSnapshot stored, MonotonicClock clock) {
         return restore(new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(), stored.rules(),
                 stored.phase(), stored.pauseReason(), stored.challengeNanos(), stored.remainingPhaseNanos(),
-                stored.participants(), false, true, stored.result(), stored.looseTotems(), false, stored.witchTotemStock()), clock);
+                stored.participants(), false, true, stored.result(), stored.looseTotems(), false, stored.witchTotemStock(),
+                stored.joinOrder()), clock);
     }
 
     /** Only a complete, verified world + profile + database checkpoint permits crash continuation. */
@@ -148,7 +150,7 @@ public final class RoundEngine {
         return new RoundEngine(new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(),
                 stored.rules(), RoundPhase.RUNNING, PauseReason.NO_ONLINE_HUMANS, stored.challengeNanos(),
                 stored.remainingPhaseNanos(), players, false, true, null, stored.looseTotems(), stored.adminPaused(),
-                stored.witchTotemStock()), clock);
+                stored.witchTotemStock(), stored.joinOrder()), clock);
     }
 
     /** A full checkpoint pauses native simulation; its disk-copy interval is not challenge time. */
@@ -854,7 +856,7 @@ public final class RoundEngine {
         return new RoundSnapshot(base.roundId(), base.sequence(), base.seed(), base.version(), base.rules(), base.phase(),
                 base.pauseReason(), base.challengeNanos(), base.remainingPhaseNanos(),
                 creditDamageCoins(base, roundId, entries), base.cleanShutdown(), base.timingUncertain(), base.result(),
-                base.looseTotems(), base.adminPaused(), base.witchTotemStock());
+                base.looseTotems(), base.adminPaused(), base.witchTotemStock(), base.joinOrder());
     }
 
     /** A flushed damage batch waiting in the adapter's event queue, credited at its own event time. */
@@ -1504,7 +1506,7 @@ public final class RoundEngine {
         committed = new RoundSnapshot(before.roundId(), before.sequence(), before.seed(), before.version(), before.rules(),
                 RoundPhase.RECOVERY_REQUIRED, PauseReason.RECOVERY_REQUIRED, before.challengeNanos(),
                 before.remainingPhaseNanos(), before.participants(), false, true, before.result(), before.looseTotems(),
-                false, before.witchTotemStock());
+                false, before.witchTotemStock(), before.joinOrder());
         boundary = transition.capturedNanos();
         pending = null;
         return true;
@@ -1562,7 +1564,8 @@ public final class RoundEngine {
                 Math.addExact(before.version(), 1), before.rules(), phase,
                 clean ? PauseReason.SERVER_STOPPED : paused ? PauseReason.ADMIN : pause(phase, players),
                 before.challengeNanos(), remaining, players, clean, before.timingUncertain() || uncertain, result,
-                retainedLooseTotems(phase, result, looseTotems), paused, settled(phase, result) ? 0 : witchTotemStock);
+                retainedLooseTotems(phase, result, looseTotems), paused, settled(phase, result) ? 0 : witchTotemStock,
+                before.joinOrder());
         pending = new RoundTransition(id, type, before, after, captured);
         return pending;
     }
@@ -1619,7 +1622,7 @@ public final class RoundEngine {
         return new RoundSnapshot(base.roundId(), base.sequence(), base.seed(), base.version(), base.rules(), base.phase(),
                 base.cleanShutdown() ? PauseReason.SERVER_STOPPED : base.adminPaused() ? PauseReason.ADMIN : pause(base.phase(), players),
                 challenge, remaining, players, base.cleanShutdown(), base.timingUncertain(), base.result(), base.looseTotems(),
-                base.adminPaused(), base.witchTotemStock());
+                base.adminPaused(), base.witchTotemStock(), base.joinOrder());
     }
 
     private static PauseReason pause(RoundPhase phase, Map<UUID, Participant> players) {
