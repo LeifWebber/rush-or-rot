@@ -16,7 +16,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 22;
+    static final int SCHEMA = 23;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -124,6 +124,9 @@ public final class RoundSnapshotCodec {
             for (var id : waived) writeUuid(out, id);
             // Schema 22: the witch's stock of returned totems, still within that limit.
             out.writeInt(snapshot.witchTotemStock());
+            // Schema 23: the order participants entered play, which the locator bar's colours follow.
+            out.writeInt(snapshot.joinOrder().size());
+            for (var id : snapshot.joinOrder()) writeUuid(out, id);
             out.flush();
             if (bytes.size() > limit) throw new IllegalArgumentException("Snapshot exceeds size limit");
             // Schema 21: the heads, last and outside that limit, bounded by their number instead.
@@ -430,6 +433,13 @@ public final class RoundSnapshotCodec {
             // Schemas 1–21 predate the witch's totem trade: she holds none.
             int witchTotemStock = schema >= 22 ? in.readInt() : 0;
             if (witchTotemStock < 0) throw new IOException("Invalid witch totem stock");
+            // Schemas 1–22 predate the join order: the snapshot derives one from its participants, as decoded.
+            var joinOrder = new java.util.ArrayList<UUID>();
+            if (schema >= 23) {
+                int entered = in.readInt();
+                if (entered < 0 || entered > players.size()) throw new IOException("Invalid join order count");
+                for (int i = 0; i < entered; i++) joinOrder.add(readUuid(in));
+            }
             // Schemas 1–20 predate trophies: nobody owns a head.
             // Read as written: the limit every schema had bounds what precedes the heads, never the heads with it.
             if (bytes.length - in.available() > MAX_BYTES) throw new IOException("Snapshot exceeds size limit");
@@ -445,7 +455,7 @@ public final class RoundSnapshotCodec {
                 remaining = Math.max(0, remaining - removedMillis * 1_000_000L);
             }
             return new RoundSnapshot(id, sequence, seed, version, rules, phase, pause, challenge, remaining,
-                    players, clean, uncertain, result, looseTotems, adminPaused, witchTotemStock);
+                    players, clean, uncertain, result, looseTotems, adminPaused, witchTotemStock, joinOrder);
         } catch (IOException | IllegalArgumentException invalid) {
             throw new IllegalArgumentException("Invalid round snapshot", invalid);
         }

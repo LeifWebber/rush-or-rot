@@ -5,10 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
 import java.util.*;
-import net.minecraft.util.ARGB;
 import org.junit.jupiter.api.Test;
 
-/** {@link TotemWaypoints}: who sees which floor totem, and a holder's colour (issue #110 §4). */
+/** {@link TotemWaypoints}: who sees which floor totem (issue #110 §4). */
 class TotemWaypointsTest {
     private static final String OVERWORLD = "minecraft:overworld", NETHER = "minecraft:the_nether";
     private static final UUID ROUND = UUID.randomUUID();
@@ -82,57 +81,5 @@ class TotemWaypointsTest {
         var visible = TotemWaypoints.visible(round(Map.of(TOKEN, totem(PLACE).movedTo(moved)), players), allIn(OVERWORLD));
         assertEquals(Map.of(TOKEN, moved), visible.get(HUMAN));
         assertTrue(TotemWaypoints.visible(null, allIn(OVERWORLD)).isEmpty(), "No round, nothing");
-    }
-
-    // ---- A holder's colour ----
-
-    private static float distanceFromGold(int rgb) {
-        float d = Math.abs(TotemWaypoints.hue(rgb) - TotemWaypoints.hue(TotemWaypoints.GOLD)) % 360f;
-        return d > 180 ? 360 - d : d;
-    }
-
-    @Test void goldIsVanillasGoldAt40Degrees() {
-        assertEquals(0xFFAA00, TotemWaypoints.GOLD);
-        assertEquals(40f, TotemWaypoints.hue(TotemWaypoints.GOLD), 1e-3);
-    }
-
-    @Test void aGoldishColourIsPushedToTheNearerEdgeKeepingItsBrightness() {
-        int gold = TotemWaypoints.avoidGold(TotemWaypoints.GOLD);
-        assertTrue(distanceFromGold(gold) >= TotemWaypoints.GOLD_HUE_MARGIN - 1e-3, Integer.toHexString(gold));
-        int orange = TotemWaypoints.avoidGold(0xFF8000); // 30°: nearer the red edge
-        assertTrue(TotemWaypoints.hue(orange) <= 15.01f && TotemWaypoints.hue(orange) > 10, Float.toString(TotemWaypoints.hue(orange)));
-        assertEquals(0xFF, orange >> 16 & 0xFF, "Brightness kept");
-        int yellow = TotemWaypoints.avoidGold(0xFFFF00); // 60°: nearer the green edge
-        assertTrue(TotemWaypoints.hue(yellow) >= 64.99f && TotemWaypoints.hue(yellow) < 70, Float.toString(TotemWaypoints.hue(yellow)));
-    }
-
-    @Test void coloursOutsideTheBandOrOnItsEdgeAndGreysStayAsTheyAre() {
-        for (int rgb : new int[] {0x0000FF, 0x00FF00, 0xFF0000, 0xAA00FF, 0x808080, 0xFFFFFF, 0x000000}) {
-            assertEquals(rgb, TotemWaypoints.avoidGold(rgb), Integer.toHexString(rgb));
-        }
-        // Exactly 15° and 65°: on the band's edges, which are outside.
-        assertEquals(15f, TotemWaypoints.hue(0xFC3F00), 1e-3);
-        assertEquals(0xFC3F00, TotemWaypoints.avoidGold(0xFC3F00));
-        assertEquals(65f, TotemWaypoints.hue(0xDCF000), 1e-3);
-        assertEquals(0xDCF000, TotemWaypoints.avoidGold(0xDCF000));
-    }
-
-    @Test void theOwnColourIsTheTeamsOrTheClientsDefaultFromTheUuid() {
-        var id = UUID.randomUUID();
-        assertEquals(ARGB.setBrightness(ARGB.color(255, id.hashCode()), 0.9f) & 0xFFFFFF, TotemWaypoints.ownColor(id, Optional.empty()));
-        assertEquals(0x5555FF, TotemWaypoints.ownColor(id, Optional.of(0x5555FF)));
-    }
-
-    @Test void noHolderIsEverDrawnInGold() {
-        var random = new Random(110);
-        for (int i = 0; i < 2_000; i++) {
-            var id = new UUID(random.nextLong(), random.nextLong());
-            int own = TotemWaypoints.ownColor(id, Optional.empty());
-            int holder = TotemWaypoints.avoidGold(own);
-            if (Float.isNaN(TotemWaypoints.hue(holder))) continue;
-            assertTrue(distanceFromGold(holder) >= TotemWaypoints.GOLD_HUE_MARGIN - 1e-3,
-                    Integer.toHexString(own) + " -> " + Integer.toHexString(holder));
-            if (distanceFromGold(own) >= TotemWaypoints.GOLD_HUE_MARGIN) assertEquals(own, holder, "Clear of gold: unchanged");
-        }
     }
 }
