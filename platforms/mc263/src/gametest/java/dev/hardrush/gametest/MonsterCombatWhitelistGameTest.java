@@ -37,6 +37,29 @@ import net.minecraft.world.phys.Vec3;
 /** Monster combat native server hooks; no client, screenshots or computer use. */
 public final class MonsterCombatWhitelistGameTest {
     @GameTest(maxTicks=200)
+    public void aBodyStampedInTheRescueFightsThereAndOnceTheRaceRunsAgain(GameTestHelper test) {
+        try (var f = new Fixture(test); var ignored = f.install()) {
+            // A model rebound (a conversion, a portal) or a companion hatched in the rescue is stamped then, once.
+            f.phase = RoundPhase.RESCUE;
+            var model = f.model();
+            var cow = EntityTypes.COW.create(f.level, EntitySpawnReason.COMMAND);
+            cow.setPos(f.center.x + 4, f.center.y, f.center.z);
+            f.level.addFreshEntity(cow);
+            float full = cow.getHealth();
+            test.assertTrue(cow.hurtServer(f.level, f.level.damageSources().mobAttack(model), 2) && cow.getHealth() == full - 2,
+                    "A monster's hit lands in the rescue");
+            f.phase = RoundPhase.RUNNING;
+            test.assertFalse(MonsterCombatRuntime.reject(model, cow), "The rescue's stamp still fights once the race runs");
+            // An expired rescue locks the competition: nothing lands, whenever the body was stamped.
+            f.phase = RoundPhase.RESCUE;
+            f.locked = true;
+            test.assertTrue(MonsterCombatRuntime.reject(model, cow), "A locked competition rejects the hit");
+            model.discard(); cow.discard();
+        }
+        test.succeed();
+    }
+
+    @GameTest(maxTicks=200)
     public void nativeMonsterWhitelistRejectsProtectedTargetsBeforeEverySideEffect(GameTestHelper test) {
         try (var f = new Fixture(test); var ignored = f.install()) {
             var model = f.model();
@@ -225,7 +248,8 @@ public final class MonsterCombatWhitelistGameTest {
         final ServerPlayer owner;
         final ServerPlayer human;
         UUID round = UUID.randomUUID();
-        boolean protectedTarget;
+        boolean protectedTarget, locked;
+        RoundPhase phase = RoundPhase.RUNNING;
         Fixture(GameTestHelper test) {
             this.test = test; level = test.getLevel(); center = test.absoluteVec(new Vec3(4, 4, 4));
             owner = player(0, ParticipantRole.MONSTER_DEPLOYED);
@@ -242,13 +266,14 @@ public final class MonsterCombatWhitelistGameTest {
             return player;
         }
         RoundSnapshot snapshot() {
-            return new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
-                    PauseReason.NONE, 0, 0, participants, false, false, null);
+            boolean rescue = phase == RoundPhase.RESCUE;
+            return new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(), phase,
+                    rescue ? PauseReason.RESCUE : PauseReason.NONE, 0, rescue ? 30_000_000_000L : 0, participants, false, false, null);
         }
         MonsterCombatRuntime.Scope install() {
             var combat = dev.hardrush.gametest.RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
                 public Optional<RoundSnapshot> snapshot() { return Optional.of(Fixture.this.snapshot()); }
-                public boolean competitionLocked() { return false; }
+                public boolean competitionLocked() { return locked; }
                 public boolean formalLevel(ServerLevel candidate) { return candidate == level; }
             });
             var protection = dev.hardrush.gametest.RuntimeFixtures.protection(level.getServer(), candidate -> candidate == level && protectedTarget);

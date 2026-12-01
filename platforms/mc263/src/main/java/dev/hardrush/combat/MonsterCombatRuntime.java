@@ -71,7 +71,10 @@ public final class MonsterCombatRuntime {
 
     /**
      * The owner's formal identity right now, as the origin of {@code entity}: present only while the owner is a
-     * deployed, online, living monster of a running round on a formal level, outside protection.
+     * deployed, online, living monster of a live round (running or rescuing, the phases its body acts in:
+     * {@code MonsterRoundRuntime.canAct}) on a formal level, outside protection. It is stamped on whatever the body brings
+     * into the world and never judged again, so a companion hatched or a model rebound in a rescue must not be stamped
+     * out of the race for good: whether a hit lands is judged again at the hit ({@link #rejectMonster}).
      */
     public static Optional<CombatOrigin> formalOrigin(Entity entity, ServerPlayer owner, AttackKind kind) {
         var access = BINDINGS.get(owner.level().getServer());
@@ -79,11 +82,15 @@ public final class MonsterCombatRuntime {
         var actor = round == null ? null : round.participants().get(owner.getUUID());
         if (actor == null || actor.role() != ParticipantRole.MONSTER_DEPLOYED || actor.monsterDeploymentSequence() <= 0
                 || !actor.online() || !owner.isAlive()
-                || round.phase() != RoundPhase.RUNNING || access.competitionLocked() || !access.formalLevel(owner.level())
+                || !live(round) || access.competitionLocked() || !access.formalLevel(owner.level())
                 || PlayerProfiles.isLocked(owner) || ProtectionRuntime.protectedEntity(owner)) return Optional.empty();
         return Optional.of(new CombatOrigin(round.roundId(), UUID.randomUUID(),
                 new CombatActor(owner.getUUID(), actor.role(), actor.lifeSequence(), actor.monsterDeploymentSequence()),
                 kind, Optional.of(entity.getUUID()), List.of()));
+    }
+    /** The phases a deployed monster fights in; an expired rescue is excluded by {@code competitionLocked}. */
+    private static boolean live(RoundSnapshot round) {
+        return round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE;
     }
     public static Scope action(Entity entity) {
         SOURCES.get().push(entity);
@@ -161,7 +168,7 @@ public final class MonsterCombatRuntime {
         var access = BINDINGS.get(level.getServer());
         var round = access == null ? null : access.snapshot().orElse(null);
         if (!frozen.admitted() || round == null || !round.roundId().equals(frozen.roundId())
-                || round.phase() != RoundPhase.RUNNING || access.competitionLocked() || !access.formalLevel(level)) return true;
+                || !live(round) || access.competitionLocked() || !access.formalLevel(level)) return true;
         if (target instanceof net.minecraft.world.entity.Mob mob) {
             return mob instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon
                     || dev.hardrush.monster.MonsterRoles.isNativeBody(mob)
