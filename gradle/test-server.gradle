@@ -27,6 +27,8 @@ tasks.register('prepareTestServer') {
         def base = rootProject.file('test-server')
         def dir = new File(base, instanceName)
         def runtimeCache = new File(base, '.cache/runtime')
+        // The JARs prepareTestServer installs into mods/; anything else there was dropped in by hand.
+        def ownJars = /(hardrush|fabric-api)-.*\.jar/
         // Downloaded by the Fabric launcher on first start; immutable for one MC/loader pair.
         def runtimePaths = ['.fabric/server', 'libraries', 'versions']
         def levelName = { readProperties(new File(dir, 'server.properties')).getProperty('level-name', 'world') }
@@ -71,9 +73,14 @@ tasks.register('prepareTestServer') {
                         child.listFiles().findAll { it.name != 'server' }.each { project.delete(it) }
                         return
                     }
+                    // --no-build has nothing to reinstall from, so it keeps the mod JARs a build would have copied in.
+                    if (child.name == 'mods' && noBuild && child.isDirectory()) {
+                        child.listFiles().findAll { !(it.isFile() && it.name ==~ ownJars) }.each { project.delete(it) }
+                        return
+                    }
                     project.delete(child)
                 }
-                logger.lifecycle("已重置实例（保留已下载的原版服务端与依赖库）：${dir}")
+                logger.lifecycle("已重置实例（保留已下载的原版服务端与依赖库${noBuild ? '，以及现有的 HardRush 与 Fabric API' : ''}）：${dir}")
             } else if (reset == 'world') {
                 def world = worldDir().toFile()
                 project.delete(world)
@@ -122,7 +129,7 @@ tasks.register('prepareTestServer') {
         } else {
             // Replace only our own JARs; anything else dropped into mods/ (spark etc.) stays.
             mods.mkdirs()
-            mods.listFiles().findAll { it.name ==~ /(hardrush|fabric-api)-.*\.jar/ }.each { it.delete() }
+            mods.listFiles().findAll { it.name ==~ ownJars }.each { it.delete() }
             project.copy { from tasks.named('stageDemoMods').get().destinationDir; into mods }
         }
 
