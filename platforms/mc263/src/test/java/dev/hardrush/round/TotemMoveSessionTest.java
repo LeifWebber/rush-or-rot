@@ -39,7 +39,7 @@ class TotemMoveSessionTest {
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(List.of(RoundEngine.TOTEM_MOVED), committed, "One move, nothing else");
             assertEquals(ARRIVAL, session.snapshot().orElseThrow().looseTotem(token).orElseThrow().place());
-            assertTrue(queuedMoves(session).isEmpty(), "Nothing left waiting");
+            assertTrue(queuedOnce(session).isEmpty(), "Nothing left waiting");
         }
     }
 
@@ -71,7 +71,7 @@ class TotemMoveSessionTest {
         try (var session = open(seed())) {
             session.looseTotemMoved(round, token, ARRIVAL);
             session.looseTotemMoved(round, token, DRIFTED);
-            assertEquals(1, queuedMoves(session).size(), "The second move waits behind the first");
+            assertEquals(1, queuedOnce(session).size(), "The second move waits behind the first");
             session.adapterFailure("测试故障", new IllegalStateException("test"));
             pump(() -> !session.mutationPending());
             assertEquals(RoundSession.State.FAILED, session.state());
@@ -79,12 +79,12 @@ class TotemMoveSessionTest {
             session.recheckStorage("operator", "存储已修复，重新核验", reply::set);
             pump(() -> reply.get() != null);
             assertTrue(reply.get().success(), reply.get().message());
-            assertTrue(queuedMoves(session).isEmpty(), "The dropped move's key goes with it");
+            assertTrue(queuedOnce(session).isEmpty(), "The dropped move's key goes with it");
         }
     }
 
     @SuppressWarnings("unchecked")
-    static Set<String> queuedMoves(RoundSession session) throws Exception {
+    static Set<String> queuedOnce(RoundSession session) throws Exception {
         var field = RoundSession.class.getDeclaredField("queuedOnce");
         field.setAccessible(true);
         return (Set<String>) field.get(session);

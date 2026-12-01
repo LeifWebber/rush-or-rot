@@ -1522,7 +1522,7 @@ public final class RoundSession implements AutoCloseable {
         if (!enqueueAt(clock.nanoTime(), e -> { queuedOnce.remove(key); return action.apply(e); })) queuedOnce.remove(key);
     }
 
-    // Keys of the enqueueOnce events still in {@link #events}; namespaced per caller ("move/", "strike/", "milestone/").
+    // Keys of the enqueueOnce events still in the event queue; namespaced per caller ("move/", "strike/", "milestone/").
     private final java.util.Set<String> queuedOnce = new java.util.HashSet<>();
 
     private boolean enqueueAt(long time, Function<RoundEngine, RoundTransition> action) {
