@@ -4,6 +4,8 @@
 
 import groovy.json.JsonSlurper
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
@@ -19,6 +21,8 @@ tasks.register('prepareTestServer') {
         if (!(instanceName ==~ /[A-Za-z0-9][A-Za-z0-9_-]*/)) throw new GradleException("实例名只能包含字母、数字、- 和 _：${instanceName}")
         def reset = option('Reset') ?: 'none'
         if (!['none', 'world', 'all'].contains(reset)) throw new GradleException("--reset 只支持 world 或 all：${reset}")
+        def dropDrafts = option('DropDrafts') == 'true'
+        if (dropDrafts && reset == 'none') throw new GradleException('--drop-drafts 只能和 --reset world/all 一起用。')
 
         def base = rootProject.file('test-server')
         def dir = new File(base, instanceName)
@@ -26,6 +30,22 @@ tasks.register('prepareTestServer') {
         // Downloaded by the Fabric launcher on first start; immutable for one MC/loader pair.
         def runtimePaths = ['.fabric/server', 'libraries', 'versions']
         def levelName = { readProperties(new File(dir, 'server.properties')).getProperty('level-name', 'world') }
+        // Lexical, not canonical: a world that is a symbolic link must be seen as one, never followed.
+        def worldDir = {
+            def instance = dir.canonicalFile.toPath()
+            def world = instance.resolve(levelName()).normalize()
+            if (world.parent != instance || new File(dir, levelName()).canonicalFile.parentFile != dir.canonicalFile) {
+                throw new GradleException("level-name 必须是实例目录下的文件夹：${world}")
+            }
+            world
+        }
+        // Workshop drafts survive a reset by waiting here, outside the instance, until the new world exists.
+        def kept = new File(base, ".cache/kept-drafts/${instanceName}").toPath()
+        if (Files.exists(kept, LinkOption.NOFOLLOW_LINKS)) {
+            // A previous run stopped between the two moves: put the drafts back before anything else touches them.
+            def restored = restoreDrafts(kept, dir.canonicalFile.toPath(), worldDir())
+            logger.lifecycle("已放回上次中断时暂存的工坊草稿：${restored.join('、')}")
+        }
 
         // Share the runtime between instances so a new instance or reset never re-downloads it.
         // Only a server that reached world creation has a complete runtime worth caching.
@@ -37,23 +57,39 @@ tasks.register('prepareTestServer') {
             }
         }
 
-        if (reset == 'all' && dir.isDirectory()) {
-            dir.listFiles().each { child ->
-                if (child.name in ['libraries', 'versions']) return
-                if (child.name == '.fabric') {
-                    child.listFiles().findAll { it.name != 'server' }.each { project.delete(it) }
-                    return
-                }
-                project.delete(child)
-            }
-            logger.lifecycle("已重置实例（保留已下载的原版服务端与依赖库）：${dir}")
-        } else if (reset == 'world') {
-            def world = new File(dir, levelName()).canonicalFile
-            if (world.parentFile != dir.canonicalFile) throw new GradleException("level-name 必须是实例目录下的文件夹：${world}")
-            project.delete(world)
-            logger.lifecycle("已删除存档：${world}")
+        if (reset != 'none' && !dropDrafts && dir.isDirectory()) {
+            def stashed = stashDrafts(dir.canonicalFile.toPath(), worldDir(), kept)
+            if (stashed) logger.lifecycle("保留工坊草稿：${stashed.join('、')}")
         }
-        dir.mkdirs()
+
+        def serverProperties = new File(dir, 'server.properties')
+        try {
+            if (reset == 'all' && dir.isDirectory()) {
+                dir.listFiles().each { child ->
+                    if (child.name in ['libraries', 'versions']) return
+                    if (child.name == '.fabric') {
+                        child.listFiles().findAll { it.name != 'server' }.each { project.delete(it) }
+                        return
+                    }
+                    project.delete(child)
+                }
+                logger.lifecycle("已重置实例（保留已下载的原版服务端与依赖库）：${dir}")
+            } else if (reset == 'world') {
+                def world = worldDir().toFile()
+                project.delete(world)
+                logger.lifecycle("已删除存档：${world}")
+            }
+            dir.mkdirs()
+            if (!serverProperties.isFile()) {
+                serverProperties.write(rootProject.file('gradle/test-server.properties').getText('UTF-8'), 'UTF-8')
+            }
+            // Right after the reset, and after server.properties is regenerated, so the drafts land in the world the
+            // server is about to create and wait outside the instance for as short a time as possible.
+            if (Files.exists(kept, LinkOption.NOFOLLOW_LINKS)) restoreDrafts(kept, dir.canonicalFile.toPath(), worldDir())
+        } catch (Exception e) {
+            if (!Files.exists(kept, LinkOption.NOFOLLOW_LINKS) || e.message?.contains(kept.toString())) throw e
+            throw new GradleException("重置中断，工坊草稿暂存在 ${kept}，下次运行会先放回：${e.message}", e)
+        }
 
         runtimePaths.each { path ->
             def cached = new File(runtimeCache, path)
@@ -92,10 +128,6 @@ tasks.register('prepareTestServer') {
 
         new File(dir, 'eula.txt').text = '# Accepted by test-server: https://aka.ms/MinecraftEULA\neula=true\n'
 
-        def serverProperties = new File(dir, 'server.properties')
-        if (!serverProperties.isFile()) {
-            serverProperties.write(rootProject.file('gradle/test-server.properties').getText('UTF-8'), 'UTF-8')
-        }
         def port = option('Port')
         if (port != null && !(port ==~ /\d+/ && (port as int) in 1024..65535)) throw new GradleException("端口必须在 1024-65535：${port}")
         def onlineMode = option('OnlineMode')
@@ -129,6 +161,118 @@ tasks.register('prepareTestServer') {
 测试服实例：${dir}
 端口 ${actualPort} · 模式 ${mode} · 比赛运行时 ${competition} · 内存 ${memory} · 正版验证 ${readProperties(serverProperties).getProperty('online-mode')}
 已自动同意 Minecraft EULA（https://aka.ms/MinecraftEULA）""")
+    }
+}
+
+// A workshop draft is two directories that only mean something together (WorkshopStorage): its metadata under
+// hardrush/workshop/<id> and its dimension under dimensions/hardrush/workshop_<id>. The import folder beside the drafts
+// holds what the server owner dropped in by hand, so it goes along.
+
+/**
+ * Moves every draft of {@code world} that the server would load, and a non-empty import folder, to {@code kept},
+ * keeping their paths relative to the world. Returns one label per draft for the log, empty when nothing moved.
+ * Links are never followed: a link where the server expects a directory stops the reset instead of losing drafts.
+ */
+static List<String> stashDrafts(Path instance, Path world, Path kept) {
+    def drafts = world.resolve('hardrush/workshop')
+    def dimensions = world.resolve('dimensions/hardrush')
+    [drafts, dimensions].each { requireRealDirectories(instance, it) }
+    def moves = [:]
+    def labels = []
+    if (Files.isDirectory(drafts, LinkOption.NOFOLLOW_LINKS)) {
+        Files.list(drafts).withCloseable { it.toList() }.sort(false) { it.fileName.toString() }.each { draftDir ->
+            def id = draftDir.fileName.toString()
+            if (Files.isSymbolicLink(draftDir)) {
+                throw new GradleException("工坊草稿目录是符号链接，拒绝处理：${draftDir}（确认不要草稿可加 --drop-drafts）")
+            }
+            if (id == 'import') {
+                if (Files.isDirectory(draftDir, LinkOption.NOFOLLOW_LINKS) && Files.list(draftDir).withCloseable { it.findAny().present }) {
+                    moves[draftDir] = kept.resolve('hardrush/workshop').resolve(id)
+                }
+                return
+            }
+            if (!(id ==~ /[a-z0-9_-]{1,32}/) || !Files.isDirectory(draftDir, LinkOption.NOFOLLOW_LINKS)) return
+            def json = draftDir.resolve('draft.json')
+            def dimension = dimensions.resolve("workshop_${id}")
+            if (Files.isSymbolicLink(json) || Files.isSymbolicLink(dimension)) {
+                throw new GradleException("工坊草稿 ${id} 含符号链接，拒绝处理：${draftDir}（确认不要草稿可加 --drop-drafts）")
+            }
+            if (!Files.isRegularFile(json, LinkOption.NOFOLLOW_LINKS) || !Files.isDirectory(dimension, LinkOption.NOFOLLOW_LINKS)) return
+            def name
+            try {
+                def draft = new JsonSlurper().parse(json.toFile(), 'UTF-8')
+                // The server deletes an interrupted import on startup anyway.
+                if (draft instanceof Map && draft.state == 'IMPORTING') return
+                name = draft instanceof Map && draft.name instanceof String ? draft.name : 'draft.json 格式不对'
+            } catch (Exception ignored) {
+                // Damaged drafts are kept, as the server keeps them.
+                name = 'draft.json 无法读取'
+            }
+            moves[draftDir] = kept.resolve('hardrush/workshop').resolve(id)
+            moves[dimension] = kept.resolve('dimensions/hardrush').resolve("workshop_${id}")
+            labels << "${id}（${name}）".toString()
+        }
+    }
+    if (moves.isEmpty()) return labels
+    if (moves.containsKey(drafts.resolve('import'))) labels << '导入文件夹'.toString()
+    try {
+        moves.each { from, to ->
+            Files.createDirectories(to.parent)
+            Files.move(from, to)
+        }
+    } catch (IOException e) {
+        throw new GradleException("暂存工坊草稿失败，已移出的部分在 ${kept}，下次运行会先放回原存档：${e}", e)
+    }
+    labels
+}
+
+/**
+ * Moves everything {@link #stashDrafts} left in {@code kept} into {@code world} and deletes {@code kept}. Nothing moves
+ * unless every target is free; on any failure {@code kept} stays and the error names it, so no draft is ever lost.
+ */
+static List<String> restoreDrafts(Path kept, Path instance, Path world) {
+    def fail = { String reason, Throwable cause = null ->
+        throw new GradleException("工坊草稿没能放回存档，仍暂存在 ${kept}：${reason}。处理后重新运行会再次放回。", cause)
+    }
+    def moves = [:]
+    try {
+        if (Files.isSymbolicLink(kept) || !Files.isDirectory(kept)) fail('暂存位置不是普通目录')
+        ['hardrush/workshop', 'dimensions/hardrush'].each { relative ->
+            def from = kept.resolve(relative)
+            if (!Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) return
+            Files.list(from).withCloseable { it.toList() }.each { moves[it] = world.resolve(relative).resolve(it.fileName.toString()) }
+        }
+        ['hardrush/workshop', 'dimensions/hardrush'].each { requireRealDirectories(instance, world.resolve(it)) }
+        def taken = moves.values().findAll { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
+        if (taken) fail("目标已存在：${taken.join('、')}")
+        moves.each { from, to ->
+            Files.createDirectories(to.parent)
+            Files.move(from, to)
+        }
+        // Only the empty directories the stash created may remain; anything else is not ours to delete.
+        def leftover = Files.walk(kept).withCloseable { it.filter { !Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }.toList() }
+        if (leftover) fail("暂存目录里还有无法识别的文件：${leftover.join('、')}")
+        Files.walk(kept).withCloseable { it.toList() }.reverse().each { Files.delete(it) }
+        Files.list(kept.parent).withCloseable { if (!it.findAny().present) Files.delete(kept.parent) }
+    } catch (GradleException e) {
+        throw e
+    } catch (IOException e) {
+        fail(e.toString(), e)
+    }
+    def ids = moves.keySet().findAll { it.parent.endsWith('hardrush/workshop') }.collect { it.fileName.toString() }.sort()
+    ids.contains('import') ? (ids - 'import') + '导入文件夹' : ids
+}
+
+/** Refuses a link or non-directory anywhere from {@code instance} down to {@code target}, which may not exist yet. */
+static void requireRealDirectories(Path instance, Path target) {
+    def root = instance.toAbsolutePath().normalize()
+    def path = target.toAbsolutePath().normalize()
+    if (!path.startsWith(root)) throw new GradleException("路径不在实例目录内：${path}")
+    for (def p = path; p != root; p = p.parent) {
+        if (Files.isSymbolicLink(p)) throw new GradleException("存档路径里有符号链接，拒绝处理工坊草稿：${p}（确认不要草稿可加 --drop-drafts）")
+        if (Files.exists(p, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
+            throw new GradleException("存档路径不是目录：${p}")
+        }
     }
 }
 

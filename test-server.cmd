@@ -43,6 +43,7 @@ if /i "%~1"=="--online" set "FLAG=OnlineMode=true"
 if /i "%~1"=="--competition" set "FLAG=Competition=true"
 if /i "%~1"=="--no-competition" set "FLAG=Competition=false"
 if /i "%~1"=="--no-build" set "FLAG=NoBuild=true"
+if /i "%~1"=="--drop-drafts" set "FLAG=DropDrafts=true"
 if defined FLAG (
     set PROPS=!PROPS! "-PtestServer!FLAG!"
     shift
@@ -73,6 +74,8 @@ echo.
 echo   --instance NAME    实例名，默认 default（test-server\NAME）
 echo   --reset world      删除存档后启动，保留配置、mods 和白名单
 echo   --reset all        实例恢复为全新状态，只保留已下载的原版服务端，不重新下载
+echo                      两种重置都默认保留工坊草稿和导入文件夹，放回新存档
+echo   --drop-drafts      配合 --reset 使用：工坊草稿和导入文件夹也一起删掉（单独使用会报错）
 echo   --port PORT        服务端端口，默认 25565
 echo   --seed SEED        新存档种子，默认 3leaves（配合 --reset world/all 使用）
 echo   --mode MODE        新一轮初始模式 normal ^| hardcore，默认 hardcore
@@ -82,5 +85,5 @@ echo   --no-competition   关闭比赛运行时（--competition 重新开启）�
 echo   --mc VERSION       游戏版本，对应 platforms\mcXXX，默认 26.3
 echo   --no-build         不重新构建，直接用实例里现有的模组启动
 echo.
-echo 除 --reset、--no-build 外，其余选项会记在实例里，之后不用重复传。
+echo 除 --reset、--drop-drafts、--no-build 外，其余选项会记在实例里，之后不用重复传。
 exit /b 0
