@@ -19,7 +19,7 @@ usage() {
   --offline/--online 关闭／开启正版验证，默认开启
   --no-competition   关闭比赛运行时（--competition 重新开启），默认开启
   --mc VERSION       游戏版本，对应 platforms/mcXXX，默认 26.3
-  --no-build         不重新构建，直接用实例里现有的模组启动
+  --no-build         不重新构建，直接用实例里现有的模组启动（配合 --reset all 时也保留它们）
 
 除 --reset、--drop-drafts、--no-build 外，其余选项会记在实例里，之后不用重复传。
 EOF
