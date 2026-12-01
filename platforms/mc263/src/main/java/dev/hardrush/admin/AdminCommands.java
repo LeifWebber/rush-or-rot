@@ -23,6 +23,7 @@ import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.round.RoundSession;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -32,6 +33,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -142,15 +144,18 @@ public final class AdminCommands {
                             IntegerArgumentType.getInteger(c, "page")))))));
     }
 
-    /** {@code give|take <target> totem|coins <n> [reason]}. */
+    /** {@code give|take <target> totem|coins <n> [reason]}, plus {@code take <target> totem|coins all [reason]}. */
     private LiteralArgumentBuilder<CommandSourceStack> adjustment(String name, int sign) {
         var target = Commands.argument("target", StringArgumentType.word())
                 .suggests(targets(p -> p.role().isMonster() || p.role().isActiveHuman()));
         for (var item : Item.values()) {
-            target.then(Commands.literal(item == Item.TOTEM ? "totem" : "coins")
+            var kind = Commands.literal(item == Item.TOTEM ? "totem" : "coins")
                 .then(reasoned(Commands.argument("count", IntegerArgumentType.integer(1, 1_000_000)),
                     (c, r) -> adjust(c.getSource(), StringArgumentType.getString(c, "target"), item,
-                        sign * IntegerArgumentType.getInteger(c, "count"), r, null))));
+                        sign * IntegerArgumentType.getInteger(c, "count"), r, null)));
+            if (sign < 0) kind.then(reasoned(Commands.literal("all"),
+                    (c, r) -> takeAll(c.getSource(), StringArgumentType.getString(c, "target"), item, r, null)));
+            target.then(kind);
         }
         return Commands.literal(name).requires(Commands.hasPermission(Commands.LEVEL_ADMINS)).then(target);
     }
@@ -289,33 +294,61 @@ public final class AdminCommands {
 
     /** Gives ({@code delta > 0}) or takes back revival totems or monster coins. */
     public int adjust(CommandSourceStack source, String input, Item item, int delta, String reason, Runnable after) {
+        return adjust(source, input, item, delta, false, reason, after);
+    }
+
+    /**
+     * Takes back every revival totem or monster coin each target holds, read at its own commit so a balance that moved
+     * since the command was typed is still emptied exactly. A group skips those holding none.
+     */
+    public int takeAll(CommandSourceStack source, String input, Item item, String reason, Runnable after) {
+        return adjust(source, input, item, 0, true, reason, after);
+    }
+
+    /** {@code all} ignores {@code delta} and takes each target's whole balance. */
+    private int adjust(CommandSourceStack source, String input, Item item, int delta, boolean all, String reason, Runnable after) {
         var round = liveSession(source, after);
         if (round == null || !checked(source, reason, after)) return 0;
-        Predicate<Participant> eligible = item == Item.TOTEM
+        boolean totem = item == Item.TOTEM;
+        Predicate<Participant> eligible = totem
                 ? p -> (p.role().isMonster() || p.role().isActiveHuman()) && p.lifeSequence() > 0 && p.joinedAtChallengeNanos() >= 0
                 : p -> p.role().isMonster();
-        if (item == Item.TOTEM && round.rules().mode() != GameMode.HARDCORE) return failure(source, "普通模式没有复生图腾。", after);
-        if (item == Item.COINS && !MonsterCoins.enabled(round.rules())) return failure(source, "本轮没有怪物币。", after);
+        if (totem && round.rules().mode() != GameMode.HARDCORE) return failure(source, "普通模式没有复生图腾。", after);
+        if (!totem && !MonsterCoins.enabled(round.rules())) return failure(source, "本轮没有怪物币。", after);
         var targets = resolve(source, round, input, eligible,
-                item == Item.TOTEM ? "只能调整本轮已参赛的人类或怪物的复生图腾。" : "只有怪物持有怪物币。", after);
+                totem ? "只能调整本轮已参赛的人类或怪物的复生图腾。" : "只有怪物持有怪物币。", after);
         if (targets == null) return 0;
+        String noun = totem ? "复生图腾" : "怪物币";
+        ToIntFunction<Participant> held = totem ? Participant::revivalCharges : p -> p.wallet().coins();
+        if (all) {
+            var holding = targets.stream().filter(p -> held.applyAsInt(p) > 0).toList();
+            if (holding.isEmpty()) return failure(source, groupName(input) == null
+                    ? targets.getFirst().name() + " 身上没有" + noun + "。" : "分组里没有人持有" + noun + "。", after);
+            targets = holding;
+        }
         var session = session(source);
         String actor = actor(source).identity();
-        int n = Math.abs(delta);
-        String what = item == Item.TOTEM ? " 个复生图腾" : " 枚怪物币";
+        String what = totem ? " 个复生图腾" : " 枚怪物币";
+        var taken = new HashMap<UUID, Integer>();
         batch(source, input, targets, (p, done) -> {
             var now = session.snapshot().map(r -> r.participants().get(p.id())).orElse(p);
-            if (item == Item.TOTEM) session.adminRevival(round.roundId(), p.id(), now.lifeSequence(), now.revivalCharges(), delta, actor, reason, done);
-            else session.adminCoins(round.roundId(), p.id(), now.lifeSequence(), now.wallet().coins(), delta, actor, reason, done);
+            int balance = held.applyAsInt(now);
+            int change = all ? -balance : delta;
+            if (change == 0) { done.accept(new RoundSession.Reply(false, "身上已经没有" + noun + "。")); return; }
+            taken.put(p.id(), -change);
+            if (totem) session.adminRevival(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
+            else session.adminCoins(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
         }, p -> {
-            if (delta < 0) {
+            int n = taken.getOrDefault(p.id(), 0);
+            if (n > 0) {
                 var left = session.snapshot().map(r -> r.participants().get(p.id())).orElse(p);
-                tell(source.getServer(), p, item == Item.TOTEM
+                tell(source.getServer(), p, totem
                         ? "管理员收回了 " + Notices.key(n) + " 个复生图腾 · 还剩 " + Notices.key(left.revivalCharges()) + " 个"
                         : Notices.key("-" + n) + " " + Notices.COINS + "（管理员收回） · 共 " + Notices.key(left.wallet().coins()));
             }
-        }, who -> "管理员" + (delta > 0 ? "给 " : "收回了 ") + who
-                + (delta > 0 ? " 发放了 " : " 的 ") + Notices.key(n) + what, after);
+        }, who -> all ? "管理员收回了 " + who + " 的全部" + noun
+                : "管理员" + (delta > 0 ? "给 " : "收回了 ") + who + (delta > 0 ? " 发放了 " : " 的 ") + Notices.key(Math.abs(delta)) + what,
+                after);
         return 1;
     }
 
