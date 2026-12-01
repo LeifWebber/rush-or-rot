@@ -59,7 +59,7 @@ class RuleBookTextTest {
         assertTrue(page(RuleBookText.pages(rules), "图腾去向与幸运").contains("地上的图腾 30 秒没人捡就回到营地"));
 
         values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
-        values.remove(dev.hardrush.core.round.MonsterCoins.STARTER);
+        values.keySet().removeIf(key -> key.startsWith(dev.hardrush.core.round.MonsterCoins.STARTER));
         var noCoins = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
         assertFalse(dev.hardrush.core.round.MonsterCoins.enabled(noCoins));

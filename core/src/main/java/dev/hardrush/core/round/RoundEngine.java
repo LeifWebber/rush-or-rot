@@ -365,7 +365,8 @@ public final class RoundEngine {
                                 player.lifeSequence(), player.revivalCharges(), MonsterRole.ZOMBIE,
                                 MonsterDimension.OVERWORLD, deployCooldownNanos(before.rules()),
                                 player.monsterDeploymentSequence(), player.monsterSkillReadyAtMillis(),
-                                becameMonster(before.rules(), player.wallet())).withWitch(player.witch()));
+                                becameMonster(before.rules(), player.wallet(), Bounty.standing(before.rules(),
+                                        before.participants(), player.id()).stars())).withWitch(player.witch()));
             } else {
                 // A defeat no longer benches the monster: only the humans it locks get their respite (applied below).
                 players.put(player.id(), endSortie(before.rules(), player, 0));
@@ -1050,8 +1051,9 @@ public final class RoundEngine {
                 ? endSortie(rules, player, deployCooldownNanos(rules)) : player;
     }
 
-    private static MonsterWallet becameMonster(RulesConfig rules, MonsterWallet wallet) {
-        return MonsterCoins.enabled(rules) ? wallet.becameMonster(MonsterCoins.amount(rules, MonsterCoins.STARTER)) : wallet;
+    /** {@code stars}: what the human died with, read before its death is applied (docs/plan/阵亡启动资金.md). */
+    private static MonsterWallet becameMonster(RulesConfig rules, MonsterWallet wallet, int stars) {
+        return MonsterCoins.enabled(rules) ? wallet.becameMonster(MonsterCoins.starter(rules, stars)) : wallet;
     }
 
     /** Choosing another role gives up a paused sortie: its parked body could not become the new one. */

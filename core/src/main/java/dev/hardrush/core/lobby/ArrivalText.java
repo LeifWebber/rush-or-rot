@@ -1,5 +1,6 @@
 package dev.hardrush.core.lobby;
 
+import dev.hardrush.core.round.Bounty;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -71,12 +72,17 @@ public final class ArrivalText {
     public static Optional<String> coinReason(String event, boolean human, boolean hunted) {
         return Optional.ofNullable(switch (event) {
             case "MONSTER_DAMAGE_COINS" -> null;
-            case "DEATH_BATCH" -> human ? "阵亡补给" : hunted ? "猎杀奖励" : "阵亡奖励";
+            case "DEATH_BATCH" -> human ? "启动资金" : hunted ? "猎杀奖励" : "阵亡奖励";
             case "TOTEM_SAVE" -> "逼出图腾奖励";
             case "MONSTER_DEPLOY", "MONSTER_SELECTION" -> "出击退回";
             case "ADMIN_COINS" -> "管理员发放";
             default -> "奖励";
         });
+    }
+
+    /** The witch hands a dead human its starting fund, by the stars it died with (docs/plan/阵亡启动资金.md). */
+    public static String startupFund(int stars, int coins) {
+        return "女巫：你生前悬赏 " + Bounty.starText(stars) + "，这 " + key(coins) + " 枚怪物币拿去，就当启动资金吧～";
     }
 
     private static String key(int number) { return "**" + number + "**"; }
