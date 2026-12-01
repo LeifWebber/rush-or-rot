@@ -100,13 +100,29 @@ public final class PersonalHuntGameTest {
                 .thenWaitUntil(() -> f.await(f.idle() && f.c.participant().monsterCooldownNanos() == 0 && f.d.participant().monsterCooldownNanos() == 0
                         && f.c.participant().huntLocks().isEmpty() && f.d.participant().huntLocks().isEmpty(), "second cooldown"))
                 .thenExecute(() -> {
+                    // C walks up to A's courtyard model and stands on a slab there, as on the slabs, stairs, paths and
+                    // carpets camp builds are full of; a landing check once sent such a body to a camp landing instead.
+                    var selection = HuntInputFixtures.model(f.c.client, f.a.id());
+                    var camp = LobbyWorld.open(f.server).holdingLevel();
+                    var feet = BlockPos.containing(f.c.player.position());
+                    var replaced = camp.getBlockState(feet);
+                    test.assertTrue(replaced.isAir(), "The walk-up spot has room for a slab");
+                    ProtectionRuntime.ownedWrite(camp, () -> camp.setBlockAndUpdate(feet, Blocks.SMOOTH_STONE_SLAB.defaultBlockState()));
+                    var home = new Vec3(f.c.player.getX(), feet.getY() + .5, f.c.player.getZ());
+                    f.c.player.teleportTo(camp, home.x, home.y, home.z, Set.of(), 37, 21, true);
+                    f.c.client.acknowledge();
                     // A left-click and its sneak inside one tick window: the body visits the End and is back in the camp
                     // before any tick could see it leave, but the client still dropped every courtyard model on the way.
-                    f.c.watch(f.a);
+                    f.c.player.connection.handleAttack(new ServerboundAttackPacket(selection.entityId()));
+                    f.c.client.acknowledge();
                     test.assertTrue(f.c.player.level() == f.levels[2], "The quick watch did cross into the End");
                     f.c.input(new Input(false, false, false, false, false, true, false));
                     f.c.input(new Input(false, false, false, false, false, false, false));
                     test.assertTrue(!Observation.observing(f.c.player) && LobbyWorld.isLobby(f.c.player.level()), "The sneak returned to the camp");
+                    test.assertTrue(f.c.player.position().distanceToSqr(home) < 1.0E-4 && f.c.player.getYRot() == 37 && f.c.player.getXRot() == 21,
+                            "The sneak stands the body back on its slab, looking the same way, not on a camp landing");
+                    ProtectionRuntime.ownedWrite(camp, () -> camp.setBlockAndUpdate(feet, replaced));
+                    f.c.player.teleportTo(camp, home.x, feet.getY(), home.z, Set.of(), 0, 0, true);
                 })
                 .thenWaitUntil(() -> f.await(f.campVisible(f.c), "courtyard models resent after a watch shorter than a tick"))
                 .thenExecute(() -> {

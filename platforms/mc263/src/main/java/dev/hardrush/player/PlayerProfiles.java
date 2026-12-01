@@ -342,8 +342,12 @@ public final class PlayerProfiles implements AutoCloseable {
         return true;
     }
 
-    /** Detach the camera and stand the body where it left the camp, or on {@code fallback} when that spot is gone. */
-    public void endObservation(ServerPlayer player, Vec3 position, float yaw, dev.hardrush.core.lobby.plan.Landing fallback) {
+    /**
+     * Detach the camera and stand the body exactly where it left the camp ({@code home}, looking the same way),
+     * or on {@code fallback} when that spot is gone: the camp was reinstalled, or something now fills it.
+     */
+    public void endObservation(ServerPlayer player, ServerLevel homeLevel, Vec3 home, float yaw, float pitch,
+            dev.hardrush.core.lobby.plan.Landing fallback) {
         requireMainThread();
         var entry = players.get(player.getUUID());
         if (entry == null || entry.player != player || !entry.observing) return;
@@ -351,15 +355,29 @@ public final class PlayerProfiles implements AutoCloseable {
         player.setCamera(player);
         var camp = dev.hardrush.world.LobbyWorld.open(server);
         if (!camp.ready() || lobby.get() != camp.holdingLevel()) { moveToLobby(player); return; }
-        if (!dev.hardrush.world.RoundWorldBundle.safeStanding(camp.holdingLevel(), net.minecraft.core.BlockPos.containing(position))) {
+        if (homeLevel != camp.holdingLevel() || !bodyFits(camp.holdingLevel(), player, home)) {
             if (camp.safeLanding(fallback)) placeInLobby(player, fallback); else moveToLobby(player);
             return;
         }
-        if (!player.teleportTo(camp.holdingLevel(), position.x, position.y, position.z, Set.of(), yaw, 0, true))
+        if (!player.teleportTo(camp.holdingLevel(), home.x, home.y, home.z, Set.of(), yaw, pitch, true))
             throw new IllegalStateException("观战结束返回营地的传送被拒绝");
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
         applyLobbyMode(player);
+    }
+
+    /**
+     * The body stood at {@code position} a moment ago, so only ask whether it still fits there. Deliberately not
+     * {@link dev.hardrush.world.RoundWorldBundle#safeStanding}: that is for choosing a fresh landing, and refuses
+     * the slabs, stairs, paths, carpets and block edges camp builds are full of, as well as a body caught mid-jump.
+     * A crouching body is the least it needs; vanilla crouches it under a lowered ceiling instead of suffocating it.
+     */
+    private static boolean bodyFits(ServerLevel level, ServerPlayer player, Vec3 position) {
+        var body = player.getDimensions(Pose.CROUCHING).makeBoundingBox(position).deflate(1.0E-7);
+        for (int x = net.minecraft.util.Mth.floor(body.minX) >> 4; x <= net.minecraft.util.Mth.floor(body.maxX) >> 4; x++)
+            for (int z = net.minecraft.util.Mth.floor(body.minZ) >> 4; z <= net.minecraft.util.Mth.floor(body.maxZ) >> 4; z++)
+                if (level.getChunkSource().getChunkNow(x, z) == null) return false;
+        return level.getWorldBorder().isWithinBounds(body) && level.noBlockCollision(player, body);
     }
 
     public static boolean administrativeCommandAllowed(ServerPlayer player, String command) {
