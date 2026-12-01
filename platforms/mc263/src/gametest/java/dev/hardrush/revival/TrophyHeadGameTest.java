@@ -308,10 +308,19 @@ public final class TrophyHeadGameTest {
                     item -> item.getItem().is(Items.PLAYER_HEAD));
             test.assertTrue(dropped.size() == 2 && dropped.stream().allMatch(item -> !item.getItem().has(DataComponents.CUSTOM_DATA)),
                     "Both heads lie where the body landed, once its snapshot is written: " + dropped);
-            profiles.onDisconnect(online.player());
-            profiles.onLogin(online.player());
+            // A restart whose vanilla file predates the admission resumes from the sealed suspension: no second spill.
+            ((dev.hardrush.player.ProfileTagged) away.player()).hardrush$isolated(true);
+            for (var c : clients) {
+                profiles.onDisconnect(c.player());
+                profiles.onLogin(c.player());
+            }
             profiles.tick(round.revived);
         }).thenWaitUntil(ready).thenExecute(() -> {
+            test.assertTrue(profiles.admit(away.player(), round.revived, bundle.level(Level.OVERWORLD),
+                    Vec3.atBottomCenterOf(bundle.spawn()), RoundWorldBundle::owns), "The spilled life resumes: " + profiles.failure(away.id()));
+            var dropped = away.player().level().getEntitiesOfClass(ItemEntity.class, away.player().getBoundingBox().inflate(4),
+                    item -> item.getItem().is(Items.PLAYER_HEAD));
+            test.assertValueEqual(dropped.size(), 2, "The spilled heads are not set down again: " + dropped);
             test.assertFalse(profiles.revivalBodyPending(online.player(), round.revived), "The body was built already");
             test.assertTrue(profiles.admit(online.player(), round.revived, bundle.level(Level.OVERWORLD),
                     Vec3.atBottomCenterOf(bundle.spawn()), RoundWorldBundle::owns), "The revived life resumes: " + profiles.failure(online.id()));

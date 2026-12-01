@@ -428,7 +428,8 @@ public final class RoundEngine {
 
     /**
      * Applies one released totem (docs/plan/复生图腾守恒.md 1.1): a monster's is paid as a kill; a dropped one registers
-     * the adapter's {@code drop}, the totem it spawned in the world, with its place. Without one nothing lies there to take.
+     * the adapter's {@code drop}, the totem it prepared at the death or the save whatever it judged then, with its place,
+     * and the adapter makes it lie there. Without one nothing lies there to take.
      * A prepared {@code trophy} only ever goes to the monster, and silently to nobody when the round cannot take it: a
      * death batch never fails over a head.
      */
@@ -512,7 +513,7 @@ public final class RoundEngine {
      * changed life, no charge left) commits {@code TOTEM_SAVE_VOID}, which changes no participant, instead of
      * failing. A valid save spends one charge without ending the life and releases one totem as the same hit's death
      * would ({@link TotemDrop#release}): a monster it credits is paid exactly as for killing this human; otherwise
-     * {@code drop}, the totem the adapter dropped at the save and where, is registered for others to take, whether a human
+     * {@code drop}, the totem the adapter prepared at the save and where, is registered for others to take, whether a human
      * forced it out or the environment did. Nothing is registered by a void save, so it leaves no takeable drop.
      */
     public RoundTransition proposeTotemSave(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,

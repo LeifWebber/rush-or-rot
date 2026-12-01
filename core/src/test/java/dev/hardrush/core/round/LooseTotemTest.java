@@ -219,6 +219,23 @@ class LooseTotemTest {
         assertEquals(0, player(engine, monster).revivalCharges());
     }
 
+    @Test void aKillerRevivedBeforeTheBatchCommitsLeavesTheTotemOnTheFloorWhereThePlatformPreparedIt() {
+        // Issue #113: its zombie, left behind, kills while the monster is already reviving at the altar.
+        var engine = fixture(GameMode.HARDCORE, human(killer), human(victim), monster(1));
+        var summoned = origin(monster, ParticipantRole.MONSTER_DEPLOYED, 1, 3, AttackKind.SUMMON);
+        var token = UUID.randomUUID();
+        var death = death(engine, victim, summoned, token);
+        assertEquals(Optional.of(new TotemDrop.Release.ToMonster(monster)), TotemDrop.release(engine.view(), death),
+                "The platform's judgement at the death: the monster's kill, so it prepared the drop without spawning it");
+        apply(engine, engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 3));
+        long at = engine.view().challengeNanos();
+        apply(engine, batch(engine, death));
+        assertEquals(Map.of(token, new LooseTotem(victim, 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), at, PLACE)),
+                engine.view().looseTotems(), "The engine's judgement on commit drops it, at the prepared place");
+        assertEquals(ParticipantRole.HUMAN_ACTIVE, player(engine, monster).role());
+        assertEquals(0, player(engine, monster).revivalCharges(), "The revived human is not paid");
+    }
+
     @Test void aCompletionOrAFailingBatchLeavesNoRegistration() {
         var engine = fixture(GameMode.HARDCORE, human(killer), human(victim));
         var token = UUID.randomUUID();
