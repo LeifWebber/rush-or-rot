@@ -175,7 +175,7 @@ public record RulesConfig(
             Map.entry("coin.starter.star3", 15.0), Map.entry("coin.starter.star4", 22.0),
             Map.entry("coin.starter.star5", 30.0),
             // One creeper sortie ticket, see docs/plan/苦力怕付费解锁.md, and the charge that powers it.
-            Map.entry("coin.creeperUnlock", 35.0),
+            Map.entry("coin.creeperUnlock", 30.0),
             Map.entry("coin.creeperCharge", 40.0),
             // Coins for a monster a human killed, by the killer's stars; bought back as sortie upgrades.
             Map.entry("coin.killedByHuman.star1", 8.0), Map.entry("coin.killedByHuman.star2", 10.0),
@@ -357,7 +357,9 @@ public record RulesConfig(
                     "coin.price.rarePotionBox", Map.entry(18.0, 12.0),
                     "coin.price.epicPotionBox", Map.entry(35.0, 25.0)),
             // Revision 11: the creeper's charge moved from the witch to its booth, and the plain unlock got cheaper.
-            Map.of("coin.creeperUnlock", Map.entry(40.0, 35.0)));
+            Map.of("coin.creeperUnlock", Map.entry(40.0, 35.0)),
+            // Revision 12 (docs/plan/苦力怕付费解锁.md 第 1 节): the plain unlock got cheaper again.
+            Map.of("coin.creeperUnlock", Map.entry(35.0, 30.0)));
     private static final int DEFAULTS_REVISION = 1 + RETUNED_DEFAULTS.size();
 
     private int defaultsRevision() {

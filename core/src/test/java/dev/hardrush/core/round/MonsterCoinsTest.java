@@ -205,7 +205,7 @@ class MonsterCoinsTest {
     @Test void theStartingFundFollowsTheStarsTheHumanDiedWith() {
         assertEquals(List.of(6, 10, 15, 22, 30), java.util.stream.IntStream.rangeClosed(1, 5)
                 .mapToObj(stars -> MonsterCoins.starter(RULES, stars)).toList());
-        assertTrue(MonsterCoins.starter(RULES, 5) < MonsterCoins.creeperUnlockPrice(RULES), "Five stars still earn the creeper");
+        assertTrue(MonsterCoins.starter(RULES, 5) >= MonsterCoins.creeperUnlockPrice(RULES), "Five stars can unlock the creeper at once");
         // 15 kills score 30 threat: four stars, whatever the other human's stars.
         var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
         var engine = engine(humanParticipant().withThreat(new HumanThreat(1, 15, Set.of())), other);
@@ -426,7 +426,7 @@ class MonsterCoinsTest {
     }
 
     @Test void theCreeperBoothSellsTheUnlockAndTheChargeAndTheWitchNoLongerSellsAChargedSortie() {
-        assertEquals(35, MonsterCoins.creeperUnlockPrice(RULES));
+        assertEquals(30, MonsterCoins.creeperUnlockPrice(RULES));
         assertEquals(40, MonsterCoins.creeperChargePrice(RULES));
         assertTrue(MonsterCoins.creeperChargeable(RULES));
         assertFalse(RULES.combatValues().containsKey("coin.price.charged"));
@@ -444,7 +444,7 @@ class MonsterCoinsTest {
         var stored = rules(values);
         assertFalse(MonsterCoins.creeperChargeable(stored), "a round saved before the booth's charge cannot charge");
         var next = stored.forNewRound();
-        assertEquals(35.0, next.combatValues().get("coin.creeperUnlock"));
+        assertEquals(30.0, next.combatValues().get("coin.creeperUnlock"), "revision 12 then cheapens it again, 40 -> 35 -> 30");
         assertEquals(40.0, next.combatValues().get(MonsterCoins.CREEPER_CHARGE));
         assertFalse(next.combatValues().containsKey("coin.price.charged"));
         assertFalse(next.combatValues().containsKey("coin.limit.charged"));
@@ -452,6 +452,19 @@ class MonsterCoinsTest {
 
         values.put("coin.creeperUnlock", 50.0); // an operator's own price is kept
         assertEquals(50.0, rules(values).forNewRound().combatValues().get("coin.creeperUnlock"));
+    }
+
+    @Test void revisionTwelveCheapensAnUnlockStillOnTheOldDefaultToThirty() {
+        var values = new TreeMap<>(RULES.combatValues());
+        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 11.0);
+        values.put("coin.creeperUnlock", 35.0);
+        assertEquals(35, MonsterCoins.creeperUnlockPrice(rules(values)), "a round already running keeps its price");
+        var next = rules(values).forNewRound();
+        assertEquals(30.0, next.combatValues().get("coin.creeperUnlock"));
+        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
+
+        values.put("coin.creeperUnlock", 45.0); // an operator's own price is kept
+        assertEquals(45.0, rules(values).forNewRound().combatValues().get("coin.creeperUnlock"));
     }
 
     @Test void monsterBoxesDoubleToAHundredAndOnlyZombiesBuyThem() {
