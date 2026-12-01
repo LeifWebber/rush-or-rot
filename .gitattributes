@@ -1,4 +1,18 @@
-/gradlew text eol=lf
+# Text files are LF in every checkout, whatever core.autocrlf the git that writes them uses
+# (a Windows git working on the WSL filesystem would otherwise check them out as CRLF).
+* text=auto eol=lf
+
+# Windows batch files need CRLF.
 /gradlew.bat text eol=crlf
-*.sh text eol=lf
 *.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary formats: never converted, never diffed as text.
+*.png binary
+*.jpg binary
+*.gif binary
+*.jar binary
+*.zip binary
+*.nbt binary
+*.schem binary
+*.hrlobby binary
