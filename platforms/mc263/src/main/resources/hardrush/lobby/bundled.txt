@@ -5,3 +5,4 @@ default.hrlobby default-v1.hrlobby
 bundled/end-islands-v1.hrlobby end-islands-v1.hrlobby
 bundled/chinese-garden-v1.hrlobby chinese-garden-v1.hrlobby
 bundled/viking-fjord-v1.hrlobby viking-fjord-v1.hrlobby
+bundled/giant-desk-v1.hrlobby giant-desk-v1.hrlobby
