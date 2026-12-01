@@ -20,8 +20,8 @@ public final class WitchGuideText {
     /** The item drawn beside a paragraph. */
     public enum Icon { TOTEM, MONSTER_COIN }
 
-    /** A monster form whose head is drawn inline; the name is the form's owner-skin key. */
-    public enum Head { ZOMBIE, SKELETON, CREEPER, ZOMBIFIED_PIGLIN }
+    /** A creature whose head is drawn inline; the lower-case name is its pinned skin's key. */
+    public enum Head { ZOMBIE, SKELETON, CREEPER, PIGLIN }
 
     /** A sound the witch makes when a page opens. */
     public enum Cue { GIGGLE }
@@ -82,7 +82,7 @@ public final class WitchGuideText {
                     RULE,
                     beside(Icon.MONSTER_COIN,
                             line(plain("首先，我只收怪物币")),
-                            line(plain("（只有"), face(Head.ZOMBIFIED_PIGLIN), plain("这些东西才对金子感兴趣吧...")),
+                            line(plain("（只有"), face(Head.PIGLIN), plain("这些东西才对金子感兴趣吧...")),
                             line(key("而怪物币可以通过对人类造成伤害，或者被人类杀死获得。")), line(plain("追猎被我悬赏的人，能获得更多怪物币！"))),
                     RULE,
                     beside(Icon.TOTEM,

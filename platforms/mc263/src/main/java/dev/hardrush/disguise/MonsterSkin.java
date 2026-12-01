@@ -177,7 +177,7 @@ public final class MonsterSkin {
     private record Batch(ServerPlayer player, java.util.List<Packet<? super ClientGamePacketListener>> packets) {}
 
     /**
-     * A profile wearing the monster form's skin, for drawing its head in text (the witch's guide). It names no real
+     * A profile wearing the pinned skin of {@code kind}, for drawing its head in text (the witch's guide). It names no real
      * account. Text heads would accept an unsigned texture; the player list needs the pinned signature.
      */
     public static net.minecraft.world.item.component.ResolvableProfile head(String kind) {
