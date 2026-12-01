@@ -144,6 +144,22 @@ public final class TotemDrops {
     public static void configure(MinecraftServer server, Access access) { INSTANCES.put(server, new TotemDrops(access)); }
     public static void unconfigure(MinecraftServer server) { INSTANCES.remove(server); }
 
+    /**
+     * Normal shutdown, before the worlds are saved: the session drains its queued events afterwards without telling any
+     * listener, so a held drop its death batch registers then would never be spawned, its registration left pointing at
+     * nothing after the restart. Each held drop is spawned now instead, where it was prepared, and saved with the world:
+     * the first patrol after the restart keeps the ones registered and removes the rest, as for any pending drop.
+     */
+    public static void prepareStop(MinecraftServer server) {
+        var drops = INSTANCES.get(server);
+        if (drops == null) return;
+        drops.held.forEach((token, place) -> {
+            var drop = drops.pending.get(token);
+            if (drop != null) spawn(place, token, drop.round());
+        });
+        drops.held.clear();
+    }
+
     private static PlayerTeam goldTeam(Scoreboard scoreboard) {
         var team = scoreboard.addPlayerTeam(TEAM);
         team.setColor(Optional.of(TeamColor.GOLD));
@@ -358,7 +374,8 @@ public final class TotemDrops {
             if (totem != null && hold != null) member(server, spawn(hold, entry.getKey(), drop.round()));
             if (totem != null && totem.source() == LooseTotem.Source.UNCLAIMED) unclaimed.add(totem);
             else if (totem != null) (drop.save() ? forced : killed).add(totem);
-            else doomed.add(entry.getKey());
+            // A held drop never lay in the world: nothing to look for.
+            else if (hold == null) doomed.add(entry.getKey());
             it.remove();
         }
         if (!doomed.isEmpty()) removeLoaded(server, doomed);

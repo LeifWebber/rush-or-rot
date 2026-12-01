@@ -530,6 +530,8 @@ public final class RoundRuntime {
                 }
                 barrier.get(30, java.util.concurrent.TimeUnit.SECONDS);
             } catch (Exception error) { session.adapterFailure("正常停服回放保存未核验", error); }
+            // Before the worlds are saved: the session's last commits below tell no listener (issue #113).
+            dev.hardrush.revival.TotemDrops.prepareStop(server);
             var worlds = WORLDS.remove(server);
             if (worlds != null) {
                 try { worlds.shutdown(); }

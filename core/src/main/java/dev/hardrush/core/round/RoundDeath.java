@@ -52,7 +52,7 @@ public record RoundDeath(UUID playerId, int lifeSequence, int deploymentSequence
         this(playerId, lifeSequence, deploymentSequence, cause, killCredit, recentlyHurtByPlayer, drop, Optional.empty());
     }
 
-    /** A death that dropped no revival totem. */
+    /** A death with no revival totem drop prepared. */
     public RoundDeath(UUID playerId, int lifeSequence, int deploymentSequence,
                       Optional<CombatEvent> cause, Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer) {
         this(playerId, lifeSequence, deploymentSequence, cause, killCredit, recentlyHurtByPlayer, Optional.empty());

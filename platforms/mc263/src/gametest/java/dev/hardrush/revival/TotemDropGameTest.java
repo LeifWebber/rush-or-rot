@@ -132,8 +132,46 @@ public final class TotemDropGameTest {
             s.registry.remove(revived);
             TotemDrops.patrol(f.server);
             test.assertTrue(heldDrop.isRemoved(), "Cleared for the steps below");
-            for (var c : f.clients) c.chat().clear();
             s.put(deployed.id(), deployed.name(), ParticipantRole.MONSTER_DEPLOYED, 1, 0, 1, true);
+            // The same, its batch committed inside the capture: the capture spawns it at once.
+            s.put(victim.id(), victim.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0, true);
+            var inside = prepare(victim.player, s.snapshot(), monsterKill).orElseThrow();
+            var insidePlace = TotemDrops.place(victim.player);
+            s.commit(() -> {
+                s.put(victim.id(), victim.name(), ParticipantRole.MONSTER_LOBBY, 1, 0, 0, true);
+                s.registry.put(inside, new LooseTotem(victim.id(), 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), s.challenge,
+                        TotemDrops.corePlace(insidePlace)));
+            });
+            TotemDrops.captured(victim.player, s.roundId, inside, true);
+            only(test, f.drops(inside), "Committed inside the capture, registered: spawned by the capture, once");
+            // A save the monster forced out, held while in flight, then registered by its commit.
+            s.put(victim.id(), victim.name(), ParticipantRole.HUMAN_ACTIVE, 1, 1, 0, true);
+            var heldSave = prepareSave(victim.player, monsterKill).orElseThrow();
+            s.inFlight.add(heldSave);
+            TotemDrops.captured(victim.player, s.roundId, heldSave, true);
+            test.assertTrue(f.drops(heldSave).isEmpty(), "A save judged a monster's is held too");
+            s.commit(() -> {});
+            test.assertTrue(f.drops(heldSave).isEmpty(), "Held while its save is in flight");
+            s.commit(() -> {
+                s.inFlight.remove(heldSave);
+                s.registry.put(heldSave, new LooseTotem(victim.id(), 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), s.challenge,
+                        TotemDrops.corePlace(TotemDrops.place(victim.player))));
+            });
+            only(test, f.drops(heldSave), "Its save registered it: spawned");
+            // Normal shutdown drains the last commits without listeners: held drops are spawned before the worlds save.
+            var atStop = prepare(victim.player, s.snapshot(), monsterKill).orElseThrow();
+            TotemDrops.captured(victim.player, s.roundId, atStop, true);
+            test.assertTrue(f.drops(atStop).isEmpty(), "Held before the stop");
+            TotemDrops.prepareStop(f.server);
+            var stopped = only(test, f.drops(atStop), "Spawned for the world save");
+            TotemDrops.patrol(f.server);
+            test.assertFalse(stopped.isRemoved(), "Pending like any drop while its death has not committed");
+            s.commit(() -> s.put(victim.id(), victim.name(), ParticipantRole.MONSTER_LOBBY, 1, 0, 0, true));
+            test.assertTrue(stopped.isRemoved(), "Paid to the monster after all: removed");
+            for (var token : List.of(inside, heldSave)) s.registry.remove(token);
+            TotemDrops.patrol(f.server);
+            test.assertTrue(f.drops(inside).isEmpty() && f.drops(heldSave).isEmpty(), "Cleared for the steps below");
+            for (var c : f.clients) c.chat().clear();
             s.put(victim.id(), victim.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0, true);
             s.rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
             test.assertTrue(prepare(victim.player, s.snapshot(), s.melee(killer.id())).isEmpty(), "Normal mode drops nothing");
