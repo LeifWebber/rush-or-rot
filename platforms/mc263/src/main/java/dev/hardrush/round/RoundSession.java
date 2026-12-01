@@ -386,7 +386,7 @@ public final class RoundSession implements AutoCloseable {
         if (!committed.roundId().equals(roundId) || player == null || player.role() != ParticipantRole.HUMAN_ACTIVE
                 || player.lifeSequence() != lifeSequence) return false;
         var key = new TotemSaveKey(playerId, lifeSequence);
-        if (player.revivalCharges() - totemSaves.getOrDefault(key, 0) < 1) return false;
+        if (boundCharges(playerId, player) - totemSaves.getOrDefault(key, 0) < 1) return false;
         UUID eventId = UUID.randomUUID();
         // Counted before queueing: the event may apply and even commit inside enqueueAt.
         totemSaves.merge(key, 1, Integer::sum);
@@ -409,7 +409,19 @@ public final class RoundSession implements AutoCloseable {
     /** The player's committed revival charges not already spent by a save in flight: what the held stack shows. */
     public int totemChargesLeft(UUID playerId) {
         var player = engine == null ? null : engine.committed().participants().get(playerId);
-        return player == null ? 0 : Math.max(0, player.revivalCharges() - pendingTotemSaves(playerId));
+        return player == null ? 0 : Math.max(0, boundCharges(playerId, player) - pendingTotemSaves(playerId));
+    }
+
+    /**
+     * The committed balance, lowered by a write still in flight that lowers it: an administrator's take that has not
+     * committed yet already binds, so a save cannot spend a totem whose removal is being written and then void for free.
+     * A save's own write is left out: {@link #totemSaves} already counts it.
+     */
+    private int boundCharges(UUID playerId, Participant committed) {
+        var pending = pendingTransition;
+        var after = pending == null || totemSaveEvents.containsKey(pending.eventId()) ? null
+                : pending.after().participants().get(playerId);
+        return after == null ? committed.revivalCharges() : Math.min(committed.revivalCharges(), after.revivalCharges());
     }
 
     /**
