@@ -393,17 +393,21 @@ public final class AdminCommandGameTest {
                         && audits.stream().anyMatch(a -> a.action().equals("RESUME"))
                         && audits.stream().anyMatch(a -> a.action().equals("DEPLOY_COOLDOWN"))
                         && audits.stream().anyMatch(a -> a.action().equals("HUNT_UNLOCK")), "Every adjustment is audited");
-                // Clearing a group takes each member's own balance, one commit at a time.
+                execute(dispatcher, admin, "hardrush admin take First coins all");
+                pumpUntil(test, callbacks, () -> !session.mutationPending());
+                test.assertValueEqual(now.apply(first).wallet().coins(), 0, "A named clear empties the wallet");
+                // Clearing a group takes each member's own balance at its own step and skips an empty one.
                 execute(dispatcher, admin, "hardrush admin take all-monsters coins all 清空");
                 pumpUntil(test, callbacks, () -> !session.mutationPending());
             } catch (Exception error) { throw new IllegalStateException(error); }
             test.runAfterDelay(20, () -> {
                 try {
                     pumpUntil(test, callbacks, () -> now.apply(second).wallet().coins() == 0 && !session.mutationPending());
-                    test.assertValueEqual(now.apply(first).wallet().coins(), 0, "The group cleared the first monster");
+                    test.assertTrue(output.messages.stream().anyMatch(m -> m.equals("First：身上已经没有怪物币，已跳过。")),
+                            "The group skips the empty wallet and says so");
                     var audits = query(test, callbacks, session.audits(roundId, 50, 0));
                     test.assertValueEqual(audits.stream().filter(a -> a.action().equals("COINS_ADJUST")).count(), 5L,
-                            "Clearing audits one adjustment per monster");
+                            "Only the wallets actually emptied are audited");
                     session.close();
                 } catch (Exception error) { throw new IllegalStateException(error); }
                 test.succeed();

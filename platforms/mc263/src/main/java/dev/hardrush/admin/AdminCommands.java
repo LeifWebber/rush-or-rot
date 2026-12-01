@@ -299,7 +299,7 @@ public final class AdminCommands {
 
     /**
      * Takes back every revival totem or monster coin each target holds, read at its own commit so a balance that moved
-     * since the command was typed is still emptied exactly. A group skips those holding none.
+     * since the command was typed is still emptied exactly. A group skips whoever holds none by then.
      */
     public int takeAll(CommandSourceStack source, String input, Item item, String reason, Runnable after) {
         return adjust(source, input, item, 0, true, reason, after);
@@ -320,12 +320,10 @@ public final class AdminCommands {
         if (targets == null) return 0;
         String noun = totem ? "复生图腾" : "怪物币";
         ToIntFunction<Participant> held = totem ? Participant::revivalCharges : p -> p.wallet().coins();
-        if (all) {
-            var holding = targets.stream().filter(p -> held.applyAsInt(p) > 0).toList();
-            if (holding.isEmpty()) return failure(source, groupName(input) == null
-                    ? targets.getFirst().name() + " 身上没有" + noun + "。" : "分组里没有人持有" + noun + "。", after);
-            targets = holding;
-        }
+        boolean group = groupName(input) != null;
+        // Only refuses up front; each member's balance is read again at its own step.
+        if (all && targets.stream().noneMatch(p -> held.applyAsInt(p) > 0)) return failure(source, group
+                ? "分组里没有人持有" + noun + "。" : targets.getFirst().name() + " 身上没有" + noun + "。", after);
         var session = session(source);
         String actor = actor(source).identity();
         String what = totem ? " 个复生图腾" : " 枚怪物币";
@@ -334,6 +332,7 @@ public final class AdminCommands {
             var now = session.snapshot().map(r -> r.participants().get(p.id())).orElse(p);
             int balance = held.applyAsInt(now);
             int change = all ? -balance : delta;
+            if (change == 0 && group) { say(source, p.name() + "：身上已经没有" + noun + "，已跳过。"); done.accept(null); return; }
             if (change == 0) { done.accept(new RoundSession.Reply(false, "身上已经没有" + noun + "。")); return; }
             taken.put(p.id(), -change);
             if (totem) session.adminRevival(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
@@ -529,7 +528,8 @@ public final class AdminCommands {
      * Submits one step per participant, each after the previous one committed (a later step waits on the commit queue
      * for up to {@link #BATCH_RETRIES} ticks). Every outcome is reported with the participant's name; {@code succeeded}
      * tells each participant concerned. The other racers hear {@code line} once: per participant for a named target,
-     * or a single line naming the group once the whole group is done, so a group never floods the action bar.
+     * or a single line naming the group once the whole group is done, so a group never floods the action bar. A step
+     * that answers {@code null} skips its participant after saying why itself; the group's count leaves it out.
      */
     private void batch(CommandSourceStack source, String input, List<Participant> targets,
             BiConsumer<Participant, Consumer<RoundSession.Reply>> step, Consumer<Participant> succeeded,
@@ -565,12 +565,13 @@ public final class AdminCommands {
         // Only a later step waits; the first answers at once, like any single command.
         boolean later = attempt > 0;
         step.accept(p, reply -> {
-            if (!reply.success() && reply.refusal() == Refusal.BUSY && attempt < BATCH_RETRIES && later) {
+            if (reply != null && !reply.success() && reply.refusal() == Refusal.BUSY && attempt < BATCH_RETRIES && later) {
                 NextTick.schedule(source.getServer(), () -> batch(source, left, attempt + 1, step, succeeded, finished));
                 return;
             }
-            if (reply.success()) { say(source, p.name() + "：" + reply.message()); succeeded.accept(p); }
-            else failure(source, p.name() + "：" + reply.message(), null);
+            // A null reply is a skip the step has already explained.
+            if (reply != null && reply.success()) { say(source, p.name() + "：" + reply.message()); succeeded.accept(p); }
+            else if (reply != null) failure(source, p.name() + "：" + reply.message(), null);
             left.removeFirst();
             if (left.isEmpty()) { finished.run(); return; }
             // The next step waits for this commit's queued events, so it starts on the next tick.
