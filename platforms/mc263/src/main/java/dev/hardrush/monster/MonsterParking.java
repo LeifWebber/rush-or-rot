@@ -14,9 +14,11 @@ import net.minecraft.world.item.ItemStack;
 
 /**
  * The body a deliberate return parks in the round record: lightning charge, health, every effect it drank or was hit
- * with, with its remaining time (a parting gift's infinite one included), the form the environment turned it into (drowned, stray) and the sortie's own bound
- * items in their slots, a drowned's trident among them. Spent starting goods are never replenished. World items
- * are never parked; they settle where the monster left.
+ * with, with its remaining time (a parting gift's infinite one included), and the sortie's own bound items in their
+ * slots, a drowned's trident among them. Spent starting goods are never replenished. World items are never parked;
+ * they settle where the monster left. The variant the environment turned it into (drowned, stray) stays behind: the
+ * resumed sortie lands as whatever its landing site gives ({@link MonsterHabitat#sortie}), and takes back a form
+ * weapon that is no longer its own.
  */
 public final class MonsterParking {
     /**
@@ -24,7 +26,7 @@ public final class MonsterParking {
      * goods were issued for, 0 for a body parked before tiers; resuming onto a weaker human takes back what exceeds it.
      * {@code absorption} is what was left of the yellow hearts: a resumed absorption effect must not refill them.
      */
-    public record Body(MonsterRole role, MonsterForm form, boolean charged, float health, float absorption, int selected,
+    public record Body(MonsterRole role, boolean charged, float health, float absorption, int selected,
                        Map<Integer, ItemStack> items, java.util.List<MobEffectInstance> effects, int tier) {}
 
     private MonsterParking() {}
@@ -57,7 +59,8 @@ public final class MonsterParking {
                     });
         }
         var body = new JsonObject();
-        body.addProperty("form", form.name());
+        // Only the role: a variant never outlives the return.
+        body.addProperty("form", form.baseForm().name());
         body.addProperty("charged", form == MonsterForm.CREEPER && MonsterCreeper.charged(player));
         body.addProperty("health", player.getHealth());
         body.addProperty("absorption", player.getAbsorptionAmount());
@@ -89,19 +92,19 @@ public final class MonsterParking {
                 var stack = MonsterGacha.decode(player.level().registryAccess(), entry.get("item").getAsString());
                 if (!stack.isEmpty()) items.put(entry.get("slot").getAsInt(), stack);
             }
-            return Optional.of(new Body(role, form, body.get("charged").getAsBoolean(), body.get("health").getAsFloat(),
+            return Optional.of(new Body(role, body.get("charged").getAsBoolean(), body.get("health").getAsFloat(),
                     body.has("absorption") ? body.get("absorption").getAsFloat() : 0, body.get("selected").getAsInt(), items, java.util.List.copyOf(effects), body.has("tier") ? body.get("tier").getAsInt() : 0));
         } catch (RuntimeException damaged) {
             return Optional.empty();
         }
     }
 
-    /** What the camp calls the parked body, e.g. 带电苦力怕 or 溺尸. */
+    /** What the camp calls the parked body, e.g. 带电苦力怕 or 僵尸: never a variant, which the next landing decides afresh. */
     public static Optional<String> describe(String text) {
         if (text.isEmpty()) return Optional.empty();
         try {
             var body = JsonParser.parseString(text).getAsJsonObject();
-            var name = MonsterForm.valueOf(body.get("form").getAsString()).label;
+            var name = MonsterForm.valueOf(body.get("form").getAsString()).baseForm().label;
             return Optional.of(body.get("charged").getAsBoolean() ? "带电" + name : name);
         } catch (RuntimeException damaged) { return Optional.empty(); }
     }

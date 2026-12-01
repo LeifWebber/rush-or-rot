@@ -177,13 +177,17 @@ public final class MonsterRoles {
      * the form the landing site gives ({@link MonsterHabitat}), never first as its base form and then again: each bind
      * swaps the disguise and sends the skin and player info anew.
      * @param submerged the landing is under water ({@code SafeDeployment.Result.submerged()})
-     * @return whether the site changed the body from what it would otherwise be, its base or its parked form
+     * @return whether the body landed as a variant rather than its role's base form: a parked variant landing as the
+     *         base form again is told nothing of it
      */
     public static boolean deploy(ServerPlayer player, String requested, boolean submerged) {
         var site = player.level() instanceof ServerLevel level ? MonsterHabitat.at(level, player.blockPosition(), submerged) : null;
         var selected = select(player, requested, site);
+        if (selected.bound()) return selected.turned();
         // Already in the role (nothing was selected): the landing still decides its body.
-        return selected.bound() ? selected.turned() : settle(player, submerged);
+        settle(player, submerged);
+        var form = currentForm(player);
+        return form != null && !form.base;
     }
     /** What {@link #select(ServerPlayer, String, MonsterHabitat.Site)} did: {@code bound} unless it refused. */
     private record Selected(String message, boolean bound, boolean turned) {
@@ -216,10 +220,9 @@ public final class MonsterRoles {
         role.form = form; role.binding = MonsterRoundRuntime.identity(player) + ":" + UUID.randomUUID();
         role.settled = false; role.exposure = 0; role.conversion = -1;
         var parked = MonsterParking.decode(player, MonsterRoundRuntime.parkedBody(player), form.role).orElse(null);
-        if (parked != null) role.form = parked.form();
-        var unsettled = role.form;
-        if (landing != null) role.form = MonsterHabitat.settle(role.form, landing);
-        boolean turned = role.form != unsettled;
+        // The landing alone decides the body, a parked one's too: the variant it parked as stays behind in the camp.
+        if (landing != null) role.form = MonsterHabitat.sortie(form, landing);
+        boolean turned = role.form != form;
         bind(player, role, true);
         var kit = MonsterRoundRuntime.sortieKit(player);
         if (parked != null) {
@@ -272,7 +275,7 @@ public final class MonsterRoles {
         for (var entry : body.items().entrySet()) {
             var purpose = MonsterItems.purpose(entry.getValue());
             boolean egg = purpose.equals(MonsterCompanions.BABY_EGG) || purpose.equals(MonsterCompanions.ADULT_EGG);
-            // Eggs follow the resumed form: a parked drowned's come back as drowned eggs.
+            // Eggs follow the form the landing gave: a parked drowned resuming ashore takes zombie eggs back.
             // The fixed controls are issued afresh, so their item and description follow the current rules.
             if (lowered && purpose.equals(SPAWN_GEAR)) continue;
             int count = entry.getValue().getCount();
@@ -303,9 +306,11 @@ public final class MonsterRoles {
         }
         if (role.form.zombie()) { refreshSoulcatcher(player); MonsterBox.refresh(player); }
         if (body.selected() >= 0 && body.selected() < 9) inventory.setSelectedSlot(body.selected());
-        // The landing may have changed the parked form: a parked zombified piglin resuming outside the nether keeps no sword.
+        // The landing decides the form afresh: a parked drowned resuming ashore keeps no trident, nor a parked
+        // zombified piglin outside the nether its sword.
         dropForeignWeapons(player, role.form);
-        // A drowned that parked without its trident (a full inventory at the conversion, or a trident worn out in melee)
+        // A drowned resuming under water that parked without its trident (a full inventory at the conversion, or a trident
+        // worn out in melee)
         // takes it now: world items are never parked, so the resumed body nearly always has room.
         formWeapon(player, role.form, landed);
         if (body.charged()) MonsterCreeper.charge(player);
@@ -373,7 +378,7 @@ public final class MonsterRoles {
     private static ItemStack returnShard(ServerPlayer player, Role role) {
         return MonsterItems.bind(player, ItemText.lore(ItemText.name(new ItemStack(Items.ECHO_SHARD), "返回营地"),
                 returnUsage(role), "受伤或动手会打断，走路不打断",
-                "本次的物资、增益和身价会暂存，下次以同一角色出击时带上 · 溺尸、尸壳等化身形态也会保留"), RETURN_SHARD);
+                "本次的物资、增益和身价会暂存，下次以同一角色出击时带上 · 溺尸、尸壳等化身形态不保留，出击时按落点重新决定"), RETURN_SHARD);
     }
     /** A plain compass: {@link HuntRetracks} points its needle at the quarry the way vanilla points one at the world spawn. */
     private static ItemStack trackingCompass(ServerPlayer player, Role role) {
@@ -681,13 +686,14 @@ public final class MonsterRoles {
      */
     public static boolean settle(ServerPlayer player, boolean submerged) { return settle(player, submerged, false); }
     /**
-     * {@link #settle(ServerPlayer, boolean)} for a sortie's landing or, with {@code retrack}, a retrack's
-     * ({@link MonsterHabitat#settle(MonsterForm, MonsterHabitat.Site, boolean)}).
+     * {@link #settle(ServerPlayer, boolean)} for a sortie's landing ({@link MonsterHabitat#sortie}) or, with
+     * {@code retrack}, a retrack's ({@link MonsterHabitat#retrack}).
      */
     public static boolean settle(ServerPlayer player, boolean submerged, boolean retrack) {
         var role = ROLES.get(player.getUUID());
         if (role == null || !(player.level() instanceof ServerLevel level)) return false;
-        var form = MonsterHabitat.settle(role.form, MonsterHabitat.at(level, player.blockPosition(), submerged), retrack);
+        var site = MonsterHabitat.at(level, player.blockPosition(), submerged);
+        var form = retrack ? MonsterHabitat.retrack(role.form, site) : MonsterHabitat.sortie(role.form, site);
         if (form != role.form) { convert(player, form, true); return true; }
         if (form.weapon != null) { formWeapon(player, form, true); repairLoadout(player); }
         return false;

@@ -827,7 +827,8 @@ public final class LobbyRuntime {
      * What a monster just put down beside its quarry is told: the body it landed as, when the site changed it, and
      * whether the way to the quarry was cut. Null when a retrack has nothing to say.
      * @param sortie a sortie's landing, rather than a retrack's
-     * @param turned the landing changed the body's form ({@link MonsterRoles#settle})
+     * @param turned a sortie landed as a variant ({@link MonsterRoles#deploy}), or a retrack changed the body's form
+     *        ({@link MonsterRoles#settle}); a parked variant landing as its base form again is not named
      * @param risen a zombie-line sortie rising from under water
      */
     private static String landed(ServerPlayer hunter, boolean sortie, boolean turned, boolean risen, boolean fallback, ServerPlayer quarry) {

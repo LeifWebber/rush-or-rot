@@ -65,17 +65,17 @@ public enum MonsterForm {
         SKELETON.conversion = new Conversion(player -> player.isInPowderSnow, STRAY,
                 SoundEvents.SKELETON_CONVERTED_TO_STRAY, "陷在细雪里会慢慢化身流浪者");
 
-        // Where vanilla would have spawned the variant instead (natural_mob_spawns and SpawnPlacements).
-        // Only water outranks a variant the body already is: a husk cannot fight under water. A retrack into water
-        // keeps the body as it is and lets the water convert it natively (docs/plan/追猎出场与重新循迹.md).
-        DROWNED.landing = new Landing(MonsterHabitat.Site::submerged, true, false);
-        ZOMBIFIED_PIGLIN.landing = new Landing(MonsterHabitat.Site::nether, false, true);
+        // Where vanilla would have spawned the variant instead (natural_mob_spawns and SpawnPlacements). Water comes
+        // first: a husk cannot fight under water. A retrack into water keeps the body as it is and lets the water
+        // convert it natively (docs/plan/追猎出场与重新循迹.md).
+        DROWNED.landing = new Landing(MonsterHabitat.Site::submerged, false);
+        ZOMBIFIED_PIGLIN.landing = new Landing(MonsterHabitat.Site::nether, true);
         // The land variants spawn on land only: no landing under water makes one.
-        HUSK.landing = new Landing(site -> !site.submerged() && site.openSky() && site.hosts(EntityTypes.HUSK), false, true);
-        STRAY.landing = new Landing(site -> !site.submerged() && site.snowing() && site.openSky(), false, true);
-        PARCHED.landing = new Landing(site -> !site.submerged() && site.openSky() && site.hosts(EntityTypes.PARCHED), false, true);
+        HUSK.landing = new Landing(site -> !site.submerged() && site.openSky() && site.hosts(EntityTypes.HUSK), true);
+        STRAY.landing = new Landing(site -> !site.submerged() && site.snowing() && site.openSky(), true);
+        PARCHED.landing = new Landing(site -> !site.submerged() && site.openSky() && site.hosts(EntityTypes.PARCHED), true);
         // Monster.checkMonsterSpawnRules: a bogged needs no sky.
-        BOGGED.landing = new Landing(site -> !site.submerged() && site.hosts(EntityTypes.BOGGED), false, true);
+        BOGGED.landing = new Landing(site -> !site.submerged() && site.hosts(EntityTypes.BOGGED), true);
         // A zombified piglin belongs to the nether: landing anywhere else, the body is a zombie again (§1).
         ZOMBIFIED_PIGLIN.homeland = MonsterHabitat.Site::nether;
 
@@ -93,11 +93,10 @@ public enum MonsterForm {
      */
     public record Weapon(String purpose, Supplier<ItemStack> item, String hint) {}
     /**
-     * A landing site where the role's body lands as this form. {@code overridesVariant}: it also turns a body that
-     * already is another variant; otherwise only the role's base form is turned. {@code onRetrack}: a retrack's
-     * landing turns the body too, not only a sortie's.
+     * A landing site where the role's body lands as this form ({@link MonsterHabitat}). {@code onRetrack}: a
+     * retrack's landing turns the body too, not only a sortie's.
      */
-    public record Landing(Predicate<MonsterHabitat.Site> where, boolean overridesVariant, boolean onRetrack) {}
+    public record Landing(Predicate<MonsterHabitat.Site> where, boolean onRetrack) {}
     /** The effect the native model puts on its arrows, and the longest a player's arrow carries it. */
     public record ArrowEffect(Holder<MobEffect> effect, int maxTicks) {}
 
@@ -144,8 +143,9 @@ public enum MonsterForm {
     /** Null when no landing site gives this form. */
     public Landing landing() { return landing; }
     /**
-     * Whether a body of this form that lands at {@code site} may stay this form. A variant otherwise keeps itself for
-     * the rest of the sortie; one bound to its homeland, as the zombified piglin to the nether, falls back to its base.
+     * Whether a body of this form that a retrack puts down at {@code site} may stay this form. A variant otherwise
+     * keeps itself for the rest of the sortie; one bound to its homeland, as the zombified piglin to the nether, falls
+     * back to its base. A sortie's landing keeps no variant at all ({@link MonsterHabitat#sortie}).
      */
     public boolean staysAt(MonsterHabitat.Site site) { return homeland == null || homeland.test(site); }
     /** Null when the form's arrows carry nothing of their own. */

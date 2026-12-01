@@ -32,7 +32,7 @@ import net.minecraft.world.level.GameType;
 /** The landing variants of docs/plan/怪物环境变种.md: husk, zombified piglin, bogged and parched bodies; in-process, without a client. */
 public final class MonsterHabitatGameTest {
     @GameTest(maxTicks=200)
-    public void everyNewZombieVariantTakesItsEggsAndParksAsItself(GameTestHelper test) {
+    public void everyNewZombieVariantTakesItsEggsAndParksAsItsRole(GameTestHelper test) {
         for (var form : List.of(MonsterForm.HUSK, MonsterForm.ZOMBIFIED_PIGLIN)) {
             var p = MonsterRoleGameTest.actor(test);
             try {
@@ -173,7 +173,7 @@ public final class MonsterHabitatGameTest {
             var site = MonsterHabitat.at(test.getLevel(), p.blockPosition(), false);
             test.assertTrue(!site.nether(), "The test level is no nether");
             // Its biome and sky depend on the test world; what it gives must agree with the pure table.
-            test.assertValueEqual(MonsterHabitat.settle(MonsterForm.CREEPER, site), MonsterForm.CREEPER, "A creeper never changes");
+            test.assertValueEqual(MonsterHabitat.sortie(MonsterForm.CREEPER, site), MonsterForm.CREEPER, "A creeper never changes");
             MonsterRoles.select(p, "zombie");
             test.assertTrue(MonsterRoles.settle(p, true), "A zombie landing under water changes form");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.DROWNED, "into a drowned");
@@ -342,8 +342,8 @@ public final class MonsterHabitatGameTest {
     private static void assertParks(GameTestHelper test, ServerPlayer p, MonsterForm form, MonsterRole role) {
         var parked = MonsterParking.capture(p);
         var body = MonsterParking.decode(p, parked, role).orElseThrow();
-        test.assertValueEqual(body.form(), form, "The variant parks as itself: " + form);
-        test.assertValueEqual(MonsterParking.describe(parked).orElseThrow(), form.label, "The camp names the parked " + form);
+        test.assertValueEqual(body.role(), role, "The variant parks as its role: " + form);
+        test.assertValueEqual(MonsterParking.describe(parked).orElseThrow(), form.baseForm().label, "The camp names the parked " + form + " by its role");
     }
 
     private static void buyArrows(ServerPlayer p) {

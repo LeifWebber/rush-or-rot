@@ -10,10 +10,10 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-/** Every drowned holds the sea's trident, and a deliberate return parks the form it was turned into; in-process bodies without a client. */
+/** Every drowned holds the sea's trident, and a deliberate return parks it as its role, trident and all; in-process bodies without a client. */
 public final class MonsterSeaGameTest {
     @GameTest(maxTicks=200)
-    public void aSeaRisenDrownedParksAsADrownedWithItsTridentAndTimedEffects(GameTestHelper test) {
+    public void aSeaRisenDrownedParksWithItsTridentAndTimedEffects(GameTestHelper test) {
         var p = MonsterRoleGameTest.actor(test);
         try {
             MonsterRoles.select(p, "zombie");
@@ -27,8 +27,7 @@ public final class MonsterSeaGameTest {
             p.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 1200));
             var parked = MonsterParking.capture(p);
             var body = MonsterParking.decode(p, parked, dev.hardrush.core.round.MonsterRole.ZOMBIE).orElseThrow();
-            test.assertValueEqual(body.form(), MonsterForm.DROWNED, "The form the sea gave is parked");
-            test.assertValueEqual(MonsterParking.describe(parked).orElseThrow(), "溺尸", "The camp names the parked drowned");
+            test.assertValueEqual(MonsterParking.describe(parked).orElseThrow(), "僵尸", "The camp names the parked drowned by its role: the next landing decides its form");
             test.assertValueEqual(body.items().values().stream().filter(stack -> MonsterItems.purpose(stack).equals(MonsterRoles.SEA_TRIDENT)).count(), 1L,
                     "The drowned's trident parks with it");
             test.assertTrue(body.items().values().stream().anyMatch(stack -> MonsterItems.purpose(stack).equals("baby_egg")
@@ -94,15 +93,14 @@ public final class MonsterSeaGameTest {
     }
 
     @GameTest(maxTicks=200)
-    public void aStrayParksAsAStray(GameTestHelper test) {
+    public void aParkedStrayIsNamedASkeleton(GameTestHelper test) {
         var p = MonsterRoleGameTest.actor(test);
         try {
             MonsterRoles.select(p, "skeleton");
             MonsterRoles.convert(p, MonsterForm.STRAY);
             var parked = MonsterParking.capture(p);
             var body = MonsterParking.decode(p, parked, dev.hardrush.core.round.MonsterRole.SKELETON).orElseThrow();
-            test.assertValueEqual(body.form(), MonsterForm.STRAY, "The form the snow gave is parked");
-            test.assertValueEqual(MonsterParking.describe(parked).orElseThrow(), "流浪者", "The camp names the parked stray");
+            test.assertValueEqual(MonsterParking.describe(parked).orElseThrow(), "骷髅", "The camp names the parked stray by its role");
             test.assertTrue(body.effects().isEmpty(), "A body without paid effects parks none");
         } finally { MonsterRoleGameTest.remove(p); }
         test.succeed();
