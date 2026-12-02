@@ -137,7 +137,9 @@ public final class LobbyProjections {
         var display = new Page(observer, round, next, page, count, targets, Map.copyOf(models), action, watch, looks);
         for (var model : models.values()) {
             var entity = model.entity;
-            observer.connection.send(new ClientboundAddEntityPacket(entity, 0, entity.blockPosition()));
+            // Not the (entity, data, BlockPos) form: that one sends the block's integer corner, meant for hanging entities.
+            observer.connection.send(new ClientboundAddEntityPacket(entity.getId(), entity.getUUID(), entity.getX(), entity.getY(),
+                    entity.getZ(), entity.getXRot(), entity.getYRot(), entity.getType(), 0, Vec3.ZERO, entity.getYHeadRot()));
             observer.connection.send(new ClientboundSetEntityDataPacket(entity.getId(), Objects.requireNonNull(entity.getEntityData().getNonDefaultValues())));
             entity.getEntityData().packDirty(); // Everything is sent; later looks send only what they change.
             var worn = new ArrayList<com.mojang.datafixers.util.Pair<EquipmentSlot, ItemStack>>();

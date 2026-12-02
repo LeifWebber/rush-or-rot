@@ -200,6 +200,9 @@ public final class LobbyFoundationGameTest {
             test.assertValueEqual(aView.entities().size(), 20, "A sees 20 full models");
             test.assertValueEqual(bView.entities().size(), 1, "B independently sees page 2");
             var first = aView.entities().getFirst();
+            var slot = LobbyWorld.position(LobbyPlanFixtures.plan(f.server).points(dev.hardrush.core.lobby.plan.LobbyFunction.DISPLAY_SLOT).getFirst());
+            var spawned = f.a.client.packets(ClientboundAddEntityPacket.class).stream().filter(add -> add.getId() == first.entityId()).findFirst().orElseThrow();
+            test.assertValueEqual(new Vec3(spawned.getX(), spawned.getY(), spawned.getZ()), slot, "A model stands exactly on its slot, not on the block corner");
             test.assertTrue(f.a.client.packets(ClientboundSetEntityDataPacket.class).stream().filter(p -> p.id() == first.entityId())
                     .flatMap(p -> p.packedItems().stream()).anyMatch(d -> d.value() instanceof ResolvableProfile profile
                             && profile.partialProfile().equals(f.a.profile)), "Native metadata retains the entire ORIGINAL profile including textures");
