@@ -1,7 +1,7 @@
 # Packs shipped in the mod jar and released into hardrush/lobby/packs/ on startup, one per line:
 # <resource under /hardrush/lobby/> <file name in the library>
 # Maintained by scripts/lobby-pack.py bundle, except the default camp.
-default.hrlobby default-v1.hrlobby
+default.hrlobby default-v2.hrlobby
 bundled/end-islands-v1.hrlobby end-islands-v1.hrlobby
 bundled/chinese-garden-v1.hrlobby chinese-garden-v1.hrlobby
 bundled/viking-fjord-v1.hrlobby viking-fjord-v1.hrlobby

@@ -10,6 +10,8 @@ public final class TestProperties {
     public static final String CREEPER_UNLOCK = "hardrush.test.creeperUnlock";
     public static final String CRASH_BOUNDARY = "hardrush.test.crash.boundary";
     public static final String CRASH_SCENARIO = "hardrush.test.crash.scenario";
+    /** Where the edited built-in default lobby pack is written (DefaultLobbyEditGameTest); unset, that test is inert. */
+    public static final String DEFAULT_LOBBY_EDIT = "hardrush.test.defaultLobbyEdit";
     public static final String FULL_CHECKPOINT = "hardrush.test.fullCheckpoint";
     public static final String FULL_FLOW = "hardrush.test.fullFlow";
     public static final String FULL_FLOW_FAULT = "hardrush.test.fullFlowFault";

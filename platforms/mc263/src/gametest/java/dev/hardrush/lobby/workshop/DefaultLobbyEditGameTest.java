@@ -1,0 +1,194 @@
+package dev.hardrush.lobby.workshop;
+
+import com.mojang.logging.LogUtils;
+import dev.hardrush.HardRushProperties;
+import dev.hardrush.core.lobby.plan.Binding;
+import dev.hardrush.core.lobby.plan.Box;
+import dev.hardrush.core.lobby.plan.LobbyFunction;
+import dev.hardrush.core.lobby.plan.LobbyPlan;
+import dev.hardrush.core.lobby.plan.MarkerSpec;
+import dev.hardrush.core.lobby.plan.Model;
+import dev.hardrush.core.lobby.plan.PackManifest;
+import dev.hardrush.core.lobby.plan.Point;
+import dev.hardrush.core.lobby.plan.Severity;
+import dev.hardrush.core.lobby.plan.TextSlot;
+import dev.hardrush.core.lobby.plan.Trigger;
+import dev.hardrush.gametest.TestProperties;
+import dev.hardrush.gametest.TestTeardown;
+import dev.hardrush.lobby.pack.ChunkWarmup;
+import dev.hardrush.lobby.pack.LobbyInstall;
+import dev.hardrush.lobby.pack.LobbyPlanJson;
+import dev.hardrush.lobby.pack.MarkerStands;
+import dev.hardrush.lobby.pack.PackBuild;
+import dev.hardrush.lobby.pack.PackException;
+import dev.hardrush.lobby.pack.PackLimits;
+import dev.hardrush.lobby.pack.PreparedPack;
+import dev.hardrush.lobby.pack.SanitizeMode;
+import dev.hardrush.world.LobbyDimension;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.OptionalInt;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.Blocks;
+import org.slf4j.Logger;
+import xyz.nucleoid.fantasy.RuntimeLevelHandle;
+
+/**
+ * Edits the built-in default lobby ({@code default.hrlobby}) the way the workshop would, without a player: the shipped
+ * pack is imported into a throwaway void dimension exactly as a draft made from it ({@link DraftImport#pack}), the
+ * {@link #edit} below changes blocks and places marker armor stands in that world, and the same {@link PackBuild}
+ * that publishing runs scans, checks and captures the draft's range. Any acceptance error fails the run; so does a
+ * scanned plan that differs from what {@link #edit} says it should be, so nothing else drifts. Without errors the pack
+ * is written as the next version to the path in {@link TestProperties#DEFAULT_LOBBY_EDIT}, read back as an install
+ * would, and is meant to replace {@code platforms/mc263/src/main/resources/hardrush/lobby/default.hrlobby}:
+ *
+ * <pre>JAVA_TOOL_OPTIONS=-Dhardrush.test.defaultLobbyEdit=$PWD/platforms/mc263/src/main/resources/hardrush/lobby/default.hrlobby \
+ *     python3 scripts/gametest.py 'default_lobby_edit_game_test*'</pre>
+ *
+ * Then name the new version in {@code hardrush/lobby/bundled.txt} ({@code default.hrlobby default-v<N>.hrlobby}).
+ * Inert (passes at once) without the property, so the baseline only compiles it. For the next change to the default
+ * lobby, replace {@link #edit}; it refuses to run twice over its own result.
+ */
+public final class DefaultLobbyEditGameTest {
+    private static final Logger LOGGER = LogUtils.getLogger();
+
+    /** The podium (颁奖台) beside the record desk: one chiseled stone brick east of its lectern, facing the path. */
+    static final BlockPos PODIUM_BASE = new BlockPos(-19, 65, 3);
+    static final Point PODIUM = new Point(-18.5, 66, 3.5, 180);
+
+    /**
+     * The change itself, in the draft's world: returns the plan the scan must then find. Replace this for the next
+     * edit of the default lobby.
+     */
+    static LobbyPlan edit(ServerLevel level, LobbyPlan before) {
+        if (!before.points(LobbyFunction.PODIUM).isEmpty()) throw new IllegalStateException("默认大厅已经有颁奖台了：这一步编辑已经做过");
+        level.setBlock(PODIUM_BASE, Blocks.CHISELED_STONE_BRICKS.defaultBlockState(), 3);
+        MarkerStands.spawn(level, MarkerSpec.simple(LobbyFunction.PODIUM, Binding.POINT), PODIUM.x(), PODIUM.y(), PODIUM.z(), PODIUM.yaw());
+        var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
+        points.putAll(before.points());
+        points.put(LobbyFunction.PODIUM, List.of(PODIUM));
+        return new LobbyPlan(before.bounds(), before.triggers(), before.models(), points, before.zones(), before.altarLights(), before.texts());
+    }
+
+    @GameTest(maxTicks = 200_000)
+    public void editsTheBuiltInDefaultLobbyThroughPublishing(GameTestHelper test) {
+        var property = System.getProperty(TestProperties.DEFAULT_LOBBY_EDIT);
+        if (property == null || property.isBlank()) { test.succeed(); return; }
+        var job = new Job(test.getLevel().getServer(), Path.of(property).toAbsolutePath().normalize());
+        TestTeardown.atEnd(test, job::close);
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(job.tick(), "Default lobby edit: " + job.stage))
+                .thenExecute(() -> LOGGER.info("默认大厅包已写出：{}", job.target))
+                .thenSucceed();
+    }
+
+    private static final class Job {
+        enum Stage { IMPORTING, PACKING, DONE }
+
+        private final Path target;
+        private final int maxSize = HardRushProperties.lobbyMaxSize();
+        private final PreparedPack base;
+        private final RuntimeLevelHandle handle;
+        private final ChunkWarmup hold;
+        private final Box range;
+        private final DraftImport importing;
+        private PackBuild build;
+        private LobbyPlan expected;
+        Stage stage = Stage.IMPORTING;
+
+        Job(MinecraftServer server, Path target) {
+            this.target = target;
+            try {
+                base = PreparedPack.read(LobbyInstall.Source.builtIn(), PackLimits.forServer(maxSize), SanitizeMode.DRAFT);
+            } catch (IOException | PackException e) {
+                throw new IllegalStateException("读不了内置默认大厅包", e);
+            }
+            handle = LobbyDimension.openTemporary(server);
+            handle.setTickWhenEmpty(true);
+            var level = handle.asLevel();
+            // The range a draft made from this pack gets (Workshop.tickImports), so the build accepts exactly what
+            // publishing that draft would.
+            var bounds = base.manifest().bounds();
+            var center = DraftImport.horizontalCenter(bounds);
+            range = Draft.create(base.manifest().id(), base.manifest().name(), "默认大厅", maxSize)
+                    .withBorder(center.x(), center.z(), DraftImport.diameterFor(maxSize, bounds, maxSize))
+                    .range(level.getMinY(), level.getMinY() + level.getHeight() - 1);
+            // A temporary dimension never saves: keep every chunk loaded from the import until the capture.
+            hold = new ChunkWarmup(level, range);
+            importing = new DraftImport(null, DraftImport.pack(LobbyInstall.Source.builtIn(), maxSize), handle::asLevel);
+        }
+
+        /** True once the pack is written. Throws on any failure. */
+        boolean tick() {
+            switch (stage) {
+                case IMPORTING -> {
+                    if (!hold.tick() || !importing.tick()) return false;
+                    expected = edit(handle.asLevel(), base.plan());
+                    build = new PackBuild(handle.asLevel(), range, OptionalInt.empty(), maxSize);
+                    stage = Stage.PACKING;
+                }
+                case PACKING -> {
+                    build.tick();
+                    switch (build.stage()) {
+                        case FAILED -> throw new IllegalStateException("发布验收没有通过：" + build.errors() + (build.limit() == null ? "" : "；" + build.limit()));
+                        case CAPTURED -> { write(); stage = Stage.DONE; return true; }
+                        default -> { }
+                    }
+                }
+                case DONE -> { return true; }
+            }
+            return false;
+        }
+
+        private void write() {
+            var warnings = build.problems().stream().filter(p -> p.severity() == Severity.WARNING).toList();
+            if (!warnings.isEmpty()) LOGGER.warn("默认大厅包的发布警告：{}", warnings);
+            var captured = build.captured();
+            var got = canonical(captured.plan());
+            var want = canonical(expected);
+            if (!got.equals(want)) throw new IllegalStateException("扫描出的布局与编辑预期不一致：\n预期 " + want + "\n实际 " + got);
+            var m = base.manifest();
+            PackManifest manifest = captured.manifest(m.id(), m.name(), m.authors(), m.version() + 1,
+                    Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
+            try {
+                captured.write(target, manifest);
+                var back = PreparedPack.read(LobbyInstall.Source.file(target), PackLimits.forServer(maxSize), SanitizeMode.INSTALL);
+                if (!canonical(back.plan()).equals(want))
+                    throw new IllegalStateException("写出的大厅包读回来布局不同");
+            } catch (IOException | PackException e) {
+                throw new IllegalStateException("写入默认大厅包失败：" + e.getMessage(), e);
+            }
+        }
+
+        /**
+         * The plan as JSON with every yaw wrapped into [-180, 180): an entity loaded from a tile reports 180° as -180°,
+         * which faces the same way.
+         */
+        private static String canonical(LobbyPlan plan) {
+            var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
+            plan.points().forEach((f, list) -> points.put(f, list.stream().map(Job::wrap).toList()));
+            var wrapped = new LobbyPlan(plan.bounds(),
+                    plan.triggers().stream().map(t -> new Trigger(t.function(), t.block(), t.blockId(), wrap(t.anchor()))).toList(),
+                    plan.models().stream().map(m -> new Model(m.function(), wrap(m.point()))).toList(), points, plan.zones(), plan.altarLights(),
+                    plan.texts().stream().map(t -> new TextSlot(t.function(), t.sign(), wrap(t.anchor()))).toList());
+            return LobbyPlanJson.write(LobbyPlanJson.planToJson(wrapped));
+        }
+        private static Point wrap(Point p) { return new Point(p.x(), p.y(), p.z(), Mth.wrapDegrees(p.yaw())); }
+
+        void close() {
+            importing.cancel();
+            if (build != null) build.close();
+            hold.close();
+            handle.delete();
+        }
+    }
+}

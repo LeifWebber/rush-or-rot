@@ -61,7 +61,8 @@ import xyz.nucleoid.fantasy.RuntimeLevelConfig;
  * stand-in must appear), the rules get an extra {@code interaction} entity, credits get a sign and a text display, and
  * a podium point is added. The install starts during the countdown and switches only once the round is back to waiting.
  * In the new lobby the podium shows its egg, then (read from a stand-in champion source) the champion's model, which
- * takes a defence in place, changes body for a new champion and opens a score card; the built-in pack has no podium.
+ * takes a defence in place, changes body for a new champion and opens a score card. Rolling back to the built-in pack
+ * moves the podium to the default camp's own point.
  */
 public final class LobbyAdminGameTest {
     private static final String PACK_NAME = "测试营地";
@@ -160,8 +161,8 @@ public final class LobbyAdminGameTest {
                 .thenExecute(f::checkNewLobby)
                 .thenWaitUntil(() -> f.await(dev.hardrush.record.DeskScreens.latest(f.a.client.packets()) != f.deskSeen
                         && dev.hardrush.record.DeskScreens.page(f.a.client.packets()).contains("现任冠军"), "The stand-in lectern opens the record desk"))
-                .thenWaitUntil(() -> f.await(!f.podium(f.a).isEmpty() && !f.podium(f.b).isEmpty(), "Both peers see the podium"))
-                .thenExecute(f::checkEmptyPodium)
+                .thenWaitUntil(() -> f.await(f.eggAt(f.a, f.podiumAt) && f.eggAt(f.b, f.podiumAt), "Both peers see the podium"))
+                .thenExecute(() -> f.checkEmptyPodium(f.podiumAt))
                 .thenExecute(() -> f.crown(f.firstChampion(0)))
                 .thenWaitUntil(() -> f.await(f.models(f.a).size() == 1 && f.models(f.b).size() == 1, "The champion stands on the podium"))
                 .thenExecute(f::checkChampion)
@@ -189,14 +190,13 @@ public final class LobbyAdminGameTest {
                     test.assertValueEqual(LobbyWorld.open(f.server).installation().orElseThrow().pack().id(), "default", "Back to the default pack");
                     test.assertTrue(LobbyWorld.open(f.server).plan().triggers(LobbyFunction.HISTORY).stream().allMatch(t -> t.block() != null
                             && t.block().equals(new Cell(-22, 65, 3))), "The default history lectern is bound again");
-                    test.assertTrue(LobbyWorld.open(f.server).plan().points(LobbyFunction.PODIUM).isEmpty(), "The built-in pack has no podium");
+                    var podiums = LobbyWorld.open(f.server).plan().points(LobbyFunction.PODIUM);
+                    test.assertTrue(podiums.size() == 1 && podiums.getFirst().cell().equals(new Cell(-19, 66, 3)), "The built-in pack's podium: " + podiums);
+                    f.podiumAt = podiums.getFirst();
                 })
-                .thenIdle(5)
-                .thenExecute(() -> {
-                    LobbyInteractions.tick(f.server);
-                    for (var peer : List.of(f.a, f.b))
-                        test.assertTrue(f.podium(peer).isEmpty(), "Without a podium in the pack nobody is shown one: " + peer.profile.name());
-                })
+                // The test pack's podium goes with its lobby; the default camp's shows the egg, as nobody has won here.
+                .thenWaitUntil(() -> f.await(f.eggAt(f.a, f.podiumAt) && f.eggAt(f.b, f.podiumAt), "The default camp's podium replaces the test pack's"))
+                .thenExecute(() -> f.checkEmptyPodium(f.podiumAt))
                 .thenWaitUntil(() -> f.await(f.server.getLevel(f.oldKey) == null, "Test lobby dimension deleted"))
                 .thenExecute(() -> {
                     f.a.disconnect(); f.b.disconnect();
@@ -422,36 +422,15 @@ public final class LobbyAdminGameTest {
         int championModel;
         long deskAnswers;
 
-        List<Integer> podium(Peer peer) { return LobbyInteractions.get(server).orElseThrow().podium().view(peer.player); }
+        List<Integer> podium(Peer peer) { return PodiumPackets.view(peer.player); }
         /** The podium's spawn packets of {@code type} that this peer still shows. */
-        List<ClientboundAddEntityPacket> shown(Peer peer, net.minecraft.world.entity.EntityType<?> type) {
-            var ids = podium(peer);
-            return peer.client.packets(ClientboundAddEntityPacket.class).stream().filter(p -> p.getType() == type && ids.contains(p.getId())).toList();
-        }
-        List<ClientboundAddEntityPacket> models(Peer peer) { return shown(peer, EntityTypes.MANNEQUIN); }
-        /** Every synced value this peer was sent for entity {@code id}, oldest first. */
-        List<Object> data(Peer peer, int id) {
-            return peer.client.packets(ClientboundSetEntityDataPacket.class).stream().filter(p -> p.id() == id)
-                    .flatMap(p -> p.packedItems().stream()).<Object>map(net.minecraft.network.syncher.SynchedEntityData.DataValue::value).toList();
-        }
-        /** The words among the synced values of the peer's model of {@code player}: its name and the line under it. */
-        List<String> texts(Peer peer, UUID player) {
-            var model = models(peer).stream().filter(p -> profile(peer, p.getId()).map(id -> id.equals(player)).orElse(false)).findFirst();
-            if (model.isEmpty()) return List.of();
-            var out = new ArrayList<String>();
-            for (var value : data(peer, model.get().getId())) {
-                if (value instanceof Optional<?> optional && optional.orElse(null) instanceof Component text) out.add(text.getString());
-                if (value instanceof Component text) out.add(text.getString());
-            }
-            return out;
-        }
-        Optional<UUID> profile(Peer peer, int id) {
-            return data(peer, id).stream().filter(v -> v instanceof net.minecraft.world.item.component.ResolvableProfile)
-                    .map(v -> ((net.minecraft.world.item.component.ResolvableProfile) v).partialProfile().id()).reduce((x, y) -> y);
-        }
+        List<ClientboundAddEntityPacket> shown(Peer peer, net.minecraft.world.entity.EntityType<?> type) { return PodiumPackets.shown(peer.player, peer.client, type); }
+        List<ClientboundAddEntityPacket> models(Peer peer) { return PodiumPackets.models(peer.player, peer.client); }
+        List<Object> data(Peer peer, int id) { return PodiumPackets.data(peer.client, id); }
+        List<String> texts(Peer peer, UUID player) { return PodiumPackets.texts(peer.player, peer.client, player); }
+        Optional<UUID> profile(Peer peer, int id) { return PodiumPackets.profile(peer.client, id); }
         List<com.mojang.datafixers.util.Pair<net.minecraft.world.entity.EquipmentSlot, net.minecraft.world.item.ItemStack>> worn(Peer peer, int id) {
-            return peer.client.packets(ClientboundSetEquipmentPacket.class).stream().filter(p -> p.getEntity() == id)
-                    .flatMap(p -> p.getSlots().stream()).toList();
+            return PodiumPackets.worn(peer.client, id);
         }
         String hint(Peer peer) {
             return LobbyInteractions.get(server).orElseThrow().hints(peer.player).current(System.nanoTime() / 1_000_000).orElse("");
@@ -485,9 +464,15 @@ public final class LobbyAdminGameTest {
                     .useSource(() -> java.util.concurrent.CompletableFuture.completedFuture(Optional.of(stand)));
         }
 
+        /** Whether this peer is shown a dragon egg on {@code point}. */
+        boolean eggAt(Peer peer, Point point) {
+            var at = LobbyWorld.position(point);
+            return shown(peer, EntityTypes.BLOCK_DISPLAY).stream().anyMatch(egg -> new Vec3(egg.getX(), egg.getY(), egg.getZ()).distanceToSqr(at) < 1e-6);
+        }
+
         /** Nobody has won in this storage: a dragon egg under its label, sent to each peer and never in the world. */
-        void checkEmptyPodium() {
-            var at = LobbyWorld.position(podiumAt);
+        void checkEmptyPodium(Point point) {
+            var at = LobbyWorld.position(point);
             for (var peer : List.of(a, b)) {
                 var eggs = shown(peer, EntityTypes.BLOCK_DISPLAY);
                 test.assertValueEqual(eggs.size(), 1, "One egg on the one podium for " + peer.profile.name());

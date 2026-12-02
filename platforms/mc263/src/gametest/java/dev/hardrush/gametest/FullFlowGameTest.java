@@ -287,7 +287,7 @@ public final class FullFlowGameTest {
                 .thenWaitUntil(()->f.await(CelebrationRuntime.arena(f.target.player)&&CelebrationRuntime.arena(f.monster.player)
                         &&CelebrationRuntime.arena(visitor.player)&&!f.session.mutationPending(),"Everyone gathered around the winner"))
                 .thenExecute(()->{
-                    state.oldRound=f.round().roundId();state.oldWorlds=f.service("WORLDS",RoundWorldBundle.class);
+                    state.oldRound=f.round().roundId();state.oldMillis=f.round().challengeMillis();state.oldWorlds=f.service("WORLDS",RoundWorldBundle.class);
                     test.assertTrue(f.target.player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA),"Winner ceremony elytra");
                     test.assertFalse(f.monster.player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA),"Only the winner receives an elytra");
                     var end=(ServerLevel)f.target.player.level();
@@ -309,8 +309,13 @@ public final class FullFlowGameTest {
                     test.assertFalse(LobbyWorld.open(f.server).inAssembly(visitor.player,false),"Next round lands outside assembly");
                     test.assertTrue(f.round().participants().values().stream().noneMatch(Participant::ready),"Next round requires a fresh spatial intention");
                     test.assertFalse(visitor.player.getInventory().contains(s->s.is(Items.ECHO_SHARD)||s.is(Items.ELYTRA)||s.is(Items.FIREWORK_ROCKET)),"No controls or ceremony gear cross rounds");
-                    state.desk(visitor.player,visitor.client.packets());
                 })
+                // The default camp's podium reads the champion from the settled round itself, not from a stand-in.
+                .thenWaitUntil(()->f.await(state.crowned(visitor,f.target.profile.id()),"The podium shows the first round's winner"))
+                .thenExecute(()->state.clickChampion(visitor,f.target))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 1 轮成绩")&&state.showing(visitor.client.packets(),"LobbyTarget"),
+                        "Right-clicking the champion opens that round's real score card"))
+                .thenExecute(()->state.desk(visitor.player,visitor.client.packets()))
                 .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 1 轮夺冠")&&state.showing(visitor.client.packets(),"LobbyTarget"),
                         "Record desk opens as a dialog headed by the first round's champion"))
                 .thenExecute(()->{
@@ -469,8 +474,41 @@ public final class FullFlowGameTest {
     static final class State {
         final LobbyRuntimeGameTest.Fixture f; final GameTestHelper test;
         int attacks; long pageTurns, books, shown, targetSeen; String volumeTwo; boolean expectedFailure; java.util.concurrent.CompletableFuture<Void> io;
-        EnderDragonFight fight; UUID oldRound; RoundWorldBundle oldWorlds;
+        EnderDragonFight fight; UUID oldRound; long oldMillis; RoundWorldBundle oldWorlds;
         State(LobbyRuntimeGameTest.Fixture f,GameTestHelper test){this.f=f;this.test=test;}
+        /** The default camp's one podium point. */
+        dev.hardrush.core.lobby.plan.Point podium(){
+            var points=LobbyWorld.open(f.server).plan().points(LobbyFunction.PODIUM);
+            test.assertValueEqual(points.size(),1,"The default camp has one podium");
+            return points.getFirst();
+        }
+        /** The peer is shown {@code champion}'s model on the podium. */
+        boolean crowned(LobbyRuntimeGameTest.Fixture.Peer peer,UUID champion){
+            return PodiumPackets.models(peer.player,peer.client).stream().anyMatch(m->PodiumPackets.profile(peer.client,m.getId()).equals(Optional.of(champion)));
+        }
+        /**
+         * The winner stands on the podium as they won: their skin, their name over "第 1 轮 · time", the sword of the
+         * winning blow in hand. The peer then steps in front of it and right-clicks it like a vanilla client.
+         */
+        void clickChampion(LobbyRuntimeGameTest.Fixture.Peer peer,LobbyRuntimeGameTest.Fixture.Peer winner){
+            var at=LobbyWorld.position(podium());
+            var models=PodiumPackets.models(peer.player,peer.client);
+            test.assertValueEqual(models.size(),1,"One model on the one podium");
+            var model=models.getFirst();
+            test.assertTrue(new Vec3(model.getX(),model.getY(),model.getZ()).distanceToSqr(at)<1e-6,"The model stands on the podium point");
+            test.assertValueEqual(PodiumPackets.profile(peer.client,model.getId()),Optional.of(winner.profile.id()),"Wearing the winner's skin");
+            var texts=PodiumPackets.texts(peer.player,peer.client,winner.profile.id());
+            var subtitle="第 1 轮 · "+dev.hardrush.core.record.RaceTime.format(oldMillis);
+            test.assertTrue(texts.contains(winner.profile.name())&&texts.stream().anyMatch(t->t.startsWith(subtitle))&&texts.stream().noneMatch(t->t.contains("已守擂")),
+                    "The winner's name over the round and its time ("+subtitle+"): "+texts);
+            test.assertTrue(PodiumPackets.worn(peer.client,model.getId()).stream().anyMatch(p->p.getFirst()==EquipmentSlot.MAINHAND&&p.getSecond().is(Items.DIAMOND_SWORD)),
+                    "The sword of the winning blow in hand");
+            move(peer.player,LobbyWorld.open(f.server).holdingLevel(),at.add(0,-1,-2));
+            peer.client.acknowledge();
+            lastDialog=DeskScreens.answers(peer.client.packets());
+            peer.player.connection.handleInteract(new ServerboundInteractPacket(model.getId(),InteractionHand.MAIN_HAND,new Vec3(0,1,0),false));
+            test.assertValueEqual(LobbyInteractions.get(f.server).orElseThrow().lastResult(peer.player).orElseThrow(),LobbyInteractions.Result.ACCEPTED,"The podium takes the right click");
+        }
         void clearClock(){try{var field=TenRoundGameTest.class.getDeclaredField("accelerated");field.setAccessible(true);field.set(null,null);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
         void clearBookRate(UUID player){
             try{var books=f.service("BOOKS",dev.hardrush.core.book.HistoryBookService.class);var field=books.getClass().getDeclaredField("manualTimes");field.setAccessible(true);((Map<?,?>)field.get(books)).remove(player);}
