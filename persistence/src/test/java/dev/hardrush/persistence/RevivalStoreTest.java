@@ -175,7 +175,7 @@ class RevivalStoreTest {
                     new RoundResult(RoundResult.Kind.COMPLETED, human, "persistence lifecycle fixture")));
             var history = fixture.store.roundHistory(fixture.round()).orElseThrow();
             var roster = fixture.store.participantRecords(fixture.round(), 10, 0);
-            String book = String.join("", HistoryBookComposer.compose(history, history.rulesFingerprint(),
+            String book = String.join("", HistoryBookComposer.compose(history,
                     1, 2, roster, List.of()).pages()).replace("\n", "");
             assertTrue(book.contains("进度 2 · 死亡 10 · 复生 10"));
             assertTrue(book.contains("进度 2 · 死亡 11 · 复生 10"));
@@ -269,7 +269,7 @@ class RevivalStoreTest {
         }
         Fixture(Path path, RulesConfig rules) throws Exception {
             this.path = path;
-            store = new SqliteRoundStore(path);
+            store = new SqliteRoundStore(path, "test");
             engine = RoundEngine.create(UUID.randomUUID(), 1, 123, rules, clock);
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round(), -1, 0,
                     RoundSnapshotCodec.encode(engine.committed()), UUID.randomUUID(), "ROUND_CREATED")));
@@ -294,7 +294,7 @@ class RevivalStoreTest {
             var saved = engine.committed();
             store.close();
             clock.millis(500_000);
-            store = new SqliteRoundStore(path);
+            store = new SqliteRoundStore(path, "test");
             engine = RoundEngine.restore(RoundSnapshotCodec.decode(store.load(saved.roundId()).orElseThrow().payload()), clock);
             assertEquals(saved.challengeNanos(), engine.committed().challengeNanos());
             boolean celebrated = saved.result() != null && saved.result().kind() == RoundResult.Kind.COMPLETED;

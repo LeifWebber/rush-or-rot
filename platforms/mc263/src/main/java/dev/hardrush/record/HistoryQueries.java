@@ -18,7 +18,8 @@ public final class HistoryQueries {
         } catch (IllegalArgumentException error) { return CompletableFuture.failedFuture(error); }
     }
     public CompletableFuture<List<ParticipantRecord>> participants(UUID round, int page) { return session.participants(round, PAGE_SIZE + 1, offset(page)); }
-    public CompletableFuture<List<LeaderboardEntry>> leaders(String fingerprint) { return session.leaderboard(fingerprint, 10); }
+    /** The head of the server-wide fastest board. */
+    public CompletableFuture<List<LeaderboardEntry>> leaders() { return session.leaderboard(10, 0); }
     private static int offset(int page) {
         if (page < 1 || page > 10000) throw new IllegalArgumentException("历史页码超出范围");
         return (page - 1) * PAGE_SIZE;
@@ -30,7 +31,7 @@ public final class HistoryQueries {
                 + (row.leaderboardEligible() ? "正常榜" : "保留／待核验");
     }
     public static List<String> details(RoundHistory row) {
-        return List.of(line(row), "种子 " + row.seed() + " · 规则 " + row.rulesFingerprint(),
+        return List.of(line(row), "种子 " + row.seed() + " · 模组版本 " + safe(row.hardrushVersion()),
                 "Minecraft " + row.rules().minecraftVersion() + " · " + row.rules().difficulty() + " · " + row.rules().generationRule(),
                 "胜者UUID " + (row.result().winner() == null ? "无／待核验" : row.result().winner()),
                 "原因 " + safe(row.result().reason()) + " · 计时待核验 " + row.timingUncertain() + " · 首龙归因已核验 " + row.trustedWinner(),
@@ -42,7 +43,7 @@ public final class HistoryQueries {
                 + p.revivalCount() + " · 进度 " + p.advancementCount() + " · 末地 "
                 + (p.firstEndNanos() == null ? "未进入" : RoundTab.duration(p.firstEndNanos()/1_000_000)) + " · " + p.finalRole();
     }
-    public static String leader(LeaderboardEntry row) { return "第 " + row.rank() + " 名 · " + safe(row.winnerName()) + " · "
-            + row.round().challengeMillis() + " ms · 第 " + row.round().sequence() + " 轮"; }
+    public static String leader(LeaderboardEntry row) { return "第 " + row.rank() + " 名 · " + safe(row.playerName()) + " · "
+            + row.challengeMillis() + " ms · 第 " + row.roundSequence() + " 轮 · " + row.playerId(); }
     private static String safe(String text) { return SafeBookText.literal(text, 1024); }
 }

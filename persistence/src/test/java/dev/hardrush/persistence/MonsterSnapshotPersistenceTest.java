@@ -21,12 +21,12 @@ class MonsterSnapshotPersistenceTest {
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, Map.of(id, selected), true, false, null);
         var path = temporary.toRealPath().resolve("monster.sqlite");
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, -1, 0,
                     RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "MONSTER_STOP")));
         }
         var clock = new AtomicLong(999_000_000_000L);
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             var stored = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertEquals(snapshot, stored);
             var engine = RoundEngine.restore(stored, clock::get);
@@ -42,7 +42,7 @@ class MonsterSnapshotPersistenceTest {
             persist(store, engine, stop);
         }
         clock.addAndGet(500_000_000_000L);
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             var engine = RoundEngine.restore(RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()), clock::get);
             var reconnect = engine.proposeOnline(UUID.randomUUID(), id, "Renamed", true);
             persist(store, engine, reconnect);

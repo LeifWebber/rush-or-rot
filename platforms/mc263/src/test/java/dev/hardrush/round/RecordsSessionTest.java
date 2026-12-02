@@ -88,9 +88,12 @@ final class RecordsSessionTest {
             }
             clock.addAndGet(TimeUnit.DAYS.toNanos(2)); // Offline time must not enter results or countdowns.
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertEquals(10, store.history(20, 0).size());
-            assertEquals(10, store.leaderboard(RulesConfig.defaults().withMode(GameMode.NORMAL).fingerprint(), 10).size());
+            // The same player won all ten: the server-wide board lists that player once, with ten credited wins.
+            assertEquals(1, store.leaderboard(10, 0).size());
+            assertEquals(1, store.leaderboardSize());
+            assertEquals(10, store.career(player).orElseThrow().wins());
             for (int i = 0; i < rounds.size(); i++) {
                 assertEquals(1, store.endEntrantCount(rounds.get(i)));
                 assertEquals((i + 1) % 2 == 0, store.ensureAutomaticBookClaim(player, rounds.get(i), 1, 1).delivered());
@@ -109,7 +112,7 @@ final class RecordsSessionTest {
             assertThrows(IllegalStateException.class, session::close);
             assertFalse(request.isDone(), "Main-thread callback was deliberately not drained during shutdown");
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertFalse(RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).cleanShutdown());
         }
     }
@@ -117,7 +120,7 @@ final class RecordsSessionTest {
     private Path seed(String name) throws Exception {
         Path database = directory.toRealPath().resolve(name);
         var rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             store.savePendingRules(rules.encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
         }
         return database;

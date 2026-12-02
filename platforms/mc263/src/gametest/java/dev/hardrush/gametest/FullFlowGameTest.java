@@ -432,7 +432,7 @@ public final class FullFlowGameTest {
             var db=f.server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve(dev.hardrush.storage.RoundStoragePaths.DATABASE);
             var rules=f.round().rules();
             io=java.util.concurrent.CompletableFuture.runAsync(()->{
-                try(var store=new dev.hardrush.persistence.SqliteRoundStore(db)){
+                try(var store=new dev.hardrush.persistence.SqliteRoundStore(db, "test")){
                     for(int index=0;index<22;index++){
                         var id=UUID.randomUUID();var participants=new LinkedHashMap<UUID,Participant>();
                         for(int n=0;n<42;n++){var p=new Participant(UUID.randomUUID(),"PageFixture"+n,ParticipantRole.HUMAN_ACTIVE,false,false,0,0,1,false);participants.put(p.id(),p);}

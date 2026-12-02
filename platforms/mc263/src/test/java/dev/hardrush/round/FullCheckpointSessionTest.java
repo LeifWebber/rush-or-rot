@@ -22,7 +22,7 @@ class FullCheckpointSessionTest {
         root = root.toRealPath();
         var database = root.toRealPath().resolve("rounds.sqlite");
         var player = UUID.randomUUID(); var round = running(player, false);
-        try (var store = new SqliteRoundStore(database)) { write(store, round); }
+        try (var store = new SqliteRoundStore(database, "test")) { write(store, round); }
         var callbacks = new LinkedBlockingQueue<Runnable>(); var clock = new AtomicLong();
         try (var session = new RoundSession(database, clock::get, callbacks::add, (message, error) -> {}, true, "自动恢复完整保存点")) {
             pump(callbacks, () -> session.state() != RoundSession.State.OPENING);
@@ -62,7 +62,7 @@ class FullCheckpointSessionTest {
 
     @Test void failedRestoreReasonCannotAccidentallyUnlockEvenACleanPartialReplacement() throws Exception {
         var database = root.toRealPath().resolve("rounds.sqlite"); var round = running(UUID.randomUUID(), true);
-        try (var store = new SqliteRoundStore(database)) { write(store, round); }
+        try (var store = new SqliteRoundStore(database, "test")) { write(store, round); }
         var callbacks = new LinkedBlockingQueue<Runnable>();
         try (var session = new RoundSession(database, () -> 0, callbacks::add, (message, error) -> {}, false, "保存点文件损坏")) {
             pump(callbacks, () -> session.state() != RoundSession.State.OPENING);
@@ -75,7 +75,7 @@ class FullCheckpointSessionTest {
 
     @Test void onlineReloadKeepsSessionBindingsAndPersistsRecoveryAuditBeforeUnlock() throws Exception {
         var database = root.toRealPath().resolve("rounds.sqlite"); var round = running(UUID.randomUUID(), false);
-        try (var store = new SqliteRoundStore(database)) { write(store, round); }
+        try (var store = new SqliteRoundStore(database, "test")) { write(store, round); }
         var callbacks = new LinkedBlockingQueue<Runnable>();
         try (var session = new RoundSession(database, () -> 0, callbacks::add)) {
             pump(callbacks, () -> session.state() != RoundSession.State.OPENING);
@@ -86,7 +86,7 @@ class FullCheckpointSessionTest {
             session.reloadOnlineCheckpoint(round, "console:test", 1234);
             assertEquals(RoundPhase.RUNNING, session.snapshot().orElseThrow().phase());
             assertTrue(session.competitionLocked());
-            try (var store = new SqliteRoundStore(database)) {
+            try (var store = new SqliteRoundStore(database, "test")) {
                 var rows = store.audits(round.roundId(), 20, 0);
                 assertEquals(1, rows.size()); assertEquals("RECOVER_CHECKPOINT", rows.getFirst().action());
                 assertTrue(SqliteRoundStore.inspectLatest(database).orElseThrow().timingUncertain());

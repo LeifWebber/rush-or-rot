@@ -37,7 +37,7 @@ class FullCheckpointTest {
         Files.writeString(root.resolve("hardrush/profiles/" + player + "/transition.bin"), "profile-before");
         Files.createDirectories(root.resolve("players/data"));
         Files.writeString(root.resolve("players/data/" + player + ".dat"), "inventory-before");
-        try (var store = new SqliteRoundStore(database)) { commit(store, initial, -1); }
+        try (var store = new SqliteRoundStore(database, "test")) { commit(store, initial, -1); }
     }
 
     @Test void completeImageRollsWorldPlayersJournalAndWalBackTogetherAndKeepsCrashOriginals() throws Exception {
@@ -45,7 +45,7 @@ class FullCheckpointTest {
         Files.writeString(world(), "world-after");
         Files.writeString(root.resolve("players/data/" + player + ".dat"), "inventory-after");
         Files.writeString(root.resolve("hardrush/profiles/" + player + "/transition.bin"), "profile-after");
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             commit(store, snapshot(round, 1, false, null), 0);
             // Keep a live WAL reader attached across restore eligibility inspection, then close before swaps.
             assertEquals(1, SqliteRoundStore.inspectLatest(database).orElseThrow().version());
@@ -103,7 +103,7 @@ class FullCheckpointTest {
 
     @Test void onlineSearchSkipsDamagedNewestPointWithoutChangingLiveFiles() throws Exception {
         Path older = save();
-        try (var store = new SqliteRoundStore(database)) { commit(store, snapshot(round, 1, false, null), 0); }
+        try (var store = new SqliteRoundStore(database, "test")) { commit(store, snapshot(round, 1, false, null), 0); }
         initial = snapshot(round, 1, false, null);
         Path newer = save();
         Files.writeString(newer.resolve("data").resolve(root.relativize(world())), "damaged newest");
@@ -144,7 +144,7 @@ class FullCheckpointTest {
         save();
         var point = checkpoints.search(initial, java.util.Set.of()).candidates().getFirst();
         var victory = new RoundResult(RoundResult.Kind.COMPLETED, player, "durable terminal before callback failure");
-        try (var store = new SqliteRoundStore(database)) { commit(store, snapshot(round, 1, false, victory), 0); }
+        try (var store = new SqliteRoundStore(database, "test")) { commit(store, snapshot(round, 1, false, victory), 0); }
         assertThrows(Exception.class, () -> checkpoints.restoreCandidate(point, initial));
         assertTrue(checkpoints.search(initial, java.util.Set.of()).candidates().isEmpty());
         assertEquals(victory, SqliteRoundStore.inspectLatest(database).orElseThrow().result());
@@ -153,7 +153,7 @@ class FullCheckpointTest {
     @Test void cleanStopDoesNotRollBackOrDependOnCheckpointIntegrity() throws Exception {
         Path image = save();
         Files.delete(image.resolve("complete.properties"));
-        try (var store = new SqliteRoundStore(database)) { commit(store, snapshot(round, 1, true, null), 0); }
+        try (var store = new SqliteRoundStore(database, "test")) { commit(store, snapshot(round, 1, true, null), 0); }
         Files.writeString(world(), "latest-clean-world");
         var result = checkpoints.restore();
         assertFalse(result.restored()); assertEquals("", result.message());
@@ -164,11 +164,11 @@ class FullCheckpointTest {
     @Test void previousRoundAndCommittedVictoryCannotBeRewound() throws Exception {
         save();
         var victory = new RoundResult(RoundResult.Kind.COMPLETED, player, "verified dragon");
-        try (var store = new SqliteRoundStore(database)) { commit(store, snapshot(round, 1, false, victory), 0); }
+        try (var store = new SqliteRoundStore(database, "test")) { commit(store, snapshot(round, 1, false, victory), 0); }
         assertFalse(checkpoints.restore().restored());
         assertEquals(victory, SqliteRoundStore.inspectLatest(database).orElseThrow().result());
         UUID next = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database)) { commit(store, snapshot(next, 0, false, null), -1); }
+        try (var store = new SqliteRoundStore(database, "test")) { commit(store, snapshot(next, 0, false, null), -1); }
         var result = checkpoints.restore();
         assertFalse(result.restored()); assertTrue(result.message().contains("跨轮"), result.message());
         assertEquals(next, SqliteRoundStore.inspectLatest(database).orElseThrow().roundId());
@@ -197,7 +197,7 @@ class FullCheckpointTest {
         Path trusted = save();
         var reuse = stage();
         assertEquals(4, reuse.reused(), "three dimensions and the world manifest are unchanged");
-        try (var store = new SqliteRoundStore(database)) { store.exportCheckpoint(checkpoints.database(reuse.pending())); }
+        try (var store = new SqliteRoundStore(database, "test")) { store.exportCheckpoint(checkpoints.database(reuse.pending())); }
         checkpoints.complete(reuse, Map.of());
         Path reused = reuse.pending();
         Path saved = reused.resolve("data").resolve(root.relativize(world()));
@@ -210,10 +210,10 @@ class FullCheckpointTest {
         Files.setLastModifiedTime(world(), java.nio.file.attribute.FileTime.fromMillis(old - 60_000));
         var changed = stage();
         assertEquals(3, changed.reused());
-        try (var store = new SqliteRoundStore(database)) { store.exportCheckpoint(checkpoints.database(changed.pending())); }
+        try (var store = new SqliteRoundStore(database, "test")) { store.exportCheckpoint(checkpoints.database(changed.pending())); }
         checkpoints.complete(changed, Map.of());
         Files.writeString(world(), "world-after-crash");
-        try (var store = new SqliteRoundStore(database)) { commit(store, snapshot(round, 1, false, null), 0); }
+        try (var store = new SqliteRoundStore(database, "test")) { commit(store, snapshot(round, 1, false, null), 0); }
         assertTrue(checkpoints.restore().restored());
         assertEquals("world-change-overworld", Files.readString(world()));
     }
@@ -226,13 +226,13 @@ class FullCheckpointTest {
         Files.writeString(latest.resolve("data").resolve(root.relativize(world())), "truncated");
         var damaged = stage();
         assertEquals(1, damaged.reused());
-        try (var store = new SqliteRoundStore(database)) { store.exportCheckpoint(checkpoints.database(damaged.pending())); }
+        try (var store = new SqliteRoundStore(database, "test")) { store.exportCheckpoint(checkpoints.database(damaged.pending())); }
         assertThrows(java.io.IOException.class, () -> checkpoints.complete(damaged, Map.of()));
         checkpoints.discardIncomplete(damaged.pending());
         assertEquals(latest.getFileName().toString(), Files.readString(root.resolve("hardrush/full-checkpoints/latest")).strip());
         var full = checkpoints.stage(checkpoints.begin(), initial, Long.MAX_VALUE, false);
         assertEquals(0, full.reused());
-        try (var store = new SqliteRoundStore(database)) { store.exportCheckpoint(checkpoints.database(full.pending())); }
+        try (var store = new SqliteRoundStore(database, "test")) { store.exportCheckpoint(checkpoints.database(full.pending())); }
         checkpoints.complete(full, Map.of());
         assertEquals("world-before-overworld", Files.readString(full.pending().resolve("data").resolve(root.relativize(world()))));
     }
@@ -245,7 +245,7 @@ class FullCheckpointTest {
         var excluded = new Participant(player, "ResumeHuman", retainedRole, true, false, 700, 0, 1, false);
         var latest = new RoundSnapshot(round, 1, 123, 1, initial.rules(), RoundPhase.RUNNING, PauseReason.NO_ONLINE_HUMANS,
                 900, 0, Map.of(player, excluded), false, false, null);
-        try (var store = new SqliteRoundStore(database)) { commit(store, latest, 0); }
+        try (var store = new SqliteRoundStore(database, "test")) { commit(store, latest, 0); }
         var result = checkpoints.restore();
         assertFalse(result.restored()); assertTrue(result.message().contains("资格取消"), result.message());
         assertEquals(retainedRole, SqliteRoundStore.inspectLatest(database).orElseThrow().participants().get(player).role());
@@ -260,7 +260,7 @@ class FullCheckpointTest {
 
     private Path save() throws Exception {
         Path image = checkpoints.begin();
-        try (var store = new SqliteRoundStore(database)) { store.exportCheckpoint(checkpoints.database(image)); }
+        try (var store = new SqliteRoundStore(database, "test")) { store.exportCheckpoint(checkpoints.database(image)); }
         checkpoints.publish(image, initial, Long.MAX_VALUE);
         return image;
     }

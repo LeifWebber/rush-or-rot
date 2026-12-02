@@ -390,7 +390,7 @@ public final class TotemSaveGameTest {
                 var path = directory.resolve("round.sqlite");
                 var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                         100, 0, players, true, false, null);
-                try (var store = new SqliteRoundStore(path)) {
+                try (var store = new SqliteRoundStore(path, "test")) {
                     if (store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"))
                             != CommitResult.APPLIED) throw new IllegalStateException("Fixture round not stored");
                 }

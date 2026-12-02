@@ -21,15 +21,14 @@ final class SqliteAdminIndex {
     private final Connection connection;
     SqliteAdminIndex(Connection connection) { this.connection = connection; }
 
-    void migrate() throws SQLException {
-        boolean editionPresent = false;
-        try (var statement = connection.createStatement(); var rows = statement.executeQuery("PRAGMA table_info(history_rounds)")) {
-            while (rows.next()) if ("edition".equals(rows.getString("name"))) editionPresent = true;
-        }
+    /** Administrator ledger tables in dependency order, children first; schema 6 drops and rebuilds them. */
+    static final java.util.List<String> TABLES = java.util.List.of("history_revisions", "history_originals", "admin_audits");
+
+    /** Creates the schema 6 administrator tables after the record tables; the caller has dropped earlier ones. */
+    void create() throws SQLException {
         try (var sql = connection.createStatement()) {
-            if (!editionPresent) sql.execute("ALTER TABLE history_rounds ADD COLUMN edition INTEGER NOT NULL DEFAULT 1 CHECK(edition BETWEEN 1 AND 1001)");
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS admin_audits (
+                CREATE TABLE admin_audits (
                   sequence INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT NOT NULL UNIQUE,
                   round_id TEXT REFERENCES round_snapshots(round_id), actor TEXT NOT NULL, action TEXT NOT NULL,
                   reason TEXT NOT NULL, before_value TEXT NOT NULL, after_value TEXT NOT NULL,
@@ -37,22 +36,19 @@ final class SqliteAdminIndex {
                   audit_digest BLOB NOT NULL CHECK(length(audit_digest)=32),
                   write_digest BLOB NOT NULL CHECK(length(write_digest)=32))
                 """);
-            sql.execute("CREATE INDEX IF NOT EXISTS admin_audits_by_round ON admin_audits(round_id,sequence)");
+            sql.execute("CREATE INDEX admin_audits_by_round ON admin_audits(round_id,sequence)");
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS history_originals (
+                CREATE TABLE history_originals (
                   round_id TEXT PRIMARY KEY REFERENCES history_rounds(round_id), payload BLOB NOT NULL,
                   trusted_winner INTEGER NOT NULL CHECK(trusted_winner IN (0,1)),
                   payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32))
                 """);
             sql.execute("""
-                INSERT OR IGNORE INTO history_originals SELECT round_id,payload,trusted_winner,payload_digest FROM history_rounds
-                """);
-            sql.execute("""
-                CREATE TRIGGER IF NOT EXISTS capture_history_original AFTER INSERT ON history_rounds
+                CREATE TRIGGER capture_history_original AFTER INSERT ON history_rounds
                 BEGIN INSERT INTO history_originals VALUES (NEW.round_id,NEW.payload,NEW.trusted_winner,NEW.payload_digest); END
                 """);
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS history_revisions (
+                CREATE TABLE history_revisions (
                   operation_id TEXT PRIMARY KEY REFERENCES admin_audits(operation_id),
                   round_id TEXT NOT NULL REFERENCES history_originals(round_id), edition INTEGER NOT NULL CHECK(edition BETWEEN 2 AND 1001),
                   payload BLOB NOT NULL, write_digest BLOB NOT NULL CHECK(length(write_digest)=32),
@@ -60,7 +56,6 @@ final class SqliteAdminIndex {
                   after_digest BLOB NOT NULL CHECK(length(after_digest)=32),
                   UNIQUE(round_id,edition))
                 """);
-            sql.execute("PRAGMA user_version=5");
         }
     }
 
@@ -136,6 +131,7 @@ final class SqliteAdminIndex {
     Original verifyProjection(RoundHistory history) throws SQLException {
         Original original = original(history.roundId());
         byte[] payload = original.payload(); boolean trusted = original.trusted(); long edition = 1;
+        HistoryRevision.Action latest = null;
         byte[] beforeDigest = RecordEncoding.historyDigest(payload, trusted);
         try (var statement = connection.prepareStatement("""
             SELECT revisions.*,audits.actor,audits.action,audits.reason,audits.before_value,audits.after_value,
@@ -153,6 +149,7 @@ final class SqliteAdminIndex {
                     HistoryRevision request;
                     try { request = RecordEncoding.revision(requestPayload); }
                     catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history revision", invalid); }
+                    latest = request.action();
                     if (request.expectedEdition() != edition || rows.getLong("edition") != edition + 1
                             || !request.roundId().equals(history.roundId())
                             || !request.operationId().toString().equals(rows.getString("operation_id"))
@@ -175,11 +172,15 @@ final class SqliteAdminIndex {
                 || !history.rules().equals(snapshot.rules()) || !history.result().equals(snapshot.result())
                 || history.challengeNanos() != snapshot.challengeNanos() || history.timingUncertain() != snapshot.timingUncertain()
                 || history.trustedWinner() != trusted) throw new SQLException("History projection does not match its audited revisions");
-        try (var statement = connection.prepareStatement("SELECT payload,payload_digest FROM history_rounds WHERE round_id=?")) {
+        // Winner credit (wins, champion): a completion whose winner is trusted, or named by the latest revision as a CORRECT.
+        boolean credited = snapshot.result().kind() == dev.hardrush.core.round.RoundResult.Kind.COMPLETED
+                && snapshot.result().winner() != null && (trusted || latest == HistoryRevision.Action.CORRECT);
+        try (var statement = connection.prepareStatement("SELECT payload,payload_digest,credited_winner FROM history_rounds WHERE round_id=?")) {
             statement.setString(1, history.roundId().toString());
             try (var rows = statement.executeQuery()) {
                 if (!rows.next() || !Arrays.equals(payload, rows.getBytes("payload"))) throw new SQLException("Revised history payload mismatch");
                 digest(beforeDigest, rows.getBytes("payload_digest"), "Revised history digest");
+                if (rows.getBoolean("credited_winner") != credited) throw new SQLException("History winner credit does not match its revisions");
             }
         }
         return original;
@@ -205,13 +206,18 @@ final class SqliteAdminIndex {
         }
         var snapshot = RoundSnapshotCodec.decode(payload);
         boolean eligible = trusted && !snapshot.timingUncertain();
+        UUID winner = snapshot.result().winner();
+        // This revision is now the latest: a verified or corrected completion credits its winner.
+        boolean credited = snapshot.result().kind() == dev.hardrush.core.round.RoundResult.Kind.COMPLETED && winner != null
+                && (trusted || request.action() == HistoryRevision.Action.CORRECT);
         try (var statement = connection.prepareStatement("""
-            UPDATE history_rounds SET challenge_millis=?,eligible=?,trusted_winner=?,payload=?,payload_digest=?,edition=?
-            WHERE round_id=? AND edition=?
+            UPDATE history_rounds SET challenge_millis=?,eligible=?,trusted_winner=?,payload=?,payload_digest=?,edition=?,
+            winner_id=?,credited_winner=? WHERE round_id=? AND edition=?
             """)) {
             statement.setLong(1, snapshot.challengeMillis()); statement.setBoolean(2, eligible); statement.setBoolean(3, trusted);
             statement.setBytes(4, payload); statement.setBytes(5, afterDigest); statement.setLong(6, edition);
-            statement.setString(7, request.roundId().toString()); statement.setLong(8, request.expectedEdition());
+            statement.setString(7, winner == null ? null : winner.toString()); statement.setBoolean(8, credited);
+            statement.setString(9, request.roundId().toString()); statement.setLong(10, request.expectedEdition());
             if (statement.executeUpdate() != 1) throw new SQLException("History edition changed inside its transaction");
         }
     }

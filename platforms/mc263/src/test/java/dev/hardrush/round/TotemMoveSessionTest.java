@@ -100,7 +100,7 @@ class TotemMoveSessionTest {
                 new LooseTotem(victim, 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), 0, DROPPED)));
         var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null, totems);
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             store.savePendingRules(rules.encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE")));
         }

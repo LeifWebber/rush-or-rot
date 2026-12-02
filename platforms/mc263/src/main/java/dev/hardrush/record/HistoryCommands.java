@@ -31,9 +31,7 @@ public final class HistoryCommands {
                 .then(Commands.argument("round", StringArgumentType.word())
                         .executes(context -> detail(context.getSource(), sessions, StringArgumentType.getString(context, "round"), false))))
             .then(Commands.literal("leaderboard")
-                .executes(context -> leaderboard(context.getSource(), sessions, null))
-                .then(Commands.argument("fingerprint", StringArgumentType.word())
-                        .executes(context -> leaderboard(context.getSource(), sessions, StringArgumentType.getString(context, "fingerprint")))))
+                .executes(context -> leaderboard(context.getSource(), sessions)))
             .then(Commands.literal("participants")
                 .then(Commands.argument("round", StringArgumentType.word())
                         .executes(context -> participants(context.getSource(), sessions, StringArgumentType.getString(context, "round"), 1))
@@ -85,14 +83,12 @@ public final class HistoryCommands {
         });
         return 0;
     }
-    private static int leaderboard(CommandSourceStack source, Function<MinecraftServer, RoundSession> sessions, String input) {
+    private static int leaderboard(CommandSourceStack source, Function<MinecraftServer, RoundSession> sessions) {
         var session = session(source, sessions);
-        if (session == null || session.snapshot().isEmpty()) return 0;
-        String fingerprint = input == null ? session.snapshot().orElseThrow().rules().fingerprint() : input;
-        if (!fingerprint.matches("[0-9a-f]{64}")) { source.sendFailure(Component.literal("请输入完整64位规则指纹。")); return 0; }
-        new HistoryQueries(session).leaders(fingerprint).whenComplete((rows, error) -> {
+        if (session == null) return 0;
+        new HistoryQueries(session).leaders().whenComplete((rows, error) -> {
             if (error != null) { failed(source); return; }
-            say(source, "规则榜（最多10条）" + fingerprint);
+            say(source, "全服最快通关榜（每人最快一次，最多10条）");
             if (rows.isEmpty()) say(source, "暂无已核验通关成绩。");
             for (var row : rows) say(source, HistoryQueries.leader(row));
         });

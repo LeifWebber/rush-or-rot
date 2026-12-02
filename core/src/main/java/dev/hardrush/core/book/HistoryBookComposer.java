@@ -25,19 +25,17 @@ public final class HistoryBookComposer {
         return Math.max(1, (int) ((participantCount + PARTICIPANTS_PER_VOLUME - 1) / PARTICIPANTS_PER_VOLUME));
     }
 
-    public static BookPort.Book compose(RoundHistory history, String currentRulesFingerprint,
+    public static BookPort.Book compose(RoundHistory history,
             int volume, long participantCount, List<ParticipantRecord> participants,
             List<LeaderboardEntry> leaderboard) {
-        return compose(history, currentRulesFingerprint, volume, participantCount, participants, leaderboard, Optional.empty());
+        return compose(history, volume, participantCount, participants, leaderboard, Optional.empty());
     }
 
-    public static BookPort.Book compose(RoundHistory history, String currentRulesFingerprint,
+    /** {@code leaderboard} is the head of the server-wide fastest board, at most {@link #LEADERBOARD_SIZE} players. */
+    public static BookPort.Book compose(RoundHistory history,
             int volume, long participantCount, List<ParticipantRecord> participants,
             List<LeaderboardEntry> leaderboard, Optional<ParticipantRecord> winnerRecord) {
         Objects.requireNonNull(history, "history");
-        if (currentRulesFingerprint == null || !currentRulesFingerprint.matches("[a-f0-9]{64}")) {
-            throw new IllegalArgumentException("Invalid leaderboard fingerprint");
-        }
         int volumes = volumeCount(participantCount);
         if (volume < 1 || volume > volumes || participants.size() > PARTICIPANTS_PER_VOLUME
                 || leaderboard.size() > LEADERBOARD_SIZE) throw new IllegalArgumentException("Invalid book volume");
@@ -64,14 +62,11 @@ public final class HistoryBookComposer {
                     + "\n用时：" + duration(history.challengeMillis()) + "\n胜者：" + winner
                     + (completed ? "\n成绩：" + (history.leaderboardEligible() ? "有效" : "有待管理员核实") : "")
                     + "\n" + RoundResultText.reason(history.result()));
-            paragraphs.add("当前规则下的前 10 名\n用时相同并列；有待核实的成绩不入榜");
+            paragraphs.add("全服最快通关榜 · 前 10 名\n每人只计最快一次；用时相同并列；有待核实的成绩不入榜");
             if (leaderboard.isEmpty()) paragraphs.add("还没有通关成绩");
             for (LeaderboardEntry entry : leaderboard) {
-                if (!entry.round().rulesFingerprint().equals(currentRulesFingerprint) || !entry.round().leaderboardEligible()) {
-                    throw new IllegalArgumentException("Leaderboard crossed rules or unverified result");
-                }
-                paragraphs.add("#" + entry.rank() + " " + SafeBookText.literal(entry.winnerName(), 64)
-                        + "\n第 " + entry.round().sequence() + " 轮 · " + duration(entry.round().challengeMillis()));
+                paragraphs.add("#" + entry.rank() + " " + SafeBookText.literal(entry.playerName(), 64)
+                        + "\n第 " + entry.roundSequence() + " 轮 · " + duration(entry.challengeMillis()));
             }
         }
         paragraphs.add("参赛名单 " + (participantCount == 0 ? "0" : (offset + 1) + "～" + (offset + participants.size()))

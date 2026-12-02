@@ -21,7 +21,9 @@ import java.util.UUID;
 
 /** Durable, Minecraft-independent storage. Calls serialize on one connection and may block for IO. */
 public final class SqliteRoundStore implements AutoCloseable {
-    public static final int SCHEMA_VERSION = 5;
+    public static final int SCHEMA_VERSION = 6;
+    /** The oldest schema {@link #inspectLatest} reads: its round, event, evidence and terminal tables match today's. */
+    static final int INSPECTABLE_SCHEMA_VERSION = 3;
     public static final int DEFAULT_BUSY_TIMEOUT_MILLIS = 1_000;
 
     private final Path databasePath;
@@ -29,15 +31,24 @@ public final class SqliteRoundStore implements AutoCloseable {
     private final SqliteRecordIndex records;
     private final SqliteAdminIndex admins;
 
-    public SqliteRoundStore(Path databasePath) throws IOException, SQLException {
-        this(databasePath, DEFAULT_BUSY_TIMEOUT_MILLIS);
+    /** {@code hardrushVersion} is the running mod version, recorded on every round this store settles. */
+    public SqliteRoundStore(Path databasePath, String hardrushVersion) throws IOException, SQLException {
+        this(databasePath, DEFAULT_BUSY_TIMEOUT_MILLIS, hardrushVersion);
     }
 
-    public SqliteRoundStore(Path databasePath, int busyTimeoutMillis) throws IOException, SQLException {
-        this(databasePath, busyTimeoutMillis, false);
+    public SqliteRoundStore(Path databasePath, int busyTimeoutMillis, String hardrushVersion) throws IOException, SQLException {
+        this(databasePath, busyTimeoutMillis, false, validVersion(hardrushVersion));
     }
 
-    private SqliteRoundStore(Path databasePath, int busyTimeoutMillis, boolean readOnly) throws IOException, SQLException {
+    private static String validVersion(String version) {
+        Objects.requireNonNull(version, "hardrushVersion");
+        if (version.isBlank() || version.length() > RoundHistory.MAX_VERSION_LENGTH || version.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Invalid HardRush version");
+        }
+        return version;
+    }
+
+    private SqliteRoundStore(Path databasePath, int busyTimeoutMillis, boolean readOnly, String hardrushVersion) throws IOException, SQLException {
         if (busyTimeoutMillis < 0) throw new IllegalArgumentException("Negative busy timeout");
         this.databasePath = SafeDatabasePath.prepare(Objects.requireNonNull(databasePath, "databasePath"));
         var config = new SQLiteConfig();
@@ -46,13 +57,15 @@ public final class SqliteRoundStore implements AutoCloseable {
         // Fabric/Knot can initialize the store before JDBC's service loader sees the mod class loader.
         // Connect directly through the bundled driver instead of depending on TCCL/SPI registration order.
         connection = new org.sqlite.JDBC().connect("jdbc:sqlite:" + this.databasePath, config.toProperties());
-        records = new SqliteRecordIndex(connection);
+        records = new SqliteRecordIndex(connection, hardrushVersion);
         admins = new SqliteAdminIndex(connection);
         try {
             var version = schemaVersion();
             if (version > SCHEMA_VERSION) throw new SQLException("Database schema is newer than this build: " + version);
             if (readOnly) {
-                if (version != SCHEMA_VERSION) throw new SQLException("Checkpoint inspection requires the current database schema");
+                // Inspection reads only round state, events, evidence and terminals, unchanged since schema 3: a database
+                // or checkpoint written before a record-schema upgrade stays inspectable, and opening it writable migrates it.
+                if (version < INSPECTABLE_SCHEMA_VERSION) throw new SQLException("Checkpoint inspection requires schema 3 or newer");
                 return;
             }
             try (var statement = connection.createStatement()) {
@@ -71,8 +84,8 @@ public final class SqliteRoundStore implements AutoCloseable {
                 if (lockedVersion == 0) migrateInitialSchema();
                 if (schemaVersion() == 1) migrateEvidenceSchema();
                 if (schemaVersion() == 2) migrateTerminalSchema();
-                if (schemaVersion() == 3) migrateRecordSchema();
-                if (schemaVersion() == 4) admins.migrate();
+                int recordVersion = schemaVersion();
+                if (recordVersion >= 3 && recordVersion < SCHEMA_VERSION) migrateRecordSchema();
                 return null;
             });
         } catch (SQLException | RuntimeException | Error failure) {
@@ -86,7 +99,7 @@ public final class SqliteRoundStore implements AutoCloseable {
         if (!java.nio.file.Files.isRegularFile(database, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("比赛数据库缺失，禁止创建空库代替恢复");
         }
-        try (var store = new SqliteRoundStore(database, DEFAULT_BUSY_TIMEOUT_MILLIS, true)) {
+        try (var store = new SqliteRoundStore(database, DEFAULT_BUSY_TIMEOUT_MILLIS, true, null)) {
             store.checkIntegrity();
             return store.latest().map(data -> RoundSnapshotCodec.decode(data.payload()));
         }
@@ -122,7 +135,9 @@ public final class SqliteRoundStore implements AutoCloseable {
         if (terminal.isPresent()) preserveTerminal(write, terminal.orElseThrow());
         else if (current.isPresent()) preserveLegacyTerminal(write, current.orElseThrow());
         insertSnapshot(write, digest);
-        records.index(write, false);
+        // Only the write that first carries a result settles history: a round whose result predates the schema 6
+        // rebuild stays out of history instead of being indexed late without its first-dragon trust.
+        records.index(write, false, current.isEmpty() || !hasResult(current.orElseThrow()));
         return CommitResult.APPLIED;
     }
 
@@ -193,9 +208,22 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    /** First-dragon evidence, original SETTLING snapshot and unique terminal row share one CAS transaction. */
+    private static boolean hasResult(SnapshotData current) {
+        try { return RoundSnapshotCodec.decode(current.payload()).result() != null; }
+        catch (IllegalArgumentException opaqueLegacyPayload) { return false; }
+    }
+
     public synchronized CommitResult commitTerminal(SnapshotWrite write, EvidenceWrite evidence,
                                                     UUID firstDragonId) throws SQLException {
+        return commitTerminal(write, evidence, firstDragonId, null);
+    }
+
+    /**
+     * First-dragon evidence, original SETTLING snapshot and unique terminal row share one CAS transaction.
+     * {@code winnerLook} (nullable) is stored with it only when the result names that player as the winner.
+     */
+    public synchronized CommitResult commitTerminal(SnapshotWrite write, EvidenceWrite evidence,
+                                                    UUID firstDragonId, WinnerLook winnerLook) throws SQLException {
         Objects.requireNonNull(write); Objects.requireNonNull(evidence); Objects.requireNonNull(firstDragonId);
         RoundSnapshot settling = validateTerminalTags(write, evidence, firstDragonId);
         checkOpenPath();
@@ -234,7 +262,11 @@ public final class SqliteRoundStore implements AutoCloseable {
                 statement.setBytes(5, write.payload()); statement.setBytes(6, WriteDigest.payload(write.payload()));
                 statement.executeUpdate();
             }
-            records.index(write, true);
+            // The terminal row precedes indexing, so the freeze sees this round's first dragon.
+            records.index(write, true, true);
+            if (winnerLook != null && winnerLook.playerId().equals(settling.result().winner())) {
+                records.saveWinnerLook(write.roundId(), winnerLook);
+            }
             return CommitResult.APPLIED;
         });
     }
@@ -261,9 +293,60 @@ public final class SqliteRoundStore implements AutoCloseable {
     public synchronized List<RoundHistory> history(int limit, int offset) throws SQLException {
         checkOpenPath(); var values = records.histories(limit, offset); for (var value : values) verifyHistory(value); return values;
     }
-    public synchronized List<LeaderboardEntry> leaderboard(String rulesFingerprint, int limit) throws SQLException {
-        checkOpenPath(); var values = records.leaderboard(rulesFingerprint, limit);
-        for (var value : values) verifyHistory(value.round()); return values;
+    /** The server-wide fastest board, one entry per player, in rank order. */
+    public synchronized List<LeaderboardEntry> leaderboard(int limit, int offset) throws SQLException {
+        checkOpenPath(); return verified(records.leaderboard(limit, offset, false));
+    }
+    /** Players on the board. */
+    public synchronized long leaderboardSize() throws SQLException {
+        checkOpenPath(); return records.leaderboardSize();
+    }
+    /** All first places on the board (tied record holders included), bounded like any list query. */
+    public synchronized List<LeaderboardEntry> recordHolders() throws SQLException {
+        checkOpenPath(); return verified(records.leaderboard(1000, 0, true));
+    }
+    private List<LeaderboardEntry> verified(List<SqliteRecordIndex.Ranked> rows) throws SQLException {
+        var result = new ArrayList<LeaderboardEntry>();
+        for (var row : rows) { verifyHistory(row.round()); result.add(row.entry()); }
+        return List.copyOf(result);
+    }
+    public synchronized Optional<ChampionRecord> currentChampion() throws SQLException {
+        checkOpenPath(); var value = records.currentChampion();
+        if (value.isPresent()) verifyHistory(value.orElseThrow().round());
+        return value.map(SqliteRecordIndex.Champion::champion);
+    }
+    public synchronized Optional<CareerRecord> career(UUID playerId) throws SQLException {
+        Objects.requireNonNull(playerId); checkOpenPath(); var value = records.career(playerId);
+        if (value.isPresent() && value.orElseThrow().best().isPresent()) verifyHistory(value.orElseThrow().best().orElseThrow());
+        return value.map(SqliteRecordIndex.Career::career);
+    }
+    /** Titles of a settled round; empty while the round is unsettled. */
+    public synchronized List<RoundHighlight> highlights(UUID roundId) throws SQLException {
+        Objects.requireNonNull(roundId); checkOpenPath();
+        var history = records.history(roundId); if (history.isPresent()) verifyHistory(history.orElseThrow());
+        return records.highlights(roundId);
+    }
+    /**
+     * Keeps the first skin seen for a participant of a stored round ("as entered"); later calls are DUPLICATE and an
+     * unknown round is STALE. Texts over {@link ParticipantProfile#MAX_TEXT_BYTES} are stored as absent.
+     */
+    public synchronized CommitResult recordParticipantProfile(UUID roundId, UUID playerId, String skinValue,
+                                                              String skinSignature) throws SQLException {
+        Objects.requireNonNull(roundId); Objects.requireNonNull(playerId); checkOpenPath();
+        return transaction(() -> {
+            if (loadInternal(roundId).isEmpty()) return CommitResult.STALE;
+            return records.recordProfile(roundId, playerId, skinValue, skinSignature) ? CommitResult.APPLIED : CommitResult.DUPLICATE;
+        });
+    }
+    public synchronized List<ParticipantProfile> participantProfiles(UUID roundId) throws SQLException {
+        Objects.requireNonNull(roundId); checkOpenPath(); return records.profiles(roundId);
+    }
+    /** The player's skin from the most recent round that recorded one, for avatars outside a round. */
+    public synchronized Optional<ParticipantProfile> latestProfile(UUID playerId) throws SQLException {
+        Objects.requireNonNull(playerId); checkOpenPath(); return records.latestProfile(playerId);
+    }
+    public synchronized Optional<WinnerLook> winnerLook(UUID roundId) throws SQLException {
+        Objects.requireNonNull(roundId); checkOpenPath(); return records.winnerLook(roundId);
     }
     public synchronized List<ParticipantRecord> participantRecords(UUID roundId, int limit, int offset) throws SQLException {
         Objects.requireNonNull(roundId); checkOpenPath(); return records.participants(roundId, limit, offset);
@@ -324,19 +407,28 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
+    /**
+     * Schema 6 (from 3, 4 or 5): round state, evidence, terminals, operations, events and rules stay, so a round in
+     * progress continues. Records and the administrator ledger are dropped and rebuilt empty; settled rounds are not
+     * backfilled. Rounds still without a result are re-indexed so their participants can keep recording progress.
+     */
     private void migrateRecordSchema() throws SQLException {
-        records.migrate();
+        try (var statement = connection.createStatement()) {
+            for (String table : SqliteAdminIndex.TABLES) statement.execute("DROP TABLE IF EXISTS " + table);
+            for (String table : SqliteRecordIndex.TABLES) statement.execute("DROP TABLE IF EXISTS " + table);
+        }
+        records.create();
+        admins.create();
         var snapshots = new ArrayList<SnapshotData>();
         try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT round_id FROM round_snapshots")) {
             while (rows.next()) snapshots.add(loadInternal(UUID.fromString(rows.getString(1))).orElseThrow());
         }
         for (var snapshot : snapshots) {
-            var terminal = terminalInternal(snapshot.roundId());
-            if (terminal.isPresent()) records.index(terminal.orElseThrow().snapshot(), true);
-            else records.index(new SnapshotWrite(snapshot.roundId(), snapshot.version() - 1, snapshot.version(),
-                    snapshot.payload(), UUID.randomUUID(), "LEGACY_INDEX"), false);
+            if (hasResult(snapshot)) continue;
+            records.index(new SnapshotWrite(snapshot.roundId(), snapshot.version() - 1, snapshot.version(),
+                    snapshot.payload(), UUID.randomUUID(), "SCHEMA_6_INDEX"), false, false);
         }
-        try (var statement = connection.createStatement()) { statement.execute("PRAGMA user_version=4"); }
+        try (var statement = connection.createStatement()) { statement.execute("PRAGMA user_version=" + SCHEMA_VERSION); }
     }
 
     public synchronized Optional<SnapshotData> load(UUID roundId) throws SQLException {
@@ -365,8 +457,10 @@ public final class SqliteRoundStore implements AutoCloseable {
         byte[] digest = WriteDigest.evidence(write);
         return transaction(() -> {
             if (duplicate(write.eventId(), digest)) return CommitResult.DUPLICATE;
-            if (loadInternal(write.roundId()).isEmpty()) throw new SQLException("Evidence round is not committed");
+            var committed = loadInternal(write.roundId());
+            if (committed.isEmpty()) throw new SQLException("Evidence round is not committed");
             insertEvidence(write);
+            records.markMonsterKill(write, committed);
             return CommitResult.APPLIED;
         });
     }

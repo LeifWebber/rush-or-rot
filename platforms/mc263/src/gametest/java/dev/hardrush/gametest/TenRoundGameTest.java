@@ -480,14 +480,13 @@ public final class TenRoundGameTest {
             test.assertValueEqual(round().sequence(), 11L, "Ten complete rotations reached the eleventh round");
             test.assertValueEqual(releasedKeys.size(), 30, "All thirty native dimension registrations were released");
             test.assertTrue(manifests.stream().allMatch(Files::exists), "Every historical manifest is retained");
-            checked = session.history(20, 0).thenCombine(session.leaderboard(round().rules().fingerprint(), 10), (history, board) -> {
+            checked = session.history(20, 0).thenCombine(session.leaderboard(10, 0), (history, board) -> {
                 test.assertValueEqual(history.size(), 10, "Exactly ten unique native results persisted");
-                test.assertValueEqual(board.size(), 10, "Ten trusted results remain in their rules leaderboard");
-                for (int index = 0; index < 10; index++) {
-                    var result = board.get(index);
-                    test.assertValueEqual(result.round().roundId(), ids.get(index), "Sorted history points to the original native UUID");
-                    test.assertValueEqual(result.round().challengeMillis(), (index + 1) * 1000L, "Scores remain isolated after ten world rotations");
-                }
+                // One winner took all ten rounds: the server-wide board keeps only that player's fastest round.
+                test.assertValueEqual(board.size(), 1, "The board lists each winner once");
+                var result = board.getFirst();
+                test.assertValueEqual(result.roundId(), ids.get(0), "The fastest score points to its original native UUID");
+                test.assertValueEqual(result.challengeMillis(), 1000L, "Scores remain isolated after ten world rotations");
                 test.assertTrue(round().participants().isEmpty() && session.endEntrants() == 0, "Late old callbacks cannot populate the eleventh round");
                 return null;
             });

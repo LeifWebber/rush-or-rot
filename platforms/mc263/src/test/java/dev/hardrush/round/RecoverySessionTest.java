@@ -52,7 +52,7 @@ final class RecoverySessionTest {
             session.closeRecovery("operator", "重复结束", repeated::set);
             assertFalse(repeated.get().success());
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertEquals(1, store.audits(initial.roundId(), 10, 0).size());
             assertEquals("CLOSE_RECOVERY", store.audits(initial.roundId(), 10, 0).getFirst().action());
             assertFalse(store.roundHistory(initial.roundId()).orElseThrow().leaderboardEligible());
@@ -68,7 +68,7 @@ final class RecoverySessionTest {
     @Test void closingCommittedCompletionKeepsOriginalTerminalHistoryAndLeaderboardByteForByte() throws Exception {
         Path database = database("terminal"); var initial = seed(database, false, true);
         byte[] terminal; dev.hardrush.core.record.RoundHistory history;
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             terminal = store.terminal(initial.roundId()).orElseThrow().snapshot().payload();
             history = store.roundHistory(initial.roundId()).orElseThrow();
             assertTrue(history.leaderboardEligible());
@@ -79,7 +79,7 @@ final class RecoverySessionTest {
             assertTrue(closeRecovery(session).success());
             assertEquals(history.result(), session.snapshot().orElseThrow().result());
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertArrayEquals(terminal, store.terminal(initial.roundId()).orElseThrow().snapshot().payload());
             assertEquals(history, store.roundHistory(initial.roundId()).orElseThrow());
             assertTrue(store.historyRevisions(initial.roundId(), 10, 0).isEmpty());
@@ -94,7 +94,7 @@ final class RecoverySessionTest {
             sql(database, "CREATE TRIGGER refuse_audit BEFORE INSERT ON admin_audits BEGIN SELECT RAISE(ABORT,'storage failure'); END");
             assertFalse(closeRecovery(session).success());
             assertEquals(RoundSession.State.FAILED, session.state());
-            try (var store = new SqliteRoundStore(database)) {
+            try (var store = new SqliteRoundStore(database, "test")) {
                 assertArrayEquals(RoundSnapshotCodec.encode(initial), store.latest().orElseThrow().payload());
                 assertTrue(store.audits(null, 10, 0).isEmpty()); assertTrue(store.history(10, 0).isEmpty());
             }
@@ -106,7 +106,7 @@ final class RecoverySessionTest {
             assertTrue(session.competitionLocked());
             assertEquals(initial.participants().get(player).revivalEntitled(), session.snapshot().orElseThrow().participants().get(player).revivalEntitled());
             assertTrue(closeRecovery(session).success());
-            try (var store = new SqliteRoundStore(database)) {
+            try (var store = new SqliteRoundStore(database, "test")) {
                 assertEquals(List.of("CLOSE_RECOVERY", "RECHECK_STORAGE"), store.audits(null, 10, 0).stream().map(a -> a.action()).toList());
             }
         } finally { session.close(); }
@@ -122,7 +122,7 @@ final class RecoverySessionTest {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             RoundSnapshot durable = before;
             while (durable.version() == before.version() && System.nanoTime() < deadline) {
-                try (var store = new SqliteRoundStore(database)) { durable = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()); }
+                try (var store = new SqliteRoundStore(database, "test")) { durable = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()); }
                 if (durable.version() == before.version()) Thread.sleep(10);
             }
             assertEquals(before.version() + 1, durable.version());
@@ -158,7 +158,7 @@ final class RecoverySessionTest {
         try (var session = open(database)) {
             session.adapterFailure("并发错误", new IllegalStateException("retain"));
             var original = session.snapshot().orElseThrow();
-            try (var store = new SqliteRoundStore(database)) {
+            try (var store = new SqliteRoundStore(database, "test")) {
                 var foreign = RoundEngine.create(UUID.randomUUID(), original.sequence() + 1, 5, original.rules(), () -> 0).committed();
                 store.commit(new SnapshotWrite(foreign.roundId(), -1, 0, RoundSnapshotCodec.encode(foreign), UUID.randomUUID(), "FOREIGN"));
             }
@@ -179,7 +179,7 @@ final class RecoverySessionTest {
             assertEquals(initial.challengeNanos(), reopened.view().orElseThrow().challengeNanos());
             assertTrue(reopened.competitionLocked());
         }
-        try (var store = new SqliteRoundStore(database)) { assertEquals(1, store.audits(null, 10, 0).size()); }
+        try (var store = new SqliteRoundStore(database, "test")) { assertEquals(1, store.audits(null, 10, 0).size()); }
     }
 
     @Test void activeRoundsAndInvalidMetadataNeverStartRecoveryWrites() throws Exception {
@@ -203,7 +203,7 @@ final class RecoverySessionTest {
             sql(database, "CREATE TABLE fault_child(parent INTEGER REFERENCES fault_parent(id))");
             sql(database, "INSERT INTO fault_child VALUES (9)");
             assertFalse(recheck(session).success()); assertEquals(RoundSession.State.FAILED, session.state());
-            try (var store = new SqliteRoundStore(database)) { assertTrue(store.audits(null, 10, 0).isEmpty()); }
+            try (var store = new SqliteRoundStore(database, "test")) { assertTrue(store.audits(null, 10, 0).isEmpty()); }
             sql(database, "DELETE FROM fault_child");
             assertTrue(recheck(session).success()); assertTrue(session.competitionLocked());
         }
@@ -215,7 +215,7 @@ final class RecoverySessionTest {
                 false, false, 10_000, 0, entitled ? 1 : 2, entitled);
         var running = new RoundSnapshot(UUID.randomUUID(), 1, 12345, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.NO_ONLINE_HUMANS, 10_000, 0, Map.of(player, participant), false, false, null);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             store.savePendingRules(running.rules().encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             store.commit(new SnapshotWrite(running.roundId(), -1, 0, RoundSnapshotCodec.encode(running), UUID.randomUUID(), "INITIAL"));
             if (!terminal) return running;

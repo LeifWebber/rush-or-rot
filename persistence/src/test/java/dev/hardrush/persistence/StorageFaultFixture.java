@@ -29,7 +29,7 @@ final class StorageFaultFixture {
     static void prepare(Path database, Scenario scenario) throws Exception {
         var clock = new Clock();
         var engine = RoundEngine.create(ROUND, 1, 123, RulesConfig.defaults().withMode(GameMode.HARDCORE), clock);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             require(store.commit(new SnapshotWrite(ROUND, -1, 0, RoundSnapshotCodec.encode(engine.committed()),
                     id("created"), "ROUND_CREATED")) == CommitResult.APPLIED, "initial snapshot");
             accept(store, engine, engine.proposeWorldReady(UUID.randomUUID()));

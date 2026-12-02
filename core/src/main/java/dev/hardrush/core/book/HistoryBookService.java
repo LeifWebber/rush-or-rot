@@ -32,7 +32,8 @@ public final class HistoryBookService {
         CompletionStage<Long> participantCount(UUID roundId);
         CompletionStage<List<ParticipantRecord>> participantRecords(UUID roundId, int limit, int offset);
         CompletionStage<Optional<ParticipantRecord>> participantRecord(UUID roundId, UUID playerId);
-        CompletionStage<List<LeaderboardEntry>> leaderboard(String fingerprint, int limit, int offset);
+        /** The server-wide fastest board, one entry per player. */
+        CompletionStage<List<LeaderboardEntry>> leaderboard(int limit, int offset);
     }
 
     public interface Claims {
@@ -63,8 +64,7 @@ public final class HistoryBookService {
     }
 
     /** Every login/rotation requests only the newest preceding terminal round's main volume. */
-    public CompletionStage<Result> automatic(UUID playerId, long beforeSequence, String currentRulesFingerprint,
-            OperationTag scope) {
+    public CompletionStage<Result> automatic(UUID playerId, long beforeSequence, OperationTag scope) {
         Objects.requireNonNull(playerId); Objects.requireNonNull(scope);
         if (beforeSequence < 1) throw new IllegalArgumentException("Invalid current round sequence");
         return start(playerId, false, () -> source.latestHistoryBefore(beforeSequence).thenCompose(history -> {
@@ -77,7 +77,7 @@ public final class HistoryBookService {
                         || claim.edition() != edition || claim.volume() != 1) return completed(Status.RETRYABLE_FAILURE);
                 if (claim.delivered()) return completed(Status.ALREADY_DELIVERED);
                 var tag = new OperationTag(scope.roundId(), automaticOperationId(claim), scope.stateVersion());
-                return loadBook(round, 1, currentRulesFingerprint).thenCompose(book ->
+                return loadBook(round, 1).thenCompose(book ->
                         delivery.deliver(tag, playerId, book).thenCompose(result -> {
                             Result outcome = interpret(tag, book, result);
                             if (outcome.status() != Status.DELIVERED) return CompletableFuture.completedFuture(outcome);
@@ -90,8 +90,7 @@ public final class HistoryBookService {
     }
 
     /** Manual copies do not consume automatic pending claims and receive a fresh delivery operation ID. */
-    public CompletionStage<Result> manual(UUID playerId, UUID sourceRound, int volume, String currentRulesFingerprint,
-            OperationTag scope) {
+    public CompletionStage<Result> manual(UUID playerId, UUID sourceRound, int volume, OperationTag scope) {
         Objects.requireNonNull(playerId); Objects.requireNonNull(sourceRound); Objects.requireNonNull(scope);
         if (volume < 1 || volume > HistoryBookComposer.MAX_VOLUMES) return completed(Status.INVALID_VOLUME);
         return start(playerId, true, () -> source.roundHistory(sourceRound).thenCompose(history -> {
@@ -101,7 +100,7 @@ public final class HistoryBookService {
             return source.participantCount(sourceRound).thenCompose(count -> {
                 if (volume > HistoryBookComposer.volumeCount(count)) return completed(Status.INVALID_VOLUME);
                 var tag = new OperationTag(scope.roundId(), UUID.randomUUID(), scope.stateVersion());
-                return loadBook(round, volume, currentRulesFingerprint, count).thenCompose(book ->
+                return loadBook(round, volume, count).thenCompose(book ->
                         delivery.deliver(tag, playerId, book).thenApply(result -> interpret(tag, book, result)));
             });
         }));
@@ -111,7 +110,7 @@ public final class HistoryBookService {
      * Pending copies reuse its operation ID, so a failed inventory save/ACK can be retried safely.
      * A previously delivered copy may be requested again with a fresh operation, still rate limited.
      */
-    public CompletionStage<Result> claim(UUID playerId, UUID sourceRound, int volume, String fingerprint, OperationTag scope) {
+    public CompletionStage<Result> claim(UUID playerId, UUID sourceRound, int volume, OperationTag scope) {
         Objects.requireNonNull(playerId); Objects.requireNonNull(sourceRound); Objects.requireNonNull(scope);
         if (volume < 1 || volume > HistoryBookComposer.MAX_VOLUMES) return completed(Status.INVALID_VOLUME);
         return start(playerId, true, () -> source.roundHistory(sourceRound).thenCompose(history -> {
@@ -124,7 +123,7 @@ public final class HistoryBookService {
                     if (!claim.playerId().equals(playerId) || !claim.roundId().equals(sourceRound)
                             || claim.edition() != round.edition() || claim.volume() != volume) return completed(Status.STALE_SCOPE);
                     var tag = new OperationTag(scope.roundId(), claim.delivered() ? UUID.randomUUID() : automaticOperationId(claim), scope.stateVersion());
-                    return loadBook(round, volume, fingerprint, count).thenCompose(book -> delivery.deliver(tag, playerId, book).thenCompose(delivered -> {
+                    return loadBook(round, volume, count).thenCompose(book -> delivery.deliver(tag, playerId, book).thenCompose(delivered -> {
                         var result = interpret(tag, book, delivered);
                         if (result.status() != Status.DELIVERED) return CompletableFuture.completedFuture(result);
                         return claims.markBookDelivered(claim).thenApply(ack -> ack ? result : Result.of(Status.RETRYABLE_FAILURE));
@@ -139,22 +138,22 @@ public final class HistoryBookService {
                 + "/" + claim.edition() + "/" + claim.volume()).getBytes(StandardCharsets.UTF_8));
     }
 
-    private CompletionStage<BookPort.Book> loadBook(RoundHistory round, int volume, String fingerprint) {
-        return source.participantCount(round.roundId()).thenCompose(count -> loadBook(round, volume, fingerprint, count));
+    private CompletionStage<BookPort.Book> loadBook(RoundHistory round, int volume) {
+        return source.participantCount(round.roundId()).thenCompose(count -> loadBook(round, volume, count));
     }
 
-    private CompletionStage<BookPort.Book> loadBook(RoundHistory round, int volume, String fingerprint, long count) {
+    private CompletionStage<BookPort.Book> loadBook(RoundHistory round, int volume, long count) {
         if (volume < 1 || volume > HistoryBookComposer.volumeCount(count)) throw new IllegalArgumentException("Invalid volume");
         int offset = Math.multiplyExact(volume - 1, HistoryBookComposer.PARTICIPANTS_PER_VOLUME);
         var roster = source.participantRecords(round.roundId(), HistoryBookComposer.PARTICIPANTS_PER_VOLUME, offset);
         CompletionStage<List<LeaderboardEntry>> leaders = volume == 1
-                ? source.leaderboard(fingerprint, HistoryBookComposer.LEADERBOARD_SIZE, 0)
+                ? source.leaderboard(HistoryBookComposer.LEADERBOARD_SIZE, 0)
                 : CompletableFuture.completedFuture(List.of());
         CompletionStage<Optional<ParticipantRecord>> winner = volume == 1 && round.result().winner() != null
                 ? source.participantRecord(round.roundId(), round.result().winner())
                 : CompletableFuture.completedFuture(Optional.empty());
         return roster.thenCombine(leaders, (players, entries) -> new Content(players, entries))
-                .thenCombine(winner, (content, victor) -> HistoryBookComposer.compose(round, fingerprint,
+                .thenCombine(winner, (content, victor) -> HistoryBookComposer.compose(round,
                         volume, count, content.players(), content.leaders(), victor));
     }
 

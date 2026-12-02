@@ -54,8 +54,8 @@ public final class LibraryText {
     }
 
     public static String leader(LeaderboardEntry row) {
-        return "第 " + row.rank() + " 名 · " + SafeBookText.literal(row.winnerName(), 64) + " · " + clock(row.round().challengeMillis())
-                + " · 第 " + row.round().sequence() + " 轮";
+        return "第 " + row.rank() + " 名 · " + SafeBookText.literal(row.playerName(), 64) + " · " + clock(row.challengeMillis())
+                + " · 第 " + row.roundSequence() + " 轮";
     }
 
     private static String finalRole(ParticipantRole role) {

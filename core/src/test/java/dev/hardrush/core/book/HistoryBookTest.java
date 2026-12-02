@@ -48,24 +48,24 @@ class HistoryBookTest {
         assertThrows(IllegalArgumentException.class, () -> SafeBookText.paginate(List.of("unsafe\u202e")));
     }
 
-    @Test void volumesContainResultCurrentRulesLeaderboardAndCompleteRosterSlices() {
+    @Test void volumesContainResultServerWideLeaderboardAndCompleteRosterSlices() {
         var fake = new Fake();
-        var main = HistoryBookComposer.compose(fake.latest, fake.fingerprint, 1, 41,
-                fake.roster.subList(0, 40), List.of(new LeaderboardEntry(1, fake.latest, "winner")),
+        var main = HistoryBookComposer.compose(fake.latest, 1, 41,
+                fake.roster.subList(0, 40), List.of(fake.entry("winner")),
                 Optional.of(fake.roster.get(40)));
         String text = text(main);
-        assertTrue(text.contains("上一轮结果")); assertTrue(text.contains("当前规则下的前 10 名"));
+        assertTrue(text.contains("上一轮结果")); assertTrue(text.contains("全服最快通关榜"));
         assertTrue(text.replace("\n", "").contains("胜者：player40"));
         assertTrue(text.contains("战绩书屋"));
         assertFalse(text.contains("/hardrush"));
         assertTrue(main.pages().size() <= SafeBookText.MAX_PAGES);
-        var second = HistoryBookComposer.compose(fake.latest, fake.fingerprint, 2, 41,
+        var second = HistoryBookComposer.compose(fake.latest, 2, 41,
                 fake.roster.subList(40, 41), List.of());
         assertTrue(text(second).replace("\n", "").contains("41. player40"));
-        assertFalse(text(second).contains("当前规则下"));
+        assertFalse(text(second).contains("全服最快通关榜"));
         assertEquals(2, HistoryBookComposer.volumeCount(41));
         assertEquals(1, HistoryBookComposer.volumeCount(0));
-        assertThrows(IllegalArgumentException.class, () -> HistoryBookComposer.compose(fake.latest, fake.fingerprint,
+        assertThrows(IllegalArgumentException.class, () -> HistoryBookComposer.compose(fake.latest,
                 1, 41, List.of(), List.of()));
         assertThrows(IllegalArgumentException.class, () -> HistoryBookComposer.volumeCount(400_001));
     }
@@ -76,7 +76,7 @@ class HistoryBookTest {
         for (int i = 0; i < 40; i++) roster.add(new ParticipantRecord(UUID.randomUUID(), "\u0301".repeat(64), 0,
                 Long.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE, Long.MAX_VALUE,
                 ParticipantRole.HUMAN_ACTIVE, Set.of()));
-        var book = HistoryBookComposer.compose(fake.latest, fake.fingerprint, 1, 40, roster, List.of());
+        var book = HistoryBookComposer.compose(fake.latest, 1, 40, roster, List.of());
         assertTrue(book.pages().size() <= SafeBookText.MAX_PAGES);
         assertTrue(book.pages().stream().allMatch(page -> page.length() <= SafeBookText.MAX_PAGE_CHARACTERS));
     }
@@ -88,7 +88,7 @@ class HistoryBookTest {
         assertEquals(1, fake.deliveries); assertEquals(fake.latest.roundId(), fake.lastBook.roundId());
         assertEquals(HistoryBookService.automaticOperationId(fake.claims.values().iterator().next()), fake.lastTag.operationId());
         assertEquals(40, fake.lastLimit); assertEquals(0, fake.lastOffset);
-        assertEquals(fake.fingerprint, fake.queriedFingerprint);
+        assertTrue(fake.leaderboardQueried);
     }
 
     @Test void fullAndOfflineLeaveAutomaticClaimPending() {
@@ -158,7 +158,7 @@ class HistoryBookTest {
     @Test void concurrentRequestWaitsAndIoFailureReleasesFlightWithoutInventingDelivery() {
         var fake = new Fake();
         fake.pendingLatest = new CompletableFuture<>();
-        var first = fake.service.automatic(fake.player, 3, fake.fingerprint, fake.scope);
+        var first = fake.service.automatic(fake.player, 3, fake.scope);
         assertFalse(first.toCompletableFuture().isDone());
         assertEquals(HistoryBookService.Status.BUSY, fake.manual(1).status());
         fake.pendingLatest.completeExceptionally(new IllegalStateException("IO unavailable"));
@@ -168,15 +168,25 @@ class HistoryBookTest {
         assertEquals(HistoryBookService.Status.DELIVERED, fake.auto().status());
     }
 
-    @Test void noTerminalHistoryCreatesNoClaimAndWrongRulesCannotProduceRankedBook() {
+    @Test void noTerminalHistoryCreatesNoClaimAndOversizedBoardCannotProduceBook() {
         var fake = new Fake();
         assertEquals(HistoryBookService.Status.NO_HISTORY,
-                fake.service.automatic(fake.player, 1, fake.fingerprint, fake.scope).toCompletableFuture().join().status());
+                fake.service.automatic(fake.player, 1, fake.scope).toCompletableFuture().join().status());
         assertTrue(fake.claims.isEmpty());
-        var other = new RoundHistory(UUID.randomUUID(), 2, 1, RulesConfig.defaults(), fake.latest.result(), 1,
-                false, true, 1, Set.of());
-        assertThrows(IllegalArgumentException.class, () -> HistoryBookComposer.compose(fake.latest, fake.fingerprint,
-                1, 0, List.of(), List.of(new LeaderboardEntry(1, other, "name"))));
+        var board = new ArrayList<LeaderboardEntry>();
+        for (int i = 0; i <= HistoryBookComposer.LEADERBOARD_SIZE; i++) board.add(fake.entry("name" + i));
+        assertThrows(IllegalArgumentException.class, () -> HistoryBookComposer.compose(fake.latest,
+                1, 0, List.of(), board));
+    }
+
+    @Test void bookBoardCrossesRulesBecauseTheBoardIsServerWide() {
+        var fake = new Fake();
+        var other = new RoundHistory(UUID.randomUUID(), 1, 1, RulesConfig.defaults().withMode(GameMode.HARDCORE),
+                fake.latest.result(), 9_000_000_000L, false, true, 1, Set.of(), "test");
+        var book = text(HistoryBookComposer.compose(fake.latest, 1, 0, List.of(), List.of(
+                new LeaderboardEntry(1, UUID.randomUUID(), "fast", other.challengeNanos(), other.roundId(), other.sequence()),
+                fake.entry("slow"))));
+        assertTrue(book.contains("#1 fast")); assertTrue(book.contains("0:00:09.000"));
     }
 
     private static String text(BookPort.Book book) { return String.join("\n", book.pages()); }
@@ -186,12 +196,11 @@ class HistoryBookTest {
         final OperationTag scope = new OperationTag(UUID.randomUUID(), UUID.randomUUID(), 10);
         final List<ParticipantRecord> roster = new ArrayList<>();
         final RoundHistory latest;
-        final String fingerprint;
         final Map<String, BookClaim> claims = new HashMap<>();
         final HistoryBookService service;
         long now;
         int deliveries, lastLimit, lastOffset;
-        String queriedFingerprint;
+        boolean leaderboardQueried;
         boolean ack = true, wrongTag, rejected;
         Delivery delivery = Delivery.DELIVERED;
         Book lastBook;
@@ -202,15 +211,17 @@ class HistoryBookTest {
             for (int i = 0; i < 41; i++) roster.add(new ParticipantRecord(UUID.randomUUID(), "player" + i, 0,
                     123_000_000_000L, 2, 0, 7, i % 2 == 0 ? 5_000_000_000L : null, ParticipantRole.HUMAN_ACTIVE, Set.of()));
             var rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
-            fingerprint = rules.fingerprint();
             latest = new RoundHistory(UUID.randomUUID(), 2, 1, rules,
                     new RoundResult(RoundResult.Kind.COMPLETED, roster.get(40).playerId(), "first dragon"),
-                    12_345_000_000L, false, true, 1, Set.of());
+                    12_345_000_000L, false, true, 1, Set.of(), "test");
             service = new HistoryBookService(this, this, this, () -> now);
         }
-        HistoryBookService.Result auto() { return service.automatic(player, 3, fingerprint, scope).toCompletableFuture().join(); }
-        HistoryBookService.Result claim(int volume) { return service.claim(player, latest.roundId(), volume, fingerprint, scope).toCompletableFuture().join(); }
-        HistoryBookService.Result manual(int volume) { return service.manual(player, latest.roundId(), volume, fingerprint, scope).toCompletableFuture().join(); }
+        HistoryBookService.Result auto() { return service.automatic(player, 3, scope).toCompletableFuture().join(); }
+        HistoryBookService.Result claim(int volume) { return service.claim(player, latest.roundId(), volume, scope).toCompletableFuture().join(); }
+        HistoryBookService.Result manual(int volume) { return service.manual(player, latest.roundId(), volume, scope).toCompletableFuture().join(); }
+        LeaderboardEntry entry(String name) {
+            return new LeaderboardEntry(1, latest.result().winner(), name, latest.challengeNanos(), latest.roundId(), latest.sequence());
+        }
         @Override public CompletionStage<Optional<RoundHistory>> latestHistoryBefore(long sequence) {
             return pendingLatest != null ? pendingLatest : CompletableFuture.completedFuture(sequence > 2 ? Optional.of(latest) : Optional.empty());
         }
@@ -223,9 +234,9 @@ class HistoryBookTest {
         @Override public CompletionStage<Optional<ParticipantRecord>> participantRecord(UUID roundId, UUID playerId) {
             return done(roster.stream().filter(p -> p.playerId().equals(playerId)).findFirst());
         }
-        @Override public CompletionStage<List<LeaderboardEntry>> leaderboard(String fingerprint, int limit, int offset) {
-            assertEquals(10, limit); assertEquals(0, offset); queriedFingerprint = fingerprint;
-            return done(List.of(new LeaderboardEntry(1, latest, "player40")));
+        @Override public CompletionStage<List<LeaderboardEntry>> leaderboard(int limit, int offset) {
+            assertEquals(10, limit); assertEquals(0, offset); leaderboardQueried = true;
+            return done(List.of(entry("player40")));
         }
         @Override public CompletionStage<BookClaim> ensureAutomaticBookClaim(UUID playerId, UUID roundId, int edition, int volume) {
             return done(claims.computeIfAbsent(playerId + "/" + roundId + "/" + edition + "/" + volume,

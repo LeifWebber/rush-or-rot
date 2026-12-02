@@ -32,6 +32,11 @@ import dev.hardrush.core.record.ProgressWrite;
 import dev.hardrush.core.record.RoundHistory;
 import dev.hardrush.core.record.ParticipantRecord;
 import dev.hardrush.core.record.LeaderboardEntry;
+import dev.hardrush.core.record.CareerRecord;
+import dev.hardrush.core.record.ChampionRecord;
+import dev.hardrush.core.record.ParticipantProfile;
+import dev.hardrush.core.record.RoundHighlight;
+import dev.hardrush.core.record.WinnerLook;
 import dev.hardrush.core.record.BookClaim;
 import dev.hardrush.core.record.AdminAudit;
 import dev.hardrush.core.record.HistoryRevision;
@@ -159,6 +164,10 @@ public final class RoundSession implements AutoCloseable {
     private boolean fullCheckpointCaptured;
     private boolean fullCheckpointResumePending;
 
+    /** The version recorded by sessions built without one (tests and tools outside a running server). */
+    public static final String DEVELOPMENT_VERSION = "dev";
+    private final String hardrushVersion;
+
     public RoundSession(Path database, MonotonicClock clock, Executor callbacks) {
         this(database, clock, callbacks, (message, error) -> {});
     }
@@ -177,7 +186,15 @@ public final class RoundSession implements AutoCloseable {
     public RoundSession(Path database, MonotonicClock clock, Executor callbacks,
             BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
             Supplier<Difficulty> serverDifficulty) {
+        this(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage, serverDifficulty, DEVELOPMENT_VERSION);
+    }
+
+    /** {@code hardrushVersion} is recorded on every round this session settles; the server passes the mod's version. */
+    public RoundSession(Path database, MonotonicClock clock, Executor callbacks,
+            BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
+            Supplier<Difficulty> serverDifficulty, String hardrushVersion) {
         Objects.requireNonNull(database);
+        this.hardrushVersion = Objects.requireNonNull(hardrushVersion);
         this.serverDifficulty = Objects.requireNonNull(serverDifficulty);
         // The first round may be created on the IO thread; sample the server once on the owner thread.
         this.firstRoundDifficulty = serverDifficulty.get();
@@ -205,7 +222,7 @@ public final class RoundSession implements AutoCloseable {
     }
 
     private Loaded open(Path database) throws Exception {
-        store = new SqliteRoundStore(database);
+        store = new SqliteRoundStore(database, hardrushVersion);
         var pending = store.loadPendingRules();
         RulesConfig rules = pending.isPresent()
                 ? RulesConfig.decode(new String(pending.get(), StandardCharsets.UTF_8)).forNewRound()
@@ -727,9 +744,27 @@ public final class RoundSession implements AutoCloseable {
     public CompletableFuture<Optional<RoundHistory>> latestHistoryBefore(long sequence) {
         return query(() -> store.latestHistoryBefore(sequence));
     }
-    public CompletableFuture<List<LeaderboardEntry>> leaderboard(String fingerprint, int limit) {
-        return query(() -> store.leaderboard(fingerprint, limit));
+    public CompletableFuture<List<LeaderboardEntry>> leaderboard(int limit, int offset) {
+        return query(() -> store.leaderboard(limit, offset));
     }
+    public CompletableFuture<Long> leaderboardSize() { return query(() -> store.leaderboardSize()); }
+    public CompletableFuture<List<LeaderboardEntry>> recordHolders() { return query(() -> store.recordHolders()); }
+    public CompletableFuture<Optional<ChampionRecord>> currentChampion() { return query(() -> store.currentChampion()); }
+    public CompletableFuture<Optional<CareerRecord>> career(UUID playerId) { return query(() -> store.career(playerId)); }
+    public CompletableFuture<List<RoundHighlight>> highlights(UUID roundId) { return query(() -> store.highlights(roundId)); }
+    public CompletableFuture<List<ParticipantProfile>> participantProfiles(UUID roundId) {
+        return query(() -> store.participantProfiles(roundId));
+    }
+    public CompletableFuture<Optional<ParticipantProfile>> latestProfile(UUID playerId) { return query(() -> store.latestProfile(playerId)); }
+    /**
+     * Keeps the skin a participant entered {@code roundId} with; only the first call per player and round is stored
+     * (later ones answer DUPLICATE). Either text may be null; texts over the size bound are stored as absent.
+     */
+    public CompletableFuture<CommitResult> recordParticipantProfile(UUID roundId, UUID playerId, String skinValue, String skinSignature) {
+        Objects.requireNonNull(roundId); Objects.requireNonNull(playerId);
+        return query(() -> store.recordParticipantProfile(roundId, playerId, skinValue, skinSignature), true);
+    }
+    public CompletableFuture<Optional<WinnerLook>> winnerLook(UUID roundId) { return query(() -> store.winnerLook(roundId)); }
     public CompletableFuture<List<ParticipantRecord>> participants(UUID roundId, int limit, int offset) {
         return query(() -> store.participantRecords(roundId, limit, offset));
     }
@@ -898,7 +933,7 @@ public final class RoundSession implements AutoCloseable {
                 throw new java.io.IOException("原数据库缺失或不是普通文件，拒绝重新建库");
             }
             if (store != null) { store.close(); store = null; }
-            store = new SqliteRoundStore(database);
+            store = new SqliteRoundStore(database, hardrushVersion);
             store.checkIntegrity();
             var data = store.latest().orElseThrow(() -> new IllegalStateException("原数据库没有轮次快照"));
             var durable = RoundSnapshotCodec.decode(data.payload());
@@ -1675,7 +1710,7 @@ public final class RoundSession implements AutoCloseable {
                 RoundSnapshotCodec.encode(after), transition.eventId(), transition.eventType());
         if (transition.before().result() == null && transition.after().result() != null && terminalCandidate != null) {
             return store.commitTerminal(write, new EvidenceWrite(terminalCandidate.roundId(), terminalCandidate.eventId(),
-                    "COMBAT", CombatEventCodec.encode(terminalCandidate)), firstDragonId);
+                    "COMBAT", CombatEventCodec.encode(terminalCandidate)), firstDragonId, null);
         }
         return store.commit(write);
     }
