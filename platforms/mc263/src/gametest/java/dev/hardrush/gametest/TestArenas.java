@@ -101,7 +101,7 @@ public final class TestArenas implements ModInitializer {
 
     private static final Map<ResourceKey<Level>, Band> BANDS = new LinkedHashMap<>();
     private static int claims, reused, unreadyChunks, prewarmChunks, sweptBlocks, sweptEntities;
-    private static int deferredBatches, gateTimeouts;
+    private static int deferredBatches, gateTimeouts, lateSweeps;
     private static long gateWaitNanos;
     private static @Nullable Deferred deferred;
 
@@ -129,7 +129,7 @@ public final class TestArenas implements ModInitializer {
 
     @Override public void onInitialize() {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            for (var band : BANDS.values()) band.load(TRICKLE);
+            for (var band : BANDS.values()) { band.drain(); band.load(TRICKLE); }
             retryDeferredBatch(server);
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
@@ -237,11 +237,11 @@ public final class TestArenas implements ModInitializer {
         }
         var waiting = deferred;
         if (waiting != null) gateWaitNanos += System.nanoTime() - waiting.since();
-        LOGGER.info("TestArenas: claims={} reused={} unready_chunks={} prewarm_chunks={} swept_blocks={} swept_entities={} deferred_batches={} gate_wait_ms={} gate_timeouts={} {}",
-                claims, reused, unreadyChunks, prewarmChunks, sweptBlocks, sweptEntities, deferredBatches,
+        LOGGER.info("TestArenas: claims={} reused={} unready_chunks={} prewarm_chunks={} swept_blocks={} swept_entities={} late_sweeps={} deferred_batches={} gate_wait_ms={} gate_timeouts={} {}",
+                claims, reused, unreadyChunks, prewarmChunks, sweptBlocks, sweptEntities, lateSweeps, deferredBatches,
                 TimeUnit.NANOSECONDS.toMillis(gateWaitNanos), gateTimeouts, bands);
         BANDS.clear();
-        claims = reused = unreadyChunks = prewarmChunks = sweptBlocks = sweptEntities = deferredBatches = gateTimeouts = 0;
+        claims = reused = unreadyChunks = prewarmChunks = sweptBlocks = sweptEntities = lateSweeps = deferredBatches = gateTimeouts = 0;
         gateWaitNanos = 0;
         deferred = null;
     }
@@ -259,8 +259,10 @@ public final class TestArenas implements ModInitializer {
         final LongArrayFIFOQueue queued = new LongArrayFIFOQueue();
         /** Advance chunks ticketed but not yet seen FULL. */
         final LongOpenHashSet pending = new LongOpenHashSet();
-        /** Arenas whose tests still run, west to east. */
+        /** Arenas whose tests still run, or that wait to be swept ({@link #retiring}), west to east. */
         final List<Arena> active = new ArrayList<>();
+        /** Arenas whose tests ended before a sweep could see their entities; they keep their stretch until it can. */
+        final List<Arena> retiring = new ArrayList<>();
         /**
          * Chunks some arena held or ticked blocks in (its ticket zone and one chunk around it): what a later arena may
          * find left there. They keep the advance ticket, so they stay loaded and a sweep sees their blocks and entities.
@@ -310,6 +312,16 @@ public final class TestArenas implements ModInitializer {
             for (int x = highChunkX + 1; x <= target; x++) for (int z = PREWARM_MIN_CHUNK_Z; z <= PREWARM_MAX_CHUNK_Z; z++)
                 queued.enqueue(ChunkPos.pack(x, z));
             highChunkX = Math.max(highChunkX, target);
+        }
+
+        /** Sweeps and frees each retiring arena whose entities have become visible. */
+        void drain() {
+            if (closed) return;
+            for (var arena : List.copyOf(retiring)) if (arena.entitiesVisible()) {
+                retiring.remove(arena);
+                arena.free();
+                lateSweeps++;
+            }
         }
 
         /** Tickets queued advance chunks while fewer than {@code limit} are still loading. */
@@ -506,12 +518,29 @@ public final class TestArenas implements ModInitializer {
             fill(new BlockPos(spec.minX(), dyFrom, spec.minZ()), new BlockPos(spec.maxX(), dyTo, spec.maxZ()), Blocks.AIR.defaultBlockState());
         }
 
-        /** Its test ended: swept, released, and its stretch free for the next claim. */
+        /**
+         * Its test ended: swept, released, and its stretch free for the next claim. A sweep only finds the entities of
+         * chunks whose entities are loaded: until then the level keeps new ones hidden ({@code Visibility.HIDDEN}) and
+         * shows them later. A test that ends sooner, typically one that runs in a single tick in an arena claimed before
+         * its chunks were ready, leaves its stretch held and unswept until they are ({@link Band#drain()}); otherwise
+         * its dropped items would appear in the next arena there and be picked up by that test's players.
+         */
         private void retire() {
             if (released) return;
             released = true;
+            if (band.closed) { band.active.remove(this); return; }
+            if (entitiesVisible()) free();
+            else band.retiring.add(this);
+        }
+
+        /** Whether every chunk of the ticket zone has its entities loaded, so that a sweep sees them all. */
+        private boolean entitiesVisible() {
+            for (var chunk : zone) if (!band.level.areEntitiesLoaded(chunk.pack())) return false;
+            return true;
+        }
+
+        private void free() {
             band.active.remove(this);
-            if (band.closed) return;
             sweep();
             for (var chunk : zone) band.level.getChunkSource().removeTicketWithRadius(ticket, chunk, radius);
         }
