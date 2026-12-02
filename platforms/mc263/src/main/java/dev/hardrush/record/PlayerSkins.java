@@ -9,6 +9,7 @@ import com.mojang.authlib.properties.PropertyMap;
 import dev.hardrush.core.round.PlayerSkin;
 import java.util.UUID;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.StringUtil;
 import net.minecraft.world.item.component.ResolvableProfile;
 import org.apache.commons.lang3.StringUtils;
 
@@ -41,12 +42,16 @@ public final class PlayerSkins {
 
     /**
      * A resolved profile showing {@code skin}: the client draws it as is and never asks Mojang. Without a skin it shows
-     * the default skin vanilla derives from {@code id}. {@code name} is cut to what the component carries.
+     * the default skin vanilla derives from {@code id}. {@code name} is cut to what the component carries; a name the
+     * profile codec would refuse (an offline server's spaces or non-ASCII letters) is left out, since the head never
+     * shows it and a refused name would fail the whole packet.
      */
     public static ResolvableProfile profile(UUID id, String name, PlayerSkin skin) {
         var properties = skin == null ? ImmutableMultimap.<String, Property>of()
                 : ImmutableMultimap.of(TEXTURES, new Property(TEXTURES, skin.value(), skin.signature()));
-        return ResolvableProfile.createResolved(new GameProfile(id, StringUtils.left(name, MAX_PROFILE_NAME), new PropertyMap(properties)));
+        var shown = StringUtils.left(name, MAX_PROFILE_NAME);
+        if (!StringUtil.isValidPlayerName(shown)) shown = "";
+        return ResolvableProfile.createResolved(new GameProfile(id, shown, new PropertyMap(properties)));
     }
 
     /** {@code skin} as {@code {"value", "signature"}}, the form a trophy head keeps. */

@@ -6,7 +6,7 @@ import dev.hardrush.round.RoundSession;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
-/** Shared bounded queries and literal presentation for commands and the native library menu. */
+/** Shared bounded queries and literal presentation for the administrator history commands. */
 public final class HistoryQueries {
     public static final int PAGE_SIZE = 20;
     private final RoundSession session;

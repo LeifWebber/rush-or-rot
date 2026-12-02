@@ -2,26 +2,22 @@ package dev.hardrush.gametest;
 
 import com.mojang.authlib.GameProfile;
 import dev.hardrush.core.config.GameMode;
-import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.round.*;
 import dev.hardrush.round.*;
 import dev.hardrush.lobby.*;
 import dev.hardrush.player.PlayerProfiles;
-import dev.hardrush.record.HistoryLibrary;
 import dev.hardrush.world.*;
 import dev.hardrush.celebration.CelebrationRuntime;
-import dev.hardrush.lobby.ButtonMenu;
+import dev.hardrush.record.DeskScreens;
 import dev.hardrush.lobby.LobbyMenus;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.network.HashedStack;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.*;
 
 /** Twenty native embedded connections; protocol/state checks, never graphical/performance acceptance. */
@@ -49,15 +45,11 @@ public final class StabilizationGameTest {
         seq.thenWaitUntil(()->f.await(f.round().phase()==RoundPhase.WAITING&&!f.session.mutationPending(),"Twenty profiles ready"))
                 .thenExecute(()->{
                     test.assertValueEqual(f.server.getPlayerList().getPlayers().size(),20,"Twenty actual native PlayerList connections");
-                    state.libraryCloseWhileLoading();
-                }).thenWaitUntil(()->f.await(state.drain.isDone(),"Closed-page IO drained"))
-                .thenIdle(3).thenExecute(state::assertClosedLibrary);
-        for(int cycle=0;cycle<8;cycle++)seq.thenExecute(state::projectionAndMenuCycle).thenIdle(2);
-        seq.thenExecute(()->{
-                    for(var peer:peers)peer.player.connection.handleContainerClose(new ServerboundContainerClosePacket(peer.player.containerMenu.containerId));
-                    // Wait real monotonic throttle time; do not weaken reconnect throttling in production.
-                    state.throttleDeadline=System.nanoTime()+ButtonMenu.BUTTON_COOLDOWN_NANOS;
-                }).thenWaitUntil(()->f.await(System.nanoTime()>=state.throttleDeadline,"Real throttle expiry")).thenIdle(3).thenExecute(()->state.assertUiReleased(20));
+                    state.deskAtOnce();
+                }).thenWaitUntil(()->f.await(state.deskAnswered(),"Twenty record desk openings at once are all answered with the records"));
+        for(int cycle=0;cycle<8;cycle++)seq.thenExecute(state::projectionAndDeskCycle).thenIdle(2);
+        seq.thenWaitUntil(()->f.await(FullFlowGameTest.deskRequests().isEmpty(),"Desk requests of the cycles answered"))
+                .thenIdle(3).thenExecute(()->state.assertUiReleased(20));
         for(int index=0;index<3;index++){
             int round=index;
             seq.thenExecute(()->{
@@ -99,13 +91,16 @@ public final class StabilizationGameTest {
                     var offline=peers.get(19);test.assertTrue(offline.player.getInventory().isEmpty()&&offline.player.getEnderChestInventory().isEmpty(),"Offline across three rounds never restores old inventory/ender storage");
                     test.assertFalse(LobbyWorld.open(f.server).inAssembly(offline.player,false),"Returning UUID must actively assemble");
                     test.assertTrue(offline.participant()==null||offline.participant().lifeSequence()==0,"Old participant life never enters current round");
-                    state.libraryCloseWhileLoading();
+                    // Answers to bodies gone meanwhile are dropped; the desk keeps nothing per player to release.
+                    state.deskAtOnce();
                     for(var peer:peers)peer.disconnect();
-                }).thenWaitUntil(()->f.await(state.drain.isDone(),"Disconnected-page IO drained"))
-                .thenExecute(()->state.throttleDeadline=System.nanoTime()+ButtonMenu.BUTTON_COOLDOWN_NANOS)
-                .thenWaitUntil(()->f.await(System.nanoTime()>=state.throttleDeadline,"Disconnected throttle expiry"))
+                    for(var peer:state.asked.keySet())state.left.put(peer,DeskScreens.answers(peer.client.packets()));
+                }).thenWaitUntil(()->f.await(state.drain.isDone(),"Desk IO for disconnected peers drained"))
                 .thenIdle(6).thenExecute(()->{
                     state.assertUiReleased(0);
+                    // Late answers to the openings made just before the disconnects were never sent.
+                    for(var entry:state.asked.entrySet())test.assertTrue(state.left.get(entry.getKey()).equals(DeskScreens.answers(entry.getKey().client.packets())),
+                            "No desk page after "+entry.getKey().profile.name()+" disconnected");
                     test.assertValueEqual(f.server.getPlayerList().getPlayers().size(),0,"All native peers removed");
                     scene.clearClock();
                     System.out.println("STABILIZATION_PASS connections=20 rounds=3 modes=hardcore/normal/hardcore cycles=8 offlineAcross=3; synthetic projection targets=41; low-health dragon/test clock; no graphics or performance claim");
@@ -118,11 +113,11 @@ public final class StabilizationGameTest {
         final List<LobbyRuntimeGameTest.Fixture.Peer> peers;
         final GameTestHelper test;
         java.util.concurrent.CompletableFuture<?> drain;
-        long throttleDeadline;
         RoundWorldBundle oldWorlds;
         final Set<Integer> ids=new HashSet<>();
         final List<LobbyProjections.Target> targets=new ArrayList<>();
-        final List<Object> closedViews=new ArrayList<>();
+        final Map<LobbyRuntimeGameTest.Fixture.Peer,Object> asked=new HashMap<>();
+        final Map<LobbyRuntimeGameTest.Fixture.Peer,Object> left=new HashMap<>();
         State(LobbyRuntimeGameTest.Fixture f,FullFlowGameTest.State scene,List<LobbyRuntimeGameTest.Fixture.Peer> peers,GameTestHelper test){
             this.f=f;this.scene=scene;this.peers=peers;this.test=test;
             // Isolated projection stress dataset only, not core participants or played lives.
@@ -131,26 +126,25 @@ public final class StabilizationGameTest {
         Object field(Object owner,String name){try{var field=owner.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(owner);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
         int size(Object container){return container instanceof Map<?,?> map?map.size():((java.util.Collection<?>)container).size();}
         Object service(Class<?> type,String name){try{var field=type.getDeclaredField(name);field.setAccessible(true);return ((Map<?,?>)field.get(null)).get(f.server);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
-        Map<?,?> views(){return (Map<?,?>)field(service(HistoryLibrary.class,"SERVICES"),"views");}
-        void libraryCloseWhileLoading(){
-            closedViews.clear();
+        /** Every connected peer right-clicks the record desk in the same tick; each answer is a fresh query. */
+        void deskAtOnce(){
+            asked.clear();
             for(var peer:peers)if(peer.current()!=null){
-                scene.facility(peer.player,LobbyFunction.HISTORY);
-                var view=views().get(peer.profile.id());
-                // A read that finished while the main thread was descheduled fills the page as it opens; only a page
-                // still loading at close is one that late IO could update.
-                if(firstLabel(view).equals(LOADING))closedViews.add(view);
-                peer.player.connection.handleContainerClose(new ServerboundContainerClosePacket(peer.player.containerMenu.containerId));
+                asked.put(peer,DeskScreens.latest(peer.client.packets()));
+                scene.desk(peer.player,peer.client.packets());
             }
             drain=f.session.history(1,0);
         }
-        void assertClosedLibrary(){
-            test.assertValueEqual(views().size(),0,"Closed history pages release owner/selected history");
-            for(var v:closedViews)test.assertValueEqual(firstLabel(v),LOADING,"Late IO cannot update a closed page");
+        /** Every peer that asked has a newer answer, and it is the desk's first screen rather than a busy refusal. */
+        boolean deskAnswered(){
+            for(var entry:asked.entrySet()){
+                var packets=entry.getKey().client.packets();
+                if(DeskScreens.latest(packets)==entry.getValue())return false;
+                test.assertTrue(DeskScreens.page(packets).contains("现任冠军"),"Desk answered with the records: "+DeskScreens.page(packets));
+            }
+            return true;
         }
-        static final String LOADING="正在翻阅记录……";
-        @SuppressWarnings("unchecked") String firstLabel(Object view){return ((List<ButtonMenu.Button>)field(view,"buttons")).getFirst().label();}
-        void projectionAndMenuCycle(){
+        void projectionAndDeskCycle(){
             var router=LobbyInteractions.get(f.server).orElseThrow();var projections=router.projections();
             for(var peer:peers){
                 var page=projections.show(peer.player,f.round().roundId(),targets,0,(p,s)->{throw new AssertionError("Stale model selected a replacement target");});
@@ -160,9 +154,7 @@ public final class StabilizationGameTest {
                 for(var selected:next.entities())test.assertTrue(ids.add(selected.entityId()),"Page replacement allocates new IDs");
                 peer.player.connection.handleInteract(new ServerboundInteractPacket(old.entityId(),InteractionHand.MAIN_HAND,null,false));
                 test.assertValueEqual(router.lastResult(peer.player).orElseThrow(),LobbyInteractions.Result.UNREGISTERED,"Late entity packet is unregistered");
-                scene.facility(peer.player,LobbyFunction.HISTORY);
-                var m=peer.player.containerMenu;
-                peer.player.connection.handleContainerClick(new ServerboundContainerClickPacket(m.containerId,m.getStateId(),(short)0,(byte)0,ContainerInput.PICKUP,new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(),HashedStack.EMPTY));
+                scene.desk(peer.player,peer.client.packets());
             }
             test.assertValueEqual(((Map<?,?>)field(projections,"pages")).size(),20,"Exactly one page per native observer");
             for(var page:((Map<?,?>)field(projections,"pages")).values())test.assertValueEqual(((Map<?,?>)field(page,"models")).size(),20,"Only current page models retained");
@@ -178,8 +170,7 @@ public final class StabilizationGameTest {
         }
         void assertUiReleased(int online){
             var router=LobbyInteractions.get(f.server).orElseThrow();
-            test.assertValueEqual(views().size(),0,"No retained library pages");
-            test.assertValueEqual(((Map<?,?>)field(field(service(LobbyMenus.class,"BINDINGS"),"throttle"),"clickTimes")).size(),0,"Expired menu throttle UUIDs released");
+            test.assertTrue(FullFlowGameTest.deskRequests().size()<=online,"Desk requests bounded by current connections");
             test.assertTrue(((Map<?,?>)field(router,"hints")).size()<=online,"Hints retain current connections only");
             test.assertTrue(((Map<?,?>)field(router.projections(),"pages")).size()<=online,"Projection owners bounded by current connections");
             var bars=(net.minecraft.server.level.ServerBossEvent)service(PlayerFeedback.class,"BARS");
@@ -197,7 +188,6 @@ public final class StabilizationGameTest {
             test.assertTrue(f.round().participants().values().stream().noneMatch(Participant::ready),"No inherited preparation");
             var router=LobbyInteractions.get(f.server).orElseThrow();
             test.assertValueEqual(((Map<?,?>)field(router.projections(),"pages")).size(),0,"Round clears all entity mappings");
-            test.assertValueEqual(views().size(),0,"Round clears selected history references");
             var binding=service(dev.hardrush.lobby.LobbyRuntime.class,"BINDINGS");
             for(var name:List.of("slots","deadAt","displays","channels","searches","pending","refunds","retryAt"))test.assertValueEqual(size(field(binding,name)),0,"Round clears "+name);
             assertUiReleased(19);

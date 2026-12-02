@@ -25,7 +25,7 @@ public record RoundTab(String header, String footer) {
                 || round.phase() == RoundPhase.SETTLING || round.phase() == RoundPhase.CELEBRATING) {
             state += " · 剩余 " + seconds(round.remainingPhaseNanos()) + " 秒";
         }
-        String header = "HardRush · 第 " + round.sequence() + " 轮 · " + LibraryText.mode(round.rules().mode())
+        String header = "HardRush · 第 " + round.sequence() + " 轮 · " + RecordText.mode(round.rules().mode())
                 + "\n" + state + " · 用时 " + duration(round.challengeMillis());
         String footer = "人类 " + humans + (offline > 0 ? "（离线 " + offline + "）· " : " · ")
                 + "怪物 " + monsters + (offlineMonsters > 0 ? "（离线 " + offlineMonsters + "）" : "")
@@ -44,8 +44,8 @@ public record RoundTab(String header, String footer) {
         return new RoundTab(header, footer);
     }
 
-    /** Elapsed time as players read it, {@code h:mm:ss}; see {@link LibraryText#clock}. */
-    public static String duration(long millis) { return LibraryText.clock(millis); }
+    /** Elapsed time as players read it, {@code h:mm:ss}; see {@link RecordText#clock}. */
+    public static String duration(long millis) { return RecordText.clock(millis); }
     private static long seconds(long nanos) { return nanos / 1_000_000_000L + (nanos % 1_000_000_000L == 0 ? 0 : 1); }
     private static String safeName(String name) {
         return SafeBookText.literal(name.replace("§", ""), 64);

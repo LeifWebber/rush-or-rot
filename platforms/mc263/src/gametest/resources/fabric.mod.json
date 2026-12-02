@@ -60,6 +60,7 @@
       "dev.hardrush.revival.RevivalSpilloverGameTest",
       "dev.hardrush.revival.TrophyHeadGameTest",
       "dev.hardrush.record.FinisherLookGameTest",
+      "dev.hardrush.record.RecordDeskGameTest",
       "dev.hardrush.monster.MonsterGachaGameTest",
       "dev.hardrush.monster.MonsterNativeWeaponsGameTest",
       "dev.hardrush.monster.MonsterCreeperGameTest",

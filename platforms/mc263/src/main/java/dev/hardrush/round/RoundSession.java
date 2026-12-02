@@ -32,6 +32,10 @@ import dev.hardrush.core.record.ProgressWrite;
 import dev.hardrush.core.record.RoundHistory;
 import dev.hardrush.core.record.ParticipantRecord;
 import dev.hardrush.core.record.LeaderboardEntry;
+import dev.hardrush.core.record.Career;
+import dev.hardrush.core.record.Champion;
+import dev.hardrush.core.record.RoundCard;
+import dev.hardrush.core.record.RoundListing;
 import dev.hardrush.core.round.PlayerSkin;
 import dev.hardrush.core.record.BookClaim;
 import dev.hardrush.core.record.AdminAudit;
@@ -748,6 +752,44 @@ public final class RoundSession implements AutoCloseable {
     /** A page of the server's single fastest-clear board. */
     public CompletableFuture<List<LeaderboardEntry>> leaderboard(int limit, int offset) {
         return query(() -> store.leaderboard(limit, offset));
+    }
+    /** The reigning champion with the head of the fastest-clear board, read together as one query. */
+    public record Honours(Optional<Champion> champion, List<LeaderboardEntry> fastest) {
+        public Honours { Objects.requireNonNull(champion); fastest = List.copyOf(fastest); }
+    }
+    public CompletableFuture<Honours> honours(int fastest) {
+        return query(() -> new Honours(store.champion(), store.leaderboard(fastest, 0)));
+    }
+    /** Settled rounds, newest first, each with its established winner's record. */
+    public CompletableFuture<List<RoundListing>> roundListings(int limit, int offset) {
+        return query(() -> store.roundListings(limit, offset));
+    }
+    public CompletableFuture<Optional<RoundCard>> roundCard(UUID roundId) {
+        return query(() -> store.roundCard(roundId));
+    }
+    public CompletableFuture<Optional<Career>> career(UUID playerId) {
+        return query(() -> store.career(playerId));
+    }
+    /** A page of a settled round's participants, with the round itself; empty when the round is not settled. */
+    public record Roster(RoundHistory round, List<ParticipantRecord> participants) {
+        public Roster { Objects.requireNonNull(round); participants = List.copyOf(participants); }
+    }
+    public CompletableFuture<Optional<Roster>> roster(UUID roundId, int limit, int offset) {
+        return query(() -> {
+            var round = store.roundHistory(roundId);
+            return round.isEmpty() ? Optional.<Roster>empty()
+                    : Optional.of(new Roster(round.get(), store.participantRecords(roundId, limit, offset)));
+        });
+    }
+    /** A settled round with its number of participants, which sets how many volumes its book has. */
+    public record Entrants(RoundHistory round, long count) {
+        public Entrants { Objects.requireNonNull(round); }
+    }
+    public CompletableFuture<Optional<Entrants>> entrants(UUID roundId) {
+        return query(() -> {
+            var round = store.roundHistory(roundId);
+            return round.isEmpty() ? Optional.<Entrants>empty() : Optional.of(new Entrants(round.get(), store.participantCount(roundId)));
+        });
     }
     public CompletableFuture<List<ParticipantRecord>> participants(UUID roundId, int limit, int offset) {
         return query(() -> store.participantRecords(roundId, limit, offset));

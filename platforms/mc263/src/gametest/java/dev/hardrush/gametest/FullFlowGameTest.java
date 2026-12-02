@@ -8,6 +8,7 @@ import dev.hardrush.monster.MonsterRoles;
 import dev.hardrush.round.*;
 import dev.hardrush.world.*;
 import dev.hardrush.book.WrittenBookPort;
+import dev.hardrush.record.DeskScreens;
 import dev.hardrush.celebration.*;
 import dev.hardrush.lobby.*;
 import dev.hardrush.monster.MonsterRoundRuntime;
@@ -18,14 +19,12 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.*;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.network.HashedStack;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.server.level.*;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.enderdragon.phases.EnderDragonPhase;
-import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.*;
 import net.minecraft.world.level.block.Blocks;
@@ -192,6 +191,11 @@ public final class FullFlowGameTest {
                 .thenExecute(()->{
                     test.assertFalse(dev.hardrush.lobby.RevivalAltar.channeling(f.monster.player),"Stepping off cancels the rite");
                     test.assertTrue(f.monster.participant().revivalEntitled()&&f.monster.participant().role()==ParticipantRole.MONSTER_LOBBY,"A cancelled rite consumes nothing");
+                    state.desk(f.monster.player,f.monster.client.packets());
+                })
+                .thenWaitUntil(()->f.await(state.showing(f.monster.client.packets(),"现任冠军"),"A monster waiting in the camp opens the record desk"))
+                .thenExecute(()->{
+                    state.press(f.monster.player,f.monster.client.packets(),"关闭");
                     state.altar(f.monster.player);
                 })
                 .thenWaitUntil(()->f.await(f.round().phase()==RoundPhase.RUNNING&&f.monster.participant().role()==ParticipantRole.HUMAN_ACTIVE&&f.monster.participant().online()
@@ -258,6 +262,11 @@ public final class FullFlowGameTest {
                 })
                 .thenWaitUntil(()->f.await(f.round().phase()==RoundPhase.RUNNING&&visitor.participant()!=null&&visitor.participant().online()
                         &&!dev.hardrush.player.PlayerProfiles.isLocked(visitor.player)&&!f.session.mutationPending(),"Standing in the circle independently rescues challenge"))
+                .thenExecute(()->{
+                    long shown=state.dialogs(visitor.client.packets());
+                    state.forge(visitor.player,visitor.client.packets(),"front");
+                    test.assertTrue(state.cleared(visitor.client.packets())&&state.dialogs(visitor.client.packets())==shown,"Out in the round world a desk click is cleared");
+                })
                 .thenExecute(()->state.altar(f.target.player))
                 .thenWaitUntil(()->f.await(f.target.participant().role()==ParticipantRole.HUMAN_ACTIVE&&f.target.participant().online()
                         &&!dev.hardrush.player.PlayerProfiles.isLocked(f.target.player)&&!f.session.mutationPending(),"Second altar consumes entitlement once"))
@@ -300,107 +309,166 @@ public final class FullFlowGameTest {
                     test.assertFalse(LobbyWorld.open(f.server).inAssembly(visitor.player,false),"Next round lands outside assembly");
                     test.assertTrue(f.round().participants().values().stream().noneMatch(Participant::ready),"Next round requires a fresh spatial intention");
                     test.assertFalse(visitor.player.getInventory().contains(s->s.is(Items.ECHO_SHARD)||s.is(Items.ELYTRA)||s.is(Items.FIREWORK_ROCKET)),"No controls or ceremony gear cross rounds");
-                    state.facility(visitor.player,LobbyFunction.HISTORY);
+                    state.desk(visitor.player,visitor.client.packets());
                 })
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"第 1 轮"),"Library loads terminal round"))
-                .thenExecute(()->state.click(visitor.player,"第 1 轮"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"参赛名单"),"History details loaded without UUID input"))
-                .thenExecute(()->state.click(visitor.player,"参赛名单"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"LobbyMonster"),"Participants page from shared query service"))
-                .thenExecute(()->state.click(visitor.player,"返回本轮详情"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"领取其他卷"),"Book selection ready"))
-                .thenExecute(()->state.click(visitor.player,"领取其他卷"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"轮 · 共"),"Volume catalog loaded"))
-                .thenExecute(()->state.click(visitor.player,"领取第 1 卷"))
-                .thenWaitUntil(()->f.await(visitor.player.getInventory().contains(WrittenBookPort::isHistoryBook),"Actual written history book delivered"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 1 轮夺冠")&&state.showing(visitor.client.packets(),"LobbyTarget"),
+                        "Record desk opens as a dialog headed by the first round's champion"))
+                .thenExecute(()->{
+                    test.assertFalse(LobbyMenus.isMenu(visitor.player),"The desk is a dialog, never a chest");
+                    test.assertTrue(state.showing(visitor.client.packets(),"纪录保持者"),"The champion's clear heads the board");
+                    state.press(visitor.player,visitor.client.packets(),"历届轮次");
+                })
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 1 轮 · 成功"),"Round list loads the terminal round"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"第 1 轮"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 1 轮成绩"),"Score card without UUID input"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"全员名单"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"LobbyMonster"),"Roster page from the shared query service"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"返回成绩卡"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"领取这一轮的战绩书"),"Back on the card"))
+                .thenExecute(()->{state.clearBookRate(visitor.profile.id());state.press(visitor.player,visitor.client.packets(),"领取这一轮的战绩书");})
+                .thenWaitUntil(()->f.await(visitor.player.getInventory().contains(WrittenBookPort::isHistoryBook)&&state.cleared(visitor.client.packets()),
+                        "The card's button delivers an actual written history book and closes the desk"))
                 .thenExecute(()->{
                     var item=java.util.stream.IntStream.range(0,36).mapToObj(i->visitor.player.getInventory().getItem(i)).filter(WrittenBookPort::isHistoryBook).findFirst().orElseThrow();
-                    test.assertFalse(item.get(DataComponents.WRITTEN_BOOK_CONTENT).pages().stream().anyMatch(p->p.raw().getString().contains("/hardrush")),"Book instructions use the library entrance");
+                    test.assertFalse(item.get(DataComponents.WRITTEN_BOOK_CONTENT).pages().stream().anyMatch(p->p.raw().getString().contains("/hardrush")),"Book instructions use the record desk");
                     System.out.println("FULL_FLOW_PASS round="+state.oldRound+" next="+f.round().roundId()+"; real packet decisions, fixture terrain/clock/health only");
                 }).thenExecute(state::seedHistory)
                 .thenWaitUntil(()->f.await(state.io.isDone(),"Synthetic history pagination dataset committed"))
-                .thenExecute(()->{state.io.join();state.facility(visitor.player,LobbyFunction.HISTORY);})
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"下一批轮次"),"More than twenty terminal rounds exposes history next page"))
-                .thenExecute(()->state.click(visitor.player,"下一批轮次"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"上一批轮次"),"History second page is independently reachable"))
-                .thenExecute(()->state.facility(visitor.player,LobbyFunction.HISTORY))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"第 121 轮"),"Synthetic newest terminal record available"))
-                .thenExecute(()->state.click(visitor.player,"第 121 轮"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"参赛名单"),"Synthetic detail"))
-                .thenExecute(()->state.click(visitor.player,"参赛名单"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"下一批名单"),"Forty-two participants have bounded pagination"))
-                .thenExecute(()->state.click(visitor.player,"下一批名单"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"上一批名单"),"Native participant page two"))
-                .thenExecute(()->state.click(visitor.player,"返回本轮详情"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"领取其他卷"),"Return to selected round"))
-                .thenExecute(()->state.click(visitor.player,"领取其他卷"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"领取第 2 卷"),"Second volume is offered"))
+                .thenExecute(()->{state.io.join();state.desk(visitor.player,visitor.client.packets());})
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"历届轮次"),"Desk reopened"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"历届轮次"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 121 轮 · 中止")&&state.showing(visitor.client.packets(),"下一页"),
+                        "More terminal rounds than a page exposes the next page, newest first"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"下一页"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"历届轮次 · 第 2 页")&&state.showing(visitor.client.packets(),"上一页"),
+                        "History second page is independently reachable"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"上一页"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 121 轮 · 中止"),"Back to the first page"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"第 121 轮"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"参赛 42 人"),"Synthetic card"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"全员名单"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"PageFixture")&&state.showing(visitor.client.packets(),"下一页"),
+                        "Forty-two participants have bounded pagination"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"下一页"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"全员名单 · 第 2 页")&&state.showing(visitor.client.packets(),"上一页"),"Roster page two"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"返回成绩卡"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"参赛 42 人"),"Return to the selected round"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"领取这一轮的战绩书"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 2 卷"),"A two-volume book asks which volume"))
                 .thenExecute(()->{
                     for(int slot=0;slot<36;slot++)visitor.player.getInventory().setItem(slot,new ItemStack(Items.DIAMOND,64));
-                    state.clearBookRate(visitor.profile.id());state.click(visitor.player,"领取第 2 卷");
-                }).thenIdle(25)
-                // The claim's answer closes the library, since a chest screen would cover the action bar.
-                .thenWaitUntil(()->f.await(state.actionBar(visitor.client.packets(),"背包满了")&&!LobbyMenus.isMenu(visitor.player),"Full inventory explicitly retains claim opportunity"))
+                    state.clearBookRate(visitor.profile.id());state.press(visitor.player,visitor.client.packets(),"第 2 卷");
+                })
+                // A refusal reopens the card with the reason on top, so it is read where the click was made.
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"背包满了")&&state.showing(visitor.client.packets(),"参赛 42 人"),
+                        "Full inventory is explained on the card and retains the claim opportunity"))
                 .thenExecute(()->{
                     state.assertBookClaim(visitor.profile.id(),false);
                     test.assertTrue(java.util.stream.IntStream.range(0,36).allMatch(i->visitor.player.getInventory().getItem(i).is(Items.DIAMOND)&&visitor.player.getInventory().getItem(i).getCount()==64),"Full inventory never overwritten or dropped");
-                    state.clearBookRate(visitor.profile.id());state.facility(visitor.player,LobbyFunction.HISTORY);
-                })
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"第 121 轮"),"Library reopened with the inventory still full"))
-                .thenExecute(()->state.click(visitor.player,"第 121 轮"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"领取其他卷"),"Selected round with the inventory still full"))
-                .thenExecute(()->state.click(visitor.player,"领取其他卷"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"领取第 2 卷"),"Second volume offered with the inventory still full"))
-                .thenExecute(()->{
-                    // Reopen the library while the claim is in flight: the refusal must neither close it nor be lost behind it.
-                    state.refusals=state.sounds(visitor.client.packets(),net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BASS.value());
-                    state.click(visitor.player,"领取第 2 卷");state.facility(visitor.player,LobbyFunction.HISTORY);
-                })
-                .thenWaitUntil(()->f.await(state.sounds(visitor.client.packets(),net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BASS.value())>state.refusals,"Refusal behind the reopened library still sounds"))
-                // The first refusal's line may still be lit from before; count from the answer that replaced it.
-                .thenExecute(()->state.fullBars=state.actionBars(visitor.client.packets(),"背包满了"))
-                .thenIdle(10)
-                .thenExecute(()->{
-                    test.assertTrue(LobbyMenus.isMenu(visitor.player),"Refusal leaves the library opened since the click alone");
-                    test.assertTrue(state.actionBars(visitor.client.packets(),"背包满了")==state.fullBars,"Refusal waits while the library covers the action bar");
-                    visitor.player.closeContainer();
-                })
-                .thenWaitUntil(()->f.await(state.actionBars(visitor.client.packets(),"背包满了")>state.fullBars,"Refusal shows once the library is closed"))
-                .thenExecute(()->{
                     visitor.player.getInventory().setItem(35,ItemStack.EMPTY);state.clearBookRate(visitor.profile.id());
-                    state.facility(visitor.player,LobbyFunction.HISTORY);
+                    state.press(visitor.player,visitor.client.packets(),"领取这一轮的战绩书");
                 })
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"第 121 轮"),"Library reopened after the refusal"))
-                .thenExecute(()->state.click(visitor.player,"第 121 轮"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"领取其他卷"),"Selected round again"))
-                .thenExecute(()->state.click(visitor.player,"领取其他卷"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"领取第 2 卷"),"Second volume offered again"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 2 卷"),"Volumes offered again"))
                 .thenExecute(()->{
-                    // Reopen the library while the claim is still in flight: its answer must not close a menu opened since.
                     state.pageTurns=state.sounds(visitor.client.packets(),net.minecraft.sounds.SoundEvents.BOOK_PAGE_TURN);
-                    state.click(visitor.player,"领取第 2 卷");state.facility(visitor.player,LobbyFunction.HISTORY);
+                    state.volumeTwo=DeskScreens.path(DeskScreens.showing(visitor.client.packets()).orElseThrow(),"第 2 卷");
+                    state.press(visitor.player,visitor.client.packets(),"第 2 卷");
                 })
                 .thenWaitUntil(()->f.await(WrittenBookPort.isHistoryBook(visitor.player.getInventory().getItem(35)),"Selected second volume succeeds on retry"))
                 .thenWaitUntil(()->state.assertBookClaim(visitor.profile.id(),true))
-                .thenWaitUntil(()->f.await(state.sounds(visitor.client.packets(),net.minecraft.sounds.SoundEvents.BOOK_PAGE_TURN)>state.pageTurns,"Claim answer landed"))
-                .thenExecute(()->test.assertTrue(LobbyMenus.isMenu(visitor.player)&&state.has(visitor.player,"阅读背包里的战绩书"),
-                        "Claim answer leaves the library opened since the click alone"))
-                .thenExecute(()->state.click(visitor.player,"阅读背包里的战绩书"))
-                .thenWaitUntil(()->f.await(visitor.client.packets().stream().anyMatch(ClientboundOpenBookPacket.class::isInstance),"Library reads a book from inventory slot 35 via native open-book packet"))
+                .thenWaitUntil(()->f.await(state.sounds(visitor.client.packets(),net.minecraft.sounds.SoundEvents.BOOK_PAGE_TURN)>state.pageTurns
+                        &&state.cleared(visitor.client.packets())&&state.actionBar(visitor.client.packets(),"第 2 卷 战绩书 放进了你的背包"),"Claim answer closes the desk and says where the book went"))
+                // Straight away again, without clearing the claim rate: refused, and the reason reads as on the action bar.
+                .thenExecute(()->state.forge(visitor.player,visitor.client.packets(),state.volumeTwo))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"领得太快了"),"A claim too soon reopens the card with the reason"))
                 .thenExecute(()->{
-                    state.facility(visitor.player,LobbyFunction.HISTORY);
-                }).thenWaitUntil(()->f.await(state.has(visitor.player,"普通模式排行榜"),"Mode leaderboards available"))
-                .thenExecute(()->state.click(visitor.player,"普通模式排行榜"))
-                .thenWaitUntil(()->f.await(state.has(visitor.player,"还没有通关成绩"),"Normal board excludes hardcore victory and synthetic aborted rounds"))
+                    test.assertFalse(DeskScreens.page(visitor.client.packets()).contains("**"),"No markup shows on the card: "+DeskScreens.page(visitor.client.packets()));
+                    state.clearBookRate(visitor.profile.id());
+                    state.forge(visitor.player,visitor.client.packets(),state.volumeTwo.substring(0,state.volumeTwo.length()-1)+"3");
+                })
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"这一轮没有第 3 卷")&&!DeskScreens.page(visitor.client.packets()).contains("**"),
+                        "A volume the round does not have is refused on the card"))
+                .thenExecute(()->state.forge(visitor.player,visitor.client.packets(),"card/"+f.round().roundId()+"/1"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"这一轮还没有结束"),"The round in progress has no card"))
+                .thenExecute(()->state.forge(visitor.player,visitor.client.packets(),"roster/"+f.round().roundId()+"/1/1"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"这一轮还没有结束"),"Nor a roster"))
                 .thenExecute(()->{
-                    System.out.println("FULL_FLOW_LIBRARY_PASS 22 synthetic terminal rounds / 42 entrants; history and roster pages; volume2; full inventory; separate normal board");
-                    f.monster.disconnect();f.target.disconnect();visitor.disconnect();state.clearClock();
+                    state.clearBookRate(visitor.profile.id());
+                    state.books=java.util.stream.IntStream.range(0,36).filter(i->WrittenBookPort.isHistoryBook(visitor.player.getInventory().getItem(i))).count();
+                    state.forge(visitor.player,visitor.client.packets(),"book/"+f.round().roundId()+"/1/1");
+                })
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"这一轮还没有结束")&&state.actionBar(visitor.client.packets(),"这一轮还没有战绩"),"Nor a book"))
+                .thenExecute(()->{
+                    test.assertValueEqual(java.util.stream.IntStream.range(0,36).filter(i->WrittenBookPort.isHistoryBook(visitor.player.getInventory().getItem(i))).count(),state.books,"No book for a round in progress");
+                    // Forged paths are answered with a clear at once and never reach a query.
+                    for(var forged:List.of("card/not-a-uuid/1","board/0","board/-1","board/99999999999","rounds/10001","card/"+state.oldRound,
+                            "roster/"+state.oldRound+"/1","book/"+state.oldRound+"/1/0","book/"+state.oldRound+"/1/10001","volumes/"+state.oldRound+"/1/x",
+                            "career/","front/extra","unknown","")){
+                        long shown=state.dialogs(visitor.client.packets());
+                        state.forge(visitor.player,visitor.client.packets(),forged);
+                        test.assertTrue(state.cleared(visitor.client.packets())&&state.dialogs(visitor.client.packets())==shown,"Forged desk path is cleared: '"+forged+"'");
+                    }
+                    state.shown=state.dialogs(visitor.client.packets());
+                    state.targetSeen=DeskScreens.answers(f.target.client.packets());
+                    // One player clicking as fast as a client can send holds one query; another player is served as usual.
+                    for(int i=0;i<6;i++)state.forge(visitor.player,visitor.client.packets(),"front");
+                    DeskScreens.send(f.target.current(),"front");
+                })
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"现任冠军")&&DeskScreens.answers(f.target.client.packets())>state.targetSeen
+                        &&DeskScreens.page(f.target.client.packets()).contains("现任冠军"),"A burst is answered once; the other player still gets the first screen"))
+                .thenIdle(5)
+                .thenExecute(()->test.assertValueEqual(state.dialogs(visitor.client.packets()),state.shown+1,"Six clicks at once, one query and one page"))
+                .thenExecute(()->state.desk(visitor.player,visitor.client.packets()))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"完整榜单"),"Desk reopened for the board"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"完整榜单"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"最快通关榜 · 第 1 页"),"Full board loaded"))
+                .thenExecute(()->{
+                    test.assertTrue(state.showing(visitor.client.packets(),"1.  LobbyTarget")&&!state.showing(visitor.client.packets(),"PageFixture")
+                            &&!state.showing(visitor.client.packets(),"下一页"),"One board: the hardcore clear alone, aborted rounds never ranked");
+                    state.press(visitor.player,visitor.client.packets(),"返回首屏");
+                })
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"我的生涯"),"Back on the first screen"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"我的生涯"))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"LibraryVisitor"),"My career opens on the viewer"))
+                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"关闭"))
+                .thenWaitUntil(()->f.await(state.cleared(visitor.client.packets()),"Closing is answered with a clear"))
+                .thenExecute(()->{
+                    // A query in flight when its player disconnects is never answered.
+                    long before=DeskScreens.answers(f.target.client.packets());
+                    DeskScreens.send(f.target.current(),"front");
+                    test.assertTrue(deskRequests().containsKey(f.target.profile.id())&&DeskScreens.answers(f.target.client.packets())==before,
+                            "The click is a query in flight: "+DeskScreens.page(f.target.client.packets()));
+                    f.target.disconnect();
+                    state.targetSeen=DeskScreens.answers(f.target.client.packets());
+                    // One in flight when its player no longer qualifies (here: no longer alive) is answered with a clear.
+                    state.forge(visitor.player,visitor.client.packets(),"front");
+                    visitor.player.setHealth(0);
+                })
+                .thenWaitUntil(()->f.await(state.cleared(visitor.client.packets()),"No longer at the desk while loading: the page goes"))
+                .thenExecute(()->{
+                    long shown=state.dialogs(visitor.client.packets());
+                    state.forge(visitor.player,visitor.client.packets(),"board/1");
+                    test.assertTrue(state.cleared(visitor.client.packets())&&state.dialogs(visitor.client.packets())==shown,"A click while not qualifying is cleared");
+                    visitor.player.setHealth(visitor.player.getMaxHealth());
+                })
+                .thenIdle(5)
+                .thenExecute(()->{
+                    test.assertTrue(DeskScreens.answers(f.target.client.packets())==state.targetSeen,"Nothing is sent after the disconnect");
+                    test.assertTrue(deskRequests().isEmpty(),"No desk request left behind");
+                    System.out.println("FULL_FLOW_LIBRARY_PASS 22 synthetic terminal rounds / 42 entrants; record desk dialogs: rounds and roster pages, card, volume 2, full inventory, refusals, forged paths, burst, one board, career, leave and disconnect");
+                    f.monster.disconnect();visitor.disconnect();state.clearClock();
                 }).thenSucceed();
+    }
+
+    /** The record desk's requests still in flight, by player. */
+    static Map<?,?> deskRequests(){
+        try{var field=dev.hardrush.record.RecordDesk.class.getDeclaredField("IN_FLIGHT");field.setAccessible(true);return (Map<?,?>)field.get(null);}
+        catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
     }
 
     static final class State {
         final LobbyRuntimeGameTest.Fixture f; final GameTestHelper test;
-        int attacks; long pageTurns, refusals, fullBars; boolean expectedFailure; java.util.concurrent.CompletableFuture<Void> io;
+        int attacks; long pageTurns, books, shown, targetSeen; String volumeTwo; boolean expectedFailure; java.util.concurrent.CompletableFuture<Void> io;
         EnderDragonFight fight; UUID oldRound; RoundWorldBundle oldWorlds;
         State(LobbyRuntimeGameTest.Fixture f,GameTestHelper test){this.f=f;this.test=test;}
         void clearClock(){try{var field=TenRoundGameTest.class.getDeclaredField("accelerated");field.setAccessible(true);field.set(null,null);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
@@ -476,12 +544,24 @@ public final class FullFlowGameTest {
         /** Stand on the altar's north-west gold cell; the rite itself runs on server ticks. */
         void altar(ServerPlayer p){var l=LobbyWorld.open(f.server);move(p,l.holdingLevel(),LobbyPlanFixtures.onAltar(f.server));}
         void offAltar(ServerPlayer p){var l=LobbyWorld.open(f.server);move(p,l.holdingLevel(),LobbyPlanFixtures.offAltar(f.server));}
-        void facility(ServerPlayer p,LobbyFunction facility){var l=LobbyWorld.open(f.server);var pos=LobbyPlanFixtures.block(f.server,facility);move(p,l.holdingLevel(),LobbyPlanFixtures.before(pos));p.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,new BlockHitResult(Vec3.atCenterOf(pos),Direction.UP,pos,false),2));test.assertTrue(LobbyMenus.isMenu(p),"Physical facility opened "+facility);}
+        /** Dialog packets received when the last click was made: {@link #showing} waits for a newer one. */
+        long lastDialog;
+        /** Right-click the record desk (the history facility) like a vanilla client; its answer arrives as a dialog. */
+        void desk(ServerPlayer p,List<net.minecraft.network.protocol.Packet<?>> packets){
+            lastDialog=DeskScreens.answers(packets);
+            var l=LobbyWorld.open(f.server);var pos=LobbyPlanFixtures.block(f.server,LobbyFunction.HISTORY);move(p,l.holdingLevel(),LobbyPlanFixtures.before(pos));
+            p.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,new BlockHitResult(Vec3.atCenterOf(pos),Direction.UP,pos,false),2));
+        }
+        /** A desk answer newer than the last click is on screen and reads {@code text}. */
+        boolean showing(List<net.minecraft.network.protocol.Packet<?>> packets,String text){return DeskScreens.answers(packets)>lastDialog&&DeskScreens.page(packets).contains(text);}
+        /** A desk answer newer than the last click closed the dialog. */
+        boolean cleared(List<net.minecraft.network.protocol.Packet<?>> packets){return DeskScreens.answers(packets)>lastDialog&&DeskScreens.latest(packets) instanceof net.minecraft.network.protocol.common.ClientboundClearDialogPacket;}
+        /** Click the on-screen dialog's button as a vanilla client sends it. */
+        void press(ServerPlayer p,List<net.minecraft.network.protocol.Packet<?>> packets,String label){lastDialog=DeskScreens.answers(packets);DeskScreens.press(p,packets,label);}
+        /** Send any desk path, as a modified client could. */
+        void forge(ServerPlayer p,List<net.minecraft.network.protocol.Packet<?>> packets,String path){lastDialog=DeskScreens.answers(packets);DeskScreens.send(p,path);}
+        long dialogs(List<net.minecraft.network.protocol.Packet<?>> packets){return packets.stream().filter(net.minecraft.network.protocol.common.ClientboundShowDialogPacket.class::isInstance).count();}
         long sounds(List<net.minecraft.network.protocol.Packet<?>> packets,net.minecraft.sounds.SoundEvent event){return packets.stream().filter(p->p instanceof ClientboundSoundPacket sound&&sound.getSound().value()==event).count();}
-        long actionBars(List<net.minecraft.network.protocol.Packet<?>> packets,String text){return packets.stream().filter(p->p instanceof ClientboundSetActionBarTextPacket bar&&bar.text().getString().contains(text)).count();}
-        boolean has(ServerPlayer p,String label){for(int n=0;n<45&&n<p.containerMenu.slots.size();n++)if(p.containerMenu.getSlot(n).getItem().getHoverName().getString().contains(label))return true;return false;}
-        void click(ServerPlayer p,String label){java.util.concurrent.locks.LockSupport.parkNanos(ButtonMenu.BUTTON_COOLDOWN_NANOS+1_000_000);test.assertTrue(clickIfPresent(p,label),"Expected native menu action: "+label);}
-        boolean clickIfPresent(ServerPlayer p,String label){for(short n=0;n<45&&n<p.containerMenu.slots.size();n++)if(p.containerMenu.getSlot(n).getItem().getHoverName().getString().contains(label)){var m=p.containerMenu;p.connection.handleContainerClick(new ServerboundContainerClickPacket(m.containerId,m.getStateId(),n,(byte)0,ContainerInput.PICKUP,new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(),HashedStack.EMPTY));return true;}return false;}
         boolean actionBar(List<net.minecraft.network.protocol.Packet<?>> packets,String text){return packets.stream().filter(ClientboundSetActionBarTextPacket.class::isInstance).map(ClientboundSetActionBarTextPacket.class::cast).anyMatch(p->p.text().getString().contains(text));}
         void prepareDragon(ServerPlayer human,ServerPlayer monster){var worlds=f.service("WORLDS",RoundWorldBundle.class);var end=worlds.level(Level.END);move(human,end,new Vec3(.5,128,.5));move(monster,end,new Vec3(3.5,128,.5));fight=new EnderDragonFight(false,false,false,Optional.empty(),0,Optional.empty(),Optional.of(new BlockPos(0,64,0)),List.of(),List.of());fight.init(end,end.getSeed(),BlockPos.ZERO);fight.skipArenaLoadedCheck();end.setDragonFight(fight);end.getChunkSource().addTicketWithRadius(TicketType.PORTAL,new ChunkPos(0,0),3);}
         EnderDragon dragon(){var end=f.service("WORLDS",RoundWorldBundle.class).level(Level.END);return fight.dragonUUID()!=null&&end.getEntity(fight.dragonUUID()) instanceof EnderDragon d?d:null;}

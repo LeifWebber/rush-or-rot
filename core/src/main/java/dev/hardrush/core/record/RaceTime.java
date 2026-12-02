@@ -2,7 +2,7 @@ package dev.hardrush.core.record;
 
 /**
  * A clear time as the records show it, to the millisecond ({@code h:mm:ss.mmm}): the board ranks by milliseconds, so two
- * times that read the same always share a rank. Live clocks keep {@link LibraryText#clock}'s whole seconds.
+ * times that read the same always share a rank. Live clocks keep {@link RecordText#clock}'s whole seconds.
  */
 public final class RaceTime {
     private RaceTime() {}

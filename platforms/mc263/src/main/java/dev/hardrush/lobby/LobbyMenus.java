@@ -50,8 +50,7 @@ public final class LobbyMenus {
         if (binding == null || !binding.access.available(player, context)) return false;
         UUID round = binding.access.round(player);
         if (round == null) return false;
-        return ButtonMenu.open(player, Component.literal(context == LobbyContext.WITHDRAWAL ? "退出本轮并观战 · 确认"
-                : context == LobbyContext.HISTORY ? "战绩书屋" : "HardRush"), binding.throttle, new ButtonMenu.Spec() {
+        return ButtonMenu.open(player, Component.literal(context == LobbyContext.WITHDRAWAL ? "退出本轮并观战 · 确认" : "HardRush"), binding.throttle, new ButtonMenu.Spec() {
             @Override public boolean valid(ServerPlayer owner) {
                 return BINDINGS.get(server) == binding && binding.access.available(owner, context)
                         && round.equals(binding.access.round(owner));

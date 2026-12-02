@@ -62,7 +62,7 @@ public final class HistoryCommands {
             say(source, "已结算历史 · 第 " + page + " 页（每页最多 " + PAGE_SIZE + " 轮）");
             if (rows.isEmpty()) say(source, "暂无记录。");
             for (var row : rows.stream().limit(PAGE_SIZE).toList()) say(source, HistoryQueries.line(row));
-            say(source, "也可在书屋选择轮次；命令后页 /hardrush history page " + (page + 1));
+            say(source, "也可在营地战绩台查看；命令后页 /hardrush history page " + (page + 1));
         });
         return 0;
     }

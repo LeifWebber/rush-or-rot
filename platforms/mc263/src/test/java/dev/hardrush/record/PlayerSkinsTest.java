@@ -44,6 +44,8 @@ class PlayerSkinsTest {
         assertEquals("c2ln", textures.signature());
         assertTrue(PlayerSkins.profile(id, "Bob", null).partialProfile().properties().get("textures").isEmpty(),
                 "No skin leaves the default one of the UUID");
+        assertEquals("", PlayerSkins.profile(id, "离线 玩家", null).partialProfile().name(),
+                "A name the profile codec refuses is left out rather than failing the packet");
     }
 
     @Test void jsonRoundTripsAndRejectsTheRest() {

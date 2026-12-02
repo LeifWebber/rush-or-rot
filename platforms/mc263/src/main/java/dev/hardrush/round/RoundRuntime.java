@@ -151,7 +151,6 @@ public final class RoundRuntime {
             dev.hardrush.participation.ParticipationControl.configure(server, session, profiles);
             dev.hardrush.observe.Observation.configure(server, session, profiles);
             LobbyRuntime.configure(server, session, profiles, () -> WORLDS.get(server));
-            dev.hardrush.record.HistoryLibrary.configure(server, session);
             dev.hardrush.lobby.HumanEntry.configure(server, session, profiles, () -> WORLDS.get(server));
             CelebrationRuntime.configure(server, session, profiles, () -> WORLDS.get(server));
             dev.hardrush.pact.DuskPactRuntime.configure(server, new dev.hardrush.pact.DuskPactRuntime.Access() {
@@ -412,7 +411,7 @@ public final class RoundRuntime {
             CelebrationRuntime.disconnected(player);
             dev.hardrush.observe.Observation.disconnected(player);
             LobbyRuntime.disconnected(player);
-            dev.hardrush.record.HistoryLibrary.disconnected(player);
+            dev.hardrush.record.RecordDesk.disconnected(player);
             dev.hardrush.lobby.HumanEntry.disconnected(player);
             dev.hardrush.lobby.RevivalAltar.disconnected(player);
             dev.hardrush.notice.StatusBars.forget(player);
@@ -556,7 +555,6 @@ public final class RoundRuntime {
             dev.hardrush.storage.FullCheckpointRuntime.close(server);
             ProtectionRuntime.unconfigure(server);
             LobbyRuntime.unconfigure(server);
-            dev.hardrush.record.HistoryLibrary.close(server);
             var tab = TABS.get(server); if (tab != null) tab.close();
             dev.hardrush.lobby.PlayerFeedback.close(server);
             dev.hardrush.hunt.HuntBossBars.close(server);
@@ -804,42 +802,42 @@ public final class RoundRuntime {
 
     private static void manualBook(CommandSourceStack source, UUID roundId, int volume) {
         var player = source.getPlayer();
-        if (player != null) manualBook(player, roundId, volume);
+        if (player != null) manualBook(player, roundId, volume, refusal -> refusal.ifPresent(text -> dev.hardrush.notice.Notices.refuse(player, text)));
     }
-    public static void manualBook(ServerPlayer player, UUID roundId, int volume) {
+
+    /**
+     * Claims {@code volume} of {@code roundId}'s history book for {@code player}, from the record desk or by command.
+     * {@code answer} runs on the server thread while that body is still online: empty once the book is in the inventory
+     * (the page-turn sound has played), otherwise the player-facing reason there is none. The caller decides where to
+     * show it.
+     */
+    public static void manualBook(ServerPlayer player, UUID roundId, int volume, java.util.function.Consumer<Optional<String>> answer) {
         var server = player.level().getServer();
         var service = BOOKS.get(server);
         var session = SESSIONS.get(server);
         if (service == null || session == null || !canReceiveBook(player)) {
-            dev.hardrush.notice.Notices.refuse(player, "现在还不能领书，稍等片刻"); return;
+            answer.accept(Optional.of("现在还不能领书，稍等片刻")); return;
         }
         var round = session.snapshot().orElseThrow();
-        // The answer belongs on the action bar, which a chest screen covers: it closes the menu the claim came from,
-        // but never one the player has opened since (the library again, a chest); a refusal then waits for that one.
-        var origin = player.containerMenu;
         service.claim(player.getUUID(), roundId, volume,
                 new OperationTag(round.roundId(), UUID.randomUUID(), round.version())).whenComplete((result, error) -> {
             if (SESSIONS.get(server) != session || server.getPlayerList().getPlayer(player.getUUID()) != player) return;
             if (error != null) LOGGER.warn("Manual history book claim for {} failed", player.getUUID(), error);
             var status = error == null ? result.status() : HistoryBookService.Status.RETRYABLE_FAILURE;
-            if (origin != player.inventoryMenu && player.containerMenu == origin) player.closeContainer();
-            if (status == HistoryBookService.Status.DELIVERED || status == HistoryBookService.Status.ALREADY_DELIVERED) pageTurn(player);
-            else manualBookRefusal(status, volume).ifPresent(text -> dev.hardrush.notice.Notices.refuse(player, text));
+            if (status == HistoryBookService.Status.DELIVERED || status == HistoryBookService.Status.ALREADY_DELIVERED) {
+                pageTurn(player);
+                answer.accept(Optional.empty());
+            } else manualBookRefusal(status, volume).ifPresent(text -> answer.accept(Optional.of(text)));
         });
     }
 
-    public static void readOwnedBook(ServerPlayer player) {
-        if (!canReceiveBook(player)) { dev.hardrush.notice.Notices.refuse(player, "现在还不能读书，稍等片刻"); return; }
-        player.closeContainer();
-        if (!BookReader.open(player, -1)) dev.hardrush.notice.Notices.refuse(player, "背包里没有战绩书 · 可在书屋领取");
-    }
     private static int readBook(CommandSourceStack source, int slot) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         var player = source.getPlayerOrException();
         if (!canReceiveBook(player)) {
             source.sendFailure(Component.literal("档案核验完成后可读取历史书。")); return 0;
         }
         if (!BookReader.open(player, slot)) {
-            source.sendFailure(Component.literal("指定格位没有历史书。请到书屋选择轮次领取。")); return 0;
+            source.sendFailure(Component.literal("指定格位没有历史书。请到战绩台选择轮次领取。")); return 0;
         }
         return 1;
     }
@@ -951,7 +949,7 @@ public final class RoundRuntime {
         }
     }
 
-    /** Why a claim at the library desk gave no book; empty when nothing needs saying (the player left). */
+    /** Why a claim at the record desk gave no book; empty when nothing needs saying (the player left). */
     private static Optional<String> manualBookRefusal(HistoryBookService.Status status, int volume) {
         return Optional.ofNullable(switch (status) {
             case DELIVERED, ALREADY_DELIVERED, OFFLINE -> null;
@@ -960,7 +958,7 @@ public final class RoundRuntime {
             case INVALID_VOLUME -> "这一轮没有第 " + dev.hardrush.notice.Notices.key(volume) + " 卷";
             case NO_HISTORY -> "这一轮还没有战绩";
             case BUSY -> "正在取书，稍等片刻";
-            case STALE_SCOPE -> "书屋的记录有更新，重新打开再领";
+            case STALE_SCOPE -> "战绩台的记录有更新，重新打开再领";
             case RETRYABLE_FAILURE -> "没能领到战绩书，稍后再试";
         });
     }

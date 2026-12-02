@@ -87,20 +87,21 @@ public final class LobbyFoundationGameTest {
                     var camp = LobbyWorld.open(f.server);
                     var history = LobbyPlanFixtures.block(f.server, dev.hardrush.core.lobby.plan.LobbyFunction.HISTORY);
                     scenario.teleport(f.a.player, LobbyPlanFixtures.before(history));
+                    f.deskDialogs = f.a.client.packets(net.minecraft.network.protocol.common.ClientboundShowDialogPacket.class).size();
                     scenario.useBlock(f.a.player, history, 781, InteractionHand.MAIN_HAND);
-                    test.assertTrue(LobbyMenus.isMenu(f.a.player), "Rechecked healthy history service opens through the real library lectern during recovery");
-                    f.a.player.closeContainer();
+                    test.assertFalse(LobbyMenus.isMenu(f.a.player), "The record desk is a dialog, never a chest");
                     scenario.teleport(f.a.player, LobbyPlanFixtures.outsideAssembly(f.server));
                     test.assertFalse(LobbyMenus.open(f.a.player, LobbyContext.COMPETITION), "Recovery competition menu is sealed");
                     f.historyDrain = f.session.history(1, 0);
                 })
                 // Close-recovery refuses while any IO is in flight, including the session's own once-a-second checkpoint;
                 // the next step runs in this same tick, so the session is still idle when it asks.
-                .thenWaitUntil(() -> f.await(f.historyDrain.isDone() && !f.session.mutationPending(),
-                        "Read-only history IO drained before audited recovery close"))
+                .thenWaitUntil(() -> f.await(f.historyDrain.isDone() && !f.session.mutationPending()
+                        && f.a.client.packets(net.minecraft.network.protocol.common.ClientboundShowDialogPacket.class).size() > f.deskDialogs
+                        && dev.hardrush.record.DeskScreens.page(f.a.client.packets()).contains("现任冠军"),
+                        "Rechecked healthy history service answers the real record desk during recovery; its IO drained before audited recovery close"))
                 .thenExecute(() -> {
                     f.historyDrain.join();
-                    test.assertFalse(LobbyMenus.isMenu(f.a.player), "Late history query never reopens the closed menu");
                     f.reply.set(null); f.session.closeRecovery("fixture", "第1轮轮换清理验证", f.reply::set);
                 })
                 .thenWaitUntil(() -> f.await(f.reply.get()!=null && f.reply.get().success(), "Recovery close committed after read-only IO"))
@@ -314,6 +315,7 @@ public final class LobbyFoundationGameTest {
         final Peer a, b;
         RoundSession session;
         java.util.concurrent.CompletableFuture<?> historyDrain;
+        int deskDialogs;
         PlayerProfiles profiles;
         BlockPos rules;
         String lastStage;

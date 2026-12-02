@@ -3,6 +3,7 @@ package dev.hardrush.core.book;
 import dev.hardrush.core.api.BookPort;
 import dev.hardrush.core.record.LeaderboardEntry;
 import dev.hardrush.core.record.ParticipantRecord;
+import dev.hardrush.core.record.RecordText;
 import dev.hardrush.core.record.RoundHistory;
 import dev.hardrush.core.record.RoundResultText;
 import java.util.ArrayList;
@@ -55,8 +56,8 @@ public final class HistoryBookComposer {
                 if (!record.playerId().equals(history.result().winner())) throw new IllegalArgumentException("Winner identity mismatch");
                 winner = SafeBookText.literal(record.playerName(), 64);
             }
-            paragraphs.add("上一轮结果：" + dev.hardrush.core.record.LibraryText.outcome(history.result())
-                    + "\n模式：" + dev.hardrush.core.record.LibraryText.mode(history.rules().mode())
+            paragraphs.add("上一轮结果：" + RecordText.outcome(history.result())
+                    + "\n模式：" + RecordText.mode(history.rules().mode())
                     + "\n用时：" + duration(history.challengeMillis()) + "\n胜者：" + winner
                     + (completed ? "\n成绩：" + (history.leaderboardEligible() ? "有效" : "有待管理员核实") : "")
                     + "\n" + RoundResultText.reason(history.result()));

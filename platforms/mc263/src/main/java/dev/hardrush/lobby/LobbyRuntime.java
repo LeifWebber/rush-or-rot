@@ -223,8 +223,7 @@ public final class LobbyRuntime {
             }
             @Override public List<ButtonMenu.Button> buttons(ServerPlayer player, LobbyContext context) {
                 if (context == LobbyContext.WITHDRAWAL) return dev.hardrush.participation.ParticipationControl.withdrawalButtons(player);
-                if (context == LobbyContext.HISTORY) return dev.hardrush.record.HistoryLibrary.buttons(player);
-                // The rule lectern opens a book instead (RuleBook); no other context has a menu.
+                // The rule lectern opens a book (RuleBook) and the record desk a dialog (RecordDesk); only withdrawal has a menu.
                 return List.of();
             }
             @Override public void act(ServerPlayer player, UUID round, LobbyContext context, String action, String value) {
@@ -232,7 +231,6 @@ public final class LobbyRuntime {
                     if (action.equals("withdraw-confirm")) dev.hardrush.participation.ParticipationControl.confirmWithdrawal(player, round, value);
                     else if (action.equals("withdraw-cancel")) player.closeContainer();
                 }
-                else if (context == LobbyContext.HISTORY) dev.hardrush.record.HistoryLibrary.act(player, action, value);
             }
             @Override public UUID round(ServerPlayer player) { return session.snapshot().orElseThrow().roundId(); }
             @Override public List<ButtonMenu.Button> buttons(ServerPlayer player) { return List.of(); }
@@ -273,6 +271,14 @@ public final class LobbyRuntime {
         };
     }
 
+    /**
+     * The round session behind the camp's record desk while {@code player} may use it: any verified camp body, a monster
+     * waiting in the courtyard included. Every desk click asks again.
+     */
+    public static Optional<RoundSession> recordDesk(ServerPlayer player) {
+        var b = BINDINGS.get(player.level().getServer());
+        return contextAvailable(player, b, LobbyContext.HISTORY) ? Optional.of(b.session) : Optional.empty();
+    }
     private static boolean current(ServerPlayer player, Binding b) {
         return b != null && player.level().getServer().getPlayerList().getPlayer(player.getUUID()) == player
                 && b.session.state() == RoundSession.State.OPEN
@@ -1022,7 +1028,7 @@ public final class LobbyRuntime {
                 var b = BINDINGS.get(player.level().getServer());
                 if (b != null) b.session.snapshot().ifPresent(r -> RuleBook.open(player, r.rules()));
             }
-            case HISTORY -> dev.hardrush.record.HistoryLibrary.open(player);
+            case HISTORY -> dev.hardrush.record.RecordDesk.open(player);
             case VAULT, OMINOUS_VAULT -> MonsterVaults.use(player, function == LobbyFunction.OMINOUS_VAULT
                     ? ShopOffer.OMINOUS_KEY : ShopOffer.TRIAL_KEY, java.util.Objects.requireNonNull(clicked, "vault position"));
             case PAGE_PREV, PAGE_NEXT, ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT -> courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);
