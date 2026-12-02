@@ -7,13 +7,14 @@ description: 查询并核实项目所用版本的 Minecraft Java 版原版数值
 
 下文的 `MCK` 指本 skill 目录（即这份 `SKILL.md` 所在目录）下的 `scripts/mc-knowledge.py`，运行时写成它的绝对路径：`python3 <本 skill 目录>/scripts/mc-knowledge.py --format compact ...`。
 
-在目标模组项目内任意目录运行即可：脚本从当前目录向上找含 `gradle.properties` 的目录作为项目，读取其中的 `minecraft_version`，复用本机 Gradle 缓存、JDK 和 Vineflower，生成内容留在项目的 `.local/mc-knowledge/`。已知类、成员或数据路径时直接查询；参数不明确时查看对应子命令的 `--help`，需要确认环境或排查工具链错误时运行 `doctor`。
+在目标模组项目内任意目录运行即可：脚本从当前目录向上找含 `gradle.properties` 的目录作为项目，读取其中的 `minecraft_version`，复用本机 Gradle 缓存和 JDK，生成内容留在项目的 `.local/mc-knowledge/`；在 git worktree 中运行时使用主检出里同一项目的该目录，所有 worktree 共用一份缓存。已知类、成员或数据路径时直接查询；参数不明确时查看对应子命令的 `--help`，需要确认环境或排查工具链错误时运行 `doctor`。
 
 紧凑格式默认限制整个响应为 6000 字符；`--max-output-chars` 调整总预算，`--max-chars` 仍只限制正文。脚本需要原有 JSON 结构时用默认格式或 `--format json`。每次返回都保留版本、来源入口、告警及截断信息；需要完整出处时读取返回的证据文件或使用 `--provenance full`。
 
 ## 适用范围与环境
 
-- 只需 Python 3 标准库和 JDK（含 `javap`）；反编译另需 Vineflower JAR。本地命令从不下载制品，也不启动游戏；只有 `wiki` 访问网络。
+- 只需 Python 3 标准库和 JDK（含 `javap`）。查询结果只来自本地已校验的 JAR 和缓存，从不启动游戏。联网只有两处：`wiki`，以及首次反编译时按固定版本和 SHA-256 下载 Vineflower 到 `~/.cache/mc-knowledge/tools/`（整机只下一次，校验不符即删除、不运行）。`--offline` 下两者都不联网。
+- Vineflower 依次取自 `--vineflower`、上述固定版本、Gradle 缓存，都没有才下载。**不要在文件系统里搜索 Vineflower JAR**：`source` 报 `VINEFLOWER_*` 错误时按错误提示处理，无法反编译就用 `outline` 和 `source --bytecode` 读签名与字节码，并在结论里注明证据来自字节码。
 - 原版 JAR 默认取自 Fabric Loom 缓存 `$GRADLE_USER_HOME/caches/fabric-loom/<版本>/`，项目至少构建过一次即可。非 Loom 项目（NeoForge、Paper 等）用 `--jar` 指定本地 JAR，并用 `--version` 指定版本。
 - 依赖 JAR 中可读的 `net.minecraft` 类名：未混淆的版本（26.1 起）可直接使用；更早版本需先准备好已映射的 JAR。
 - 项目根、版本、缓存目录与工具都可显式指定：`--project`、`--version`、`--cache-dir`（或环境变量 `MC_KNOWLEDGE_CACHE_DIR`）、`--java-home`（或 `MC_KNOWLEDGE_JAVA_HOME`，其后依次回退到 `JAVA_HOME`、`PATH` 中的 `javap`）、`--vineflower`、`--gradle-home`。找不到项目时缓存写到 `$XDG_CACHE_HOME/mc-knowledge`（默认 `~/.cache/mc-knowledge`）。
