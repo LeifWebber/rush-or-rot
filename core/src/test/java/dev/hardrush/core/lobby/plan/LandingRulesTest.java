@@ -47,4 +47,14 @@ class LandingRulesTest {
                 new Zone.Volume(new Box(new Cell(-6, 0, 1), new Cell(5, 3, 30)))))
             assertEquals(bruteForce(volume), LandingRules.candidates(withAssembly(volume), Landing.RESTORE_READY), volume.toString());
     }
+
+    @Test void scattersKeepOffThePodiumLikeATargetSlot() {
+        var draft = new LobbyPlanTest.Draft();
+        draft.point(LobbyFunction.PODIUM, -30.5, 65, 10.5);
+        var plan = draft.build();
+        var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -31, 65, 10), "The podium's own block");
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -32, 65, 11), "Right beside it");
+        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
+    }
 }

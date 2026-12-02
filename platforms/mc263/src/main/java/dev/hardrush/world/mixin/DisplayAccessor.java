@@ -11,6 +11,7 @@ public interface DisplayAccessor {
     @Invoker("setTransformation") void hardrush$setTransformation(Transformation transformation);
     @Invoker("setTransformationInterpolationDuration") void hardrush$setTransformationInterpolationDuration(int ticks);
     @Invoker("setTransformationInterpolationDelay") void hardrush$setTransformationInterpolationDelay(int ticks);
+    @Invoker("setBillboardConstraints") void hardrush$setBillboardConstraints(Display.BillboardConstraints constraints);
     /** The transformation that synced data describes, as a client would read it. */
     @Invoker("createTransformation") static Transformation hardrush$createTransformation(SynchedEntityData data) {
         throw new AssertionError("Mixin invoker");

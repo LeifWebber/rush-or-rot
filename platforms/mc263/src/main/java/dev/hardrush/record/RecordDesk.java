@@ -73,6 +73,18 @@ public final class RecordDesk {
         return true;
     }
 
+    /**
+     * The score card of {@code round}, shown to {@code viewer}: what right-clicking the camp podium's champion opens.
+     * Its way back leads to the first page of rounds. False when the viewer cannot use the desk now.
+     */
+    public static boolean openCard(ServerPlayer viewer, UUID round) {
+        var session = LobbyRuntime.recordDesk(viewer).orElse(null);
+        if (session == null) return false;
+        var request = begin(viewer);
+        if (request != null) card(viewer, session, round, 1, Optional.empty(), request);
+        return true;
+    }
+
     /** A request still in flight for this body is forgotten; its late answer finds the connection closed. */
     public static void disconnected(ServerPlayer player) {
         var request = IN_FLIGHT.get(player.getUUID());

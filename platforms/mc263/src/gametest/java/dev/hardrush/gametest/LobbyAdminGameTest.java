@@ -58,12 +58,16 @@ import xyz.nucleoid.fantasy.RuntimeLevelConfig;
 /**
  * Installing a pack into the running production lobby and rolling back (design 10.2, M4), through {@link LobbyAdmin}
  * as the menu will call it. A test pack is made on the spot from the built-in one: its history lectern is unbound (a
- * stand-in must appear), the rules get an extra {@code interaction} entity, and credits get a sign and a text display.
- * The install starts during the countdown and switches only once the round is back to waiting.
+ * stand-in must appear), the rules get an extra {@code interaction} entity, credits get a sign and a text display, and
+ * a podium point is added. The install starts during the countdown and switches only once the round is back to waiting.
+ * In the new lobby the podium shows its egg, then (read from a stand-in champion source) the champion's model, which
+ * takes a defence in place, changes body for a new champion and opens a score card; the built-in pack has no podium.
  */
 public final class LobbyAdminGameTest {
     private static final String PACK_NAME = "测试营地";
     private static final List<String> AUTHORS = List.of("甲", "乙");
+    /** Round 7 won in 1:02:03.456, as the podium's model says under the champion's name. */
+    private static final String PODIUM_SUBTITLE = "第 7 轮 · 1:02:03.456";
 
     @GameTest(maxTicks = 60000)
     public void installWaitsForTheRoundSwitchesEveryoneAndRollsBack(GameTestHelper test) {
@@ -156,8 +160,23 @@ public final class LobbyAdminGameTest {
                 .thenExecute(f::checkNewLobby)
                 .thenWaitUntil(() -> f.await(dev.hardrush.record.DeskScreens.latest(f.a.client.packets()) != f.deskSeen
                         && dev.hardrush.record.DeskScreens.page(f.a.client.packets()).contains("现任冠军"), "The stand-in lectern opens the record desk"))
+                .thenWaitUntil(() -> f.await(!f.podium(f.a).isEmpty() && !f.podium(f.b).isEmpty(), "Both peers see the podium"))
+                .thenExecute(f::checkEmptyPodium)
+                .thenExecute(() -> f.crown(f.firstChampion(0)))
+                .thenWaitUntil(() -> f.await(f.models(f.a).size() == 1 && f.models(f.b).size() == 1, "The champion stands on the podium"))
+                .thenExecute(f::checkChampion)
+                .thenExecute(() -> f.crown(f.firstChampion(1)))
+                .thenWaitUntil(() -> f.await(f.texts(f.a, f.championId).contains(PODIUM_SUBTITLE + " · 已守擂 1 轮"), "A defence is added to the subtitle"))
+                .thenExecute(f::checkDefence)
+                .thenWaitUntil(() -> f.await(f.hint(f.a).contains("右键查看第 8 轮成绩卡"), "Aiming at the new champion says what a click does"))
+                .thenExecute(f::clickChampion)
+                .thenWaitUntil(() -> f.await(dev.hardrush.record.DeskScreens.answers(f.a.client.packets()) > f.deskAnswers
+                        && dev.hardrush.record.DeskScreens.page(f.a.client.packets()).contains("这一轮还没有结束"),
+                        "A right click asks the record desk for the champion's round card"))
+                .thenExecute(f::leftClickChampion)
                 .thenWaitUntil(() -> f.await(f.creditsWritten(), "Credits written"))
                 .thenExecute(() -> {
+                    LobbyInteractions.get(f.server).orElseThrow().podium().useSource(null);
                     f.before = LobbyWorld.open(f.server).installation().orElseThrow();
                     f.oldKey = LobbyWorld.open(f.server).key();
                     var rollback = LobbyAdmin.rollback(f.server, null);
@@ -170,6 +189,13 @@ public final class LobbyAdminGameTest {
                     test.assertValueEqual(LobbyWorld.open(f.server).installation().orElseThrow().pack().id(), "default", "Back to the default pack");
                     test.assertTrue(LobbyWorld.open(f.server).plan().triggers(LobbyFunction.HISTORY).stream().allMatch(t -> t.block() != null
                             && t.block().equals(new Cell(-22, 65, 3))), "The default history lectern is bound again");
+                    test.assertTrue(LobbyWorld.open(f.server).plan().points(LobbyFunction.PODIUM).isEmpty(), "The built-in pack has no podium");
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    LobbyInteractions.tick(f.server);
+                    for (var peer : List.of(f.a, f.b))
+                        test.assertTrue(f.podium(peer).isEmpty(), "Without a podium in the pack nobody is shown one: " + peer.profile.name());
                 })
                 .thenWaitUntil(() -> f.await(f.server.getLevel(f.oldKey) == null, "Test lobby dimension deleted"))
                 .thenExecute(() -> {
@@ -295,6 +321,8 @@ public final class LobbyAdminGameTest {
             var away = new Point(central.x() - 12, central.y(), central.z(), 0);
             var signCell = FallbackSites.find(plan, away, List.of(), ground).orElseThrow(() -> new AssertionError("No room for the credits sign"));
             var clickCell = FallbackSites.find(plan, away, List.of(signCell), ground).orElseThrow(() -> new AssertionError("No room for the interaction"));
+            var podiumCell = FallbackSites.find(plan, away, List.of(signCell, clickCell), ground).orElseThrow(() -> new AssertionError("No room for the podium"));
+            podiumAt = new Point(podiumCell.x() + .5, podiumCell.y(), podiumCell.z() + .5, 90);
             level.setBlock(new BlockPos(signCell.x(), signCell.y(), signCell.z()), Blocks.OAK_SIGN.defaultBlockState(), 3);
             var click = new Interaction(EntityTypes.INTERACTION, level);
             click.snapTo(clickCell.x() + .5, clickCell.y(), clickCell.z() + .5);
@@ -311,7 +339,10 @@ public final class LobbyAdminGameTest {
             var texts = new ArrayList<>(plan.texts());
             texts.add(new TextSlot(LobbyFunction.CREDITS, signCell, new Point(signCell.x() + .5, signCell.y() + 1, signCell.z() + .5, 0)));
             texts.add(new TextSlot(LobbyFunction.CREDITS, null, displayAt));
-            var changed = new LobbyPlan(bounds, triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), texts);
+            var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
+            points.putAll(plan.points());
+            points.put(LobbyFunction.PODIUM, List.of(podiumAt));
+            var changed = new LobbyPlan(bounds, triggers, plan.models(), points, plan.zones(), plan.altarLights(), texts);
             var m = base.manifest();
             var manifest = new PackManifest(m.format(), "admin-test", PACK_NAME, AUTHORS, 2, m.created(), m.modVersion(), PackTiles.currentDataVersion(), bounds);
             pack = LobbyWorld.open(server).storage().packs().resolve(manifest.fileName());
@@ -381,6 +412,154 @@ public final class LobbyAdminGameTest {
             test.assertValueEqual(a.books(), books + 1, "A right click opens the rule book");
             a.player.connection.handleInteract(new ServerboundInteractPacket(entity.getId(), InteractionHand.OFF_HAND, new Vec3(0, .5, 0), false));
             test.assertValueEqual(a.books(), books + 1, "The off-hand repeat opens nothing more");
+        }
+
+        // ---- The podium ------------------------------------------------------------------------------------------
+
+        Point podiumAt;
+        final UUID championId = UUID.randomUUID(), challengerId = UUID.randomUUID();
+        /** The champion's model shown to A, and how many dialogs A had seen before clicking it. */
+        int championModel;
+        long deskAnswers;
+
+        List<Integer> podium(Peer peer) { return LobbyInteractions.get(server).orElseThrow().podium().view(peer.player); }
+        /** The podium's spawn packets of {@code type} that this peer still shows. */
+        List<ClientboundAddEntityPacket> shown(Peer peer, net.minecraft.world.entity.EntityType<?> type) {
+            var ids = podium(peer);
+            return peer.client.packets(ClientboundAddEntityPacket.class).stream().filter(p -> p.getType() == type && ids.contains(p.getId())).toList();
+        }
+        List<ClientboundAddEntityPacket> models(Peer peer) { return shown(peer, EntityTypes.MANNEQUIN); }
+        /** Every synced value this peer was sent for entity {@code id}, oldest first. */
+        List<Object> data(Peer peer, int id) {
+            return peer.client.packets(ClientboundSetEntityDataPacket.class).stream().filter(p -> p.id() == id)
+                    .flatMap(p -> p.packedItems().stream()).<Object>map(net.minecraft.network.syncher.SynchedEntityData.DataValue::value).toList();
+        }
+        /** The words among the synced values of the peer's model of {@code player}: its name and the line under it. */
+        List<String> texts(Peer peer, UUID player) {
+            var model = models(peer).stream().filter(p -> profile(peer, p.getId()).map(id -> id.equals(player)).orElse(false)).findFirst();
+            if (model.isEmpty()) return List.of();
+            var out = new ArrayList<String>();
+            for (var value : data(peer, model.get().getId())) {
+                if (value instanceof Optional<?> optional && optional.orElse(null) instanceof Component text) out.add(text.getString());
+                if (value instanceof Component text) out.add(text.getString());
+            }
+            return out;
+        }
+        Optional<UUID> profile(Peer peer, int id) {
+            return data(peer, id).stream().filter(v -> v instanceof net.minecraft.world.item.component.ResolvableProfile)
+                    .map(v -> ((net.minecraft.world.item.component.ResolvableProfile) v).partialProfile().id()).reduce((x, y) -> y);
+        }
+        List<com.mojang.datafixers.util.Pair<net.minecraft.world.entity.EquipmentSlot, net.minecraft.world.item.ItemStack>> worn(Peer peer, int id) {
+            return peer.client.packets(ClientboundSetEquipmentPacket.class).stream().filter(p -> p.getEntity() == id)
+                    .flatMap(p -> p.getSlots().stream()).toList();
+        }
+        String hint(Peer peer) {
+            return LobbyInteractions.get(server).orElseThrow().hints(peer.player).current(System.nanoTime() / 1_000_000).orElse("");
+        }
+
+        /** Lin won round 7 in a diamond helmet, sword in hand, and finished the dragon with a bed. */
+        dev.hardrush.core.record.ChampionStand firstChampion(long defenses) {
+            var registries = server.registryAccess();
+            var look = new dev.hardrush.core.record.FinisherLook(championId, Arrays.asList(
+                    dev.hardrush.record.ItemLooks.encode(new net.minecraft.world.item.ItemStack(Items.DIAMOND_HELMET), registries),
+                    null, null, null,
+                    dev.hardrush.record.ItemLooks.encode(new net.minecraft.world.item.ItemStack(Items.DIAMOND_SWORD), registries), null),
+                    dev.hardrush.record.ItemLooks.encode(new net.minecraft.world.item.ItemStack(Items.BED.red()), registries));
+            return new dev.hardrush.core.record.ChampionStand(champion(championId, "Lin", 7, defenses), Optional.of(look));
+        }
+        /** Aki holds round 8 by an administrator's correction: the recorded finisher look is still Lin's. */
+        dev.hardrush.core.record.ChampionStand challenger() {
+            var look = new dev.hardrush.core.record.FinisherLook(championId, Arrays.asList(null, null, null, null, null, null),
+                    dev.hardrush.record.ItemLooks.encode(new net.minecraft.world.item.ItemStack(Items.BED.red()), server.registryAccess()));
+            return new dev.hardrush.core.record.ChampionStand(champion(challengerId, "Aki", 8, 0), Optional.of(look));
+        }
+        private dev.hardrush.core.record.Champion champion(UUID player, String name, long sequence, long defenses) {
+            var round = new dev.hardrush.core.record.RoundHistory(UUID.randomUUID(), sequence, 42, dev.hardrush.core.config.RulesConfig.defaults(),
+                    new dev.hardrush.core.round.RoundResult(dev.hardrush.core.round.RoundResult.Kind.COMPLETED, player, "FIRST_DRAGON_HUMAN_FINAL_HIT"),
+                    3_723_456_000_000L, false, true, 1, Set.of());
+            return new dev.hardrush.core.record.Champion(player, name, null, round, defenses);
+        }
+        /** The podium reads its champion from {@code stand} from now on, instead of the session's records. */
+        void crown(dev.hardrush.core.record.ChampionStand stand) {
+            LobbyInteractions.get(server).orElseThrow().podium()
+                    .useSource(() -> java.util.concurrent.CompletableFuture.completedFuture(Optional.of(stand)));
+        }
+
+        /** Nobody has won in this storage: a dragon egg under its label, sent to each peer and never in the world. */
+        void checkEmptyPodium() {
+            var at = LobbyWorld.position(podiumAt);
+            for (var peer : List.of(a, b)) {
+                var eggs = shown(peer, EntityTypes.BLOCK_DISPLAY);
+                test.assertValueEqual(eggs.size(), 1, "One egg on the one podium for " + peer.profile.name());
+                var egg = eggs.getFirst();
+                test.assertTrue(new Vec3(egg.getX(), egg.getY(), egg.getZ()).distanceToSqr(at) < 1e-6, "The egg sits on the podium point");
+                test.assertTrue(data(peer, egg.getId()).stream().anyMatch(v -> v instanceof net.minecraft.world.level.block.state.BlockState state
+                        && state.is(Blocks.DRAGON_EGG)), "A block display of a dragon egg");
+                var labels = shown(peer, EntityTypes.TEXT_DISPLAY);
+                test.assertValueEqual(labels.size(), 1, "One label over the egg");
+                test.assertTrue(data(peer, labels.getFirst().getId()).stream().anyMatch(v -> v instanceof Component text
+                        && text.getString().startsWith("虚位以待")), "The label says the place is waiting");
+                test.assertTrue(models(peer).isEmpty(), "No model without a champion");
+                for (int id : podium(peer)) test.assertTrue(peer.player.level().getEntity(id) == null, "Podium entities are packets only");
+            }
+            test.assertTrue(podium(a).stream().noneMatch(podium(b)::contains), "Each connection owns its own podium IDs");
+        }
+
+        /** The champion in place of the egg: skin, name, subtitle, facing and the bed of the winning blow in hand. */
+        void checkChampion() {
+            var at = LobbyWorld.position(podiumAt);
+            for (var peer : List.of(a, b)) {
+                var model = models(peer).getFirst();
+                test.assertTrue(new Vec3(model.getX(), model.getY(), model.getZ()).distanceToSqr(at) < 1e-6, "The model stands on the point");
+                test.assertTrue(Math.abs(net.minecraft.util.Mth.wrapDegrees(model.getYRot() - 90)) < 2, "It faces the point's way: " + model.getYRot());
+                test.assertValueEqual(profile(peer, model.getId()), Optional.of(championId), "Wearing the champion's profile");
+                var texts = texts(peer, championId);
+                test.assertTrue(texts.contains("Lin") && texts.contains(PODIUM_SUBTITLE), "Name, then round and time under it: " + texts);
+                var worn = worn(peer, model.getId());
+                test.assertTrue(worn.stream().anyMatch(p -> p.getFirst() == net.minecraft.world.entity.EquipmentSlot.MAINHAND && p.getSecond().is(Items.BED.red())),
+                        "The kill item in the main hand, not the sword: " + worn);
+                test.assertTrue(worn.stream().anyMatch(p -> p.getFirst() == net.minecraft.world.entity.EquipmentSlot.HEAD && p.getSecond().is(Items.DIAMOND_HELMET)),
+                        "The helmet worn at the blow");
+                test.assertTrue(shown(peer, EntityTypes.BLOCK_DISPLAY).isEmpty() && shown(peer, EntityTypes.TEXT_DISPLAY).isEmpty(), "The egg is gone");
+                test.assertTrue(peer.player.level().getEntity(model.getId()) == null, "The model is packets only");
+            }
+            championModel = models(a).getFirst().getId();
+        }
+
+        /**
+         * A defence changed only the line under the name, on the same model. Then a new champion is crowned, and A
+         * stands two blocks in front of the podium looking at it.
+         */
+        void checkDefence() {
+            test.assertValueEqual(models(a).getFirst().getId(), championModel, "The same model, restyled rather than respawned");
+            crown(challenger());
+            var at = LobbyWorld.position(podiumAt);
+            a.player.connection.teleport(at.x, at.y, at.z + 2, 180, 0);
+            a.client.acknowledge();
+        }
+
+        /** The new champion replaced the old model; a right click on it goes to the record desk. */
+        void clickChampion() {
+            var model = models(a).getFirst();
+            test.assertValueEqual(profile(a, model.getId()), Optional.of(challengerId), "The new champion replaced the old one");
+            test.assertTrue(model.getId() != championModel, "A new body is a new model");
+            test.assertTrue(worn(a, model.getId()).stream().allMatch(p -> p.getSecond().isEmpty()),
+                    "A champion named by correction does not wear the recorded finisher's gear");
+            test.assertTrue(texts(a, challengerId).contains("第 8 轮 · 1:02:03.456"), "The new subtitle");
+            championModel = model.getId();
+            deskAnswers = dev.hardrush.record.DeskScreens.answers(a.client.packets());
+            var router = LobbyInteractions.get(server).orElseThrow();
+            a.player.connection.handleInteract(new ServerboundInteractPacket(championModel, InteractionHand.MAIN_HAND, new Vec3(0, 1, 0), false));
+            test.assertValueEqual(router.lastResult(a.player).orElseThrow(), LobbyInteractions.Result.ACCEPTED, "The podium takes the right click");
+        }
+
+        /** A left click is swallowed and opens nothing. */
+        void leftClickChampion() {
+            var router = LobbyInteractions.get(server).orElseThrow();
+            long answers = dev.hardrush.record.DeskScreens.answers(a.client.packets());
+            a.player.connection.handleAttack(new ServerboundAttackPacket(championModel));
+            test.assertValueEqual(router.lastResult(a.player).orElseThrow(), LobbyInteractions.Result.ACCEPTED, "The podium swallows the left click");
+            test.assertValueEqual(dev.hardrush.record.DeskScreens.answers(a.client.packets()), answers, "A left click opens nothing");
         }
 
         boolean creditsWritten() {

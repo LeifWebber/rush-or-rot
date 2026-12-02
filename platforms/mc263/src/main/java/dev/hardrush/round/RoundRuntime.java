@@ -190,7 +190,11 @@ public final class RoundRuntime {
             }, new BookInventorySaver(server)), MonotonicClock.system()));
             session.onCommitted((before, after) -> applyPlayers(server, session.committedEventType(), before, after));
             session.totemAttendance(round -> dev.hardrush.revival.TotemDrops.attended(server, round));
-            session.onRecordsChanged(() -> refreshTab(server, true));
+            // The records' one listener: the TAB list and the camp podium both follow corrections.
+            session.onRecordsChanged(() -> {
+                refreshTab(server, true);
+                dev.hardrush.lobby.LobbyPodium.championChanged(server);
+            });
             ProgressRuntime.configure(server, player -> {
                 var round = session.view().orElse(null);
                 var worlds = WORLDS.get(server);
@@ -713,6 +717,9 @@ public final class RoundRuntime {
         if (before.result() == null && CelebrationRuntime.successful(after)) CelebrationRuntime.start(server, after);
         dev.hardrush.revival.TotemDrops.onCommitted(server, eventType, before, after);
         LobbyRuntime.onCommitted(server, before, after);
+        // A result settles the round into the records in the same commit, and may crown a new champion.
+        if (!before.roundId().equals(after.roundId()) || !java.util.Objects.equals(before.result(), after.result()))
+            dev.hardrush.lobby.LobbyPodium.championChanged(server);
         dev.hardrush.lobby.MonsterShop.onCommitted(server, before, after);
         if (!before.roundId().equals(after.roundId())) {
             CelebrationRuntime.nextRound(server);

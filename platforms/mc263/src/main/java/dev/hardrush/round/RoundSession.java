@@ -760,6 +760,15 @@ public final class RoundSession implements AutoCloseable {
     public CompletableFuture<Honours> honours(int fastest) {
         return query(() -> new Honours(store.champion(), store.leaderboard(fastest, 0)));
     }
+    /** The reigning champion with the look they won in, read together for the camp's podium. */
+    public CompletableFuture<Optional<dev.hardrush.core.record.ChampionStand>> championStand() {
+        return query(() -> {
+            var champion = store.champion();
+            if (champion.isEmpty()) return Optional.<dev.hardrush.core.record.ChampionStand>empty();
+            var crowned = champion.orElseThrow();
+            return Optional.of(new dev.hardrush.core.record.ChampionStand(crowned, store.finisherLook(crowned.round().roundId())));
+        });
+    }
     /** Settled rounds, newest first, each with its established winner's record. */
     public CompletableFuture<List<RoundListing>> roundListings(int limit, int offset) {
         return query(() -> store.roundListings(limit, offset));

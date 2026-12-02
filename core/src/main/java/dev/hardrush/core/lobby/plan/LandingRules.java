@@ -77,7 +77,7 @@ public final class LandingRules {
 
     /**
      * Whether a scatter around {@code chosen} may stand a {@code purpose} arrival in block {@code (x, y, z)}
-     * (the feet block). Every purpose keeps clear of facilities, target slots and the altar plinth; only the
+     * (the feet block). Every purpose keeps clear of facilities, target slots, podiums and the altar plinth; only the
      * restore landing may enter the assembly zone (and then wholly inside it), so an arrival never prepares
      * or cancels by accident.
      */
@@ -89,7 +89,8 @@ public final class LandingRules {
             if (near(t.anchor().cell(), x, y, z, 1)) return false;
         }
         for (var m : plan.models()) if (near(m.point().cell(), x, y, z, 1)) return false;
-        for (var p : plan.points(LobbyFunction.DISPLAY_SLOT)) if (near(p.cell(), x, y, z, 1)) return false;
+        for (var standing : List.of(LobbyFunction.DISPLAY_SLOT, LobbyFunction.PODIUM))
+            for (var p : plan.points(standing)) if (near(p.cell(), x, y, z, 1)) return false;
         for (var zone : plan.zones(LobbyFunction.ALTAR_PAD))
             if (zone instanceof Zone.Floor floor && floor.floor().stream().anyMatch(c -> near(c, x, y, z, 2))) return false;
         if (purpose != Landing.RESTORE_READY && !clearOfAssembly(plan, x, y, z)) return false;

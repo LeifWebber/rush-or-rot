@@ -126,6 +126,9 @@ public final class LobbyRuntime {
             public boolean allowed(ServerPlayer player, LobbyContext context) {
                 return contextAvailable(player, binding, context);
             }
+            public java.util.concurrent.CompletionStage<Optional<dev.hardrush.core.record.ChampionStand>> championStand() {
+                return session.championStand();
+            }
         });
         MonsterRoundRuntime.configure(server, session, profiles, worlds);
         var camp = new CampAccess() {
