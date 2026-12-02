@@ -471,18 +471,20 @@ public final class PlayerProfiles implements AutoCloseable {
 
     /**
      * Seals an item the camp has just put into {@code slot} of a verified lobby body (a history book) into that body's
-     * suspension, so a reconnect or the next entry gives it back instead of the older sealed inventory. Completes true
-     * once the suspension on disk holds it (also when it already did); false when the body cannot be sealed right now
-     * or its sealed inventory has no free slot, leaving the caller free to retry without duplicating the item.
+     * suspension, so a reconnect or the next entry gives it back instead of the older sealed inventory; every other
+     * sealed stack matching {@code superseded} (an older automatic report, which the new one replaces) leaves it. Completes
+     * true once the suspension on disk holds that (also when it already did); false when the body cannot be sealed right
+     * now or its sealed inventory has no free slot, leaving the caller free to retry without duplicating the item.
      */
-    public CompletionStage<Boolean> sealLobbyDelivery(ServerPlayer player, int slot, ItemStack delivered) {
+    public CompletionStage<Boolean> sealLobbyDelivery(ServerPlayer player, int slot, ItemStack delivered,
+            java.util.function.Predicate<ItemStack> superseded) {
         requireMainThread();
         var entry = players.get(player.getUUID());
         if (closed || recoveryPaused || delivered.isEmpty() || entry == null || entry.player != player || entry.admitted
                 || entry.building || entry.celebrationGuest || !entry.ready || !entry.diskSafe || !entry.problem.isEmpty()
                 || entry.resume == null || entry.target == null) return CompletableFuture.completedFuture(false);
         var base = entry.resume;
-        var sealed = withInventoryItem(base, slot, delivered).orElse(null);
+        var sealed = withInventoryItem(base, slot, delivered, superseded).orElse(null);
         if (sealed == null) return CompletableFuture.completedFuture(false);
         // entry.resume only ever holds what the suspension on disk holds, so an item already in it is durable.
         if (sealed == base) return CompletableFuture.completedFuture(true);
@@ -505,34 +507,67 @@ public final class PlayerProfiles implements AutoCloseable {
     }
 
     /**
-     * {@code snapshot} with {@code item} added to its main inventory: itself when already there, empty when no slot is
-     * free. Restoring the snapshot puts each crafting-table stack it holds into a free slot, so those slots stay free.
+     * {@code snapshot} with {@code item} in its main inventory or offhand and every other stack matching {@code superseded}
+     * taken out of both: itself when that is already so, empty when no place is left. The place follows the live delivery:
+     * {@code preferredSlot} when free (the offhand is {@link Inventory#SLOT_OFFHAND}), else a free main slot, else the
+     * offhand a superseded stack leaves. Restoring the snapshot puts each crafting-table stack it holds into a free main
+     * slot, so those slots stay free.
      */
-    private Optional<CompoundTag> withInventoryItem(CompoundTag snapshot, int preferredSlot, ItemStack item) {
+    private Optional<CompoundTag> withInventoryItem(CompoundTag snapshot, int preferredSlot, ItemStack item,
+            java.util.function.Predicate<ItemStack> superseded) {
         var input = TagValueInput.create(ProblemReporter.DISCARDING, server.registryAccess(), snapshot);
         var items = new java.util.ArrayList<ItemStackWithSlot>();
         input.listOrEmpty("Inventory", ItemStackWithSlot.CODEC).forEach(items::add);
-        if (items.stream().anyMatch(sealed -> ItemStack.matches(sealed.stack(), item))) return Optional.of(snapshot);
+        java.util.function.Predicate<ItemStack> replaced = stack -> superseded.test(stack) && !ItemStack.matches(stack, item);
+        var equipment = input.read("equipment", net.minecraft.world.entity.EntityEquipment.CODEC)
+                .orElseGet(net.minecraft.world.entity.EntityEquipment::new);
+        var offhandStack = equipment.get(net.minecraft.world.entity.EquipmentSlot.OFFHAND);
+        boolean offhandReplaced = replaced.test(offhandStack);
+        boolean held = ItemStack.matches(offhandStack, item) || items.stream().anyMatch(sealed -> ItemStack.matches(sealed.stack(), item));
+        if (held && !offhandReplaced && items.stream().noneMatch(sealed -> replaced.test(sealed.stack()))) return Optional.of(snapshot);
+        items.removeIf(sealed -> replaced.test(sealed.stack()));
+        boolean offhandFree = offhandStack.isEmpty() || offhandReplaced;
+        var newOffhand = offhandReplaced ? ItemStack.EMPTY : offhandStack;
         var used = new java.util.HashSet<Integer>();
         items.forEach(sealed -> used.add(sealed.slot()));
         long reserved = input.listOrEmpty("hardrush_external_crafting", ItemStack.OPTIONAL_CODEC).stream().filter(stack -> !stack.isEmpty()).count();
-        if (Inventory.INVENTORY_SIZE - used.size() <= reserved) return Optional.empty();
-        // A fresh camp body is its sealed snapshot, so the same slot keeps a reloaded body identical to the live one.
-        int slot = preferredSlot >= 0 && preferredSlot < Inventory.INVENTORY_SIZE && !used.contains(preferredSlot) ? preferredSlot
-                : java.util.stream.IntStream.range(0, Inventory.INVENTORY_SIZE).filter(free -> !used.contains(free)).findFirst().orElse(-1);
-        if (slot < 0) return Optional.empty();
-        items.add(new ItemStackWithSlot(slot, item.copy()));
+        if (!held) {
+            boolean mainRoom = Inventory.INVENTORY_SIZE - used.size() > reserved;
+            int freeMain = mainRoom ? java.util.stream.IntStream.range(0, Inventory.INVENTORY_SIZE)
+                    .filter(free -> !used.contains(free)).findFirst().orElse(-1) : -1;
+            // A fresh camp body is its sealed snapshot, so the same slot keeps a reloaded body identical to the live one.
+            if (mainRoom && preferredSlot >= 0 && preferredSlot < Inventory.INVENTORY_SIZE && !used.contains(preferredSlot)) {
+                items.add(new ItemStackWithSlot(preferredSlot, item.copy()));
+            } else if (preferredSlot == Inventory.SLOT_OFFHAND && offhandFree || freeMain < 0 && offhandReplaced) {
+                newOffhand = item.copy();
+            } else if (freeMain >= 0) {
+                items.add(new ItemStackWithSlot(freeMain, item.copy()));
+            } else {
+                return Optional.empty();
+            }
+        }
         var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, server.registryAccess());
         var list = output.list("Inventory", ItemStackWithSlot.CODEC);
         items.forEach(list::add);
+        boolean offhandChanged = newOffhand != offhandStack;
+        if (offhandChanged) {
+            equipment.set(net.minecraft.world.entity.EquipmentSlot.OFFHAND, newOffhand);
+            if (!equipment.isEmpty()) output.store("equipment", net.minecraft.world.entity.EntityEquipment.CODEC, equipment);
+        }
+        var built = output.buildResult();
         var updated = snapshot.copy();
-        updated.put("Inventory", output.buildResult().get("Inventory"));
+        updated.put("Inventory", built.get("Inventory"));
+        if (offhandChanged) {
+            if (built.contains("equipment")) updated.put("equipment", built.get("equipment"));
+            else updated.remove("equipment");
+        }
         return Optional.of(updated);
     }
 
     /**
-     * The history books {@code body} (may be null) holds or {@code sealed} (may be null) keeps in its main inventory,
-     * each once. They belong to the person rather than to a body: a camp body rebuilt for a new role gets them back.
+     * The history books {@code body} (may be null) holds anywhere or {@code sealed} (may be null) keeps in its main
+     * inventory or offhand (where an automatic report may have replaced an older one), each once. They belong to the
+     * person rather than to a body: a camp body rebuilt for a new role gets them back.
      */
     private java.util.List<ItemStack> historyBooks(ServerPlayer body, CompoundTag sealed) {
         var books = new java.util.ArrayList<ItemStack>();
@@ -541,8 +576,13 @@ public final class PlayerProfiles implements AutoCloseable {
                 books.add(stack.copy());
         };
         if (body != null) for (int slot = 0; slot < body.getInventory().getContainerSize(); slot++) keep.accept(body.getInventory().getItem(slot));
-        if (sealed != null) TagValueInput.create(ProblemReporter.DISCARDING, server.registryAccess(), sealed)
-                .listOrEmpty("Inventory", ItemStackWithSlot.CODEC).forEach(item -> keep.accept(item.stack()));
+        if (sealed != null) {
+            var input = TagValueInput.create(ProblemReporter.DISCARDING, server.registryAccess(), sealed);
+            input.listOrEmpty("Inventory", ItemStackWithSlot.CODEC).forEach(item -> keep.accept(item.stack()));
+            // The offhand is equipment, saved apart from the main inventory.
+            input.read("equipment", net.minecraft.world.entity.EntityEquipment.CODEC)
+                    .ifPresent(equipment -> keep.accept(equipment.get(net.minecraft.world.entity.EquipmentSlot.OFFHAND)));
+        }
         return books;
     }
 
@@ -554,18 +594,44 @@ public final class PlayerProfiles implements AutoCloseable {
         return historyBooks(previous, old.admitted && !old.sortie ? null : old.resume);
     }
 
-    /** Puts each of {@code books} that {@code body} does not hold yet into a free slot of its main inventory. */
+    /**
+     * Puts each of {@code books} that {@code body} does not hold yet into a free slot of its main inventory. Of the
+     * automatic reports among them and in the body only the newest stays (each player keeps one), so a report an
+     * automatic delivery replaced cannot come back from another body's copy.
+     */
     private static void giveBackHistoryBooks(ServerPlayer body, java.util.List<ItemStack> books) {
         var inventory = body.getInventory();
+        var newest = keepNewestReport(inventory, books);
         for (var book : books) {
+            if (dev.hardrush.book.WrittenBookPort.isAutomaticReport(book) && !ItemStack.matches(book, newest)) continue;
             boolean held = false;
             for (int slot = 0; slot < inventory.getContainerSize() && !held; slot++) held = ItemStack.matches(inventory.getItem(slot), book);
             if (held) continue;
             int free = inventory.getFreeSlot();
+            // A report may have been sealed in the offhand; an empty offhand takes a book the main inventory has no room for.
+            if (free < 0 && inventory.getItem(Inventory.SLOT_OFFHAND).isEmpty()) free = Inventory.SLOT_OFFHAND;
             // The library still hands out a copy; a full camp body is not worth failing a role change over.
             if (free < 0) { LOGGER.warn("No free slot to give back a history book to {}", body.getUUID()); continue; }
             inventory.setItem(free, book.copy());
         }
+    }
+
+    /**
+     * The newest automatic report among {@code inventory} and {@code incoming} (null without any); every other automatic
+     * report, and any second copy of it, leaves {@code inventory}. Each player keeps one, whichever way a body is rebuilt.
+     */
+    private static ItemStack keepNewestReport(Inventory inventory, java.util.Collection<ItemStack> incoming) {
+        var candidates = new java.util.ArrayList<>(incoming);
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) candidates.add(inventory.getItem(slot));
+        var newest = dev.hardrush.book.WrittenBookPort.newestAutomaticReport(candidates).orElse(null);
+        boolean kept = false;
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            var stack = inventory.getItem(slot);
+            if (!dev.hardrush.book.WrittenBookPort.isAutomaticReport(stack)) continue;
+            if (!kept && ItemStack.matches(stack, newest)) kept = true;
+            else inventory.setItem(slot, ItemStack.EMPTY);
+        }
+        return newest;
     }
 
     /**
@@ -625,7 +691,19 @@ public final class PlayerProfiles implements AutoCloseable {
         var input = TagValueInput.create(ProblemReporter.DISCARDING, server.registryAccess(), tag);
         var inventory = player.getInventory();
         var misplaced = new java.util.ArrayList<ItemStack>();
-        input.listOrEmpty("Inventory", ItemStackWithSlot.CODEC).forEach(item -> {
+        var keptItems = input.listOrEmpty("Inventory", ItemStackWithSlot.CODEC).stream().toList();
+        // The body may already hold a newer automatic report than the one this life carried (or the reverse): only the
+        // newest of them stays, so a revival never brings a replaced report back.
+        var newest = keepNewestReport(inventory, keptItems.stream().map(ItemStackWithSlot::stack).toList());
+        boolean[] newestHeld = {false};
+        // Without any automatic report there is nothing to compare: ItemStack.matches does not accept null.
+        for (int slot = 0; newest != null && slot < inventory.getContainerSize(); slot++)
+            newestHeld[0] |= ItemStack.matches(inventory.getItem(slot), newest);
+        keptItems.forEach(item -> {
+            if (dev.hardrush.book.WrittenBookPort.isAutomaticReport(item.stack())) {
+                if (newestHeld[0] || !ItemStack.matches(item.stack(), newest)) return;
+                newestHeld[0] = true;
+            }
             if (item.slot() >= 0 && item.slot() < inventory.getContainerSize() && inventory.getItem(item.slot()).isEmpty())
                 inventory.setItem(item.slot(), item.stack());
             else misplaced.add(item.stack());

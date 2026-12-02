@@ -173,16 +173,12 @@ public final class RoundRuntime {
             BOOK_ATTEMPTS.put(server, new java.util.HashMap<>());
             BOOKS.put(server, new HistoryBookService(new HistoryBookService.HistorySource() {
                 @Override public java.util.concurrent.CompletionStage<Optional<RoundHistory>> latestHistoryBefore(long sequence) { return session.latestHistoryBefore(sequence); }
-                @Override public java.util.concurrent.CompletionStage<Optional<RoundHistory>> roundHistory(UUID roundId) { return session.history(roundId); }
-                @Override public java.util.concurrent.CompletionStage<Long> participantCount(UUID roundId) { return session.participantCount(roundId); }
-                @Override public java.util.concurrent.CompletionStage<java.util.List<ParticipantRecord>> participantRecords(UUID roundId, int limit, int offset) { return session.participants(roundId, limit, offset); }
-                @Override public java.util.concurrent.CompletionStage<Optional<ParticipantRecord>> participantRecord(UUID roundId, UUID playerId) { return session.participant(roundId, playerId); }
-                @Override public java.util.concurrent.CompletionStage<java.util.List<LeaderboardEntry>> leaderboard(int limit, int offset) {
-                    return session.leaderboard(limit, offset);
+                @Override public java.util.concurrent.CompletionStage<Optional<dev.hardrush.core.book.ReportFacts>> report(UUID roundId, UUID reader) {
+                    return session.report(roundId, reader);
                 }
             }, new HistoryBookService.Claims() {
-                @Override public java.util.concurrent.CompletionStage<BookClaim> ensureAutomaticBookClaim(UUID playerId, UUID roundId, int edition, int volume) { return session.ensureBook(playerId, roundId, edition, volume); }
-                @Override public java.util.concurrent.CompletionStage<Boolean> markBookDelivered(BookClaim claim) { return session.markBookDelivered(claim.playerId(), claim.roundId(), claim.edition(), claim.volume()); }
+                @Override public java.util.concurrent.CompletionStage<Optional<BookClaim>> ensureAutomaticBookClaim(UUID playerId, UUID roundId, int edition) { return session.ensureBook(playerId, roundId, edition); }
+                @Override public java.util.concurrent.CompletionStage<Boolean> markBookDelivered(BookClaim claim) { return session.markBookDelivered(claim.playerId(), claim.roundId(), claim.edition()); }
             }, new WrittenBookPort(server, (tag, playerId) -> {
                 var player = server.getPlayerList().getPlayer(playerId);
                 return player != null && session.snapshot().filter(round -> round.roundId().equals(tag.roundId())).isPresent()
@@ -190,7 +186,12 @@ public final class RoundRuntime {
             }, new BookInventorySaver(server)), MonotonicClock.system()));
             session.onCommitted((before, after) -> applyPlayers(server, session.committedEventType(), before, after));
             session.totemAttendance(round -> dev.hardrush.revival.TotemDrops.attended(server, round));
-            session.onRecordsChanged(() -> refreshTab(server, true));
+            // The records' one listener: the TAB list, the camp podium and the automatic reports follow corrections.
+            session.onRecordsChanged(() -> {
+                refreshTab(server, true);
+                dev.hardrush.lobby.LobbyPodium.championChanged(server);
+                recheckBooks(server);
+            });
             ProgressRuntime.configure(server, player -> {
                 var round = session.view().orElse(null);
                 var worlds = WORLDS.get(server);
@@ -713,6 +714,9 @@ public final class RoundRuntime {
         if (before.result() == null && CelebrationRuntime.successful(after)) CelebrationRuntime.start(server, after);
         dev.hardrush.revival.TotemDrops.onCommitted(server, eventType, before, after);
         LobbyRuntime.onCommitted(server, before, after);
+        // A result settles the round into the records in the same commit, and may crown a new champion.
+        if (!before.roundId().equals(after.roundId()) || !java.util.Objects.equals(before.result(), after.result()))
+            dev.hardrush.lobby.LobbyPodium.championChanged(server);
         dev.hardrush.lobby.MonsterShop.onCommitted(server, before, after);
         if (!before.roundId().equals(after.roundId())) {
             CelebrationRuntime.nextRound(server);
@@ -800,18 +804,18 @@ public final class RoundRuntime {
                 tab.refresh(server, round, session.endEntrants(), session.problem(), immediate));
     }
 
-    private static void manualBook(CommandSourceStack source, UUID roundId, int volume) {
+    private static void manualBook(CommandSourceStack source, UUID roundId) {
         var player = source.getPlayer();
-        if (player != null) manualBook(player, roundId, volume, refusal -> refusal.ifPresent(text -> dev.hardrush.notice.Notices.refuse(player, text)));
+        if (player != null) manualBook(player, roundId, refusal -> refusal.ifPresent(text -> dev.hardrush.notice.Notices.refuse(player, text)));
     }
 
     /**
-     * Claims {@code volume} of {@code roundId}'s history book for {@code player}, from the record desk or by command.
-     * {@code answer} runs on the server thread while that body is still online: empty once the book is in the inventory
-     * (the page-turn sound has played), otherwise the player-facing reason there is none. The caller decides where to
-     * show it.
+     * Hands {@code player} a copy of {@code roundId}'s report, from the record desk or by command: a manual copy, which
+     * stays in the inventory whatever automatic reports come later. {@code answer} runs on the server thread while that
+     * body is still online: empty once the book is in the inventory (the page-turn sound has played), otherwise the
+     * player-facing reason there is none. The caller decides where to show it.
      */
-    public static void manualBook(ServerPlayer player, UUID roundId, int volume, java.util.function.Consumer<Optional<String>> answer) {
+    public static void manualBook(ServerPlayer player, UUID roundId, java.util.function.Consumer<Optional<String>> answer) {
         var server = player.level().getServer();
         var service = BOOKS.get(server);
         var session = SESSIONS.get(server);
@@ -819,7 +823,7 @@ public final class RoundRuntime {
             answer.accept(Optional.of("现在还不能领书，稍等片刻")); return;
         }
         var round = session.snapshot().orElseThrow();
-        service.claim(player.getUUID(), roundId, volume,
+        service.manual(player.getUUID(), roundId,
                 new OperationTag(round.roundId(), UUID.randomUUID(), round.version())).whenComplete((result, error) -> {
             if (SESSIONS.get(server) != session || server.getPlayerList().getPlayer(player.getUUID()) != player) return;
             if (error != null) LOGGER.warn("Manual history book claim for {} failed", player.getUUID(), error);
@@ -827,7 +831,7 @@ public final class RoundRuntime {
             if (status == HistoryBookService.Status.DELIVERED || status == HistoryBookService.Status.ALREADY_DELIVERED) {
                 pageTurn(player);
                 answer.accept(Optional.empty());
-            } else manualBookRefusal(status, volume).ifPresent(text -> answer.accept(Optional.of(text)));
+            } else manualBookRefusal(status).ifPresent(text -> answer.accept(Optional.of(text)));
         });
     }
 
@@ -919,30 +923,29 @@ public final class RoundRuntime {
         var round = session.snapshot().orElseThrow();
         long now = System.nanoTime();
         attempts.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
-        long active = attempts.values().stream().filter(attempt -> attempt.inFlight).count();
+        long active = attempts.values().stream().filter(BookAttempt::inFlight).count();
         for (var player : server.getPlayerList().getPlayers()) {
             if (active >= 4 || !lobbyBookReady(player)) continue;
             var attempt = attempts.computeIfAbsent(player.getUUID(), id -> new BookAttempt());
-            if (attempt.done || attempt.inFlight || now < attempt.retryAt) continue;
-            attempt.inFlight = true;
+            if (!attempt.due(now)) continue;
+            attempt.begin();
             active++;
             service.automatic(player.getUUID(), round.sequence(),
                     new OperationTag(round.roundId(), UUID.randomUUID(), round.version())).whenComplete((result, error) -> {
                 if (BOOK_ATTEMPTS.get(server) != attempts || attempts.get(player.getUUID()) != attempt) return;
-                attempt.inFlight = false;
-                attempt.retryAt = System.nanoTime() + 5_000_000_000L;
                 // Failures retry silently every five seconds; only their log says why.
-                if (error != null) { LOGGER.debug("Automatic history book for {} will retry", player.getUUID(), error); return; }
-                attempt.done = result.status() == HistoryBookService.Status.DELIVERED
-                        || result.status() == HistoryBookService.Status.ALREADY_DELIVERED
-                        || result.status() == HistoryBookService.Status.NO_HISTORY;
+                if (error != null) LOGGER.debug("Automatic history book for {} will retry", player.getUUID(), error);
+                attempt.settle(error == null ? result.status() : null, System.nanoTime());
+                if (error != null) return;
                 if (server.getPlayerList().getPlayer(player.getUUID()) != player) return;
+                // Named by its round: the book outlives the moment it arrives.
+                String report = result.book().map(book -> "第 " + book.sequence() + " 轮战报").orElse("战报");
                 if (result.status() == HistoryBookService.Status.DELIVERED) {
                     pageTurn(player);
-                    dev.hardrush.notice.Notices.hint(player, "上一轮的 " + dev.hardrush.notice.Notices.key("战绩书") + " 放进了你的背包");
+                    dev.hardrush.notice.Notices.hint(player, dev.hardrush.notice.Notices.key(report) + " 放进了你的背包");
                 } else if (result.status() == HistoryBookService.Status.INVENTORY_FULL && !attempt.fullNotified) {
                     // Retries go on unseen, so this one stays readable in chat.
-                    dev.hardrush.notice.Notices.personal(player, "背包满了，上一轮的战绩书没能放进去。空出一格后会自动补发");
+                    dev.hardrush.notice.Notices.personal(player, "背包满了，" + report + "没能放进去。空出一格后会自动补发");
                     attempt.fullNotified = true;
                 }
             });
@@ -950,16 +953,15 @@ public final class RoundRuntime {
     }
 
     /** Why a claim at the record desk gave no book; empty when nothing needs saying (the player left). */
-    private static Optional<String> manualBookRefusal(HistoryBookService.Status status, int volume) {
+    private static Optional<String> manualBookRefusal(HistoryBookService.Status status) {
         return Optional.ofNullable(switch (status) {
             case DELIVERED, ALREADY_DELIVERED, OFFLINE -> null;
             case INVENTORY_FULL -> "背包满了，空出一格再来领";
             case RATE_LIMITED -> "领得太快了 · " + dev.hardrush.notice.Notices.key(HistoryBookService.MANUAL_COOLDOWN_NANOS / 1_000_000_000L) + " 秒后再试";
-            case INVALID_VOLUME -> "这一轮没有第 " + dev.hardrush.notice.Notices.key(volume) + " 卷";
             case NO_HISTORY -> "这一轮还没有战绩";
             case BUSY -> "正在取书，稍等片刻";
             case STALE_SCOPE -> "战绩台的记录有更新，重新打开再领";
-            case RETRYABLE_FAILURE -> "没能领到战绩书，稍后再试";
+            case RETRYABLE_FAILURE -> "没能领到战报，稍后再试";
         });
     }
 
@@ -969,7 +971,37 @@ public final class RoundRuntime {
                 net.minecraft.core.Holder.direct(net.minecraft.sounds.SoundEvents.BOOK_PAGE_TURN), net.minecraft.sounds.SoundSource.PLAYERS,
                 player.getX(), player.getY(), player.getZ(), 1f, 1f, 0));
     }
-    private static final class BookAttempt { boolean inFlight; boolean done; boolean fullNotified; long retryAt; }
+    /**
+     * After a records change (an owner's revision can make a new edition of the latest round), every player in camp
+     * looks for their report again: a new edition is a new automatic claim, delivered in place of the old report.
+     */
+    static void recheckBooks(MinecraftServer server) {
+        var attempts = BOOK_ATTEMPTS.get(server);
+        if (attempts == null) return;
+        attempts.values().forEach(BookAttempt::recheck);
+    }
+
+    /** One player's automatic report: when to ask the service again, and whether the answer settled it. */
+    static final class BookAttempt {
+        static final long RETRY_NANOS = 5_000_000_000L;
+        private boolean inFlight; private boolean done; private boolean recheck; boolean fullNotified; private long retryAt;
+
+        boolean inFlight() { return inFlight; }
+        boolean due(long now) { return !done && !inFlight && now >= retryAt; }
+        void begin() { inFlight = true; recheck = false; }
+
+        /** {@code status} is the service's answer, null when the attempt failed. */
+        void settle(HistoryBookService.Status status, long now) {
+            inFlight = false;
+            retryAt = now + RETRY_NANOS;
+            // A revision while this attempt ran may have made a newer edition: then the next tick looks again.
+            done = !recheck && (status == HistoryBookService.Status.DELIVERED || status == HistoryBookService.Status.ALREADY_DELIVERED
+                    || status == HistoryBookService.Status.NO_HISTORY);
+        }
+
+        /** The records changed: look again at once, and say again if the inventory is full. */
+        void recheck() { done = false; recheck = true; fullNotified = false; retryAt = 0; }
+    }
 
     /** Integration seam: an installed recorder must verify its final writes before world release. */
     public static void installReplay(MinecraftServer server, ReplayPort recordings) {

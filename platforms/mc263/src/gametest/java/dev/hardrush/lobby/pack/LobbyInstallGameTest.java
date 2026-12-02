@@ -35,8 +35,8 @@ import net.minecraft.world.phys.AABB;
  */
 public final class LobbyInstallGameTest {
     private static final int MAX_SIZE = 256;
-    /** Every marker of the default pack: 3 zones, 23 points, 4 models, 6 triggers, the altar light and the status sign. */
-    private static final int DEFAULT_MARKERS = 38;
+    /** Every marker of the default pack: 3 zones, 24 points (the podium among them), 4 models, 6 triggers, the altar light and the status sign. */
+    private static final int DEFAULT_MARKERS = 39;
 
     /** GameTests tick unthrottled; chunk generation and entity IO run on worker threads by wall clock. */
     @GameTest(maxTicks = 60000)
@@ -97,6 +97,12 @@ public final class LobbyInstallGameTest {
         // The camp itself: the altar's beacon under its tinted glass, the status sign's text.
         var light = plan.altarLights().getFirst();
         test.assertTrue(level.getBlockState(new BlockPos(light.x(), light.y() - 1, light.z())).is(Blocks.BEACON), "The beacon stands under the altar light");
+        // The podium beside the record desk stands on its own block, facing the path.
+        var podium = plan.points(LobbyFunction.PODIUM);
+        test.assertValueEqual(podium.size(), 1, "One podium");
+        test.assertTrue(podium.getFirst().cell().equals(new Cell(-19, 66, 3)) && Math.abs(net.minecraft.util.Mth.wrapDegrees(podium.getFirst().yaw())) == 180,
+                "The podium stands east of the record desk, facing north: " + podium);
+        test.assertTrue(level.getBlockState(new BlockPos(-19, 65, 3)).is(Blocks.CHISELED_STONE_BRICKS), "The podium's base block");
         var status = plan.texts(LobbyFunction.STATUS).getFirst().sign();
         if (!(level.getBlockEntity(new BlockPos(status.x(), status.y(), status.z())) instanceof SignBlockEntity sign))
             throw new AssertionError("The status sign has its block entity");

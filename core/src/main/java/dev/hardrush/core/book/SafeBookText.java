@@ -1,16 +1,36 @@
 package dev.hardrush.core.book;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 
-/** Plain text only. Never parse player input as JSON, selectors, legacy styles, or commands. */
+/**
+ * Plain text only. Never parse player input as JSON, selectors, legacy styles, or commands.
+ *
+ * <p>Widths are pixel estimates of the vanilla default font, rounded up so a row that fits here never wraps in the
+ * client. Calibration (Minecraft 26.3): the book's text area is {@code BookViewScreen.TEXT_WIDTH} 114 pixels wide; ASCII
+ * advances are those of {@code textures/font/ascii.png} (glyph width plus one, the space 4 from
+ * {@code font/include/space.json}); a CJK character is a 16-pixel unifont glyph drawn at half size plus one, 9; the
+ * widest glyph in the bitmap fonts is 10, which every other character is assumed to be; an inline player head is
+ * {@code PlayerGlyphProvider}'s 8 plus a pixel of margin; bold adds one per character. A row keeps to
+ * {@link #LINE_WIDTH}, twelve CJK characters, leaving six pixels of slack.
+ */
 public final class SafeBookText {
-    public static final int MAX_PAGES = 80;
-    public static final int MAX_PAGE_CHARACTERS = 768;
-    private static final int LINE_UNITS = 24;
-    private static final int PAGE_LINES = 12;
-    private static final int MAX_INPUT_CHARACTERS = 65_536;
+    /** Widest row a composed page uses, in pixels: twelve CJK characters. */
+    public static final int LINE_WIDTH = 108;
+    /** An inline player head, in pixels. */
+    public static final int HEAD_WIDTH = 9;
+    private static final int CJK_WIDTH = 9;
+    private static final int OTHER_WIDTH = 10;
+    /** Advances of printable ASCII from {@code ' '} (32) to {@code '~'} (126). */
+    private static final int[] ASCII = new int[95];
+    static {
+        java.util.Arrays.fill(ASCII, 6);
+        set(4, " It[]{}()*\"");
+        set(2, "!',.:;|i");
+        set(3, "`l");
+        set(5, "<>fk");
+        set(7, "@~");
+    }
+    private static void set(int width, String characters) { for (char c : characters.toCharArray()) ASCII[c - 32] = width; }
 
     private SafeBookText() { }
 
@@ -24,10 +44,7 @@ public final class SafeBookText {
         for (; index < input.length() && accepted < maxCodePoints; ) {
             int point = input.codePointAt(index);
             index += Character.charCount(point);
-            int type = Character.getType(point);
-            if (point == '§' || Character.isISOControl(point) || type == Character.FORMAT
-                    || type == Character.SURROGATE || type == Character.LINE_SEPARATOR
-                    || type == Character.PARAGRAPH_SEPARATOR) {
+            if (unsafe(point)) {
                 out.append(' ');
             } else {
                 out.appendCodePoint(point);
@@ -39,57 +56,55 @@ public final class SafeBookText {
         return value.isEmpty() ? "未知" : value;
     }
 
-    /** Conservative CJK-aware wrapping, with finite pages and no split surrogate pairs. */
-    public static List<String> paginate(List<String> paragraphs) {
-        Objects.requireNonNull(paragraphs, "paragraphs");
-        var text = new StringBuilder();
-        for (String paragraph : paragraphs) {
-            Objects.requireNonNull(paragraph, "paragraph");
-            if (paragraph.length() > MAX_INPUT_CHARACTERS - text.length()) {
-                throw new IllegalArgumentException("Book content exceeds bounded volume");
-            }
-            if (!text.isEmpty()) text.append('\n');
-            text.append(paragraph);
-        }
-        if (text.isEmpty()) throw new IllegalArgumentException("Empty book content");
-        var lines = new ArrayList<String>();
-        var line = new StringBuilder();
-        int units = 0;
+    /** True when {@code text} is what {@link #literal} could return: no formatting code, control or lone surrogate. */
+    public static boolean isLiteral(String text) {
         for (int index = 0; index < text.length(); ) {
             int point = text.codePointAt(index);
             index += Character.charCount(point);
-            if (point == '\n') {
-                lines.add(line.toString()); line.setLength(0); units = 0;
-                continue;
-            }
-            if (Character.isISOControl(point) || Character.getType(point) == Character.FORMAT
-                    || Character.getType(point) == Character.SURROGATE || point == '§') {
-                throw new IllegalArgumentException("Unsafe book text");
-            }
-            int width = width(point);
-            if (!line.isEmpty() && units + width > LINE_UNITS) {
-                lines.add(line.toString()); line.setLength(0); units = 0;
-            }
-            line.appendCodePoint(point); units += width;
-            // Combining marks count towards the serialized payload even if their visual width is zero.
-            if (line.length() >= LINE_UNITS * 2) {
-                lines.add(line.toString()); line.setLength(0); units = 0;
-            }
+            if (unsafe(point)) return false;
         }
-        if (!line.isEmpty()) lines.add(line.toString());
-        if (lines.size() > MAX_PAGES * PAGE_LINES) throw new IllegalArgumentException("Too many book pages");
-        var pages = new ArrayList<String>();
-        for (int offset = 0; offset < lines.size(); offset += PAGE_LINES) {
-            String page = String.join("\n", lines.subList(offset, Math.min(lines.size(), offset + PAGE_LINES)));
-            if (page.length() > MAX_PAGE_CHARACTERS) throw new IllegalArgumentException("Book page exceeds bound");
-            pages.add(page);
+        return true;
+    }
+
+    /** Estimated width of {@code text} on a book page, in pixels. */
+    public static int width(String text, boolean bold) {
+        int total = 0;
+        for (int index = 0; index < text.length(); ) {
+            int point = text.codePointAt(index);
+            index += Character.charCount(point);
+            total += width(point) + (bold ? 1 : 0);
         }
-        return List.copyOf(pages);
+        return total;
+    }
+
+    /** {@code text} cut with an ellipsis so it is at most {@code maxWidth} pixels wide; itself when it fits. */
+    public static String fit(String text, int maxWidth, boolean bold) {
+        if (width(text, bold) <= maxWidth) return text;
+        int budget = maxWidth - width("…", bold);
+        var out = new StringBuilder();
+        int used = 0;
+        for (int index = 0; index < text.length(); ) {
+            int point = text.codePointAt(index);
+            int next = width(point) + (bold ? 1 : 0);
+            if (used + next > budget) break;
+            out.appendCodePoint(point);
+            used += next;
+            index += Character.charCount(point);
+        }
+        return out.toString().stripTrailing() + "…";
     }
 
     private static int width(int point) {
+        if (point >= 32 && point <= 126) return ASCII[point - 32];
+        if (point == '·') return 2;
+        if (point == '…') return 8;
+        return Character.UnicodeScript.of(point) == Character.UnicodeScript.HAN || point >= 0x3000 && point <= 0x30FF
+                || point >= 0xFF01 && point <= 0xFF60 || point >= 0xAC00 && point <= 0xD7A3 ? CJK_WIDTH : OTHER_WIDTH;
+    }
+
+    private static boolean unsafe(int point) {
         int type = Character.getType(point);
-        if (type == Character.NON_SPACING_MARK || type == Character.ENCLOSING_MARK) return 0;
-        return point >= 0x1100 ? 2 : 1;
+        return point == '§' || Character.isISOControl(point) || type == Character.FORMAT
+                || type == Character.SURROGATE || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
     }
 }

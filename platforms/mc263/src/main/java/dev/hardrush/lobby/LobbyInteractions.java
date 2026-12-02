@@ -22,6 +22,8 @@ public final class LobbyInteractions {
     public interface Access {
         UUID round();
         boolean allowed(ServerPlayer player, LobbyContext context);
+        /** The reigning champion for the camp's podiums; may fail while the records cannot be read. */
+        java.util.concurrent.CompletionStage<Optional<dev.hardrush.core.record.ChampionStand>> championStand();
     }
     private record BlockEntry(UUID round, Block expected, LobbyContext context, Consumer<ServerPlayer> action) {}
     private record Dispatch(Object packet, ServerGamePacketListenerImpl connection, Result result) {}
@@ -34,6 +36,7 @@ public final class LobbyInteractions {
     private final Map<UUID, Hints> hints = new HashMap<>();
     private final LobbyProjections projections;
     private final LobbyRoleModels roleModels;
+    private final LobbyPodium podium;
     private UUID round;
     /** The lobby plan generation registrations were made against; a new lobby invalidates them like a new round. */
     private int planGeneration;
@@ -43,6 +46,7 @@ public final class LobbyInteractions {
         this.server = server; this.access = access; round = access.round(); planGeneration = LobbyWorld.planGeneration(server);
         projections = new LobbyProjections(this);
         roleModels = new LobbyRoleModels(this);
+        podium = new LobbyPodium(this, access::championStand);
     }
     public static LobbyInteractions configure(MinecraftServer server, Access access) {
         if (!server.isSameThread()) throw new IllegalStateException("Lobby configure requires server thread");
@@ -53,6 +57,7 @@ public final class LobbyInteractions {
     public static Optional<LobbyInteractions> get(MinecraftServer server) { return Optional.ofNullable(SERVICES.get(server)); }
     public LobbyProjections projections() { return projections; }
     public LobbyRoleModels roleModels() { return roleModels; }
+    public LobbyPodium podium() { return podium; }
     public UUID round() { return access.round(); }
     public LobbyHints hints(ServerPlayer player) {
         requireThread(); synchronizeRound();
@@ -114,6 +119,8 @@ public final class LobbyInteractions {
             var result = service.roleModels.click(player, packet);
             if (consumed(result)) return result;
             result = service.projections.click(player, packet);
+            if (consumed(result)) return result;
+            result = service.podium.click(player, packet);
             return consumed(result) ? result : service.taggedEntity(player, packet);
         });
     }
@@ -141,11 +148,14 @@ public final class LobbyInteractions {
         if (result == Result.ACCEPTED) LobbyRuntime.activate(player, function, null);
         return result;
     }
-    /** Left-clicking a packet-only courtyard model; the model never exists in the world. */
+    /** Left-clicking a packet-only camp model; the model never exists in the world. */
     public static Result attack(ServerPlayer player, net.minecraft.network.protocol.game.ServerboundAttackPacket packet) {
         var service = SERVICES.get(player.level().getServer());
         if (service == null || !player.level().getServer().isSameThread()) return Result.UNREGISTERED;
-        return service.dispatch(player, packet, () -> service.projections.attack(player, packet.entityId()));
+        return service.dispatch(player, packet, () -> {
+            var result = service.projections.attack(player, packet.entityId());
+            return consumed(result) ? result : service.podium.attack(player, packet.entityId());
+        });
     }
     private Result dispatch(ServerPlayer player, Object packet, java.util.function.Supplier<Result> action) {
         var previous = dispatches.get(player.getUUID());
@@ -161,7 +171,7 @@ public final class LobbyInteractions {
         UUID current = round();
         int generation = LobbyWorld.planGeneration(server);
         if (!Objects.equals(round, current) || generation != planGeneration) {
-            blocks.clear(); dispatches.clear(); projections.clear(); roleModels.clear(); hints.clear();
+            blocks.clear(); dispatches.clear(); projections.clear(); roleModels.clear(); podium.clear(); hints.clear();
             round = current; planGeneration = generation;
         }
     }
@@ -171,7 +181,7 @@ public final class LobbyInteractions {
     }
     public static void tick(MinecraftServer server) {
         var service = SERVICES.get(server); if (service == null) return;
-        service.synchronizeRound(); service.projections.tick(); service.roleModels.tick(server);
+        service.synchronizeRound(); service.projections.tick(); service.roleModels.tick(server); service.podium.tick(server);
         dev.hardrush.lobby.LobbyMenus.tick(server);
         // Quarantine skips vanilla player doTick, including container invalidation. Still enforce contexts.
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
@@ -183,13 +193,13 @@ public final class LobbyInteractions {
     }
     public static void disconnected(ServerPlayer player) {
         var service = SERVICES.get(player.level().getServer()); if (service == null) return;
-        service.projections.remove(player); service.roleModels.remove(player);
+        service.projections.remove(player); service.roleModels.remove(player); service.podium.remove(player);
         service.dispatches.remove(player.getUUID()); service.hints.remove(player.getUUID());
     }
     public static void close(MinecraftServer server) {
         var service = SERVICES.remove(server);
         if (service != null) {
-            service.requireThread(); service.projections.clear(); service.roleModels.clear();
+            service.requireThread(); service.projections.clear(); service.roleModels.clear(); service.podium.close();
             service.blocks.clear(); service.dispatches.clear(); service.hints.clear(); service.closed = true;
         }
     }

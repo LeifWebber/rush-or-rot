@@ -104,7 +104,7 @@ class AdminHistoryStoreTest {
             snapshotBytes = store.load(round).orElseThrow().payload(); terminalBytes = store.terminal(round).orElseThrow().snapshot().payload();
             evidenceBytes = store.terminal(round).orElseThrow().evidence().payload();
             assertEquals(1, store.leaderboard(10, 0).size());
-            store.ensureAutomaticBookClaim(player, round, 1, 1); store.markBookDelivered(player, round, 1, 1);
+            store.ensureAutomaticBookClaim(player, round, 1); store.markBookDelivered(player, round, 1);
             correction = revision(1, 5_000_000, false, HistoryRevision.Action.CORRECT, player);
             var audit = audit(correction.operationId(), "HISTORY_CORRECT", "10 ms", "5 ms");
             assertEquals(CommitResult.APPLIED, store.reviseHistory(correction, audit));
@@ -113,12 +113,14 @@ class AdminHistoryStoreTest {
             // The owner's correction names a participant: established, and its time stands on the board.
             assertEquals(5_000_000, history.challengeNanos()); assertTrue(history.trustedWinner()); assertTrue(history.leaderboardEligible());
             assertEquals(5, store.leaderboard(10, 0).getFirst().round().challengeMillis());
-            assertThrows(IllegalArgumentException.class, () -> store.ensureAutomaticBookClaim(player, round, 1, 1));
-            assertFalse(store.ensureAutomaticBookClaim(player, round, 2, 1).delivered());
-            var book = HistoryBookComposer.compose(history, 1, 1,
-                    store.participantRecords(round, 40, 0), store.leaderboard(10, 0));
-            assertEquals(2, book.edition()); assertTrue(String.join("", book.pages()).contains("第 1 次修订"));
-            assertTrue(String.join("", book.pages()).contains("成绩：有效"));
+            assertTrue(store.ensureAutomaticBookClaim(player, round, 1).isEmpty(), "A stale edition is an answer, not an error");
+            assertFalse(store.ensureAutomaticBookClaim(player, round, 2).orElseThrow().delivered());
+            var book = HistoryBookComposer.compose(store.reportFacts(round, player).orElseThrow());
+            assertEquals(2, book.edition());
+            String front = book.pages().getFirst().lines().stream().flatMap(line -> line.spans().stream())
+                    .filter(dev.hardrush.core.book.BookPage.Text.class::isInstance)
+                    .map(span -> ((dev.hardrush.core.book.BookPage.Text) span).text()).reduce("", String::concat);
+            assertTrue(front.contains("成绩经第 1 次修订")); assertTrue(front.contains("0:00:00.005"), front);
             var verify = revision(2, 5_000_000, false, HistoryRevision.Action.VERIFY, player);
             assertEquals(CommitResult.APPLIED, store.reviseHistory(verify, audit(verify.operationId(), "HISTORY_VERIFY", "pending", "verified")));
             assertEquals(3, store.roundHistory(round).orElseThrow().edition());
@@ -204,7 +206,7 @@ class AdminHistoryStoreTest {
 
     @Test void schemaFourMigrationPreservesHistoriesClaimsAndLegacyTrustWithoutFabrication() throws Exception {
         Path db = database();
-        try (var store = new SqliteRoundStore(db, "test")) { create(store); finish(store, true, false); store.ensureAutomaticBookClaim(player, round, 1, 1); }
+        try (var store = new SqliteRoundStore(db, "test")) { create(store); finish(store, true, false); store.ensureAutomaticBookClaim(player, round, 1); }
         downgradeToFour(db);
         try (var store = new SqliteRoundStore(db, "test")) {
             assertEquals(1, store.roundHistory(round).orElseThrow().edition()); assertTrue(store.audits(null, 10, 0).isEmpty());

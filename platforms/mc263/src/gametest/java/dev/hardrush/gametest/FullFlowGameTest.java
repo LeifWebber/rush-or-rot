@@ -287,7 +287,7 @@ public final class FullFlowGameTest {
                 .thenWaitUntil(()->f.await(CelebrationRuntime.arena(f.target.player)&&CelebrationRuntime.arena(f.monster.player)
                         &&CelebrationRuntime.arena(visitor.player)&&!f.session.mutationPending(),"Everyone gathered around the winner"))
                 .thenExecute(()->{
-                    state.oldRound=f.round().roundId();state.oldWorlds=f.service("WORLDS",RoundWorldBundle.class);
+                    state.oldRound=f.round().roundId();state.oldMillis=f.round().challengeMillis();state.oldWorlds=f.service("WORLDS",RoundWorldBundle.class);
                     test.assertTrue(f.target.player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA),"Winner ceremony elytra");
                     test.assertFalse(f.monster.player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA),"Only the winner receives an elytra");
                     var end=(ServerLevel)f.target.player.level();
@@ -309,8 +309,13 @@ public final class FullFlowGameTest {
                     test.assertFalse(LobbyWorld.open(f.server).inAssembly(visitor.player,false),"Next round lands outside assembly");
                     test.assertTrue(f.round().participants().values().stream().noneMatch(Participant::ready),"Next round requires a fresh spatial intention");
                     test.assertFalse(visitor.player.getInventory().contains(s->s.is(Items.ECHO_SHARD)||s.is(Items.ELYTRA)||s.is(Items.FIREWORK_ROCKET)),"No controls or ceremony gear cross rounds");
-                    state.desk(visitor.player,visitor.client.packets());
                 })
+                // The default camp's podium reads the champion from the settled round itself, not from a stand-in.
+                .thenWaitUntil(()->f.await(state.crowned(visitor,f.target.profile.id()),"The podium shows the first round's winner"))
+                .thenExecute(()->state.clickChampion(visitor,f.target))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 1 轮成绩")&&state.showing(visitor.client.packets(),"LobbyTarget"),
+                        "Right-clicking the champion opens that round's real score card"))
+                .thenExecute(()->state.desk(visitor.player,visitor.client.packets()))
                 .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 1 轮夺冠")&&state.showing(visitor.client.packets(),"LobbyTarget"),
                         "Record desk opens as a dialog headed by the first round's champion"))
                 .thenExecute(()->{
@@ -324,13 +329,14 @@ public final class FullFlowGameTest {
                 .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"全员名单"))
                 .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"LobbyMonster"),"Roster page from the shared query service"))
                 .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"返回成绩卡"))
-                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"领取这一轮的战绩书"),"Back on the card"))
-                .thenExecute(()->{state.clearBookRate(visitor.profile.id());state.press(visitor.player,visitor.client.packets(),"领取这一轮的战绩书");})
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"领取这一轮的战报"),"Back on the card"))
+                .thenExecute(()->{state.clearBookRate(visitor.profile.id());state.press(visitor.player,visitor.client.packets(),"领取这一轮的战报");})
                 .thenWaitUntil(()->f.await(visitor.player.getInventory().contains(WrittenBookPort::isHistoryBook)&&state.cleared(visitor.client.packets()),
                         "The card's button delivers an actual written history book and closes the desk"))
                 .thenExecute(()->{
                     var item=java.util.stream.IntStream.range(0,36).mapToObj(i->visitor.player.getInventory().getItem(i)).filter(WrittenBookPort::isHistoryBook).findFirst().orElseThrow();
                     test.assertFalse(item.get(DataComponents.WRITTEN_BOOK_CONTENT).pages().stream().anyMatch(p->p.raw().getString().contains("/hardrush")),"Book instructions use the record desk");
+                    test.assertTrue(item.get(DataComponents.WRITTEN_BOOK_CONTENT).pages().size()<=4,"A round report has at most four pages");
                     System.out.println("FULL_FLOW_PASS round="+state.oldRound+" next="+f.round().roundId()+"; real packet decisions, fixture terrain/clock/health only");
                 }).thenExecute(state::seedHistory)
                 .thenWaitUntil(()->f.await(state.io.isDone(),"Synthetic history pagination dataset committed"))
@@ -353,41 +359,32 @@ public final class FullFlowGameTest {
                 .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"全员名单 · 第 2 页")&&state.showing(visitor.client.packets(),"上一页"),"Roster page two"))
                 .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"返回成绩卡"))
                 .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"参赛 42 人"),"Return to the selected round"))
-                .thenExecute(()->state.press(visitor.player,visitor.client.packets(),"领取这一轮的战绩书"))
-                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 2 卷"),"A two-volume book asks which volume"))
                 .thenExecute(()->{
                     for(int slot=0;slot<36;slot++)visitor.player.getInventory().setItem(slot,new ItemStack(Items.DIAMOND,64));
-                    state.clearBookRate(visitor.profile.id());state.press(visitor.player,visitor.client.packets(),"第 2 卷");
+                    state.clearBookRate(visitor.profile.id());state.press(visitor.player,visitor.client.packets(),"领取这一轮的战报");
                 })
                 // A refusal reopens the card with the reason on top, so it is read where the click was made.
                 .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"背包满了")&&state.showing(visitor.client.packets(),"参赛 42 人"),
                         "Full inventory is explained on the card and retains the claim opportunity"))
                 .thenExecute(()->{
-                    state.assertBookClaim(visitor.profile.id(),false);
+                    state.assertNoBookClaim(visitor.profile.id());
                     test.assertTrue(java.util.stream.IntStream.range(0,36).allMatch(i->visitor.player.getInventory().getItem(i).is(Items.DIAMOND)&&visitor.player.getInventory().getItem(i).getCount()==64),"Full inventory never overwritten or dropped");
                     visitor.player.getInventory().setItem(35,ItemStack.EMPTY);state.clearBookRate(visitor.profile.id());
-                    state.press(visitor.player,visitor.client.packets(),"领取这一轮的战绩书");
-                })
-                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 2 卷"),"Volumes offered again"))
-                .thenExecute(()->{
                     state.pageTurns=state.sounds(visitor.client.packets(),net.minecraft.sounds.SoundEvents.BOOK_PAGE_TURN);
-                    state.volumeTwo=DeskScreens.path(DeskScreens.showing(visitor.client.packets()).orElseThrow(),"第 2 卷");
-                    state.press(visitor.player,visitor.client.packets(),"第 2 卷");
+                    state.bookPath=DeskScreens.path(DeskScreens.showing(visitor.client.packets()).orElseThrow(),"领取这一轮的战报");
+                    state.press(visitor.player,visitor.client.packets(),"领取这一轮的战报");
                 })
-                .thenWaitUntil(()->f.await(WrittenBookPort.isHistoryBook(visitor.player.getInventory().getItem(35)),"Selected second volume succeeds on retry"))
-                .thenWaitUntil(()->state.assertBookClaim(visitor.profile.id(),true))
+                .thenWaitUntil(()->f.await(WrittenBookPort.isHistoryBook(visitor.player.getInventory().getItem(35)),"The claim succeeds once a slot is free"))
                 .thenWaitUntil(()->f.await(state.sounds(visitor.client.packets(),net.minecraft.sounds.SoundEvents.BOOK_PAGE_TURN)>state.pageTurns
-                        &&state.cleared(visitor.client.packets())&&state.actionBar(visitor.client.packets(),"第 2 卷 战绩书 放进了你的背包"),"Claim answer closes the desk and says where the book went"))
-                // Straight away again, without clearing the claim rate: refused, and the reason reads as on the action bar.
-                .thenExecute(()->state.forge(visitor.player,visitor.client.packets(),state.volumeTwo))
-                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"领得太快了"),"A claim too soon reopens the card with the reason"))
+                        &&state.cleared(visitor.client.packets())&&state.actionBar(visitor.client.packets(),"这一轮的 战报 放进了你的背包"),"Claim answer closes the desk and says where the book went"))
                 .thenExecute(()->{
-                    test.assertFalse(DeskScreens.page(visitor.client.packets()).contains("**"),"No markup shows on the card: "+DeskScreens.page(visitor.client.packets()));
-                    state.clearBookRate(visitor.profile.id());
-                    state.forge(visitor.player,visitor.client.packets(),state.volumeTwo.substring(0,state.volumeTwo.length()-1)+"3");
+                    test.assertFalse(WrittenBookPort.isAutomaticReport(visitor.player.getInventory().getItem(35)),"A desk copy is never an automatic report");
+                    state.assertNoBookClaim(visitor.profile.id());
                 })
-                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"这一轮没有第 3 卷")&&!DeskScreens.page(visitor.client.packets()).contains("**"),
-                        "A volume the round does not have is refused on the card"))
+                // Straight away again, without clearing the claim rate: refused, and the reason reads as on the action bar.
+                .thenExecute(()->state.forge(visitor.player,visitor.client.packets(),state.bookPath))
+                .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"领得太快了"),"A claim too soon reopens the card with the reason"))
+                .thenExecute(()->test.assertFalse(DeskScreens.page(visitor.client.packets()).contains("**"),"No markup shows on the card: "+DeskScreens.page(visitor.client.packets())))
                 .thenExecute(()->state.forge(visitor.player,visitor.client.packets(),"card/"+f.round().roundId()+"/1"))
                 .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"这一轮还没有结束"),"The round in progress has no card"))
                 .thenExecute(()->state.forge(visitor.player,visitor.client.packets(),"roster/"+f.round().roundId()+"/1/1"))
@@ -395,14 +392,14 @@ public final class FullFlowGameTest {
                 .thenExecute(()->{
                     state.clearBookRate(visitor.profile.id());
                     state.books=java.util.stream.IntStream.range(0,36).filter(i->WrittenBookPort.isHistoryBook(visitor.player.getInventory().getItem(i))).count();
-                    state.forge(visitor.player,visitor.client.packets(),"book/"+f.round().roundId()+"/1/1");
+                    state.forge(visitor.player,visitor.client.packets(),"book/"+f.round().roundId()+"/1");
                 })
                 .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"这一轮还没有结束")&&state.actionBar(visitor.client.packets(),"这一轮还没有战绩"),"Nor a book"))
                 .thenExecute(()->{
                     test.assertValueEqual(java.util.stream.IntStream.range(0,36).filter(i->WrittenBookPort.isHistoryBook(visitor.player.getInventory().getItem(i))).count(),state.books,"No book for a round in progress");
                     // Forged paths are answered with a clear at once and never reach a query.
                     for(var forged:List.of("card/not-a-uuid/1","board/0","board/-1","board/99999999999","rounds/10001","card/"+state.oldRound,
-                            "roster/"+state.oldRound+"/1","book/"+state.oldRound+"/1/0","book/"+state.oldRound+"/1/10001","volumes/"+state.oldRound+"/1/x",
+                            "roster/"+state.oldRound+"/1","book/"+state.oldRound+"/1/1","book/"+state.oldRound+"/0","book/"+state.oldRound,"volumes/"+state.oldRound+"/1/1",
                             "career/","front/extra","unknown","")){
                         long shown=state.dialogs(visitor.client.packets());
                         state.forge(visitor.player,visitor.client.packets(),forged);
@@ -455,7 +452,7 @@ public final class FullFlowGameTest {
                 .thenExecute(()->{
                     test.assertTrue(DeskScreens.answers(f.target.client.packets())==state.targetSeen,"Nothing is sent after the disconnect");
                     test.assertTrue(deskRequests().isEmpty(),"No desk request left behind");
-                    System.out.println("FULL_FLOW_LIBRARY_PASS 22 synthetic terminal rounds / 42 entrants; record desk dialogs: rounds and roster pages, card, volume 2, full inventory, refusals, forged paths, burst, one board, career, leave and disconnect");
+                    System.out.println("FULL_FLOW_LIBRARY_PASS 22 synthetic terminal rounds / 42 entrants; record desk dialogs: rounds and roster pages, card, report copy, full inventory, refusals, forged paths, burst, one board, career, leave and disconnect");
                     f.monster.disconnect();visitor.disconnect();state.clearClock();
                 }).thenSucceed();
     }
@@ -468,9 +465,42 @@ public final class FullFlowGameTest {
 
     static final class State {
         final LobbyRuntimeGameTest.Fixture f; final GameTestHelper test;
-        int attacks; long pageTurns, books, shown, targetSeen; String volumeTwo; boolean expectedFailure; java.util.concurrent.CompletableFuture<Void> io;
-        EnderDragonFight fight; UUID oldRound; RoundWorldBundle oldWorlds;
+        int attacks; long pageTurns, books, shown, targetSeen; String bookPath; boolean expectedFailure; java.util.concurrent.CompletableFuture<Void> io;
+        EnderDragonFight fight; UUID oldRound; long oldMillis; RoundWorldBundle oldWorlds;
         State(LobbyRuntimeGameTest.Fixture f,GameTestHelper test){this.f=f;this.test=test;}
+        /** The default camp's one podium point. */
+        dev.hardrush.core.lobby.plan.Point podium(){
+            var points=LobbyWorld.open(f.server).plan().points(LobbyFunction.PODIUM);
+            test.assertValueEqual(points.size(),1,"The default camp has one podium");
+            return points.getFirst();
+        }
+        /** The peer is shown {@code champion}'s model on the podium. */
+        boolean crowned(LobbyRuntimeGameTest.Fixture.Peer peer,UUID champion){
+            return PodiumPackets.models(peer.player,peer.client).stream().anyMatch(m->PodiumPackets.profile(peer.client,m.getId()).equals(Optional.of(champion)));
+        }
+        /**
+         * The winner stands on the podium as they won: their skin, their name over "第 1 轮 · time", the sword of the
+         * winning blow in hand. The peer then steps in front of it and right-clicks it like a vanilla client.
+         */
+        void clickChampion(LobbyRuntimeGameTest.Fixture.Peer peer,LobbyRuntimeGameTest.Fixture.Peer winner){
+            var at=LobbyWorld.position(podium());
+            var models=PodiumPackets.models(peer.player,peer.client);
+            test.assertValueEqual(models.size(),1,"One model on the one podium");
+            var model=models.getFirst();
+            test.assertTrue(new Vec3(model.getX(),model.getY(),model.getZ()).distanceToSqr(at)<1e-6,"The model stands on the podium point");
+            test.assertValueEqual(PodiumPackets.profile(peer.client,model.getId()),Optional.of(winner.profile.id()),"Wearing the winner's skin");
+            var texts=PodiumPackets.texts(peer.player,peer.client,winner.profile.id());
+            var subtitle="第 1 轮 · "+dev.hardrush.core.record.RaceTime.format(oldMillis);
+            test.assertTrue(texts.contains(winner.profile.name())&&texts.stream().anyMatch(t->t.startsWith(subtitle))&&texts.stream().noneMatch(t->t.contains("已守擂")),
+                    "The winner's name over the round and its time ("+subtitle+"): "+texts);
+            test.assertTrue(PodiumPackets.worn(peer.client,model.getId()).stream().anyMatch(p->p.getFirst()==EquipmentSlot.MAINHAND&&p.getSecond().is(Items.DIAMOND_SWORD)),
+                    "The sword of the winning blow in hand");
+            move(peer.player,LobbyWorld.open(f.server).holdingLevel(),at.add(0,-1,-2));
+            peer.client.acknowledge();
+            lastDialog=DeskScreens.answers(peer.client.packets());
+            peer.player.connection.handleInteract(new ServerboundInteractPacket(model.getId(),InteractionHand.MAIN_HAND,new Vec3(0,1,0),false));
+            test.assertValueEqual(LobbyInteractions.get(f.server).orElseThrow().lastResult(peer.player).orElseThrow(),LobbyInteractions.Result.ACCEPTED,"The podium takes the right click");
+        }
         void clearClock(){try{var field=TenRoundGameTest.class.getDeclaredField("accelerated");field.setAccessible(true);field.set(null,null);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
         void clearBookRate(UUID player){
             try{var books=f.service("BOOKS",dev.hardrush.core.book.HistoryBookService.class);var field=books.getClass().getDeclaredField("manualTimes");field.setAccessible(true);((Map<?,?>)field.get(books)).remove(player);}
@@ -484,15 +514,15 @@ public final class FullFlowGameTest {
                 }catch(Exception error){throw new IllegalStateException(error);}
             });
         }
-        void assertBookClaim(UUID player,boolean delivered){
+        /** The automatic ledger never records a desk copy, refused or delivered. */
+        void assertNoBookClaim(UUID player){
             var db=f.server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve(dev.hardrush.storage.RoundStoragePaths.DATABASE);
             try(var connection=java.sql.DriverManager.getConnection("jdbc:sqlite:"+db);var statement=connection.prepareStatement(
-                    "SELECT delivery.volume,delivery.delivered FROM book_deliveries delivery JOIN history_rounds history USING(round_id) WHERE history.round_sequence=121 AND delivery.player_id=? AND delivery.volume=2")){
+                    "SELECT COUNT(*) FROM book_deliveries delivery JOIN history_rounds history USING(round_id) WHERE history.round_sequence=121 AND delivery.player_id=?")){
                 statement.setString(1,player.toString());
                 try(var rows=statement.executeQuery()){
-                    test.assertTrue(rows.next(),"The selected volume has a durable pending ledger row");
-                    test.assertValueEqual(rows.getInt(1),2,"Persisted pending key is the selected volume");
-                    test.assertValueEqual(rows.getBoolean(2),delivered,"Actual SQLite pending/ACK matches the inventory outcome");
+                    rows.next();
+                    test.assertValueEqual(rows.getInt(1),0,"A desk copy leaves the automatic ledger alone");
                 }
             }catch(java.sql.SQLException error){throw new IllegalStateException(error);}
         }

@@ -17,6 +17,7 @@ class CampPlanFixtureTest {
         assertEquals(new Point(8.5, 4, -7.5, 180), plan.points(LobbyFunction.LANDING_CENTRAL).getFirst());
         assertEquals(new Point(23.5, 4, -5.5, -90), plan.points(LobbyFunction.LANDING_MONSTER).getFirst());
         assertEquals(new Point(29.5, 4, -18.5, 180), plan.points(LobbyFunction.LANDING_ALTAR).getFirst());
+        assertEquals(java.util.List.of(new Point(-10.5, 5, -4.5, 180)), plan.points(LobbyFunction.PODIUM));
         var rules = plan.triggers(LobbyFunction.RULES).getFirst();
         assertEquals(new Cell(-8, 4, -10), rules.block());
         assertEquals("minecraft:lectern", rules.blockId());

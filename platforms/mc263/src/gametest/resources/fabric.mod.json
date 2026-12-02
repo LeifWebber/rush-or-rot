@@ -59,6 +59,7 @@
       "dev.hardrush.monster.MonsterSpawnEquipmentGameTest",
       "dev.hardrush.revival.RevivalSuppliesGameTest",
       "dev.hardrush.revival.RevivalSpilloverGameTest",
+      "dev.hardrush.revival.RevivalReportGameTest",
       "dev.hardrush.revival.TrophyHeadGameTest",
       "dev.hardrush.record.FinisherLookGameTest",
       "dev.hardrush.record.RecordDeskGameTest",
@@ -97,6 +98,7 @@
       "dev.hardrush.lobby.pack.LobbyInstallGameTest",
       "dev.hardrush.gametest.LobbyAdminGameTest",
       "dev.hardrush.lobby.workshop.LobbyPackBuildGameTest",
+      "dev.hardrush.lobby.workshop.DefaultLobbyEditGameTest",
       "dev.hardrush.gametest.TestClientsGameTest",
       "dev.hardrush.gametest.GameTestHarnessGameTest"
     ],

@@ -126,11 +126,12 @@ public final class PlayerFeedback {
 
     /** How near a facility a player must come to be taught it. */
     private static final double FACILITY_TIP_RANGE_SQR = 16;
-    /** The nearest facility with a tip within range: trigger anchors, model points and altar centres. */
+    /** The nearest facility with a tip within range: trigger anchors, model points, podiums and altar centres. */
     private static java.util.Optional<LobbyFunction> nearestFacility(ServerPlayer player, LobbyPlan plan) {
         var places = new java.util.ArrayList<java.util.Map.Entry<LobbyFunction, Point>>();
         plan.triggers().forEach(t -> places.add(java.util.Map.entry(t.function(), t.anchor())));
         plan.models().forEach(m -> places.add(java.util.Map.entry(m.function(), m.point())));
+        plan.points(LobbyFunction.PODIUM).forEach(p -> places.add(java.util.Map.entry(LobbyFunction.PODIUM, p)));
         plan.zones(LobbyFunction.ALTAR_PAD).forEach(z -> places.add(java.util.Map.entry(LobbyFunction.ALTAR_PAD, z.center())));
         LobbyFunction nearest = null; double best = FACILITY_TIP_RANGE_SQR;
         for (var place : places) {
@@ -144,7 +145,7 @@ public final class PlayerFeedback {
     static String facilityTip(LobbyFunction function, boolean altarReady) {
         return switch (function) {
             case RULES -> "右键阅读规则";
-            case HISTORY -> "右键查看历届战绩、领取战绩书";
+            case HISTORY -> "右键查看历届战绩、领取战报";
             case ALTAR_PAD -> altarReady ? "站上祭坛 " + Notices.key((RevivalAltar.DWELL_TICKS / 20)) + " 秒，重返人间 · 消耗 " + Notices.key(1) + " 个复生图腾"
                     : "阵亡后有复生图腾，就能站上祭坛 " + Notices.key((RevivalAltar.DWELL_TICKS / 20)) + " 秒复生";
             case ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER -> "右键展位选择角色，再右键目标模型追猎";
@@ -152,6 +153,8 @@ public final class PlayerFeedback {
             case MERCHANT -> "选好角色后右键女巫，用怪物币买出击增强";
             case VAULT -> "手持 " + Notices.key("试炼钥匙") + " 右键，开出一件一次性装备";
             case OMINOUS_VAULT -> "手持 " + Notices.key("不祥试炼钥匙") + " 右键，开出一件一次性装备";
+            // Taught the same way whether the champion or the egg stands there.
+            case PODIUM -> Notices.key("颁奖台") + " · 现任冠军的位置，右键冠军查看他夺冠那一轮的成绩";
             default -> null;
         };
     }

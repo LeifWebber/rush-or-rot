@@ -25,7 +25,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
@@ -277,7 +276,7 @@ public final class LobbyRoleModels {
         var before = display.creeper.state;
         if (before.chained() && !next.state.chained()) {
             calm(display, packets::add);
-            for (var model : display.creepers()) turn(model.mob, model.point.yaw(), 0, packets::add);
+            for (var model : display.creepers()) HeadTurns.turn(model.mob, model.point.yaw(), 0, packets::add);
             if (next.state.paid()) {
                 fall(display, now, packets);
                 display.deafUntil = now + DEAF_TICKS;
@@ -378,15 +377,9 @@ public final class LobbyRoleModels {
         var eye = display.owner.getEyePosition();
         for (var shackled : display.shackles) {
             var point = shackled.creeper.point;
-            double dx = eye.x - point.x(), dy = eye.y - point.y() - CREEPER_EYE, dz = eye.z - point.z();
-            double flat = Math.sqrt(dx * dx + dz * dz);
-            boolean watching = flat > .3 && flat * flat + dy * dy <= WATCH_RANGE * WATCH_RANGE;
-            float yaw = point.yaw(), pitch = 0;
-            if (watching) {
-                float toward = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90;
-                yaw += Mth.clamp(Mth.wrapDegrees(toward - yaw), -WATCH_YAW, WATCH_YAW);
-                pitch = Mth.clamp((float) -Math.toDegrees(Math.atan2(dy, flat)), -WATCH_PITCH, WATCH_PITCH);
-            }
+            var gaze = HeadTurns.toward(point, CREEPER_EYE, eye, WATCH_RANGE, WATCH_YAW, WATCH_PITCH);
+            boolean watching = gaze.watching();
+            float yaw = gaze.yaw(), pitch = gaze.pitch();
             if (shackled.struggleFrom < 0 && now >= shackled.struggleAt) {
                 // Nobody close enough to see it: wait for the next one rather than saving it up for their approach.
                 if (!watching || display.hissUntil >= 0) shackled.struggleAt = nextStruggle(display.owner, now);
@@ -411,24 +404,12 @@ public final class LobbyRoleModels {
                     shackled.struggleAt = nextStruggle(display.owner, now);
                 }
             }
-            turn(shackled.creeper.mob, yaw, pitch, send);
+            HeadTurns.turn(shackled.creeper.mob, yaw, pitch, send);
         }
     }
 
     private static int nextStruggle(ServerPlayer observer, int now) {
         return now + STRUGGLE_MIN + observer.getRandom().nextInt(STRUGGLE_SPREAD + 1);
-    }
-
-    private static void turn(Mob mob, float yaw, float pitch, Consumer<Packet<? super ClientGamePacketListener>> send) {
-        byte head = Mth.packDegrees(yaw), nod = Mth.packDegrees(pitch);
-        if (head != Mth.packDegrees(mob.getYHeadRot())) {
-            mob.setYHeadRot(yaw);
-            send.accept(new ClientboundRotateHeadPacket(mob, head));
-        }
-        if (nod != Mth.packDegrees(mob.getXRot())) {
-            mob.setXRot(pitch);
-            send.accept(new ClientboundMoveEntityPacket.Rot(mob.getId(), Mth.packDegrees(mob.getYRot()), nod, true));
-        }
     }
 
     /**

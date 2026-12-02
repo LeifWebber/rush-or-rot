@@ -116,6 +116,7 @@ public final class MarkerStands {
             case PAGE_NEXT -> Items.SPECTRAL_ARROW;
             case STATUS -> Items.OAK_SIGN;
             case CREDITS -> Items.NAME_TAG;
+            case PODIUM -> Items.DRAGON_EGG;
         };
     }
 }

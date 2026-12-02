@@ -38,7 +38,12 @@ public enum LobbyFunction {
      */
     STATUS("status", "状态牌", Set.of(TEXT), 0, 8, false, Fallback.NONE, null),
     /** Same block rule as {@link #STATUS}. */
-    CREDITS("credits", "署名牌", Set.of(TEXT), 0, 8, false, Fallback.NONE, null);
+    CREDITS("credits", "署名牌", Set.of(TEXT), 0, 8, false, Fallback.NONE, null),
+    /**
+     * Optional: where the reigning champion's model stands, facing the point's yaw. Every podium shows the same
+     * champion; a pack without one simply has no podium, and the record desk still names the champion.
+     */
+    PODIUM("podium", "颁奖台", Set.of(POINT), 0, 4, false, Fallback.NONE, null);
 
     private static final Map<String, LobbyFunction> BY_ID = new HashMap<>();
     static { for (var f : values()) BY_ID.put(f.id, f); }

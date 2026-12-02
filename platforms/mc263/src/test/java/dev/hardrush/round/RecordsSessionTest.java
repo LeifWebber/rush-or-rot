@@ -72,9 +72,9 @@ final class RecordsSessionTest {
                 assertEquals(1, roster.getFirst().advancementCount());
                 assertEquals(live.challengeNanos(), roster.getFirst().firstEndNanos());
                 assertEquals(0, roster.getFirst().deathCount());
-                var claim = await(session.ensureBook(player, live.roundId(), 1, 1));
+                var claim = await(session.ensureBook(player, live.roundId(), 1).thenApply(java.util.Optional::orElseThrow));
                 assertFalse(claim.delivered());
-                if (number % 2 == 0) assertTrue(await(session.markBookDelivered(player, live.roundId(), 1, 1)));
+                if (number % 2 == 0) assertTrue(await(session.markBookDelivered(player, live.roundId(), 1)));
                 clock.addAndGet(TimeUnit.SECONDS.toNanos(601));
                 session.tick();
                 pump(() -> !session.mutationPending());
@@ -94,7 +94,7 @@ final class RecordsSessionTest {
             assertEquals(1, board.size()); assertEquals(1000L, board.getFirst().challengeMillis());
             for (int i = 0; i < rounds.size(); i++) {
                 assertEquals(1, store.endEntrantCount(rounds.get(i)));
-                assertEquals((i + 1) % 2 == 0, store.ensureAutomaticBookClaim(player, rounds.get(i), 1, 1).delivered());
+                assertEquals((i + 1) % 2 == 0, store.ensureAutomaticBookClaim(player, rounds.get(i), 1).orElseThrow().delivered());
             }
             assertEquals(0, store.endEntrantCount(store.latest().orElseThrow().roundId()));
         }
@@ -106,7 +106,7 @@ final class RecordsSessionTest {
         try (var lock = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = lock.createStatement()) {
             sql.execute("CREATE TRIGGER fail_book BEFORE INSERT ON book_deliveries BEGIN SELECT RAISE(ABORT,'fixture'); END");
             // A missing source result is also rejected; either failure is a durable write failure.
-            var request = session.ensureBook(player, UUID.randomUUID(), 1, 1);
+            var request = session.ensureBook(player, UUID.randomUUID(), 1).thenApply(java.util.Optional::orElseThrow);
             assertThrows(IllegalStateException.class, session::close);
             assertFalse(request.isDone(), "Main-thread callback was deliberately not drained during shutdown");
         }

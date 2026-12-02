@@ -173,7 +173,7 @@ public final class TenRoundGameTest {
                         && !fixture.session.mutationPending() && fixture.profiles.isReady(fixture.first.profile.id(), fixture.round()),
                 "Eleventh round is prepared after the tenth actual release"))
                 .thenWaitUntil(() -> fixture.await(Fixture.book(fixture.first.player, fixture.ids.getLast()), "Tenth result's actual book arrives in the eleventh lobby"))
-                .thenExecute(() -> fixture.checked = fixture.session.ensureBook(fixture.first.profile.id(), fixture.ids.getLast(), 1, 1))
+                .thenExecute(() -> fixture.checked = fixture.session.ensureBook(fixture.first.profile.id(), fixture.ids.getLast(), 1).thenApply(java.util.Optional::orElseThrow))
                 .thenWaitUntil(() -> fixture.awaitBookAck(fixture.first, fixture.ids.getLast()))
                 .thenExecute(fixture::requestFinalHistory)
                 .thenWaitUntil(() -> fixture.await(fixture.checked.isDone(), "Final persisted history query"))
@@ -335,7 +335,7 @@ public final class TenRoundGameTest {
                     });
             if (number > 1) {
                 sequence.thenWaitUntil(() -> await(book(first.player, ids.get(number - 2)), "Previous result delivered as a real written book"))
-                        .thenExecute(() -> checked = session.ensureBook(first.profile.id(), ids.get(number - 2), 1, 1))
+                        .thenExecute(() -> checked = session.ensureBook(first.profile.id(), ids.get(number - 2), 1).thenApply(java.util.Optional::orElseThrow))
                         .thenWaitUntil(() -> awaitBookAck(first, ids.get(number - 2)));
             }
             sequence.thenExecute(() -> command(first, "hardrush join"))
@@ -542,7 +542,7 @@ public final class TenRoundGameTest {
         void awaitBookAck(Actor actor, UUID sourceRound) {
             // Item insertion precedes save verification/ACK. Query one claim at a time until that barrier commits.
             if (checked.isDone() && !((dev.hardrush.core.record.BookClaim) checked.join()).delivered()) {
-                checked = session.ensureBook(actor.profile.id(), sourceRound, 1, 1);
+                checked = session.ensureBook(actor.profile.id(), sourceRound, 1).thenApply(java.util.Optional::orElseThrow);
             }
             await(checked.isDone() && ((dev.hardrush.core.record.BookClaim) checked.join()).delivered(), "Actual inventory save and durable book ACK");
         }

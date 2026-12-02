@@ -68,9 +68,9 @@ public final class RestartProcessFixture {
             progress(session, OLD_NAME, Set.of("minecraft:story/mine_stone"), "a".repeat(64));
             finish(session);
             var previous = session.snapshot().orElseThrow();
-            var book = await(session.ensureBook(PLAYER, previous.roundId(), 1, 1));
+            var book = await(session.ensureBook(PLAYER, previous.roundId(), 1).thenApply(java.util.Optional::orElseThrow));
             check(!book.delivered(), "Initial prior-round book is pending");
-            check(await(session.markBookDelivered(PLAYER, previous.roundId(), 1, 1)), "Prior-round book delivered");
+            check(await(session.markBookDelivered(PLAYER, previous.roundId(), 1)), "Prior-round book delivered");
             clock.addAndGet(nanos(4));
             tick(session);
             equal(RoundPhase.ROTATING, snapshot(session).phase(), "Prior round reaches rotation");
@@ -282,7 +282,7 @@ public final class RestartProcessFixture {
         equal(nanos(1), roster.getFirst().firstEndNanos(), "Prior first-end time stays isolated");
         equal(Set.of("a".repeat(64)), roster.getFirst().advancementSetFingerprints(), "Prior advancement set stays isolated");
         equal(1L, store.endEntrantCount(previous.roundId()), "Prior end count intact");
-        check(store.ensureAutomaticBookClaim(PLAYER, previous.roundId(), 1, 1).delivered(), "Prior delivered book is durable");
+        check(store.ensureAutomaticBookClaim(PLAYER, previous.roundId(), 1).orElseThrow().delivered(), "Prior delivered book is durable");
         equal(1, store.evidence(previous.roundId(), "COMBAT", 10).size(), "Prior first-dragon evidence remains unique");
         var currentRoster = store.participantRecords(current.roundId(), 20, 0);
         boolean played = current.phase() == RoundPhase.RUNNING || current.result() != null;

@@ -15,13 +15,22 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import dev.hardrush.core.book.HistoryBookComposer;
+import dev.hardrush.core.book.ReportFacts;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
 /** Durable, Minecraft-independent storage. Calls serialize on one connection and may block for IO. */
 public final class SqliteRoundStore implements AutoCloseable {
-    public static final int SCHEMA_VERSION = 6;
+    public static final int SCHEMA_VERSION = 7;
+    /**
+     * The oldest schema a read-only inspection accepts as is. A server stopped by the build before this one left schema 6,
+     * and the startup checkpoint inspects it before any read-write open migrates it, so rejecting it would turn every clean
+     * upgrade into a recovery. Inspection reads only the round snapshot tables, which schema 7 left untouched (it rebuilt
+     * book_deliveries alone). Raise this whenever a migration changes a table inspection reads.
+     */
+    static final int OLDEST_INSPECTABLE_SCHEMA = 6;
     public static final int DEFAULT_BUSY_TIMEOUT_MILLIS = 1_000;
 
     private final Path databasePath;
@@ -54,7 +63,7 @@ public final class SqliteRoundStore implements AutoCloseable {
             var version = schemaVersion();
             if (version > SCHEMA_VERSION) throw new SQLException("Database schema is newer than this build: " + version);
             if (readOnly) {
-                if (version != SCHEMA_VERSION) throw new SQLException("Checkpoint inspection requires the current database schema");
+                if (version < OLDEST_INSPECTABLE_SCHEMA) throw new SQLException("Checkpoint inspection requires schema " + OLDEST_INSPECTABLE_SCHEMA + " or newer: " + version);
                 return;
             }
             try (var statement = connection.createStatement()) {
@@ -77,6 +86,7 @@ public final class SqliteRoundStore implements AutoCloseable {
                 if (firstRecords) migrateRecordSchema();
                 if (schemaVersion() == 4) admins.migrate();
                 if (schemaVersion() == 5) { admins.migrateCorrections(); records.migrateHonours(); }
+                if (schemaVersion() == 6) records.migrateBookLedger();
                 // Existing rounds are indexed only once their tables have reached this build's shape.
                 if (firstRecords) indexExistingRounds();
                 return null;
@@ -368,16 +378,37 @@ public final class SqliteRoundStore implements AutoCloseable {
         Objects.requireNonNull(roundId); Objects.requireNonNull(playerId); checkOpenPath();
         return records.advancementIds(roundId, playerId, limit, offset);
     }
-    public synchronized BookClaim ensureAutomaticBookClaim(UUID playerId, UUID roundId, int edition, int volume) throws SQLException {
+    /** The ledger of automatic report copies; a desk copy is never recorded in it. Empty when {@code edition} is stale. */
+    public synchronized Optional<BookClaim> ensureAutomaticBookClaim(UUID playerId, UUID roundId, int edition) throws SQLException {
         Objects.requireNonNull(playerId); Objects.requireNonNull(roundId); checkOpenPath();
-        return transaction(() -> records.ensureClaim(playerId, roundId, edition, volume));
+        return transaction(() -> records.ensureClaim(playerId, roundId, edition));
     }
     public synchronized Optional<BookClaim> latestAutomaticBookClaim(UUID playerId) throws SQLException {
         Objects.requireNonNull(playerId); checkOpenPath(); return records.latestClaim(playerId);
     }
-    public synchronized boolean markBookDelivered(UUID playerId, UUID roundId, int edition, int volume) throws SQLException {
+    public synchronized boolean markBookDelivered(UUID playerId, UUID roundId, int edition) throws SQLException {
         Objects.requireNonNull(playerId); Objects.requireNonNull(roundId); checkOpenPath();
-        return transaction(() -> records.deliver(playerId, roundId, edition, volume));
+        return transaction(() -> records.deliver(playerId, roundId, edition));
+    }
+
+    /** Whether a settled round set a new fastest clear for the server when it was played; false for any other round. */
+    public synchronized boolean setNewRecord(UUID roundId) throws SQLException {
+        Objects.requireNonNull(roundId); checkOpenPath();
+        var round = records.history(roundId); if (round.isEmpty()) return false;
+        verifyHistory(round.orElseThrow());
+        return records.setNewRecord(round.orElseThrow());
+    }
+
+    /**
+     * Everything a settled round's report shows {@code reader}, read in one go: its every record, the head of the board,
+     * whether it set a new record and the reader's career. Empty for a round that has not settled.
+     */
+    public synchronized Optional<ReportFacts> reportFacts(UUID roundId, UUID reader) throws SQLException {
+        Objects.requireNonNull(roundId); Objects.requireNonNull(reader); checkOpenPath();
+        var round = records.history(roundId); if (round.isEmpty()) return Optional.empty();
+        var value = round.orElseThrow(); verifyHistory(value);
+        return Optional.of(new ReportFacts(value, records.allParticipants(roundId), leaderboard(HistoryBookComposer.BOARD_SIZE, 0),
+                records.setNewRecord(value), reader, career(reader)));
     }
 
     private void verifyHistory(RoundHistory history) throws SQLException {

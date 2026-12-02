@@ -10,7 +10,7 @@ public final class BookReader {
         if (!player.level().getServer().isSameThread()) throw new IllegalStateException("Book reading requires the server thread");
         var inventory = player.getInventory();
         if (slot == -1) {
-            // The newest appended manual volume normally occupies the highest used slot.
+            // Without a slot, the history book in the highest main slot.
             for (int candidate = 35; candidate >= 0; candidate--) {
                 if (WrittenBookPort.isHistoryBook(inventory.getItem(candidate))) { slot = candidate; break; }
             }

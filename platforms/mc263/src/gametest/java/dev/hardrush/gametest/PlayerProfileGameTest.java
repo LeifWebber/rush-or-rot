@@ -24,6 +24,7 @@ import net.minecraft.stats.Stats;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -564,7 +565,7 @@ public final class PlayerProfileGameTest {
                 new dev.hardrush.book.BookInventorySaver(server, () -> java.util.Optional.of(profiles)));
         var automatic = new dev.hardrush.core.api.OperationTag(round.roundId(), UUID.randomUUID(), 1);
         var manual = new dev.hardrush.core.api.OperationTag(round.roundId(), UUID.randomUUID(), 1);
-        var book = new dev.hardrush.core.api.BookPort.Book(UUID.randomUUID(), 1, 1, "HardRush 第1轮", "HardRush", java.util.List.of("战绩"));
+        var book = HistoryBookGameTest.simpleBook("第 1 轮战报", "战绩");
         var delivery = new java.util.ArrayList<java.util.concurrent.CompletableFuture<dev.hardrush.core.api.OperationResult<dev.hardrush.core.api.BookPort.Delivery>>>();
         Runnable deliveredOnce = () -> test.assertTrue(delivery.getLast().isDone()
                 && delivery.getLast().join().value().orElse(null) == dev.hardrush.core.api.BookPort.Delivery.DELIVERED,
@@ -575,10 +576,10 @@ public final class PlayerProfileGameTest {
                 .thenWaitUntil(() -> test.assertTrue(profiles.isReady(player.getUUID(), round), "Fresh camp body verified"))
                 .thenExecute(() -> {
                     test.assertTrue(player.getInventory().isEmpty(), "A fresh life starts empty-handed");
-                    delivery.add(port.deliver(automatic, player.getUUID(), book).toCompletableFuture());
+                    delivery.add(port.deliver(automatic, player.getUUID(), book, dev.hardrush.core.api.BookPort.Copy.AUTOMATIC).toCompletableFuture());
                 })
                 .thenWaitUntil(deliveredOnce)
-                .thenExecute(() -> delivery.add(port.deliver(automatic, player.getUUID(), book).toCompletableFuture()))
+                .thenExecute(() -> delivery.add(port.deliver(automatic, player.getUUID(), book, dev.hardrush.core.api.BookPort.Copy.AUTOMATIC).toCompletableFuture()))
                 .thenWaitUntil(deliveredOnce)
                 .thenExecute(() -> {
                     test.assertValueEqual(historyBooks(player), 1, "Retrying the same delivery adds no second book");
@@ -595,7 +596,7 @@ public final class PlayerProfileGameTest {
                     profiles.tick(round);
                 })
                 .thenWaitUntil(() -> test.assertTrue(profiles.isReady(player.getUUID(), round), "Resumed camp body verified"))
-                .thenExecute(() -> delivery.add(port.deliver(manual, player.getUUID(), book).toCompletableFuture()))
+                .thenExecute(() -> delivery.add(port.deliver(manual, player.getUUID(), book, dev.hardrush.core.api.BookPort.Copy.MANUAL).toCompletableFuture()))
                 .thenWaitUntil(deliveredOnce)
                 .thenExecute(() -> {
                     test.assertValueEqual(historyBooks(player), 2, "A resumed camp body receives the library copy");
@@ -748,6 +749,179 @@ public final class PlayerProfileGameTest {
                 }).thenSucceed();
     }
 
+    /**
+     * Issue 16: each player keeps only the newest automatic report, in the live camp body and in its sealed suspension
+     * alike, so neither a reconnect nor an entry brings a replaced one back; a desk copy stays through all of it.
+     */
+    @GameTest(maxTicks = 1000)
+    public void campKeepsOnlyTheNewestAutomaticReportAndEveryDeskCopy(GameTestHelper test) {
+        if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
+        var fixture = new BookFixture(test, GameMode.NORMAL);
+        var player = fixture.player;
+        var automatic = dev.hardrush.core.api.BookPort.Copy.AUTOMATIC;
+        var reports = new java.util.ArrayList<dev.hardrush.core.api.BookPort.Book>();
+        for (int round = 1; round <= 3; round++) reports.add(HistoryBookGameTest.simpleBook(UUID.randomUUID(), round, 1, "第 " + round + " 轮战报", "战报"));
+        var desk = new dev.hardrush.core.api.OperationTag(fixture.round.roundId(), UUID.randomUUID(), 1);
+        java.util.function.IntConsumer onlyNewest = sequence -> {
+            test.assertValueEqual(automaticReports(player), 1, "Exactly one automatic report");
+            test.assertValueEqual(newestSequence(player), (long) sequence, "It is the newest one");
+            test.assertValueEqual(historyBooks(player), 2, "The desk copy is still there");
+        };
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(fixture.profiles.isReady(player.getUUID(), fixture.round), "Fresh camp body verified"))
+                .thenExecute(() -> fixture.deliver(new dev.hardrush.core.api.OperationTag(fixture.round.roundId(), UUID.randomUUID(), 1), reports.get(0), automatic))
+                .thenWaitUntil(fixture::delivered)
+                .thenExecute(() -> fixture.deliver(desk, reports.get(0), dev.hardrush.core.api.BookPort.Copy.MANUAL))
+                .thenWaitUntil(fixture::delivered)
+                .thenExecute(() -> fixture.deliver(new dev.hardrush.core.api.OperationTag(fixture.round.roundId(), UUID.randomUUID(), 1), reports.get(1), automatic))
+                .thenWaitUntil(fixture::delivered)
+                .thenExecute(() -> {
+                    onlyNewest.accept(2);
+                    // The last free slots fill up; the old report's slot is the new one's.
+                    for (int slot = 0; slot < 36; slot++) {
+                        if (player.getInventory().getItem(slot).isEmpty()) player.getInventory().setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
+                    }
+                    fixture.deliver(new dev.hardrush.core.api.OperationTag(fixture.round.roundId(), UUID.randomUUID(), 1), reports.get(2), automatic);
+                })
+                .thenWaitUntil(fixture::delivered)
+                .thenExecute(() -> {
+                    onlyNewest.accept(3);
+                    fixture.reconnect(fixture.round);
+                })
+                .thenWaitUntil(() -> test.assertTrue(fixture.profiles.isReady(player.getUUID(), fixture.round), "Reconnected camp body verified: " + fixture.profiles.failure(player.getUUID())))
+                .thenExecute(() -> {
+                    onlyNewest.accept(3);
+                    test.assertTrue(fixture.admit(), "Fresh life enters with its sealed books");
+                    onlyNewest.accept(3);
+                    fixture.close();
+                }).thenSucceed();
+    }
+
+    /**
+     * The old report sits in the offhand of a sealed camp body whose main inventory is full: the new one takes the
+     * offhand in the suspension too (as it does live), rather than waiting forever for a free main slot; and a report
+     * the sealed offhand already holds is never sealed a second time.
+     */
+    @GameTest(maxTicks = 1000)
+    public void campSealsANewReportIntoTheOffhandTheOldOneLeaves(GameTestHelper test) {
+        if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
+        var fixture = new BookFixture(test, GameMode.NORMAL);
+        var player = fixture.player;
+        var registries = test.getLevel().registryAccess();
+        var automatic = dev.hardrush.core.api.BookPort.Copy.AUTOMATIC;
+        java.util.function.Predicate<ItemStack> superseded = dev.hardrush.book.WrittenBookPort::isAutomaticReport;
+        var first = HistoryBookGameTest.simpleBook(UUID.randomUUID(), 1, 1, "第 1 轮战报", "旧");
+        var second = HistoryBookGameTest.simpleBook(UUID.randomUUID(), 2, 1, "第 2 轮战报", "新");
+        var seals = new java.util.ArrayList<java.util.concurrent.CompletableFuture<Boolean>>();
+        Runnable sealed = () -> test.assertTrue(seals.stream().allMatch(seal -> seal.isDone() && seal.join()), "Every seal is on disk");
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(fixture.profiles.isReady(player.getUUID(), fixture.round), "Fresh camp body verified"))
+                .thenExecute(() -> {
+                    var old = dev.hardrush.book.WrittenBookPort.createItem(fixture.automatic, first, automatic, registries);
+                    player.getInventory().setItem(Inventory.SLOT_OFFHAND, old);
+                    seals.add(fixture.profiles.sealLobbyDelivery(player, Inventory.SLOT_OFFHAND, old, superseded).toCompletableFuture());
+                    for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
+                        if (!player.getInventory().getItem(slot).isEmpty()) continue;
+                        var filler = new ItemStack(Items.COBBLESTONE, 1 + slot);
+                        player.getInventory().setItem(slot, filler);
+                        seals.add(fixture.profiles.sealLobbyDelivery(player, slot, filler, stack -> false).toCompletableFuture());
+                    }
+                })
+                .thenWaitUntil(sealed)
+                .thenExecute(() -> fixture.deliver(new dev.hardrush.core.api.OperationTag(fixture.round.roundId(), UUID.randomUUID(), 1), second, automatic))
+                .thenWaitUntil(fixture::delivered)
+                .thenExecute(() -> {
+                    test.assertValueEqual(newestSequence(player), 2L, "The new report is live");
+                    test.assertTrue(dev.hardrush.book.WrittenBookPort.isAutomaticReport(player.getInventory().getItem(Inventory.SLOT_OFFHAND)),
+                            "In the offhand the old one left");
+                    // Sealing the same report again, even naming a main slot, finds it in the sealed offhand.
+                    seals.add(fixture.profiles.sealLobbyDelivery(player, 0, player.getInventory().getItem(Inventory.SLOT_OFFHAND).copy(), superseded)
+                            .toCompletableFuture());
+                })
+                .thenWaitUntil(sealed)
+                .thenExecute(() -> fixture.reconnect(fixture.round))
+                .thenWaitUntil(() -> test.assertTrue(fixture.profiles.isReady(player.getUUID(), fixture.round),
+                        "Reconnected camp body verified: " + fixture.profiles.failure(player.getUUID())))
+                .thenExecute(() -> {
+                    test.assertValueEqual(automaticReports(player), 1, "The suspension holds one report");
+                    test.assertValueEqual(newestSequence(player), 2L, "Round 2's");
+                    test.assertTrue(dev.hardrush.book.WrittenBookPort.isAutomaticReport(player.getInventory().getItem(Inventory.SLOT_OFFHAND)),
+                            "Sealed in the offhand");
+                    test.assertTrue(player.getInventory().getItem(0).is(Items.COBBLESTONE), "The main inventory is as it was");
+                    fixture.close();
+                }).thenSucceed();
+    }
+
+    /**
+     * A report sealed in the camp body's offhand belongs to the person like any other camp book: the body rebuilt for a
+     * new role (a lobby monster, then withdrawn) gets it back, exactly once.
+     */
+    @GameTest(maxTicks = 1000)
+    public void aReportSealedInTheOffhandSurvivesRoleRebuildsOnce(GameTestHelper test) {
+        if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
+        var fixture = new BookFixture(test, GameMode.HARDCORE);
+        var player = fixture.player;
+        var profiles = fixture.profiles;
+        var monster = life(fixture.round, ParticipantRole.MONSTER_LOBBY, 1, true);
+        var withdrawn = life(fixture.round, ParticipantRole.WITHDRAWN, 1, true);
+        var report = HistoryBookGameTest.simpleBook(UUID.randomUUID(), 1, 1, "第 1 轮战报", "战报");
+        var item = dev.hardrush.book.WrittenBookPort.createItem(fixture.automatic, report, dev.hardrush.core.api.BookPort.Copy.AUTOMATIC,
+                test.getLevel().registryAccess());
+        var seal = new java.util.concurrent.CompletableFuture[1];
+        Runnable once = () -> {
+            test.assertValueEqual(historyBooks(player), 1, "Exactly one book");
+            test.assertValueEqual(automaticReports(player), 1, "And it is the report");
+            test.assertValueEqual(newestSequence(player), 1L, "Round 1's");
+        };
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(profiles.isReady(player.getUUID(), fixture.round), "Fresh camp body verified"))
+                .thenExecute(() -> {
+                    player.getInventory().setItem(Inventory.SLOT_OFFHAND, item.copy());
+                    seal[0] = profiles.sealLobbyDelivery(player, Inventory.SLOT_OFFHAND, item, dev.hardrush.book.WrittenBookPort::isAutomaticReport)
+                            .toCompletableFuture();
+                })
+                .thenWaitUntil(() -> test.assertTrue(seal[0].isDone() && Boolean.TRUE.equals(seal[0].join()), "Sealed in the offhand"))
+                .thenExecute(() -> fixture.reconnect(fixture.round))
+                .thenWaitUntil(() -> test.assertTrue(profiles.isReady(player.getUUID(), fixture.round), "Reconnected camp body verified"))
+                .thenExecute(() -> {
+                    once.run();
+                    test.assertTrue(profiles.enterMonsterLobby(player, monster), "Camp body becomes a lobby monster");
+                })
+                .thenWaitUntil(() -> test.assertTrue(profiles.isReady(player.getUUID(), monster), "Monster lobby sealed"))
+                .thenExecute(() -> {
+                    once.run();
+                    fixture.reconnect(monster);
+                })
+                .thenWaitUntil(() -> test.assertTrue(profiles.isReady(player.getUUID(), monster), "Reconnected monster verified"))
+                .thenExecute(() -> test.assertTrue(profiles.enterMonsterLobby(player, monster), "Reconnect rebuilds the monster lobby"))
+                .thenWaitUntil(() -> test.assertTrue(profiles.isReady(player.getUUID(), monster), "Rebuilt monster lobby sealed"))
+                .thenExecute(() -> {
+                    once.run();
+                    profiles.reconcileParticipationExit(player, withdrawn);
+                })
+                .thenWaitUntil(() -> test.assertTrue(profiles.isReady(player.getUUID(), withdrawn), "Withdrawn body sealed"))
+                .thenExecute(() -> {
+                    once.run();
+                    fixture.close();
+                }).thenSucceed();
+    }
+
+    private static int automaticReports(ServerPlayer player) {
+        int count = 0;
+        for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
+            if (dev.hardrush.book.WrittenBookPort.isAutomaticReport(player.getInventory().getItem(slot))) count++;
+        }
+        return count;
+    }
+
+    private static long newestSequence(ServerPlayer player) {
+        var stacks = new java.util.ArrayList<ItemStack>();
+        for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) stacks.add(player.getInventory().getItem(slot));
+        return dev.hardrush.book.WrittenBookPort.newestAutomaticReport(stacks)
+                .map(stack -> stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA).copyTag().getLongOr("hardrush_book_sequence", 0))
+                .orElse(0L);
+    }
+
     /** One player, a local profile service and the real book port and saver bound to it. */
     private static final class BookFixture {
         final GameTestHelper test;
@@ -756,8 +930,7 @@ public final class PlayerProfileGameTest {
         final Vec3 position;
         final RoundSnapshot round;
         final dev.hardrush.core.api.OperationTag automatic;
-        final dev.hardrush.core.api.BookPort.Book book = new dev.hardrush.core.api.BookPort.Book(UUID.randomUUID(), 1, 1,
-                "HardRush 第1轮", "HardRush", java.util.List.of("战绩"));
+        final dev.hardrush.core.api.BookPort.Book book = HistoryBookGameTest.simpleBook("第 1 轮战报", "战绩");
         final java.util.List<java.util.concurrent.CompletableFuture<dev.hardrush.core.api.OperationResult<dev.hardrush.core.api.BookPort.Delivery>>> deliveries = new java.util.ArrayList<>();
         PlayerProfiles profiles;
         dev.hardrush.book.WrittenBookPort port;
@@ -784,7 +957,10 @@ public final class PlayerProfileGameTest {
                     new dev.hardrush.book.BookInventorySaver(server, () -> java.util.Optional.of(service)));
         }
 
-        void deliver(dev.hardrush.core.api.OperationTag tag) { deliveries.add(port.deliver(tag, player.getUUID(), book).toCompletableFuture()); }
+        void deliver(dev.hardrush.core.api.OperationTag tag) { deliver(tag, book, dev.hardrush.core.api.BookPort.Copy.AUTOMATIC); }
+        void deliver(dev.hardrush.core.api.OperationTag tag, dev.hardrush.core.api.BookPort.Book report, dev.hardrush.core.api.BookPort.Copy copy) {
+            deliveries.add(port.deliver(tag, player.getUUID(), report, copy).toCompletableFuture());
+        }
         java.util.concurrent.CompletableFuture<dev.hardrush.core.api.OperationResult<dev.hardrush.core.api.BookPort.Delivery>> last() { return deliveries.getLast(); }
         void delivered() {
             test.assertTrue(last().isDone() && last().join().value().orElse(null) == dev.hardrush.core.api.BookPort.Delivery.DELIVERED,

@@ -173,12 +173,13 @@ class RevivalStoreTest {
             assertEquals(2, fixture.store.endEntrantCount(fixture.round()));
             fixture.commit(fixture.engine.proposeFinish(UUID.randomUUID(),
                     new RoundResult(RoundResult.Kind.COMPLETED, human, "persistence lifecycle fixture")));
-            var history = fixture.store.roundHistory(fixture.round()).orElseThrow();
-            var roster = fixture.store.participantRecords(fixture.round(), 10, 0);
-            String book = String.join("", HistoryBookComposer.compose(history,
-                    1, 2, roster, List.of()).pages()).replace("\n", "");
-            assertTrue(book.contains("进度 2 · 死亡 10 · 复生 10"));
-            assertTrue(book.contains("进度 2 · 死亡 11 · 复生 10"));
+            var facts = fixture.store.reportFacts(fixture.round(), ALICE).orElseThrow();
+            var hovers = HistoryBookComposer.compose(facts).pages().getLast().lines().stream().flatMap(line -> line.spans().stream())
+                    .filter(dev.hardrush.core.book.BookPage.Text.class::isInstance).map(dev.hardrush.core.book.BookPage.Text.class::cast)
+                    .flatMap(text -> text.action().stream()).filter(dev.hardrush.core.book.BookPage.Hover.class::isInstance)
+                    .map(hover -> String.join("|", ((dev.hardrush.core.book.BookPage.Hover) hover).lines())).toList();
+            assertTrue(hovers.stream().anyMatch(h -> h.contains("阵亡 10 次 · 复生 10 次") && h.contains("完成进度 2 个")), hovers.toString());
+            assertTrue(hovers.stream().anyMatch(h -> h.contains("阵亡 11 次 · 复生 10 次") && h.contains("完成进度 2 个")), hovers.toString());
             fixture.reopen();
             assertRecord(fixture, ALICE, 10, 10, firstEnd.get(ALICE));
             assertRecord(fixture, BOB, 11, 10, firstEnd.get(BOB));

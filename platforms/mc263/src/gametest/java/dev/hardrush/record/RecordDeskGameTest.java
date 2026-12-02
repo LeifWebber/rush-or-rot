@@ -81,7 +81,6 @@ public final class RecordDeskGameTest {
                 RecordDeskPages.card(new RoundCard(champion.round(), Optional.empty(), 2, Optional.of(revived), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty()),
                 RecordDeskPages.card(new RoundCard(aborted, Optional.empty(), 2, Optional.empty(), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty()),
                 RecordDeskPages.roster(won, roster, 1, 1), RecordDeskPages.roster(won, roster.subList(0, 1), 2, 1), RecordDeskPages.roster(won, List.of(), 3, 1),
-                RecordDeskPages.volumes(won, 45, 1, 1), RecordDeskPages.volumes(won, 45, 3, 1),
                 RecordDeskPages.career(a, Optional.of(career), null, true), RecordDeskPages.career(b, Optional.of(newcomer), "Bea", false),
                 RecordDeskPages.career(c, Optional.empty(), null, false), RecordDeskPages.career(viewer, Optional.empty(), "Viewer", true),
                 RecordDeskPages.missingRound(1), RecordDeskPages.unavailable());
@@ -135,13 +134,12 @@ public final class RecordDeskGameTest {
                 "The rules button opens the published sheet");
         test.assertTrue(RecordDeskPages.RULES_URL.toString().endsWith("/docs/%E8%A7%84%E5%88%99%E5%85%AC%E7%A4%BA/"
                 + "%E8%A7%84%E5%88%99%E4%B8%8E%E6%95%B0%E5%80%BC%E8%AF%B4%E6%98%8E.md"), "Chinese path segments are URL-encoded");
-        test.assertValueEqual(DeskScreens.path(fullCard, "领取这一轮的战绩书"), "book/" + won.roundId() + "/2/1", "A one-volume book is claimed at once");
+        test.assertValueEqual(DeskScreens.path(fullCard, "领取这一轮的战报"), "book/" + won.roundId() + "/2", "The report is claimed at once");
         var many = RecordDeskPages.card(new RoundCard(pending, Optional.empty(), 41, Optional.empty(), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty());
-        test.assertValueEqual(DeskScreens.path(many, "领取这一轮的战绩书"), "volumes/" + pending.roundId() + "/1/1", "More volumes are chosen first");
+        test.assertValueEqual(DeskScreens.path(many, "领取这一轮的战报"), "book/" + pending.roundId() + "/1", "However many took part, one report");
         var limited = DeskScreens.text(RecordDeskPages.card(card, 1, Optional.of("领得太快了 · " + dev.hardrush.notice.Notices.key(5) + " 秒后再试")));
         test.assertTrue(limited.contains("领得太快了 · 5 秒后再试") && !limited.contains("**"), "A refusal on the card reads like the action bar: " + limited);
         test.assertTrue(DeskScreens.text(many).contains("胜者有待管理员核实"), "An unverified winner is said so");
-        test.assertTrue(labels(RecordDeskPages.volumes(won, 45, 3, 1)).containsAll(List.of("第 41 卷", "第 45 卷", "上一批")), "Last batch of volumes");
         test.assertTrue(DeskScreens.text(RecordDeskPages.career(a, Optional.of(career), null, true)).contains("个人最快 1:02:03.456（第 7 轮）"),
                 "A winner's career shows their best");
         test.assertFalse(DeskScreens.text(RecordDeskPages.career(b, Optional.of(newcomer), "Bea", false)).contains("个人最快"), "No best without a clear");

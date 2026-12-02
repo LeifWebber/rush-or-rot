@@ -19,7 +19,7 @@ import net.minecraft.server.MinecraftServer;
 /** Read-only, bounded commands. All displayed input is literal text, never a generated command. */
 public final class HistoryCommands {
     private static final int PAGE_SIZE = 20;
-    @FunctionalInterface public interface BookRequest { void receive(CommandSourceStack source, UUID roundId, int volume); }
+    @FunctionalInterface public interface BookRequest { void receive(CommandSourceStack source, UUID roundId); }
     private HistoryCommands() {}
 
     public static LiteralArgumentBuilder<CommandSourceStack> attach(LiteralArgumentBuilder<CommandSourceStack> root,
@@ -43,10 +43,7 @@ public final class HistoryCommands {
                         .executes(context -> detail(context.getSource(), sessions, StringArgumentType.getString(context, "round"), true))))
             .then(Commands.literal("book")
                 .then(Commands.argument("round", StringArgumentType.word())
-                        .executes(context -> book(context.getSource(), sessions, books, StringArgumentType.getString(context, "round"), 1))
-                        .then(Commands.argument("volume", IntegerArgumentType.integer(1, 10_000))
-                                .executes(context -> book(context.getSource(), sessions, books,
-                                        StringArgumentType.getString(context, "round"), IntegerArgumentType.getInteger(context, "volume"))))));
+                        .executes(context -> book(context.getSource(), sessions, books, StringArgumentType.getString(context, "round")))));
     }
 
     private static RoundSession session(CommandSourceStack source, Function<MinecraftServer, RoundSession> sessions) {
@@ -109,14 +106,14 @@ public final class HistoryCommands {
         return 0;
     }
     private static int book(CommandSourceStack source, Function<MinecraftServer, RoundSession> sessions,
-            BookRequest books, String round, int volume) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+            BookRequest books, String round) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         source.getPlayerOrException();
         var session = session(source, sessions);
         if (session == null) return 0;
         resolve(session, round).whenComplete((found, error) -> {
             if (error != null) { failed(source); return; }
             if (found.isEmpty()) { missing(source); return; }
-            books.receive(source, found.orElseThrow().roundId(), volume);
+            books.receive(source, found.orElseThrow().roundId());
         });
         return 0;
     }

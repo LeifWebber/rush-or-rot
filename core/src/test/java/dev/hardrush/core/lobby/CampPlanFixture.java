@@ -6,8 +6,9 @@ import java.util.*;
 /**
  * The built-in camp's plan, built in code, relative to an anchor (the block a player's feet are in at the central
  * landing; floor below). The default lobby pack ({@code default.hrlobby}, anchor 0 65 0) was exported from exactly
- * this layout, except that its altar pad also holds the gold cell under the beacon. Kept as a realistic fixture for
- * the core rules, which have no JSON reader for the pack itself.
+ * this layout, except that its altar pad also holds the gold cell under the beacon; the podium was added later, on a
+ * chiseled stone brick east of the record desk. Kept as a realistic fixture for the core rules, which have no JSON
+ * reader for the pack itself.
  */
 public final class CampPlanFixture {
     static final String LECTERN = "minecraft:lectern", VAULT = "minecraft:vault";
@@ -40,6 +41,8 @@ public final class CampPlanFixture {
         // Foot of the altar's south steps, facing the beacon; never on the pad itself.
         points.put(LobbyFunction.LANDING_ALTAR, List.of(at.point(21, -11, 180)));
         points.put(LobbyFunction.DISPLAY_SLOT, DISPLAY_SLOTS.stream().map(s -> at.point(s[0], s[1], 180)).toList());
+        // On a one-block base beside the record desk's lectern, facing the path north of it.
+        points.put(LobbyFunction.PODIUM, List.of(new Point(ax - 19 + .5, ay + 1, az + 3 + .5, 180)));
 
         var zones = new EnumMap<LobbyFunction, List<Zone>>(LobbyFunction.class);
         // The wool circle of radius 7 around (0, -16): the floor cells whose centre lies within it.
