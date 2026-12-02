@@ -12,7 +12,8 @@
       "dev.hardrush.gametest.ServerCrashRegression",
       "dev.hardrush.gametest.ProfileCrashRegression",
       "dev.hardrush.gametest.UnprotectedLobbyFixtures",
-      "dev.hardrush.gametest.TestClients"
+      "dev.hardrush.gametest.TestClients",
+      "dev.hardrush.gametest.TestReport"
     ],
     "fabric-gametest": [
       "dev.hardrush.gametest.ParticipationExitGameTest",

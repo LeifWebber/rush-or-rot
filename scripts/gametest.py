@@ -12,6 +12,9 @@ Each run owns a fresh directory below .local/, removed again once it passes; a f
 The watchdog stops a run that exceeds --timeout or writes more than 300 MB of log. Java is this script's own child,
 so stopping a run never signals anything else.
 
+Every result says where its time went: starting the server, running the tests, shutting down. A run of several tests
+also names its slowest ones, and several targets end with the sum over their JVMs.
+
 Every checkout on this machine shares one limit on GameTest JVMs (3, or HARDRUSH_GAMETEST_SLOTS). A run that finds
 them all busy prints WAIT and starts when another one ends, so tests launched from several checkouts at once queue
 instead of exhausting the host's memory together. Waiting is normal; do not start the JVM some other way to skip it.
@@ -28,6 +31,7 @@ import subprocess
 import sys
 import time
 import uuid
+import xml.etree.ElementTree as ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCH_SPEC = ROOT / 'platforms/mc263/build/gametest-launch.json'
@@ -36,10 +40,16 @@ BASELINE = 'baseline'
 LOG_LIMIT = 300 * 1024 * 1024
 STALE_SECONDS = 3600
 TEST_GLOB = re.compile(r'[a-z0-9_*?]+')
+RUNNING = re.compile(r'\d+ tests are now running at position')
 COMPLETE = re.compile(r'=+ (\d+) GAME TESTS COMPLETE IN')
+CLOCK = re.compile(r'\[(\d\d):(\d\d):(\d\d)\]')
 REQUIRED_FAILED = re.compile(r'(\d+) required tests failed')
 NOTHING_SELECTED = ') found no tests'
 RUN_DIRECTORY = re.compile(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+# dev.hardrush.gametest.TestReport writes every test's running time there, relative to the run's own directory.
+REPORT = 'gametest-report.xml'
+REPORT_ARG = '-Dhardrush.test.report='
+SLOWEST = 5
 SLOT_COUNT = 3
 SLOT_COUNT_VARIABLE = 'HARDRUSH_GAMETEST_SLOTS'
 
@@ -125,7 +135,7 @@ def everything(spec):
 
 
 def command(spec, target):
-    return [spec['java'], *spec['jvmArgs'], *target.jvm_args, '-cp', os.pathsep.join(spec['classpath']),
+    return [spec['java'], *spec['jvmArgs'], *target.jvm_args, REPORT_ARG + REPORT, '-cp', os.pathsep.join(spec['classpath']),
             spec['mainClass'], *spec['programArgs']]
 
 
@@ -151,6 +161,45 @@ def verdict(log, exit_code, stopped=None):
     if failed is None and exit_code == 0:
         return True, f'{tests} tests', []
     return False, f'{failed.group(1) if failed else "?"} of {tests} tests failed (exit code {exit_code})', summary[:40]
+
+
+def phases(log, launched, ended):
+    """Seconds the run spent starting its server, running its tests and shutting down, as far as it got. The log marks
+    the boundaries with a clock of whole seconds and no date; `launched` and `ended` are time.time()."""
+    lines = log.splitlines()
+
+    def moment(marker):
+        clock = next((CLOCK.match(line) for line in lines if marker.search(line)), None)
+        if clock is None:
+            return None
+        year, month, day = time.localtime(launched)[:3]
+        at = time.mktime((year, month, day, *map(int, clock.groups()), 0, 0, -1))
+        if at < launched - 1:  # The run went past midnight.
+            at = time.mktime((year, month, day + 1, *map(int, clock.groups()), 0, 0, -1))
+        return min(max(at, launched), ended)
+
+    running, complete = moment(RUNNING), moment(COMPLETE)
+    if running is None:
+        return {}
+    if complete is None:
+        return {'startup': running - launched, 'tests': ended - running}
+    return {'startup': running - launched, 'tests': complete - running, 'shutdown': ended - complete}
+
+
+def spent(seconds):
+    """'startup 12s, tests 46s, shutdown 2s'."""
+    return ', '.join(f'{phase} {duration:.0f}s' for phase, duration in seconds.items())
+
+
+def slowest(report, count=SLOWEST):
+    """The longest-running tests of a run as (seconds, name), longest first; none for a run of a single test or without
+    a readable report. Tests of one batch run side by side, so these overlap and do not add up to the run."""
+    try:
+        cases = [(float(case.get('time')), case.get('name').rpartition(':')[2])
+                 for case in ElementTree.parse(report).getroot().iter('testcase')]
+    except (OSError, ElementTree.ParseError, AttributeError, TypeError, ValueError):
+        return []
+    return sorted(cases, reverse=True)[:count] if len(cases) > 1 else []
 
 
 def stop(process):
@@ -179,7 +228,8 @@ class Run:
             # GameTest runs only reuse the acceptance the user already recorded (Gradle's checkAcceptedEula verified it).
             shutil.copy(spec['acceptedEula'], self.directory / 'eula.txt')
             self.log = log or self.directory / 'gametest.log'
-            self.started = time.monotonic()
+            self.started, self.launched = time.monotonic(), time.time()
+            self.phases = {}
             environment = {**os.environ, **{key: str(value) for key, value in spec['environment'].items()}}
             self.command = command(spec, target)
             with self.log.open('wb') as output:
@@ -203,8 +253,13 @@ class Run:
 
     def finish(self, stopped, keep):
         """Report this run; True when it passed."""
-        passed, outcome, evidence = self.verdict(stopped)
-        print(f'{"PASS" if passed else "FAIL"} {self.target.label}: {outcome} ({time.monotonic() - self.started:.0f}s)', flush=True)
+        log = self.log.read_text(encoding='utf-8', errors='replace')
+        passed, outcome, evidence = verdict(log, self.process.returncode, stopped)
+        self.phases = phases(log, self.launched, time.time())
+        took = f'{time.monotonic() - self.started:.0f}s' + (f': {spent(self.phases)}' if self.phases else '')
+        print(f'{"PASS" if passed else "FAIL"} {self.target.label}: {outcome} ({took})', flush=True)
+        for index, (seconds, name) in enumerate(slowest(self.directory / REPORT)):
+            print(f'    {"slowest" if index == 0 else "":7} {seconds:5.1f}s {name}')
         if passed and not keep:
             shutil.rmtree(self.directory, ignore_errors=True)
         else:
@@ -215,8 +270,9 @@ class Run:
 
 
 def run_all(spec, targets, jobs, timeout, keep, slots):
-    """Run every target, at most `jobs` at once and never beyond the machine's free slots; the labels that did not pass."""
-    waiting, running, failed, queued = list(targets), [], [], False
+    """Run every target, at most `jobs` at once and never beyond the machine's free slots; the labels that did not pass,
+    and the seconds all runs together spent in each phase."""
+    waiting, running, failed, queued, total = list(targets), [], [], False, {}
     try:
         while waiting or running:
             while waiting and len(running) < jobs:
@@ -238,11 +294,13 @@ def run_all(spec, targets, jobs, timeout, keep, slots):
                     running.remove(run)
                     if not run.finish(stopped, keep):
                         failed.append(run.target.label)
+                    for phase, seconds in run.phases.items():
+                        total[phase] = total.get(phase, 0) + seconds
     finally:
         for run in running:  # Interrupted: leave neither a JVM nor its abandoned directory behind.
             stop(run.process)
             shutil.rmtree(run.directory, ignore_errors=True)
-    return failed
+    return failed, total
 
 
 def load_launch_spec():
@@ -325,12 +383,14 @@ def main(arguments=None):
     signal.signal(signal.SIGTERM, interrupt)
     started = time.monotonic()
     try:
-        failed = run_all(spec, targets, options.jobs, options.timeout, options.keep, slots)
+        failed, total = run_all(spec, targets, options.jobs, options.timeout, options.keep, slots)
     except KeyboardInterrupt:
         print('Interrupted; every started run was stopped.', file=sys.stderr)
         return 130
     print(f'{len(targets) - len(failed)} of {len(targets)} passed in {time.monotonic() - started:.0f}s'
           + (f'; failed: {", ".join(failed)}' if failed else ''), flush=True)
+    if len(targets) > 1 and total:
+        print(f'    all JVMs together {sum(total.values()):.0f}s: {spent(total)}', flush=True)
     return 1 if failed else 0
 
 
