@@ -5,6 +5,7 @@ import dev.hardrush.core.lobby.LobbyContext;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.player.ClientLevelLoad;
 import dev.hardrush.world.LobbyWorld;
+import dev.hardrush.world.mixin.MannequinAccessor;
 import java.util.*;
 import java.util.function.BiConsumer;
 import net.minecraft.core.component.DataComponents;
@@ -124,6 +125,8 @@ public final class LobbyProjections {
             // Authenticated profile is never taken from MonsterSkin's rewritten player-info packets.
             model.setComponent(DataComponents.PROFILE, ResolvableProfile.createResolved(target.originalProfile));
             model.setCustomNameVisible(true);
+            // Without this a vanilla client draws the default "Mannequin" label under the target's name.
+            ((MannequinAccessor) model).hardrush$setHideDescription(true);
             var look = lookOf(looks, target);
             model.setCustomName(look.name());
             model.setGlowingTag(look.glowing());
