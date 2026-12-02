@@ -1471,12 +1471,6 @@ public final class LobbyRuntime {
         return DisplayItems.displayCopy(worn);
     }
 
-    private static <T> void copyComponent(net.minecraft.world.item.ItemStack from, net.minecraft.world.item.ItemStack to,
-                                          net.minecraft.core.component.DataComponentType<T> type) {
-        T value = from.get(type);
-        if (value != null) to.set(type, value);
-    }
-
     private static Component targetLocation(Binding b, ServerPlayer player) {
         String dimensionName = switch (dimension(b, player.level())) {
             case "overworld" -> "主世界"; case "nether" -> "下界"; case "end" -> "末地";

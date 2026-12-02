@@ -1,9 +1,5 @@
 package dev.hardrush.record;
 
-import com.google.common.collect.ImmutableMultimap;
-import com.mojang.authlib.GameProfile;
-import com.mojang.authlib.properties.Property;
-import com.mojang.authlib.properties.PropertyMap;
 import dev.hardrush.core.book.HistoryBookComposer;
 import dev.hardrush.core.record.LibraryText;
 import dev.hardrush.core.record.ParticipantProfile;
@@ -285,9 +281,8 @@ public final class HistoryDialog {
      * this is. Without a saved skin the client draws the default skin for {@code id}.
      */
     private static ResolvableProfile profile(UUID id, String name, ParticipantProfile skin) {
-        var textures = skin == null || skin.skinValue() == null ? ImmutableMultimap.<String, Property>of()
-                : ImmutableMultimap.of("textures", new Property("textures", skin.skinValue(), skin.skinSignature()));
-        return ResolvableProfile.createResolved(new GameProfile(id, profileName(name), new PropertyMap(textures)));
+        return skin == null ? PlayerSkins.profile(id, profileName(name), null, null)
+                : PlayerSkins.profile(id, profileName(name), skin.skinValue(), skin.skinSignature());
     }
 
     /** The profile codec takes at most 16 characters, none of them spaces or controls. */
