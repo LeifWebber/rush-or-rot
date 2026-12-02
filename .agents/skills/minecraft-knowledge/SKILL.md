@@ -7,7 +7,7 @@ description: 查询并核实项目所用版本的 Minecraft Java 版原版数值
 
 下文的 `MCK` 指本 skill 目录（即这份 `SKILL.md` 所在目录）下的 `scripts/mc-knowledge.py`，运行时写成它的绝对路径：`python3 <本 skill 目录>/scripts/mc-knowledge.py --format compact ...`。
 
-在目标模组项目内任意目录运行即可：脚本从当前目录向上找含 `gradle.properties` 的目录作为项目，读取其中的 `minecraft_version`，复用本机 Gradle 缓存和 JDK，生成内容留在项目的 `.local/mc-knowledge/`。已知类、成员或数据路径时直接查询；参数不明确时查看对应子命令的 `--help`，需要确认环境或排查工具链错误时运行 `doctor`。
+在目标模组项目内任意目录运行即可：脚本从当前目录向上找含 `gradle.properties` 的目录作为项目，读取其中的 `minecraft_version`，复用本机 Gradle 缓存和 JDK，生成内容留在项目的 `.local/mc-knowledge/`；在 git worktree 中运行时使用主检出里同一项目的该目录，所有 worktree 共用一份缓存。已知类、成员或数据路径时直接查询；参数不明确时查看对应子命令的 `--help`，需要确认环境或排查工具链错误时运行 `doctor`。
 
 紧凑格式默认限制整个响应为 6000 字符；`--max-output-chars` 调整总预算，`--max-chars` 仍只限制正文。脚本需要原有 JSON 结构时用默认格式或 `--format json`。每次返回都保留版本、来源入口、告警及截断信息；需要完整出处时读取返回的证据文件或使用 `--provenance full`。
 

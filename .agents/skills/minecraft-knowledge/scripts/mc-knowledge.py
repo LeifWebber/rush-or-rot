@@ -5,7 +5,9 @@ Lookups never launch Minecraft and only read local, verified JARs. Network acces
 limited to the wiki command and a one-time fetch of the pinned Vineflower release
 (SHA-256 checked before use; skipped with --offline). The project defaults to the
 nearest ancestor of the working directory with a gradle.properties; generated sources
-live under <project>/.local/mc-knowledge (or a user cache when no project is found). stdout defaults to JSON with provenance and metrics.
+live under <project>/.local/mc-knowledge, where <project> is resolved in the main git
+checkout so every worktree shares one cache (a user cache is used when no project is
+found). stdout defaults to JSON with provenance and metrics.
 Use --format compact for a metadata header followed by the exact raw body.
 """
 import argparse
@@ -32,6 +34,34 @@ def find_project(start):
         if (folder / "gradle.properties").is_file():
             return folder
     return None
+
+
+def main_checkout_project(project):
+    """Same project folder inside the main git checkout, so worktrees share one cache.
+
+    A linked worktree has a `.git` file pointing at <common>/.git/worktrees/<name>, whose
+    `commondir` names the shared .git directory. Anything unusual (bare repository,
+    missing project in the main checkout) keeps the worktree's own folder.
+    """
+    for top in (project, *project.parents):
+        marker = top / ".git"
+        if marker.is_dir():
+            return project
+        if not marker.is_file():
+            continue
+        try:
+            text = marker.read_text(encoding="utf-8").strip()
+            if not text.startswith("gitdir:"):
+                return project
+            gitdir = (top / text.removeprefix("gitdir:").strip()).resolve()
+            common = (gitdir / (gitdir / "commondir").read_text(encoding="utf-8").strip()).resolve()
+        except OSError:
+            return project
+        if common.name != ".git":
+            return project
+        shared = common.parent / project.relative_to(top)
+        return shared if (shared / "gradle.properties").is_file() else project
+    return project
 
 
 def user_cache_dir():
@@ -679,12 +709,13 @@ def parse_args(argv=None):
             setattr(args, key, value)
     if args.format not in ("json", "compact"):
         parser().error("MC_KNOWLEDGE_FORMAT 必须为 json 或 compact")
-    if args.project is None:
+    explicit_project = args.project is not None
+    if not explicit_project:
         args.project = find_project(Path.cwd().resolve()) or Path.cwd()
-        project_cache = args.project / ".local/mc-knowledge" if (args.project / "gradle.properties").is_file() else None
-    else:
-        project_cache = args.project / ".local/mc-knowledge"
     args.project = args.project.expanduser().resolve()
+    project_cache = None
+    if explicit_project or (args.project / "gradle.properties").is_file():
+        project_cache = main_checkout_project(args.project) / ".local/mc-knowledge"
     args.gradle_home = args.gradle_home.expanduser().resolve()
     if not hasattr(args, "cache_dir"):
         configured = os.environ.get("MC_KNOWLEDGE_CACHE_DIR")

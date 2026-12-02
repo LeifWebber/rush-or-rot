@@ -296,5 +296,40 @@ class VineflowerTests(unittest.TestCase):
             self.assertEqual(mc.vineflower(self.args())["version"], "1.11.0")
 
 
+class WorktreeCacheTests(unittest.TestCase):
+    """Linked git worktrees reuse the main checkout's decompilation cache."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.main = self.root / "repo"
+        (self.main / ".git/worktrees/feature").mkdir(parents=True)
+        (self.main / ".git/worktrees/feature/commondir").write_text("../..\n")
+        self.worktree = self.root / "repo/.claude/worktrees/feature"
+        self.worktree.mkdir(parents=True)
+        (self.worktree / ".git").write_text("gitdir: " + str(self.main / ".git/worktrees/feature") + "\n")
+        environment = patch.dict("os.environ", {"XDG_CACHE_HOME": str(self.root / "xdg")})
+        environment.start()
+        self.addCleanup(environment.stop)
+        mc.os.environ.pop("MC_KNOWLEDGE_CACHE_DIR", None)
+
+    def parse_in(self, folder):
+        with patch.object(mc.Path, "cwd", return_value=folder):
+            return mc.parse_args(["doctor"])
+
+    def test_worktree_project_uses_main_checkout_cache(self):
+        for folder in (self.main, self.worktree):
+            (folder / "gradle.properties").write_text("minecraft_version=26.3\n")
+        args = self.parse_in(self.worktree)
+        self.assertEqual(args.project, self.worktree)
+        self.assertEqual(args.cache_dir, self.main / ".local/mc-knowledge")
+        self.assertEqual(self.parse_in(self.main).cache_dir, self.main / ".local/mc-knowledge")
+
+    def test_project_missing_from_main_checkout_keeps_own_cache(self):
+        (self.worktree / "gradle.properties").write_text("minecraft_version=26.3\n")
+        self.assertEqual(self.parse_in(self.worktree).cache_dir, self.worktree / ".local/mc-knowledge")
+
+
 if __name__ == "__main__":
     unittest.main()
