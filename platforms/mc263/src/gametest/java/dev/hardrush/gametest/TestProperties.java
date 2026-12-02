@@ -5,6 +5,8 @@ public final class TestProperties {
     private TestProperties() {}
 
     public static final String ADMIN_SPECTATOR = "hardrush.test.adminSpectator";
+    public static final String CAMP_HONOUR = "hardrush.test.campHonour";
+    public static final String CAMP_HONOUR_DISPLAY = "hardrush.test.campHonourDisplay";
     public static final String CELEBRATION = "hardrush.test.celebration";
     public static final String COMBAT_DEPARTURE = "hardrush.test.combatDeparture";
     public static final String CREEPER_UNLOCK = "hardrush.test.creeperUnlock";

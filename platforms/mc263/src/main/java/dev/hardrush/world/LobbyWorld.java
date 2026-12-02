@@ -37,6 +37,8 @@ public final class LobbyWorld {
     private static final Map<MinecraftServer, LobbyWorld> SERVICES = new IdentityHashMap<>();
     /** How far below the lobby's lowest block a player falls before being put back (design 10.5). */
     public static final int FALL_MARGIN = 8;
+    /** How far beyond the build's sides or above its top a player (a winner gliding on camp honours) may go before being brought back. */
+    public static final int FLIGHT_MARGIN = 16;
 
     private record Startup(Optional<LobbyInstallation> current, int highestSeq) {}
 
@@ -232,6 +234,9 @@ public final class LobbyWorld {
      * the body, so lobby mode is reapplied. Spectators (administrative ones, observers) keep their mode.
      */
     private void relocate(ServerPlayer player, Landing purpose) {
+        // Brought back still: no glide carries on from the old spot, and no rocket follows to burst beside the landing.
+        player.stopFallFlying();
+        dev.hardrush.lobby.CampHonours.discardRockets(player);
         if (!safeLanding(purpose)) purpose = Landing.CENTRAL;
         var profiles = PlayerProfiles.of(server).orElse(null);
         if (profiles != null && profiles.manages(player) && !player.isSpectator() && safeLanding(purpose)) {
@@ -247,13 +252,20 @@ public final class LobbyWorld {
 
     /**
      * A void lobby has no ground below its build, and lobby damage is cancelled, so a player who walks off falls for
-     * ever (design 10.5). Spectators fly where they like: administrative spectators and observers are left alone.
+     * ever (design 10.5); a winner gliding on camp honours could likewise fly off the build for good. Either is brought
+     * back to the central landing. Spectators fly where they like: administrative spectators and observers are left alone.
      */
     private void rescueFallen() {
-        int floor = plan.bounds().min().y() - FALL_MARGIN;
+        var bounds = plan.bounds();
+        int floor = bounds.min().y() - FALL_MARGIN;
         for (var player : List.copyOf(level.players())) {
-            if (player.getY() >= floor || player.isSpectator() || !player.isAlive()) continue;
-            LOGGER.info("{} 掉出了大厅，送回中央落点", player.getScoreboardName());
+            if (player.isSpectator() || !player.isAlive()) continue;
+            boolean fell = player.getY() < floor;
+            boolean strayed = player.getX() < bounds.min().x() - FLIGHT_MARGIN || player.getX() >= bounds.max().x() + 1 + FLIGHT_MARGIN
+                    || player.getZ() < bounds.min().z() - FLIGHT_MARGIN || player.getZ() >= bounds.max().z() + 1 + FLIGHT_MARGIN
+                    || player.getY() >= bounds.max().y() + 1 + FLIGHT_MARGIN;
+            if (!fell && !strayed) continue;
+            LOGGER.info(fell ? "{} 掉出了大厅，送回中央落点" : "{} 飞出了大厅范围，送回中央落点", player.getScoreboardName());
             relocate(player, Landing.CENTRAL);
         }
     }
@@ -325,8 +337,9 @@ public final class LobbyWorld {
         });
         return new LandingSpot(feet == null ? position(chosen) : Vec3.atBottomCenterOf(feet), chosen.yaw());
     }
+    /** Standing in the assembly circle. A glider only passes over it: it counts once it has landed inside. */
     public boolean inAssembly(ServerPlayer player, boolean staying) {
-        if (!ready || player.level() != level || !player.isAlive()) return false;
+        if (!ready || player.level() != level || !player.isAlive() || player.isFallFlying()) return false;
         return plan.inZone(LobbyFunction.ASSEMBLY, player.getX(), player.getY(), player.getZ(), staying);
     }
     /** Standing on an altar pad (jumping included). */

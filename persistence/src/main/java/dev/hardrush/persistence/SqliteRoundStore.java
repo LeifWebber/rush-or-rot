@@ -309,6 +309,16 @@ public final class SqliteRoundStore implements AutoCloseable {
         return Optional.of(new Champion(winner, record.playerName(), record.skin(), value, records.settledAfter(value.sequence())));
     }
 
+    /**
+     * Everyone with standing in the camp, read in one call: past winners with their championship counts, the reigning
+     * champion, and every holder of first place on the fastest-clear board.
+     */
+    public synchronized HonourRoll honourRoll() throws SQLException {
+        checkOpenPath();
+        var champion = records.latestCrowned().flatMap(RoundHistory::effectiveWinner);
+        return new HonourRoll(records.allChampionships(), champion, records.recordHolders());
+    }
+
     /** A page of settled rounds, the latest first, each with its established winner's record. */
     public synchronized List<RoundListing> roundListings(int limit, int offset) throws SQLException {
         checkOpenPath(); var result = new ArrayList<RoundListing>();

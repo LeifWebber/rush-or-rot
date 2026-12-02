@@ -571,6 +571,23 @@ final class SqliteRecordIndex {
     long championships(UUID player) throws SQLException {
         return count("SELECT COUNT(*) FROM history_rounds WHERE winner_id=?", player);
     }
+    /** Each established winner's championship count; the same definition as {@link #championships}, for every winner at once. */
+    Map<UUID, Long> allChampionships() throws SQLException {
+        var result = new HashMap<UUID, Long>();
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("SELECT winner_id,COUNT(*) FROM history_rounds WHERE winner_id IS NOT NULL GROUP BY winner_id")) {
+            while (rows.next()) result.put(UUID.fromString(rows.getString(1)), rows.getLong(2));
+        }
+        return result;
+    }
+    /** Everyone sharing first place on the board: ties share rank 1. */
+    Set<UUID> recordHolders() throws SQLException {
+        var result = new HashSet<UUID>();
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery(BOARD + "SELECT winner_id FROM board WHERE placement=1")) {
+            while (rows.next()) result.add(UUID.fromString(rows.getString(1)));
+        }
+        return result;
+    }
     Optional<String> hardrushVersion(UUID round) throws SQLException {
         try (var statement = connection.prepareStatement("SELECT hardrush_version FROM history_rounds WHERE round_id=?")) {
             statement.setString(1, round.toString());

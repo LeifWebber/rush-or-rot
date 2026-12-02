@@ -24,6 +24,8 @@ public final class LobbyInteractions {
         boolean allowed(ServerPlayer player, LobbyContext context);
         /** The reigning champion for the camp's podiums; may fail while the records cannot be read. */
         java.util.concurrent.CompletionStage<Optional<dev.hardrush.core.record.ChampionStand>> championStand();
+        /** Past winners, the reigning champion and the record holders; may fail while the records cannot be read. */
+        java.util.concurrent.CompletionStage<dev.hardrush.core.record.HonourRoll> honourRoll();
     }
     private record BlockEntry(UUID round, Block expected, LobbyContext context, Consumer<ServerPlayer> action) {}
     private record Dispatch(Object packet, ServerGamePacketListenerImpl connection, Result result) {}
@@ -37,6 +39,8 @@ public final class LobbyInteractions {
     private final LobbyProjections projections;
     private final LobbyRoleModels roleModels;
     private final LobbyPodium podium;
+    private final CampHonourRoll honours;
+    private final CampHonourDisplay honourDisplay = new CampHonourDisplay();
     private UUID round;
     /** The lobby plan generation registrations were made against; a new lobby invalidates them like a new round. */
     private int planGeneration;
@@ -47,6 +51,7 @@ public final class LobbyInteractions {
         projections = new LobbyProjections(this);
         roleModels = new LobbyRoleModels(this);
         podium = new LobbyPodium(this, access::championStand);
+        honours = new CampHonourRoll(this, access::honourRoll);
     }
     public static LobbyInteractions configure(MinecraftServer server, Access access) {
         if (!server.isSameThread()) throw new IllegalStateException("Lobby configure requires server thread");
@@ -58,6 +63,14 @@ public final class LobbyInteractions {
     public LobbyProjections projections() { return projections; }
     public LobbyRoleModels roleModels() { return roleModels; }
     public LobbyPodium podium() { return podium; }
+    public CampHonourRoll honours() { return honours; }
+    /**
+     * The settled records changed (a result was committed, or an administrator corrected them): everything in camp
+     * that shows standing reads it again, the podium's champion and the honour roll alike.
+     */
+    public static void recordsChanged(MinecraftServer server) {
+        get(server).ifPresent(router -> { router.podium.reload(); router.honours.reload(); });
+    }
     public UUID round() { return access.round(); }
     public LobbyHints hints(ServerPlayer player) {
         requireThread(); synchronizeRound();
@@ -182,6 +195,8 @@ public final class LobbyInteractions {
     public static void tick(MinecraftServer server) {
         var service = SERVICES.get(server); if (service == null) return;
         service.synchronizeRound(); service.projections.tick(); service.roleModels.tick(server); service.podium.tick(server);
+        service.honours.tick(server);
+        service.honourDisplay.tick(server, service.honours.current());
         dev.hardrush.lobby.LobbyMenus.tick(server);
         // Quarantine skips vanilla player doTick, including container invalidation. Still enforce contexts.
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
@@ -195,11 +210,13 @@ public final class LobbyInteractions {
         var service = SERVICES.get(player.level().getServer()); if (service == null) return;
         service.projections.remove(player); service.roleModels.remove(player); service.podium.remove(player);
         service.dispatches.remove(player.getUUID()); service.hints.remove(player.getUUID());
+        CampHonourDisplay.disconnected(player);
     }
     public static void close(MinecraftServer server) {
         var service = SERVICES.remove(server);
         if (service != null) {
-            service.requireThread(); service.projections.clear(); service.roleModels.clear(); service.podium.close();
+            service.requireThread(); service.projections.clear(); service.roleModels.clear(); service.podium.close(); service.honours.close();
+            service.honourDisplay.close(server);
             service.blocks.clear(); service.dispatches.clear(); service.hints.clear(); service.closed = true;
         }
     }

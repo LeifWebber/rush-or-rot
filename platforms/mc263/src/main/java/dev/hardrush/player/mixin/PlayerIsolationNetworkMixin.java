@@ -3,6 +3,7 @@ package dev.hardrush.player.mixin;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.lobby.LobbyInteractions;
 import dev.hardrush.lobby.CampTransfers;
+import dev.hardrush.lobby.CampHonours;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import dev.hardrush.combat.CombatRuntime;
 import dev.hardrush.round.RoundRuntime;
@@ -109,9 +110,15 @@ public abstract class PlayerIsolationNetworkMixin {
         if (Observation.input(player, packet.input()) || PlayerProfiles.simulationFrozen(player)) ci.cancel();
     }
 
+    // A sealed camp body may sprint, and glide on a winner's honour elytra (CampHonours); nothing else.
     @Inject(method = "handlePlayerCommand", at = @At("HEAD"), cancellable = true)
     private void hardrush$lobbySprint(ServerboundPlayerCommandPacket packet, CallbackInfo ci) {
         if (!player.level().getServer().isSameThread() || !PlayerProfiles.sealed(player)) return;
+        if (packet.getAction() == ServerboundPlayerCommandPacket.Action.START_FALL_FLYING) {
+            if (CampHonours.mayGlide(player)) return;
+            // The client already glides on its own prediction: tell it the take-off was refused.
+            player.stopFallFlying();
+        }
         boolean sprint = packet.getAction() == ServerboundPlayerCommandPacket.Action.START_SPRINTING
                 || packet.getAction() == ServerboundPlayerCommandPacket.Action.STOP_SPRINTING;
         if (!sprint || !PlayerProfiles.canMoveInLobby(player)) ci.cancel();
@@ -140,6 +147,9 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = "handleUseItemOn", at = @At("HEAD"), cancellable = true)
     private void hardrush$holdBlockUse(ServerboundUseItemOnPacket packet, CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && LobbyInteractions.consumed(LobbyInteractions.block(player, packet))) { ci.cancel(); return; }
+        // Decoration keeps its click; otherwise the honour rocket answers a click on a block itself, in both guards.
+        if (player.level().getServer().isSameThread() && !dev.hardrush.protection.ProtectionRuntime.interactiveClick(player, packet)
+                && CampHonours.useItemOn(player, packet)) { ci.cancel(); return; }
         // Lobby decoration (doors, buttons...) stays usable while waiting; the protection mixin vets the click itself.
         if (player.level().getServer().isSameThread() && PlayerProfiles.sealed(player)
                 && !(!PlayerProfiles.simulationFrozen(player) && dev.hardrush.protection.ProtectionRuntime.interactiveClick(player, packet))) {
@@ -246,6 +256,8 @@ public abstract class PlayerIsolationNetworkMixin {
     private void hardrush$readHistoryBook(ServerboundUseItemPacket packet, CallbackInfo ci) {
         if (!player.level().getServer().isSameThread()) return;
         if (Spyglass.use(player, packet.hand())) { ci.cancel(); return; }
+        // A winner's honour rocket boosts a glider natively, sealed camp body or not.
+        if (CampHonours.launches(player, packet.hand())) return;
         boolean locked = PlayerProfiles.sealed(player);
         if (!locked && !CombatRuntime.competitionFrozen(player.level())) return;
         // Only a generated written book can be used while other item/gameplay input stays sealed.
@@ -254,6 +266,12 @@ public abstract class PlayerIsolationNetworkMixin {
             dev.hardrush.lobby.CampKit.refusedUse(player, packet.hand());
             ci.cancel();
         }
+    }
+
+    // The honour rocket just spent is replaced before the tick ends (CampHonours).
+    @Inject(method = "handleUseItem", at = @At("RETURN"))
+    private void hardrush$refillHonourRocket(ServerboundUseItemPacket packet, CallbackInfo ci) {
+        if (player.level().getServer().isSameThread()) CampHonours.used(player);
     }
 
     @Inject(method = "handleClientCommand", at = @At("HEAD"), cancellable = true)

@@ -111,6 +111,8 @@ public final class PlayerProfiles implements AutoCloseable {
 
     /** HEAD of placeNewPlayer: before the login packet and before player/world tick or gameplay packets. */
     public static void beforeLogin(ServerPlayer player) {
+        // A camp body's vanilla file may still hold its camp honours; standing in camp again gives them back.
+        dev.hardrush.lobby.CampHonours.strip(player);
         if (!HardRushProperties.competitionEnabled()) return;
         var service = SERVICES.get(player.level().getServer());
         if (service != null) service.onLogin(player);
@@ -127,6 +129,7 @@ public final class PlayerProfiles implements AutoCloseable {
     }
 
     public static void afterLogin(ServerPlayer player) {
+        dev.hardrush.lobby.CampHonours.strip(player);
         var service = SERVICES.get(player.level().getServer());
         if (service != null) service.onConnected(player);
     }
@@ -161,6 +164,24 @@ public final class PlayerProfiles implements AutoCloseable {
                 && !entry.deathHeld && !entry.awaitingRespawn && !entry.deathScreenPermit
                 && entry.ready && entry.problem.isEmpty() && entry.diskSafe && player.isAlive()
                 && dev.hardrush.world.LobbyWorld.isLobby(player.level());
+    }
+
+    /**
+     * The one body camp honours live on (the winners' elytra and rockets): a {@link #verifiedLobbyBody} standing in the
+     * camp as a human in adventure mode. Not an observer riding a camera, an administrative spectator, a builder, a
+     * celebration visitor, nor a camp monster (by its committed role or its monster body). Whatever this body carries
+     * of the camp's own is taken back the moment the player stops being it, on every path out.
+     */
+    public static boolean campHumanBody(ServerPlayer player) {
+        if (!verifiedLobbyBody(player)) return false;
+        var service = SERVICES.get(player.level().getServer());
+        var entry = service.players.get(player.getUUID());
+        if (entry.observing || entry.building || entry.celebrationGuest
+                || player.isSpectator() || player.gameMode.getGameModeForPlayer() != GameType.ADVENTURE
+                || dev.hardrush.monster.MonsterRoles.isMonster(player)) return false;
+        var participant = dev.hardrush.round.RoundRuntime.snapshot(player.level().getServer())
+                .map(round -> round.participants().get(player.getUUID())).orElse(null);
+        return participant == null || !participant.role().isMonster();
     }
 
     /**
@@ -339,6 +360,7 @@ public final class PlayerProfiles implements AutoCloseable {
                 || !verifiedLobbyBody(player)) return false;
         closeSuspendedContainer(player);
         player.stopUsingItem();
+        dev.hardrush.lobby.CampHonours.strip(player);
         entry.observing = true;
         player.setGameMode(GameType.SPECTATOR);
         return true;
@@ -1083,6 +1105,8 @@ public final class PlayerProfiles implements AutoCloseable {
                 || !dev.hardrush.world.RoundWorldBundle.safeStanding(spawnLevel, net.minecraft.core.BlockPos.containing(spawn))) return false;
         try {
             var books = historyBooks(player, entry.resume);
+            // Before the body leaves camp: its honour rockets must not ride along (CampHonours).
+            dev.hardrush.lobby.CampHonours.strip(player);
             clearMonsterLobbyState(player);
             giveBackHistoryBooks(player, books);
             resetHumanAttributes(player);
@@ -1493,6 +1517,7 @@ public final class PlayerProfiles implements AutoCloseable {
         var entry = requireCelebrationEntry(player, round);
         if (player.isDeadOrDying()) return respawnInCelebration(player, round, end, position, yaw, mode);
         dev.hardrush.monster.MonsterRoles.suspend(player);
+        dev.hardrush.lobby.CampHonours.strip(player);
         clearMonsterLobbyState(player);
         player.getInventory().setSelectedSlot(0);
         resetHumanAttributes(player);
@@ -1675,6 +1700,9 @@ public final class PlayerProfiles implements AutoCloseable {
         if (entry.admitted) return true;
         if (entry.awaitingRespawn) return confirmRespawn(player, round);
         try {
+            // The camp's honours never enter a round. A fresh life takes this very body; a resumed one loads a
+            // suspension that capture() already took them out of, and still loses whatever the camp body carried.
+            dev.hardrush.lobby.CampHonours.strip(player);
             if (!entry.fresh) {
                 var snapshot = entry.resume;
                 if (snapshot == null) throw new IllegalStateException("本轮恢复档案缺失");
@@ -1933,7 +1961,13 @@ public final class PlayerProfiles implements AutoCloseable {
         player.onUpdateAbilities();
     }
 
+    /**
+     * Every sealed body passes through here (suspensions, builders, monster and excluded identities, revivals,
+     * checkpoints). The camp's honours are stripped off the live body first rather than filtered out of the tag: no
+     * snapshot can hold one, and a body still standing in camp gets them back on the next tick.
+     */
     private static CompoundTag capture(ServerPlayer player, boolean fresh) {
+        dev.hardrush.lobby.CampHonours.strip(player);
         var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, player.registryAccess());
         player.saveWithoutId(output);
         output.store("hardrush_carried", ItemStack.OPTIONAL_CODEC, player.containerMenu.getCarried().copy());

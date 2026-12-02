@@ -87,6 +87,8 @@
       "dev.hardrush.lobby.HeldItemHintsGameTest",
       "dev.hardrush.lobby.CampArrivalsGameTest",
       "dev.hardrush.lobby.CampTrophyGameTest",
+      "dev.hardrush.lobby.CampHonourGameTest",
+      "dev.hardrush.lobby.CampHonourDisplayGameTest",
       "dev.hardrush.lobby.WitchGuideGameTest",
       "dev.hardrush.revival.RevivalTotemGameTest",
       "dev.hardrush.revival.TotemDropGameTest",
