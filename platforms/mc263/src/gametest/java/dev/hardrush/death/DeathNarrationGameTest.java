@@ -27,14 +27,12 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.gamerules.GameRules;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -344,8 +342,8 @@ public final class DeathNarrationGameTest {
     }
 
     private static final class Fixture {
-        /** Blocks around the box the closing sweep clears; half the clearance, so it stops 12 blocks short of any other box. */
-        static final int SWEEP = 12, CLEARANCE = 24;
+        /** Room around the box for what the tests spawn or throw (clouds, drops, a zombie, a player knocked back). */
+        static final int CLEARANCE = 24;
         final ServerLevel level;
         final Vec3 center;
         final List<ServerPlayer> players = new ArrayList<>();
@@ -356,10 +354,9 @@ public final class DeathNarrationGameTest {
         final UUID round = UUID.randomUUID();
 
         Fixture(GameTestHelper test, MonsterRole role, int count) {
-            // Players stand 24 blocks apart along +x on a smooth stone floor at y = 149. The closing sweep reaches
-            // SWEEP blocks around the box and other arenas' boxes stay CLEARANCE away, so one test ending never
-            // discards another's entities, such as a lingering cloud still handing out its poison; what the tests
-            // spawn (clouds, drops, a zombie, a player thrown a few blocks) stays well within the sweep.
+            // Players stand 24 blocks apart along +x on a smooth stone floor at y = 149. Other arenas' boxes stay
+            // CLEARANCE away, and the arena's own sweep at the end of the test stops short of other live arenas' zones,
+            // so one test ending never discards another's entities, such as a lingering cloud still handing out its poison.
             level = test.getLevel();
             arena = TestArenas.claim(test, TestArenas.Arena.Spec.box(-10, count * 24, -10, 10).clearance(CLEARANCE));
             center = arena.center();
@@ -424,12 +421,8 @@ public final class DeathNarrationGameTest {
         }
 
         void close() {
-            var box = arena.box();
-            var sweep = new AABB(box.minX() - SWEEP, box.minY() - SWEEP, box.minZ() - SWEEP,
-                    box.maxX() + 1 + SWEEP, box.maxY() + 1 + 4 * SWEEP, box.maxZ() + 1 + SWEEP);
-            level.getEntities((Entity) null, sweep, entity -> !(entity instanceof ServerPlayer)).forEach(Entity::discard);
             for (var client : clients) { var player = client.player(); if (player != null) MonsterRoles.clear(player); client.close(); }
-            // The arena's chunks are released when the test ends.
+            // The arena sweeps what the test left (clouds, drops, the zombie) and releases its chunks when the test ends.
         }
     }
 }

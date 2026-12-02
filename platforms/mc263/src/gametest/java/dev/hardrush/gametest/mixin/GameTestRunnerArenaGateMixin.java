@@ -21,8 +21,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * structure is placed, no environment changes and no test is added to the ticker. The runner keeps its state while
  * it waits ({@code stopped} stays {@code false}, so a rerun requested meanwhile is queued as usual), and
  * {@link TestArenas} calls {@code runBatch} with the same index again at the end of a later tick. The index past the
- * last batch (end of run, reruns) is never held. The GameTest server ends only once every test is done, which no
- * test of a held batch is.
+ * last batch (the end of the run, where reruns are scheduled) is never held; the batches of a rerun are held like any
+ * other. The GameTest server ends only once every test is done, which no test of a held batch is.
  */
 @Mixin(GameTestRunner.class)
 public abstract class GameTestRunnerArenaGateMixin {

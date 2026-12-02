@@ -509,8 +509,7 @@ public final class MonsterCreeperGameTest {
         }
 
         @Override public void close() {
-            level.getEntities((Entity)null, owner.getBoundingBox().inflate(20), entity -> !(entity instanceof ServerPlayer)).forEach(Entity::discard);
-            // The arena's chunks are released when the test ends.
+            // The arena sweeps what the blasts left (drops, clouds, mobs) and releases its chunks when the test ends.
             for (var client : clients) { MonsterRoles.clear(client.player()); client.close(); }
         }
     }

@@ -4,7 +4,9 @@ import com.mojang.logging.LogUtils;
 import dev.hardrush.gametest.mixin.GameTestRunnerAccessor;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import dev.hardrush.gametest.mixin.PathTypeCacheAccessor;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +32,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.FlatLevelSource;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -76,12 +79,12 @@ public final class TestArenas implements ModInitializer {
     /** The nether and end take a few arenas each; their bands load in advance from the start too, just less. */
     static final int OTHER_AHEAD = 512;
     /**
-     * Chunk rows ({@code z}) loaded in advance: blocks -80 to 79. An arena's tickets cover its box plus clearance, and a
+     * Chunk rows ({@code z}) loaded in advance: blocks -80 to 95. An arena's tickets cover its box plus clearance, and a
      * ticking arena's radius-2 tickets keep two more chunks FULL around that. Every fixture keeps its box's half depth
-     * plus clearance within 48 blocks (rows -3 to 2), plus 2: -5 to 4. A deeper arena still works; its outer rows load
+     * plus clearance within 48 blocks (rows -3 to 3), plus 2: -5 to 5. A deeper arena still works; its outer rows load
      * when it is claimed.
      */
-    static final int PREWARM_MIN_CHUNK_Z = -5, PREWARM_MAX_CHUNK_Z = 4;
+    static final int PREWARM_MIN_CHUNK_Z = -5, PREWARM_MAX_CHUNK_Z = 5;
     /** Chunks around an arena's ticket zone that its radius-2 tickets keep FULL; advance loading keeps them too. */
     private static final int HALO = 2;
     /**
@@ -97,16 +100,6 @@ public final class TestArenas implements ModInitializer {
     private static final int PLACE_FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
 
     private static final Map<ResourceKey<Level>, Band> BANDS = new LinkedHashMap<>();
-
-    /**
-     * Sets a block with {@link #PLACE_FLAGS}. The level forgets the path type it cached for the position only when the
-     * change reaches clients, which needs a block ticking chunk; a {@link Arena.Spec#loadedOnly()} arena's chunks are
-     * not, and on a reused stretch a search would read the path types of the earlier arena's blocks.
-     */
-    private static void place(ServerLevel level, BlockPos pos, BlockState state) {
-        level.setBlock(pos, state, PLACE_FLAGS);
-        level.getPathTypeCache().invalidate(pos);
-    }
     private static int claims, reused, unreadyChunks, prewarmChunks, sweptBlocks, sweptEntities;
     private static int deferredBatches, gateTimeouts;
     private static long gateWaitNanos;
@@ -115,10 +108,26 @@ public final class TestArenas implements ModInitializer {
     /** A batch held back by the gate, retried at the end of every server tick. */
     private record Deferred(GameTestRunner runner, int batchIndex, long since) {}
 
+    /**
+     * Sets a block with {@link #PLACE_FLAGS}. The level forgets the path type it cached for the position only when the
+     * change reaches clients, which needs a block ticking chunk; a {@link Arena.Spec#loadedOnly()} arena's chunks need
+     * not be.
+     */
+    private static void place(ServerLevel level, BlockPos pos, BlockState state) {
+        level.setBlock(pos, state, PLACE_FLAGS);
+        level.getPathTypeCache().invalidate(pos);
+    }
+
+    /**
+     * Forgets every path type the level cached. On a reused stretch the cache may still hold the earlier arena's
+     * blocks, and a fixture writing its own with {@code setBlock} into chunks that do not tick would not clear them
+     * (see {@link #place}). The cache only saves recomputing; emptying it changes no result.
+     */
+    private static void forgetPathTypes(ServerLevel level) {
+        Arrays.fill(((PathTypeCacheAccessor) level.getPathTypeCache()).hardrush$pathTypes(), null);
+    }
+
     @Override public void onInitialize() {
-        ServerLifecycleEvents.SERVER_STARTED.register(server -> {
-            if (server instanceof GameTestServer) for (var dimension : List.of(Level.OVERWORLD, Level.NETHER, Level.END)) band(server.getLevel(dimension));
-        });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             for (var band : BANDS.values()) band.load(TRICKLE);
             retryDeferredBatch(server);
@@ -146,11 +155,17 @@ public final class TestArenas implements ModInitializer {
         for (var chunk : arena.chunks) if (level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null) unreadyChunks++;
         arena.acquire();
         arena.sweep();
+        forgetPathTypes(level);
         TestTeardown.atEnd(test, arena::retire);
         if (spec.ground() != null) arena.floor(-1, spec.ground());
         return arena;
     }
 
+    /**
+     * The level's band, created and loading in advance from the first claim on: suites that claim no arena neither
+     * load a band nor hold a batch for one. The first batch with claims meets a band still loading; what it claims
+     * beyond the ready chunks loads on the spot, as fixtures did before.
+     */
     private static Band band(ServerLevel level) {
         var server = level.getServer();
         if (!(server instanceof GameTestServer)) throw new IllegalStateException("Test arenas exist only in the GameTest world");
@@ -235,9 +250,10 @@ public final class TestArenas implements ModInitializer {
     private static final class Band {
         final ServerLevel level;
         final int ahead;
-        /** The flat ground's top block: sweeps clear everything above it. */
+        /** The flat ground's layers from the bottom of the level, and its top block: sweeps clear everything above. */
+        final List<BlockState> ground;
         final int groundTop;
-        /** Loaded only, never ticked; one shared instance, since each chunk holds at most one. */
+        /** Loads without ticking; one shared instance, since each chunk holds at most one. */
         final TicketType prewarm = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
         /** Advance chunks not yet ticketed, in the order they were wanted (west to east, column by column). */
         final LongArrayFIFOQueue queued = new LongArrayFIFOQueue();
@@ -260,7 +276,8 @@ public final class TestArenas implements ModInitializer {
             this.level = level; this.ahead = ahead;
             if (!(level.getChunkSource().getGenerator() instanceof FlatLevelSource flat))
                 throw new IllegalStateException("Test arenas expect the GameTest world's flat ground in " + level.dimension().identifier());
-            groundTop = level.getMinY() + flat.settings().getLayers().size() - 1;
+            ground = List.copyOf(flat.settings().getLayers());
+            groundTop = level.getMinY() + ground.size() - 1;
         }
 
         /**
@@ -322,7 +339,7 @@ public final class TestArenas implements ModInitializer {
      *
      * <p>Positions are offsets from {@link #origin()}, the first air block above the floor at the arena's center.
      */
-    public static final class Arena implements AutoCloseable {
+    public static final class Arena {
         private final Band band;
         private final int id;
         private final BlockPos origin;
@@ -359,21 +376,29 @@ public final class TestArenas implements ModInitializer {
         }
 
         /**
-         * Clears what earlier arenas left here: every entity but players across the ticket zone, down to the ground, and
-         * every block above the ground across the zone, in chunks an earlier arena touched. Fresh chunks are air above
-         * the ground already. The floor this arena is about to lay is left where an earlier one laid the same: clearing a
-         * floating block makes the heightmap and sky light scan its column down to the ground. The zone reaches no
-         * other live arena's box, only the clearance between them, where
-         * nothing of a running test belongs. Ground an earlier test dug into ({@code y ≤} {@link Band#groundTop}) is
-         * not restored; no fixture builds there.
+         * Clears what earlier arenas left in this arena's stretch: every entity but players, every block above the
+         * ground, and the ground itself where a test dug into it, across the chunks of its ticket zone (they all tick
+         * while it lives) but not into another live arena's zone, which holds that arena's own strays. Only chunks an
+         * earlier arena touched are looked at; fresh chunks are untouched ground. Runs when the arena is claimed and
+         * again when its test ends, so a stretch left beside a live neighbour is cleared once the neighbour goes too.
+         * The floor this arena is about to lay is left where an earlier one laid the same: clearing a floating block
+         * makes the heightmap and sky light scan its column down to the ground.
          */
         private void sweep() {
             var level = band.level;
             var box = box();
-            int c = spec.clearance(), minX = box.minX() - c, maxX = box.maxX() + c, minZ = box.minZ() - c, maxZ = box.maxZ() + c;
+            int c = spec.clearance();
+            int minX = (box.minX() - c) & ~15, maxX = ((box.maxX() + c) & ~15) + 15;
+            int minZ = (box.minZ() - c) & ~15, maxZ = ((box.maxZ() + c) & ~15) + 15;
+            for (var other : band.active) {
+                if (other == this) continue;
+                var near = other.box();
+                if (near.maxX() < box.minX()) minX = Math.max(minX, near.maxX() + other.spec.clearance() + 1);
+                else maxX = Math.min(maxX, near.minX() - other.spec.clearance() - 1);
+            }
             // Entities first: a block still falling, frozen since its arena's tickets went, would land after the sweep.
-            var zoneBox = new AABB(minX, level.getMinY(), minZ, maxX + 1, level.getMaxY() + 1, maxZ + 1);
-            for (var entity : level.getEntities((Entity) null, zoneBox, entity -> !(entity instanceof Player))) {
+            var region = new AABB(minX, level.getMinY(), minZ, maxX + 1, level.getMaxY() + 1, maxZ + 1);
+            for (var entity : level.getEntities((Entity) null, region, entity -> !(entity instanceof Player))) {
                 entity.discard();
                 sweptEntities++;
             }
@@ -383,18 +408,29 @@ public final class TestArenas implements ModInitializer {
                 if (!band.touched.contains(pos.pack())) continue;
                 var chunk = level.getChunkSource().getChunkNow(pos.x(), pos.z());
                 if (chunk == null) continue;
+                int fromX = Math.max(minX, pos.getMinBlockX()), toX = Math.min(maxX, pos.getMaxBlockX());
+                int fromZ = Math.max(minZ, pos.getMinBlockZ()), toZ = Math.min(maxZ, pos.getMaxBlockZ());
                 for (int index = 0; index < chunk.getSectionsCount(); index++) {
                     var section = chunk.getSection(index);
                     if (section.hasOnlyAir()) continue;
                     int bottom = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(index));
                     for (int y = Math.max(bottom, band.groundTop + 1); y < bottom + 16; y++)
-                        for (int x = Math.max(minX, pos.getMinBlockX()); x <= Math.min(maxX, pos.getMaxBlockX()); x++)
-                            for (int z = Math.max(minZ, pos.getMinBlockZ()); z <= Math.min(maxZ, pos.getMaxBlockZ()); z++) {
-                                var state = section.getBlockState(x & 15, y & 15, z & 15);
-                                if (state.isAir() || state == spec.ground() && y == spec.floorY() && box.isInside(x, y, z)) continue;
-                                place(level, cursor.set(x, y, z), air);
-                                sweptBlocks++;
-                            }
+                        for (int x = fromX; x <= toX; x++) for (int z = fromZ; z <= toZ; z++) {
+                            var state = section.getBlockState(x & 15, y & 15, z & 15);
+                            if (state.isAir() || state == spec.ground() && y == spec.floorY() && box.isInside(x, y, z)) continue;
+                            place(level, cursor.set(x, y, z), air);
+                            sweptBlocks++;
+                        }
+                }
+                // Columns dug into the ground: the surface heightmap stands below the ground's top once the rest is air.
+                for (int x = fromX; x <= toX; x++) for (int z = fromZ; z <= toZ; z++) {
+                    if (chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15) > band.groundTop) continue;
+                    for (int y = level.getMinY(); y <= band.groundTop; y++) {
+                        var layer = band.ground.get(y - level.getMinY());
+                        if (chunk.getBlockState(cursor.set(x, y, z)) == layer) continue;
+                        place(level, cursor, layer);
+                        sweptBlocks++;
+                    }
                 }
             }
             // From now on this arena may leave things here too: keep its zone and the chunk around it loaded.
@@ -470,20 +506,13 @@ public final class TestArenas implements ModInitializer {
             fill(new BlockPos(spec.minX(), dyFrom, spec.minZ()), new BlockPos(spec.maxX(), dyTo, spec.maxZ()), Blocks.AIR.defaultBlockState());
         }
 
-        /** Its test ended: released, and its stretch free for the next claim. */
+        /** Its test ended: swept, released, and its stretch free for the next claim. */
         private void retire() {
-            close();
-            band.active.remove(this);
-        }
-
-        /**
-         * Releases the arena's chunks now rather than when its test ends; its stretch stays taken until then. Releasing
-         * twice does nothing.
-         */
-        @Override public void close() {
             if (released) return;
             released = true;
+            band.active.remove(this);
             if (band.closed) return;
+            sweep();
             for (var chunk : zone) band.level.getChunkSource().removeTicketWithRadius(ticket, chunk, radius);
         }
 
@@ -536,7 +565,10 @@ public final class TestArenas implements ModInitializer {
                 return new Spec(minX, maxX, minZ, maxZ, floorY, height, ground, clearance, entityTicking);
             }
 
-            /** Chunks loaded but never ticked: for fixtures that only read and write blocks. */
+            /**
+             * Chunks this arena loads without ticking them: for fixtures that only read and write blocks. They may tick
+             * anyway, held by a ticking neighbour's tickets or near a player.
+             */
             public Spec loadedOnly() {
                 return new Spec(minX, maxX, minZ, maxZ, floorY, height, ground, clearance, false);
             }
