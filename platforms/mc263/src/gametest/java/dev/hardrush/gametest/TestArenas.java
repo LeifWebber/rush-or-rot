@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -96,13 +97,15 @@ public final class TestArenas implements ModInitializer {
     static final int TRICKLE = 32;
     /** Longest a batch is held back for the advance stretch; past it the batch starts on whatever is ready. */
     static final long GATE_LIMIT_NANOS = TimeUnit.SECONDS.toNanos(30);
+    /** Longest a claim blocks the server thread for its unready arena to tick entities; past it the test waits itself. */
+    static final long SETTLE_LIMIT_NANOS = TimeUnit.SECONDS.toNanos(20);
     /** Place blocks the way GameTest places structures: no neighbour or shape updates, no side effects. */
     private static final int PLACE_FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
 
     private static final Map<ResourceKey<Level>, Band> BANDS = new LinkedHashMap<>();
     private static int claims, reused, unreadyChunks, prewarmChunks, sweptBlocks, sweptEntities;
-    private static int deferredBatches, gateTimeouts, lateSweeps;
-    private static long gateWaitNanos;
+    private static int deferredBatches, gateTimeouts, lateSweeps, settled, settleTimeouts;
+    private static long gateWaitNanos, settleNanos;
     private static @Nullable Deferred deferred;
 
     /** A batch held back by the gate, retried at the end of every server tick. */
@@ -152,13 +155,40 @@ public final class TestArenas implements ModInitializer {
         int originX = band.place(spec) - spec.minX();
         var arena = new Arena(band, ++claims, new BlockPos(originX, spec.floorY() + 1, BAND_Z), spec);
         band.take(arena);
-        for (var chunk : arena.chunks) if (level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null) unreadyChunks++;
+        int unready = 0;
+        for (var chunk : arena.chunks) if (level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null) unready++;
+        unreadyChunks += unready;
         arena.acquire();
         arena.sweep();
         forgetPathTypes(level);
         TestTeardown.atEnd(test, arena::retire);
         if (spec.ground() != null) arena.floor(-1, spec.ground());
+        if (unready > 0 && spec.entityTicking()) settle(arena);
         return arena;
+    }
+
+    /**
+     * Blocks the server thread until an arena claimed on unloaded chunks ticks entities, as {@code getChunk} blocks for
+     * one chunk. Its box loads on the spot, but entity ticking also needs the chunks around it, which generate in the
+     * background: a test waiting for that itself spends its tick budget meanwhile, and the GameTest server runs its
+     * ticks without pause, so on a busy machine a test of 1 200 ticks gave up after 2.5 s. This happens to the first
+     * batch that claims in a level (no band was loading yet, so the gate did not hold it) and to an arena past the
+     * advance stretch. An arena on advance chunks needs no waiting here: it ticks entities a tick or two later.
+     */
+    private static void settle(Arena arena) {
+        var chunks = arena.level().getChunkSource();
+        long start = System.nanoTime();
+        while (!arena.entitiesTicking()) {
+            if (System.nanoTime() - start > SETTLE_LIMIT_NANOS) {
+                settleTimeouts++;
+                LOGGER.warn("TestArenas: arena {} still does not tick entities after {} s; its test waits on its own",
+                        arena.id(), TimeUnit.NANOSECONDS.toSeconds(SETTLE_LIMIT_NANOS));
+                break;
+            }
+            if (!chunks.pollTask()) LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        }
+        settled++;
+        settleNanos += System.nanoTime() - start;
     }
 
     /**
@@ -237,12 +267,13 @@ public final class TestArenas implements ModInitializer {
         }
         var waiting = deferred;
         if (waiting != null) gateWaitNanos += System.nanoTime() - waiting.since();
-        LOGGER.info("TestArenas: claims={} reused={} unready_chunks={} prewarm_chunks={} swept_blocks={} swept_entities={} late_sweeps={} deferred_batches={} gate_wait_ms={} gate_timeouts={} {}",
-                claims, reused, unreadyChunks, prewarmChunks, sweptBlocks, sweptEntities, lateSweeps, deferredBatches,
+        LOGGER.info("TestArenas: claims={} reused={} unready_chunks={} prewarm_chunks={} swept_blocks={} swept_entities={} late_sweeps={} settled={} settle_ms={} settle_timeouts={} deferred_batches={} gate_wait_ms={} gate_timeouts={} {}",
+                claims, reused, unreadyChunks, prewarmChunks, sweptBlocks, sweptEntities, lateSweeps, settled,
+                TimeUnit.NANOSECONDS.toMillis(settleNanos), settleTimeouts, deferredBatches,
                 TimeUnit.NANOSECONDS.toMillis(gateWaitNanos), gateTimeouts, bands);
         BANDS.clear();
-        claims = reused = unreadyChunks = prewarmChunks = sweptBlocks = sweptEntities = lateSweeps = deferredBatches = gateTimeouts = 0;
-        gateWaitNanos = 0;
+        claims = reused = unreadyChunks = prewarmChunks = sweptBlocks = sweptEntities = lateSweeps = settled = settleTimeouts = deferredBatches = gateTimeouts = 0;
+        gateWaitNanos = settleNanos = 0;
         deferred = null;
     }
 

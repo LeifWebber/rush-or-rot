@@ -173,7 +173,8 @@ class SlotsTest(unittest.TestCase):
     def test_a_target_waits_for_a_slot_instead_of_starting_beside_a_full_machine(self):
         class Finished:
             """A run that already ended and passed."""
-            def __init__(self, spec, target, slot):
+            def __init__(self, spec, target, slot, extra):
+                launched.append(extra)
                 self.target, self.process, self.phases = target, self, {'startup': 12, 'tests': 30}
                 os.close(slot)
 
@@ -183,6 +184,7 @@ class SlotsTest(unittest.TestCase):
             def finish(self, stopped, keep):
                 return True
 
+        launched = []
         with tempfile.TemporaryDirectory() as directory:
             slots = gametest.Slots(directory, 1)
             taken = slots.take()
@@ -199,6 +201,35 @@ class SlotsTest(unittest.TestCase):
             self.assertEqual(([], {'startup': 24, 'tests': 60}), (failed, total))
             self.assertEqual(['WAIT baseline: every GameTest slot of this machine is busy (1); it starts when another run ends',
                               'RUN  baseline', 'RUN  lobbyRuntime'], output.getvalue().splitlines())
+            # Two targets at two jobs run side by side, so both JVMs launched with the side-by-side arguments.
+            self.assertEqual([gametest.side_by_side_args(2)] * 2, launched)
+
+
+class CapacityTest(unittest.TestCase):
+    GB = 2**30
+
+    def test_one_jvm_per_four_processors_but_two_at_least_and_never_beyond_memory(self):
+        self.assertEqual(2, gametest.capacity(4, 15 * self.GB))
+        self.assertEqual(2, gametest.capacity(8, 32 * self.GB))
+        self.assertEqual(4, gametest.capacity(20, 19 * self.GB))  # 20 threads would take five; 19 GB holds four.
+        self.assertEqual(5, gametest.capacity(20, 64 * self.GB))
+        self.assertEqual(1, gametest.capacity(16, 6 * self.GB))
+        self.assertEqual(1, gametest.capacity(2, 2 * self.GB))
+
+    def test_without_a_configured_count_the_slots_are_the_capacity(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ), patch.object(gametest, 'capacity', return_value=7):
+            os.environ.pop(gametest.SLOT_COUNT_VARIABLE, None)
+            self.assertEqual(7, gametest.Slots(directory).count)
+
+    def test_jvms_side_by_side_take_two_jit_threads_and_their_share_of_processors(self):
+        self.assertEqual([], gametest.side_by_side_args(1, 20))
+        self.assertEqual(['-XX:CICompilerCount=2', '-XX:ActiveProcessorCount=4'], gametest.side_by_side_args(2, 4))
+        self.assertEqual(['-XX:CICompilerCount=2', '-XX:ActiveProcessorCount=5'], gametest.side_by_side_args(4, 20))
+
+    def test_the_extra_arguments_go_before_the_targets_own(self):
+        target = gametest.resolve(SPEC, 'lobbyRuntime')
+        launch = gametest.command(SPEC, target, ['-XX:CICompilerCount=2'])
+        self.assertLess(launch.index('-XX:CICompilerCount=2'), launch.index(target.jvm_args[0]))
 
 
 class PruneTest(unittest.TestCase):
