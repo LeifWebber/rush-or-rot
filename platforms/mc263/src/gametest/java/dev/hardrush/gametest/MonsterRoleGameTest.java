@@ -37,12 +37,9 @@ import net.minecraft.world.phys.Vec3;
 
 /** Exercises real role hooks/packets and native combat; transport is simulated. */
 public final class MonsterRoleGameTest {
-    private static final java.util.concurrent.atomic.AtomicInteger ARENA = new java.util.concurrent.atomic.AtomicInteger();
-    private static final java.util.concurrent.atomic.AtomicInteger SECLUDED = new java.util.concurrent.atomic.AtomicInteger();
     private static final java.util.Map<java.util.UUID,TestClient> CLIENTS=new java.util.HashMap<>();
-    private record ForcedChunk(net.minecraft.server.level.ServerLevel level,net.minecraft.world.level.ChunkPos pos) {}
-    private static final java.util.Map<java.util.UUID,List<ForcedChunk>> FORCED=new java.util.HashMap<>();
-    private static final java.util.Map<ForcedChunk,Integer> FORCE_REFERENCES=new java.util.HashMap<>();
+    /** A 13 × 13 smooth stone floor at y = 149; the actor stands on it at y = 150. */
+    private static final TestArenas.Arena.Spec ACTOR_ARENA=TestArenas.Arena.Spec.square(6);
 
     @GameTest(maxTicks=20)
     public void slainMonsterBookIsANamedNativeEnchantedBookFromRandomLoot(GameTestHelper test) {
@@ -750,30 +747,22 @@ public final class MonsterRoleGameTest {
         MonsterRoles.repairLoadout(player);
     }
 
-    public static ServerPlayer actor(GameTestHelper test) { return actor(test,1000+ARENA.getAndIncrement()*24,0); }
+    /** A player in an arena of its own ({@link TestArenas}), released when the test ends. */
+    public static ServerPlayer actor(GameTestHelper test) { return actor(test,ACTOR_ARENA,""); }
     /**
-     * An actor in an arena of its own, far beyond every other: for fixtures whose mobs answer calls from 35 blocks
-     * around (zombified piglins), which in the shared 24-block row would hear the neighbouring tests' calls.
+     * An actor with 36 blocks of clearance around its arena: for fixtures whose mobs answer calls from 35 blocks
+     * around (zombified piglins), which at the default clearance would hear the neighbouring tests' calls.
      */
-    public static ServerPlayer secludedActor(GameTestHelper test) { return actor(test,1000+SECLUDED.getAndIncrement()*128,4096); }
-    private static ServerPlayer actor(GameTestHelper test,int center,int centerZ) {
+    public static ServerPlayer secludedActor(GameTestHelper test) { return actor(test,ACTOR_ARENA.clearance(36),"s"); }
+    private static ServerPlayer actor(GameTestHelper test,TestArenas.Arena.Spec spec,String suffix) {
         var server=test.getLevel().getServer();
-        var profile=new GameProfile(java.util.UUID.randomUUID(),"HRRole"+center+(centerZ==0?"":"s"));
+        var arena=TestArenas.claim(test,spec);
+        var profile=new GameProfile(java.util.UUID.randomUUID(),"HRRole"+arena.id()+suffix);
         var client=new TestClient(server,profile);
         var player=client.place(test.getLevel());
         CLIENTS.put(player.getUUID(),client);
-        for(int dx=-6;dx<=6;dx++)for(int dz=-6;dz<=6;dz++) {
-            test.getLevel().setBlockAndUpdate(new BlockPos(center+dx,149,centerZ+dz),Blocks.SMOOTH_STONE.defaultBlockState());
-            for(int y=150;y<=154;y++)test.getLevel().setBlockAndUpdate(new BlockPos(center+dx,y,centerZ+dz),Blocks.AIR.defaultBlockState());
-        }
-        player.teleportTo(center+.5,150,centerZ+.5);
-        var forced=new java.util.ArrayList<ForcedChunk>();
-        for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++) {
-            var chunk=new net.minecraft.world.level.ChunkPos((player.getBlockX()>>4)+dx,(player.getBlockZ()>>4)+dz);
-            var key=new ForcedChunk(player.level(),chunk);forced.add(key);
-            if(FORCE_REFERENCES.merge(key,1,Integer::sum)==1)player.level().setChunkForced(chunk.x(),chunk.z(),true);
-        }
-        FORCED.put(player.getUUID(),forced);
+        var center=arena.center();
+        player.teleportTo(center.x,center.y,center.z);
         test.getLevel().setBlockAndUpdate(player.blockPosition().above(3),Blocks.BARRIER.defaultBlockState());
         player.setGameMode(GameType.SURVIVAL);
         client.acknowledge();
@@ -783,10 +772,5 @@ public final class MonsterRoleGameTest {
         MonsterRoles.clear(player); MonsterDisguise.clear(player);
         var client=CLIENTS.remove(player.getUUID());
         if(client!=null)client.close();else player.level().getServer().getPlayerList().remove(player);
-        var forced=FORCED.remove(player.getUUID());if(forced!=null)for(var key:forced) {
-            int references=FORCE_REFERENCES.get(key)-1;
-            if(references==0) { FORCE_REFERENCES.remove(key);key.level().setChunkForced(key.pos().x(),key.pos().z(),false); }
-            else FORCE_REFERENCES.put(key,references);
-        }
     }
 }
