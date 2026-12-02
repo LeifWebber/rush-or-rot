@@ -5,7 +5,7 @@
   python3 scripts/gametest.py                        the baseline: every fixture that needs no dedicated runtime
   python3 scripts/gametest.py lobbyRuntime           a dedicated suite (--list names them)
   python3 scripts/gametest.py personalHunt=storage   a suite's fault scenario
-  python3 scripts/gametest.py baseline lobbyRuntime  several targets, --jobs JVMs side by side
+  python3 scripts/gametest.py baseline lobbyRuntime  several targets, side by side as the machine allows (--jobs)
   python3 scripts/gametest.py --all                  the baseline, every dedicated suite and every fault scenario
 
 Each run owns a fresh directory below .local/, removed again once it passes; a failing run keeps it with its log.
@@ -15,8 +15,11 @@ so stopping a run never signals anything else.
 Every result says where its time went: starting the server, running the tests, shutting down. A run of several tests
 also names its slowest ones, and several targets end with the sum over their JVMs.
 
-Every checkout on this machine shares one limit on GameTest JVMs (3, or HARDRUSH_GAMETEST_SLOTS). A run that finds
-them all busy prints WAIT and starts when another one ends, so tests launched from several checkouts at once queue
+Several targets run side by side, as many as the machine has processors and memory for: one JVM per four processors
+but at least two, and no more than one per 4 GB of memory (see capacity()). Side by side, each JVM compiles with two
+JIT threads and sees at most its share of the processors, so that its own background threads do not crowd out the
+others. Every checkout on this machine shares the same limit on GameTest JVMs (or HARDRUSH_GAMETEST_SLOTS). A run that
+finds them all busy prints WAIT and starts when another one ends, so tests launched from several checkouts at once queue
 instead of exhausting the host's memory together. Waiting is normal; do not start the JVM some other way to skip it.
 """
 from pathlib import Path
@@ -50,8 +53,45 @@ RUN_DIRECTORY = re.compile(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 REPORT = 'gametest-report.xml'
 REPORT_ARG = '-Dhardrush.test.report='
 SLOWEST = 5
-SLOT_COUNT = 3
 SLOT_COUNT_VARIABLE = 'HARDRUSH_GAMETEST_SLOTS'
+# Measured on a 4-processor, 15 GB machine (#128): one JVM alone keeps about 3.3 processors busy, yet two side by side
+# finish --all in three quarters of the time, since each spends much of its run starting, shutting down or waiting.
+# A third gained 5 % for 1.7 GB more memory and more timing failures.
+PROCESSORS_PER_JVM = 4
+# The heap is capped at 3 GB; a baseline JVM peaks at about 2.5 GB resident, and the machine needs some for itself.
+MEMORY_PER_JVM = 4 * 2**30
+# Side by side, the JIT's own threads were what used the most processor time; two of them took 10 % off --all.
+SIDE_BY_SIDE_JVM_ARGS = ['-XX:CICompilerCount=2']
+
+
+def processors():
+    """Processors this process may run on."""
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:  # Not on Linux.
+        return os.cpu_count() or 1
+
+
+def memory():
+    """The machine's physical memory in bytes."""
+    return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+
+
+def capacity(processor_count=None, memory_bytes=None):
+    """GameTest JVMs this machine runs side by side: one per PROCESSORS_PER_JVM processors, at least two, and no
+    more than its memory holds."""
+    processor_count = processors() if processor_count is None else processor_count
+    memory_bytes = memory() if memory_bytes is None else memory_bytes
+    return max(1, min(max(2, processor_count // PROCESSORS_PER_JVM), memory_bytes // MEMORY_PER_JVM))
+
+
+def side_by_side_args(jobs, processor_count=None):
+    """What each of `jobs` JVMs running together adds to its launch: fewer JIT threads, and no more processors than
+    its share (or PROCESSORS_PER_JVM), which also bounds the threads the JVM and Minecraft size by them."""
+    if jobs < 2:
+        return []
+    processor_count = processors() if processor_count is None else processor_count
+    return [*SIDE_BY_SIDE_JVM_ARGS, f'-XX:ActiveProcessorCount={max(PROCESSORS_PER_JVM, processor_count // jobs)}']
 
 
 class Slots:
@@ -64,7 +104,8 @@ class Slots:
         cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
         self.directory = Path(directory or cache / 'hardrush/gametest-slots')
         try:
-            self.count = int(os.environ.get(SLOT_COUNT_VARIABLE, SLOT_COUNT)) if count is None else count
+            configured = os.environ.get(SLOT_COUNT_VARIABLE)
+            self.count = count if count is not None else int(configured) if configured is not None else capacity()
         except ValueError:
             self.count = 0
         if self.count < 1:
@@ -134,8 +175,8 @@ def everything(spec):
     return words
 
 
-def command(spec, target):
-    return [spec['java'], *spec['jvmArgs'], *target.jvm_args, REPORT_ARG + REPORT, '-cp', os.pathsep.join(spec['classpath']),
+def command(spec, target, extra=()):
+    return [spec['java'], *spec['jvmArgs'], *extra, *target.jvm_args, REPORT_ARG + REPORT, '-cp', os.pathsep.join(spec['classpath']),
             spec['mainClass'], *spec['programArgs']]
 
 
@@ -217,9 +258,9 @@ def stop(process):
 
 
 class Run:
-    def __init__(self, spec, target, log=None, slot=None):
+    def __init__(self, spec, target, log=None, slot=None, extra=()):
         """The log stays in the run's own directory unless the caller keeps it elsewhere. `slot` comes from
-        Slots.take(); a caller without one waits here for its turn."""
+        Slots.take(); a caller without one waits here for its turn. `extra` goes into the JVM's arguments."""
         slot = Slots().wait(target.label) if slot is None else slot
         try:
             self.target = target
@@ -231,7 +272,7 @@ class Run:
             self.started, self.launched = time.monotonic(), time.time()
             self.phases = {}
             environment = {**os.environ, **{key: str(value) for key, value in spec['environment'].items()}}
-            self.command = command(spec, target)
+            self.command = command(spec, target, extra)
             with self.log.open('wb') as output:
                 self.process = subprocess.Popen(self.command, cwd=self.directory, env=environment, stdout=output,
                                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
@@ -273,6 +314,7 @@ def run_all(spec, targets, jobs, timeout, keep, slots):
     """Run every target, at most `jobs` at once and never beyond the machine's free slots; the labels that did not pass,
     and the seconds all runs together spent in each phase."""
     waiting, running, failed, queued, total = list(targets), [], [], False, {}
+    extra = side_by_side_args(min(jobs, len(waiting)))
     try:
         while waiting or running:
             while waiting and len(running) < jobs:
@@ -283,7 +325,7 @@ def run_all(spec, targets, jobs, timeout, keep, slots):
                     queued = True
                     break
                 queued = False
-                running.append(Run(spec, waiting.pop(0), slot=slot))
+                running.append(Run(spec, waiting.pop(0), slot=slot, extra=extra))
                 print(f'RUN  {running[-1].target.label}', flush=True)
             time.sleep(0.5)
             for run in list(running):
@@ -351,13 +393,13 @@ def main(arguments=None):
     parser.add_argument('targets', nargs='*', metavar='target', help="a suite, 'suite=fault', 'baseline' or a test-name glob")
     parser.add_argument('--all', action='store_true', help='the baseline, every dedicated suite and every fault scenario')
     parser.add_argument('--list', action='store_true', help='name the dedicated suites and exit')
-    parser.add_argument('--jobs', type=int, default=2,
-                        help='JVMs side by side (default 2; one already keeps about four cores busy), within the machine-wide slots')
+    parser.add_argument('--jobs', type=int,
+                        help="JVMs side by side, within the machine-wide slots (default: the slots, which follow the machine's processors and memory)")
     parser.add_argument('--timeout', type=int, default=600, help='seconds before the watchdog stops one run (default 600)')
     parser.add_argument('--keep', action='store_true', help='keep the directories of passing runs too')
     parser.add_argument('--prune', action='store_true', help='delete run directories left below .local/ by earlier launches and exit')
     options = parser.parse_args(arguments)
-    if options.jobs < 1 or options.timeout < 1:
+    if (options.jobs is not None and options.jobs < 1) or options.timeout < 1:
         parser.error('--jobs and --timeout must be positive')
     if options.all and options.targets:
         parser.error('--all already selects every target')
@@ -383,7 +425,7 @@ def main(arguments=None):
     signal.signal(signal.SIGTERM, interrupt)
     started = time.monotonic()
     try:
-        failed, total = run_all(spec, targets, options.jobs, options.timeout, options.keep, slots)
+        failed, total = run_all(spec, targets, options.jobs or slots.count, options.timeout, options.keep, slots)
     except KeyboardInterrupt:
         print('Interrupted; every started run was stopped.', file=sys.stderr)
         return 130
