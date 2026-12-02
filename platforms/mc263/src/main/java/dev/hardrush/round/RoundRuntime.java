@@ -241,7 +241,8 @@ public final class RoundRuntime {
                 var worlds = WORLDS.get(server);
                 var dragon = verifiedFirstDragon(worlds, event);
                 if (dragon.isPresent()) {
-                    session.captureDragonDeath(event, dragon.orElseThrow());
+                    session.captureDragonDeath(event, dragon.orElseThrow(),
+                            dev.hardrush.record.WinnerGear.capture(server, event).orElse(null));
                     return;
                 }
                 session.captureLethalEvidence(event);
@@ -766,10 +767,22 @@ public final class RoundRuntime {
                 if (!admitted) {
                     throw new IllegalStateException("已提交参与者的档案无法入场：" + participant.id());
                 }
+                // Entering the round, at its start, midway or again after a reconnect: the store keeps the first skin.
+                if (!revived && (previous == null || previous.role() != ParticipantRole.HUMAN_RESPAWNING))
+                    recordEntrySkin(SESSIONS.get(server), after.roundId(), player);
                 if (!participant.online() && profiles.isReady(player.getUUID(), after) && !PlayerProfiles.isLocked(player))
                     SESSIONS.get(server).onOnline(player.getUUID(), player.getScoreboardName(), true);
             }
         }
+    }
+
+    /** Keeps the skin {@code player} entered the round with, for avatars after they leave; offline servers have none. */
+    private static void recordEntrySkin(RoundSession session, UUID roundId, ServerPlayer player) {
+        var skin = dev.hardrush.record.PlayerSkins.of(player.getGameProfile());
+        session.recordParticipantProfile(roundId, player.getUUID(), skin.map(dev.hardrush.record.PlayerSkins.Skin::value).orElse(null),
+                skin.map(dev.hardrush.record.PlayerSkins.Skin::signature).orElse(null)).whenComplete((result, error) -> {
+            if (error != null) LOGGER.warn("The skin {} entered round {} with was not kept", player.getUUID(), roundId, error);
+        });
     }
 
     /**

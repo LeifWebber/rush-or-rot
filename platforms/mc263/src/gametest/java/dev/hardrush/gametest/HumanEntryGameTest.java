@@ -45,6 +45,7 @@ public final class HumanEntryGameTest {
     public void campAssemblyCancellationDeathAndMiddleGate(GameTestHelper test) {
         if (!Boolean.getBoolean(TestProperties.HUMAN_ENTRY)) { test.succeed(); return; }
         var f = new Fixture(test);
+        var entrySkins = new AtomicReference<java.util.concurrent.CompletableFuture<List<dev.hardrush.core.record.ParticipantProfile>>>();
         test.onEachTick(f::drain);
         var sequence = test.startSequence().thenWaitUntil(() -> f.await(LobbyWorld.open(f.server).ready()
                 && RoundRuntime.snapshot(f.server).filter(r -> r.phase() == RoundPhase.WAITING).isPresent()
@@ -105,6 +106,14 @@ public final class HumanEntryGameTest {
                 .thenWaitUntil(() -> f.await(f.ready(f.a) && f.idle(), "Single human prepares again"))
                 .thenExecute(() -> f.clock.addAndGet(TimeUnit.SECONDS.toNanos(30)))
                 .thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.RUNNING && !PlayerProfiles.isLocked(f.a.player) && f.idle(), "One human starts at natural spawn"))
+                .thenExecute(() -> entrySkins.set(f.session.participantProfiles(f.round().roundId())))
+                .thenWaitUntil(() -> f.await(entrySkins.get().isDone(), "Entry skins readable"))
+                .thenExecute(() -> {
+                    var profiles = entrySkins.get().join();
+                    // A test player has no signed skin, as on an offline-mode server: the entry is kept all the same.
+                    test.assertTrue(profiles.stream().anyMatch(p -> p.playerId().equals(f.a.profile.id())), "An opening entrant's skin is kept: " + profiles);
+                    test.assertFalse(profiles.stream().anyMatch(p -> p.playerId().equals(f.b.profile.id())), "A visitor who never entered has no skin kept");
+                })
                 .thenExecute(() -> {
                     test.assertTrue(PlayerProfiles.isLocked(f.b.player), "Outside visitor was not admitted");
                     var worlds = (dev.hardrush.world.RoundWorldBundle) f.service("WORLDS");
@@ -167,6 +176,7 @@ public final class HumanEntryGameTest {
                 .thenWaitUntil(() -> f.await(!PlayerProfiles.isLocked(f.b.player) && f.idle(), "Submitted admission survives leaving the circle"))
                 .thenExecute(() -> {
                     test.assertValueEqual(f.round().participants().get(f.b.profile.id()).lifeSequence(), 1, "One middle admission");
+                    entrySkins.set(f.session.participantProfiles(f.round().roundId()));
                     var worlds = (dev.hardrush.world.RoundWorldBundle) f.service("WORLDS");
                     double far = Math.hypot(f.b.player.getX() - worlds.spawn().getX() - .5, f.b.player.getZ() - worlds.spawn().getZ() - .5);
                     // The chosen column lies in the ring; an unfit one gives way to another of its chunk, up to a diagonal away.
@@ -176,6 +186,9 @@ public final class HumanEntryGameTest {
                             && dev.hardrush.world.RoundWorldBundle.safeStanding(f.b.player.level(), f.b.player.blockPosition()), "A mid-round life lands in the far ring: " + far);
                     f.b.client.reportLoaded();
                 })
+                .thenWaitUntil(() -> f.await(entrySkins.get().isDone(), "Entry skins readable after a mid-round entry"))
+                .thenExecute(() -> test.assertTrue(entrySkins.get().join().stream().anyMatch(p -> p.playerId().equals(f.b.profile.id())),
+                        "A mid-round entrant's skin is kept"))
                 .thenWaitUntil(() -> f.await(f.hint(f.b).startsWith("你在出生点"), "The far landing's bearing reaches the action bar"))
                 .thenExecute(() -> {
                     test.assertTrue(f.hint(f.b).endsWith(" 格"), "Bearing names a rounded distance: " + f.hint(f.b));

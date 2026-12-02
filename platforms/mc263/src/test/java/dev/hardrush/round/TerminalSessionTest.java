@@ -77,6 +77,61 @@ final class TerminalSessionTest {
         }
     }
 
+    @Test void winnerLookAndEntrySkinsAreKeptWithTheRound() throws Exception {
+        Path database = directory.resolve("look.sqlite");
+        var original = seed(database, RoundPhase.RUNNING, null, 0);
+        var callbacks = new LinkedBlockingQueue<Runnable>();
+        var clock = new AtomicLong();
+        try (var session = open(database, clock, callbacks)) {
+            session.onOnline(player, "Human", true);
+            pump(callbacks, () -> !session.mutationPending());
+            var entered = session.recordParticipantProfile(original.roundId(), player, "skin", "signed");
+            var again = session.recordParticipantProfile(original.roundId(), player, "changed", null);
+            var unsigned = session.recordParticipantProfile(original.roundId(), dragon, null, null);
+            pump(callbacks, () -> entered.isDone() && again.isDone() && unsigned.isDone());
+            assertEquals(CommitResult.APPLIED, entered.join());
+            assertEquals(CommitResult.DUPLICATE, again.join(), "Only the skin a participant entered with is kept");
+            assertEquals(CommitResult.APPLIED, unsigned.join(), "An offline-mode participant still has a record");
+            var profiles = session.participantProfiles(original.roundId());
+            pump(callbacks, profiles::isDone);
+            var mine = profiles.join().stream().filter(profile -> profile.playerId().equals(player)).findFirst().orElseThrow();
+            assertEquals("skin", mine.skinValue());
+            assertEquals("signed", mine.skinSignature());
+            assertTrue(profiles.join().stream().anyMatch(profile -> profile.playerId().equals(dragon) && profile.skinValue() == null));
+
+            clock.set(TimeUnit.SECONDS.toNanos(7));
+            var lethal = lethal(original.roundId(), clock.get());
+            session.captureDragonDeath(lethal, dragon, new dev.hardrush.core.record.WinnerLook(player, "{\"format\":1}"));
+            session.finishDamageBatch(lethal.roundId(), lethal.batchId());
+            pump(callbacks, () -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
+            var look = session.winnerLook(original.roundId());
+            pump(callbacks, look::isDone);
+            assertEquals(new dev.hardrush.core.record.WinnerLook(player, "{\"format\":1}"), look.join().orElseThrow(),
+                    "The look captured with the lethal blow is committed with the terminal");
+        }
+    }
+
+    @Test void terminalWithoutALookStillSettles() throws Exception {
+        Path database = directory.resolve("no-look.sqlite");
+        var original = seed(database, RoundPhase.RUNNING, null, 0);
+        var callbacks = new LinkedBlockingQueue<Runnable>();
+        var clock = new AtomicLong();
+        try (var session = open(database, clock, callbacks)) {
+            session.onOnline(player, "Human", true);
+            pump(callbacks, () -> !session.mutationPending());
+            clock.set(TimeUnit.SECONDS.toNanos(7));
+            var lethal = lethal(original.roundId(), clock.get());
+            // A look naming someone other than the winner is never kept, and must not hold up the result either.
+            session.captureDragonDeath(lethal, dragon, new dev.hardrush.core.record.WinnerLook(UUID.randomUUID(), "{}"));
+            session.finishDamageBatch(lethal.roundId(), lethal.batchId());
+            pump(callbacks, () -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
+            assertEquals(player, session.snapshot().orElseThrow().result().winner());
+            var look = session.winnerLook(original.roundId());
+            pump(callbacks, look::isDone);
+            assertTrue(look.join().isEmpty());
+        }
+    }
+
     @Test void terminalWriteFailureCannotPublishWinnerOrCreateNextRound() throws Exception {
         Path database = directory.resolve("terminal-locked.sqlite");
         var original = seed(database, RoundPhase.RUNNING, null, 0);

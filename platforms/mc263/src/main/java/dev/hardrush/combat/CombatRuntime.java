@@ -55,6 +55,10 @@ public final class CombatRuntime {
     private static final Map<MinecraftServer, KillCreditMemory> CREDITS = new IdentityHashMap<>();
     // Main thread only; a mark lives from the totem pop to the end of the same hurtServer call.
     private static final Set<ServerPlayer> REVIVED = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** The native damage behind the event being delivered by {@link #observed}, for the event consumer only. */
+    private static final ThreadLocal<DamageSource> OBSERVED = new ThreadLocal<>();
+    /** Blocks a player is using right now whose explosion hurts (a bed), as the item each was placed from. */
+    private static final ThreadLocal<Deque<net.minecraft.world.item.Item>> USED_BLOCKS = ThreadLocal.withInitial(ArrayDeque::new);
     private CombatRuntime() {}
 
     public static void configure(MinecraftServer server, RoundAccess access, Consumer<CombatEvent> events) {
@@ -362,10 +366,33 @@ public final class CombatRuntime {
         var origin = cause == null ? resolve(level, source) : cause.origin;
         long sequence = SEQUENCES.merge(level.getServer(), 1L, Math::addExact);
         var raw = source.typeHolder().unwrapKey().map(key -> key.identifier().toString()).orElse("unregistered");
-        binding.events.accept(new CombatEvent(round.get(), UUID.randomUUID(), cause == null ? UUID.randomUUID() : cause.batchId,
+        var event = new CombatEvent(round.get(), UUID.randomUUID(), cause == null ? UUID.randomUUID() : cause.batchId,
                 sequence, victim.getUUID(), origin, CombatEvent.classify(round.get(), origin), raw,
                 Optional.ofNullable(source.getDirectEntity()).map(Entity::getUUID),
                 Optional.ofNullable(source.getEntity()).map(Entity::getUUID),
-                Math.max(0, actualDamage), lethal, System.nanoTime()));
+                Math.max(0, actualDamage), lethal, System.nanoTime());
+        var outer = OBSERVED.get();
+        OBSERVED.set(source);
+        try { binding.events.accept(event); }
+        finally { if (outer == null) OBSERVED.remove(); else OBSERVED.set(outer); }
     }
+    /**
+     * The native damage source of the event the consumer given to {@link #configure} is handling right now, on the same
+     * thread; empty anywhere else. It carries what the event does not keep, such as the weapon behind a projectile.
+     */
+    public static Optional<DamageSource> observedSource() { return Optional.ofNullable(OBSERVED.get()); }
+    /**
+     * Marks a block a player uses whose own explosion may hurt (a bed), as {@code item}, until the scope closes; an
+     * explosion inside reads it with {@link #usedBlock()}.
+     */
+    public static Scope usingBlock(net.minecraft.world.item.Item item) {
+        var stack = USED_BLOCKS.get();
+        stack.push(Objects.requireNonNull(item));
+        return () -> {
+            stack.pop();
+            if (stack.isEmpty()) USED_BLOCKS.remove();
+        };
+    }
+    /** The innermost block marked by {@link #usingBlock}; empty outside one. */
+    public static Optional<net.minecraft.world.item.Item> usedBlock() { return Optional.ofNullable(USED_BLOCKS.get().peek()); }
 }

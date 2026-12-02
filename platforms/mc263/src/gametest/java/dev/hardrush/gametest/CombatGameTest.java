@@ -128,7 +128,15 @@ public final class CombatGameTest {
                     first[0].snapTo(.5, 68, .5, 0, 0); first[0].setOldPosAndRot(); first[0].setNoAi(true);
                     first[0].getPhaseManager().setPhase(EnderDragonPhase.SITTING_SCANNING);
                     first[0].setHealth(.1f);
-                    player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD));
+                    var sword = new ItemStack(Items.DIAMOND_SWORD);
+                    sword.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("屠龙"));
+                    sword.set(net.minecraft.core.component.DataComponents.DAMAGE, 7);
+                    sword.set(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+                    player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, sword);
+                    var coat = new ItemStack(Items.LEATHER_CHESTPLATE);
+                    coat.set(net.minecraft.core.component.DataComponents.DYED_COLOR, new net.minecraft.world.item.component.DyedItemColor(0x3366ff));
+                    coat.set(net.minecraft.core.component.DataComponents.DAMAGE, 3);
+                    player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, coat);
                     var access = new CombatRuntime.RoundAccess() {
                         @Override public Optional<UUID> roundOf(ServerLevel level) {
                             return bundle[0].ready() && dev.hardrush.world.RoundWorldBundle.sameRound(end[0], level)
@@ -147,7 +155,8 @@ public final class CombatGameTest {
                         var verified = dev.hardrush.round.RoundRuntime.verifiedFirstDragon(bundle[0], event);
                         if (verified.isPresent()) {
                             lethal[0] = event;
-                            session[0].captureDragonDeath(event, verified.orElseThrow());
+                            session[0].captureDragonDeath(event, verified.orElseThrow(),
+                                    dev.hardrush.record.WinnerGear.capture(server, event).orElse(null));
                         }
                     })) {
                         player.attack(first[0].head);
@@ -173,6 +182,18 @@ public final class CombatGameTest {
                             test.assertValueEqual(CombatEventCodec.decode(evidence.getFirst().payload()), lethal[0], "Stored causal evidence matches the actual dragon callback");
                             var stored = dev.hardrush.core.round.RoundSnapshotCodec.decode(store.load(snapshot.roundId()).orElseThrow().payload());
                             test.assertValueEqual(stored.result().winner(), player.getUUID(), "SQLite round and terminal retain the same actual winner after normal close");
+                            var look = store.winnerLook(snapshot.roundId()).orElseThrow();
+                            test.assertValueEqual(look.playerId(), player.getUUID(), "The winner's look is kept with the terminal");
+                            var gear = dev.hardrush.record.WinnerGear.decode(look.payload(), server.registryAccess()).orElseThrow();
+                            assertLookOnly(test, gear.worn(net.minecraft.world.entity.EquipmentSlot.MAINHAND), Items.DIAMOND_SWORD, "Main hand");
+                            test.assertValueEqual(gear.worn(net.minecraft.world.entity.EquipmentSlot.MAINHAND)
+                                    .get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE), Boolean.TRUE, "The glint is a look");
+                            assertLookOnly(test, gear.worn(net.minecraft.world.entity.EquipmentSlot.CHEST), Items.LEATHER_CHESTPLATE, "Chest");
+                            test.assertValueEqual(gear.worn(net.minecraft.world.entity.EquipmentSlot.CHEST).get(net.minecraft.core.component.DataComponents.DYED_COLOR),
+                                    new net.minecraft.world.item.component.DyedItemColor(0x3366ff), "A dye is a look");
+                            test.assertTrue(gear.worn(net.minecraft.world.entity.EquipmentSlot.HEAD).isEmpty()
+                                    && gear.worn(net.minecraft.world.entity.EquipmentSlot.OFFHAND).isEmpty(), "Empty slots stay empty");
+                            assertLookOnly(test, gear.lethal(), Items.DIAMOND_SWORD, "The melee blow's item");
                         } catch (Exception error) { throw new java.util.concurrent.CompletionException(error); }
                     });
                     player.teleportTo(test.getLevel(), test.absoluteVec(new Vec3(1, 2, 1)).x,
@@ -188,6 +209,68 @@ public final class CombatGameTest {
                     test.assertTrue(checked[0].isDone() && closing[0].isDone(), "Stored terminal verification and native world release complete");
                 })
                 .thenSucceed();
+    }
+
+    /** {@code shown} is {@code item} with nothing of the original but its looks: no name, no wear. */
+    private static void assertLookOnly(GameTestHelper test, ItemStack shown, net.minecraft.world.item.Item item, String what) {
+        test.assertTrue(shown.is(item), what + " is " + item + ": " + shown);
+        test.assertFalse(shown.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME), what + " keeps no name");
+        test.assertValueEqual(shown.getDamageValue(), 0, what + " keeps no wear");
+    }
+
+    /**
+     * The look behind a human's lethal hit on a dragon, as the first-dragon callback captures it: the bow behind an arrow,
+     * the exact bed behind a blast, and the payload reads back as it was written.
+     */
+    @GameTest(maxTicks=100)
+    public void winnerGearNamesTheBowAndTheBedBehindTheBlow(GameTestHelper test) {
+        var level = test.getLevel(); var server = level.getServer(); var player = test.makeMockServerPlayerInLevel();
+        var round = UUID.randomUUID(); var looks = new ArrayList<Optional<dev.hardrush.core.record.WinnerLook>>();
+        var access = new CombatRuntime.RoundAccess() {
+            @Override public Optional<UUID> roundOf(ServerLevel any) { return Optional.of(round); }
+            @Override public Optional<CombatActor> actor(UUID id, UUID playerId) {
+                return playerId.equals(player.getUUID()) ? Optional.of(new CombatActor(playerId, ParticipantRole.HUMAN_ACTIVE, 1, 0)) : Optional.empty();
+            }
+        };
+        try (var fixture = dev.hardrush.gametest.RuntimeFixtures.combat(server, access, event -> {
+            if (event.lethal()) looks.add(dev.hardrush.record.WinnerGear.capture(server, event));
+        })) {
+            var helmet = new ItemStack(Items.IRON_HELMET);
+            helmet.set(net.minecraft.core.component.DataComponents.DAMAGE, 5);
+            player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, helmet);
+            player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_SWORD));
+            var bow = new ItemStack(Items.BOW);
+            bow.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("落日"));
+            var arrow = new Arrow(level, player, new ItemStack(Items.ARROW), bow);
+            var dragon = new EnderDragon(EntityTypes.ENDER_DRAGON, level);
+            dragon.getPhaseManager().setPhase(EnderDragonPhase.HOLDING_PATTERN); dragon.setHealth(.1f);
+            dragon.hurt(level, dragon.head, level.damageSources().arrow(arrow, player), 4);
+            test.assertValueEqual(looks.size(), 1, "The arrow's lethal hit reaches the consumer");
+            var look = looks.getLast().orElseThrow();
+            test.assertValueEqual(look.playerId(), player.getUUID(), "The look is the shooter's");
+            var gear = dev.hardrush.record.WinnerGear.decode(look.payload(), server.registryAccess()).orElseThrow();
+            assertLookOnly(test, gear.lethal(), Items.BOW, "An arrow's blow names its bow");
+            assertLookOnly(test, gear.worn(net.minecraft.world.entity.EquipmentSlot.HEAD), Items.IRON_HELMET, "Head");
+            assertLookOnly(test, gear.worn(net.minecraft.world.entity.EquipmentSlot.MAINHAND), Items.STONE_SWORD, "Main hand");
+            test.assertTrue(CombatRuntime.observedSource().isEmpty(), "The native source is only visible to the consumer");
+
+            var blue = Items.BED.pick(DyeColor.BLUE);
+            try (var action = CombatRuntime.playerAction(level, player, AttackKind.BED);
+                 var bed = CombatRuntime.usingBlock(blue)) {
+                var blasted = new EnderDragon(EntityTypes.ENDER_DRAGON, level);
+                blasted.getPhaseManager().setPhase(EnderDragonPhase.HOLDING_PATTERN); blasted.setHealth(.1f);
+                blasted.hurt(level, blasted.head, level.damageSources().badRespawnPointExplosion(player.position()), 10);
+            }
+            test.assertValueEqual(looks.size(), 2, "The bed's lethal blast reaches the consumer");
+            var blast = dev.hardrush.record.WinnerGear.decode(looks.getLast().orElseThrow().payload(), server.registryAccess()).orElseThrow();
+            test.assertTrue(blast.lethal().is(blue), "A bed's blast names that very bed: " + blast.lethal());
+            test.assertTrue(CombatRuntime.usedBlock().isEmpty(), "The bed is forgotten once its use ends");
+
+            var outsider = new CombatEvent(round, UUID.randomUUID(), UUID.randomUUID(), 0, UUID.randomUUID(), Optional.empty(),
+                    CombatEvent.Attribution.PENDING_VERIFICATION, "minecraft:generic", Optional.empty(), Optional.empty(), 1, true, System.nanoTime());
+            test.assertTrue(dev.hardrush.record.WinnerGear.capture(server, outsider).isEmpty(), "Only a human's blow has a winner's look");
+        } finally { server.getPlayerList().remove(player); }
+        test.succeed();
     }
 
     private static CombatEvent fixtureDragonEvent(UUID round, UUID dragon, CombatOrigin origin, boolean lethal) {

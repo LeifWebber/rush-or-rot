@@ -135,6 +135,8 @@ public final class RoundSession implements AutoCloseable {
     private volatile Throwable evidenceFailure;
     private CombatEvent terminalCandidate;
     private UUID firstDragonId;
+    /** How the winner looked at {@link #terminalCandidate}'s blow; null when the platform could not tell. */
+    private WinnerLook terminalLook;
     private boolean terminalQueued;
     private final Map<UUID, Map<UUID, RoundDeath>> deathBatches = new LinkedHashMap<>();
     private record DeathIdentity(int life, int deployment) {}
@@ -311,7 +313,13 @@ public final class RoundSession implements AutoCloseable {
     }
 
     /** Called only after the platform verifies the native first dragon and its irreversible death. */
-    public void captureDragonDeath(CombatEvent event, UUID dragonId) {
+    public void captureDragonDeath(CombatEvent event, UUID dragonId) { captureDragonDeath(event, dragonId, null); }
+
+    /**
+     * As above; {@code look} (nullable) is how the human behind the blow looked, kept with the terminal record when the
+     * result names that player as the winner. A missing look never holds up the result.
+     */
+    public void captureDragonDeath(CombatEvent event, UUID dragonId, WinnerLook look) {
         Objects.requireNonNull(event); Objects.requireNonNull(dragonId);
         if (stopping || adminBoundary != null || shutdownBoundary != null || state != State.OPEN || !adaptersReady || terminalCandidate != null
                 || !event.roundId().equals(engine.committed().roundId())
@@ -323,6 +331,7 @@ public final class RoundSession implements AutoCloseable {
         DragonDeathArbiter.adjudicate(engine.committed(), event, dragonId);
         terminalCandidate = event;
         firstDragonId = dragonId;
+        terminalLook = look;
     }
 
     /**
@@ -587,6 +596,7 @@ public final class RoundSession implements AutoCloseable {
         engine = RoundEngine.create(next.roundId(), next.sequence(), next.seed(), next.rules(), this::engineTime);
         terminalCandidate = null;
         firstDragonId = null;
+        terminalLook = null;
         terminalQueued = false;
         deathBatches.clear();
         capturedDeaths.clear();
@@ -759,10 +769,19 @@ public final class RoundSession implements AutoCloseable {
     /**
      * Keeps the skin a participant entered {@code roundId} with; only the first call per player and round is stored
      * (later ones answer DUPLICATE). Either text may be null; texts over the size bound are stored as absent.
+     * A whole round enters at once, so these writes are not held to the history-query budget; and a skin is only
+     * remembered for show, so a failed write is reported to the caller alone and never stops the competition.
      */
     public CompletableFuture<CommitResult> recordParticipantProfile(UUID roundId, UUID playerId, String skinValue, String skinSignature) {
         Objects.requireNonNull(roundId); Objects.requireNonNull(playerId);
-        return query(() -> store.recordParticipantProfile(roundId, playerId, skinValue, skinSignature), true);
+        if (stopping || state != State.OPEN) return CompletableFuture.failedFuture(new IllegalStateException(status()));
+        var delivered = new CompletableFuture<CommitResult>();
+        supplyIo(() -> store.recordParticipantProfile(roundId, playerId, skinValue, skinSignature))
+                .whenComplete((value, error) -> callbacks.execute(() -> {
+                    if (error != null) delivered.completeExceptionally(rootCause(error));
+                    else delivered.complete(value);
+                }));
+        return delivered;
     }
     public CompletableFuture<Optional<WinnerLook>> winnerLook(UUID roundId) { return query(() -> store.winnerLook(roundId)); }
     public CompletableFuture<List<ParticipantRecord>> participants(UUID roundId, int limit, int offset) {
@@ -977,7 +996,7 @@ public final class RoundSession implements AutoCloseable {
         events.clear(); queuedOnce.clear(); queuedConnections.clear(); queuedDamage.clear(); damageCoins.clear(); openRuns.clear();
         requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear();
         clearTotemSaves();
-        terminalCandidate = null; firstDragonId = null; terminalQueued = false;
+        terminalCandidate = null; firstDragonId = null; terminalLook = null; terminalQueued = false;
         evidenceFailure = null; failureBoundary = null; adminBoundary = null;
         recoveringCountdown = false; adaptersReady = false; unsupportedPhase = true;
         lastCheckpointNanos = clock.nanoTime();
@@ -1710,7 +1729,7 @@ public final class RoundSession implements AutoCloseable {
                 RoundSnapshotCodec.encode(after), transition.eventId(), transition.eventType());
         if (transition.before().result() == null && transition.after().result() != null && terminalCandidate != null) {
             return store.commitTerminal(write, new EvidenceWrite(terminalCandidate.roundId(), terminalCandidate.eventId(),
-                    "COMBAT", CombatEventCodec.encode(terminalCandidate)), firstDragonId, null);
+                    "COMBAT", CombatEventCodec.encode(terminalCandidate)), firstDragonId, terminalLook);
         }
         return store.commit(write);
     }
