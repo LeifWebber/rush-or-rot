@@ -1,6 +1,8 @@
 package dev.hardrush.persistence;
 
+import dev.hardrush.core.record.FinisherLook;
 import dev.hardrush.core.record.ParticipantRecord;
+import dev.hardrush.core.round.PlayerSkin;
 import dev.hardrush.core.record.ProgressWrite;
 import dev.hardrush.core.record.AdminAudit;
 import dev.hardrush.core.record.HistoryRevision;
@@ -27,19 +29,80 @@ final class RecordEncoding {
     }
     static byte[] participant(ParticipantRecord value) {
         return encode(out -> {
-            out.writeUTF("HR_PARTICIPANT_1"); uuid(out, value.playerId()); out.writeUTF(value.playerName());
+            out.writeUTF("HR_PARTICIPANT_2"); uuid(out, value.playerId()); out.writeUTF(value.playerName());
             out.writeLong(value.joinedAtChallengeNanos()); out.writeLong(value.humanNanos());
             out.writeInt(value.deathCount()); out.writeInt(value.revivalCount()); out.writeInt(value.advancementCount());
-            out.writeBoolean(value.firstEndNanos() != null); if (value.firstEndNanos() != null) out.writeLong(value.firstEndNanos());
+            optionalLong(out, value.firstEndNanos());
             out.writeUTF(value.finalRole().name()); strings(out, value.advancementSetFingerprints());
+            // Version 2: the skin, monster kills, latest revival and first-dragon damage.
+            out.writeBoolean(value.skin() != null);
+            if (value.skin() != null) {
+                out.writeUTF(value.skin().value());
+                out.writeBoolean(value.skin().signature() != null);
+                if (value.skin().signature() != null) out.writeUTF(value.skin().signature());
+            }
+            out.writeInt(value.monsterKills()); optionalLong(out, value.lastMonsterKillNanos());
+            optionalLong(out, value.lastRevivalNanos());
+            out.writeDouble(value.firstDragonDamage()); optionalLong(out, value.lastDragonDamageSequence());
         });
     }
+    /** Reads both versions: a version 1 record (schema 5) knows no skin, kills, revival time or dragon damage. */
     static ParticipantRecord participant(byte[] payload) {
         return decode(payload, in -> {
-            if (!in.readUTF().equals("HR_PARTICIPANT_1")) throw new IOException("Invalid participant format");
-            return new ParticipantRecord(uuid(in), in.readUTF(), in.readLong(), in.readLong(), in.readInt(), in.readInt(), in.readInt(),
-                    in.readBoolean() ? in.readLong() : null, ParticipantRole.valueOf(in.readUTF()), strings(in));
+            String format = in.readUTF();
+            if (!format.equals("HR_PARTICIPANT_1") && !format.equals("HR_PARTICIPANT_2")) throw new IOException("Invalid participant format");
+            UUID player = uuid(in); String name = in.readUTF(); long joined = in.readLong(), human = in.readLong();
+            int deaths = in.readInt(), revivals = in.readInt(), advancements = in.readInt();
+            Long firstEnd = optionalLong(in); var role = ParticipantRole.valueOf(in.readUTF()); var fingerprints = strings(in);
+            if (format.equals("HR_PARTICIPANT_1")) {
+                return new ParticipantRecord(player, name, joined, human, deaths, revivals, advancements, firstEnd, role, fingerprints);
+            }
+            PlayerSkin skin = null;
+            if (in.readBoolean()) {
+                String value = in.readUTF();
+                skin = new PlayerSkin(value, in.readBoolean() ? in.readUTF() : null);
+            }
+            int kills = in.readInt(); Long lastKill = optionalLong(in), lastRevival = optionalLong(in);
+            double damage = in.readDouble(); Long lastHit = optionalLong(in);
+            return new ParticipantRecord(player, name, joined, human, deaths, revivals, advancements, firstEnd, role, fingerprints,
+                    skin, kills, lastKill, lastRevival, damage, lastHit);
         });
+    }
+    record Finisher(UUID roundId, FinisherLook look) {}
+    static byte[] finisher(UUID round, FinisherLook value) {
+        return encode(out -> {
+            out.writeUTF("HR_FINISHER_1"); uuid(out, round); uuid(out, value.playerId());
+            for (String item : value.equipment()) optionalText(out, item);
+            optionalText(out, value.killItem());
+        });
+    }
+    static Finisher finisher(byte[] payload) {
+        return decode(payload, in -> {
+            if (!in.readUTF().equals("HR_FINISHER_1")) throw new IOException("Invalid finisher format");
+            UUID round = uuid(in), player = uuid(in);
+            var equipment = new ArrayList<String>();
+            for (int slot = 0; slot < FinisherLook.SLOTS; slot++) equipment.add(optionalText(in));
+            return new Finisher(round, new FinisherLook(player, equipment, optionalText(in)));
+        });
+    }
+    private static void optionalLong(DataOutputStream out, Long value) throws IOException {
+        out.writeBoolean(value != null); if (value != null) out.writeLong(value);
+    }
+    private static Long optionalLong(DataInputStream in) throws IOException { return in.readBoolean() ? in.readLong() : null; }
+    private static void optionalText(DataOutputStream out, String value) throws IOException {
+        out.writeBoolean(value != null);
+        if (value != null) {
+            byte[] bytes = value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            out.writeInt(bytes.length); out.write(bytes);
+        }
+    }
+    private static String optionalText(DataInputStream in) throws IOException {
+        if (!in.readBoolean()) return null;
+        int length = in.readInt();
+        if (length < 1 || length > FinisherLook.MAX_ITEM_BYTES || length > in.available()) throw new IOException("Invalid item text length");
+        return java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(in.readNBytes(length))).toString();
     }
     static byte[] historyDigest(byte[] snapshot, boolean trusted) {
         return WriteDigest.payload(encode(out -> { out.writeUTF("HR_HISTORY_1"); out.writeBoolean(trusted); out.write(snapshot); }));

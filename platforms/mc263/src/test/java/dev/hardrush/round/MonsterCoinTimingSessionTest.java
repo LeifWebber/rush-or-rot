@@ -31,7 +31,7 @@ class MonsterCoinTimingSessionTest {
             clock.set(seconds(5));
             session.recordMonsterDamage(round, monster, 1, 3, human, 4_000);
             var lethal = dragonKill(seconds(7));
-            session.captureDragonDeath(lethal, dragon);
+            session.captureDragonDeath(lethal, dragon, null);
             // The batch closes later than the lethal hit; a flush on this later time used to run first.
             clock.set(seconds(9));
             session.finishDamageBatch(round, lethal.batchId());
@@ -50,7 +50,7 @@ class MonsterCoinTimingSessionTest {
         try (var session = open(seed())) {
             clock.set(seconds(7));
             var lethal = dragonKill(clock.get());
-            session.captureDragonDeath(lethal, dragon);
+            session.captureDragonDeath(lethal, dragon, null);
             clock.set(seconds(9));
             session.finishDamageBatch(round, lethal.batchId());
             pump(() -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
@@ -87,7 +87,7 @@ class MonsterCoinTimingSessionTest {
             assertEquals(6, victim.wallet().coins(), "The slain human becomes a monster with the gift");
             assertEquals(RoundPhase.RUNNING, session.snapshot().orElseThrow().phase(), "Another human is still racing");
         }
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants().get(monster);
             assertEquals(1, saved.revivalCharges());
             assertEquals(ParticipantRole.MONSTER_LOBBY, saved.role());
@@ -185,7 +185,7 @@ class MonsterCoinTimingSessionTest {
             settle(session);
             assertEquals(8, coins(session), "Repeated callbacks cannot award the death twice");
         }
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants().get(monster);
             assertEquals(8, saved.wallet().coins(), "The environmental death reward is durable");
         }
@@ -307,7 +307,7 @@ class MonsterCoinTimingSessionTest {
                 100, 0, 1, false, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 2));
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 0, 0, players, true, false, null);
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"));
         }
         return path;

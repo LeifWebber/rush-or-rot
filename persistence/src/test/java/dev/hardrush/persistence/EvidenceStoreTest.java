@@ -17,7 +17,7 @@ final class EvidenceStoreTest {
         Path database = root.toRealPath().resolve("evidence.sqlite");
         UUID round = UUID.randomUUID(), event = UUID.randomUUID();
         var write = new EvidenceWrite(round, event, "COMBAT", new byte[]{4, 5});
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertThrows(java.sql.SQLException.class, () -> store.recordEvidence(write));
             store.commit(initial(round));
             assertEquals(CommitResult.APPLIED, store.recordEvidence(write));
@@ -30,7 +30,7 @@ final class EvidenceStoreTest {
             assertThrows(EventCollisionException.class, () -> store.commit(
                     new SnapshotWrite(round, 0, 1, new byte[]{2}, event, "CHECKPOINT")));
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertArrayEquals(write.payload(), store.evidence(round, "COMBAT", 1).getFirst().payload());
             assertEquals(CommitResult.DUPLICATE, store.recordEvidence(write));
         }
@@ -39,19 +39,19 @@ final class EvidenceStoreTest {
     @Test void versionOneMigrationPreservesRoundsAndRollsBackOnConflictingEvidenceSchema() throws Exception {
         Path database = root.toRealPath().resolve("migration.sqlite");
         UUID round = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database)) { store.commit(initial(round)); }
+        try (var store = new SqliteRoundStore(database, "test")) { store.commit(initial(round)); }
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = connection.createStatement()) {
             sql.execute("DROP TABLE round_terminals");
             sql.execute("DROP TABLE evidence_events");
             sql.execute("PRAGMA user_version=1");
             sql.execute("CREATE TABLE evidence_events(unrelated TEXT)");
         }
-        assertThrows(java.sql.SQLException.class, () -> new SqliteRoundStore(database));
+        assertThrows(java.sql.SQLException.class, () -> new SqliteRoundStore(database, "test"));
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = connection.createStatement()) {
             try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(1, rows.getInt(1)); }
             sql.execute("DROP TABLE evidence_events");
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertEquals(0, store.load(round).orElseThrow().version());
             assertEquals(CommitResult.APPLIED, store.recordEvidence(
                     new EvidenceWrite(round, UUID.randomUUID(), "COMBAT", new byte[]{3})));
@@ -61,7 +61,7 @@ final class EvidenceStoreTest {
     @Test void corruptedEvidenceStopsQueryInsteadOfReturningGuessedAttribution() throws Exception {
         Path database = root.toRealPath().resolve("corrupt.sqlite");
         UUID round = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             store.commit(initial(round));
             store.recordEvidence(new EvidenceWrite(round, UUID.randomUUID(), "COMBAT", new byte[]{3}));
             try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = connection.createStatement()) {

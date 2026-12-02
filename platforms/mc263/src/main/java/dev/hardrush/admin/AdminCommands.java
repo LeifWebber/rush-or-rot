@@ -428,7 +428,10 @@ public final class AdminCommands {
         return 1;
     }
 
-    /** {@code verify} re-checks a trusted first-dragon winner; otherwise the owner corrects time and winner. */
+    /**
+     * {@code verify} re-checks a trusted first-dragon winner; otherwise the owner corrects time and winner, which must be
+     * one of the round's participants (the store refuses anyone else).
+     */
     public int revise(CommandSourceStack source, String input, long millis, String winnerInput, String reason, boolean verify,
             Runnable after) {
         var action = verify ? AdminAction.VERIFY_RECORD : AdminAction.CORRECT_RECORD;
@@ -448,11 +451,13 @@ public final class AdminCommands {
             RoundResult result = verify ? before.result() : new RoundResult(before.result().kind(), winner, reason);
             long nanos = verify ? before.challengeNanos() : Math.multiplyExact(millis, 1_000_000);
             var operation = UUID.randomUUID();
+            // An owner's correction states the time and the winner outright: both count as established (a named winner
+            // goes on the board and takes the title), so neither is left uncertain.
             var revision = new HistoryRevision(operation, before.roundId(), before.edition(), result, nanos,
-                    !verify, verify ? HistoryRevision.Action.VERIFY : HistoryRevision.Action.CORRECT);
+                    false, verify ? HistoryRevision.Action.VERIFY : HistoryRevision.Action.CORRECT);
             var audit = new AdminAudit(operation, before.roundId(), actor(source).identity(),
                     verify ? "VERIFY_RECORD" : "CORRECT_RECORD", reason, historyValue(before),
-                    "edition=" + (before.edition() + 1) + ",result=" + result + ",challengeNanos=" + nanos + ",uncertain=" + !verify,
+                    "edition=" + (before.edition() + 1) + ",result=" + result + ",challengeNanos=" + nanos + ",uncertain=false",
                     System.currentTimeMillis());
             session.reviseHistory(revision, audit, r -> reply(source, r, after));
         });

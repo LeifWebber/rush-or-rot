@@ -21,7 +21,7 @@ class ProgressHistoryStoreTest {
     @Test void progressUnionsIdsAndRetainsFirstEndAndEverySetAcrossReopenAndRoundIsolation() throws Exception {
         Path db = database(); UUID round = UUID.randomUUID(), next = UUID.randomUUID();
         var first = progress(round, UUID.randomUUID(), Set.of("minecraft:story/mine_stone"), setA, true, 100);
-        try (var store = new SqliteRoundStore(db)) {
+        try (var store = new SqliteRoundStore(db, "test")) {
             create(store, round, 1, RulesConfig.defaults(), false);
             assertEquals(CommitResult.APPLIED, store.recordProgress(first));
             assertEquals(CommitResult.DUPLICATE, store.recordProgress(first));
@@ -34,7 +34,7 @@ class ProgressHistoryStoreTest {
             assertEquals(0, store.participantRecord(next, player).orElseThrow().advancementCount());
             assertEquals(0, store.endEntrantCount(next));
         }
-        try (var store = new SqliteRoundStore(db)) {
+        try (var store = new SqliteRoundStore(db, "test")) {
             assertEquals(CommitResult.DUPLICATE, store.recordProgress(first));
             assertEquals(2, store.participantRecord(round, player).orElseThrow().advancementCount());
             assertEquals(List.of("minecraft:story/mine_stone", "minecraft:story/upgrade_tools"), store.advancementIds(round,player,10,0));
@@ -42,7 +42,7 @@ class ProgressHistoryStoreTest {
     }
 
     @Test void admissionNameAndTimeAreFrozenAndNormalDeathRespawnAreCountedOnce() throws Exception {
-        try (var store = new SqliteRoundStore(database())) {
+        try (var store = new SqliteRoundStore(database(), "test")) {
             UUID round = UUID.randomUUID(); create(store, round, 1, RulesConfig.defaults().withMode(GameMode.NORMAL), false);
             var before = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
             var deadPlayer = new Participant(player,"Renamed",ParticipantRole.HUMAN_RESPAWNING,true,false,300,0,1,false);
@@ -58,7 +58,7 @@ class ProgressHistoryStoreTest {
     }
 
     @Test void collisionAcrossProgressSnapshotAndEvidenceNeverLeavesPartialRows() throws Exception {
-        try (var store = new SqliteRoundStore(database())) {
+        try (var store = new SqliteRoundStore(database(), "test")) {
             UUID round = UUID.randomUUID(), event = UUID.randomUUID(); create(store,round,1,RulesConfig.defaults(),false);
             var first = progress(round,event,Set.of(),setA,false,100);
             assertEquals(CommitResult.APPLIED,store.recordProgress(first));
@@ -71,7 +71,7 @@ class ProgressHistoryStoreTest {
 
     @Test void progressFailureRollsBackAllFactsAndIdenticalRetrySucceeds() throws Exception {
         Path db = database(); UUID round=UUID.randomUUID(); var write=progress(round,UUID.randomUUID(),Set.of("minecraft:story/mine_stone"),setA,true,100);
-        try(var store=new SqliteRoundStore(db);var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
+        try(var store=new SqliteRoundStore(db, "test");var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
             create(store,round,1,RulesConfig.defaults(),false);
             sql.execute("CREATE TRIGGER fail_progress BEFORE UPDATE ON participant_records BEGIN SELECT RAISE(ABORT,'injected'); END");
             assertThrows(SQLException.class,()->store.recordProgress(write));
@@ -80,23 +80,23 @@ class ProgressHistoryStoreTest {
         }
     }
 
-    @Test void leaderboardUsesFullRulesFingerprintAndMillisecondCompetitionRanks() throws Exception {
-        try(var store=new SqliteRoundStore(database())) {
+    @Test void oneBoardAcrossRulesKeepsOnlyEachPlayersFastestClear() throws Exception {
+        try(var store=new SqliteRoundStore(database(), "test")) {
             var rules=RulesConfig.defaults(); UUID a=UUID.randomUUID(),b=UUID.randomUUID(),c=UUID.randomUUID(),other=UUID.randomUUID();
             create(store,a,1,rules,false); finish(store,a,10_000_001,true);
             create(store,b,2,rules,false); finish(store,b,10_999_999,true);
             create(store,c,3,rules,false); finish(store,c,11_000_000,true);
             var changed=new RulesConfig(rules.schemaVersion(),rules.mode(),rules.minecraftVersion(),rules.difficulty(),rules.generationRule(),rules.combatValues(),rules.startCountdownMillis()+1_000,rules.successCelebrationMillis(),rules.failureDisplayMillis());
             create(store,other,4,changed,false);finish(store,other,1_000_000,true);
-            var board=store.leaderboard(rules.fingerprint(),10);
-            assertEquals(List.of(1,1,3),board.stream().map(LeaderboardEntry::rank).toList());
-            assertEquals(List.of(a,b,c),board.stream().map(e->e.round().roundId()).toList());
-            assertEquals(1,store.leaderboard(changed.fingerprint(),10).size());
+            // One player, four clears under two rule sets: one entry, the fastest, whatever its rules.
+            var board=store.leaderboard(10,0);
+            assertEquals(List.of(other),board.stream().map(e->e.round().roundId()).toList());
+            assertEquals(1,board.getFirst().rank()); assertEquals(1,store.leaderboardSize());
         }
     }
 
     @Test void uncertainUnknownFailedAbortedAndLegacyCompletionRemainHistoryButNeverMixIntoBoard() throws Exception {
-        try(var store=new SqliteRoundStore(database())) {
+        try(var store=new SqliteRoundStore(database(), "test")) {
             var rules=RulesConfig.defaults(); UUID uncertain=UUID.randomUUID(),unknown=UUID.randomUUID();
             create(store,uncertain,1,rules,true);finish(store,uncertain,1_000_000,true);
             create(store,unknown,2,rules,false);finish(store,unknown,1_000_000,false);
@@ -107,13 +107,13 @@ class ProgressHistoryStoreTest {
                 var after=snapshot(before,1,RoundPhase.SETTLING,before.participants(),result,false,1_000_000);
                 store.commit(new SnapshotWrite(round,0,1,RoundSnapshotCodec.encode(after),UUID.randomUUID(),"FINISH"));
             }
-            assertEquals(5,store.history(10,0).size());assertTrue(store.leaderboard(rules.fingerprint(),10).isEmpty());
+            assertEquals(5,store.history(10,0).size());assertTrue(store.leaderboard(10,0).isEmpty());
             assertEquals(4,store.latestHistoryBefore(5).orElseThrow().sequence());assertEquals(3,store.historyBySequence(3).orElseThrow().sequence());
         }
     }
 
     @Test void terminalFactsFreezeDespiteLaterCheckpointRenameAndProgressIsRejected() throws Exception {
-        try(var store=new SqliteRoundStore(database())) {
+        try(var store=new SqliteRoundStore(database(), "test")) {
             UUID round=UUID.randomUUID();create(store,round,1,RulesConfig.defaults(),false);
             store.recordProgress(progress(round,UUID.randomUUID(),Set.of("minecraft:story/mine_stone"),setA,true,100));
             finish(store,round,10_000_000,true);
@@ -129,7 +129,7 @@ class ProgressHistoryStoreTest {
 
     @Test void bookClaimsPersistLatestOnlyAndDeliveredClaimNeverBecomesPendingAgain() throws Exception {
         Path db=database();UUID older=UUID.randomUUID(),latest=UUID.randomUUID();
-        try(var store=new SqliteRoundStore(db)) {
+        try(var store=new SqliteRoundStore(db, "test")) {
             create(store,older,1,RulesConfig.defaults(),false);finish(store,older,1_000_000,true);
             create(store,latest,2,RulesConfig.defaults(),false);finish(store,latest,1_000_000,true);
             store.ensureAutomaticBookClaim(player,older,1,1);store.ensureAutomaticBookClaim(player,latest,1,1);
@@ -138,14 +138,14 @@ class ProgressHistoryStoreTest {
             assertTrue(store.ensureAutomaticBookClaim(player,latest,1,1).delivered());
             assertThrows(IllegalArgumentException.class,()->store.ensureAutomaticBookClaim(player,latest,2,1));
         }
-        try(var store=new SqliteRoundStore(db)) {
+        try(var store=new SqliteRoundStore(db, "test")) {
             var claim=store.latestAutomaticBookClaim(player).orElseThrow();assertEquals(latest,claim.roundId());assertTrue(claim.delivered());
         }
     }
 
     @Test void historyParticipantProgressAndClaimIntegrityCorruptionFailsReadOrReplay() throws Exception {
         Path db=database();UUID round=UUID.randomUUID();var write=progress(round,UUID.randomUUID(),Set.of(),setA,false,100);
-        try(var store=new SqliteRoundStore(db);var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
+        try(var store=new SqliteRoundStore(db, "test");var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
             create(store,round,1,RulesConfig.defaults(),false);store.recordProgress(write);finish(store,round,1_000_000,true);
             store.ensureAutomaticBookClaim(player,round,1,1);
             sql.execute("UPDATE history_rounds SET challenge_millis=999");assertThrows(SQLException.class,()->store.history(10,0));
@@ -156,29 +156,30 @@ class ProgressHistoryStoreTest {
     }
 
     @Test void activeRoundsNeverExposeSeedAndAllListQueriesEnforceBounds() throws Exception {
-        try(var store=new SqliteRoundStore(database())) {
+        try(var store=new SqliteRoundStore(database(), "test")) {
             UUID round=UUID.randomUUID();create(store,round,1,RulesConfig.defaults(),false);
             assertTrue(store.roundHistory(round).isEmpty());assertTrue(store.history(10,0).isEmpty());
             assertThrows(IllegalArgumentException.class,()->store.history(1001,0));
             assertThrows(IllegalArgumentException.class,()->store.participantRecords(round,1,-1));
             assertThrows(IllegalArgumentException.class,()->store.advancementIds(round,player,0,0));
-            assertThrows(IllegalArgumentException.class,()->store.leaderboard("bad",10));
+            assertThrows(IllegalArgumentException.class,()->store.leaderboard(1001,0));
+            assertThrows(IllegalArgumentException.class,()->store.leaderboard(10,-1));
         }
     }
 
     @Test void schemaThreeBackfillsExistingSnapshotsAndFailureRollsBackSchemaFourDdl() throws Exception {
         Path db=database();UUID round=UUID.randomUUID();
-        try(var store=new SqliteRoundStore(db)) {create(store,round,1,RulesConfig.defaults(),false);finish(store,round,1_000_000,true);}
+        try(var store=new SqliteRoundStore(db, "test")) {create(store,round,1,RulesConfig.defaults(),false);finish(store,round,1_000_000,true);}
         try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
-            for(String table:List.of("book_deliveries","round_advancements","advancement_sets","progress_events","participant_records","history_rounds"))sql.execute("DROP TABLE "+table);
+            for(String table:List.of("book_deliveries","round_finishers","history_revisions","history_originals","round_advancements","advancement_sets","progress_events","participant_records","history_rounds"))sql.execute("DROP TABLE IF EXISTS "+table);
             sql.execute("PRAGMA user_version=3");
         }
-        try(var store=new SqliteRoundStore(db)) {assertEquals(1,store.history(10,0).size());assertEquals(1,store.leaderboard(RulesConfig.defaults().fingerprint(),10).size());}
+        try(var store=new SqliteRoundStore(db, "test")) {assertEquals(1,store.history(10,0).size());assertEquals(1,store.leaderboard(10,0).size());}
         try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
-            for(String table:List.of("book_deliveries","round_advancements","advancement_sets","progress_events","participant_records","history_rounds"))sql.execute("DROP TABLE "+table);
+            for(String table:List.of("book_deliveries","round_finishers","history_revisions","history_originals","round_advancements","advancement_sets","progress_events","participant_records","history_rounds"))sql.execute("DROP TABLE IF EXISTS "+table);
             sql.execute("CREATE TABLE history_rounds(bad TEXT)");sql.execute("PRAGMA user_version=3");
         }
-        assertThrows(SQLException.class,()->new SqliteRoundStore(db));
+        assertThrows(SQLException.class,()->new SqliteRoundStore(db, "test"));
         try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement();var rows=sql.executeQuery("PRAGMA user_version")) {rows.next();assertEquals(3,rows.getInt(1));}
         try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement();var rows=sql.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE name='participant_records'")) {rows.next();assertEquals(0,rows.getInt(1));}
     }
@@ -190,7 +191,7 @@ class ProgressHistoryStoreTest {
         try {
             for (var driver : removed) DriverManager.deregisterDriver(driver);
             assertThrows(SQLException.class, () -> DriverManager.getConnection("jdbc:sqlite:" + database()));
-            try (var store = new SqliteRoundStore(database())) {
+            try (var store = new SqliteRoundStore(database(), "test")) {
                 assertTrue(store.latest().isEmpty());
                 create(store, UUID.randomUUID(), 1, RulesConfig.defaults(), false);
             }
@@ -199,7 +200,7 @@ class ProgressHistoryStoreTest {
 
     @Test void unknownWinnerHistoryStillValidatesItsOriginalTerminalCausalEvidence() throws Exception {
         Path db=database(); UUID round=UUID.randomUUID();
-        try (var store=new SqliteRoundStore(db);var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
+        try (var store=new SqliteRoundStore(db, "test");var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
             create(store,round,1,RulesConfig.defaults(),false);finish(store,round,1_000_000,false);
             assertFalse(store.roundHistory(round).orElseThrow().trustedWinner());
             sql.execute("UPDATE round_terminals SET first_dragon_id='00000000-0000-0000-0000-000000000000'");
@@ -208,7 +209,7 @@ class ProgressHistoryStoreTest {
     }
 
     @Test void everyListQueryKeepsAdvancementFingerprintChangesBoundedWithoutDroppingEvidence() throws Exception {
-        try(var store=new SqliteRoundStore(database())) {
+        try(var store=new SqliteRoundStore(database(), "test")) {
             UUID round=UUID.randomUUID(); create(store,round,1,RulesConfig.defaults(),false);
             for(int index=0;index<64;index++) assertEquals(CommitResult.APPLIED,store.recordProgress(
                     progress(round,UUID.randomUUID(),Set.of(),String.format("%064x",index),false,100)));
@@ -220,7 +221,7 @@ class ProgressHistoryStoreTest {
     }
 
     @Test void currentRoundRulesSeedAndSequenceCannotChangeInLiveOrLegacyFailedAbortedResults() throws Exception {
-        try (var store=new SqliteRoundStore(database())) {
+        try (var store=new SqliteRoundStore(database(), "test")) {
             long sequence=1;
             for (RoundResult result : Arrays.asList(null,new RoundResult(RoundResult.Kind.FAILED,null,"failed"),
                     new RoundResult(RoundResult.Kind.ABORTED,null,"admin stop"))) {
@@ -263,6 +264,6 @@ class ProgressHistoryStoreTest {
         var origin=known?Optional.of(new CombatOrigin(round,UUID.randomUUID(),new CombatActor(player,ParticipantRole.HUMAN_ACTIVE,1,0),AttackKind.MELEE,Optional.of(player),List.of())):Optional.<CombatOrigin>empty();
         var death=new CombatEvent(round,UUID.randomUUID(),UUID.randomUUID(),1,dragon,origin,CombatEvent.classify(round,origin),"minecraft:player",Optional.of(player),Optional.of(player),1,true,100);
         var settled=snapshot(before,1,RoundPhase.SETTLING,before.participants(),DragonDeathArbiter.adjudicate(before,death,dragon),before.timingUncertain(),nanos);
-        assertEquals(CommitResult.APPLIED,store.commitTerminal(new SnapshotWrite(round,0,1,RoundSnapshotCodec.encode(settled),UUID.randomUUID(),"FINISH"),new EvidenceWrite(round,death.eventId(),"COMBAT",CombatEventCodec.encode(death)),dragon));
+        assertEquals(CommitResult.APPLIED,store.commitTerminal(new SnapshotWrite(round,0,1,RoundSnapshotCodec.encode(settled),UUID.randomUUID(),"FINISH"),new EvidenceWrite(round,death.eventId(),"COMBAT",CombatEventCodec.encode(death)),dragon, null));
     }
 }

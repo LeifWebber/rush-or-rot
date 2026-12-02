@@ -1,11 +1,16 @@
 package dev.hardrush.persistence;
 
 import dev.hardrush.core.combat.CombatEventCodec;
+import dev.hardrush.core.record.FinisherLook;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Immutable original SETTLING snapshot and actual causal evidence, even after later checkpoints. */
-public record TerminalData(SnapshotWrite snapshot, EvidenceWrite evidence, UUID firstDragonId) {
+/**
+ * Immutable original SETTLING snapshot and actual causal evidence, even after later checkpoints.
+ *
+ * @param finisher the first dragon's killer's look at the blow; {@code null} when the platform captured none
+ */
+public record TerminalData(SnapshotWrite snapshot, EvidenceWrite evidence, UUID firstDragonId, FinisherLook finisher) {
     public TerminalData {
         Objects.requireNonNull(snapshot); Objects.requireNonNull(evidence); Objects.requireNonNull(firstDragonId);
     }

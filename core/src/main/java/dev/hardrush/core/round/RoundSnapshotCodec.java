@@ -16,7 +16,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 23;
+    static final int SCHEMA = 24;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -127,6 +127,23 @@ public final class RoundSnapshotCodec {
             // Schema 23: the order participants entered play, which the locator bar's colours follow.
             out.writeInt(snapshot.joinOrder().size());
             for (var id : snapshot.joinOrder()) writeUuid(out, id);
+            // Schema 24: the skins participants entered with, then the humans each killed while a monster.
+            var skinned = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+                    .filter(entry -> entry.getValue().skin() != null).toList();
+            out.writeInt(skinned.size());
+            for (var entry : skinned) {
+                var skin = entry.getValue().skin();
+                writeUuid(out, entry.getKey()); writeText(out, skin.value());
+                out.writeBoolean(skin.signature() != null);
+                if (skin.signature() != null) writeText(out, skin.signature());
+            }
+            var hunters = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+                    .filter(entry -> !entry.getValue().monsterKills().equals(MonsterKills.NONE)).toList();
+            out.writeInt(hunters.size());
+            for (var entry : hunters) {
+                writeUuid(out, entry.getKey());
+                out.writeInt(entry.getValue().monsterKills().count()); out.writeLong(entry.getValue().monsterKills().lastAtChallengeNanos());
+            }
             out.flush();
             if (bytes.size() > limit) throw new IllegalArgumentException("Snapshot exceeds size limit");
             // Schema 21: the heads, last and outside that limit, bounded by their number instead.
@@ -439,6 +456,31 @@ public final class RoundSnapshotCodec {
                 int entered = in.readInt();
                 if (entered < 0 || entered > players.size()) throw new IOException("Invalid join order count");
                 for (int i = 0; i < entered; i++) joinOrder.add(readUuid(in));
+            }
+            // Schemas 1–23 recorded no skins and no monster kills: every participant's are unknown and none.
+            if (schema >= 24) {
+                int skinned = in.readInt();
+                if (skinned < 0 || skinned > players.size()) throw new IOException("Invalid skin count");
+                var seen = new java.util.HashSet<UUID>();
+                for (int i = 0; i < skinned; i++) {
+                    UUID playerId = readUuid(in);
+                    Participant p = players.get(playerId);
+                    if (p == null || !seen.add(playerId)) throw new IOException("Skin for an unknown or repeated participant");
+                    String value = readText(in, PlayerSkin.MAX_BYTES);
+                    String signature = in.readBoolean() ? readText(in, PlayerSkin.MAX_BYTES) : null;
+                    players.put(playerId, p.withSkinSeen(new PlayerSkin(value, signature)));
+                }
+                int hunters = in.readInt();
+                if (hunters < 0 || hunters > players.size()) throw new IOException("Invalid monster kill tally count");
+                seen.clear();
+                for (int i = 0; i < hunters; i++) {
+                    UUID playerId = readUuid(in);
+                    Participant p = players.get(playerId);
+                    if (p == null || !seen.add(playerId)) throw new IOException("Monster kills for an unknown or repeated participant");
+                    var kills = new MonsterKills(in.readInt(), in.readLong());
+                    if (kills.equals(MonsterKills.NONE)) throw new IOException("Monster kill tally of a participant that killed none");
+                    players.put(playerId, p.withMonsterKills(kills));
+                }
             }
             // Schemas 1–20 predate trophies: nobody owns a head.
             // Read as written: the limit every schema had bounds what precedes the heads, never the heads with it.

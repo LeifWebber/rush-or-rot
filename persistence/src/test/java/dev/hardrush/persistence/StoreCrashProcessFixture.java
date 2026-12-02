@@ -18,7 +18,7 @@ public final class StoreCrashProcessFixture {
         Path database = Path.of(args[3]);
         var request = StorageFaultFixture.request(database, scenario);
         if (operation.equals("read")) {
-            try (var store = new SqliteRoundStore(database)) {
+            try (var store = new SqliteRoundStore(database, "test")) {
                 boolean committed = boundary == Boundary.HALT_AFTER_COMMIT;
                 StorageFaultFixture.verify(store, database, scenario, committed);
                 try (var sql = StorageFaultFixture.connection(store).createStatement();
@@ -29,7 +29,7 @@ public final class StoreCrashProcessFixture {
                 StorageFaultFixture.require(request.commit(store) == CommitResult.DUPLICATE, "second recovery is idempotent");
                 StorageFaultFixture.verify(store, database, scenario, true);
             }
-            try (var reopened = new SqliteRoundStore(database)) {
+            try (var reopened = new SqliteRoundStore(database, "test")) {
                 StorageFaultFixture.require(request.commit(reopened) == CommitResult.DUPLICATE, "reopen replay");
                 StorageFaultFixture.verify(reopened, database, scenario, true);
             }
@@ -38,7 +38,7 @@ public final class StoreCrashProcessFixture {
         }
         if (!operation.equals("write")) throw new IllegalArgumentException("Unknown operation " + operation);
         // Deliberately not a try-with-resources: every successful writer must die with SQLite open.
-        var store = new SqliteRoundStore(database);
+        var store = new SqliteRoundStore(database, "test");
         var connection = StorageFaultFixture.connection(store);
         try (var sql = connection.createStatement()) {
             sql.execute("PRAGMA wal_checkpoint(TRUNCATE)");

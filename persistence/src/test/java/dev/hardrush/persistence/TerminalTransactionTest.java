@@ -32,9 +32,9 @@ class TerminalTransactionTest {
     @Test void actualDeathAndStoppedSnapshotCommitTogetherThenReplayAcrossLaterCheckpointAndReopen() throws Exception {
         var death = death(true);
         var finish = finish(death, UUID.randomUUID());
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             create(store);
-            assertEquals(CommitResult.APPLIED, store.commitTerminal(finish, evidence(death), dragon));
+            assertEquals(CommitResult.APPLIED, store.commitTerminal(finish, evidence(death), dragon, null));
             var terminal = store.terminal(round).orElseThrow();
             assertEquals(death.observedNanoTime(), terminal.capturedNanos());
             assertEquals(dragon, terminal.firstDragonId());
@@ -45,12 +45,12 @@ class TerminalTransactionTest {
                     PauseReason.SETTLED, settled.challengeNanos(), 100, settled.participants(), false, false, settled.result());
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, 1, 2,
                     RoundSnapshotCodec.encode(later), UUID.randomUUID(), "TICK")));
-            assertEquals(CommitResult.DUPLICATE, store.commitTerminal(finish, evidence(death), dragon));
+            assertEquals(CommitResult.DUPLICATE, store.commitTerminal(finish, evidence(death), dragon, null));
             assertEquals(2, store.load(round).orElseThrow().version());
             assertEquals(1, store.terminal(round).orElseThrow().snapshot().newVersion());
         }
-        try (var store = new SqliteRoundStore(database)) {
-            assertEquals(CommitResult.DUPLICATE, store.commitTerminal(finish, evidence(death), dragon));
+        try (var store = new SqliteRoundStore(database, "test")) {
+            assertEquals(CommitResult.DUPLICATE, store.commitTerminal(finish, evidence(death), dragon, null));
             assertEquals(2, store.load(round).orElseThrow().version());
             assertEquals(1, store.evidence(round, "COMBAT", 10).size());
         }
@@ -58,24 +58,24 @@ class TerminalTransactionTest {
 
     @Test void terminalInsertFailureRollsBackEvidenceSnapshotAndEventAndAllowsIdenticalRetry() throws Exception {
         var death = death(true); var finish = finish(death, UUID.randomUUID());
-        try (var store = new SqliteRoundStore(database); var raw = raw(); var sql = raw.createStatement()) {
+        try (var store = new SqliteRoundStore(database, "test"); var raw = raw(); var sql = raw.createStatement()) {
             create(store);
             sql.execute("CREATE TRIGGER fail_terminal BEFORE INSERT ON round_terminals BEGIN SELECT RAISE(ABORT, 'injected'); END");
-            assertThrows(SQLException.class, () -> store.commitTerminal(finish, evidence(death), dragon));
+            assertThrows(SQLException.class, () -> store.commitTerminal(finish, evidence(death), dragon, null));
             assertEquals(0, store.load(round).orElseThrow().version());
             assertTrue(store.terminal(round).isEmpty());
             assertTrue(store.evidence(round, "COMBAT", 10).isEmpty());
             sql.execute("DROP TRIGGER fail_terminal");
-            assertEquals(CommitResult.APPLIED, store.commitTerminal(finish, evidence(death), dragon));
+            assertEquals(CommitResult.APPLIED, store.commitTerminal(finish, evidence(death), dragon, null));
         }
     }
 
     @Test void competingTerminalCannotReplaceResultAndDoesNotLeaveLosingEvidence() throws Exception {
         var first = death(true); var second = death(false);
-        try (var a = new SqliteRoundStore(database); var b = new SqliteRoundStore(database)) {
+        try (var a = new SqliteRoundStore(database, "test"); var b = new SqliteRoundStore(database, "test")) {
             create(a);
-            assertEquals(CommitResult.APPLIED, a.commitTerminal(finish(first, UUID.randomUUID()), evidence(first), dragon));
-            assertEquals(CommitResult.STALE, b.commitTerminal(finish(second, UUID.randomUUID()), evidence(second), dragon));
+            assertEquals(CommitResult.APPLIED, a.commitTerminal(finish(first, UUID.randomUUID()), evidence(first), dragon, null));
+            assertEquals(CommitResult.STALE, b.commitTerminal(finish(second, UUID.randomUUID()), evidence(second), dragon, null));
             assertEquals(first.eventId(), b.terminal(round).orElseThrow().evidence().eventId());
             assertEquals(1, b.evidence(round, "COMBAT", 10).size());
         }
@@ -83,8 +83,8 @@ class TerminalTransactionTest {
 
     @Test void unknownActualDeathHasDurableCompletionWithPendingWinner() throws Exception {
         var death = death(false);
-        try (var store = new SqliteRoundStore(database)) {
-            create(store); store.commitTerminal(finish(death, UUID.randomUUID()), evidence(death), dragon);
+        try (var store = new SqliteRoundStore(database, "test")) {
+            create(store); store.commitTerminal(finish(death, UUID.randomUUID()), evidence(death), dragon, null);
             var result = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload()).result();
             assertEquals(RoundResult.Kind.COMPLETED, result.kind()); assertNull(result.winner());
             assertTrue(result.reason().contains("PENDING_VERIFICATION"));
@@ -93,40 +93,40 @@ class TerminalTransactionTest {
 
     @Test void previouslyRecordedIdenticalEvidenceIsReusableButCollisionRejectsWithoutPartialTerminal() throws Exception {
         var death = death(true);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             create(store);
             assertEquals(CommitResult.APPLIED, store.recordEvidence(evidence(death)));
             var collision = new CombatEvent(round, death.eventId(), death.batchId(), death.sequence(), dragon,
                     Optional.empty(), CombatEvent.Attribution.PENDING_VERIFICATION, death.rawDamageType(),
                     death.rawDirectEntityId(), death.rawCausingEntityId(), death.appliedDamage(), true, death.observedNanoTime());
             assertThrows(EventCollisionException.class, () -> store.commitTerminal(
-                    finish(collision, UUID.randomUUID()), evidence(collision), dragon));
+                    finish(collision, UUID.randomUUID()), evidence(collision), dragon, null));
             assertTrue(store.terminal(round).isEmpty());
             assertEquals(0, store.load(round).orElseThrow().version());
-            assertEquals(CommitResult.APPLIED, store.commitTerminal(finish(death, UUID.randomUUID()), evidence(death), dragon));
+            assertEquals(CommitResult.APPLIED, store.commitTerminal(finish(death, UUID.randomUUID()), evidence(death), dragon, null));
             assertEquals(1, store.evidence(round, "COMBAT", 10).size());
         }
     }
 
     @Test void terminalEventCollidesWithOrdinarySnapshotReplayAndEveryChangedTerminalField() throws Exception {
         var death = death(true); var finish = finish(death, UUID.randomUUID());
-        try (var store = new SqliteRoundStore(database)) {
-            create(store); store.commitTerminal(finish, evidence(death), dragon);
+        try (var store = new SqliteRoundStore(database, "test")) {
+            create(store); store.commitTerminal(finish, evidence(death), dragon, null);
             assertThrows(EventCollisionException.class, () -> store.commit(finish));
             var changed = new CombatEvent(round, UUID.randomUUID(), death.batchId(), death.sequence(), dragon,
                     death.origin(), death.attribution(), death.rawDamageType(), death.rawDirectEntityId(),
                     death.rawCausingEntityId(), death.appliedDamage(), true, death.observedNanoTime());
-            assertThrows(EventCollisionException.class, () -> store.commitTerminal(finish, evidence(changed), dragon));
+            assertThrows(EventCollisionException.class, () -> store.commitTerminal(finish, evidence(changed), dragon, null));
             var differentPayload = new SnapshotWrite(round, 0, 1,
                     RoundSnapshotCodec.encode(settling(death, 300)), finish.eventId(), "FINISH");
-            assertThrows(EventCollisionException.class, () -> store.commitTerminal(differentPayload, evidence(death), dragon));
+            assertThrows(EventCollisionException.class, () -> store.commitTerminal(differentPayload, evidence(death), dragon, null));
         }
     }
 
     @Test void laterGenericCasCannotReplaceWinnerOrRestartChallengeTime() throws Exception {
         var death = death(true); var finish = finish(death, UUID.randomUUID());
-        try (var store = new SqliteRoundStore(database)) {
-            create(store); store.commitTerminal(finish, evidence(death), dragon);
+        try (var store = new SqliteRoundStore(database, "test")) {
+            create(store); store.commitTerminal(finish, evidence(death), dragon, null);
             var original = RoundSnapshotCodec.decode(finish.payload());
             for (var result : List.of(original.result(), new RoundResult(RoundResult.Kind.COMPLETED, null, "replaced"))) {
                 var changed = new RoundSnapshot(round, 1, 123, 2, original.rules(), RoundPhase.SETTLING,
@@ -141,15 +141,15 @@ class TerminalTransactionTest {
 
     @Test void mismatchedWinnerAndWrongEvidenceTagsAreRejectedBeforeAnyWrite() throws Exception {
         var death = death(false);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             create(store);
             var correct = settling(death, 250);
             var wrong = new RoundSnapshot(round, 1, 123, 1, correct.rules(), correct.phase(), correct.pauseReason(),
                     correct.challengeNanos(), correct.remainingPhaseNanos(), correct.participants(), false, false,
                     new RoundResult(RoundResult.Kind.COMPLETED, player, "invented winner"));
             assertThrows(IllegalArgumentException.class, () -> store.commitTerminal(new SnapshotWrite(round, 0, 1,
-                    RoundSnapshotCodec.encode(wrong), UUID.randomUUID(), "FINISH"), evidence(death), dragon));
-            assertThrows(IllegalArgumentException.class, () -> store.commitTerminal(finish(death, UUID.randomUUID()), evidence(death), UUID.randomUUID()));
+                    RoundSnapshotCodec.encode(wrong), UUID.randomUUID(), "FINISH"), evidence(death), dragon, null));
+            assertThrows(IllegalArgumentException.class, () -> store.commitTerminal(finish(death, UUID.randomUUID()), evidence(death), UUID.randomUUID(), null));
             assertEquals(0, store.load(round).orElseThrow().version()); assertTrue(store.terminal(round).isEmpty());
             assertTrue(store.evidence(round, "COMBAT", 10).isEmpty());
         }
@@ -157,38 +157,38 @@ class TerminalTransactionTest {
 
     @Test void nativeWriteLockFailureDoesNotExposeTerminalAndCanRetry() throws Exception {
         var death = death(true); var finish = finish(death, UUID.randomUUID());
-        try (var store = new SqliteRoundStore(database, 30); var lock = raw(); var sql = lock.createStatement()) {
+        try (var store = new SqliteRoundStore(database, 30, "test"); var lock = raw(); var sql = lock.createStatement()) {
             create(store); sql.execute("BEGIN IMMEDIATE");
-            var failure = assertThrows(SQLException.class, () -> store.commitTerminal(finish, evidence(death), dragon));
+            var failure = assertThrows(SQLException.class, () -> store.commitTerminal(finish, evidence(death), dragon, null));
             assertTrue(failure.getMessage().contains("SQLITE_BUSY"));
             assertTrue(store.terminal(round).isEmpty()); assertTrue(store.evidence(round, "COMBAT", 10).isEmpty());
             sql.execute("ROLLBACK");
-            assertEquals(CommitResult.APPLIED, store.commitTerminal(finish, evidence(death), dragon));
+            assertEquals(CommitResult.APPLIED, store.commitTerminal(finish, evidence(death), dragon, null));
         }
     }
 
     @Test void terminalSnapshotOrCausalPayloadTamperingFailsReadsAndReplay() throws Exception {
         var death = death(true); var finish = finish(death, UUID.randomUUID());
-        try (var store = new SqliteRoundStore(database); var raw = raw(); var sql = raw.createStatement()) {
-            create(store); store.commitTerminal(finish, evidence(death), dragon);
+        try (var store = new SqliteRoundStore(database, "test"); var raw = raw(); var sql = raw.createStatement()) {
+            create(store); store.commitTerminal(finish, evidence(death), dragon, null);
             sql.execute("UPDATE round_terminals SET first_dragon_id='00000000-0000-0000-0000-000000000000'");
             assertThrows(SQLException.class, () -> store.terminal(round));
-            assertThrows(SQLException.class, () -> store.commitTerminal(finish, evidence(death), dragon));
+            assertThrows(SQLException.class, () -> store.commitTerminal(finish, evidence(death), dragon, null));
         }
     }
 
     @Test void schemaTwoMigratesWithoutChangingExistingSnapshotAndFailedMigrationPreservesVersion() throws Exception {
-        try (var store = new SqliteRoundStore(database)) { create(store); }
+        try (var store = new SqliteRoundStore(database, "test")) { create(store); }
         try (var raw = raw(); var sql = raw.createStatement()) {
             sql.execute("DROP TABLE round_terminals"); sql.execute("PRAGMA user_version=2");
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertEquals(0, store.load(round).orElseThrow().version()); assertTrue(store.terminal(round).isEmpty());
         }
         try (var raw = raw(); var sql = raw.createStatement()) {
             sql.execute("PRAGMA user_version=2");
         }
-        assertThrows(SQLException.class, () -> new SqliteRoundStore(database));
+        assertThrows(SQLException.class, () -> new SqliteRoundStore(database, "test"));
         try (var raw = raw(); var sql = raw.createStatement(); var rows = sql.executeQuery("PRAGMA user_version")) {
             assertTrue(rows.next()); assertEquals(2, rows.getInt(1));
         }
@@ -196,11 +196,11 @@ class TerminalTransactionTest {
 
     @Test void migratedLegacyResultCannotBeReplacedOrAssignedInventedCausalEvidence() throws Exception {
         var death = death(true); var finish = finish(death, UUID.randomUUID());
-        try (var store = new SqliteRoundStore(database)) { create(store); store.commit(finish); }
+        try (var store = new SqliteRoundStore(database, "test")) { create(store); store.commit(finish); }
         try (var raw = raw(); var sql = raw.createStatement()) {
             sql.execute("DROP TABLE round_terminals"); sql.execute("PRAGMA user_version=2");
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertTrue(store.terminal(round).isEmpty(), "Migration must not invent original combat evidence");
             var original = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
             var replaced = new RoundSnapshot(round, 1, 123, 2, original.rules(), RoundPhase.SETTLING, PauseReason.SETTLED,
@@ -211,7 +211,7 @@ class TerminalTransactionTest {
             var retried = new RoundSnapshot(round, 1, 123, 2, original.rules(), RoundPhase.SETTLING, PauseReason.SETTLED,
                     original.challengeNanos(), 0, original.participants(), false, false, original.result());
             assertEquals(CommitResult.STALE, store.commitTerminal(new SnapshotWrite(round, 1, 2,
-                    RoundSnapshotCodec.encode(retried), UUID.randomUUID(), "FINISH"), evidence(death), dragon));
+                    RoundSnapshotCodec.encode(retried), UUID.randomUUID(), "FINISH"), evidence(death), dragon, null));
             assertTrue(store.evidence(round, "COMBAT", 10).isEmpty());
         }
     }

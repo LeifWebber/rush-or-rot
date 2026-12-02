@@ -32,6 +32,7 @@ import dev.hardrush.core.record.ProgressWrite;
 import dev.hardrush.core.record.RoundHistory;
 import dev.hardrush.core.record.ParticipantRecord;
 import dev.hardrush.core.record.LeaderboardEntry;
+import dev.hardrush.core.round.PlayerSkin;
 import dev.hardrush.core.record.BookClaim;
 import dev.hardrush.core.record.AdminAudit;
 import dev.hardrush.core.record.HistoryRevision;
@@ -95,6 +96,7 @@ public final class RoundSession implements AutoCloseable {
     private final Map<UUID, ConnectionReport> queuedConnections = new LinkedHashMap<>();
     // Assigned and used only by the single IO worker.
     private SqliteRoundStore store;
+    private final String modVersion;
     private State state = State.OPENING;
     private RoundEngine engine;
     private RulesConfig nextRules;
@@ -130,6 +132,7 @@ public final class RoundSession implements AutoCloseable {
     private volatile Throwable evidenceFailure;
     private CombatEvent terminalCandidate;
     private UUID firstDragonId;
+    private dev.hardrush.core.record.FinisherLook terminalFinisher;
     private boolean terminalQueued;
     private final Map<UUID, Map<UUID, RoundDeath>> deathBatches = new LinkedHashMap<>();
     private record DeathIdentity(int life, int deployment) {}
@@ -173,11 +176,21 @@ public final class RoundSession implements AutoCloseable {
         this(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage, () -> null);
     }
 
-    /** serverDifficulty is read when each new round is created; null keeps the stored rule (e.g. peaceful servers). */
     public RoundSession(Path database, MonotonicClock clock, Executor callbacks,
             BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
             Supplier<Difficulty> serverDifficulty) {
+        this(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage, serverDifficulty, "unversioned");
+    }
+
+    /**
+     * serverDifficulty is read when each new round is created; null keeps the stored rule (e.g. peaceful servers).
+     * modVersion is recorded with each settled round; the caller supplies it so the session never needs a loader.
+     */
+    public RoundSession(Path database, MonotonicClock clock, Executor callbacks,
+            BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
+            Supplier<Difficulty> serverDifficulty, String modVersion) {
         Objects.requireNonNull(database);
+        this.modVersion = Objects.requireNonNull(modVersion);
         this.serverDifficulty = Objects.requireNonNull(serverDifficulty);
         // The first round may be created on the IO thread; sample the server once on the owner thread.
         this.firstRoundDifficulty = serverDifficulty.get();
@@ -205,7 +218,7 @@ public final class RoundSession implements AutoCloseable {
     }
 
     private Loaded open(Path database) throws Exception {
-        store = new SqliteRoundStore(database);
+        store = new SqliteRoundStore(database, modVersion);
         var pending = store.loadPendingRules();
         RulesConfig rules = pending.isPresent()
                 ? RulesConfig.decode(new String(pending.get(), StandardCharsets.UTF_8)).forNewRound()
@@ -293,8 +306,11 @@ public final class RoundSession implements AutoCloseable {
         return terminalCandidate == null ? Optional.empty() : Optional.of(terminalCandidate.batchId());
     }
 
-    /** Called only after the platform verifies the native first dragon and its irreversible death. */
-    public void captureDragonDeath(CombatEvent event, UUID dragonId) {
+    /**
+     * Called only after the platform verifies the native first dragon and its irreversible death. {@code finisher} is the
+     * killer's look at the blow, recorded with the terminal; {@code null} when not captured.
+     */
+    public void captureDragonDeath(CombatEvent event, UUID dragonId, dev.hardrush.core.record.FinisherLook finisher) {
         Objects.requireNonNull(event); Objects.requireNonNull(dragonId);
         if (stopping || adminBoundary != null || shutdownBoundary != null || state != State.OPEN || !adaptersReady || terminalCandidate != null
                 || !event.roundId().equals(engine.committed().roundId())
@@ -306,6 +322,7 @@ public final class RoundSession implements AutoCloseable {
         DragonDeathArbiter.adjudicate(engine.committed(), event, dragonId);
         terminalCandidate = event;
         firstDragonId = dragonId;
+        terminalFinisher = finisher;
     }
 
     /**
@@ -570,6 +587,7 @@ public final class RoundSession implements AutoCloseable {
         engine = RoundEngine.create(next.roundId(), next.sequence(), next.seed(), next.rules(), this::engineTime);
         terminalCandidate = null;
         firstDragonId = null;
+        terminalFinisher = null;
         terminalQueued = false;
         deathBatches.clear();
         capturedDeaths.clear();
@@ -727,8 +745,9 @@ public final class RoundSession implements AutoCloseable {
     public CompletableFuture<Optional<RoundHistory>> latestHistoryBefore(long sequence) {
         return query(() -> store.latestHistoryBefore(sequence));
     }
-    public CompletableFuture<List<LeaderboardEntry>> leaderboard(String fingerprint, int limit) {
-        return query(() -> store.leaderboard(fingerprint, limit));
+    /** A page of the server's single fastest-clear board. */
+    public CompletableFuture<List<LeaderboardEntry>> leaderboard(int limit, int offset) {
+        return query(() -> store.leaderboard(limit, offset));
     }
     public CompletableFuture<List<ParticipantRecord>> participants(UUID roundId, int limit, int offset) {
         return query(() -> store.participantRecords(roundId, limit, offset));
@@ -898,7 +917,7 @@ public final class RoundSession implements AutoCloseable {
                 throw new java.io.IOException("原数据库缺失或不是普通文件，拒绝重新建库");
             }
             if (store != null) { store.close(); store = null; }
-            store = new SqliteRoundStore(database);
+            store = new SqliteRoundStore(database, modVersion);
             store.checkIntegrity();
             var data = store.latest().orElseThrow(() -> new IllegalStateException("原数据库没有轮次快照"));
             var durable = RoundSnapshotCodec.decode(data.payload());
@@ -942,7 +961,7 @@ public final class RoundSession implements AutoCloseable {
         events.clear(); queuedOnce.clear(); queuedConnections.clear(); queuedDamage.clear(); damageCoins.clear(); openRuns.clear();
         requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear();
         clearTotemSaves();
-        terminalCandidate = null; firstDragonId = null; terminalQueued = false;
+        terminalCandidate = null; firstDragonId = null; terminalFinisher = null; terminalQueued = false;
         evidenceFailure = null; failureBoundary = null; adminBoundary = null;
         recoveringCountdown = false; adaptersReady = false; unsupportedPhase = true;
         lastCheckpointNanos = clock.nanoTime();
@@ -1145,10 +1164,14 @@ public final class RoundSession implements AutoCloseable {
     }
     /** Guard and round tag are checked at acceptance; late completion is reconciled before any start. */
     public void requestAssembly(UUID roundId, UUID playerId, String name, boolean ready, Consumer<Reply> reply) {
+        requestAssembly(roundId, playerId, name, null, ready, reply);
+    }
+    /** As above; {@code skin} is the player's skin as it registers, recorded with the round, {@code null} when unknown. */
+    public void requestAssembly(UUID roundId, UUID playerId, String name, PlayerSkin skin, boolean ready, Consumer<Reply> reply) {
         if (ready && assemblyGuard != null && !assemblyGuard.test(playerId)) {
             reply.accept(new Reply(false, "请在档案核验完成后主动站入集结区。")); return;
         }
-        requestAction(() -> engine.proposeAssembly(UUID.randomUUID(), roundId, playerId, name, ready), result ->
+        requestAction(() -> engine.proposeAssembly(UUID.randomUUID(), roundId, playerId, name, skin, ready), result ->
                 reply.accept(result.success() && ready && assemblyGuard != null && !assemblyGuard.test(playerId)
                         ? Reply.refused(Refusal.LEFT_ASSEMBLY, "登记期间已离开集结区，本次准备已失效。") : result),
                 ready ? "已准备，离开集结区可取消。" : "已取消准备。");
@@ -1184,7 +1207,12 @@ public final class RoundSession implements AutoCloseable {
     }
 
     public void requestJoin(UUID playerId, String name, Consumer<Reply> reply) {
-        requestAction(() -> engine.proposeAdmissionJoin(UUID.randomUUID(), playerId, name), reply, "已加入本轮。");
+        requestJoin(playerId, name, null, reply);
+    }
+
+    /** {@code skin} is the player's skin as it joins, recorded with the round; {@code null} when unknown. */
+    public void requestJoin(UUID playerId, String name, PlayerSkin skin, Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeAdmissionJoin(UUID.randomUUID(), playerId, name, skin), reply, "已加入本轮。");
     }
 
     public void requestReady(UUID playerId, boolean ready, Consumer<Reply> reply) {
@@ -1675,7 +1703,9 @@ public final class RoundSession implements AutoCloseable {
                 RoundSnapshotCodec.encode(after), transition.eventId(), transition.eventType());
         if (transition.before().result() == null && transition.after().result() != null && terminalCandidate != null) {
             return store.commitTerminal(write, new EvidenceWrite(terminalCandidate.roundId(), terminalCandidate.eventId(),
-                    "COMBAT", CombatEventCodec.encode(terminalCandidate)), firstDragonId);
+                    "COMBAT", CombatEventCodec.encode(terminalCandidate)), firstDragonId,
+                    // Only the winner's look is kept: a kill the arbiter credited to nobody has no finisher to show.
+                    terminalFinisher != null && terminalFinisher.playerId().equals(after.result().winner()) ? terminalFinisher : null);
         }
         return store.commit(write);
     }

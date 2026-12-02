@@ -3,9 +3,16 @@ package dev.hardrush.core.record;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.RoundResult;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+/**
+ * A settled round as the records currently tell it: its original result, or the latest administrator revision of it.
+ *
+ * @param trustedWinner the winner is established: either the first-dragon evidence attributed the kill to them (and an
+ *                      administrator may have verified it), or an administrator corrected the result to name them
+ */
 public record RoundHistory(UUID roundId, long sequence, long seed, RulesConfig rules, RoundResult result,
                            long challengeNanos, boolean timingUncertain, boolean trustedWinner,
                            long edition, Set<String> advancementSetFingerprints) {
@@ -18,7 +25,13 @@ public record RoundHistory(UUID roundId, long sequence, long seed, RulesConfig r
         }
     }
     public long challengeMillis() { return challengeNanos / 1_000_000; }
-    public String rulesFingerprint() { return rules.fingerprint(); }
+
+    /** The champion of this round: a completion's winner once established, whatever its timing. */
+    public Optional<UUID> effectiveWinner() {
+        return trustedWinner && result.winner() != null ? Optional.of(result.winner()) : Optional.empty();
+    }
+
+    /** A time for the fastest-clear board: an established winner whose timing is not in doubt. */
     public boolean leaderboardEligible() {
         return result.kind() == RoundResult.Kind.COMPLETED && result.winner() != null && trustedWinner && !timingUncertain;
     }

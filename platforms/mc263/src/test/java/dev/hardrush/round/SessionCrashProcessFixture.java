@@ -86,7 +86,7 @@ public final class SessionCrashProcessFixture {
         check(!committed.cleanShutdown(), "Writer is dirty at the forced boundary");
         verifyBoundary(committed, boundary);
         Files.write(companion(database, "durable"), RoundSnapshotCodec.encode(committed));
-        try (var store = new SqliteRoundStore(database)) { verifyRecords(store, committed, boundary); }
+        try (var store = new SqliteRoundStore(database, "test")) { verifyRecords(store, committed, boundary); }
         Path marker = companion(database, "ready");
         Path pendingMarker = companion(database, "ready.pending");
         Files.writeString(pendingMarker, boundary + ":" + ProcessHandle.current().pid());
@@ -100,7 +100,7 @@ public final class SessionCrashProcessFixture {
     private void recover(Path database, String boundary) throws Exception {
         byte[] durableBytes = Files.readAllBytes(companion(database, "durable"));
         var durable = RoundSnapshotCodec.decode(durableBytes);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             check(Arrays.equals(durableBytes, store.latest().orElseThrow().payload()), "Killed writer's WAL commit survives exactly");
             verifyIntegrity(database);
             verifyRecords(store, durable, boundary);
@@ -141,7 +141,7 @@ public final class SessionCrashProcessFixture {
                 equal(restored.remainingPhaseNanos(), session.view().orElseThrow().remainingPhaseNanos(), "Phase remainder is frozen");
                 check(!session.mutationPending(), "Quarantine did not schedule writes or duplicate rewards");
             }
-            try (var store = new SqliteRoundStore(database)) {
+            try (var store = new SqliteRoundStore(database, "test")) {
                 check(Arrays.equals(durableBytes, store.latest().orElseThrow().payload()), "Quarantine close preserves original crash evidence");
                 verifyRecords(store, durable, boundary);
             }
@@ -157,7 +157,7 @@ public final class SessionCrashProcessFixture {
                 .replaceAll("(?m)^combat\\.coin\\.creeperUnlock=.*\n", ""));
         var initial = new RoundSnapshot(ROUND, 3, 12345, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 100, 0, Map.of(HUNTER, hunter, VICTIM, victim, WINNER, winner), true, false, null);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             equal(CommitResult.APPLIED, store.commit(new SnapshotWrite(ROUND, -1, 0,
                     RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "FAULT_TEST_SEED")), "Initial fixture stored");
         }
@@ -182,7 +182,7 @@ public final class SessionCrashProcessFixture {
                 new CombatActor(WINNER, ParticipantRole.HUMAN_ACTIVE, 1, 0), AttackKind.MELEE, Optional.of(WINNER), List.of());
         var death = new CombatEvent(ROUND, UUID.randomUUID(), UUID.randomUUID(), 2, DRAGON, Optional.of(origin),
                 CombatEvent.Attribution.HUMAN, "minecraft:player_attack", Optional.of(WINNER), Optional.of(WINNER), 1, true, clock.get());
-        session.captureDragonDeath(death, DRAGON);
+        session.captureDragonDeath(death, DRAGON, null);
         session.finishDamageBatch(ROUND, death.batchId());
     }
 
@@ -218,17 +218,17 @@ public final class SessionCrashProcessFixture {
             equal(durable.challengeNanos(), history.challengeNanos(), "Final duration stays frozen");
             check(history.trustedWinner() && history.leaderboardEligible(), "Already committed certain terminal keeps its proven historical ranking");
             equal(1, store.history(10, 0).size(), "Exactly one history row");
-            equal(1, store.leaderboard(durable.rules().fingerprint(), 10).size(), "Exactly one trusted leaderboard row");
+            equal(1, store.leaderboard(10, 0).size(), "Exactly one trusted leaderboard row");
         } else {
             check(store.terminal(ROUND).isEmpty() && store.history(10, 0).isEmpty(), "No invented terminal or history");
-            check(store.leaderboard(durable.rules().fingerprint(), 10).isEmpty(), "Active uncertain state cannot rank");
+            check(store.leaderboard(10, 0).isEmpty(), "Active uncertain state cannot rank");
         }
     }
 
     private RoundSnapshot awaitDurable(Path database, long version) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
         while (System.nanoTime() < deadline) {
-            try (var store = new SqliteRoundStore(database)) {
+            try (var store = new SqliteRoundStore(database, "test")) {
                 var value = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                 if (value.version() == version) return value;
                 check(value.version() < version, "Writer unexpectedly committed another version");

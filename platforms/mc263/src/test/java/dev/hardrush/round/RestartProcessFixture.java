@@ -55,7 +55,7 @@ public final class RestartProcessFixture {
         var rules = new RulesConfig(defaults.schemaVersion(), defaults.mode(), defaults.minecraftVersion(),
                 defaults.difficulty(), defaults.generationRule(), defaults.combatValues(),
                 2_000, 4_000, 1_000);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             equal(CommitResult.APPLIED, store.savePendingRules(rules.encode().getBytes(StandardCharsets.UTF_8),
                     UUID.randomUUID(), "restart-fixture"), "Bootstrap rules committed");
         }
@@ -131,7 +131,7 @@ public final class RestartProcessFixture {
             clock.addAndGet(nanos(100)); // A slow platform stop drain must not move the captured boundary.
             session.close();
             equal(RoundSession.State.CLOSED, session.state(), "Writer session closed normally");
-            try (var store = new SqliteRoundStore(database)) {
+            try (var store = new SqliteRoundStore(database, "test")) {
                 var stopped = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                 equal(phase, stopped.phase(), "Normal stop retains phase");
                 equal(boundary.challengeNanos(), stopped.challengeNanos(), "Stop challenge excludes platform drain");
@@ -147,7 +147,7 @@ public final class RestartProcessFixture {
     private void recover(Path database, RoundPhase phase) throws Exception {
         var stopped = RoundSnapshotCodec.decode(Files.readAllBytes(companion(database, "stopped")));
         var previous = RoundSnapshotCodec.decode(Files.readAllBytes(companion(database, "previous")));
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             equal(stopped, RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()), "Separate process sees exact stopped snapshot");
             verifyHistory(store, previous, stopped);
         }
@@ -226,7 +226,7 @@ public final class RestartProcessFixture {
             clock.addAndGet(nanos(100));
             session.close();
         } finally { session.close(); }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             check(saved.cleanShutdown() && !saved.timingUncertain(), "Recovered session also stops normally");
             verifyHistory(store, previous, stopped, false);
@@ -353,7 +353,7 @@ public final class RestartProcessFixture {
         var lethal = new CombatEvent(round, UUID.randomUUID(), UUID.randomUUID(), 1, dragon, Optional.of(origin),
                 CombatEvent.Attribution.HUMAN, "minecraft:player_attack", Optional.of(PLAYER), Optional.of(PLAYER),
                 1, true, clock.get());
-        session.captureDragonDeath(lethal, dragon);
+        session.captureDragonDeath(lethal, dragon, null);
         session.finishDamageBatch(round, lethal.batchId());
         idle(session);
         check(snapshot(session).result() != null, "Actual terminal transaction produced result");

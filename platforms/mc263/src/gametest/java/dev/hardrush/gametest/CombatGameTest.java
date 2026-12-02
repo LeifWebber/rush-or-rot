@@ -53,7 +53,7 @@ public final class CombatGameTest {
                 0, 0, Map.of(player.getUUID(), new dev.hardrush.core.round.Participant(player.getUUID(), player.getScoreboardName(),
                     ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)), true, false, null);
         var seeded = java.util.concurrent.CompletableFuture.runAsync(() -> {
-            try (var store = new dev.hardrush.persistence.SqliteRoundStore(database)) {
+            try (var store = new dev.hardrush.persistence.SqliteRoundStore(database, "gametest")) {
                 store.savePendingRules(rules.encode().getBytes(java.nio.charset.StandardCharsets.UTF_8), UUID.randomUUID(), "native-terminal-fixture");
                 store.commit(new dev.hardrush.persistence.SnapshotWrite(snapshot.roundId(), -1, 0,
                         dev.hardrush.core.round.RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL"));
@@ -147,7 +147,7 @@ public final class CombatGameTest {
                         var verified = dev.hardrush.round.RoundRuntime.verifiedFirstDragon(bundle[0], event);
                         if (verified.isPresent()) {
                             lethal[0] = event;
-                            session[0].captureDragonDeath(event, verified.orElseThrow());
+                            session[0].captureDragonDeath(event, verified.orElseThrow(), null);
                         }
                     })) {
                         player.attack(first[0].head);
@@ -166,7 +166,7 @@ public final class CombatGameTest {
                     test.assertValueEqual(settled.result().winner(), player.getUUID(), "The actual human attack owns the stored winner");
                     try { session[0].close(); } catch (Exception error) { throw new IllegalStateException(error); }
                     checked[0] = java.util.concurrent.CompletableFuture.runAsync(() -> {
-                        try (var store = new dev.hardrush.persistence.SqliteRoundStore(database)) {
+                        try (var store = new dev.hardrush.persistence.SqliteRoundStore(database, "gametest")) {
                             test.assertTrue(store.terminal(snapshot.roundId()).isPresent(), "One unique terminal is persisted for the native round");
                             var evidence = store.evidence(snapshot.roundId(), "COMBAT", 10);
                             test.assertValueEqual(evidence.size(), 1, "The same atomic terminal transaction stores one lethal evidence record");

@@ -37,7 +37,7 @@ final class TerminalSessionTest {
             session.tick(); // Pending checkpoint must finish before terminal CAS.
             clock.set(TimeUnit.SECONDS.toNanos(7));
             var lethal = lethal(original.roundId(), clock.get());
-            session.captureDragonDeath(lethal, dragon);
+            session.captureDragonDeath(lethal, dragon, null);
             session.captureDeath(lethal.roundId(), player, 1, 0, lethal.batchId(), Optional.empty(), false);
             session.finishDamageBatch(lethal.roundId(), lethal.batchId());
             assertTrue(session.competitionLocked(), "New attacks are blocked at the lethal callback");
@@ -47,7 +47,7 @@ final class TerminalSessionTest {
             assertEquals(TimeUnit.SECONDS.toNanos(7), session.view().orElseThrow().challengeNanos());
             assertEquals(player, session.snapshot().orElseThrow().result().winner());
             assertEquals(ParticipantRole.HUMAN_RESPAWNING, session.snapshot().orElseThrow().participants().get(player).role());
-            session.captureDragonDeath(lethal(original.roundId(), clock.get()), dragon);
+            session.captureDragonDeath(lethal(original.roundId(), clock.get()), dragon, null);
             assertFalse(session.mutationPending(), "Repeated lethal callbacks cannot overwrite terminal result");
             session.tick();
             pump(callbacks, () -> !session.mutationPending());
@@ -67,7 +67,7 @@ final class TerminalSessionTest {
             session.rotationReady(original.roundId());
             assertEquals(next.roundId(), session.snapshot().orElseThrow().roundId());
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertTrue(store.terminal(original.roundId()).isPresent());
             assertEquals(1, store.evidence(original.roundId(), "COMBAT", 10).size());
             var old = RoundSnapshotCodec.decode(store.load(original.roundId()).orElseThrow().payload());
@@ -86,7 +86,7 @@ final class TerminalSessionTest {
              var lock = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = lock.createStatement()) {
             sql.execute("BEGIN IMMEDIATE");
             var death = lethal(original.roundId(), clock.get());
-            session.captureDragonDeath(death, dragon);
+            session.captureDragonDeath(death, dragon, null);
             session.finishDamageBatch(death.roundId(), death.batchId());
             pump(callbacks, () -> session.state() == RoundSession.State.FAILED);
             assertNull(session.snapshot().orElseThrow().result());
@@ -95,7 +95,7 @@ final class TerminalSessionTest {
             assertEquals(original.roundId(), session.snapshot().orElseThrow().roundId());
             sql.execute("ROLLBACK");
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertTrue(store.terminal(original.roundId()).isEmpty());
             assertTrue(store.evidence(original.roundId(), "COMBAT", 10).isEmpty());
             assertFalse(RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).cleanShutdown());
@@ -133,7 +133,7 @@ final class TerminalSessionTest {
             session.onOnline(player, "Human", true);
             pump(callbacks, () -> !session.mutationPending());
             clock.set(TimeUnit.SECONDS.toNanos(3));
-            session.captureDragonDeath(lethal(original.roundId(), clock.get()), dragon);
+            session.captureDragonDeath(lethal(original.roundId(), clock.get()), dragon, null);
             session.finishDamageBatch(original.roundId(), session.terminalBatchId().orElseThrow());
             pump(callbacks, () -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
             var after = lethal(original.roundId(), clock.get());
@@ -142,7 +142,7 @@ final class TerminalSessionTest {
             pump(callbacks, () -> !session.mutationPending());
         }
         for (var callback : callbacks) callback.run();
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             var stored = store.evidence(original.roundId(), "COMBAT", 10).stream().map(EvidenceWrite::eventId).toList();
             assertTrue(stored.contains(running[0]), "Evidence before the result is stored");
             assertFalse(stored.contains(settled[0]), "Evidence after the committed result is not stored");
@@ -158,13 +158,13 @@ final class TerminalSessionTest {
         session.onOnline(player, "Human", true);
         pump(callbacks, () -> !session.mutationPending());
         clock.set(TimeUnit.SECONDS.toNanos(3));
-        session.captureDragonDeath(lethal(original.roundId(), clock.get()), dragon);
+        session.captureDragonDeath(lethal(original.roundId(), clock.get()), dragon, null);
         clock.set(TimeUnit.SECONDS.toNanos(4));
         session.prepareStop();
         clock.set(TimeUnit.SECONDS.toNanos(100)); // Platform IO drain happens after the fixed shutdown boundary.
         session.close();
         for (var callback : callbacks) callback.run();
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertTrue(saved.cleanShutdown());
             assertEquals(TimeUnit.SECONDS.toNanos(3), saved.challengeNanos());
@@ -184,7 +184,7 @@ final class TerminalSessionTest {
             pump(callbacks, () -> !session.mutationPending());
             clock.set(100);
             var death = lethal(original.roundId(), clock.get());
-            session.captureDragonDeath(death, dragon);
+            session.captureDragonDeath(death, dragon, null);
             clock.set(101);
             session.onOnline(player, "Human", false);
             session.tick();
@@ -209,13 +209,13 @@ final class TerminalSessionTest {
         pump(callbacks, () -> !session.mutationPending());
         clock.set(TimeUnit.SECONDS.toNanos(3));
         var death = lethal(original.roundId(), clock.get());
-        session.captureDragonDeath(death, dragon);
+        session.captureDragonDeath(death, dragon, null);
         session.captureDeath(death.roundId(), player, 1, 0, death.batchId(), Optional.empty(), false);
         session.prepareStop();
         clock.set(TimeUnit.SECONDS.toNanos(100));
         session.adapterFailure("world save failed", new IllegalStateException("fixture"));
         session.close();
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertFalse(saved.cleanShutdown(), "Platform failure must not create a clean recovery marker");
             assertEquals(TimeUnit.SECONDS.toNanos(3), saved.challengeNanos());
@@ -234,7 +234,7 @@ final class TerminalSessionTest {
                 result == null ? 0 : 123_000_000, remaining,
                 Map.of(player, new Participant(player, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)),
                 true, false, result);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             store.savePendingRules(rules.encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             store.commit(new SnapshotWrite(snapshot.roundId(), -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL"));
         }

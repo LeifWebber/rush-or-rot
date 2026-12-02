@@ -30,7 +30,7 @@ class SqliteRoundStoreTest {
     @Test
     void snapshotCommitUsesVersionsAndLatestTracksCreationRatherThanLateOldCheckpoints() throws Exception {
         UUID otherRound = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertTrue(store.latest().isEmpty());
             assertEquals(CommitResult.STALE, store.commit(write(round, 0, "future")));
             assertTrue(store.load(round).isEmpty());
@@ -57,7 +57,7 @@ class SqliteRoundStoreTest {
     void identicalEventsReplayAfterLaterCommitsButEventCollisionsRejectEveryChangedField() throws Exception {
         UUID event = UUID.randomUUID();
         var initial = new SnapshotWrite(round, -1, 0, bytes("initial"), event, "ROUND_CREATED");
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertEquals(CommitResult.APPLIED, store.commit(initial));
             store.commit(write(round, 0, "later"));
             assertEquals(CommitResult.DUPLICATE, store.commit(initial));
@@ -78,7 +78,7 @@ class SqliteRoundStoreTest {
         UUID existingOperation = UUID.randomUUID();
         UUID newOperation = UUID.randomUUID();
         UUID failedEvent = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, bytes("before"), UUID.randomUUID(), "INITIAL",
                     List.of(new PreparedOperation(existingOperation, "RESET", 0, bytes("old")))));
             var failure = new SnapshotWrite(round, 0, 1, bytes("after"), failedEvent, "RESET",
@@ -100,7 +100,7 @@ class SqliteRoundStoreTest {
         UUID event = UUID.randomUUID();
         var a = new PreparedOperation(UUID.randomUUID(), "RESET", 0, bytes("a"));
         var b = new PreparedOperation(UUID.randomUUID(), "BOOK", 0, bytes("b"));
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, bytes("state"), event, "INITIAL", List.of(a, b)));
             assertEquals(CommitResult.DUPLICATE, store.commit(
                     new SnapshotWrite(round, -1, 0, bytes("state"), event, "INITIAL", List.of(b, a))));
@@ -113,11 +113,11 @@ class SqliteRoundStoreTest {
     @Test
     void operationsRecoverAcrossReopenWithMonotonicStageAndIndependentVersionCas() throws Exception {
         UUID operationId = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, bytes("state"), UUID.randomUUID(), "INITIAL",
                     List.of(new PreparedOperation(operationId, "PLAYER_RESET", 0, bytes("target")))));
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             var prepared = store.pendingOperations(round).getFirst();
             assertEquals(OperationStage.PREPARED, prepared.stage());
             assertEquals(0, prepared.expectedVersion());
@@ -152,7 +152,7 @@ class SqliteRoundStoreTest {
         UUID configEvent = UUID.randomUUID();
         UUID secondEvent = UUID.randomUUID();
         byte[] supplied = bytes("normal");
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertTrue(store.loadPendingRules().isEmpty());
             assertEquals(CommitResult.APPLIED, store.savePendingRules(supplied, configEvent, "admin"));
             supplied[0] = 0;
@@ -174,7 +174,7 @@ class SqliteRoundStoreTest {
             assertThrows(IllegalArgumentException.class,
                     () -> store.savePendingRules(bytes("bad"), UUID.randomUUID(), "x".repeat(257)));
         }
-        try (var store = new SqliteRoundStore(database); var raw = raw(); var statement = raw.createStatement()) {
+        try (var store = new SqliteRoundStore(database, "test"); var raw = raw(); var statement = raw.createStatement()) {
             assertEquals("extreme", text(store.loadPendingRules().orElseThrow()));
             try (var rows = statement.executeQuery("SELECT COUNT(*) FROM config_events WHERE actor='admin'")) {
                 assertTrue(rows.next());
@@ -186,7 +186,7 @@ class SqliteRoundStoreTest {
     @Test
     void failedConfigAuditRollsBackConfigAndEventRegistration() throws Exception {
         UUID retryEvent = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database); var raw = raw(); var sql = raw.createStatement()) {
+        try (var store = new SqliteRoundStore(database, "test"); var raw = raw(); var sql = raw.createStatement()) {
             store.savePendingRules(bytes("before"), UUID.randomUUID(), "admin");
             sql.execute("CREATE TRIGGER fail_config BEFORE INSERT ON config_events BEGIN SELECT RAISE(ABORT, 'injected'); END");
             assertThrows(SQLException.class, () -> store.savePendingRules(bytes("after"), retryEvent, "admin"));
@@ -198,7 +198,7 @@ class SqliteRoundStoreTest {
 
     @Test
     void nativeWriteLockFailureLeavesNoPartialCommitAndStoreCanRetry() throws Exception {
-        try (var store = new SqliteRoundStore(database, 30); var lock = raw(); var sql = lock.createStatement()) {
+        try (var store = new SqliteRoundStore(database, 30, "test"); var lock = raw(); var sql = lock.createStatement()) {
             store.commit(write(round, -1, "before"));
             lock.setAutoCommit(false);
             sql.executeUpdate("UPDATE round_snapshots SET payload=payload");
@@ -209,7 +209,7 @@ class SqliteRoundStoreTest {
             lock.rollback();
             assertEquals(CommitResult.APPLIED, store.commit(next));
         }
-        try (var store = new SqliteRoundStore(database); var raw = raw(); var sql = raw.createStatement();
+        try (var store = new SqliteRoundStore(database, "test"); var raw = raw(); var sql = raw.createStatement();
              var check = sql.executeQuery("PRAGMA integrity_check")) {
             assertEquals("after", text(store.load(round).orElseThrow().payload()));
             assertTrue(check.next());
@@ -219,7 +219,7 @@ class SqliteRoundStoreTest {
 
     @Test
     void twoStoreConnectionsSerializeCasSoOnlyOneCompetingWriteCommits() throws Exception {
-        try (var first = new SqliteRoundStore(database); var second = new SqliteRoundStore(database)) {
+        try (var first = new SqliteRoundStore(database, "test"); var second = new SqliteRoundStore(database, "test")) {
             first.commit(write(round, -1, "before"));
             assertEquals(CommitResult.APPLIED, second.commit(write(round, 0, "second")));
             assertEquals(CommitResult.STALE, first.commit(write(round, 0, "first")));
@@ -229,7 +229,7 @@ class SqliteRoundStoreTest {
 
     @Test
     void validByteSnapshotTamperingFailsLoadsAndCasInsteadOfSilentlyChangingState() throws Exception {
-        try (var store = new SqliteRoundStore(database); var raw = raw();
+        try (var store = new SqliteRoundStore(database, "test"); var raw = raw();
              var tamper = raw.prepareStatement("UPDATE round_snapshots SET payload=? WHERE round_id=?")) {
             store.commit(write(round, -1, "{\"cleanShutdown\":true,\"challengeNanos\":100}"));
             tamper.setBytes(1, bytes("{\"cleanShutdown\":false,\"challengeNanos\":999}"));
@@ -247,7 +247,7 @@ class SqliteRoundStoreTest {
 
     @Test
     void validBytePendingRuleTamperingFailsEvenWhenTheChangedConfigWouldDecode() throws Exception {
-        try (var store = new SqliteRoundStore(database); var raw = raw();
+        try (var store = new SqliteRoundStore(database, "test"); var raw = raw();
              var tamper = raw.prepareStatement("UPDATE pending_rules SET payload=? WHERE singleton=1")) {
             store.savePendingRules(bytes("{\"mode\":\"NORMAL\"}"), UUID.randomUUID(), "admin");
             tamper.setBytes(1, bytes("{\"mode\":\"HARDCORE\"}"));
@@ -259,7 +259,7 @@ class SqliteRoundStoreTest {
     @Test
     void missingOwningRoundEventIsAnErrorRatherThanAnEmptyOrOlderRound() throws Exception {
         UUID later = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database); var raw = raw();
+        try (var store = new SqliteRoundStore(database, "test"); var raw = raw();
              var remove = raw.prepareStatement("DELETE FROM store_events WHERE round_id=?")) {
             store.commit(write(round, -1, "older valid round"));
             store.commit(write(later, -1, "latest round"));
@@ -275,7 +275,7 @@ class SqliteRoundStoreTest {
     void missingConfigAuditOrOwningEventIsAnErrorRatherThanDefaultRules() throws Exception {
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database); var raw = raw(); var sql = raw.createStatement()) {
+        try (var store = new SqliteRoundStore(database, "test"); var raw = raw(); var sql = raw.createStatement()) {
             store.savePendingRules(bytes("normal"), first, "admin");
             sql.executeUpdate("DELETE FROM config_events");
             assertThrows(SQLException.class, store::loadPendingRules);
@@ -290,7 +290,7 @@ class SqliteRoundStoreTest {
 
     @Test
     void currentConfigAuditPayloadMustMatchItsDigestAsWellAsPendingRules() throws Exception {
-        try (var store = new SqliteRoundStore(database); var raw = raw();
+        try (var store = new SqliteRoundStore(database, "test"); var raw = raw();
              var tamper = raw.prepareStatement("UPDATE config_events SET payload=?")) {
             store.savePendingRules(bytes("normal"), UUID.randomUUID(), "admin");
             tamper.setBytes(1, bytes("hardcore"));
@@ -304,7 +304,7 @@ class SqliteRoundStoreTest {
         try (var raw = raw(); var sql = raw.createStatement()) {
             sql.execute("CREATE TABLE round_snapshots(unrelated TEXT)");
         }
-        assertThrows(SQLException.class, () -> new SqliteRoundStore(database));
+        assertThrows(SQLException.class, () -> new SqliteRoundStore(database, "test"));
         try (var raw = raw(); var sql = raw.createStatement()) {
             try (var rows = sql.executeQuery("PRAGMA user_version")) {
                 assertTrue(rows.next());
@@ -324,7 +324,7 @@ class SqliteRoundStoreTest {
             sql.execute("CREATE TABLE future_data(value TEXT)");
             sql.execute("INSERT INTO future_data VALUES ('preserved')");
         }
-        assertThrows(SQLException.class, () -> new SqliteRoundStore(database));
+        assertThrows(SQLException.class, () -> new SqliteRoundStore(database, "test"));
         try (var raw = raw(); var sql = raw.createStatement()) {
             try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(SqliteRoundStore.SCHEMA_VERSION + 1, rows.getInt(1)); }
             try (var rows = sql.executeQuery("PRAGMA journal_mode")) { assertTrue(rows.next()); assertEquals("delete", rows.getString(1)); }
@@ -334,7 +334,7 @@ class SqliteRoundStoreTest {
 
     @Test
     void configuresWalAndEnforcesForeignKeys() throws Exception {
-        try (var store = new SqliteRoundStore(database); var raw = raw(); var sql = raw.createStatement()) {
+        try (var store = new SqliteRoundStore(database, "test"); var raw = raw(); var sql = raw.createStatement()) {
             store.commit(write(round, -1, "state"));
             try (var rows = sql.executeQuery("PRAGMA journal_mode")) { assertTrue(rows.next()); assertEquals("wal", rows.getString(1)); }
             // A store-triggered invalid reference proves foreign_keys applies on its actual connection.
@@ -353,21 +353,21 @@ class SqliteRoundStoreTest {
         var outside = Files.createDirectory(real.resolve("outside"));
         var linkedParent = real.resolve("linked");
         Files.createSymbolicLink(linkedParent, outside);
-        assertThrows(IOException.class, () -> new SqliteRoundStore(linkedParent.resolve("escaped.sqlite")));
+        assertThrows(IOException.class, () -> new SqliteRoundStore(linkedParent.resolve("escaped.sqlite"), "test"));
         assertFalse(Files.exists(outside.resolve("escaped.sqlite")));
         var target = Files.write(real.resolve("target.sqlite"), bytes("preserve"));
         Files.createSymbolicLink(database, target);
-        assertThrows(IOException.class, () -> new SqliteRoundStore(database));
+        assertThrows(IOException.class, () -> new SqliteRoundStore(database, "test"));
         Files.delete(database);
         Files.createSymbolicLink(database.resolveSibling("rounds.sqlite-wal"), target);
-        assertThrows(IOException.class, () -> new SqliteRoundStore(database));
+        assertThrows(IOException.class, () -> new SqliteRoundStore(database, "test"));
         assertEquals("preserve", Files.readString(target));
     }
 
     @Test
     void refusesSidecarSymlinkIntroducedAfterOpening() throws Exception {
         var target = Files.write(database.getParent().resolve("target"), bytes("preserve"));
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             Files.createSymbolicLink(database.resolveSibling("rounds.sqlite-journal"), target);
             assertThrows(SQLException.class, () -> store.commit(write(round, -1, "unsafe")));
         }
@@ -376,11 +376,11 @@ class SqliteRoundStoreTest {
 
     @Test
     void createsMissingDirectoriesButRejectsDirectoryAsDatabaseAndJdbcQueryPaths() throws Exception {
-        try (var store = new SqliteRoundStore(database.getParent().resolve("nested/data/rounds.sqlite"))) {
+        try (var store = new SqliteRoundStore(database.getParent().resolve("nested/data/rounds.sqlite"), "test")) {
             assertEquals(CommitResult.APPLIED, store.commit(write(round, -1, "state")));
         }
-        assertThrows(IOException.class, () -> new SqliteRoundStore(database.getParent()));
-        assertThrows(IOException.class, () -> new SqliteRoundStore(database.resolveSibling("rounds.sqlite?mode=memory")));
+        assertThrows(IOException.class, () -> new SqliteRoundStore(database.getParent(), "test"));
+        assertThrows(IOException.class, () -> new SqliteRoundStore(database.resolveSibling("rounds.sqlite?mode=memory"), "test"));
     }
 
     @Test

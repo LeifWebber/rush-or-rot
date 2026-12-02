@@ -35,13 +35,15 @@ class ParticipantCopyTest {
     private static final Trophy CARRIED = new Trophy(new UUID(7, 2), OTHER, "Other", 0, "end", 300, "\"carried\"", "");
     private static final Trophies TROPHIES = new Trophies(List.of(HELD), 2, List.of(CARRIED));
     private static final Map<UUID, Long> LOCKS = Map.of(HUNTED_1, 800L, HUNTED_2, 200L);
+    private static final PlayerSkin SKIN = new PlayerSkin("textures", "signature");
+    private static final MonsterKills KILLS = new MonsterKills(2, 900);
 
     /** A monster out on a sortie that is still landing: every field but {@code ready} differs from its default. */
     private static Participant deployed() {
         return new Participant(ID, "Alpha", ParticipantRole.MONSTER_DEPLOYED, false, false,
                 9_000, 500, 3, 4, MonsterRole.SKELETON, MonsterDimension.NETHER, 7_000, 5,
                 Map.of(MonsterSkill.SKELETON_BURST, 123_456L), WALLET, 2_000, true, THREAT, LOCKS, WITCH,
-                Sortie.onto(QUARRY, 3), true, TROPHIES);
+                Sortie.onto(QUARRY, 3), true, TROPHIES, SKIN, KILLS);
     }
 
     /** A ready lobby player, online, with leftovers from an earlier monster identity. */
@@ -309,12 +311,13 @@ class ParticipantCopyTest {
     }
 
     private static boolean isDefault(Object value) {
+        if (value == null) return true;
         if (value instanceof Number number) return number.longValue() == 0;
         if (value instanceof Boolean flag) return !flag;
         if (value instanceof Collection<?> collection) return collection.isEmpty();
         if (value instanceof Map<?, ?> map) return map.isEmpty();
         if (value instanceof Enum<?> constant) return constant.ordinal() == 0;
         return value.equals(Sortie.NONE) || value.equals(WitchRecord.NONE) || value.equals(HumanThreat.NONE)
-                || value.equals(MonsterWallet.EMPTY) || value.equals(Trophies.NONE);
+                || value.equals(MonsterWallet.EMPTY) || value.equals(Trophies.NONE) || value.equals(MonsterKills.NONE);
     }
 }

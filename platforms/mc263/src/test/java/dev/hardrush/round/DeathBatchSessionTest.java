@@ -46,7 +46,7 @@ class DeathBatchSessionTest {
             session.finishDamageBatch(round, batch);
             assertFalse(session.mutationPending());
         }
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertEquals(0, saved.participants().get(hunter).revivalCharges());
             assertEquals(1, saved.participants().get(hunter).lifeSequence());
@@ -105,7 +105,7 @@ class DeathBatchSessionTest {
             pump(() -> duplicate.get() != null);
             assertFalse(duplicate.get().success(), "A spent charge cannot revive again");
         }
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertEquals(0, saved.participants().get(hunter).revivalCharges());
             assertEquals(2, saved.participants().get(hunter).lifeSequence());
@@ -141,7 +141,7 @@ class DeathBatchSessionTest {
             pump(() -> taken.get() != null);
             assertTrue(taken.get().success(), taken.get().message());
         }
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertEquals(List.of(head), saved.participants().get(hunter).trophies().held());
         }
@@ -193,7 +193,7 @@ class DeathBatchSessionTest {
             assertEquals(RoundPhase.RESCUE, session.snapshot().orElseThrow().phase());
             assertTrue(session.snapshot().orElseThrow().awaitingReconnect());
         }
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             var snapshot = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertEquals(2, snapshot.participants().get(hunter).lifeSequence());
             assertEquals(1, store.participantRecord(round, hunter).orElseThrow().revivalCount());
@@ -265,7 +265,7 @@ class DeathBatchSessionTest {
                 .replaceAll("(?m)^combat\\.coin\\.creeperUnlock=.*\n", ""));
         var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, Map.of(hunter, monster, victim, human), true, false, null);
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE")));
         }
         return path;

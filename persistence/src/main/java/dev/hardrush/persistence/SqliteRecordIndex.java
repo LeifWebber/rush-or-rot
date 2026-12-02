@@ -2,6 +2,8 @@ package dev.hardrush.persistence;
 
 import dev.hardrush.core.record.*;
 import dev.hardrush.core.round.*;
+import dev.hardrush.core.combat.CombatEvent;
+import dev.hardrush.core.combat.CombatEventCodec;
 import java.security.MessageDigest;
 import java.sql.*;
 import java.util.*;
@@ -9,9 +11,11 @@ import java.util.*;
 /** Derived indexes and durable observations; every mutation shares the owning store transaction. */
 final class SqliteRecordIndex {
     private final Connection connection;
-    SqliteRecordIndex(Connection connection) { this.connection = connection; }
+    private final String modVersion;
+    SqliteRecordIndex(Connection connection, String modVersion) { this.connection = connection; this.modVersion = modVersion; }
 
-    void migrate() throws SQLException {
+    /** Schema 4's record tables, exactly as that version created them; {@link #migrateHonours} reshapes them for 6. */
+    void migrateRecordTables() throws SQLException {
         try (var sql = connection.createStatement()) {
             sql.execute("""
                 CREATE TABLE IF NOT EXISTS history_rounds (
@@ -22,7 +26,10 @@ final class SqliteRecordIndex {
                   edition INTEGER NOT NULL DEFAULT 1 CHECK(edition BETWEEN 1 AND 1001),
                   payload BLOB NOT NULL, payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32))
                 """);
-            sql.execute("CREATE INDEX IF NOT EXISTS history_leaderboard ON history_rounds(rules_fingerprint,eligible,challenge_millis,round_sequence)");
+            // Like every step, safe to repeat over its own later shape: schema 6 dropped the fingerprint.
+            if (columns("history_rounds").contains("rules_fingerprint")) {
+                sql.execute("CREATE INDEX IF NOT EXISTS history_leaderboard ON history_rounds(rules_fingerprint,eligible,challenge_millis,round_sequence)");
+            }
             sql.execute("""
                 CREATE TABLE IF NOT EXISTS participant_records (
                   round_id TEXT NOT NULL REFERENCES round_snapshots(round_id), player_id TEXT NOT NULL,
@@ -60,7 +67,109 @@ final class SqliteRecordIndex {
         }
     }
 
-    void index(SnapshotWrite write, boolean trustedWinner) throws SQLException {
+    /**
+     * Schema 6: one server-wide board instead of one per rules fingerprint, an indexed established winner, the version
+     * that settled each round and the finisher's look. A revision that corrected a result was replayed as untrusted
+     * before; such a round returns to its original result (its audits stay in the ledger) instead of claiming a trust it
+     * was never stored with. Older rounds record no skins, versions, kills, dragon damage or looks.
+     */
+    void migrateHonours() throws SQLException {
+        var columns = columns("history_rounds");
+        try (var sql = connection.createStatement()) {
+            sql.execute("DROP INDEX IF EXISTS history_leaderboard");
+            if (columns.contains("rules_fingerprint")) sql.execute("ALTER TABLE history_rounds DROP COLUMN rules_fingerprint");
+            if (!columns.contains("winner_id")) sql.execute("ALTER TABLE history_rounds ADD COLUMN winner_id TEXT");
+            if (!columns.contains("hardrush_version")) sql.execute("ALTER TABLE history_rounds ADD COLUMN hardrush_version TEXT");
+        }
+        var corrected = new LinkedHashSet<String>();
+        try (var sql = connection.createStatement(); var rows = sql.executeQuery("SELECT round_id,payload FROM history_revisions")) {
+            while (rows.next()) {
+                HistoryRevision revision;
+                try { revision = RecordEncoding.revision(rows.getBytes("payload")); }
+                catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history revision", invalid); }
+                if (revision.action() == HistoryRevision.Action.CORRECT) corrected.add(rows.getString("round_id"));
+            }
+        }
+        for (String round : corrected) {
+            byte[] payload, digest; boolean trusted;
+            try (var statement = connection.prepareStatement("SELECT * FROM history_originals WHERE round_id=?")) {
+                statement.setString(1, round);
+                try (var rows = statement.executeQuery()) {
+                    if (!rows.next()) throw new SQLException("History original is missing");
+                    payload = rows.getBytes("payload"); trusted = rows.getBoolean("trusted_winner"); digest = rows.getBytes("payload_digest");
+                }
+            }
+            digest(RecordEncoding.historyDigest(payload, trusted), digest, "Original history");
+            var snapshot = decodeHistory(payload);
+            for (String table : List.of("DELETE FROM history_revisions WHERE round_id=?", "DELETE FROM book_deliveries WHERE round_id=? AND edition>1")) {
+                try (var statement = connection.prepareStatement(table)) { statement.setString(1, round); statement.executeUpdate(); }
+            }
+            try (var statement = connection.prepareStatement("""
+                UPDATE history_rounds SET challenge_millis=?,eligible=?,trusted_winner=?,payload=?,payload_digest=?,edition=1 WHERE round_id=?
+                """)) {
+                statement.setLong(1, snapshot.challengeMillis()); statement.setBoolean(2, eligible(snapshot, trusted));
+                statement.setBoolean(3, trusted); statement.setBytes(4, payload); statement.setBytes(5, digest);
+                statement.setString(6, round); statement.executeUpdate();
+            }
+        }
+        var winners = new LinkedHashMap<String, String>();
+        try (var sql = connection.createStatement(); var rows = sql.executeQuery("SELECT round_id,payload,trusted_winner FROM history_rounds")) {
+            while (rows.next()) {
+                var winner = winner(decodeHistory(rows.getBytes("payload")), rows.getBoolean("trusted_winner"));
+                if (winner != null) winners.put(rows.getString("round_id"), winner.toString());
+            }
+        }
+        for (var entry : winners.entrySet()) {
+            try (var statement = connection.prepareStatement("UPDATE history_rounds SET winner_id=? WHERE round_id=?")) {
+                statement.setString(1, entry.getValue()); statement.setString(2, entry.getKey()); statement.executeUpdate();
+            }
+        }
+        try (var sql = connection.createStatement()) {
+            sql.execute("CREATE INDEX IF NOT EXISTS history_by_winner ON history_rounds(winner_id,round_sequence)");
+            sql.execute("CREATE INDEX IF NOT EXISTS history_fastest ON history_rounds(eligible,winner_id,challenge_millis,round_sequence)");
+            sql.execute("CREATE INDEX IF NOT EXISTS history_crowned ON history_rounds(round_sequence) WHERE winner_id IS NOT NULL");
+            sql.execute("CREATE INDEX IF NOT EXISTS participant_by_player ON participant_records(player_id,round_id)");
+            sql.execute("""
+                CREATE TABLE IF NOT EXISTS round_finishers (
+                  round_id TEXT PRIMARY KEY REFERENCES history_rounds(round_id), player_id TEXT NOT NULL,
+                  payload BLOB NOT NULL, payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32))
+                """);
+            sql.execute("PRAGMA user_version=6");
+        }
+    }
+
+    private Set<String> columns(String table) throws SQLException {
+        var result = new HashSet<String>();
+        try (var sql = connection.createStatement(); var rows = sql.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (rows.next()) result.add(rows.getString("name"));
+        }
+        return result;
+    }
+
+    private static RoundSnapshot decodeHistory(byte[] payload) throws SQLException {
+        try {
+            var snapshot = RoundSnapshotCodec.decode(payload);
+            if (snapshot.result() == null) throw new SQLException("History has no result");
+            return snapshot;
+        } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history snapshot", invalid); }
+    }
+
+    /** The indexed winner: a result's winner once established, otherwise none. */
+    static UUID winner(RoundSnapshot snapshot, boolean trusted) {
+        return trusted ? snapshot.result().winner() : null;
+    }
+
+    /** The board's rule, {@link RoundHistory#leaderboardEligible}, from the stored projection. */
+    static boolean eligible(RoundSnapshot snapshot, boolean trusted) {
+        return snapshot.result().kind() == RoundResult.Kind.COMPLETED && snapshot.result().winner() != null
+                && trusted && !snapshot.timingUncertain();
+    }
+
+    /**
+     * Index one committed snapshot. {@code firstDragonId} is present only for the terminal commit of a first-dragon kill,
+     * whose winner the causal evidence establishes and whose damage evidence names the 屠龙功臣.
+     */
+    void index(SnapshotWrite write, UUID firstDragonId) throws SQLException {
         RoundSnapshot snapshot;
         try { snapshot = RoundSnapshotCodec.decode(write.payload()); }
         catch (IllegalArgumentException opaqueLegacySnapshot) { return; }
@@ -69,6 +178,8 @@ final class SqliteRecordIndex {
         }
         // The first terminal commit owns immutable participant facts and result data.
         if (history(snapshot.roundId()).isPresent()) return;
+        Map<UUID, DragonShare> dragon = snapshot.result() != null && firstDragonId != null
+                ? dragonShares(snapshot.roundId(), firstDragonId) : Map.of();
         for (Participant participant : snapshot.participants().values()) {
             if (participant.joinedAtChallengeNanos() < 0 || participant.lifeSequence() == 0) continue;
             var before = participant(snapshot.roundId(), participant.id());
@@ -81,27 +192,62 @@ final class SqliteRecordIndex {
                         && isDeadHuman(participant.role())) deaths = Math.addExact(deaths, 1);
                 if (participant.lifeSequence() > previousLife) revivals = Math.addExact(revivals, participant.lifeSequence() - previousLife);
             } else if (isDeadHuman(participant.role())) deaths = Math.addExact(deaths, 1);
+            Long lastRevival = before.map(ParticipantRecord::lastRevivalNanos).orElse(null);
+            if (before.isPresent() ? participant.lifeSequence() > previousLife : participant.lifeSequence() > 1) lastRevival = snapshot.challengeNanos();
+            PlayerSkin skin = participant.skin() != null ? participant.skin() : before.map(ParticipantRecord::skin).orElse(null);
+            var kills = participant.monsterKills();
+            var share = dragon.get(participant.id());
             var record = new ParticipantRecord(participant.id(), before.map(ParticipantRecord::playerName).orElse(participant.name()),
                     before.map(ParticipantRecord::joinedAtChallengeNanos).orElse(participant.joinedAtChallengeNanos()),
                     participant.humanNanos(), deaths, revivals, before.map(ParticipantRecord::advancementCount).orElse(0),
                     before.map(ParticipantRecord::firstEndNanos).orElse(null), participant.role(),
-                    before.map(ParticipantRecord::advancementSetFingerprints).orElse(Set.of()));
+                    before.map(ParticipantRecord::advancementSetFingerprints).orElse(Set.of()), skin,
+                    kills.count(), kills.count() == 0 ? null : kills.lastAtChallengeNanos(), lastRevival,
+                    share == null ? 0 : share.damage(), share == null ? null : share.lastSequence());
             saveParticipant(snapshot.roundId(), record, participant.lifeSequence());
         }
         if (snapshot.result() != null) {
-            boolean trusted = trustedWinner && snapshot.result().winner() != null;
-            boolean eligible = trusted && !snapshot.timingUncertain() && snapshot.result().kind() == RoundResult.Kind.COMPLETED;
+            boolean trusted = firstDragonId != null && snapshot.result().winner() != null;
+            UUID winner = winner(snapshot, trusted);
             try (var statement = connection.prepareStatement("""
-                INSERT INTO history_rounds(round_id,round_sequence,rules_fingerprint,challenge_millis,eligible,trusted_winner,payload,payload_digest)
-                VALUES (?,?,?,?,?,?,?,?)
+                INSERT INTO history_rounds(round_id,round_sequence,challenge_millis,eligible,trusted_winner,winner_id,hardrush_version,payload,payload_digest)
+                VALUES (?,?,?,?,?,?,?,?,?)
                 """)) {
                 statement.setString(1, snapshot.roundId().toString()); statement.setLong(2, snapshot.sequence());
-                statement.setString(3, snapshot.rules().fingerprint()); statement.setLong(4, snapshot.challengeMillis());
-                statement.setBoolean(5, eligible); statement.setBoolean(6, trusted); statement.setBytes(7, write.payload());
-                statement.setBytes(8, RecordEncoding.historyDigest(write.payload(), trusted)); statement.executeUpdate();
+                statement.setLong(3, snapshot.challengeMillis()); statement.setBoolean(4, eligible(snapshot, trusted));
+                statement.setBoolean(5, trusted); statement.setString(6, winner == null ? null : winner.toString());
+                statement.setString(7, modVersion); statement.setBytes(8, write.payload());
+                statement.setBytes(9, RecordEncoding.historyDigest(write.payload(), trusted)); statement.executeUpdate();
             }
         }
     }
+
+    /** Human-attributed damage per player on {@code dragon}, from every COMBAT evidence row of the round. */
+    private Map<UUID, DragonShare> dragonShares(UUID round, UUID dragon) throws SQLException {
+        var shares = new HashMap<UUID, DragonShare>();
+        try (var statement = connection.prepareStatement("SELECT * FROM evidence_events WHERE round_id=? AND kind='COMBAT' ORDER BY sequence")) {
+            statement.setString(1, round.toString());
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    byte[] payload = rows.getBytes("payload");
+                    digest(WriteDigest.payload(payload), rows.getBytes("payload_digest"), "Combat evidence");
+                    var write = new EvidenceWrite(round, UUID.fromString(rows.getString("event_id")), "COMBAT", payload);
+                    digest(WriteDigest.evidence(write), rows.getBytes("write_digest"), "Combat evidence owner");
+                    CombatEvent event;
+                    // Evidence is opaque to the store; a payload that is no combat event names nobody.
+                    try { event = CombatEventCodec.decode(payload); } catch (IllegalArgumentException opaque) { continue; }
+                    // Pending, stale or monster attribution credits nobody.
+                    if (!event.roundId().equals(round) || !event.victimId().equals(dragon)
+                            || event.attribution() != CombatEvent.Attribution.HUMAN || event.appliedDamage() <= 0) continue;
+                    long sequence = rows.getLong("sequence");
+                    shares.merge(event.origin().orElseThrow().actor().playerId(), new DragonShare(event.appliedDamage(), sequence),
+                            (a, b) -> new DragonShare(a.damage() + b.damage(), Math.max(a.lastSequence(), b.lastSequence())));
+                }
+            }
+        }
+        return shares;
+    }
+    private record DragonShare(double damage, long lastSequence) {}
 
     private static boolean isDeadHuman(ParticipantRole role) {
         return role == ParticipantRole.HUMAN_RESPAWNING || role.isMonster();
@@ -145,8 +291,7 @@ final class SqliteRecordIndex {
             statement.setString(1, write.roundId().toString()); statement.setString(2, write.playerId().toString());
             try (var rows = statement.executeQuery()) { rows.next(); count = rows.getInt(1); }
         }
-        saveParticipant(write.roundId(), new ParticipantRecord(before.playerId(), before.playerName(), before.joinedAtChallengeNanos(),
-                before.humanNanos(), before.deathCount(), before.revivalCount(), count, firstEnd, before.finalRole(), fingerprints), player.lifeSequence());
+        saveParticipant(write.roundId(), before.withProgress(count, firstEnd, fingerprints), player.lifeSequence());
         return CommitResult.APPLIED;
     }
 
@@ -168,24 +313,6 @@ final class SqliteRecordIndex {
         try (var statement = connection.prepareStatement("SELECT * FROM history_rounds WHERE round_sequence" + (before ? "<? ORDER BY round_sequence DESC LIMIT 1" : "=?"))) {
             statement.setLong(1, sequence); try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(history(rows)) : Optional.empty(); }
         }
-    }
-    List<LeaderboardEntry> leaderboard(String fingerprint, int limit) throws SQLException {
-        if (fingerprint == null || !fingerprint.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Invalid rules fingerprint");
-        bounds(limit, 0); var result = new ArrayList<LeaderboardEntry>();
-        try (var statement = connection.prepareStatement("""
-            SELECT *,RANK() OVER(ORDER BY challenge_millis) AS placement FROM history_rounds
-            WHERE rules_fingerprint=? AND eligible=1 ORDER BY challenge_millis,round_sequence LIMIT ?
-            """)) {
-            statement.setString(1, fingerprint); statement.setInt(2, limit);
-            try (var rows = statement.executeQuery()) {
-                while (rows.next()) {
-                    RoundHistory value = history(rows);
-                    var winner = participant(value.roundId(), value.result().winner()).orElseThrow(() -> new SQLException("Winner record is missing"));
-                    result.add(new LeaderboardEntry(rows.getInt("placement"), value, winner.playerName()));
-                }
-            }
-        }
-        return List.copyOf(result);
     }
     List<ParticipantRecord> participants(UUID roundId, int limit, int offset) throws SQLException {
         bounds(limit, offset); var result = new ArrayList<ParticipantRecord>();
@@ -252,8 +379,11 @@ final class SqliteRecordIndex {
         RoundSnapshot snapshot;
         try { snapshot = RoundSnapshotCodec.decode(payload); } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history snapshot", invalid); }
         if (snapshot.result() == null || !snapshot.roundId().toString().equals(rows.getString("round_id"))
-                || snapshot.sequence() != rows.getLong("round_sequence") || !snapshot.rules().fingerprint().equals(rows.getString("rules_fingerprint"))
-                || snapshot.challengeMillis() != rows.getLong("challenge_millis")) throw new SQLException("History index tags do not match");
+                || snapshot.sequence() != rows.getLong("round_sequence")
+                || snapshot.challengeMillis() != rows.getLong("challenge_millis")
+                || !Objects.equals(Objects.toString(winner(snapshot, trusted), null), rows.getString("winner_id"))) {
+            throw new SQLException("History index tags do not match");
+        }
         var value = new RoundHistory(snapshot.roundId(), snapshot.sequence(), snapshot.seed(), snapshot.rules(), snapshot.result(),
                 snapshot.challengeNanos(), snapshot.timingUncertain(), trusted, edition, fingerprints(snapshot.roundId()));
         if (value.leaderboardEligible() != rows.getBoolean("eligible")) throw new SQLException("History eligibility does not match");
@@ -358,6 +488,117 @@ final class SqliteRecordIndex {
             statement.setString(1, round.toString()); statement.setString(2, value.playerId().toString()); statement.setInt(3, lifeSequence);
             statement.setObject(4, value.firstEndNanos()); statement.setBytes(5, payload);
             statement.setBytes(6, RecordEncoding.participantDigest(round, lifeSequence, payload)); statement.executeUpdate();
+        }
+    }
+    /** Each player's best eligible clear, ranked by milliseconds: equal times share a rank and the next one skips. */
+    private static final String BOARD = """
+        WITH best AS (SELECT round_id,winner_id,challenge_millis,round_sequence,
+            ROW_NUMBER() OVER(PARTITION BY winner_id ORDER BY challenge_millis,round_sequence) AS pick
+            FROM history_rounds WHERE eligible=1),
+        board AS (SELECT round_id,winner_id,challenge_millis,round_sequence,
+            RANK() OVER(ORDER BY challenge_millis) AS placement FROM best WHERE pick=1)
+        """;
+
+    List<LeaderboardEntry> leaderboard(int limit, int offset) throws SQLException {
+        bounds(limit, offset); var result = new ArrayList<LeaderboardEntry>();
+        try (var statement = connection.prepareStatement(BOARD + """
+            SELECT history.*,board.placement FROM board JOIN history_rounds history USING(round_id)
+            ORDER BY board.challenge_millis,board.round_sequence LIMIT ? OFFSET ?
+            """)) {
+            statement.setInt(1, limit); statement.setInt(2, offset);
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    RoundHistory value = history(rows);
+                    var winner = participant(value.roundId(), value.result().winner()).orElseThrow(() -> new SQLException("Winner record is missing"));
+                    result.add(new LeaderboardEntry(rows.getInt("placement"), winner.playerId(), winner.playerName(), winner.skin(), value));
+                }
+            }
+        }
+        return List.copyOf(result);
+    }
+    long leaderboardSize() throws SQLException {
+        return count("SELECT COUNT(DISTINCT winner_id) FROM history_rounds WHERE eligible=1", null);
+    }
+    Optional<Integer> rank(UUID player) throws SQLException {
+        try (var statement = connection.prepareStatement(BOARD + "SELECT placement FROM board WHERE winner_id=?")) {
+            statement.setString(1, player.toString());
+            try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(rows.getInt(1)) : Optional.empty(); }
+        }
+    }
+    Optional<RoundHistory> personalBest(UUID player) throws SQLException {
+        return one("SELECT * FROM history_rounds WHERE eligible=1 AND winner_id=? ORDER BY challenge_millis,round_sequence LIMIT 1", player);
+    }
+    Optional<RoundHistory> latestCrowned() throws SQLException {
+        return one("SELECT * FROM history_rounds WHERE winner_id IS NOT NULL ORDER BY round_sequence DESC LIMIT 1", null);
+    }
+    long settledAfter(long sequence) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT COUNT(*) FROM history_rounds WHERE round_sequence>?")) {
+            statement.setLong(1, sequence); try (var rows = statement.executeQuery()) { rows.next(); return rows.getLong(1); }
+        }
+    }
+    long championships(UUID player) throws SQLException {
+        return count("SELECT COUNT(*) FROM history_rounds WHERE winner_id=?", player);
+    }
+    Optional<String> hardrushVersion(UUID round) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT hardrush_version FROM history_rounds WHERE round_id=?")) {
+            statement.setString(1, round.toString());
+            try (var rows = statement.executeQuery()) { return rows.next() ? Optional.ofNullable(rows.getString(1)) : Optional.empty(); }
+        }
+    }
+    /** Every record of one round, for judgements over the whole roster; a round holds at most the snapshot's participants. */
+    List<ParticipantRecord> allParticipants(UUID round) throws SQLException {
+        var result = new ArrayList<ParticipantRecord>();
+        try (var statement = connection.prepareStatement("SELECT * FROM participant_records WHERE round_id=? ORDER BY player_id")) {
+            statement.setString(1, round.toString());
+            try (var rows = statement.executeQuery()) { while (rows.next()) result.add(participant(rows)); }
+        }
+        return List.copyOf(result);
+    }
+    /** One player's records of settled rounds, the latest first. */
+    List<ParticipantRecord> settledRecords(UUID player) throws SQLException {
+        var result = new ArrayList<ParticipantRecord>();
+        try (var statement = connection.prepareStatement("""
+            SELECT participant.* FROM participant_records participant JOIN history_rounds history USING(round_id)
+            WHERE participant.player_id=? ORDER BY history.round_sequence DESC
+            """)) {
+            statement.setString(1, player.toString());
+            try (var rows = statement.executeQuery()) { while (rows.next()) result.add(participant(rows)); }
+        }
+        return List.copyOf(result);
+    }
+    void saveFinisher(UUID round, FinisherLook look) throws SQLException {
+        byte[] payload = RecordEncoding.finisher(round, look);
+        try (var statement = connection.prepareStatement("INSERT INTO round_finishers VALUES (?,?,?,?)")) {
+            statement.setString(1, round.toString()); statement.setString(2, look.playerId().toString());
+            statement.setBytes(3, payload); statement.setBytes(4, WriteDigest.payload(payload)); statement.executeUpdate();
+        }
+    }
+    Optional<FinisherLook> finisher(UUID round) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT * FROM round_finishers WHERE round_id=?")) {
+            statement.setString(1, round.toString());
+            try (var rows = statement.executeQuery()) {
+                if (!rows.next()) return Optional.empty();
+                byte[] payload = rows.getBytes("payload");
+                digest(WriteDigest.payload(payload), rows.getBytes("payload_digest"), "Finisher look");
+                RecordEncoding.Finisher value;
+                try { value = RecordEncoding.finisher(payload); } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid finisher look", invalid); }
+                if (!value.roundId().equals(round) || !value.look().playerId().toString().equals(rows.getString("player_id"))) {
+                    throw new SQLException("Finisher look owner mismatch");
+                }
+                return Optional.of(value.look());
+            }
+        }
+    }
+    private Optional<RoundHistory> one(String sql, UUID player) throws SQLException {
+        try (var statement = connection.prepareStatement(sql)) {
+            if (player != null) statement.setString(1, player.toString());
+            try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(history(rows)) : Optional.empty(); }
+        }
+    }
+    private long count(String sql, UUID player) throws SQLException {
+        try (var statement = connection.prepareStatement(sql)) {
+            if (player != null) statement.setString(1, player.toString());
+            try (var rows = statement.executeQuery()) { rows.next(); return rows.getLong(1); }
         }
     }
     static void bounds(int limit, int offset) {

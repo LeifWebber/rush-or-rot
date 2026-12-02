@@ -14,8 +14,10 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
                           long monsterCooldownNanos, int monsterDeploymentSequence,
                           Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
                           long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
-                          WitchRecord witch, Sortie sortie, boolean shelterWaived, Trophies trophies) {
+                          WitchRecord witch, Sortie sortie, boolean shelterWaived, Trophies trophies,
+                          PlayerSkin skin, MonsterKills monsterKills) {
     public Participant {
+        Objects.requireNonNull(monsterKills);
         Objects.requireNonNull(threat); Objects.requireNonNull(witch); Objects.requireNonNull(sortie);
         Objects.requireNonNull(trophies);
         Objects.requireNonNull(wallet); Objects.requireNonNull(role);
@@ -51,6 +53,21 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         if (name.isBlank() || name.length() > 64 || name.chars().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException("Invalid participant name");
         }
+    }
+
+    /** A participant whose skin is unknown and who has killed no human as a monster. */
+    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
+                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
+                       int revivalCharges,
+                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       long monsterCooldownNanos, int monsterDeploymentSequence,
+                       Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
+                       long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
+                       WitchRecord witch, Sortie sortie, boolean shelterWaived, Trophies trophies) {
+        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
+                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
+                shelterWaived, trophies, null, MonsterKills.NONE);
     }
 
     /** A participant that owns no heads. */
@@ -215,8 +232,21 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         // Deliberately not a copy(): only the history survives, so any field added later is cleared on exit.
         return new Participant(id, name, destination, connected(), false, humanNanos, joinedAtChallengeNanos,
                 lifeSequence, 0, monsterRole, monsterDimension, 0,
-                monsterDeploymentSequence, Map.of());
+                monsterDeploymentSequence, Map.of()).withRecordOf(this);
     }
+
+    /** The skin and the kill tally the round's records keep, carried over to a participant rebuilt for a new identity. */
+    Participant withRecordOf(Participant from) {
+        return copy(c -> { c.skin = from.skin; c.monsterKills = from.monsterKills; });
+    }
+
+    /** The skin seen as this participant entered; an unknown one never forgets a skin already seen. */
+    Participant withSkinSeen(PlayerSkin value) { return value == null ? this : copy(c -> c.skin = value); }
+
+    /** One more human killed while a monster, at {@code challengeNanos}. */
+    Participant creditMonsterKill(long challengeNanos) { return copy(c -> c.monsterKills = monsterKills.plus(challengeNanos)); }
+
+    Participant withMonsterKills(MonsterKills value) { return copy(c -> c.monsterKills = value); }
 
     /** Compatibility for snapshots/callers before durable per-skill cooldowns. */
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
@@ -406,6 +436,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         Map<MonsterSkill, Long> monsterSkillReadyAtMillis; MonsterWallet wallet;
         long lifeHumanNanos; boolean entering; HumanThreat threat; Map<UUID, Long> huntLocks;
         WitchRecord witch; Sortie sortie; boolean shelterWaived; Trophies trophies;
+        PlayerSkin skin; MonsterKills monsterKills;
 
         Copy(Participant from) {
             id = from.id; name = from.name; role = from.role; online = from.online; ready = from.ready;
@@ -416,14 +447,14 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
             monsterSkillReadyAtMillis = from.monsterSkillReadyAtMillis; wallet = from.wallet;
             lifeHumanNanos = from.lifeHumanNanos; entering = from.entering; threat = from.threat;
             huntLocks = from.huntLocks; witch = from.witch; sortie = from.sortie; shelterWaived = from.shelterWaived;
-            trophies = from.trophies;
+            trophies = from.trophies; skin = from.skin; monsterKills = from.monsterKills;
         }
 
         Participant build() {
             return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
                     revivalCharges, monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
                     monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
-                    shelterWaived, trophies);
+                    shelterWaived, trophies, skin, monsterKills);
         }
     }
 }

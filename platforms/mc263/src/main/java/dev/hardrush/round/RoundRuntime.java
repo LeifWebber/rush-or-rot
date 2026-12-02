@@ -137,7 +137,7 @@ public final class RoundRuntime {
                         if (reference[0] == null) bootstrapCallbacks.add(task);
                         else if (SESSIONS.get(server) == reference[0]) task.run();
                     }), (message, error) -> LOGGER.error(message, error), recovery.restored(), recovery.message(),
-                    () -> ServerDifficulty.current(server));
+                    () -> ServerDifficulty.current(server), dev.hardrush.lobby.pack.PackBuild.modVersion());
             reference[0] = session;
             SESSIONS.put(server, session);
             new dev.hardrush.storage.RecoveryRuntime(server, session, profiles,
@@ -178,9 +178,8 @@ public final class RoundRuntime {
                 @Override public java.util.concurrent.CompletionStage<Long> participantCount(UUID roundId) { return session.participantCount(roundId); }
                 @Override public java.util.concurrent.CompletionStage<java.util.List<ParticipantRecord>> participantRecords(UUID roundId, int limit, int offset) { return session.participants(roundId, limit, offset); }
                 @Override public java.util.concurrent.CompletionStage<Optional<ParticipantRecord>> participantRecord(UUID roundId, UUID playerId) { return session.participant(roundId, playerId); }
-                @Override public java.util.concurrent.CompletionStage<java.util.List<LeaderboardEntry>> leaderboard(String fingerprint, int limit, int offset) {
-                    return offset == 0 ? session.leaderboard(fingerprint, limit)
-                            : CompletableFuture.failedFuture(new IllegalArgumentException("仅提供榜单首页"));
+                @Override public java.util.concurrent.CompletionStage<java.util.List<LeaderboardEntry>> leaderboard(int limit, int offset) {
+                    return session.leaderboard(limit, offset);
                 }
             }, new HistoryBookService.Claims() {
                 @Override public java.util.concurrent.CompletionStage<BookClaim> ensureAutomaticBookClaim(UUID playerId, UUID roundId, int edition, int volume) { return session.ensureBook(playerId, roundId, edition, volume); }
@@ -242,7 +241,7 @@ public final class RoundRuntime {
                 var worlds = WORLDS.get(server);
                 var dragon = verifiedFirstDragon(worlds, event);
                 if (dragon.isPresent()) {
-                    session.captureDragonDeath(event, dragon.orElseThrow());
+                    session.captureDragonDeath(event, dragon.orElseThrow(), null);
                     return;
                 }
                 session.captureLethalEvidence(event);
@@ -817,7 +816,7 @@ public final class RoundRuntime {
         // The answer belongs on the action bar, which a chest screen covers: it closes the menu the claim came from,
         // but never one the player has opened since (the library again, a chest); a refusal then waits for that one.
         var origin = player.containerMenu;
-        service.claim(player.getUUID(), roundId, volume, round.rules().fingerprint(),
+        service.claim(player.getUUID(), roundId, volume,
                 new OperationTag(round.roundId(), UUID.randomUUID(), round.version())).whenComplete((result, error) -> {
             if (SESSIONS.get(server) != session || server.getPlayerList().getPlayer(player.getUUID()) != player) return;
             if (error != null) LOGGER.warn("Manual history book claim for {} failed", player.getUUID(), error);
@@ -928,7 +927,7 @@ public final class RoundRuntime {
             if (attempt.done || attempt.inFlight || now < attempt.retryAt) continue;
             attempt.inFlight = true;
             active++;
-            service.automatic(player.getUUID(), round.sequence(), round.rules().fingerprint(),
+            service.automatic(player.getUUID(), round.sequence(),
                     new OperationTag(round.roundId(), UUID.randomUUID(), round.version())).whenComplete((result, error) -> {
                 if (BOOK_ATTEMPTS.get(server) != attempts || attempts.get(player.getUUID()) != attempt) return;
                 attempt.inFlight = false;

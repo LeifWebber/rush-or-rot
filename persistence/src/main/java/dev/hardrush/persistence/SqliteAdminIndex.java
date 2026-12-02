@@ -204,14 +204,16 @@ final class SqliteAdminIndex {
             statement.setBytes(7, afterDigest); statement.executeUpdate();
         }
         var snapshot = RoundSnapshotCodec.decode(payload);
-        boolean eligible = trusted && !snapshot.timingUncertain();
+        // The same indexes a first terminal commit writes: the revised result is the one every board and title reads.
+        UUID winner = SqliteRecordIndex.winner(snapshot, trusted);
         try (var statement = connection.prepareStatement("""
-            UPDATE history_rounds SET challenge_millis=?,eligible=?,trusted_winner=?,payload=?,payload_digest=?,edition=?
+            UPDATE history_rounds SET challenge_millis=?,eligible=?,trusted_winner=?,winner_id=?,payload=?,payload_digest=?,edition=?
             WHERE round_id=? AND edition=?
             """)) {
-            statement.setLong(1, snapshot.challengeMillis()); statement.setBoolean(2, eligible); statement.setBoolean(3, trusted);
-            statement.setBytes(4, payload); statement.setBytes(5, afterDigest); statement.setLong(6, edition);
-            statement.setString(7, request.roundId().toString()); statement.setLong(8, request.expectedEdition());
+            statement.setLong(1, snapshot.challengeMillis()); statement.setBoolean(2, SqliteRecordIndex.eligible(snapshot, trusted));
+            statement.setBoolean(3, trusted); statement.setString(4, winner == null ? null : winner.toString());
+            statement.setBytes(5, payload); statement.setBytes(6, afterDigest); statement.setLong(7, edition);
+            statement.setString(8, request.roundId().toString()); statement.setLong(9, request.expectedEdition());
             if (statement.executeUpdate() != 1) throw new SQLException("History edition changed inside its transaction");
         }
     }
@@ -233,8 +235,12 @@ final class SqliteAdminIndex {
         return List.copyOf(result);
     }
 
+    /**
+     * The trust a revision leaves: an administrator's correction establishes the winner it names (the store has checked
+     * them against the round's participants); a verification only confirms the original first-dragon winner.
+     */
     private static boolean verifiedTrust(HistoryRevision request, Original original) {
-        if (request.action() == HistoryRevision.Action.CORRECT) return false;
+        if (request.action() == HistoryRevision.Action.CORRECT) return request.result().winner() != null;
         if (!original.trusted() || original.snapshot().result().winner() == null
                 || !Objects.equals(request.result().winner(), original.snapshot().result().winner())) {
             throw new IllegalArgumentException("Verification requires the original trusted first-dragon winner");

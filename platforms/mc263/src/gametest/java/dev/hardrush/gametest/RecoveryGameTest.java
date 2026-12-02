@@ -91,7 +91,7 @@ public final class RecoveryGameTest {
             .thenExecute(() -> {
                 f.assertReleased(f.second, f.closedLevels, f.closed.roundId());
                 f.task = CompletableFuture.runAsync(() -> {
-                    try (var store = new SqliteRoundStore(f.database)) {
+                    try (var store = new SqliteRoundStore(f.database, "test")) {
                         var audits = store.audits(null, 10, 0);
                         test.assertValueEqual(audits.size(), 4, "Only two successful repairs and two recovery decisions are audited");
                         test.assertValueEqual(store.history(10, 0).size(), 2, "Each retired round owns exactly one aborted history");

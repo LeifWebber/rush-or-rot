@@ -129,6 +129,25 @@ class TrophyTest {
         assertEquals(2, player(engine, MONSTER).revivalCharges());
     }
 
+    @Test void theRecordsCountEachKillAMonsterTakesTheHeadForAndNoOther() {
+        var engine = fixture(human(ALICE), human(BOB), human(CAROL), camp(MONSTER, 0));
+        commit(engine, death(engine, ALICE, monsterHit()));
+        var first = new MonsterKills(1, engine.committed().challengeNanos());
+        assertEquals(first, player(engine, MONSTER).monsterKills());
+        // A human's kill and an unclaimed death are nobody's monster kill.
+        commit(engine, death(engine, BOB, humanHit(CAROL)));
+        assertEquals(first, player(engine, MONSTER).monsterKills());
+        assertEquals(MonsterKills.NONE, player(engine, CAROL).monsterKills());
+        commit(engine, death(engine, CAROL, null));
+        assertEquals(first, player(engine, MONSTER).monsterKills());
+        // The tally is kept by the snapshot, and by a later identity of the same participant.
+        assertEquals(engine.committed(), RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(engine.committed())));
+        assertEquals(first, player(engine, MONSTER).exitCompetition(ParticipantRole.WITHDRAWN).monsterKills());
+        var normal = fixture(RULES.withMode(GameMode.NORMAL), human(ALICE), human(BOB), camp(MONSTER, 0));
+        commit(normal, death(normal, ALICE, monsterHit()));
+        assertEquals(MonsterKills.NONE, player(normal, MONSTER).monsterKills());
+    }
+
     @Test void humanKillsAndNaturalDeathsGiveNoHead() {
         for (var credit : new CombatOrigin[] {humanHit(BOB), null}) {
             var engine = fixture(human(ALICE), human(BOB), camp(MONSTER, 0));
@@ -251,7 +270,7 @@ class TrophyTest {
         byte[] unread = RoundSnapshotCodec.encode(over, Integer.MAX_VALUE);
         assertTrue(unread.length <= 4 * 1024 * 1024 + RoundSnapshotCodec.MAX_TROPHY_BYTES);
         corrupt(unread);
-        corrupt(schema20(RoundSnapshotCodecMigrationTest.asSchemaTwentyTwo(unread, over.joinOrder().size())));
+        corrupt(schema20(RoundSnapshotCodecMigrationTest.asSchemaTwentyTwo(RoundSnapshotCodecMigrationTest.asSchemaTwentyThree(unread), over.joinOrder().size())));
         crowd.removeLast();
         var within = snapshot(RULES, crowd.toArray(Participant[]::new));
         assertEquals(within, RoundSnapshotCodec.decode(schema20(RoundSnapshotCodecMigrationTest.encodeV22(within))));
