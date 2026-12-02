@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Bounded, version-pinned vanilla Minecraft lookups; Python standard library only.
 
-Local commands never download artifacts or launch Minecraft. The project defaults to
-the nearest ancestor of the working directory with a gradle.properties; generated
-sources live under <project>/.local/mc-knowledge (or a user cache when no project is
-found). stdout defaults to JSON with provenance and metrics.
+Lookups never launch Minecraft and only read local, verified JARs. Network access is
+limited to the wiki command and a one-time fetch of the pinned Vineflower release
+(SHA-256 checked before use; skipped with --offline). The project defaults to the
+nearest ancestor of the working directory with a gradle.properties; generated sources
+live under <project>/.local/mc-knowledge (or a user cache when no project is found). stdout defaults to JSON with provenance and metrics.
 Use --format compact for a metadata header followed by the exact raw body.
 """
 import argparse
@@ -67,6 +68,14 @@ def next_command(args, command=None, class_name=None, descriptor=None):
                 argv.append("--bytecode")
     return {"argv": argv, "shell": shlex.join(argv)}
 DECOMPILE_FLAGS = ["--log-level=WARN", "--decompiler-comments=1"]
+# The only artifact this tool fetches. The checksum must come from an independent
+# source (here: Gradle dependency verification metadata), never from the download host.
+VINEFLOWER = {"version": "1.12.0",
+              "url": "https://repo1.maven.org/maven2/org/vineflower/vineflower/1.12.0/vineflower-1.12.0.jar",
+              "sha256": "1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d"}
+VINEFLOWER_MAX_BYTES = 32 * 1024 * 1024
+VINEFLOWER_FALLBACK = ("不要在文件系统中搜索 JAR；可先用 outline 或 source --bytecode 读签名与字节码，"
+                       "或用 --vineflower 指定已知路径。")
 
 
 class KnowledgeError(RuntimeError):
@@ -190,18 +199,63 @@ def java_tools(args, required):
     raise KnowledgeError("JDK_MISSING", f"需要 JDK {required}+（含 javap）；请指定 --java-home。", checked=failures)
 
 
-def vineflower(args):
+def pinned_vineflower_path():
+    """Machine-wide tool location shared by every project and git worktree."""
+    return user_cache_dir() / "tools" / ("vineflower-" + VINEFLOWER["version"] + ".jar")
+
+
+def download_vineflower(target, timeout):
+    """Fetch the pinned release; the file is only kept after its SHA-256 matches."""
+    from urllib.error import URLError
+    from urllib.request import Request, urlopen
+    target.parent.mkdir(parents=True, exist_ok=True)
+    request = Request(VINEFLOWER["url"], headers={"User-Agent": "mc-knowledge/1.0 (pinned tool fetch)"})
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".download-", delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        try:
+            with urlopen(request, timeout=timeout) as response, temporary.open("wb") as output:
+                received = 0
+                for block in iter(lambda: response.read(1024 * 1024), b""):
+                    received += len(block)
+                    if received > VINEFLOWER_MAX_BYTES:
+                        raise KnowledgeError("VINEFLOWER_DOWNLOAD_FAILED", "Vineflower 下载超过大小上限，已放弃。" + VINEFLOWER_FALLBACK)
+                    output.write(block)
+        except (URLError, TimeoutError, OSError) as error:
+            raise KnowledgeError("VINEFLOWER_DOWNLOAD_FAILED", "无法下载 Vineflower（" + str(error) + "）。" + VINEFLOWER_FALLBACK,
+                                 url=VINEFLOWER["url"]) from None
+        actual = digest(temporary)
+        if actual != VINEFLOWER["sha256"]:
+            raise KnowledgeError("VINEFLOWER_CHECKSUM_MISMATCH", "下载的 Vineflower 与固定 SHA-256 不一致，已删除且未运行。" + VINEFLOWER_FALLBACK,
+                                 expected=VINEFLOWER["sha256"], actual=actual)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def vineflower(args, allow_download=True):
+    """Explicit JAR, then the pinned tool, then Gradle's cache, then a pinned download."""
     if args.vineflower:
         path = Path(args.vineflower).expanduser()
-        candidates = [path] if path.is_file() else []
+        if not path.is_file():
+            raise KnowledgeError("VINEFLOWER_MISSING", "--vineflower 指定的文件不存在。", path=str(path))
     else:
+        pinned = pinned_vineflower_path()
         base = args.gradle_home / "caches/modules-2/files-2.1/org.vineflower/vineflower"
-        candidates = list(base.glob("*/*/vineflower-*.jar"))
-        candidates = [p for p in candidates if not re.search(r"-(sources|javadoc)\.jar$", p.name)]
-        candidates.sort(key=lambda p: tuple(int(x) for x in re.findall(r"\d+", p.parent.parent.name)), reverse=True)
-    if not candidates:
-        raise KnowledgeError("VINEFLOWER_MISSING", "Gradle 缓存中没有 Vineflower；请用 --vineflower 指定已有 JAR。")
-    path = candidates[0].resolve()
+        cached = [p for p in base.glob("*/*/vineflower-*.jar") if not re.search(r"-(sources|javadoc)\.jar$", p.name)]
+        cached.sort(key=lambda p: tuple(int(x) for x in re.findall(r"\d+", p.parent.parent.name)), reverse=True)
+        if pinned.is_file() and digest(pinned) == VINEFLOWER["sha256"]:
+            path = pinned
+        elif cached:
+            path = cached[0]
+        elif not allow_download:
+            raise KnowledgeError("VINEFLOWER_MISSING", "本机尚无 Vineflower；首次运行 source 时会自动下载固定版本。", will_download_to=str(pinned))
+        elif args.offline:
+            raise KnowledgeError("VINEFLOWER_MISSING", "本机尚无 Vineflower，--offline 下不下载。" + VINEFLOWER_FALLBACK)
+        else:
+            download_vineflower(pinned, args.timeout)
+            path = pinned
+    path = path.resolve()
     with zipfile.ZipFile(path) as archive:
         manifest = archive.read("META-INF/MANIFEST.MF").decode("utf-8", errors="replace")
     match = re.search(r"Implementation-Version:\s*([^\r\n]+)", manifest)
@@ -451,7 +505,7 @@ def execute(args):
     if args.command == "doctor":
         result.update(class_count=len(vanilla.classes), cache_dir=str(args.cache_dir))
         for name, operation in [("jdk", lambda: java_tools(args, vanilla.info.get("java_version", 25))),
-                                ("vineflower", lambda: vineflower(args))]:
+                                ("vineflower", lambda: vineflower(args, allow_download=False))]:
             try:
                 result[name] = operation()
             except KnowledgeError as error:
@@ -573,7 +627,7 @@ def parser():
     common.add_argument("--vineflower", help="已有 Vineflower JAR")
     common.add_argument("--jar", help="显式本地 JAR；version.json 必须匹配")
     common.add_argument("--side", choices=["server", "client"])
-    common.add_argument("--offline", action="store_true", help="Wiki 只读缓存；本地命令始终不联网")
+    common.add_argument("--offline", action="store_true", help="不联网：Wiki 只读缓存，缺少 Vineflower 时不下载")
     common.add_argument("--max-lines", type=positive)
     common.add_argument("--max-chars", type=positive, help="正文字符预算（JSON 元数据另计）")
     common.add_argument("--start-line", type=positive)

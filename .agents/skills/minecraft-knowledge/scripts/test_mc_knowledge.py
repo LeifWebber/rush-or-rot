@@ -1,6 +1,7 @@
 """Knowledge CLI guards: artifact identity, ambiguous symbols, bounded evidence."""
 import argparse
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -224,6 +225,75 @@ class DefaultLocationTests(unittest.TestCase):
         with patch.dict("os.environ", {"MC_KNOWLEDGE_CACHE_DIR": str(self.root / "shared")}):
             args = self.parse_in(self.root / "elsewhere")
         self.assertEqual(args.cache_dir, self.root / "shared")
+
+
+def jar_bytes(version="9.9.9"):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("META-INF/MANIFEST.MF", "Implementation-Version: " + version + "\n")
+    return buffer.getvalue()
+
+
+class VineflowerTests(unittest.TestCase):
+    """The decompiler is fetched once per machine, pinned by SHA-256, never searched for."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        (self.root / "gradle.properties").write_text("minecraft_version=26.3\n")
+        environment = patch.dict("os.environ", {"XDG_CACHE_HOME": str(self.root / "xdg")})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.payload = jar_bytes()
+        pinned = patch.dict(mc.VINEFLOWER, {"sha256": mc.hashlib.sha256(self.payload).hexdigest()})
+        pinned.start()
+        self.addCleanup(pinned.stop)
+
+    def args(self, *arguments):
+        return mc.parse_args(["--project", str(self.root), "--gradle-home", str(self.root / "gradle"), *arguments, "doctor"])
+
+    def serve(self, payload):
+        return patch("urllib.request.urlopen", return_value=io.BytesIO(payload))
+
+    def test_missing_tool_is_downloaded_once_and_reused(self):
+        with self.serve(self.payload) as fetch:
+            first = mc.vineflower(self.args())
+            second = mc.vineflower(self.args())
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(first["path"], str(mc.pinned_vineflower_path()))
+        self.assertEqual(second["version"], "9.9.9")
+
+    def test_checksum_mismatch_leaves_nothing_runnable(self):
+        with self.serve(jar_bytes("6.6.6")):
+            with self.assertRaises(mc.KnowledgeError) as caught:
+                mc.vineflower(self.args())
+        self.assertEqual(caught.exception.code, "VINEFLOWER_CHECKSUM_MISMATCH")
+        self.assertEqual(list(mc.pinned_vineflower_path().parent.iterdir()), [])
+
+    def test_offline_and_doctor_never_download(self):
+        with patch("urllib.request.urlopen", side_effect=AssertionError("network used")):
+            with self.assertRaises(mc.KnowledgeError) as offline:
+                mc.vineflower(self.args("--offline"))
+            with self.assertRaises(mc.KnowledgeError) as doctor:
+                mc.vineflower(self.args(), allow_download=False)
+        self.assertEqual(offline.exception.code, "VINEFLOWER_MISSING")
+        self.assertIn("不要在文件系统中搜索", str(offline.exception))
+        self.assertEqual(doctor.exception.code, "VINEFLOWER_MISSING")
+
+    def test_network_failure_points_to_bytecode_instead_of_searching(self):
+        with patch("urllib.request.urlopen", side_effect=OSError("offline sandbox")):
+            with self.assertRaises(mc.KnowledgeError) as caught:
+                mc.vineflower(self.args())
+        self.assertEqual(caught.exception.code, "VINEFLOWER_DOWNLOAD_FAILED")
+        self.assertIn("--bytecode", str(caught.exception))
+
+    def test_existing_gradle_copy_avoids_network(self):
+        cached = self.root / "gradle/caches/modules-2/files-2.1/org.vineflower/vineflower/1.11.0/abc/vineflower-1.11.0.jar"
+        cached.parent.mkdir(parents=True)
+        cached.write_bytes(jar_bytes("1.11.0"))
+        with patch("urllib.request.urlopen", side_effect=AssertionError("network used")):
+            self.assertEqual(mc.vineflower(self.args())["version"], "1.11.0")
 
 
 if __name__ == "__main__":
