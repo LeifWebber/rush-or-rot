@@ -4,7 +4,6 @@ import dev.hardrush.core.round.MonsterRole;
 import dev.hardrush.hunt.SafeDeployment;
 import java.util.List;
 import java.util.Random;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -20,12 +19,37 @@ import net.minecraft.world.phys.Vec3;
 
 /** Controlled native server terrain and a fake 20 TPS clock. No graphical client or terrain creation by the search. */
 public final class SafeDeploymentGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
     private static final long TICK = 50_000_000L;
+    /** Half-widths of the terrain round the quarry's feet: the open floor; the sea's stone shore. */
+    private static final int FLAT = 34, SEA = 40;
+    /**
+     * How far from its quarry a search's outcome depends on the blocks. Every landing it may take lies within 36 blocks
+     * of the quarry (walk and near columns within {@link SafeDeployment#FALLBACK_RADIUS}, sea columns within
+     * {@link SafeDeployment#SEA_AHEAD_RADIUS} plus 4, breaches within {@link SafeDeployment#BREACH_FAR}), and judging one
+     * reads the body's cells round it: one block more. Its walks may wander farther, up to
+     * {@link SafeDeployment#FALLBACK_PATH} from where they start, but only over ground joined to the fixture's own; an
+     * arena's clearance is open air no walk crosses, so another arena's terrain only counts once it lies within this reach.
+     */
+    static final int SEARCH_REACH = 37;
+    /**
+     * Fixtures whose blocks are only checked spot by spot ({@code canDeployAt}, {@code canBreachAt}) read nothing beyond
+     * their own terrain: a few blocks of clearance are margin enough.
+     */
+    static final int SPOT_CLEARANCE = 4;
+
+    /**
+     * A loaded-only arena for terrain {@code half} blocks round the quarry, its feet at the origin's column: no other
+     * arena's box within {@code reach} of the quarry. Arenas lie along x, so only the x half-width counts; the clearance
+     * is the reach beyond the box, never under {@link #SPOT_CLEARANCE}. Loaded only: the searches and checks read blocks,
+     * and some tests rely on the chunks not ticking, as the old arenas did not.
+     */
+    static TestArenas.Arena.Spec arena(int half, int reach) {
+        return TestArenas.Arena.Spec.box(-half, half, -half, half).clearance(Math.max(SPOT_CLEARANCE, reach - half)).loadedOnly();
+    }
 
     @GameTest(maxTicks=200)
     public void openGroundLandsWithinAShortWalkFacingTheQuarry(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 220);
+        var fixture = new Fixture(test, test.getLevel(), 220, FLAT, SEARCH_REACH);
         try (var ignored = fixture.empty()) {
             fixture.flat(Blocks.STONE, 34);
             var clock = new AtomicLong();
@@ -54,7 +78,7 @@ public final class SafeDeploymentGameTest {
 
     @GameTest(maxTicks=200)
     public void aStillQuarryIsApproachedAlongItsOwnFootprints(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 232);
+        var fixture = new Fixture(test, test.getLevel(), 232, FLAT, SEARCH_REACH);
         try (var ignored = fixture.empty()) {
             fixture.flat(Blocks.STONE, 34);
             var trail = new java.util.ArrayList<Vec3>();
@@ -71,7 +95,7 @@ public final class SafeDeploymentGameTest {
 
     @GameTest(maxTicks=200)
     public void aRunnerIsInterceptedAheadOfItsHeading(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 234);
+        var fixture = new Fixture(test, test.getLevel(), 234, FLAT, SEARCH_REACH);
         try (var ignored = fixture.empty()) {
             fixture.flat(Blocks.STONE, 34);
             var quarry = new SafeDeployment.Quarry(fixture.target, fixture.target.add(0, 1.62, 0), -90, new Vec3(5.6, 0, 0), List.of());
@@ -86,7 +110,7 @@ public final class SafeDeploymentGameTest {
 
     @GameTest(maxTicks=200)
     public void anUnreachableQuarryFallsBackToTheClosestWalkAfterFiveSeconds(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 236);
+        var fixture = new Fixture(test, test.getLevel(), 236, FLAT, SEARCH_REACH);
         try (var ignored = fixture.empty()) {
             fixture.flat(Blocks.STONE, 34);
             // A pillar the quarry built: six blocks up, no way for a walker to climb.
@@ -115,7 +139,8 @@ public final class SafeDeploymentGameTest {
     /** Up a ten-block pillar nothing reaches the quarry and every landing lies far below it: the search says it is up high. */
     @GameTest(maxTicks=300)
     public void aQuarryUpAPillarIsReportedElevated(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 226);
+        // The second search stands 12 blocks east of the feet.
+        var fixture = new Fixture(test, test.getLevel(), 226, FLAT, SEARCH_REACH + 12);
         try (var ignored = fixture.empty()) {
             fixture.flat(Blocks.STONE, 34);
             for (int y = 0; y < 10; y++) fixture.level.setBlock(fixture.feet.above(y), Blocks.STONE.defaultBlockState(), 2);
@@ -140,7 +165,7 @@ public final class SafeDeploymentGameTest {
 
     @GameTest(maxTicks=400)
     public void theNetherRoofIsOnlyUsedWhenTheQuarryIsAlreadyUpThere(GameTestHelper test) {
-        var nether = new Fixture(test, test.getLevel().getServer().getLevel(Level.NETHER), 120);
+        var nether = new Fixture(test, test.getLevel().getServer().getLevel(Level.NETHER), 120, FLAT, SEARCH_REACH);
         try (var ignored = nether.empty()) {
             // Solid rock below a bedrock roof at y=127; the quarry stands in a sealed pocket at y=120.
             for (int x = -34; x <= 34; x++) for (int z = -34; z <= 34; z++) {
@@ -166,7 +191,7 @@ public final class SafeDeploymentGameTest {
     /** A floating nine-by-nine platform: nowhere eight blocks off, so the monster lands in a corner, five blocks or more away. */
     @GameTest(maxTicks=300)
     public void aSmallPlatformIsLandedOnInItsFarCorner(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 242);
+        var fixture = new Fixture(test, test.getLevel(), 242, 4, SEARCH_REACH);
         try (var ignored = fixture.empty()) {
             fixture.platform(4);
             var other = fixture.target.add(-3, 0, -3);
@@ -196,7 +221,7 @@ public final class SafeDeploymentGameTest {
     /** A floating seven-by-seven platform: even its corners are under five blocks away, so there is no near landing. */
     @GameTest(maxTicks=300)
     public void aTinyPlatformHasNoNearLanding(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 244);
+        var fixture = new Fixture(test, test.getLevel(), 244, 3, SEARCH_REACH);
         try (var ignored = fixture.empty()) {
             fixture.platform(3);
             var clock = new AtomicLong();
@@ -215,7 +240,7 @@ public final class SafeDeploymentGameTest {
 
     @GameTest(maxTicks=200)
     public void actualPlayerBoxAllowsPartialBlocksAndShortCeilingsButRejectsWalls(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 224);
+        var fixture = Fixture.firstLanding(test, 224);
         var landing = fixture.samples().getFirst();
         var point = Vec3.atBottomCenterOf(landing);
         fixture.firstLanding((x, z) -> 0, 12);
@@ -264,7 +289,7 @@ public final class SafeDeploymentGameTest {
 
     @GameTest(maxTicks=200)
     public void vanillaLegalGroundAndBodyPlacementsAreNeverMadeStricter(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 230);
+        var fixture = Fixture.firstLanding(test, 230);
         var landing = fixture.samples().getFirst();
         var point = Vec3.atBottomCenterOf(landing);
         fixture.firstLanding((x, z) -> 0, 12);
@@ -291,7 +316,7 @@ public final class SafeDeploymentGameTest {
 
     @GameTest(maxTicks=400)
     public void atSeaOnlyAZombieRisesBesideADrifterOrAheadOfARower(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 240);
+        var fixture = new Fixture(test, test.getLevel(), 240, SEA, SEARCH_REACH);
         try (var ignored = fixture.empty()) {
             // Water far enough east for a drowned to rise on a rowing quarry's course.
             fixture.sea(36, 12, 40);
@@ -333,7 +358,7 @@ public final class SafeDeploymentGameTest {
 
     @GameTest(maxTicks=400)
     public void protectionAndUnsupportedVoidCandidatesAreRejected(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 228);
+        var fixture = new Fixture(test, test.getLevel(), 228, FLAT, SEARCH_REACH);
         try (var ignored = fixture.empty()) { fixture.flat(Blocks.STONE, 34); }
         try (var ignored = fixture.protectedZone()) {
             var clock = new AtomicLong();
@@ -342,8 +367,6 @@ public final class SafeDeploymentGameTest {
         }
         try (var ignored = fixture.empty()) {
             fixture.flat(Blocks.AIR, 34);
-            for (int x = -34; x <= 34; x++) for (int z = -34; z <= 34; z++) for (int y = -26; y < 0; y++)
-                fixture.level.setBlock(fixture.feet.offset(x, y, z), Blocks.AIR.defaultBlockState(), 2);
             var clock = new AtomicLong();
             test.assertValueEqual(complete(fixture.search(MonsterRole.ZOMBIE, SafeDeployment.Quarry.standing(fixture.target),
                     List.of(fixture.target), clock), clock).status(), SafeDeployment.Status.FAILED, "No floor means no air or void deployment");
@@ -372,7 +395,7 @@ public final class SafeDeploymentGameTest {
 
     @GameTest(maxTicks=200)
     public void inheritedStartBoundsTheWaitAndEachTickBoundsThePathfinding(GameTestHelper test) {
-        var fixture = new Fixture(test, test.getLevel(), 238);
+        var fixture = new Fixture(test, test.getLevel(), 238, FLAT, SEARCH_REACH);
         try (var ignored = fixture.empty()) {
             fixture.flat(Blocks.STONE, 34);
             var clock = new AtomicLong(SafeDeployment.DEPLOY_WAIT_NANOS);
@@ -405,27 +428,42 @@ public final class SafeDeploymentGameTest {
     }
     private static Random fixedRandom() { return new Random(0) { @Override public double nextDouble() { return 0; } }; }
     private static final class Fixture {
+        /** Terrain goes down to 26 blocks under the quarry's feet (the nether's rock) and up to 12 over them. */
+        private static final int BELOW = 26;
+        /** {@link #samples()} starts 25 blocks east of the feet. */
+        private static final int FIRST_SAMPLE = 25;
         final ServerLevel level;
         final ServerPlayer hunter;
         final BlockPos feet;
         final Vec3 target;
-        Fixture(GameTestHelper test, ServerLevel level, int y) {
+        /**
+         * Terrain of {@code half} blocks round the quarry's feet at height {@code y}, which the test lays itself, and no
+         * other arena's terrain within {@code reach} of the quarry ({@link #arena}).
+         */
+        Fixture(GameTestHelper test, ServerLevel level, int y, int half, int reach) {
+            this(test, level, y, arena(half, reach), 0);
+        }
+        /**
+         * Only the first landing's column ({@link #firstLanding}), five by five round the first sample: the tests check
+         * that one spot and run no search, so the arena is that column and the feet lie outside it.
+         */
+        static Fixture firstLanding(GameTestHelper test, int y) {
+            var spec = TestArenas.Arena.Spec.box(-2, 2, -2, 2).clearance(SPOT_CLEARANCE).loadedOnly();
+            return new Fixture(test, test.getLevel(), y, spec, -FIRST_SAMPLE);
+        }
+        private Fixture(GameTestHelper test, ServerLevel level, int y, TestArenas.Arena.Spec spec, int feetX) {
             this.level = java.util.Objects.requireNonNull(level);
             hunter = test.makeMockServerPlayerInLevel();
-            // The test server retains terrain between runs. Follow this run's randomized
-            // structure origin so an earlier arena cannot leak into today's scene.
-            var origin = test.absolutePos(BlockPos.ZERO);
-            feet = new BlockPos(origin.getX() + 80_000 + ARENAS.getAndIncrement() * 4096, y, origin.getZ() + 80_000);
+            feet = TestArenas.claim(test, level, spec.height(BELOW + 13).floor(y - BELOW - 1, null)).pos(feetX, BELOW, 0);
             target = Vec3.atBottomCenterOf(feet);
         }
-        /** A square of floor with three blocks of air above, and solid rock below so no lower floor exists. */
+        /**
+         * A square of floor with nothing under it for the 24 blocks a search looks down a column: an arena is air down to
+         * the flat world's ground at y = 3, far below every floor here (y = 219 and up), so no lower floor exists.
+         */
         void flat(Block floor, int radius) {
-            for (int x=-radius; x<=radius; x++) for (int z=-radius; z<=radius; z++) {
-                var point = feet.offset(x, 0, z);
-                level.setBlock(point.below(), floor.defaultBlockState(), 2);
-                for (int y=0; y<4; y++) level.setBlock(point.above(y), Blocks.AIR.defaultBlockState(), 2);
-                for (int y=2; y<=25; y++) level.setBlock(point.below(y), Blocks.STONE.defaultBlockState(), 2);
-            }
+            for (int x=-radius; x<=radius; x++) for (int z=-radius; z<=radius; z++)
+                level.setBlock(feet.offset(x, -1, z), floor.defaultBlockState(), 2);
         }
         /** Open water {@code depth} deep within {@code radius} of the quarry, whose surface is at its feet; a stone shore beyond. */
         void sea(int radius, int depth, int shore) {
@@ -434,13 +472,13 @@ public final class SafeDeploymentGameTest {
                 boolean water = x * x + z * z <= radius * radius;
                 for (int y=1; y<=depth; y++) level.setBlock(point.below(y), (water ? Blocks.WATER : Blocks.STONE).defaultBlockState(), 2);
                 level.setBlock(point.below(depth + 1), Blocks.STONE.defaultBlockState(), 2);
-                for (int y=0; y<4; y++) level.setBlock(point.above(y), Blocks.AIR.defaultBlockState(), 2);
             }
         }
-        /** A stone platform {@code 2 * half + 1} wide under the quarry's feet, floating in air with nothing below for 25 blocks. */
+        /**
+         * A stone platform {@code 2 * half + 1} wide under the quarry's feet, floating in air with nothing below for 25
+         * blocks: a fresh arena is air all round it.
+         */
         void platform(int half) {
-            for (int x=-33; x<=33; x++) for (int z=-33; z<=33; z++) for (int y=-25; y<=9; y++)
-                level.setBlock(feet.offset(x, y, z), Blocks.AIR.defaultBlockState(), 2);
             for (int x=-half; x<=half; x++) for (int z=-half; z<=half; z++)
                 level.setBlock(feet.offset(x, -1, z), Blocks.STONE.defaultBlockState(), 2);
         }
@@ -459,8 +497,8 @@ public final class SafeDeploymentGameTest {
             var points = new java.util.ArrayList<BlockPos>();
             for (int i=0; i<64; i++) {
                 double angle = i * Math.PI * (3 - Math.sqrt(5));
-                points.add(new BlockPos((int)Math.floor(target.x + Math.cos(angle) * 25), feet.getY(),
-                        (int)Math.floor(target.z + Math.sin(angle) * 25)));
+                points.add(new BlockPos((int)Math.floor(target.x + Math.cos(angle) * FIRST_SAMPLE), feet.getY(),
+                        (int)Math.floor(target.z + Math.sin(angle) * FIRST_SAMPLE)));
             }
             return points;
         }

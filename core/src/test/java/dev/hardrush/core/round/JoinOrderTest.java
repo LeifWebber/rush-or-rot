@@ -73,15 +73,15 @@ class JoinOrderTest {
         var players = players(Map.of(A, ParticipantRole.HUMAN_ACTIVE, C, ParticipantRole.MONSTER_DEPLOYED, D, ParticipantRole.HUMAN_ACTIVE));
         var current = snapshot(players, List.of(D, A, C));
         byte[] bytes = RoundSnapshotCodec.encode(current);
-        assertEquals(23, ByteBuffer.wrap(bytes).getInt(4));
+        assertEquals(RoundSnapshotCodec.SCHEMA, ByteBuffer.wrap(bytes).getInt(4));
         assertEquals(current, RoundSnapshotCodec.decode(bytes));
         assertEquals(List.of(D, A, C), RoundSnapshotCodec.decode(bytes).joinOrder());
 
-        var migrated = RoundSnapshotCodec.decode(RoundSnapshotCodecMigrationTest.asSchemaTwentyTwo(bytes, 3));
+        var migrated = RoundSnapshotCodec.decode(RoundSnapshotCodecMigrationTest.asSchemaTwentyTwo(RoundSnapshotCodecMigrationTest.asSchemaTwentyThree(bytes), 3));
         assertEquals(List.of(A, C, D), migrated.joinOrder());
 
-        // The order sits just before the heads' two empty counts: a count, then the ids.
-        int countAt = bytes.length - 8 - (4 + 3 * 16);
+        // The order sits just before the two empty v24 counts and the heads' two: a count, then the ids.
+        int countAt = bytes.length - 8 - RoundSnapshotCodecMigrationTest.HONOURS - (4 + 3 * 16);
         assertEquals(3, ByteBuffer.wrap(bytes).getInt(countAt));
         for (int count : new int[] {-1, 4}) {
             byte[] corrupt = bytes.clone();

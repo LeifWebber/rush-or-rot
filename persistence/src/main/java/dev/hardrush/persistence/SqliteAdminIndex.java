@@ -3,6 +3,7 @@ package dev.hardrush.persistence;
 import dev.hardrush.core.record.AdminAudit;
 import dev.hardrush.core.record.HistoryRevision;
 import dev.hardrush.core.record.RoundHistory;
+import dev.hardrush.core.round.RoundResult;
 import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.core.round.RoundSnapshotCodec;
 
@@ -18,6 +19,7 @@ import java.util.UUID;
 
 /** Administrator ledger and history projections. The caller owns the surrounding transaction. */
 final class SqliteAdminIndex {
+    private static final System.Logger LOGGER = System.getLogger("dev.hardrush.persistence");
     private final Connection connection;
     SqliteAdminIndex(Connection connection) { this.connection = connection; }
 
@@ -185,6 +187,94 @@ final class SqliteAdminIndex {
         return original;
     }
 
+    /**
+     * Schema 6 trusts an owner's correction that names a winner; schema 5 replayed every correction as untrusted. A
+     * chain without such a correction replays identically and is left untouched. A chain with one is replayed under the
+     * new rule, keeping the winner and the timing doubt the owner recorded, and every digest along it is rewritten.
+     * Schema 5 never checked a corrected winner against the round's participants: such a correction now names nobody.
+     * Audits, revisions and book claims all stay.
+     */
+    void migrateCorrections() throws SQLException {
+        var rounds = new ArrayList<UUID>();
+        try (var sql = connection.createStatement();
+             var rows = sql.executeQuery("SELECT DISTINCT round_id FROM history_revisions ORDER BY round_id")) {
+            while (rows.next()) rounds.add(UUID.fromString(rows.getString(1)));
+        }
+        for (UUID round : rounds) migrateCorrections(round);
+    }
+
+    private record StoredRevision(String operationId, long edition, HistoryRevision request) {}
+
+    private void migrateCorrections(UUID round) throws SQLException {
+        var chain = new ArrayList<StoredRevision>();
+        try (var statement = connection.prepareStatement("SELECT * FROM history_revisions WHERE round_id=? ORDER BY edition")) {
+            statement.setString(1, round.toString());
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    byte[] payload = rows.getBytes("payload");
+                    digest(WriteDigest.payload(payload), rows.getBytes("write_digest"), "History revision");
+                    try { chain.add(new StoredRevision(rows.getString("operation_id"), rows.getLong("edition"), RecordEncoding.revision(payload))); }
+                    catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history revision", invalid); }
+                }
+            }
+        }
+        if (chain.stream().noneMatch(stored -> namesWinner(stored.request()))) return;
+        Original original = original(round);
+        byte[] payload = original.payload(); boolean trusted = original.trusted(); long edition = 1;
+        var reasons = new ArrayList<String>();
+        for (var stored : chain) {
+            HistoryRevision request = stored.request();
+            if (namesWinner(request) && !participant(round, request.result().winner())) {
+                request = new HistoryRevision(request.operationId(), request.roundId(), request.expectedEdition(),
+                        new RoundResult(request.result().kind(), null, request.result().reason()), request.challengeNanos(),
+                        request.timingUncertain(), request.action());
+                reasons.add("第 " + stored.edition() + " 版修正的胜者 " + stored.request().result().winner() + " 不是参赛者，改为无胜者");
+            } else if (namesWinner(request)) {
+                reasons.add("第 " + stored.edition() + " 版修正确立胜者 " + request.result().winner());
+            }
+            byte[] before = RecordEncoding.historyDigest(payload, trusted, edition);
+            try {
+                trusted = verifiedTrust(request, original);
+                payload = projectionPayload(RoundSnapshotCodec.decode(payload), request);
+            } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid revised projection", invalid); }
+            byte[] requestPayload = RecordEncoding.revision(request), ownerDigest = WriteDigest.payload(requestPayload);
+            try (var statement = connection.prepareStatement("""
+                UPDATE history_revisions SET payload=?,write_digest=?,before_digest=?,after_digest=? WHERE operation_id=?
+                """)) {
+                statement.setBytes(1, requestPayload); statement.setBytes(2, ownerDigest); statement.setBytes(3, before);
+                statement.setBytes(4, RecordEncoding.historyDigest(payload, trusted, ++edition));
+                statement.setString(5, stored.operationId()); statement.executeUpdate();
+            }
+            try (var statement = connection.prepareStatement("UPDATE admin_audits SET write_digest=? WHERE operation_id=?")) {
+                statement.setBytes(1, ownerDigest); statement.setString(2, stored.operationId()); statement.executeUpdate();
+            }
+        }
+        var snapshot = RoundSnapshotCodec.decode(payload);
+        try (var statement = connection.prepareStatement("""
+            UPDATE history_rounds SET challenge_millis=?,eligible=?,trusted_winner=?,payload=?,payload_digest=? WHERE round_id=? AND edition=?
+            """)) {
+            statement.setLong(1, snapshot.challengeMillis()); statement.setBoolean(2, SqliteRecordIndex.eligible(snapshot, trusted));
+            statement.setBoolean(3, trusted); statement.setBytes(4, payload);
+            statement.setBytes(5, RecordEncoding.historyDigest(payload, trusted, edition));
+            statement.setString(6, round.toString()); statement.setLong(7, edition);
+            if (statement.executeUpdate() != 1) throw new SQLException("History edition does not match its revisions");
+        }
+        LOGGER.log(System.Logger.Level.WARNING, "升级到 schema 6：按新规则重写第 " + snapshot.sequence() + " 轮（" + round + "）的修正记录："
+                + String.join("；", reasons) + "。最终" + (trusted ? "胜者已确立" : "无确立的胜者")
+                + (SqliteRecordIndex.eligible(snapshot, trusted) ? "，计入最快榜" : "，不计入最快榜"));
+    }
+
+    private static boolean namesWinner(HistoryRevision request) {
+        return request.action() == HistoryRevision.Action.CORRECT && request.result().winner() != null;
+    }
+
+    private boolean participant(UUID round, UUID player) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT 1 FROM participant_records WHERE round_id=? AND player_id=?")) {
+            statement.setString(1, round.toString()); statement.setString(2, player.toString());
+            try (var rows = statement.executeQuery()) { return rows.next(); }
+        }
+    }
+
     void revise(HistoryRevision request, AdminAudit audit, RoundHistory current, Original original) throws SQLException {
         byte[] previous;
         try (var statement = connection.prepareStatement("SELECT payload FROM history_rounds WHERE round_id=?")) {
@@ -204,14 +294,16 @@ final class SqliteAdminIndex {
             statement.setBytes(7, afterDigest); statement.executeUpdate();
         }
         var snapshot = RoundSnapshotCodec.decode(payload);
-        boolean eligible = trusted && !snapshot.timingUncertain();
+        // The same indexes a first terminal commit writes: the revised result is the one every board and title reads.
+        UUID winner = SqliteRecordIndex.winner(snapshot, trusted);
         try (var statement = connection.prepareStatement("""
-            UPDATE history_rounds SET challenge_millis=?,eligible=?,trusted_winner=?,payload=?,payload_digest=?,edition=?
+            UPDATE history_rounds SET challenge_millis=?,eligible=?,trusted_winner=?,winner_id=?,payload=?,payload_digest=?,edition=?
             WHERE round_id=? AND edition=?
             """)) {
-            statement.setLong(1, snapshot.challengeMillis()); statement.setBoolean(2, eligible); statement.setBoolean(3, trusted);
-            statement.setBytes(4, payload); statement.setBytes(5, afterDigest); statement.setLong(6, edition);
-            statement.setString(7, request.roundId().toString()); statement.setLong(8, request.expectedEdition());
+            statement.setLong(1, snapshot.challengeMillis()); statement.setBoolean(2, SqliteRecordIndex.eligible(snapshot, trusted));
+            statement.setBoolean(3, trusted); statement.setString(4, winner == null ? null : winner.toString());
+            statement.setBytes(5, payload); statement.setBytes(6, afterDigest); statement.setLong(7, edition);
+            statement.setString(8, request.roundId().toString()); statement.setLong(9, request.expectedEdition());
             if (statement.executeUpdate() != 1) throw new SQLException("History edition changed inside its transaction");
         }
     }
@@ -233,8 +325,12 @@ final class SqliteAdminIndex {
         return List.copyOf(result);
     }
 
+    /**
+     * The trust a revision leaves: an administrator's correction establishes the winner it names (the store has checked
+     * them against the round's participants); a verification only confirms the original first-dragon winner.
+     */
     private static boolean verifiedTrust(HistoryRevision request, Original original) {
-        if (request.action() == HistoryRevision.Action.CORRECT) return false;
+        if (request.action() == HistoryRevision.Action.CORRECT) return request.result().winner() != null;
         if (!original.trusted() || original.snapshot().result().winner() == null
                 || !Objects.equals(request.result().winner(), original.snapshot().result().winner())) {
             throw new IllegalArgumentException("Verification requires the original trusted first-dragon winner");

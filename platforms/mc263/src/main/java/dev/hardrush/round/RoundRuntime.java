@@ -137,7 +137,7 @@ public final class RoundRuntime {
                         if (reference[0] == null) bootstrapCallbacks.add(task);
                         else if (SESSIONS.get(server) == reference[0]) task.run();
                     }), (message, error) -> LOGGER.error(message, error), recovery.restored(), recovery.message(),
-                    () -> ServerDifficulty.current(server));
+                    () -> ServerDifficulty.current(server), dev.hardrush.ModVersion.current());
             reference[0] = session;
             SESSIONS.put(server, session);
             new dev.hardrush.storage.RecoveryRuntime(server, session, profiles,
@@ -151,7 +151,6 @@ public final class RoundRuntime {
             dev.hardrush.participation.ParticipationControl.configure(server, session, profiles);
             dev.hardrush.observe.Observation.configure(server, session, profiles);
             LobbyRuntime.configure(server, session, profiles, () -> WORLDS.get(server));
-            dev.hardrush.record.HistoryLibrary.configure(server, session);
             dev.hardrush.lobby.HumanEntry.configure(server, session, profiles, () -> WORLDS.get(server));
             CelebrationRuntime.configure(server, session, profiles, () -> WORLDS.get(server));
             dev.hardrush.pact.DuskPactRuntime.configure(server, new dev.hardrush.pact.DuskPactRuntime.Access() {
@@ -178,9 +177,8 @@ public final class RoundRuntime {
                 @Override public java.util.concurrent.CompletionStage<Long> participantCount(UUID roundId) { return session.participantCount(roundId); }
                 @Override public java.util.concurrent.CompletionStage<java.util.List<ParticipantRecord>> participantRecords(UUID roundId, int limit, int offset) { return session.participants(roundId, limit, offset); }
                 @Override public java.util.concurrent.CompletionStage<Optional<ParticipantRecord>> participantRecord(UUID roundId, UUID playerId) { return session.participant(roundId, playerId); }
-                @Override public java.util.concurrent.CompletionStage<java.util.List<LeaderboardEntry>> leaderboard(String fingerprint, int limit, int offset) {
-                    return offset == 0 ? session.leaderboard(fingerprint, limit)
-                            : CompletableFuture.failedFuture(new IllegalArgumentException("仅提供榜单首页"));
+                @Override public java.util.concurrent.CompletionStage<java.util.List<LeaderboardEntry>> leaderboard(int limit, int offset) {
+                    return session.leaderboard(limit, offset);
                 }
             }, new HistoryBookService.Claims() {
                 @Override public java.util.concurrent.CompletionStage<BookClaim> ensureAutomaticBookClaim(UUID playerId, UUID roundId, int edition, int volume) { return session.ensureBook(playerId, roundId, edition, volume); }
@@ -238,11 +236,12 @@ public final class RoundRuntime {
                     session.recordMonsterDamage(origin.roundId(), origin.actor().playerId(), (int) origin.actor().lifeSequence(),
                             (int) origin.actor().deploymentSequence(), victim.getUUID(), Math.round((double) incomingDamage * 1000));
                 }
-            }, event -> {
+            }, (event, blow) -> {
                 var worlds = WORLDS.get(server);
                 var dragon = verifiedFirstDragon(worlds, event);
                 if (dragon.isPresent()) {
-                    session.captureDragonDeath(event, dragon.orElseThrow());
+                    // Looked at now, while the blow lands; the session keeps it only if the arbiter names this attacker.
+                    session.captureDragonDeath(event, dragon.orElseThrow(), dev.hardrush.record.FinisherLooks.capture(server, event, blow));
                     return;
                 }
                 session.captureLethalEvidence(event);
@@ -412,7 +411,7 @@ public final class RoundRuntime {
             CelebrationRuntime.disconnected(player);
             dev.hardrush.observe.Observation.disconnected(player);
             LobbyRuntime.disconnected(player);
-            dev.hardrush.record.HistoryLibrary.disconnected(player);
+            dev.hardrush.record.RecordDesk.disconnected(player);
             dev.hardrush.lobby.HumanEntry.disconnected(player);
             dev.hardrush.lobby.RevivalAltar.disconnected(player);
             dev.hardrush.notice.StatusBars.forget(player);
@@ -556,7 +555,6 @@ public final class RoundRuntime {
             dev.hardrush.storage.FullCheckpointRuntime.close(server);
             ProtectionRuntime.unconfigure(server);
             LobbyRuntime.unconfigure(server);
-            dev.hardrush.record.HistoryLibrary.close(server);
             var tab = TABS.get(server); if (tab != null) tab.close();
             dev.hardrush.lobby.PlayerFeedback.close(server);
             dev.hardrush.hunt.HuntBossBars.close(server);
@@ -804,42 +802,42 @@ public final class RoundRuntime {
 
     private static void manualBook(CommandSourceStack source, UUID roundId, int volume) {
         var player = source.getPlayer();
-        if (player != null) manualBook(player, roundId, volume);
+        if (player != null) manualBook(player, roundId, volume, refusal -> refusal.ifPresent(text -> dev.hardrush.notice.Notices.refuse(player, text)));
     }
-    public static void manualBook(ServerPlayer player, UUID roundId, int volume) {
+
+    /**
+     * Claims {@code volume} of {@code roundId}'s history book for {@code player}, from the record desk or by command.
+     * {@code answer} runs on the server thread while that body is still online: empty once the book is in the inventory
+     * (the page-turn sound has played), otherwise the player-facing reason there is none. The caller decides where to
+     * show it.
+     */
+    public static void manualBook(ServerPlayer player, UUID roundId, int volume, java.util.function.Consumer<Optional<String>> answer) {
         var server = player.level().getServer();
         var service = BOOKS.get(server);
         var session = SESSIONS.get(server);
         if (service == null || session == null || !canReceiveBook(player)) {
-            dev.hardrush.notice.Notices.refuse(player, "现在还不能领书，稍等片刻"); return;
+            answer.accept(Optional.of("现在还不能领书，稍等片刻")); return;
         }
         var round = session.snapshot().orElseThrow();
-        // The answer belongs on the action bar, which a chest screen covers: it closes the menu the claim came from,
-        // but never one the player has opened since (the library again, a chest); a refusal then waits for that one.
-        var origin = player.containerMenu;
-        service.claim(player.getUUID(), roundId, volume, round.rules().fingerprint(),
+        service.claim(player.getUUID(), roundId, volume,
                 new OperationTag(round.roundId(), UUID.randomUUID(), round.version())).whenComplete((result, error) -> {
             if (SESSIONS.get(server) != session || server.getPlayerList().getPlayer(player.getUUID()) != player) return;
             if (error != null) LOGGER.warn("Manual history book claim for {} failed", player.getUUID(), error);
             var status = error == null ? result.status() : HistoryBookService.Status.RETRYABLE_FAILURE;
-            if (origin != player.inventoryMenu && player.containerMenu == origin) player.closeContainer();
-            if (status == HistoryBookService.Status.DELIVERED || status == HistoryBookService.Status.ALREADY_DELIVERED) pageTurn(player);
-            else manualBookRefusal(status, volume).ifPresent(text -> dev.hardrush.notice.Notices.refuse(player, text));
+            if (status == HistoryBookService.Status.DELIVERED || status == HistoryBookService.Status.ALREADY_DELIVERED) {
+                pageTurn(player);
+                answer.accept(Optional.empty());
+            } else manualBookRefusal(status, volume).ifPresent(text -> answer.accept(Optional.of(text)));
         });
     }
 
-    public static void readOwnedBook(ServerPlayer player) {
-        if (!canReceiveBook(player)) { dev.hardrush.notice.Notices.refuse(player, "现在还不能读书，稍等片刻"); return; }
-        player.closeContainer();
-        if (!BookReader.open(player, -1)) dev.hardrush.notice.Notices.refuse(player, "背包里没有战绩书 · 可在书屋领取");
-    }
     private static int readBook(CommandSourceStack source, int slot) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         var player = source.getPlayerOrException();
         if (!canReceiveBook(player)) {
             source.sendFailure(Component.literal("档案核验完成后可读取历史书。")); return 0;
         }
         if (!BookReader.open(player, slot)) {
-            source.sendFailure(Component.literal("指定格位没有历史书。请到书屋选择轮次领取。")); return 0;
+            source.sendFailure(Component.literal("指定格位没有历史书。请到战绩台选择轮次领取。")); return 0;
         }
         return 1;
     }
@@ -928,7 +926,7 @@ public final class RoundRuntime {
             if (attempt.done || attempt.inFlight || now < attempt.retryAt) continue;
             attempt.inFlight = true;
             active++;
-            service.automatic(player.getUUID(), round.sequence(), round.rules().fingerprint(),
+            service.automatic(player.getUUID(), round.sequence(),
                     new OperationTag(round.roundId(), UUID.randomUUID(), round.version())).whenComplete((result, error) -> {
                 if (BOOK_ATTEMPTS.get(server) != attempts || attempts.get(player.getUUID()) != attempt) return;
                 attempt.inFlight = false;
@@ -951,7 +949,7 @@ public final class RoundRuntime {
         }
     }
 
-    /** Why a claim at the library desk gave no book; empty when nothing needs saying (the player left). */
+    /** Why a claim at the record desk gave no book; empty when nothing needs saying (the player left). */
     private static Optional<String> manualBookRefusal(HistoryBookService.Status status, int volume) {
         return Optional.ofNullable(switch (status) {
             case DELIVERED, ALREADY_DELIVERED, OFFLINE -> null;
@@ -960,7 +958,7 @@ public final class RoundRuntime {
             case INVALID_VOLUME -> "这一轮没有第 " + dev.hardrush.notice.Notices.key(volume) + " 卷";
             case NO_HISTORY -> "这一轮还没有战绩";
             case BUSY -> "正在取书，稍等片刻";
-            case STALE_SCOPE -> "书屋的记录有更新，重新打开再领";
+            case STALE_SCOPE -> "战绩台的记录有更新，重新打开再领";
             case RETRYABLE_FAILURE -> "没能领到战绩书，稍后再试";
         });
     }

@@ -59,7 +59,7 @@ final class RecordsSessionTest {
                 var lethal = new CombatEvent(live.roundId(), UUID.randomUUID(), UUID.randomUUID(), 1, dragon,
                         Optional.of(origin), CombatEvent.Attribution.HUMAN, "minecraft:player_attack", Optional.of(player),
                         Optional.of(player), 1, true, clock.get());
-                session.captureDragonDeath(lethal, dragon);
+                session.captureDragonDeath(lethal, dragon, null);
                 session.finishDamageBatch(live.roundId(), lethal.batchId());
                 pump(() -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
                 assertEquals(1, session.endEntrants());
@@ -88,9 +88,10 @@ final class RecordsSessionTest {
             }
             clock.addAndGet(TimeUnit.DAYS.toNanos(2)); // Offline time must not enter results or countdowns.
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertEquals(10, store.history(20, 0).size());
-            assertEquals(10, store.leaderboard(RulesConfig.defaults().withMode(GameMode.NORMAL).fingerprint(), 10).size());
+            var board = store.leaderboard(10, 0); // One player won all ten: the board keeps only the fastest.
+            assertEquals(1, board.size()); assertEquals(1000L, board.getFirst().challengeMillis());
             for (int i = 0; i < rounds.size(); i++) {
                 assertEquals(1, store.endEntrantCount(rounds.get(i)));
                 assertEquals((i + 1) % 2 == 0, store.ensureAutomaticBookClaim(player, rounds.get(i), 1, 1).delivered());
@@ -109,7 +110,7 @@ final class RecordsSessionTest {
             assertThrows(IllegalStateException.class, session::close);
             assertFalse(request.isDone(), "Main-thread callback was deliberately not drained during shutdown");
         }
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertFalse(RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).cleanShutdown());
         }
     }
@@ -117,7 +118,7 @@ final class RecordsSessionTest {
     private Path seed(String name) throws Exception {
         Path database = directory.toRealPath().resolve(name);
         var rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             store.savePendingRules(rules.encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
         }
         return database;

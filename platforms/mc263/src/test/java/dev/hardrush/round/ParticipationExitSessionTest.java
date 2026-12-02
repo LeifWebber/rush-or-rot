@@ -28,7 +28,7 @@ class ParticipationExitSessionTest {
         var round = new RoundSnapshot(UUID.randomUUID(), 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 0, 0, Map.of(a, new Participant(a, "Alice", ParticipantRole.HUMAN_ACTIVE, false, false, 12, 0, 1, false),
                     b, new Participant(b, "Bob", ParticipantRole.HUMAN_ACTIVE, false, false, 34, 0, 1, false)), true, false, null);
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             store.savePendingRules(rules.encode().getBytes(java.nio.charset.StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             store.commit(new SnapshotWrite(round.roundId(), -1, 0, RoundSnapshotCodec.encode(round), UUID.randomUUID(), "INITIAL"));
         }
@@ -95,7 +95,7 @@ class ParticipationExitSessionTest {
             assertFalse(reply.get().success());
             assertEquals(RoundSession.State.FAILED, session.state());
             assertEquals(ParticipantRole.HUMAN_ACTIVE, session.snapshot().orElseThrow().participants().get(a).role());
-            try (var store = new SqliteRoundStore(path)) {
+            try (var store = new SqliteRoundStore(path, "test")) {
                 assertEquals(ParticipantRole.HUMAN_ACTIVE, RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants().get(a).role());
                 assertTrue(store.audits(null, 20, 0).isEmpty(), "The snapshot and audit both roll back");
             }

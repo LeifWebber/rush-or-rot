@@ -8,6 +8,7 @@ import dev.hardrush.core.combat.CombatActor;
 import dev.hardrush.core.combat.CombatOrigin;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
+import dev.hardrush.gametest.TestArenas;
 import dev.hardrush.gametest.TestClients;
 import dev.hardrush.gametest.TestProperties;
 import dev.hardrush.gametest.TestTeardown;
@@ -22,7 +23,6 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -56,7 +56,6 @@ import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -72,7 +71,6 @@ import net.minecraft.world.phys.Vec3;
  * <p>It binds {@link CombatRuntime} to the test world, so it only runs in its own JVM: {@code -PhardrushTotemSave=true}.
  */
 public final class TotemSaveGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
     private static Harness harness;
     static {
         // Production captures a death in AFTER_DEATH; a saved body must never get here.
@@ -390,7 +388,7 @@ public final class TotemSaveGameTest {
                 var path = directory.resolve("round.sqlite");
                 var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                         100, 0, players, true, false, null);
-                try (var store = new SqliteRoundStore(path)) {
+                try (var store = new SqliteRoundStore(path, "test")) {
                     if (store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"))
                             != CommitResult.APPLIED) throw new IllegalStateException("Fixture round not stored");
                 }
@@ -499,25 +497,21 @@ public final class TotemSaveGameTest {
     private static final class Fixture {
         final ServerLevel level;
         final MinecraftServer server;
+        final TestArenas.Arena arena;
         final BlockPos base;
-        final int arena = ARENAS.getAndIncrement();
         final List<Client> clients = new ArrayList<>();
         final List<net.minecraft.world.entity.Entity> keep = new ArrayList<>();
 
         Fixture(GameTestHelper test) {
             level = test.getLevel();
             server = level.getServer();
-            base = new BlockPos(44000 + arena * 64, 150, 3000);
-            for (int cx = -1; cx <= 1; cx++) for (int cz = -1; cz <= 1; cz++)
-                level.setChunkForced((base.getX() >> 4) + cx, (base.getZ() >> 4) + cz, true);
-            for (int dx = -12; dx <= 12; dx++) for (int dz = -12; dz <= 12; dz++) {
-                level.setBlockAndUpdate(base.offset(dx, -1, dz), Blocks.SMOOTH_STONE.defaultBlockState());
-                for (int dy = 0; dy < 4; dy++) level.setBlockAndUpdate(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
-            }
+            // Players and a still zombie on a 25 × 25 floor; nothing here leaves it.
+            arena = TestArenas.claim(test, TestArenas.Arena.Spec.square(12));
+            base = arena.origin();
         }
 
         Client client(String tag) {
-            var profile = new GameProfile(UUID.randomUUID(), "HRSave" + tag + arena);
+            var profile = new GameProfile(UUID.randomUUID(), "HRSave" + tag + arena.id());
             var bars = new ArrayList<String>();
             var events = new ArrayList<Byte>();
             var player = new ServerPlayer(server, level, profile, TestClients.information());
@@ -534,7 +528,7 @@ public final class TotemSaveGameTest {
             return client;
         }
 
-        void awaitArena() { require(level.isPositionEntityTicking(base), "the arena simulates entities"); }
+        void awaitArena() { require(arena.entitiesTicking(), "the arena simulates entities"); }
 
         Zombie zombie() {
             var zombie = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
@@ -553,8 +547,6 @@ public final class TotemSaveGameTest {
                 if (current != null) server.getPlayerList().remove(current);
                 c.channel().finishAndReleaseAll();
             }
-            for (int cx = -1; cx <= 1; cx++) for (int cz = -1; cz <= 1; cz++)
-                level.setChunkForced((base.getX() >> 4) + cx, (base.getZ() >> 4) + cz, false);
         }
     }
 

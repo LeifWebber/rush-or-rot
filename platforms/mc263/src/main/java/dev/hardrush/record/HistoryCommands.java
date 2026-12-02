@@ -31,9 +31,7 @@ public final class HistoryCommands {
                 .then(Commands.argument("round", StringArgumentType.word())
                         .executes(context -> detail(context.getSource(), sessions, StringArgumentType.getString(context, "round"), false))))
             .then(Commands.literal("leaderboard")
-                .executes(context -> leaderboard(context.getSource(), sessions, null))
-                .then(Commands.argument("fingerprint", StringArgumentType.word())
-                        .executes(context -> leaderboard(context.getSource(), sessions, StringArgumentType.getString(context, "fingerprint")))))
+                .executes(context -> leaderboard(context.getSource(), sessions)))
             .then(Commands.literal("participants")
                 .then(Commands.argument("round", StringArgumentType.word())
                         .executes(context -> participants(context.getSource(), sessions, StringArgumentType.getString(context, "round"), 1))
@@ -64,7 +62,7 @@ public final class HistoryCommands {
             say(source, "已结算历史 · 第 " + page + " 页（每页最多 " + PAGE_SIZE + " 轮）");
             if (rows.isEmpty()) say(source, "暂无记录。");
             for (var row : rows.stream().limit(PAGE_SIZE).toList()) say(source, HistoryQueries.line(row));
-            say(source, "也可在书屋选择轮次；命令后页 /hardrush history page " + (page + 1));
+            say(source, "也可在营地战绩台查看；命令后页 /hardrush history page " + (page + 1));
         });
         return 0;
     }
@@ -80,19 +78,17 @@ public final class HistoryCommands {
             if (found.isEmpty()) { missing(source); return; }
             var row = found.orElseThrow();
             HistoryQueries.details(row).forEach(text -> say(source, text));
-            if (verify) say(source, "已核对历史快照与进度集合摘要；可信首龙归因 " + row.trustedWinner()
+            if (verify) say(source, "已核对历史快照与进度集合摘要；胜者已确立（首龙证据或管理员修正） " + row.trustedWinner()
                     + "；本查询不修正成绩。旧记录可能缺少首龙证据。书版 " + row.edition());
         });
         return 0;
     }
-    private static int leaderboard(CommandSourceStack source, Function<MinecraftServer, RoundSession> sessions, String input) {
+    private static int leaderboard(CommandSourceStack source, Function<MinecraftServer, RoundSession> sessions) {
         var session = session(source, sessions);
         if (session == null || session.snapshot().isEmpty()) return 0;
-        String fingerprint = input == null ? session.snapshot().orElseThrow().rules().fingerprint() : input;
-        if (!fingerprint.matches("[0-9a-f]{64}")) { source.sendFailure(Component.literal("请输入完整64位规则指纹。")); return 0; }
-        new HistoryQueries(session).leaders(fingerprint).whenComplete((rows, error) -> {
+        new HistoryQueries(session).leaders().whenComplete((rows, error) -> {
             if (error != null) { failed(source); return; }
-            say(source, "规则榜（最多10条）" + fingerprint);
+            say(source, "全服最快通关榜（前10名，每人取最快一次）");
             if (rows.isEmpty()) say(source, "暂无已核验通关成绩。");
             for (var row : rows) say(source, HistoryQueries.leader(row));
         });

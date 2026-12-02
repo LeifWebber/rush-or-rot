@@ -1,19 +1,16 @@
 package dev.hardrush.revival;
 
-import com.google.common.collect.ImmutableMultimap;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.mojang.authlib.GameProfile;
-import com.mojang.authlib.properties.Property;
-import com.mojang.authlib.properties.PropertyMap;
 import com.mojang.serialization.JsonOps;
 import dev.hardrush.core.round.Bounty;
 import dev.hardrush.core.round.Participant;
+import dev.hardrush.core.round.PlayerSkin;
 import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.core.round.Trophy;
 import dev.hardrush.notice.ItemText;
 import dev.hardrush.notice.Notices;
+import dev.hardrush.record.PlayerSkins;
 import dev.hardrush.world.RoundWorldBundle;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -34,9 +31,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
-import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.level.Level;
-import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,9 +46,6 @@ public final class TrophyHead {
     public static final String CAMP_USAGE = "复生时自动带走";
     private static final List<String> CAMP_LINES = List.of(CAMP_USAGE + " · 丢出可送给其他怪物");
     private static final List<String> FLOOR_LINES = List.of("营地里的怪物捡起即可获得", "落地 5 分钟无人拾取即作废");
-
-    /** The longest name a profile component can carry to the client; the record allows longer ones. */
-    private static final int MAX_PROFILE_NAME = 16;
 
     private TrophyHead() {}
 
@@ -94,15 +86,12 @@ public final class TrophyHead {
         return ComponentSerialization.CODEC.encodeStart(ops, plainEpitaph(name)).getOrThrow().toString();
     }
 
-    /** The profile's {@code textures} property as {@code {"value", "signature"}}; empty without one (offline mode). */
+    /** The profile's skin as {@link PlayerSkins#json}; empty without one (offline mode) or when too long to keep. */
     private static String skin(ServerPlayer victim) {
-        for (var textures : victim.getGameProfile().properties().get("textures")) {
-            var json = new JsonObject();
-            json.addProperty("value", textures.value());
-            if (textures.hasSignature()) json.addProperty("signature", textures.signature());
-            return fits(json.toString()) ? json.toString() : "";
-        }
-        return "";
+        var skin = PlayerSkins.of(victim);
+        if (skin == null) return "";
+        var json = PlayerSkins.json(skin);
+        return fits(json) ? json : "";
     }
 
     private static boolean fits(String text) { return text.getBytes(StandardCharsets.UTF_8).length <= Trophy.MAX_TEXT_BYTES; }
@@ -145,8 +134,7 @@ public final class TrophyHead {
 
     private static ItemStack stack(Trophy trophy, HolderLookup.Provider registries, List<String> more) {
         var stack = new ItemStack(Items.PLAYER_HEAD);
-        stack.set(DataComponents.PROFILE, ResolvableProfile.createResolved(
-                new GameProfile(trophy.victim(), StringUtils.left(trophy.victimName(), MAX_PROFILE_NAME), textures(trophy))));
+        stack.set(DataComponents.PROFILE, PlayerSkins.profile(trophy.victim(), trophy.victimName(), skin(trophy)));
         stack.set(DataComponents.CUSTOM_NAME, Component.literal(Notices.plain(trophy.victimName()) + " 的头颅")
                 .withStyle(Style.EMPTY.withItalic(false)));
         var lines = new ArrayList<Component>();
@@ -199,14 +187,11 @@ public final class TrophyHead {
         return literal != null ? literal : text;
     }
 
-    private static PropertyMap textures(Trophy trophy) {
-        if (!trophy.skin().isEmpty()) try {
-            var json = JsonParser.parseString(trophy.skin()).getAsJsonObject();
-            return new PropertyMap(ImmutableMultimap.of("textures", new Property("textures", json.get("value").getAsString(),
-                    json.has("signature") ? json.get("signature").getAsString() : null)));
-        } catch (RuntimeException error) {
-            LOGGER.warn("The skin of head {} cannot be read", trophy.id(), error);
-        }
-        return new PropertyMap(ImmutableMultimap.of());
+    /** The skin the head keeps; {@code null} without one, or with an unreadable one, which is logged. */
+    private static PlayerSkin skin(Trophy trophy) {
+        if (trophy.skin().isEmpty()) return null;
+        var skin = PlayerSkins.fromJson(trophy.skin());
+        if (skin == null) LOGGER.warn("The skin of head {} cannot be read", trophy.id());
+        return skin;
     }
 }

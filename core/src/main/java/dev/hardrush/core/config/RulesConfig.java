@@ -66,7 +66,7 @@ public record RulesConfig(
                 throw new IllegalArgumentException("战斗参数必须是有限非负数: " + key);
             }
             validateCombatValue(key, value);
-            // Numeric equality must not create different leaderboard groups.
+            // Numerically equal rules must share one fingerprint.
             copy.put(key, value == 0 ? 0.0 : value);
         });
         for (var box : java.util.List.of("negative", "common", "rare", "epic")) {

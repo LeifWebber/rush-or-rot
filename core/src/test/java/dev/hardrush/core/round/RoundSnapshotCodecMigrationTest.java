@@ -356,7 +356,22 @@ class RoundSnapshotCodecMigrationTest {
      * Only for a round where nobody owns a head.
      */
     static byte[] encodeV22(RoundSnapshot snapshot) {
-        return asSchemaTwentyTwo(RoundSnapshotCodec.encode(snapshot), snapshot.joinOrder().size());
+        return asSchemaTwentyTwo(asSchemaTwentyThree(RoundSnapshotCodec.encode(snapshot)), snapshot.joinOrder().size());
+    }
+
+    /** The v24 skin and monster kill counts, written after the join order and before the v21 heads. */
+    static final int HONOURS = 4 + 4;
+
+    /** {@code v24}, of a round without heads, skins or monster kills, without its two empty v24 counts. */
+    static byte[] asSchemaTwentyThree(byte[] v24) {
+        int at = v24.length - TROPHY_TAIL - HONOURS;
+        assertEquals(0, ByteBuffer.wrap(v24).getLong(v24.length - TROPHY_TAIL), "Only a round without heads");
+        assertEquals(0, ByteBuffer.wrap(v24).getLong(at), "Only a round without skins or monster kills");
+        byte[] v23 = new byte[v24.length - HONOURS];
+        System.arraycopy(v24, 0, v23, 0, at);
+        System.arraycopy(v24, at + HONOURS, v23, at, v24.length - at - HONOURS);
+        ByteBuffer.wrap(v23).putInt(4, 23);
+        return v23;
     }
 
     /** {@code v23}, of a round without heads where {@code entered} participants entered play, without its v23 join order. */

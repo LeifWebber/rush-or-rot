@@ -13,7 +13,8 @@
       "dev.hardrush.gametest.ProfileCrashRegression",
       "dev.hardrush.gametest.UnprotectedLobbyFixtures",
       "dev.hardrush.gametest.TestClients",
-      "dev.hardrush.gametest.TestReport"
+      "dev.hardrush.gametest.TestReport",
+      "dev.hardrush.gametest.TestArenas"
     ],
     "fabric-gametest": [
       "dev.hardrush.gametest.ParticipationExitGameTest",
@@ -59,6 +60,8 @@
       "dev.hardrush.revival.RevivalSuppliesGameTest",
       "dev.hardrush.revival.RevivalSpilloverGameTest",
       "dev.hardrush.revival.TrophyHeadGameTest",
+      "dev.hardrush.record.FinisherLookGameTest",
+      "dev.hardrush.record.RecordDeskGameTest",
       "dev.hardrush.monster.MonsterGachaGameTest",
       "dev.hardrush.monster.MonsterNativeWeaponsGameTest",
       "dev.hardrush.monster.MonsterCreeperGameTest",

@@ -51,7 +51,7 @@ final class AdminSessionTest {
             clock.set(TimeUnit.SECONDS.toNanos(11));
             assertEquals(TimeUnit.SECONDS.toNanos(1), session.view().orElseThrow().challengeNanos());
         }
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             var audit = store.audits(initial.roundId(), 20, 0);
             assertEquals(1, audit.size()); assertEquals("START", audit.getFirst().action());
             assertEquals("人工开赛", audit.getFirst().reason());
@@ -100,7 +100,7 @@ final class AdminSessionTest {
             session.rotationReady(initial.roundId()); pump(tasks, () -> !session.mutationPending());
             assertEquals(2, session.snapshot().orElseThrow().sequence());
         }
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             assertEquals("ABORT", store.audits(initial.roundId(), 20, 0).getFirst().action());
             var history = store.roundHistory(initial.roundId()).orElseThrow();
             assertFalse(history.leaderboardEligible()); assertEquals("测试中止", history.result().reason());
@@ -148,7 +148,7 @@ final class AdminSessionTest {
         clock.set(TimeUnit.SECONDS.toNanos(3)); session.adminAbort("operator", "停服前中止", r -> {});
         session.prepareStop(); clock.set(TimeUnit.SECONDS.toNanos(100)); session.onOnline(player, "Human", false);
         session.close(); tasks.forEach(Runnable::run);
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertTrue(saved.cleanShutdown()); assertEquals(TimeUnit.SECONDS.toNanos(3), saved.challengeNanos());
             assertEquals(RoundResult.Kind.ABORTED, saved.result().kind());
@@ -165,7 +165,7 @@ final class AdminSessionTest {
         clock.set(TimeUnit.SECONDS.toNanos(100)); session.onOnline(player, "Human", false);
         assertFalse(session.mutationPending()); assertEquals(TimeUnit.SECONDS.toNanos(3), session.view().orElseThrow().challengeNanos());
         session.close();
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertTrue(saved.cleanShutdown()); assertEquals(TimeUnit.SECONDS.toNanos(3), saved.challengeNanos());
         }
@@ -243,7 +243,7 @@ final class AdminSessionTest {
             assertEquals(RoundSession.State.FAILED, session.state());
             assertEquals(0, session.snapshot().orElseThrow().participants().get(player).revivalCharges());
         }
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             assertEquals(0, RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants().get(player).revivalCharges());
             assertTrue(store.audits(initial.roundId(), 20, 0).isEmpty());
         }
@@ -255,7 +255,7 @@ final class AdminSessionTest {
                 phase == RoundPhase.RUNNING ? PauseReason.SERVER_STOPPED : PauseReason.NOT_RUNNING, 0, 0,
                 Map.of(player, new Participant(player, "Human", role, true, phase != RoundPhase.RUNNING, 0,
                         phase == RoundPhase.RUNNING ? 0 : -1, phase == RoundPhase.RUNNING ? 1 : 0, false)), true, false, null);
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             store.savePendingRules(round.rules().encode().getBytes(java.nio.charset.StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             store.commit(new SnapshotWrite(round.roundId(), -1, 0, RoundSnapshotCodec.encode(round), UUID.randomUUID(), "INITIAL"));
         }

@@ -11,18 +11,20 @@ import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.waypoints.WaypointTransmitter;
 
 /** Native connections and outgoing packets, without starting a graphical client. */
 public final class PlayerLocatorGameTest {
     @GameTest(maxTicks = 100)
     public void everySpeciesIsHiddenFromHumansForAllThreeNativeConnectionTypes(GameTestHelper test) {
-        try (var human = new Actor(test, 1000); var source = new Actor(test, 1010);
-                var monster = new Actor(test, 1020)) {
+        var arena = arena(test);
+        try (var human = new Actor(test, arena, 0); var source = new Actor(test, arena, 10);
+                var monster = new Actor(test, arena, 20)) {
             MonsterRoles.select(monster.player, "zombie");
             for (String kind : List.of("zombie", "skeleton", "creeper")) {
                 for (int distance : new int[]{10, 160, 400}) {
-                    source.player.snapTo(1000 + distance, 150, 1000);
+                    source.player.snapTo(Vec3.atLowerCornerOf(arena.pos(distance, 0, 0)));
                     var previous = source.player.makeWaypointConnectionWith(human.player).orElseThrow();
                     test.assertTrue(switch (distance) {
                         case 10 -> previous instanceof WaypointTransmitter.EntityBlockConnection;
@@ -54,8 +56,9 @@ public final class PlayerLocatorGameTest {
     @GameTest(maxTicks = 100)
     public void identityChangesRemoveAndRestoreActualPacketsWithoutMovement(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        try (var human = new Actor(test, 2000); var source = new Actor(test, 2010);
-                var monster = new Actor(test, 2020)) {
+        var arena = arena(test);
+        try (var human = new Actor(test, arena, 0); var source = new Actor(test, arena, 10);
+                var monster = new Actor(test, arena, 20)) {
             MonsterRoles.select(monster.player, "skeleton");
             var manager = test.getLevel().getWaypointManager();
             for (var actor : List.of(human, source, monster)) {
@@ -100,7 +103,8 @@ public final class PlayerLocatorGameTest {
 
     @GameTest(maxTicks = 100)
     public void nativeRangeAndTransmissionRestrictionsStillApplyToMonsterReceivers(GameTestHelper test) {
-        try (var source = new Actor(test, 3000); var monster = new Actor(test, 3040)) {
+        var arena = arena(test);
+        try (var source = new Actor(test, arena, 0); var monster = new Actor(test, arena, 40)) {
             MonsterRoles.select(monster.player, "zombie");
             test.assertTrue(source.player.makeWaypointConnectionWith(monster.player).isPresent(), "Normal human location is available");
             source.player.getAttribute(Attributes.WAYPOINT_TRANSMIT_RANGE).setBaseValue(20);
@@ -115,13 +119,22 @@ public final class PlayerLocatorGameTest {
         test.succeed();
     }
 
+    /**
+     * Where a test's actors stand, in a row along +x from the origin. Only their own block positions are read (their
+     * base tick) and every test runs within one tick, so the chunks are loaded and never ticked. Sources moved farther
+     * out only have their position read, as before in unloaded chunks.
+     */
+    private static TestArenas.Arena arena(GameTestHelper test) {
+        return TestArenas.claim(test, TestArenas.Arena.Spec.box(0, 40, 0, 0).floor(149, null).loadedOnly());
+    }
+
     private static final class Actor implements AutoCloseable {
         final ServerPlayer player;
         final Capture capture;
-        Actor(GameTestHelper test, int x) {
+        Actor(GameTestHelper test, TestArenas.Arena arena, int dx) {
             player = test.makeMockServerPlayerInLevel();
             capture = new Capture(player);
-            player.snapTo(x, 150, x / 1000 * 1000);
+            player.snapTo(Vec3.atLowerCornerOf(arena.pos(dx, 0, 0)));
             player.setChunkTrackingView(ChunkTrackingView.of(player.chunkPosition(), 4));
             player.setGameMode(GameType.SURVIVAL);
             player.baseTick();

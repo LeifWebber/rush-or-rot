@@ -53,7 +53,7 @@ public final class CombatGameTest {
                 0, 0, Map.of(player.getUUID(), new dev.hardrush.core.round.Participant(player.getUUID(), player.getScoreboardName(),
                     ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)), true, false, null);
         var seeded = java.util.concurrent.CompletableFuture.runAsync(() -> {
-            try (var store = new dev.hardrush.persistence.SqliteRoundStore(database)) {
+            try (var store = new dev.hardrush.persistence.SqliteRoundStore(database, "gametest")) {
                 store.savePendingRules(rules.encode().getBytes(java.nio.charset.StandardCharsets.UTF_8), UUID.randomUUID(), "native-terminal-fixture");
                 store.commit(new dev.hardrush.persistence.SnapshotWrite(snapshot.roundId(), -1, 0,
                         dev.hardrush.core.round.RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL"));
@@ -65,6 +65,7 @@ public final class CombatGameTest {
         var end = new ServerLevel[1];
         var first = new EnderDragon[1];
         var lethal = new CombatEvent[1];
+        var finisher = new dev.hardrush.core.record.FinisherLook[1];
         var closing = new java.util.concurrent.CompletableFuture<?>[1];
         var checked = new java.util.concurrent.CompletableFuture<?>[1];
         test.startSequence()
@@ -143,15 +144,17 @@ public final class CombatGameTest {
                         }
                         @Override public void batchClosed(UUID round, UUID batch) { session[0].finishDamageBatch(round, batch); }
                     };
-                    try (var fixture = dev.hardrush.gametest.RuntimeFixtures.combat(server, access, event -> {
+                    try (var fixture = dev.hardrush.gametest.RuntimeFixtures.combatBlows(server, access, (event, blow) -> {
                         var verified = dev.hardrush.round.RoundRuntime.verifiedFirstDragon(bundle[0], event);
                         if (verified.isPresent()) {
                             lethal[0] = event;
-                            session[0].captureDragonDeath(event, verified.orElseThrow());
+                            finisher[0] = dev.hardrush.record.FinisherLooks.capture(server, event, blow);
+                            session[0].captureDragonDeath(event, verified.orElseThrow(), finisher[0]);
                         }
                     })) {
                         player.attack(first[0].head);
                         test.assertTrue(lethal[0] != null && lethal[0].lethal(), "Actual native player attack creates the lethal event");
+                        test.assertTrue(finisher[0] != null, "The winner's look is captured at the lethal blow");
                         test.assertTrue(session[0].competitionLocked(), "New attacks are frozen at the actual native lethal callback");
                     }
                 })
@@ -166,13 +169,20 @@ public final class CombatGameTest {
                     test.assertValueEqual(settled.result().winner(), player.getUUID(), "The actual human attack owns the stored winner");
                     try { session[0].close(); } catch (Exception error) { throw new IllegalStateException(error); }
                     checked[0] = java.util.concurrent.CompletableFuture.runAsync(() -> {
-                        try (var store = new dev.hardrush.persistence.SqliteRoundStore(database)) {
+                        try (var store = new dev.hardrush.persistence.SqliteRoundStore(database, "gametest")) {
                             test.assertTrue(store.terminal(snapshot.roundId()).isPresent(), "One unique terminal is persisted for the native round");
                             var evidence = store.evidence(snapshot.roundId(), "COMBAT", 10);
                             test.assertValueEqual(evidence.size(), 1, "The same atomic terminal transaction stores one lethal evidence record");
                             test.assertValueEqual(CombatEventCodec.decode(evidence.getFirst().payload()), lethal[0], "Stored causal evidence matches the actual dragon callback");
                             var stored = dev.hardrush.core.round.RoundSnapshotCodec.decode(store.load(snapshot.roundId()).orElseThrow().payload());
                             test.assertValueEqual(stored.result().winner(), player.getUUID(), "SQLite round and terminal retain the same actual winner after normal close");
+                            var look = store.finisherLook(snapshot.roundId()).orElseThrow();
+                            test.assertValueEqual(look, finisher[0], "The finisher's look is stored with the terminal");
+                            test.assertValueEqual(look.playerId(), stored.result().winner(), "The stored look is the winner's");
+                            test.assertTrue(dev.hardrush.record.ItemLooks.decode(look.killItem(), server.registryAccess()).is(Items.DIAMOND_SWORD),
+                                    "A melee kill keeps the sword in the main hand as its item");
+                            test.assertTrue(dev.hardrush.record.ItemLooks.decode(look.equipment().get(4), server.registryAccess()).is(Items.DIAMOND_SWORD),
+                                    "The main hand slot shows the sword too");
                         } catch (Exception error) { throw new java.util.concurrent.CompletionException(error); }
                     });
                     player.teleportTo(test.getLevel(), test.absoluteVec(new Vec3(1, 2, 1)).x,
@@ -448,6 +458,7 @@ public final class CombatGameTest {
     public void bedAndAnchorUseCaptureTheActualInteractor(GameTestHelper test) {
         var server = test.getLevel().getServer(); var player = test.makeMockServerPlayerInLevel();
         var id = UUID.randomUUID(); var events = new ArrayList<CombatEvent>();
+        var looks = new ArrayList<Optional<dev.hardrush.core.record.FinisherLook>>();
         var access = new CombatRuntime.RoundAccess() {
             @Override public Optional<UUID> roundOf(ServerLevel any) { return Optional.of(id); }
             @Override public Optional<CombatActor> actor(UUID round, UUID playerId) {
@@ -458,24 +469,28 @@ public final class CombatGameTest {
         for (boolean bed : new boolean[]{false, true}) {
             var level = bed ? server.getLevel(Level.NETHER) : test.getLevel();
             test.assertTrue(level != null, "Native Nether exists for bed explosion");
-            var pos = new BlockPos(2800, 200, bed ? 30 : 0);
-            for (int dx=-1; dx<=1; dx++) for (int dz=-1; dz<=1; dz++) {
-                level.setChunkForced((pos.getX() >> 4) + dx, (pos.getZ() >> 4) + dz, true);
-            }
+            // The bed or anchor floats at the origin, y = 200, with the dragon 2 blocks south and the player 20 east. A
+            // power-5 blast hurts within 10 blocks and stale dragons are looked up within 15; 16 blocks of clearance keep
+            // both off every other arena's box.
+            var site = TestArenas.claim(test, level, TestArenas.Arena.Spec.box(-2, 21, -8, 8).floor(199, null).clearance(16));
+            var pos = site.origin();
             var dragon = new EnderDragon(EntityTypes.ENDER_DRAGON, level);
             dragon.setNoAi(true); dragon.setPos(Vec3.atCenterOf(pos).add(0, 0, 2)); level.addFreshEntity(dragon);
-            arenas.add(new BlastArena(bed, level, pos, dragon));
+            arenas.add(new BlastArena(bed, level, pos, dragon, site));
         }
         test.startSequence()
                 .thenWaitUntil(() -> {
                     for (var arena : arenas) {
-                        test.assertTrue(arena.level.isPositionEntityTicking(arena.pos), "Native blast arena reaches entity ticking");
+                        test.assertTrue(arena.site.entitiesTicking(), "Native blast arena reaches entity ticking");
                         test.assertTrue(arena.level.getEntitiesOfClass(EnderDragon.class, new AABB(arena.pos).inflate(15)).contains(arena.dragon),
                                 "Exact new dragon is visible to native entity queries before blast");
                     }
                 })
                 .thenExecute(() -> {
-                    try (var fixture = dev.hardrush.gametest.RuntimeFixtures.combat(server, access, events::add)) {
+                    try (var fixture = dev.hardrush.gametest.RuntimeFixtures.combatBlows(server, access, (event, blow) -> {
+                        events.add(event);
+                        looks.add(Optional.ofNullable(dev.hardrush.record.FinisherLooks.capture(server, event, blow)));
+                    })) {
                         for (var arena : arenas) {
                             boolean bed = arena.bed; var level = arena.level; var pos = arena.pos; var dragon = arena.dragon;
                             for (var old : level.getEntitiesOfClass(EnderDragon.class, new AABB(pos).inflate(15))) if (old != dragon) old.discard();
@@ -493,18 +508,18 @@ public final class CombatGameTest {
                             test.assertValueEqual(event.victimId(), dragon.getUUID(), "Explosion evidence refers to exact fixture dragon");
                             test.assertValueEqual(event.origin().orElseThrow().kind(), bed?AttackKind.BED:AttackKind.RESPAWN_ANCHOR, "Explosion retains actual interaction source");
                             test.assertValueEqual(event.origin().orElseThrow().actor().playerId(), player.getUUID(), "Interactor owns the blast");
+                            var item = dev.hardrush.record.ItemLooks.decode(looks.getLast().orElseThrow().killItem(), server.registryAccess());
+                            test.assertTrue(item.is(bed ? Blocks.BED.pick(DyeColor.RED).asItem() : Items.RESPAWN_ANCHOR), "The blast's item is the block used: " + item);
                         }
                     } finally {
                         for (var arena : arenas) {
+                            // The arena's chunks are released when the test ends.
                             arena.dragon.discard();
-                            for (int dx=-1; dx<=1; dx++) for (int dz=-1; dz<=1; dz++) {
-                                arena.level.setChunkForced((arena.pos.getX()>>4)+dx, (arena.pos.getZ()>>4)+dz, false);
-                            }
                         }
                         server.getPlayerList().remove(player);
                     }
                 })
                 .thenSucceed();
     }
-    private record BlastArena(boolean bed, ServerLevel level, BlockPos pos, EnderDragon dragon) {}
+    private record BlastArena(boolean bed, ServerLevel level, BlockPos pos, EnderDragon dragon, TestArenas.Arena site) {}
 }

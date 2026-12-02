@@ -36,7 +36,7 @@ class MonsterSkillSessionTest {
             var answer = new AtomicReference<RoundSession.Reply>();
             session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_BURST, NOW, reply -> {
                 if (reply.success()) {
-                    try (var store = new SqliteRoundStore(path)) {
+                    try (var store = new SqliteRoundStore(path, "test")) {
                         var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                         assertEquals(NOW + 90_000, saved.participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
                     } catch (Exception error) { throw new AssertionError(error); }
@@ -89,7 +89,7 @@ class MonsterSkillSessionTest {
                 assertEquals(RoundSession.State.FAILED, session.state());
                 assertEquals(RoundPhase.RECOVERY_REQUIRED, session.snapshot().orElseThrow().phase());
                 assertTrue(session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().isEmpty());
-                try (var store = new SqliteRoundStore(path)) {
+                try (var store = new SqliteRoundStore(path, "test")) {
                     var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                     assertEquals(version, saved.version());
                     assertTrue(saved.participants().get(player).monsterSkillReadyAtMillis().isEmpty());
@@ -147,7 +147,7 @@ class MonsterSkillSessionTest {
             assertEquals(before, session.snapshot().orElseThrow());
             // The active skill still separately enforces the deployed species requirement.
             reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_BURST, NOW, reply));
-            try (var store = new SqliteRoundStore(path)) {
+            try (var store = new SqliteRoundStore(path, "test")) {
                 var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                 assertEquals(before.version(), saved.version());
                 assertEquals(NOW + 90_000, saved.participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.ZOMBIE_SUMMON));
@@ -174,7 +174,7 @@ class MonsterSkillSessionTest {
                 base.successCelebrationMillis(), base.failureDisplayMillis());
         var snapshot = new RoundSnapshot(round, 1, 123, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant), true, false, null);
-        try (var store = new SqliteRoundStore(path)) {
+        try (var store = new SqliteRoundStore(path, "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"));
         }
         return path;

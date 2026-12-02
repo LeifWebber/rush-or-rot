@@ -30,7 +30,7 @@ class ParticipantIdentityStoreTest {
         RoundEngine engine = RoundEngine.create(UUID.randomUUID(), 1, 123, RulesConfig.defaults(), clock);
         UUID round = engine.committed().roundId();
         SnapshotWrite deathWrite;
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, -1, 0,
                     RoundSnapshotCodec.encode(engine.committed()), UUID.randomUUID(), "ROUND_CREATED")));
             commit(store, engine, engine.proposeWorldReady(UUID.randomUUID()));
@@ -51,7 +51,7 @@ class ParticipantIdentityStoreTest {
             commit(store, engine, engine.proposeCheckpoint(UUID.randomUUID(), true));
         }
         clock.millis(500_000);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             RoundEngine restored = RoundEngine.restore(RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload()), clock);
             commit(store, restored, restored.proposeOnline(UUID.randomUUID(), PLAYER, "Renamed", true));
             assertEquals(CommitResult.DUPLICATE, store.commit(deathWrite));
@@ -81,7 +81,7 @@ class ParticipantIdentityStoreTest {
                 123, 0, 1, false);
         RoundSnapshot snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.NO_ONLINE_HUMANS, 123, 0, Map.of(PLAYER, monster), false, false, null);
-        try (var store = new SqliteRoundStore(database)) {
+        try (var store = new SqliteRoundStore(database, "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "ROUND_CREATED"));
             assertEquals(1, store.participantRecord(round, PLAYER).orElseThrow().deathCount());
             RoundSnapshot later = new RoundSnapshot(round, 1, 123, 1, snapshot.rules(), snapshot.phase(), snapshot.pauseReason(),

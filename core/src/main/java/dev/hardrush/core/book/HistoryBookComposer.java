@@ -3,6 +3,7 @@ package dev.hardrush.core.book;
 import dev.hardrush.core.api.BookPort;
 import dev.hardrush.core.record.LeaderboardEntry;
 import dev.hardrush.core.record.ParticipantRecord;
+import dev.hardrush.core.record.RecordText;
 import dev.hardrush.core.record.RoundHistory;
 import dev.hardrush.core.record.RoundResultText;
 import java.util.ArrayList;
@@ -25,19 +26,15 @@ public final class HistoryBookComposer {
         return Math.max(1, (int) ((participantCount + PARTICIPANTS_PER_VOLUME - 1) / PARTICIPANTS_PER_VOLUME));
     }
 
-    public static BookPort.Book compose(RoundHistory history, String currentRulesFingerprint,
-            int volume, long participantCount, List<ParticipantRecord> participants,
-            List<LeaderboardEntry> leaderboard) {
-        return compose(history, currentRulesFingerprint, volume, participantCount, participants, leaderboard, Optional.empty());
+    public static BookPort.Book compose(RoundHistory history, int volume, long participantCount,
+            List<ParticipantRecord> participants, List<LeaderboardEntry> leaderboard) {
+        return compose(history, volume, participantCount, participants, leaderboard, Optional.empty());
     }
 
-    public static BookPort.Book compose(RoundHistory history, String currentRulesFingerprint,
-            int volume, long participantCount, List<ParticipantRecord> participants,
-            List<LeaderboardEntry> leaderboard, Optional<ParticipantRecord> winnerRecord) {
+    /** {@code leaderboard} is the head of the server's single fastest-clear board, at most {@link #LEADERBOARD_SIZE}. */
+    public static BookPort.Book compose(RoundHistory history, int volume, long participantCount,
+            List<ParticipantRecord> participants, List<LeaderboardEntry> leaderboard, Optional<ParticipantRecord> winnerRecord) {
         Objects.requireNonNull(history, "history");
-        if (currentRulesFingerprint == null || !currentRulesFingerprint.matches("[a-f0-9]{64}")) {
-            throw new IllegalArgumentException("Invalid leaderboard fingerprint");
-        }
         int volumes = volumeCount(participantCount);
         if (volume < 1 || volume > volumes || participants.size() > PARTICIPANTS_PER_VOLUME
                 || leaderboard.size() > LEADERBOARD_SIZE) throw new IllegalArgumentException("Invalid book volume");
@@ -59,19 +56,16 @@ public final class HistoryBookComposer {
                 if (!record.playerId().equals(history.result().winner())) throw new IllegalArgumentException("Winner identity mismatch");
                 winner = SafeBookText.literal(record.playerName(), 64);
             }
-            paragraphs.add("上一轮结果：" + dev.hardrush.core.record.LibraryText.outcome(history.result())
-                    + "\n模式：" + dev.hardrush.core.record.LibraryText.mode(history.rules().mode())
+            paragraphs.add("上一轮结果：" + RecordText.outcome(history.result())
+                    + "\n模式：" + RecordText.mode(history.rules().mode())
                     + "\n用时：" + duration(history.challengeMillis()) + "\n胜者：" + winner
                     + (completed ? "\n成绩：" + (history.leaderboardEligible() ? "有效" : "有待管理员核实") : "")
                     + "\n" + RoundResultText.reason(history.result()));
-            paragraphs.add("当前规则下的前 10 名\n用时相同并列；有待核实的成绩不入榜");
+            paragraphs.add("全服最快通关榜前 10 名\n每人只计最快一次；用时相同并列；有待核实的成绩不入榜");
             if (leaderboard.isEmpty()) paragraphs.add("还没有通关成绩");
             for (LeaderboardEntry entry : leaderboard) {
-                if (!entry.round().rulesFingerprint().equals(currentRulesFingerprint) || !entry.round().leaderboardEligible()) {
-                    throw new IllegalArgumentException("Leaderboard crossed rules or unverified result");
-                }
-                paragraphs.add("#" + entry.rank() + " " + SafeBookText.literal(entry.winnerName(), 64)
-                        + "\n第 " + entry.round().sequence() + " 轮 · " + duration(entry.round().challengeMillis()));
+                paragraphs.add("#" + entry.rank() + " " + SafeBookText.literal(entry.playerName(), 64)
+                        + "\n" + duration(entry.challengeMillis()) + " · 第 " + entry.round().sequence() + " 轮");
             }
         }
         paragraphs.add("参赛名单 " + (participantCount == 0 ? "0" : (offset + 1) + "～" + (offset + participants.size()))
@@ -83,7 +77,7 @@ public final class HistoryBookComposer {
                     + "\n进度 " + player.advancementCount() + " · 死亡 " + player.deathCount() + " · 复生 " + player.revivalCount()
                     + "\n末地：" + (player.firstEndNanos() == null ? "未到达" : duration(player.firstEndNanos() / 1_000_000)));
         }
-        paragraphs.add("战绩书屋\n回到营地右键书屋讲台，可以查看各轮结果、参赛名单和排行榜，并领取任意一卷。\n成绩修正后，重新领取即可得到最新版");
+        paragraphs.add("战绩台\n回到营地右键战绩台，可以查看各轮结果、参赛名单和排行榜，并领取任意一卷。\n成绩修正后，重新领取即可得到最新版");
         String title = SafeBookText.literal("HardRush 第" + history.sequence() + "轮 第" + volume + "卷", 32);
         // The native title limit is UTF-16 length, not code points.
         if (title.length() > 32) title = title.substring(0, 32);
@@ -91,12 +85,5 @@ public final class HistoryBookComposer {
                 SafeBookText.paginate(paragraphs));
     }
 
-    public static String duration(long millis) {
-        if (millis < 0) throw new IllegalArgumentException("Negative duration");
-        long seconds = millis / 1_000;
-        return seconds / 3_600 + ":" + two(seconds / 60 % 60) + ":" + two(seconds % 60) + "." + three(millis % 1_000);
-    }
-
-    private static String two(long value) { return value < 10 ? "0" + value : Long.toString(value); }
-    private static String three(long value) { return value < 10 ? "00" + value : value < 100 ? "0" + value : Long.toString(value); }
+    private static String duration(long millis) { return dev.hardrush.core.record.RaceTime.format(millis); }
 }

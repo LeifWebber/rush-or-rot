@@ -28,7 +28,7 @@ final class LobbyRuleUpgradeTest {
         var stored = new RoundSnapshot(id, 9, 1234, 0, old, RoundPhase.COUNTDOWN,
                 PauseReason.NOT_RUNNING, 0, 12_345_000_000L, Map.of(player, participant), true, false, null);
         byte[] original = RoundSnapshotCodec.encode(stored);
-        try (var store = new SqliteRoundStore(db)) {
+        try (var store = new SqliteRoundStore(db, "test")) {
             assertEquals(CommitResult.APPLIED, store.savePendingRules(old.encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "fixture"));
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(id, -1, 0, original, UUID.randomUUID(), "fixture")));
         }
@@ -41,13 +41,13 @@ final class LobbyRuleUpgradeTest {
             assertTrue(session.competitionLocked());
             var rejected = new AtomicReference<RoundSession.Reply>();
             session.requestReady(player, true, rejected::set); assertFalse(rejected.get().success());
-            try (var store = new SqliteRoundStore(db)) { assertArrayEquals(original, store.latest().orElseThrow().payload()); }
+            try (var store = new SqliteRoundStore(db, "test")) { assertArrayEquals(original, store.latest().orElseThrow().payload()); }
             assertEquals(RulesConfig.HuntRule.PERSONAL_TARGET, session.nextRules().orElseThrow().huntRule());
             var closed = new AtomicReference<RoundSession.Reply>();
             session.closeRecovery("operator", "升级前确认结束旧投票轮", closed::set); pump(() -> closed.get()!=null);
             assertTrue(closed.get().success(), closed.get().message());
             assertEquals(RoundPhase.ROTATING, session.snapshot().orElseThrow().phase());
-            try (var store = new SqliteRoundStore(db)) {
+            try (var store = new SqliteRoundStore(db, "test")) {
                 assertEquals("CLOSE_RECOVERY", store.audits(id,10,0).getFirst().action());
                 assertEquals(old.fingerprint(), store.roundHistory(id).orElseThrow().rules().fingerprint());
             }

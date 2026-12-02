@@ -76,6 +76,8 @@ public final class HumanEntryGameTest {
                 .thenWaitUntil(() -> f.await(f.ready(f.b) && f.idle(), "Later player joins remaining countdown"))
                 .thenExecute(() -> {
                     test.assertValueEqual(f.round().remainingPhaseMillis(), 8000L, "Later join does not reset");
+                    test.assertValueEqual(f.round().participants().get(f.a.profile.id()).skin(), Fixture.SKIN_A, "Assembly records the skin the player logged in with");
+                    test.assertValueEqual(f.round().participants().get(f.b.profile.id()).skin(), Fixture.SKIN_B, "An unsigned skin is recorded as it is");
                     f.a.move(.1, .42, 90, 15, false); f.a.player.connection.handlePlayerInput(new ServerboundPlayerInputPacket(new Input(false,false,false,false,true,false,false)));
                     f.clock.addAndGet(TimeUnit.SECONDS.toNanos(7)); f.place(f.b, Landing.CENTRAL);
                 })
@@ -214,6 +216,7 @@ public final class HumanEntryGameTest {
                         && !PlayerProfiles.isLocked(f.b.player) && f.idle(), "Hardcore middle admission"))
                 .thenExecute(() -> {
                     var late = f.round().participants().get(f.b.profile.id());
+                    test.assertValueEqual(late.skin(), Fixture.SKIN_B, "A middle admission records the skin too");
                     test.assertTrue(late.lateEntrant() && dev.hardrush.core.hunt.LateShelter.sheltered(f.round().rules(), late), "A hardcore late entrant starts sheltered");
                     f.b.client.reportLoaded();
                 })
@@ -271,6 +274,9 @@ public final class HumanEntryGameTest {
     }
 
     static final class Fixture {
+        /** The skins the two peers log in with, as an online server's profiles carry them. */
+        static final dev.hardrush.core.round.PlayerSkin SKIN_A = new dev.hardrush.core.round.PlayerSkin("c2tpbkE=", "c2lnQQ==");
+        static final dev.hardrush.core.round.PlayerSkin SKIN_B = new dev.hardrush.core.round.PlayerSkin("c2tpbkI=", null);
         final GameTestHelper test;
         final MinecraftServer server;
         final AtomicLong clock = new AtomicLong(System.nanoTime());
@@ -285,7 +291,7 @@ public final class HumanEntryGameTest {
         Map<LobbyFunction, List<Integer>> oldRoleModels;
         Fixture(GameTestHelper test) {
             this.test = test; server = test.getLevel().getServer();
-            a = new Peer("CampHumanA"); b = new Peer("CampHumanB");
+            a = new Peer("CampHumanA", SKIN_A); b = new Peer("CampHumanB", SKIN_B);
         }
         @SuppressWarnings("unchecked") <T> T service(String name) {
             try { var field = RoundRuntime.class.getDeclaredField(name); field.setAccessible(true); return (T) ((Map<?, ?>) field.get(null)).get(server); }
@@ -492,8 +498,14 @@ public final class HumanEntryGameTest {
             final TestClient client;
             ServerPlayer player;
             int observedFrom;
-            Peer(String name) {
-                profile = new GameProfile(UUID.randomUUID(), name);
+            /** A peer of an offline server: its profile carries no skin. */
+            Peer(String name) { this(new GameProfile(UUID.randomUUID(), name)); }
+            Peer(String name, dev.hardrush.core.round.PlayerSkin skin) {
+                this(new GameProfile(UUID.randomUUID(), name, new com.mojang.authlib.properties.PropertyMap(
+                        com.google.common.collect.ImmutableMultimap.of("textures", new com.mojang.authlib.properties.Property("textures", skin.value(), skin.signature())))));
+            }
+            private Peer(GameProfile profile) {
+                this.profile = profile;
                 client = new TestClient(server, profile);
             }
             List<Packet<?>> receivedPackets() { return client.packets(); }

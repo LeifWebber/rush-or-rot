@@ -1,0 +1,448 @@
+package dev.hardrush.persistence;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.hardrush.core.api.DamagePort.AttackKind;
+import dev.hardrush.core.combat.*;
+import dev.hardrush.core.config.RulesConfig;
+import dev.hardrush.core.record.*;
+import dev.hardrush.core.round.*;
+import java.nio.file.Path;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.*;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** The server-wide board, champion, careers, score cards and finisher looks of issue #10, read from settled records. */
+class HonoursStoreTest {
+    private static final String VERSION = "1.2.3-test";
+    private static final UUID DRAGON = UUID.fromString("d0000000-0000-0000-0000-000000000001");
+    private static final UUID A = UUID.fromString("a0000000-0000-0000-0000-000000000001");
+    private static final UUID B = UUID.fromString("b0000000-0000-0000-0000-000000000002");
+    private static final UUID C = UUID.fromString("c0000000-0000-0000-0000-000000000003");
+    private static final UUID D = UUID.fromString("e0000000-0000-0000-0000-000000000004");
+    private static final PlayerSkin SKIN_A = new PlayerSkin("YWxpY2U=", "c2lnbmVk"), SKIN_B = new PlayerSkin("Ym9i", null);
+    @TempDir Path directory;
+    private Path db;
+    private long sequence;
+
+    @BeforeEach void database() throws Exception { db = directory.toRealPath().resolve("honours.sqlite"); }
+
+    private SqliteRoundStore open() throws Exception { return new SqliteRoundStore(db, VERSION); }
+
+    @Test void oneBoardKeepsEachPlayersFastestClearAcrossRulesWithMillisecondRanks() throws Exception {
+        try (var store = open()) {
+            var rules = RulesConfig.defaults();
+            var changed = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                    rules.generationRule(), rules.combatValues(), rules.startCountdownMillis() + 1_000,
+                    rules.successCelebrationMillis(), rules.failureDisplayMillis());
+            win(store, start(store, rules, false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B)), A, 30_000_000_000L);
+            UUID fastest = start(store, changed, false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B));
+            win(store, fastest, A, 20_000_000_000L);
+            win(store, start(store, rules, false, human(A, "Alice", SKIN_A)), A, 25_000_000_000L);
+            // The same millisecond, a few hundred microseconds apart: a shared rank, and the next one skips.
+            UUID tie = start(store, rules, false, human(B, "Bob", SKIN_B));
+            win(store, tie, B, 20_000_400_000L);
+            win(store, start(store, rules, false, human(C, "Carol", null)), C, 21_000_000_000L);
+
+            var board = store.leaderboard(10, 0);
+            assertEquals(List.of(A, B, C), board.stream().map(LeaderboardEntry::playerId).toList());
+            assertEquals(List.of(1, 1, 3), board.stream().map(LeaderboardEntry::rank).toList());
+            assertEquals(List.of(fastest, tie), board.stream().limit(2).map(entry -> entry.round().roundId()).toList());
+            assertEquals(changed, board.getFirst().round().rules(), "Other rules stand on the same board");
+            assertEquals("Alice", board.getFirst().playerName()); assertEquals(SKIN_A, board.getFirst().skin());
+            assertNull(board.get(2).skin());
+            assertEquals(3, store.leaderboardSize());
+            assertEquals(List.of(B, C), store.leaderboard(2, 1).stream().map(LeaderboardEntry::playerId).toList());
+            assertEquals(3, store.leaderboard(1, 2).getFirst().rank());
+            assertTrue(store.leaderboard(10, 3).isEmpty());
+            assertThrows(IllegalArgumentException.class, () -> store.leaderboard(0, 0));
+        }
+    }
+
+    @Test void theChampionDefendsThroughAnyOtherResultAndAnUncertainClearCrownsButNeverRanks() throws Exception {
+        try (var store = open()) {
+            assertTrue(store.champion().isEmpty());
+            UUID first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
+            win(store, first, A, 10_000_000_000L);
+            end(store, start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A)), RoundResult.Kind.FAILED);
+            end(store, start(store, RulesConfig.defaults(), false, human(B, "Bob", null)), RoundResult.Kind.ABORTED);
+            var champion = store.champion().orElseThrow();
+            assertEquals(A, champion.playerId()); assertEquals(first, champion.round().roundId());
+            assertEquals(2, champion.defenses()); assertEquals(SKIN_A, champion.skin()); assertEquals("Alice", champion.playerName());
+
+            UUID uncertain = start(store, RulesConfig.defaults(), true, human(B, "Bob", null));
+            win(store, uncertain, B, 5_000_000_000L);
+            champion = store.champion().orElseThrow();
+            assertEquals(B, champion.playerId()); assertEquals(0, champion.defenses());
+            assertEquals(List.of(A), store.leaderboard(10, 0).stream().map(LeaderboardEntry::playerId).toList());
+            var career = store.career(B).orElseThrow();
+            assertEquals(1, career.championships()); assertTrue(career.personalBest().isEmpty()); assertTrue(career.rank().isEmpty());
+
+            // A completion nobody is established to have won crowns nobody, and the champion has defended once more.
+            UUID unknown = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
+            winUnattributed(store, unknown);
+            assertEquals(B, store.champion().orElseThrow().playerId()); assertEquals(1, store.champion().orElseThrow().defenses());
+            // An unsettled round is no defence.
+            start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
+            assertEquals(1, store.champion().orElseThrow().defenses());
+        }
+    }
+
+    @Test void anOwnersCorrectionMovesTheBoardTitlesAndChampionAndMayNameOnlyAParticipant() throws Exception {
+        UUID first, second;
+        try (var store = open()) {
+            first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B));
+            win(store, first, A, 10_000_000_000L);
+            second = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B));
+            win(store, second, A, 12_000_000_000L);
+            assertEquals(2, store.career(A).orElseThrow().championships());
+
+            var stranger = correction(second, 1, C, 9_000_000_000L);
+            var refused = assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(stranger, audit(stranger)));
+            assertTrue(refused.getMessage().contains("参赛者"), refused.getMessage());
+            assertTrue(store.audits(second, 10, 0).isEmpty()); assertEquals(1, store.roundHistory(second).orElseThrow().edition());
+
+            var toBob = correction(second, 1, B, 9_000_000_000L);
+            assertEquals(CommitResult.APPLIED, store.reviseHistory(toBob, audit(toBob)));
+            assertEquals(List.of(B, A), store.leaderboard(10, 0).stream().map(LeaderboardEntry::playerId).toList());
+            assertEquals(9_000, store.leaderboard(10, 0).getFirst().challengeMillis());
+            assertEquals(1, store.career(A).orElseThrow().championships()); assertEquals(1, store.career(B).orElseThrow().championships());
+            assertEquals(B, store.champion().orElseThrow().playerId());
+            assertEquals(B, store.roundListings(10, 0).getFirst().winner().orElseThrow().playerId());
+
+            var toNobody = correction(second, 2, null, 9_000_000_000L);
+            assertEquals(CommitResult.APPLIED, store.reviseHistory(toNobody, audit(toNobody)));
+            assertEquals(A, store.champion().orElseThrow().playerId()); assertEquals(1, store.champion().orElseThrow().defenses());
+            assertEquals(0, store.career(B).orElseThrow().championships());
+            assertTrue(store.roundListings(10, 0).getFirst().winner().isEmpty());
+        }
+        try (var store = open()) {
+            // The audited replay still reproduces every projection after reopening.
+            assertEquals(3, store.roundHistory(second).orElseThrow().edition());
+            assertEquals(List.of(A), store.leaderboard(10, 0).stream().map(LeaderboardEntry::playerId).toList());
+        }
+    }
+
+    @Test void theScoreCardNamesItsHighlightsFromSettledRecordsAndItsVersion() throws Exception {
+        try (var store = open()) {
+            UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B),
+                    player(C, "Carol", ParticipantRole.MONSTER_LOBBY, 1, null, new MonsterKills(2, 150)), human(D, "Dave", null));
+            progress(store, round, B, "Bob", 50_000_000_000L);
+            progress(store, round, A, "Alice", 60_000_000_000L);
+            advance(store, round, 200, human(D, "Dave", null), 2);
+            advance(store, round, 300, human(D, "Dave", null), 3);
+            hit(store, round, byHuman(B), 50); hit(store, round, byHuman(A), 40); hit(store, round, byHuman(B), 30);
+            hit(store, round, null, 500); hit(store, round, byMonster(C), 300);
+            var look = new FinisherLook(A, Arrays.asList("helmet", null, "", "boots", "sword", null), "sword");
+            win(store, round, A, 70_000_000_000L, look);
+
+            var card = store.roundCard(round).orElseThrow();
+            assertEquals(Optional.of(VERSION), card.hardrushVersion()); assertEquals(4, card.participantCount());
+            assertEquals(A, card.winner().orElseThrow().playerId()); assertEquals(SKIN_A, card.winner().orElseThrow().skin());
+            assertEquals(B, card.highlights().endPioneer().orElseThrow().playerId());
+            var slayer = card.highlights().dragonSlayer().orElseThrow();
+            assertEquals(B, slayer.playerId()); assertEquals(80, slayer.firstDragonDamage(), "Pending and monster damage count for nobody");
+            assertEquals(C, card.highlights().topHunter().orElseThrow().playerId());
+            var revived = card.highlights().mostRevived().orElseThrow();
+            assertEquals(D, revived.playerId()); assertEquals(2, revived.revivalCount()); assertEquals(300, revived.lastRevivalNanos());
+            assertEquals(41, store.participantRecord(round, A).orElseThrow().firstDragonDamage());
+            assertEquals(0, store.participantRecord(round, C).orElseThrow().firstDragonDamage());
+            assertEquals(Optional.of(look), card.finisher());
+            assertTrue(store.roundCard(UUID.randomUUID()).isEmpty());
+
+            // The winner's own top damage leaves the title empty.
+            UUID own = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B));
+            hit(store, own, byHuman(A), 100); hit(store, own, byHuman(B), 50);
+            win(store, own, A, 80_000_000_000L);
+            assertTrue(store.roundCard(own).orElseThrow().highlights().dragonSlayer().isEmpty());
+
+            // A failed round still has its titles, but no dragon to slay.
+            UUID failed = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A),
+                    player(C, "Carol", ParticipantRole.MONSTER_LOBBY, 1, null, new MonsterKills(1, 10)));
+            hit(store, failed, byHuman(A), 10);
+            end(store, failed, RoundResult.Kind.FAILED);
+            var titles = store.roundCard(failed).orElseThrow().highlights();
+            assertEquals(C, titles.topHunter().orElseThrow().playerId()); assertTrue(titles.dragonSlayer().isEmpty());
+        }
+    }
+
+    @Test void everyDragonHitCountsBeyondTheEvidenceQueryBound() throws Exception {
+        try (var store = open()) {
+            UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", null), human(B, "Bob", null));
+            for (int i = 0; i < 1_100; i++) hit(store, round, byHuman(B), 1);
+            hit(store, round, byHuman(A), 500);
+            win(store, round, A, 10_000_000_000L);
+            assertEquals(1_000, store.evidence(round, "COMBAT", 1_000).size());
+            var slayer = store.roundCard(round).orElseThrow().highlights().dragonSlayer().orElseThrow();
+            assertEquals(B, slayer.playerId()); assertEquals(1_100, slayer.firstDragonDamage());
+        }
+    }
+
+    @Test void aCareerSumsEverySettledRoundOfAnyPlayer() throws Exception {
+        try (var store = open()) {
+            assertTrue(store.career(A).isEmpty());
+            UUID first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
+            progress(store, first, A, "Alice", 5_000_000_000L);
+            win(store, first, A, 10_000_000_000L);
+            end(store, start(store, RulesConfig.defaults(), false, human(B, "Bob", null),
+                    player(A, "Alice", ParticipantRole.MONSTER_LOBBY, 1, null, new MonsterKills(3, 40))), RoundResult.Kind.FAILED);
+            win(store, start(store, RulesConfig.defaults(), true, human(A, "Alicia", null)), A, 3_000_000_000L);
+            win(store, start(store, RulesConfig.defaults(), false, human(B, "Bob", null)), B, 5_000_000_000L);
+            start(store, RulesConfig.defaults(), false, human(A, "Unsettled", null));
+
+            var career = store.career(A).orElseThrow();
+            assertEquals("Alicia", career.latestName()); assertEquals(SKIN_A, career.latestSkin(), "The latest skin known");
+            assertEquals(3, career.roundsPlayed()); assertEquals(2, career.championships());
+            assertEquals(first, career.personalBest().orElseThrow().roundId()); assertEquals(Optional.of(2), career.rank());
+            assertEquals(1, career.endRounds()); assertEquals(3, career.monsterKills());
+            var other = store.career(B).orElseThrow();
+            assertEquals(Optional.of(1), other.rank()); assertEquals(2, other.roundsPlayed()); assertNull(other.latestSkin());
+            assertTrue(store.career(C).isEmpty());
+        }
+    }
+
+    @Test void theFinishersLookIsKeptWithTheTerminalAndItsIntegrityChecked() throws Exception {
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            UUID refused = start(store, RulesConfig.defaults(), false, human(A, "Alice", null), human(B, "Bob", null));
+            var wrong = new FinisherLook(B, Collections.nCopies(6, null), null);
+            assertThrows(IllegalArgumentException.class, () -> win(store, refused, A, 1_000_000_000L, wrong));
+            assertTrue(store.roundHistory(refused).isEmpty());
+            assertThrows(IllegalArgumentException.class, () -> new FinisherLook(A, List.of("a"), null));
+
+            UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+            var look = new FinisherLook(A, Arrays.asList("h", "c", "l", "f", "m".repeat(70_000 / 2), null), null);
+            win(store, round, A, 1_000_000_000L, look);
+            assertEquals(look, store.terminal(round).orElseThrow().finisher());
+            assertEquals(Optional.of(look), store.finisherLook(round));
+            UUID bare = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+            win(store, bare, A, 1_000_000_000L);
+            assertNull(store.terminal(bare).orElseThrow().finisher()); assertTrue(store.roundCard(bare).orElseThrow().finisher().isEmpty());
+
+            sql.execute("UPDATE round_finishers SET player_id='" + B + "'");
+            assertThrows(SQLException.class, () -> store.finisherLook(round));
+            sql.execute("UPDATE round_finishers SET player_id='" + A + "',payload_digest=zeroblob(32)");
+            assertThrows(SQLException.class, () -> store.finisherLook(round));
+            assertThrows(SQLException.class, () -> store.terminal(round));
+        }
+    }
+
+    @Test void theIndexedWinnerMustMatchItsHistory() throws Exception {
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", null), human(B, "Bob", null));
+            win(store, round, A, 1_000_000_000L);
+            sql.execute("UPDATE history_rounds SET winner_id='" + B + "'");
+            assertThrows(SQLException.class, () -> store.roundHistory(round));
+            assertThrows(SQLException.class, () -> store.leaderboard(10, 0));
+            sql.execute("UPDATE history_rounds SET winner_id=NULL");
+            assertThrows(SQLException.class, () -> store.roundHistory(round));
+        }
+    }
+
+    @Test void schemaFiveMigratesToOneBoardReplayingCorrectionsUnderTheNewTrustRule() throws Exception {
+        UUID first, vetoed, stranger, verified, named, failed, active; byte[] activePayload;
+        try (var store = open()) {
+            first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
+            win(store, first, A, 10_000_000_000L);
+            // An owner struck a cheating clear: it must not come back as a trusted record.
+            vetoed = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
+            win(store, vetoed, A, 5_000_000_000L);
+            revise(store, legacyCorrection(vetoed, 1, null, 5_000_000_000L));
+            // Schema 5 never checked a corrected winner against the round's participants.
+            stranger = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
+            win(store, stranger, A, 30_000_000_000L);
+            revise(store, legacyCorrection(stranger, 1, B, 25_000_000_000L));
+            verified = start(store, RulesConfig.defaults(), true, human(A, "Alice", SKIN_A));
+            win(store, verified, A, 7_000_000_000L);
+            revise(store, new HistoryRevision(UUID.randomUUID(), verified, 1, new RoundResult(RoundResult.Kind.COMPLETED, A, "checked"),
+                    7_000_000_000L, false, HistoryRevision.Action.VERIFY));
+            named = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
+            win(store, named, A, 20_000_000_000L, new FinisherLook(A, Collections.nCopies(6, null), "bow"));
+            revise(store, legacyCorrection(named, 1, B, 15_000_000_000L));
+            store.ensureAutomaticBookClaim(A, named, 2, 1);
+            failed = start(store, RulesConfig.defaults(), false, human(B, "Bob", null));
+            end(store, failed, RoundResult.Kind.FAILED);
+            active = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
+            activePayload = store.load(active).orElseThrow().payload();
+        }
+        LegacySchema.downgradeToFive(db);
+        List<List<Object>> verification;
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            sql.execute("DELETE FROM participant_records WHERE round_id='" + stranger + "' AND player_id='" + B + "'");
+            verification = revisionRows(sql, verified);
+        }
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(6, rows.getInt(1)); }
+            var columns = new HashSet<String>();
+            try (var rows = sql.executeQuery("PRAGMA table_info(history_rounds)")) { while (rows.next()) columns.add(rows.getString("name")); }
+            assertFalse(columns.contains("rules_fingerprint")); assertTrue(columns.containsAll(Set.of("winner_id", "hardrush_version")));
+            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE name='history_leaderboard'")) { rows.next(); assertEquals(0, rows.getInt(1)); }
+
+            var struck = store.roundHistory(vetoed).orElseThrow();
+            assertEquals(2, struck.edition()); assertTrue(struck.effectiveWinner().isEmpty()); assertFalse(struck.leaderboardEligible());
+            var demoted = store.roundHistory(stranger).orElseThrow();
+            assertEquals(2, demoted.edition()); assertNull(demoted.result().winner()); assertFalse(demoted.trustedWinner());
+            assertNull(store.historyRevisions(stranger, 10, 0).getFirst().result().winner());
+            var crowned = store.roundHistory(named).orElseThrow();
+            assertEquals(2, crowned.edition()); assertEquals(Optional.of(B), crowned.effectiveWinner());
+            assertTrue(crowned.timingUncertain()); assertFalse(crowned.leaderboardEligible());
+            assertEquals(1, store.historyRevisions(named, 10, 0).size()); assertEquals(1, store.audits(named, 10, 0).size());
+            assertEquals(2, store.latestAutomaticBookClaim(A).orElseThrow().edition(), "Book claims stay");
+            assertEquals(verification, revisionRows(sql, verified), "A verification chain is untouched");
+            assertEquals(Optional.of(A), store.roundHistory(verified).orElseThrow().effectiveWinner());
+
+            // Alice's struck 5 s clear stays off the board; her verified 7 s clear leads it.
+            var board = store.leaderboard(10, 0);
+            assertEquals(List.of(A), board.stream().map(LeaderboardEntry::playerId).toList());
+            assertEquals(verified, board.getFirst().round().roundId());
+            var champion = store.champion().orElseThrow();
+            assertEquals(B, champion.playerId()); assertEquals(named, champion.round().roundId()); assertEquals(1, champion.defenses());
+            assertEquals(2, store.career(A).orElseThrow().championships()); assertEquals(1, store.career(B).orElseThrow().championships());
+            assertEquals(B, store.roundCard(named).orElseThrow().winner().orElseThrow().playerId());
+            assertTrue(store.roundCard(stranger).orElseThrow().winner().isEmpty());
+            // Older rounds record no version, skin or look; their schema-5 participant records still read.
+            assertTrue(store.roundCard(first).orElseThrow().hardrushVersion().isEmpty());
+            assertNull(store.participantRecord(first, A).orElseThrow().skin());
+            assertTrue(store.finisherLook(named).isEmpty());
+            assertEquals(1, store.history(10, 0).stream().filter(h -> h.roundId().equals(failed)).count());
+            assertArrayEquals(activePayload, store.load(active).orElseThrow().payload());
+
+            // The active round settles under the new schema with its version and skins.
+            advance(store, active, 500, human(A, "Alice", SKIN_A), 1);
+            win(store, active, A, 6_000_000_000L);
+            assertEquals(Optional.of(VERSION), store.roundCard(active).orElseThrow().hardrushVersion());
+            assertEquals(SKIN_A, store.participantRecord(active, A).orElseThrow().skin());
+            assertEquals(6_000, store.leaderboard(10, 0).getFirst().challengeMillis());
+        }
+        try (var store = open()) {
+            // Every rewritten chain still replays after reopening, and a later correction extends it.
+            var again = correction(named, 2, A, 15_000_000_000L);
+            assertEquals(CommitResult.APPLIED, store.reviseHistory(again, audit(again)));
+            assertEquals(A, store.champion().orElseThrow().playerId());
+            assertEquals(3, store.roundHistory(named).orElseThrow().edition());
+        }
+    }
+
+    private static List<List<Object>> revisionRows(java.sql.Statement sql, UUID round) throws SQLException {
+        var result = new ArrayList<List<Object>>();
+        try (var rows = sql.executeQuery("SELECT payload,write_digest,before_digest,after_digest FROM history_revisions WHERE round_id='" + round + "'")) {
+            while (rows.next()) for (int column = 1; column <= 4; column++) result.add(List.of(HexFormat.of().formatHex(rows.getBytes(column))));
+        }
+        assertFalse(result.isEmpty());
+        return result;
+    }
+
+    private static void revise(SqliteRoundStore store, HistoryRevision revision) throws Exception {
+        assertEquals(CommitResult.APPLIED, store.reviseHistory(revision, audit(revision)));
+    }
+
+    /** A correction as schema 5's owner command stored it: always with its timing in doubt. */
+    private static HistoryRevision legacyCorrection(UUID round, long edition, UUID winner, long nanos) {
+        return new HistoryRevision(UUID.randomUUID(), round, edition, new RoundResult(RoundResult.Kind.COMPLETED, winner, "owner checked"),
+                nanos, true, HistoryRevision.Action.CORRECT);
+    }
+
+    // ---- Fixtures ---------------------------------------------------------------------------------------------------
+
+    private static Participant player(UUID id, String name, ParticipantRole role, int life, PlayerSkin skin, MonsterKills kills) {
+        return new Participant(id, name, role, true, false, 100, 0, life, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD,
+                0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE,
+                false, Trophies.NONE, skin, kills);
+    }
+
+    private static Participant human(UUID id, String name, PlayerSkin skin) {
+        return player(id, name, ParticipantRole.HUMAN_ACTIVE, 1, skin, MonsterKills.NONE);
+    }
+
+    private UUID start(SqliteRoundStore store, RulesConfig rules, boolean uncertain, Participant... players) throws Exception {
+        UUID round = UUID.randomUUID();
+        var participants = new LinkedHashMap<UUID, Participant>();
+        for (var p : players) participants.put(p.id(), p);
+        var snapshot = new RoundSnapshot(round, ++sequence, 123, 0, rules, RoundPhase.RUNNING, PauseReason.NONE, 100, 0,
+                participants, false, uncertain, null);
+        assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "ROUND_CREATED")));
+        return round;
+    }
+
+    /** Commits the round at {@code challenge}, with {@code changed} now on life {@code life}. */
+    private void advance(SqliteRoundStore store, UUID round, long challenge, Participant changed, int life) throws Exception {
+        var before = current(store, round);
+        var players = new LinkedHashMap<>(before.participants());
+        players.put(changed.id(), new Participant(changed.id(), changed.name(), changed.role(), true, false, 100, 0, life, 0,
+                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE,
+                Map.of(), WitchRecord.NONE, Sortie.NONE, false, Trophies.NONE, changed.skin(), changed.monsterKills()));
+        var after = new RoundSnapshot(round, before.sequence(), before.seed(), before.version() + 1, before.rules(), RoundPhase.RUNNING,
+                PauseReason.NONE, challenge, 0, players, false, before.timingUncertain(), null);
+        assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, before.version(), after.version(),
+                RoundSnapshotCodec.encode(after), UUID.randomUUID(), "CHECKPOINT")));
+    }
+
+    private static RoundSnapshot current(SqliteRoundStore store, UUID round) throws Exception {
+        return RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
+    }
+
+    private static void progress(SqliteRoundStore store, UUID round, UUID player, String name, long nanos) throws Exception {
+        assertEquals(CommitResult.APPLIED, store.recordProgress(new ProgressWrite(round, UUID.randomUUID(), player, name,
+                Set.of("minecraft:story/enter_the_end"), "a".repeat(64), true, nanos)));
+    }
+
+    private static CombatOrigin origin(UUID round, UUID id, ParticipantRole role) {
+        return new CombatOrigin(round, UUID.randomUUID(), new CombatActor(id, role, 1, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0),
+                AttackKind.MELEE, Optional.of(id), List.of());
+    }
+
+    private record Attacker(UUID id, ParticipantRole role) {}
+    private static Attacker byHuman(UUID id) { return new Attacker(id, ParticipantRole.HUMAN_ACTIVE); }
+    private static Attacker byMonster(UUID id) { return new Attacker(id, ParticipantRole.MONSTER_DEPLOYED); }
+
+    /** One non-lethal hit on the first dragon; a null attacker is a pending attribution. */
+    private static void hit(SqliteRoundStore store, UUID round, Attacker attacker, float damage) throws Exception {
+        var source = attacker == null ? Optional.<CombatOrigin>empty() : Optional.of(origin(round, attacker.id(), attacker.role()));
+        UUID event = UUID.randomUUID();
+        var hit = new CombatEvent(round, event, UUID.randomUUID(), 1, DRAGON, source, CombatEvent.classify(round, source),
+                "minecraft:player", Optional.empty(), Optional.empty(), damage, false, 100);
+        assertEquals(CommitResult.APPLIED, store.recordEvidence(new EvidenceWrite(round, event, "COMBAT", CombatEventCodec.encode(hit))));
+    }
+
+    private static void win(SqliteRoundStore store, UUID round, UUID winner, long nanos) throws Exception { win(store, round, winner, nanos, null); }
+
+    private static void win(SqliteRoundStore store, UUID round, UUID winner, long nanos, FinisherLook look) throws Exception {
+        terminal(store, round, Optional.of(origin(round, winner, ParticipantRole.HUMAN_ACTIVE)), nanos, look);
+    }
+
+    private static void winUnattributed(SqliteRoundStore store, UUID round) throws Exception {
+        terminal(store, round, Optional.empty(), 1_000_000_000L, null);
+    }
+
+    private static void terminal(SqliteRoundStore store, UUID round, Optional<CombatOrigin> source, long nanos, FinisherLook look) throws Exception {
+        var before = current(store, round);
+        var death = new CombatEvent(round, UUID.randomUUID(), UUID.randomUUID(), 1, DRAGON, source, CombatEvent.classify(round, source),
+                "minecraft:player", Optional.empty(), Optional.empty(), 1, true, 100);
+        var settled = new RoundSnapshot(round, before.sequence(), before.seed(), before.version() + 1, before.rules(), RoundPhase.SETTLING,
+                PauseReason.SETTLED, nanos, 0, before.participants(), false, before.timingUncertain(),
+                DragonDeathArbiter.adjudicate(before, death, DRAGON));
+        assertEquals(CommitResult.APPLIED, store.commitTerminal(new SnapshotWrite(round, before.version(), settled.version(),
+                RoundSnapshotCodec.encode(settled), UUID.randomUUID(), "FINISH"),
+                new EvidenceWrite(round, death.eventId(), "COMBAT", CombatEventCodec.encode(death)), DRAGON, look));
+    }
+
+    private static void end(SqliteRoundStore store, UUID round, RoundResult.Kind kind) throws Exception {
+        var before = current(store, round);
+        var after = new RoundSnapshot(round, before.sequence(), before.seed(), before.version() + 1, before.rules(), RoundPhase.SETTLING,
+                PauseReason.SETTLED, 1_000_000_000L, 0, before.participants(), false, before.timingUncertain(),
+                new RoundResult(kind, null, kind == RoundResult.Kind.FAILED ? "ALL_HUMANS_DEAD" : "admin reason"));
+        assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, before.version(), after.version(),
+                RoundSnapshotCodec.encode(after), UUID.randomUUID(), "FINISH")));
+    }
+
+    private static HistoryRevision correction(UUID round, long edition, UUID winner, long nanos) {
+        return new HistoryRevision(UUID.randomUUID(), round, edition, new RoundResult(RoundResult.Kind.COMPLETED, winner, "owner checked"),
+                nanos, false, HistoryRevision.Action.CORRECT);
+    }
+
+    private static AdminAudit audit(HistoryRevision revision) {
+        return new AdminAudit(revision.operationId(), revision.roundId(), "owner", "CORRECT_RECORD", "人工核对录像", "before", "after", 1000);
+    }
+}

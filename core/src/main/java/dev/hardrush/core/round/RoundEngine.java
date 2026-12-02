@@ -206,16 +206,27 @@ public final class RoundEngine {
         return proposal(eventId, "WORLD_READY", before, RoundPhase.WAITING, 0, before.participants(), before.result(), false);
     }
 
+    /** A join whose skin the platform does not know. */
     public RoundTransition proposeJoin(UUID eventId, UUID playerId, String name) {
-        return proposeJoin(eventId, playerId, name, false);
+        return proposeJoin(eventId, playerId, name, (PlayerSkin) null);
+    }
+
+    /** {@code skin} is the player's skin as it entered, {@code null} when unknown (an offline server). */
+    public RoundTransition proposeJoin(UUID eventId, UUID playerId, String name, PlayerSkin skin) {
+        return joinProposal(eventId, playerId, name, skin, false);
+    }
+
+    /** A platform admission whose skin the platform does not know. */
+    public RoundTransition proposeAdmissionJoin(UUID eventId, UUID playerId, String name) {
+        return proposeAdmissionJoin(eventId, playerId, name, null);
     }
 
     /** Platform admission is durable before play opens; online timing begins at the later unlock event. */
-    public RoundTransition proposeAdmissionJoin(UUID eventId, UUID playerId, String name) {
-        return proposeJoin(eventId, playerId, name, true);
+    public RoundTransition proposeAdmissionJoin(UUID eventId, UUID playerId, String name, PlayerSkin skin) {
+        return joinProposal(eventId, playerId, name, skin, true);
     }
 
-    private RoundTransition proposeJoin(UUID eventId, UUID playerId, String name, boolean admissionPending) {
+    private RoundTransition joinProposal(UUID eventId, UUID playerId, String name, PlayerSkin skin, boolean admissionPending) {
         RoundSnapshot before = capture();
         requirePhase(before, RoundPhase.WAITING, RoundPhase.COUNTDOWN, RoundPhase.RUNNING, RoundPhase.RESCUE);
         requireOpenRescue(before);
@@ -224,9 +235,9 @@ public final class RoundEngine {
         if (existing != null && existing.role() != ParticipantRole.LOBBY) {
             throw new IllegalStateException("UUID already participating; reconnect cannot restore a dead human");
         }
-        Participant player = existing == null
+        Participant player = (existing == null
                 ? new Participant(playerId, name, ParticipantRole.LOBBY, true, false, 0, -1, 0, false)
-                : existing.withSession(name, true);
+                : existing.withSession(name, true)).withSkinSeen(skin);
         RoundPhase phase = before.phase();
         long remaining = before.remainingPhaseNanos();
         if (phase == RoundPhase.RUNNING || phase == RoundPhase.RESCUE) {
@@ -241,6 +252,12 @@ public final class RoundEngine {
 
     /** One spatial intention: registration and readiness share a single durable transition. */
     public RoundTransition proposeAssembly(UUID eventId, UUID roundId, UUID playerId, String name, boolean ready) {
+        return proposeAssembly(eventId, roundId, playerId, name, null, ready);
+    }
+
+    /** As above; {@code skin} is the player's skin as it registered, {@code null} when unknown. */
+    public RoundTransition proposeAssembly(UUID eventId, UUID roundId, UUID playerId, String name, PlayerSkin skin,
+            boolean ready) {
         RoundSnapshot before = capture();
         if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale assembly round");
         requirePhase(before, RoundPhase.WAITING, RoundPhase.COUNTDOWN);
@@ -248,7 +265,7 @@ public final class RoundEngine {
         var player = players.get(playerId);
         if (player != null && player.role() != ParticipantRole.LOBBY) throw new IllegalStateException("Dead or participating UUID cannot assemble");
         if (player == null) player = new Participant(playerId, name, ParticipantRole.LOBBY, true, false, 0, -1, 0, false);
-        players.put(playerId, (ready ? player.withSession(name, true) : player).withReady(ready));
+        players.put(playerId, (ready ? player.withSession(name, true) : player).withReady(ready).withSkinSeen(skin));
         var phase = before.phase(); long remaining = before.remainingPhaseNanos();
         if (readyOnline(players) == 0) { phase = RoundPhase.WAITING; remaining = 0; }
         else if (phase == RoundPhase.WAITING) { phase = RoundPhase.COUNTDOWN; remaining = millisToNanos(before.rules().startCountdownMillis()); }
@@ -321,7 +338,8 @@ public final class RoundEngine {
         players.put(playerId, new Participant(player.id(), player.name(), ParticipantRole.HUMAN_ACTIVE, player.online(), false,
                 player.humanNanos(), player.joinedAtChallengeNanos(), Math.addExact(player.lifeSequence(), 1), false,
                 player.monsterRole(), player.monsterDimension(), player.monsterCooldownNanos(),
-                player.monsterDeploymentSequence(), player.monsterSkillReadyAtMillis()).withWitch(player.witch()).awaitingAdmission());
+                player.monsterDeploymentSequence(), player.monsterSkillReadyAtMillis()).withWitch(player.witch())
+                .withRecordOf(player).awaitingAdmission());
         return proposal(eventId, "NORMAL_RESPAWN", before, before.phase(), 0, players, before.result(), false);
     }
 
@@ -373,7 +391,8 @@ public final class RoundEngine {
                                 MonsterDimension.OVERWORLD, deployCooldownNanos(before.rules()),
                                 player.monsterDeploymentSequence(), player.monsterSkillReadyAtMillis(),
                                 becameMonster(before.rules(), player.wallet(), Bounty.standing(before.rules(),
-                                        before.participants(), player.id()).stars())).withWitch(player.witch()));
+                                        before.participants(), player.id()).stars())).withWitch(player.witch())
+                                .withRecordOf(player));
             } else {
                 // A defeat no longer benches the monster: only the humans it locks get their respite (applied below).
                 players.put(player.id(), endSortie(before.rules(), player, 0));
@@ -387,9 +406,13 @@ public final class RoundEngine {
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
         if (before.rules().mode() == GameMode.HARDCORE) {
             for (RoundDeath death : deaths) {
-                TotemDrop.release(before, death).ifPresent(release ->
-                        release(before, players, looseTotems, release, death.playerId(), death.lifeSequence(),
-                                death.drop(), death.trophy()));
+                TotemDrop.release(before, death).ifPresent(release -> {
+                    release(before, players, looseTotems, release, death.playerId(), death.lifeSequence(),
+                            death.drop(), death.trophy());
+                    // The kill the head goes with is the one the records count (a 头号猎手 of the round).
+                    if (release instanceof TotemDrop.Release.ToMonster monster) players.computeIfPresent(monster.owner(),
+                            (id, owner) -> owner.creditMonsterKill(before.challengeNanos()));
+                });
             }
             // Use vanilla's player-damage memory captured at death, including subsequent environmental damage.
             for (RoundDeath death : deaths) {

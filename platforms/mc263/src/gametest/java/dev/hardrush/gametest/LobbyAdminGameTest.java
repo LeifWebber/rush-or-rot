@@ -154,6 +154,8 @@ public final class LobbyAdminGameTest {
                 .thenExecute(() -> f.checkSwitched(PACK_NAME))
                 .thenWaitUntil(() -> f.await(f.server.getLevel(f.oldKey) == null, "Old lobby dimension deleted"))
                 .thenExecute(f::checkNewLobby)
+                .thenWaitUntil(() -> f.await(dev.hardrush.record.DeskScreens.latest(f.a.client.packets()) != f.deskSeen
+                        && dev.hardrush.record.DeskScreens.page(f.a.client.packets()).contains("现任冠军"), "The stand-in lectern opens the record desk"))
                 .thenWaitUntil(() -> f.await(f.creditsWritten(), "Credits written"))
                 .thenExecute(() -> {
                     f.before = LobbyWorld.open(f.server).installation().orElseThrow();
@@ -338,6 +340,9 @@ public final class LobbyAdminGameTest {
             }
         }
 
+        /** The newest dialog packet of A before it right-clicked the stand-in lectern. */
+        Object deskSeen;
+
         void checkNewLobby() {
             var lobby = LobbyWorld.open(server);
             var plan = lobby.plan();
@@ -348,10 +353,10 @@ public final class LobbyAdminGameTest {
             var lectern = LobbyWorld.pos(history.getFirst().block());
             test.assertTrue(lobby.holdingLevel().getBlockState(lectern).is(Blocks.LECTERN), "A lectern stands in for history");
             teleport(a, Vec3.atBottomCenterOf(lectern.south(2)));
+            deskSeen = dev.hardrush.record.DeskScreens.latest(a.client.packets());
             a.player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,
                     new BlockHitResult(Vec3.atCenterOf(lectern), Direction.UP, lectern, false), 901));
-            test.assertTrue(LobbyMenus.isMenu(a.player), "The stand-in lectern opens the records");
-            a.player.closeContainer();
+            test.assertValueEqual(router.lastResult(a.player).orElseThrow(), LobbyInteractions.Result.ACCEPTED, "The stand-in lectern takes the click for the records");
             // The pack's own history lectern is still there, but no longer bound.
             var old = new BlockPos(-22, 65, 3);
             test.assertTrue(lobby.holdingLevel().getBlockState(old).is(Blocks.LECTERN), "The unbound lectern was installed");
