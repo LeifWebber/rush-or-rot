@@ -211,6 +211,14 @@ public final class CelebrationRuntime {
                 && round.roundId().equals(service.roundId) && bundle != null && bundle.ready() && level == bundle.level(Level.END);
     }
 
+    /**
+     * The winner's rockets carry a blast (CelebrationKit), and a native rocket boosting a glider deals that blast to
+     * its rider in full: a few boosts would kill the winner and end the party. Celebration fireworks hurt nobody.
+     */
+    public static boolean harmlessFirework(ServerLevel level, net.minecraft.world.damagesource.DamageSource source) {
+        return source.is(net.minecraft.world.damagesource.DamageTypes.FIREWORKS) && arena(level);
+    }
+
     public static boolean arena(ServerPlayer player) {
         var service = SERVICES.get(player.level().getServer());
         return service != null && service.gathered.get(player.getUUID()) == player && arena(player.level());
