@@ -126,6 +126,77 @@ class HonoursStoreTest {
         }
     }
 
+    @Test void theHonourRollIsEmptyWithoutSettledWinners() throws Exception {
+        try (var store = open()) {
+            assertEquals(HonourRoll.EMPTY, store.honourRoll());
+            end(store, start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A)), RoundResult.Kind.FAILED);
+            assertEquals(HonourRoll.EMPTY, store.honourRoll());
+        }
+    }
+
+    @Test void theHonourRollCountsEveryWinnersChampionshipsAndNamesTheChampionAndRecordHolders() throws Exception {
+        try (var store = open()) {
+            var both = new Participant[]{human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B), human(C, "Carol", null)};
+            win(store, start(store, RulesConfig.defaults(), false, both), A, 30_000_000_000L);
+            win(store, start(store, RulesConfig.defaults(), false, both), A, 25_000_000_000L);
+            win(store, start(store, RulesConfig.defaults(), false, both), B, 40_000_000_000L);
+            end(store, start(store, RulesConfig.defaults(), false, both), RoundResult.Kind.FAILED);
+            var roll = store.honourRoll();
+            assertEquals(Map.of(A, 2L, B, 1L), roll.championships());
+            assertEquals(Optional.of(B), roll.champion()); assertEquals(Set.of(A), roll.recordHolders());
+            assertTrue(roll.honour(C).isEmpty());
+            var alice = roll.honour(A).orElseThrow();
+            assertEquals(Honour.Glow.AQUA, alice.glow()); assertEquals("★2", alice.badge());
+            assertEquals(Honour.Glow.GOLD, roll.honour(B).orElseThrow().glow());
+            assertEquals(store.career(A).orElseThrow().championships(), alice.championships());
+        }
+    }
+
+    @Test void everyoneTiedForTheFastestClearHoldsTheRecord() throws Exception {
+        try (var store = open()) {
+            // The same millisecond, a few hundred microseconds apart, shares first place.
+            win(store, start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A)), A, 20_000_000_000L);
+            win(store, start(store, RulesConfig.defaults(), false, human(B, "Bob", SKIN_B)), B, 20_000_400_000L);
+            win(store, start(store, RulesConfig.defaults(), false, human(C, "Carol", null)), C, 21_000_000_000L);
+            var roll = store.honourRoll();
+            assertEquals(Set.of(A, B), roll.recordHolders());
+            assertEquals(Optional.of(C), roll.champion());
+            assertEquals(Set.of(A, B, C), roll.championships().keySet());
+        }
+    }
+
+    @Test void anUncertainClearCountsAsAChampionshipButNeverHoldsTheRecord() throws Exception {
+        try (var store = open()) {
+            win(store, start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A)), A, 30_000_000_000L);
+            win(store, start(store, RulesConfig.defaults(), true, human(B, "Bob", null)), B, 5_000_000_000L);
+            var roll = store.honourRoll();
+            assertEquals(Map.of(A, 1L, B, 1L), roll.championships());
+            assertEquals(Optional.of(B), roll.champion()); assertEquals(Set.of(A), roll.recordHolders());
+            var bob = roll.honour(B).orElseThrow();
+            assertTrue(bob.champion()); assertFalse(bob.recordHolder());
+        }
+    }
+
+    @Test void anOwnersCorrectionUpdatesTheHonourRoll() throws Exception {
+        try (var store = open()) {
+            var both = new Participant[]{human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B)};
+            win(store, start(store, RulesConfig.defaults(), false, both), A, 10_000_000_000L);
+            UUID second = start(store, RulesConfig.defaults(), false, both);
+            win(store, second, A, 12_000_000_000L);
+            assertEquals(Map.of(A, 2L), store.honourRoll().championships());
+
+            revise(store, correction(second, 1, B, 9_000_000_000L));
+            var roll = store.honourRoll();
+            assertEquals(Map.of(A, 1L, B, 1L), roll.championships());
+            assertEquals(Optional.of(B), roll.champion()); assertEquals(Set.of(B), roll.recordHolders());
+
+            revise(store, correction(second, 2, null, 9_000_000_000L));
+            roll = store.honourRoll();
+            assertEquals(Map.of(A, 1L), roll.championships());
+            assertEquals(Optional.of(A), roll.champion()); assertEquals(Set.of(A), roll.recordHolders());
+        }
+    }
+
     @Test void theScoreCardNamesItsHighlightsFromSettledRecordsAndItsVersion() throws Exception {
         try (var store = open()) {
             UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B),

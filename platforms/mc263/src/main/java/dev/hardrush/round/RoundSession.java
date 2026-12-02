@@ -773,6 +773,10 @@ public final class RoundSession implements AutoCloseable {
             return Optional.of(new dev.hardrush.core.record.ChampionStand(crowned, store.finisherLook(crowned.round().roundId())));
         });
     }
+    /** Past winners, the reigning champion and the fastest-clear record holders, read together as one query. */
+    public CompletableFuture<dev.hardrush.core.record.HonourRoll> honourRoll() {
+        return query(() -> store.honourRoll());
+    }
     /** Settled rounds, newest first, each with its established winner's record. */
     public CompletableFuture<List<RoundListing>> roundListings(int limit, int offset) {
         return query(() -> store.roundListings(limit, offset));
