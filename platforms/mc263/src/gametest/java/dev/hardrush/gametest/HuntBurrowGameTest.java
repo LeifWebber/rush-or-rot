@@ -6,7 +6,6 @@ import dev.hardrush.hunt.HuntBurrows;
 import dev.hardrush.hunt.SafeDeployment;
 import java.util.List;
 import java.util.Random;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -22,12 +21,15 @@ import net.minecraft.world.phys.Vec3;
 
 /** Burrows beside a sealed tunnel: found by the read-only search in its first sweep, hollowed only on departure. */
 public final class HuntBurrowGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
     private static final long TICK = 50_000_000L;
+    /** Half-widths of the terrain round the quarry: the sealed tunnel's rock; open ground. */
+    private static final int ROCK = 14, GROUND = 32;
+    /** Reaches for {@link Fixture}: a full search ({@link SafeDeploymentGameTest#SEARCH_REACH}); spots checked one by one. */
+    private static final int SEARCH = SafeDeploymentGameTest.SEARCH_REACH, SPOTS = 0;
 
     @GameTest(maxTicks = 200)
     public void aSealedTunnelHidesTheMonsterInABurrowAheadAtOnce(GameTestHelper test) {
-        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE);
+        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE, ROCK, SEARCH);
         try (var ignored = f.unprotected()) {
             f.tunnel(7);
             var clock = new AtomicLong();
@@ -62,7 +64,7 @@ public final class HuntBurrowGameTest {
 
     @GameTest(maxTicks = 200)
     public void withoutMobGriefingNoBurrowIsOffered(GameTestHelper test) {
-        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE);
+        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE, ROCK, SEARCH);
         boolean griefing = f.level.getGameRules().get(GameRules.MOB_GRIEFING);
         try (var ignored = f.unprotected()) {
             f.tunnel(7);
@@ -78,7 +80,7 @@ public final class HuntBurrowGameTest {
 
     @GameTest(maxTicks = 200)
     public void aBurrowIsSealedSafeAndOnlyInPlainGround(GameTestHelper test) {
-        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE);
+        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE, ROCK, SPOTS);
         try (var ignored = f.unprotected()) {
             f.tunnel(7);
             var pocket = f.feet.east(2);
@@ -129,7 +131,7 @@ public final class HuntBurrowGameTest {
         for (var dimension : List.<ResourceKey<Level>>of(Level.NETHER, Level.END)) {
             var level = server.getLevel(dimension);
             test.assertTrue(level != null, "Dimension exists: " + dimension);
-            var f = new Fixture(test, level, 70, dimension == Level.NETHER ? Blocks.NETHERRACK : Blocks.END_STONE);
+            var f = new Fixture(test, level, 70, dimension == Level.NETHER ? Blocks.NETHERRACK : Blocks.END_STONE, ROCK, SEARCH);
             try (var ignored = f.unprotected()) {
                 f.tunnel(7);
                 var clock = new AtomicLong();
@@ -142,7 +144,7 @@ public final class HuntBurrowGameTest {
 
     @GameTest(maxTicks = 200)
     public void aMonsterStaysHiddenUntilItsPocketOpens(GameTestHelper test) {
-        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE);
+        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE, ROCK, SPOTS);
         try (var ignored = f.unprotected()) {
             f.tunnel(7);
             var point = Vec3.atBottomCenterOf(f.feet.east(2));
@@ -160,7 +162,7 @@ public final class HuntBurrowGameTest {
 
     @GameTest(maxTicks = 300)
     public void aBurrowOrTheTunnelsFarEndBeatsTheClosestWalk(GameTestHelper test) {
-        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE);
+        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE, GROUND, SEARCH);
         boolean griefing = f.level.getGameRules().get(GameRules.MOB_GRIEFING);
         try (var ignored = f.unprotected()) {
             // Open ground all round the sealed block: plenty of walks that end at its outside wall.
@@ -188,7 +190,7 @@ public final class HuntBurrowGameTest {
 
     @GameTest(maxTicks = 300)
     public void twoMonstersNeverShareOrTouchABurrow(GameTestHelper test) {
-        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE);
+        var f = new Fixture(test, test.getLevel(), 60, Blocks.STONE, ROCK, SEARCH);
         try (var ignored = f.unprotected()) {
             f.tunnel(7);
             var firstClock = new AtomicLong();
@@ -208,7 +210,7 @@ public final class HuntBurrowGameTest {
 
     @GameTest(maxTicks = 200)
     public void aSoulSandFloorStillCountsAsStandingInThePocket(GameTestHelper test) {
-        var f = new Fixture(test, test.getLevel(), 60, Blocks.NETHERRACK);
+        var f = new Fixture(test, test.getLevel(), 60, Blocks.NETHERRACK, ROCK, SPOTS);
         try (var ignored = f.unprotected()) {
             f.tunnel(7);
             var pocket = f.feet.east(2);
@@ -232,17 +234,24 @@ public final class HuntBurrowGameTest {
     }
 
     private static final class Fixture {
+        /** Terrain goes down to 6 blocks under the quarry's feet and up to 8 over them. */
+        private static final int BELOW = 6;
+
         final ServerLevel level;
         final ServerPlayer hunter;
         final BlockPos feet;
         final Vec3 target;
         final Block ground;
 
-        Fixture(GameTestHelper test, ServerLevel level, int y, Block ground) {
+        /**
+         * Terrain of {@code half} blocks round the quarry's feet at height {@code y}, which the test builds itself, and
+         * no other arena's terrain within {@code reach} of the quarry ({@link SafeDeploymentGameTest#arena}).
+         */
+        Fixture(GameTestHelper test, ServerLevel level, int y, Block ground, int half, int reach) {
             this.level = level; this.ground = ground;
             hunter = test.makeMockServerPlayerInLevel();
-            var origin = test.absolutePos(BlockPos.ZERO);
-            feet = new BlockPos(origin.getX() + 120_000 + ARENAS.getAndIncrement() * 4096, y, origin.getZ() + 120_000);
+            var spec = SafeDeploymentGameTest.arena(half, reach).height(BELOW + 9).floor(y - BELOW - 1, null);
+            feet = TestArenas.claim(test, level, spec).pos(0, BELOW, 0);
             target = Vec3.atBottomCenterOf(feet);
         }
 
@@ -257,7 +266,6 @@ public final class HuntBurrowGameTest {
         void ground(int radius) {
             for (int x = -radius; x <= radius; x++) for (int z = -radius; z <= radius; z++) {
                 for (int y = -6; y <= -1; y++) level.setBlock(feet.offset(x, y, z), Blocks.STONE.defaultBlockState(), 2);
-                for (int y = 0; y <= 8; y++) level.setBlock(feet.offset(x, y, z), Blocks.AIR.defaultBlockState(), 2);
             }
         }
         boolean is(BlockPos pos, Block block) { return level.getBlockState(pos).is(block); }

@@ -7,12 +7,12 @@ import dev.hardrush.core.combat.CombatActor;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
 import dev.hardrush.gametest.RuntimeFixtures;
+import dev.hardrush.gametest.TestArenas;
 import dev.hardrush.gametest.TestClient;
 import dev.hardrush.gametest.TestTeardown;
 import dev.hardrush.monster.MonsterCreeper;
 import dev.hardrush.monster.MonsterRoles;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -31,10 +31,10 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -43,7 +43,6 @@ import net.minecraft.world.phys.Vec3;
  * {@code RevengeLedgerTest}; the round-world gate around them needs a live round.
  */
 public final class DeathNarrationGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
     /** What each body's AFTER_DEATH found, read before the runtime's own listener takes it. */
     private static final Map<UUID, DeathNarration.Epitaph> EPITAPHS = new HashMap<>();
     static {
@@ -54,7 +53,6 @@ public final class DeathNarrationGameTest {
                 DeathNarration.epitaph(player).ifPresent(epitaph -> EPITAPHS.put(player.getUUID(), epitaph));
         });
     }
-    private static final int ARENA_SPACING = 256;
 
     @GameTest(maxTicks = 200)
     public void monsterBodiesAndMonsterVictimsAreNamedInVanillaSentences(GameTestHelper test) {
@@ -346,31 +344,27 @@ public final class DeathNarrationGameTest {
     }
 
     private static final class Fixture {
+        /** Blocks around the box the closing sweep clears; half the clearance, so it stops 12 blocks short of any other box. */
+        static final int SWEEP = 12, CLEARANCE = 24;
         final ServerLevel level;
         final Vec3 center;
         final List<ServerPlayer> players = new ArrayList<>();
         final List<TestClient> clients = new ArrayList<>();
-        final List<ChunkPos> forced = new ArrayList<>();
+        final TestArenas.Arena arena;
         final Map<UUID, Participant> participants = new HashMap<>();
         final ServerPlayer owner;
         final UUID round = UUID.randomUUID();
 
         Fixture(GameTestHelper test, MonsterRole role, int count) {
-            // Farther apart than any fixture's floor and closing sweep reach (20 + 24 per player, 140 for five), so one
-            // test ending never discards another's entities, such as a lingering cloud still handing out its poison.
-            level = test.getLevel(); center = new Vec3(70000 + ARENAS.getAndIncrement() * ARENA_SPACING + .5, 150, .5);
-            var root = new ChunkPos((int) Math.floor(center.x) >> 4, (int) Math.floor(center.z) >> 4);
-            for (int dx = -2; dx <= 6; dx++) for (int dz = -2; dz <= 2; dz++) {
-                var chunk = new ChunkPos(root.x() + dx, root.z() + dz);
-                level.setChunkForced(chunk.x(), chunk.z(), true); forced.add(chunk);
-            }
-            for (int dx = -10; dx <= count * 24; dx++) for (int dz = -10; dz <= 10; dz++) {
-                var pos = BlockPos.containing(center).offset(dx, 0, dz);
-                level.setBlockAndUpdate(pos.below(), Blocks.SMOOTH_STONE.defaultBlockState());
-                for (int y = 0; y < 5; y++) level.setBlockAndUpdate(pos.above(y), Blocks.AIR.defaultBlockState());
-            }
+            // Players stand 24 blocks apart along +x on a smooth stone floor at y = 149. The closing sweep reaches
+            // SWEEP blocks around the box and other arenas' boxes stay CLEARANCE away, so one test ending never
+            // discards another's entities, such as a lingering cloud still handing out its poison; what the tests
+            // spawn (clouds, drops, a zombie, a player thrown a few blocks) stays well within the sweep.
+            level = test.getLevel();
+            arena = TestArenas.claim(test, TestArenas.Arena.Spec.box(-10, count * 24, -10, 10).clearance(CLEARANCE));
+            center = arena.center();
             for (int index = 0; index < count; index++) {
-                var profile = new GameProfile(UUID.randomUUID(), "HRDeath" + ARENAS.get() + index);
+                var profile = new GameProfile(UUID.randomUUID(), "HRDeath" + arena.id() + "_" + index);
                 var client = new TestClient(level.getServer(), profile); clients.add(client);
                 var player = client.place(level);
                 player.teleportTo(center.x + index * 24, center.y, center.z);
@@ -430,10 +424,12 @@ public final class DeathNarrationGameTest {
         }
 
         void close() {
-            level.getEntities((Entity) null, owner.getBoundingBox().inflate(20 + players.size() * 24),
-                    entity -> !(entity instanceof ServerPlayer)).forEach(Entity::discard);
+            var box = arena.box();
+            var sweep = new AABB(box.minX() - SWEEP, box.minY() - SWEEP, box.minZ() - SWEEP,
+                    box.maxX() + 1 + SWEEP, box.maxY() + 1 + 4 * SWEEP, box.maxZ() + 1 + SWEEP);
+            level.getEntities((Entity) null, sweep, entity -> !(entity instanceof ServerPlayer)).forEach(Entity::discard);
             for (var client : clients) { var player = client.player(); if (player != null) MonsterRoles.clear(player); client.close(); }
-            for (var chunk : forced) level.setChunkForced(chunk.x(), chunk.z(), false);
+            // The arena's chunks are released when the test ends.
         }
     }
 }

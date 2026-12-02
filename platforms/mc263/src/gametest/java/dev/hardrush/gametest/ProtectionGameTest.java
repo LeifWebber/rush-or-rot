@@ -264,18 +264,18 @@ public final class ProtectionGameTest {
         final ServerLevel level;
         final Vec3 center;
         final List<ServerPlayer> players = new ArrayList<>();
-        private static final java.util.concurrent.atomic.AtomicInteger NEXT_ARENA = new java.util.concurrent.atomic.AtomicInteger();
+        /**
+         * A stone strip 17 by 5 for the players and the decoration. The explosions (power 5 at most) and the water stay
+         * within the default clearance. Loaded only, as the old arena was: every native reaction the tests check is
+         * driven by hand (fluid and button ticks) or refused before a tick would run it.
+         */
+        private static final TestArenas.Arena.Spec ARENA = TestArenas.Arena.Spec.box(-8, 8, -2, 2).loadedOnly();
         Fixture(GameTestHelper test) {
             this.test = test; level = test.getLevel();
-            center = new Vec3(20000.5 + NEXT_ARENA.getAndIncrement() * 128, test.absoluteVec(new Vec3(0, 6, 0)).y, 20000.5);
-            try (var ignored = empty()) {
-                var feet = BlockPos.containing(center);
-                for (int x=-8; x<=8; x++) for (int z=-2; z<=2; z++) {
-                    var pos = feet.offset(x,0,z);
-                    level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 3);
-                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3); level.setBlock(pos.above(), Blocks.AIR.defaultBlockState(), 3);
-                }
-            }
+            // The players stand at the height of the test structure's sixth layer, as they always have.
+            int y = (int) test.absoluteVec(new Vec3(0, 6, 0)).y;
+            // The floor is laid in an explicit unprotected scope, as every other setup write here.
+            try (var ignored = empty()) { center = TestArenas.claim(test, ARENA.floor(y - 1, Blocks.STONE.defaultBlockState())).center(); }
         }
         ServerPlayer player(int x) {
             var player = test.makeMockServerPlayerInLevel(); players.add(player);

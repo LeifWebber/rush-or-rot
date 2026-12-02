@@ -7,7 +7,6 @@ import dev.hardrush.hunt.SafeDeployment;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -24,14 +23,17 @@ import net.minecraft.world.phys.Vec3;
  * or on a sky box's roof. Read-only searches on hand-built terrain with a fake clock.
  */
 public final class HuntBreachGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
     private static final long TICK = 50_000_000L;
     private static final Vec3 EAST = new Vec3(1, 0, 0);
+    /** Half-widths of the terrain round the quarry: tunnel, crawlway, shaft or sky box; the hut on its grass; open ground. */
+    private static final int ROCK = 14, HUT = 16, GROUND = 32;
+    /** Reaches for {@link Fixture}: a full search ({@link SafeDeploymentGameTest#SEARCH_REACH}); spots checked one by one. */
+    private static final int SEARCH = SafeDeploymentGameTest.SEARCH_REACH, SPOTS = 0;
 
     /** Prone and tunnelling east: it will run into the pocket right ahead before anything overhead. */
     @GameTest(maxTicks = 200)
     public void aProneQuarryTunnellingEastMeetsThePocketAhead(GameTestHelper test) {
-        var f = new Fixture(test, 60);
+        var f = new Fixture(test, 60, ROCK, SEARCH);
         try (var ignored = f.unprotected()) {
             f.crawlway(7, 6);
             var clock = new AtomicLong();
@@ -47,7 +49,7 @@ public final class HuntBreachGameTest {
     /** Prone and still: the pocket over its crawlway wins, and only the pocket is hollowed, never the floor under it. */
     @GameTest(maxTicks = 200)
     public void aProneQuarryLyingStillIsWaitedForOverhead(GameTestHelper test) {
-        var f = new Fixture(test, 60);
+        var f = new Fixture(test, 60, ROCK, SEARCH);
         try (var ignored = f.unprotected()) {
             f.crawlway(7, 6);
             var clock = new AtomicLong();
@@ -69,7 +71,7 @@ public final class HuntBreachGameTest {
     /** A crawlway under a roof one block thick with open sky above: the monster lands on the roof, nothing is hollowed. */
     @GameTest(maxTicks = 200)
     public void aRoofOneBlockThickIsLandedOnInTheOpen(GameTestHelper test) {
-        var f = new Fixture(test, 60);
+        var f = new Fixture(test, 60, ROCK, SEARCH);
         try (var ignored = f.unprotected()) {
             f.crawlway(7, 1);
             var clock = new AtomicLong();
@@ -88,7 +90,7 @@ public final class HuntBreachGameTest {
     /** A wooden hut on grass: the zombie lands outside its wall, out of sight, at least four blocks off. */
     @GameTest(maxTicks = 300)
     public void aWoodenHutIsBreachedFromBehindItsWall(GameTestHelper test) {
-        var f = new Fixture(test, 70);
+        var f = new Fixture(test, 70, HUT, SEARCH);
         try (var ignored = f.unprotected()) {
             f.hut(Blocks.OAK_PLANKS);
             var outside = new BreachLanding.Spot(f.feet.south(5), f.feet.south(3), false, false);
@@ -120,7 +122,7 @@ public final class HuntBreachGameTest {
     /** The same hut walled with glass: whoever is inside would watch the monster land. */
     @GameTest(maxTicks = 300)
     public void aGlassWallGivesTheMonsterAway(GameTestHelper test) {
-        var f = new Fixture(test, 70);
+        var f = new Fixture(test, 70, HUT, SEARCH);
         try (var ignored = f.unprotected()) {
             f.hut(Blocks.GLASS);
             test.assertFalse(f.breach(new BreachLanding.Spot(f.feet.south(5), f.feet.south(3), false, false)), "Seen through glass");
@@ -137,7 +139,7 @@ public final class HuntBreachGameTest {
     /** Furnaces hold things, and monsters never dig containers. */
     @GameTest(maxTicks = 300)
     public void aWallOfFurnacesCannotBeBreached(GameTestHelper test) {
-        var f = new Fixture(test, 70);
+        var f = new Fixture(test, 70, HUT, SEARCH);
         try (var ignored = f.unprotected()) {
             f.hut(Blocks.FURNACE);
             test.assertFalse(f.breach(new BreachLanding.Spot(f.feet.south(5), f.feet.south(3), false, false)), "A furnace wall is not dug");
@@ -151,7 +153,7 @@ public final class HuntBreachGameTest {
     /** Boxed in on top of a pillar: zombie and creeper land on the roof; an obsidian roof is too hard for either. */
     @GameTest(maxTicks = 300)
     public void aSkyBoxIsBreachedThroughItsRoof(GameTestHelper test) {
-        var f = new Fixture(test, 80);
+        var f = new Fixture(test, 80, ROCK, SEARCH);
         try (var ignored = f.unprotected()) {
             f.skyBox(Blocks.COBBLESTONE);
             for (var kind : List.of(MonsterRole.ZOMBIE, MonsterRole.CREEPER)) {
@@ -172,7 +174,7 @@ public final class HuntBreachGameTest {
     /** A creeper cannot dig its way out of a pocket, so it is never hidden in one; zombies and skeletons are. */
     @GameTest(maxTicks = 400)
     public void aCreeperIsNeverHiddenInAPocket(GameTestHelper test) {
-        var f = new Fixture(test, 60);
+        var f = new Fixture(test, 60, ROCK, SEARCH);
         try (var ignored = f.unprotected()) {
             f.tunnel(7);
             for (var kind : List.of(MonsterRole.CREEPER, MonsterRole.ZOMBIE, MonsterRole.SKELETON)) {
@@ -188,7 +190,7 @@ public final class HuntBreachGameTest {
     /** Dropping through a ceiling is only offered while the fall to the quarry's floor is at most three blocks. */
     @GameTest(maxTicks = 300)
     public void aBreachOverheadOnlyOverAShortDrop(GameTestHelper test) {
-        var f = new Fixture(test, 60);
+        var f = new Fixture(test, 60, ROCK, SEARCH);
         try (var ignored = f.unprotected()) {
             f.shaft(2);
             test.assertTrue(f.breach(new BreachLanding.Spot(f.feet.above(3), f.feet.above(), true, true)), "Two blocks of air: a breach overhead");
@@ -207,7 +209,7 @@ public final class HuntBreachGameTest {
     /** A narrow tunnel that is not sealed: walking in along its footprints still wins, from more than eight blocks back. */
     @GameTest(maxTicks = 300)
     public void anOpenTunnelIsStillWalkedInto(GameTestHelper test) {
-        var f = new Fixture(test, 60);
+        var f = new Fixture(test, 60, GROUND, SEARCH);
         try (var ignored = f.unprotected()) {
             f.ground(32);
             f.tunnel(15);
@@ -229,7 +231,7 @@ public final class HuntBreachGameTest {
      */
     @GameTest(maxTicks = 300)
     public void anUnreachableTopAboveDoesNotCrowdOutTheNearLanding(GameTestHelper test) {
-        var f = new Fixture(test, 60);
+        var f = new Fixture(test, 60, GROUND, SEARCH);
         boolean griefing = f.level.getGameRules().get(GameRules.MOB_GRIEFING);
         try (var ignored = f.unprotected()) {
             f.ground(32);
@@ -257,7 +259,7 @@ public final class HuntBreachGameTest {
      */
     @GameTest(maxTicks = 300)
     public void aRetrackNoCloserThanTheHunterLeavesItWhereItIs(GameTestHelper test) {
-        var f = new Fixture(test, 70);
+        var f = new Fixture(test, 70, HUT, SEARCH);
         try (var ignored = f.unprotected()) {
             f.hut(Blocks.OAK_PLANKS);
             var clock = new AtomicLong();
@@ -288,7 +290,7 @@ public final class HuntBreachGameTest {
      */
     @GameTest(maxTicks = 300)
     public void aRetrackStillFreesAHunterThatCannotWalkToTheQuarry(GameTestHelper test) {
-        var f = new Fixture(test, 60);
+        var f = new Fixture(test, 60, GROUND, SEARCH);
         try (var ignored = f.unprotected()) {
             f.ground(32);
             // The rock goes up before any search: this arena's chunks do not tick, so a later block change would not
@@ -315,8 +317,8 @@ public final class HuntBreachGameTest {
     /** Gravel or sand would fall once the pocket beside it is hollowed: no ceiling or wall of it is ever dug through. */
     @GameTest(maxTicks = 300)
     public void fallingBlocksAreNeverDugThrough(GameTestHelper test) {
-        var crawl = new Fixture(test, 60);
-        var tunnel = new Fixture(test, 60);
+        var crawl = new Fixture(test, 60, ROCK, SEARCH);
+        var tunnel = new Fixture(test, 60, ROCK, SPOTS);
         try (var ignored = crawl.unprotected()) {
             crawl.crawlway(7, 1);
             var roof = new BreachLanding.Spot(crawl.feet.above(2), crawl.feet, true, false);
@@ -345,7 +347,7 @@ public final class HuntBreachGameTest {
      */
     @GameTest(maxTicks = 300)
     public void aSkeletonWithAClearShotIsNotMoved(GameTestHelper test) {
-        var f = new Fixture(test, 60);
+        var f = new Fixture(test, 60, GROUND, SEARCH);
         try (var ignored = f.unprotected()) {
             f.ground(32);
             // Before any search: this arena's chunks do not tick, so later block changes would leave stale path types.
@@ -371,10 +373,10 @@ public final class HuntBreachGameTest {
     public void withoutMobGriefingNoBreachOfAnyKind(GameTestHelper test) {
         var level = test.getLevel();
         boolean griefing = level.getGameRules().get(GameRules.MOB_GRIEFING);
-        var tunnel = new Fixture(test, 60);
-        var crawl = new Fixture(test, 60);
-        var hut = new Fixture(test, 70);
-        var box = new Fixture(test, 80);
+        var tunnel = new Fixture(test, 60, ROCK, SEARCH);
+        var crawl = new Fixture(test, 60, ROCK, SEARCH);
+        var hut = new Fixture(test, 70, HUT, SEARCH);
+        var box = new Fixture(test, 80, ROCK, SEARCH);
         try (var ignored = tunnel.unprotected()) {
             tunnel.tunnel(7);
             crawl.crawlway(7, 1);
@@ -405,7 +407,7 @@ public final class HuntBreachGameTest {
     /** On soul sand the feet sink into the floor block; the quarry's space still starts from its body. */
     @GameTest(maxTicks = 200)
     public void aQuarryOnSoulSandStillHasItsSpace(GameTestHelper test) {
-        var f = new Fixture(test, 60);
+        var f = new Fixture(test, 60, ROCK, SEARCH);
         try (var ignored = f.unprotected()) {
             f.tunnel(7);
             f.level.setBlock(f.feet.below(), Blocks.SOUL_SAND.defaultBlockState(), 2);
@@ -429,21 +431,30 @@ public final class HuntBreachGameTest {
     private static Random fixedRandom() { return new Random(0) { @Override public double nextDouble() { return 0; } }; }
 
     private static final class Fixture {
+        /** Terrain goes down to 16 blocks under the quarry's feet (the sky box's ground) and up to 8 over them. */
+        private static final int BELOW = 16;
+
         final ServerLevel level;
         final ServerPlayer hunter;
+        final TestArenas.Arena arena;
         final BlockPos feet;
         final Vec3 target;
 
-        Fixture(GameTestHelper test, int y) {
+        /**
+         * Terrain of {@code half} blocks round the quarry's feet at height {@code y}, which the test builds itself, and
+         * no other arena's terrain within {@code reach} of the quarry ({@link SafeDeploymentGameTest#arena}).
+         */
+        Fixture(GameTestHelper test, int y, int half, int reach) {
             level = test.getLevel();
             hunter = test.makeMockServerPlayerInLevel();
-            var origin = test.absolutePos(BlockPos.ZERO);
-            feet = new BlockPos(origin.getX() + 160_000 + ARENAS.getAndIncrement() * 4096, y, origin.getZ() + 160_000);
+            arena = TestArenas.claim(test, SafeDeploymentGameTest.arena(half, reach).height(BELOW + 9).floor(y - BELOW - 1, null));
+            feet = arena.pos(0, BELOW, 0);
             target = Vec3.atBottomCenterOf(feet);
         }
 
+        /** Sets every block between two world positions, both included, without neighbour or shape updates. */
         void fill(BlockPos from, BlockPos to, Block block) {
-            for (var pos : BlockPos.betweenClosed(from, to)) level.setBlock(pos, block.defaultBlockState(), 2);
+            arena.fill(from.subtract(arena.origin()), to.subtract(arena.origin()), block.defaultBlockState());
         }
         /** Stone all round, and a sealed one-by-two tunnel running {@code length} blocks west to the quarry. */
         void tunnel(int length) {
@@ -456,7 +467,6 @@ public final class HuntBreachGameTest {
          */
         void crawlway(int length, int cover) {
             fill(feet.offset(-14, -4, -14), feet.offset(14, cover, 14), Blocks.STONE);
-            fill(feet.offset(-14, cover + 1, -14), feet.offset(14, cover + 8, 14), Blocks.AIR);
             fill(feet.offset(-length + 1, 0, 0), feet, Blocks.AIR);
         }
         /** Stone all round, and the quarry at the foot of a sealed one-by-one shaft {@code height} blocks high. */
@@ -467,13 +477,11 @@ public final class HuntBreachGameTest {
         /** Open walking ground of {@code radius} around the quarry, with rock below. */
         void ground(int radius) {
             fill(feet.offset(-radius, -6, -radius), feet.offset(radius, -1, radius), Blocks.STONE);
-            fill(feet.offset(-radius, 0, -radius), feet.offset(radius, 8, radius), Blocks.AIR);
         }
         /** A closed hut, inside seven by seven and three high, walled with {@code wall} and roofed with planks, on grass. */
         void hut(Block wall) {
             fill(feet.offset(-16, -6, -16), feet.offset(16, -2, 16), Blocks.DIRT);
             fill(feet.offset(-16, -1, -16), feet.offset(16, -1, 16), Blocks.GRASS_BLOCK);
-            fill(feet.offset(-16, 0, -16), feet.offset(16, 8, 16), Blocks.AIR);
             fill(feet.offset(-4, 0, -4), feet.offset(4, 2, 4), wall);
             fill(feet.offset(-3, 0, -3), feet.offset(3, 2, 3), Blocks.AIR);
             fill(feet.offset(-4, 3, -4), feet.offset(4, 3, 4), Blocks.OAK_PLANKS);
@@ -484,7 +492,6 @@ public final class HuntBreachGameTest {
          */
         void skyBox(Block block) {
             fill(feet.offset(-14, -16, -14), feet.offset(14, -12, 14), Blocks.STONE);
-            fill(feet.offset(-14, -11, -14), feet.offset(14, 8, 14), Blocks.AIR);
             fill(feet.offset(0, -11, 0), feet.offset(0, -2, 0), Blocks.COBBLESTONE);
             fill(feet.offset(-1, -1, -1), feet.offset(1, 2, 1), block);
             fill(feet, feet.above(), Blocks.AIR);

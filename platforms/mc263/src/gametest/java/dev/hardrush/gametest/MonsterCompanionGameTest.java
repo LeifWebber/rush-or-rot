@@ -394,23 +394,18 @@ public final class MonsterCompanionGameTest {
     public void retrackRegroupsFollowersAcrossDimensions(GameTestHelper test) {
         var owner = MonsterRoleGameTest.actor(test);
         var nether = owner.level().getServer().getLevel(Level.NETHER);
-        var landing = new BlockPos(owner.getBlockX(), 100, 0);
-        var chunk = new ChunkPos(landing.getX() >> 4, landing.getZ() >> 4);
-        TestTeardown.atEnd(test, () -> {
-            clean(owner);
-            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) nether.setChunkForced(chunk.x() + dx, chunk.z() + dz, false);
-        });
+        // The owner is teleported straight onto a smooth stone floor of its own in the GameTest nether; nothing derives
+        // the landing from the owner's position. clean() discards items within 24 blocks of the owner, so other arenas'
+        // boxes stay 24 blocks away.
+        var arena = TestArenas.claim(test, nether, TestArenas.Arena.Spec.square(6).floor(99, Blocks.SMOOTH_STONE.defaultBlockState()).clearance(24));
+        var landing = arena.origin();
+        TestTeardown.atEnd(test, () -> clean(owner));
         var frozen = new FrozenMonsterSource(UUID.randomUUID(), owner.getUUID(), 6, 7, true);
         var travellers = new java.util.LinkedHashMap<UUID, CombatOrigin>();
         test.startSequence()
-                .thenExecute(() -> { for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) nether.setChunkForced(chunk.x() + dx, chunk.z() + dz, true); })
                 .thenIdle(80)
-                .thenWaitUntil(() -> test.assertTrue(nether.isPositionEntityTicking(landing), "The Nether landing is loaded and simulated"))
+                .thenWaitUntil(() -> test.assertTrue(arena.entitiesTicking(), "The Nether landing is loaded and simulated"))
                 .thenExecute(() -> {
-                    for (int dx = -6; dx <= 6; dx++) for (int dz = -6; dz <= 6; dz++) {
-                        nether.setBlockAndUpdate(landing.offset(dx, -1, dz), Blocks.SMOOTH_STONE.defaultBlockState());
-                        for (int dy = 0; dy <= 4; dy++) nether.setBlockAndUpdate(landing.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
-                    }
                     MonsterRoles.select(owner, "zombie");
                     for (boolean drowned : List.of(false, true)) {
                         var companion = summon(test, owner, false, drowned);
@@ -459,6 +454,9 @@ public final class MonsterCompanionGameTest {
     public void companionLeftOutsideSimulationCatchesUp(GameTestHelper test) {
         var owner = MonsterRoleGameTest.actor(test);
         var level = owner.level();
+        // Stays off the arena band on purpose: the chunk must be loaded yet outside every player's simulation distance
+        // and every ticking arena, and the band keeps fixture players and ticking arenas side by side. A loading-only
+        // ticket loads it in the background while the test idles, so the server thread never waits for it.
         var far = new BlockPos(owner.getBlockX(), 150, -4096);
         var farChunk = new ChunkPos(far.getX() >> 4, far.getZ() >> 4);
         level.getChunkSource().addTicketWithRadius(LOADED_ONLY, farChunk, 1);

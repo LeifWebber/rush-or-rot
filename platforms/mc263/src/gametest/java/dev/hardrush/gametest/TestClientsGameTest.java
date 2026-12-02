@@ -3,7 +3,6 @@ package dev.hardrush.gametest;
 import dev.hardrush.player.ClientLevelLoad;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -37,7 +36,6 @@ import net.minecraft.world.phys.Vec3;
 
 /** Fixture clients see and answer the server the way a real vanilla client does. */
 public final class TestClientsGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
     /** Past the 32 blocks of {@code ClientInformation.createDefault()}, inside an item's 96-block tracking range. */
     private static final int DISTANCE = 40;
 
@@ -72,7 +70,8 @@ public final class TestClientsGameTest {
     @GameTest(maxTicks = 200)
     public void playersSeeEachOthersThrownItems(GameTestHelper test) {
         var level = test.getLevel();
-        var floor = arena(level);
+        var arena = arena(test);
+        var floor = arena.pos(0, -1, 0);
         var alice = TestClient.named(level.getServer(), "HRAlice");
         var bob = TestClient.named(level.getServer(), "HRBob");
         for (var client : new TestClient[] {alice, bob}) {
@@ -82,7 +81,7 @@ public final class TestClientsGameTest {
             player.getInventory().setItem(player.getInventory().getSelectedSlot(), new ItemStack(client == alice ? Items.DIAMOND : Items.EMERALD));
         }
         test.startSequence()
-                .thenWaitUntil(() -> test.assertTrue(level.isPositionEntityTicking(floor), "The arena is loaded"))
+                .thenWaitUntil(() -> test.assertTrue(arena.entitiesTicking(), "The arena is loaded"))
                 // The clients may not have the arena chunk yet; their next position packet shows them the items then.
                 .thenExecute(() -> { alice.dropSelected(false); bob.dropSelected(false); })
                 .thenWaitUntil(() -> {
@@ -95,7 +94,6 @@ public final class TestClientsGameTest {
                     level.getEntitiesOfClass(ItemEntity.class, new AABB(floor).inflate(8)).forEach(ItemEntity::discard);
                     alice.close();
                     bob.close();
-                    clear(level, floor);
                 })
                 .thenSucceed();
     }
@@ -104,7 +102,7 @@ public final class TestClientsGameTest {
     @GameTest(maxTicks = 200)
     public void relativeTeleportsAreAcceptedAtTheirDestination(GameTestHelper test) {
         var level = test.getLevel();
-        var floor = arena(level);
+        var floor = arena(test).pos(0, -1, 0);
         var client = TestClient.named(level.getServer(), "HRRelative");
         var player = client.place(level);
         player.teleportTo(floor.getX() + .5, floor.getY() + 1, floor.getZ() + .5);
@@ -129,7 +127,6 @@ public final class TestClientsGameTest {
         test.assertTrue(client.player().position().distanceTo(start.add(2, 0, 0)) < 1.0E-6,
                 "Each relative offset applies once: " + start + " -> " + client.player().position());
         client.close();
-        clear(level, floor);
         test.succeed();
     }
 
@@ -174,7 +171,7 @@ public final class TestClientsGameTest {
     @GameTest(maxTicks = 100)
     public void bundledRelativeTeleportsEachStartWhereThePreviousLeftTheClient(GameTestHelper test) {
         var level = test.getLevel();
-        var floor = arena(level);
+        var floor = arena(test).pos(0, -1, 0);
         var client = TestClient.named(level.getServer(), "HRBundledStep");
         var player = client.place(level);
         player.teleportTo(floor.getX() + .5, floor.getY() + 1, floor.getZ() + .5);
@@ -194,7 +191,6 @@ public final class TestClientsGameTest {
         test.assertTrue(Math.abs(accepted.get(1).yRot() - accepted.get(0).yRot() - 10) < 1.0E-4, "So does each turn: " + accepted);
         test.assertTrue(client.position().distanceTo(start.add(2, 0, 0)) < 1.0E-6, "The client stands after both steps: " + client.position());
         client.close();
-        clear(level, floor);
         test.succeed();
     }
 
@@ -205,7 +201,7 @@ public final class TestClientsGameTest {
     @GameTest(maxTicks = 100)
     public void relativeTeleportBeforeTheClientIsPlacedAppliesOnce(GameTestHelper test) {
         var level = test.getLevel();
-        var floor = arena(level);
+        var floor = arena(test).pos(0, -1, 0);
         var owner = TestClient.named(level.getServer(), "HROwnerRel");
         var player = owner.place(level);
         player.teleportTo(level, floor.getX() + .5, floor.getY() + 1, floor.getZ() + .5, Set.of(), 20, 0, true);
@@ -225,7 +221,6 @@ public final class TestClientsGameTest {
                 "Accepting moves the player no further: " + player.position() + " / " + player.getYRot());
         attached.close();
         owner.close();
-        clear(level, floor);
         test.succeed();
     }
 
@@ -236,7 +231,7 @@ public final class TestClientsGameTest {
     @GameTest(maxTicks = 100)
     public void walkingThroughTheClientMovesThePlayer(GameTestHelper test) {
         var level = test.getLevel();
-        var floor = arena(level);
+        var floor = arena(test).pos(0, -1, 0);
         var client = TestClient.named(level.getServer(), "HRWalker");
         var player = client.place(level);
         player.setGameMode(GameType.SURVIVAL);
@@ -263,7 +258,6 @@ public final class TestClientsGameTest {
                     test.assertTrue(player.onGround() && client.position().distanceTo(player.position()) < 1.0E-6,
                             "The player still stands where it walked: " + player.position());
                     client.close();
-                    clear(level, floor);
                 })
                 .thenSucceed();
     }
@@ -423,7 +417,7 @@ public final class TestClientsGameTest {
     @GameTest(maxTicks = 100)
     public void attachedOverClientDoesNotAnswer(GameTestHelper test) {
         var level = test.getLevel();
-        var floor = arena(level);
+        var floor = arena(test).pos(0, -1, 0);
         var owner = TestClient.named(level.getServer(), "HROwner");
         var player = owner.place(level);
         var first = Vec3.atBottomCenterOf(floor.above());
@@ -449,7 +443,6 @@ public final class TestClientsGameTest {
                             "Once handed back, the original client's stale teleport cannot pull the player back: " + player.position());
                     test.assertTrue(owner.connected() && player.connection == owner.listener(), "The original client is in control again");
                     owner.close();
-                    clear(level, floor);
                 })
                 .thenSucceed();
     }
@@ -560,31 +553,20 @@ public final class TestClientsGameTest {
         } catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
     }
 
-    /** A stone floor far from every other arena, kept loaded for the test. */
-    private static BlockPos arena(ServerLevel level) {
-        var floor = new BlockPos(24008 + ARENAS.getAndIncrement() * 512, 149, 8);
-        level.setChunkForced(floor.getX() >> 4, floor.getZ() >> 4, true);
-        generateNow(level, ChunkPos.containing(floor), ENTITY_TICKING_RADIUS);
-        for (int dx = -6; dx <= 6; dx++) for (int dz = -6; dz <= 6; dz++) level.setBlockAndUpdate(floor.offset(dx, 0, dz), Blocks.STONE.defaultBlockState());
-        return floor;
-    }
-
-    /** The chunks around a forced chunk that must be loaded before it ticks entities. */
-    private static final int ENTITY_TICKING_RADIUS = 2;
-
     /**
-     * Generates every chunk within {@code radius} of {@code center} now, on the server thread. Arenas lie in fresh
-     * terrain, and the headless GameTest server ticks as fast as it can: left to the background, the terrain would cost
-     * wall-clock time, so how many ticks a wait for it takes would depend on how much other terrain the tests sharing the
-     * batch generate. Blocking here keeps each wait down to the few ticks vanilla takes to promote loaded chunks.
+     * Blocks kept between a client arena and every other arena. The 512-block spacing these arenas had kept every other
+     * arena out of a fixture client's chunk view (server view distance 10, plus the ring vanilla tracks beyond it: 176
+     * blocks around the player's chunk), but nothing here depends on that: what a client is sent of another arena (its
+     * chunks, players and items) adds packets no assertion counts, and vanilla looks again at an entity for a player only
+     * when that entity or that player changes section. What does depend on distance: thrown items are looked up within
+     * 8 blocks of the floor, and a watcher's chunk neighbourhood (three chunks around it, sent nearest first ahead of the
+     * drop chunk) must be loaded before it starts, which the arena's ticket zone and its two-chunk FULL halo cover.
      */
-    private static void generateNow(ServerLevel level, ChunkPos center, int radius) {
-        for (int dx = -radius; dx <= radius; dx++) for (int dz = -radius; dz <= radius; dz++) level.getChunk(center.x() + dx, center.z() + dz);
-    }
+    private static final int CLEARANCE = 32;
 
-    private static void clear(ServerLevel level, BlockPos floor) {
-        for (int dx = -6; dx <= 6; dx++) for (int dz = -6; dz <= 6; dz++) level.setBlockAndUpdate(floor.offset(dx, 0, dz), Blocks.AIR.defaultBlockState());
-        level.setChunkForced(floor.getX() >> 4, floor.getZ() >> 4, false);
+    /** A 13 × 13 stone floor at y = 149, entity ticking for the test; the origin is the air above its center. */
+    private static TestArenas.Arena arena(GameTestHelper test) {
+        return TestArenas.claim(test, TestArenas.Arena.Spec.square(6).floor(149, Blocks.STONE.defaultBlockState()).clearance(CLEARANCE));
     }
 
     private static ItemEntity thrown(ServerLevel level, BlockPos floor, ItemStack kind) {
@@ -601,6 +583,7 @@ public final class TestClientsGameTest {
     private static final class EarlyItem {
         final GameTestHelper test;
         final ServerLevel level;
+        final TestArenas.Arena arena;
         final BlockPos floor;
         final TestClient client;
         ItemEntity item;
@@ -610,7 +593,8 @@ public final class TestClientsGameTest {
         EarlyItem(GameTestHelper test, boolean silent) {
             this.test = test;
             level = test.getLevel();
-            floor = arena(level);
+            arena = arena(test);
+            floor = arena.pos(0, -1, 0);
             client = TestClient.named(level.getServer(), "HREarly").withhold(TestClient.Reply.CONFIRM_CHUNK_BATCHES);
             if (silent) client.withhold(TestClient.Reply.REPORT_POSITION);
             client.place(level);
@@ -623,7 +607,7 @@ public final class TestClientsGameTest {
                     .thenWaitUntil(() -> test.assertTrue(ClientLevelLoad.loaded(client.player())
                             && !client.packets(ClientboundChunkBatchFinishedPacket.class).isEmpty(),
                             "The client has loaded its level and taken its first chunk batch"))
-                    .thenWaitUntil(() -> test.assertTrue(readyToSend(floor) && level.isPositionEntityTicking(floor), "The arena is ready"))
+                    .thenWaitUntil(() -> test.assertTrue(readyToSend(floor) && arena.entitiesTicking(), "The arena is ready"))
                     .thenExecute(() -> {
                         client.player().teleportTo(floor.getX() + 2.5, floor.getY() + 1, floor.getZ() + .5);
                         client.acknowledge();
@@ -653,7 +637,6 @@ public final class TestClientsGameTest {
         void close() {
             if (item != null) item.discard();
             client.close();
-            clear(level, floor);
         }
     }
 
@@ -661,6 +644,7 @@ public final class TestClientsGameTest {
     private static final class Watch {
         final GameTestHelper test;
         final ServerLevel level;
+        final TestArenas.Arena arena;
         final BlockPos drop;
         final TestClient client;
         final ServerPlayer player;
@@ -671,12 +655,13 @@ public final class TestClientsGameTest {
             this.test = test;
             level = test.getLevel();
             expectedView = Math.min(viewDistance, TestClients.SERVER_VIEW_DISTANCE);
-            // Chunk-centred, far from every other arena, three chunks from the watcher: tracked even at view 2, but 40 blocks away.
-            drop = new BlockPos(24008 + ARENAS.getAndIncrement() * 512, 150, 8);
-            level.setChunkForced(drop.getX() >> 4, drop.getZ() >> 4, true);
-            generateNow(level, ChunkPos.containing(drop), ENTITY_TICKING_RADIUS);
-            // The server sends the nearest chunks first: everything as near the watcher as the drop chunk, three chunks away.
-            generateNow(level, ChunkPos.containing(drop.offset(DISTANCE, 0, 0)), 3);
+            // No floor: the item floats and the watcher only watches. The box holds the drop wherever chunk alignment puts
+            // it and the watcher DISTANCE east of it. The server sends the nearest chunks first, everything as near the
+            // watcher as the drop chunk, three chunks away: the ticket zone (box plus CLEARANCE) and its FULL halo hold them.
+            arena = TestArenas.claim(test, TestArenas.Arena.Spec.box(-8, 16 + DISTANCE + 8, -8, 16).floor(149, null).clearance(CLEARANCE));
+            // Chunk-centred, three chunks from the watcher: tracked even at view 2, but 40 blocks away.
+            var origin = arena.origin();
+            drop = arena.pos(Math.floorMod(8 - origin.getX(), 16), 0, Math.floorMod(8 - origin.getZ(), 16));
             client = TestClient.named(level.getServer(), "HRWatch").viewDistance(viewDistance);
             player = client.place(level);
             player.teleportTo(drop.getX() + DISTANCE + .5, drop.getY(), drop.getZ() + .5);
@@ -684,7 +669,7 @@ public final class TestClientsGameTest {
 
         /** Both watchers track the drop chunk (vanilla adds a ring beyond the view border), so only distance decides. */
         void assertReady() {
-            test.assertTrue(level.isPositionEntityTicking(drop), "The drop chunk is loaded");
+            test.assertTrue(arena.entitiesTicking(), "The arena around the drop is loaded and ticks entities");
             var dropChunk = ChunkPos.containing(drop);
             test.assertTrue(level.getChunkSource().chunkMap.isChunkTracked(player, dropChunk.x(), dropChunk.z()),
                     "The watcher's client has received the drop chunk");
@@ -702,7 +687,7 @@ public final class TestClientsGameTest {
         void close() {
             item.discard();
             client.close();
-            level.setChunkForced(drop.getX() >> 4, drop.getZ() >> 4, false);
+            // The arena's chunks are released when the test ends.
         }
     }
 }
