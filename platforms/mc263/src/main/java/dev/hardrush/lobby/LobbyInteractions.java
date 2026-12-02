@@ -40,6 +40,7 @@ public final class LobbyInteractions {
     private final LobbyRoleModels roleModels;
     private final LobbyPodium podium;
     private final CampHonourRoll honours;
+    private final CampHonourDisplay honourDisplay = new CampHonourDisplay();
     private UUID round;
     /** The lobby plan generation registrations were made against; a new lobby invalidates them like a new round. */
     private int planGeneration;
@@ -195,6 +196,7 @@ public final class LobbyInteractions {
         var service = SERVICES.get(server); if (service == null) return;
         service.synchronizeRound(); service.projections.tick(); service.roleModels.tick(server); service.podium.tick(server);
         service.honours.tick(server);
+        service.honourDisplay.tick(server, service.honours.current());
         dev.hardrush.lobby.LobbyMenus.tick(server);
         // Quarantine skips vanilla player doTick, including container invalidation. Still enforce contexts.
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
@@ -208,11 +210,13 @@ public final class LobbyInteractions {
         var service = SERVICES.get(player.level().getServer()); if (service == null) return;
         service.projections.remove(player); service.roleModels.remove(player); service.podium.remove(player);
         service.dispatches.remove(player.getUUID()); service.hints.remove(player.getUUID());
+        CampHonourDisplay.disconnected(player);
     }
     public static void close(MinecraftServer server) {
         var service = SERVICES.remove(server);
         if (service != null) {
             service.requireThread(); service.projections.clear(); service.roleModels.clear(); service.podium.close(); service.honours.close();
+            service.honourDisplay.close(server);
             service.blocks.clear(); service.dispatches.clear(); service.hints.clear(); service.closed = true;
         }
     }

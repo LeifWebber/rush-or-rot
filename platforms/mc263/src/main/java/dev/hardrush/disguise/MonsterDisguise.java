@@ -142,6 +142,11 @@ public final class MonsterDisguise {
         }
     }
 
+    /** Whether observers see this player as a monster rather than a player (read-only; any thread). */
+    public static boolean disguised(ServerPlayer player) {
+        return SELECTED.containsKey(player.getUUID());
+    }
+
     public static String status(ServerPlayer player) {
         Selection selection = SELECTED.get(player.getUUID());
         if (selection == null) return "disguise=off; realId=" + player.getId();
