@@ -3,6 +3,7 @@ package dev.hardrush.combat;
 import dev.hardrush.core.api.DamagePort.AttackKind;
 import dev.hardrush.core.combat.*;
 import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -17,6 +18,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Explosion;
 
 /**
@@ -44,10 +46,19 @@ public final class CombatRuntime {
         Scope NONE = () -> {};
         @Override void close();
     }
-    private record Binding(RoundAccess rounds, Consumer<CombatEvent> events) {}
-    /** {@code effect}: a lingering effect ticking on its victim, whose sourceless magic damage is that origin's hit. */
-    private record Cause(ServerLevel level, UUID roundId, Optional<CombatOrigin> origin, UUID batchId, boolean effect) {
-        Cause(ServerLevel level, UUID roundId, Optional<CombatOrigin> origin, UUID batchId) { this(level, roundId, origin, batchId, false); }
+    /**
+     * The native damage behind an event, for whoever must look at it while the hit is still happening; it is only valid
+     * during {@link #configure delivery}. {@code used} is the item form of the block whose use set the hit off (a bed,
+     * a respawn anchor), {@code null} when the hit came from no used block.
+     */
+    public record Blow(DamageSource source, ItemStack used) {}
+    private record Binding(RoundAccess rounds, BiConsumer<CombatEvent, Blow> events) {}
+    /**
+     * {@code effect}: a lingering effect ticking on its victim, whose sourceless magic damage is that origin's hit.
+     * {@code used}: see {@link Blow#used}; scopes that carry on the same origin keep it.
+     */
+    private record Cause(ServerLevel level, UUID roundId, Optional<CombatOrigin> origin, UUID batchId, boolean effect, ItemStack used) {
+        Cause(ServerLevel level, UUID roundId, Optional<CombatOrigin> origin, UUID batchId) { this(level, roundId, origin, batchId, false, null); }
     }
     private static final Map<MinecraftServer, Binding> BINDINGS = new IdentityHashMap<>();
     private static final ThreadLocal<Deque<Cause>> CAUSES = ThreadLocal.withInitial(ArrayDeque::new);
@@ -58,6 +69,11 @@ public final class CombatRuntime {
     private CombatRuntime() {}
 
     public static void configure(MinecraftServer server, RoundAccess access, Consumer<CombatEvent> events) {
+        Objects.requireNonNull(events);
+        configure(server, access, (event, blow) -> events.accept(event));
+    }
+    /** {@code events} receives each actual damage with the native {@link Blow} behind it, synchronously inside the hit. */
+    public static void configure(MinecraftServer server, RoundAccess access, BiConsumer<CombatEvent, Blow> events) {
         BINDINGS.put(Objects.requireNonNull(server), new Binding(Objects.requireNonNull(access), Objects.requireNonNull(events)));
         CREDITS.put(server, new KillCreditMemory());
     }
@@ -140,7 +156,13 @@ public final class CombatRuntime {
                 : child(cause.origin, AttackKind.TNT, tnt.getUUID()));
     }
     public static Scope playerAction(ServerLevel level, Entity player, AttackKind kind) {
-        return push(level, created(level, player, kind, Optional.empty()), null);
+        return playerAction(level, player, kind, null);
+    }
+    /** As above, for the use of a block that may explode; {@code used} is that block's item form ({@link Blow#used}). */
+    public static Scope playerAction(ServerLevel level, Entity player, AttackKind kind, ItemStack used) {
+        var round = round(level);
+        if (round.isEmpty()) return () -> {};
+        return push(level, new Cause(level, round.get(), created(level, player, kind, Optional.empty()), UUID.randomUUID(), false, used));
     }
     public static Scope projectileAction(ServerLevel level, Projectile projectile) {
         // Even absent/malformed projectile provenance is authoritative unknown, never a current owner lookup.
@@ -191,7 +213,7 @@ public final class CombatRuntime {
         if (round.isEmpty()) return Scope.NONE;
         var standing = dev.hardrush.monster.MonsterLegacy.standing(level.getServer(), origin);
         if (standing.isEmpty()) return Scope.NONE;
-        return push(level, new Cause(level, round.get(), standing, parent == null ? UUID.randomUUID() : parent.batchId, true));
+        return push(level, new Cause(level, round.get(), standing, parent == null ? UUID.randomUUID() : parent.batchId, true, null));
     }
     /**
      * Remembers {@code origin} as the last attack on {@code victim} without damage, as {@link #creditHit} does for a human:
@@ -210,7 +232,10 @@ public final class CombatRuntime {
     private static Scope push(ServerLevel level, Optional<CombatOrigin> origin, UUID batch) {
         var round = round(level);
         if (round.isEmpty()) return () -> {};
-        return push(level, new Cause(level, round.get(), origin, batch == null ? UUID.randomUUID() : batch));
+        // The explosion of a used bed, and the hits it deals, carry on the use's own origin and so its block.
+        var parent = current(level);
+        var used = parent != null && origin.isPresent() && origin.equals(parent.origin) ? parent.used : null;
+        return push(level, new Cause(level, round.get(), origin, batch == null ? UUID.randomUUID() : batch, false, used));
     }
     private static Scope push(ServerLevel level, Cause cause) {
         CAUSES.get().push(cause);
@@ -366,6 +391,6 @@ public final class CombatRuntime {
                 sequence, victim.getUUID(), origin, CombatEvent.classify(round.get(), origin), raw,
                 Optional.ofNullable(source.getDirectEntity()).map(Entity::getUUID),
                 Optional.ofNullable(source.getEntity()).map(Entity::getUUID),
-                Math.max(0, actualDamage), lethal, System.nanoTime()));
+                Math.max(0, actualDamage), lethal, System.nanoTime()), new Blow(source, cause == null ? null : cause.used));
     }
 }

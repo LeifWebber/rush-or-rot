@@ -6,6 +6,7 @@ import dev.hardrush.core.record.RoundResultText;
 import dev.hardrush.core.round.*;
 import dev.hardrush.round.RoundSession;
 import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.record.PlayerSkins;
 import dev.hardrush.world.*;
 import java.util.*;
 import java.util.function.Supplier;
@@ -200,8 +201,8 @@ public final class HumanEntry {
                 if (!intent.pending && (wanted != ready)) {
                     intent.pending = true;
                     boolean preparing = wanted;
-                    // No skin is captured yet: null records it as unknown (here and in requestJoin below).
-                    session.requestAssembly(round.roundId(), player.getUUID(), player.getScoreboardName(), null, wanted,
+                    session.requestAssembly(round.roundId(), player.getUUID(), player.getScoreboardName(),
+                            PlayerSkins.of(player), wanted,
                             reply -> {
                                 intent.pending = false;
                                 if (!reply.success()) {
@@ -300,7 +301,7 @@ public final class HumanEntry {
         }
         stopJoin(intent); intent.joinSpent = true;
         if (!joining.add(player.getUUID())) return;
-        session.requestJoin(player.getUUID(), player.getScoreboardName(), null, reply -> {
+        session.requestJoin(player.getUUID(), player.getScoreboardName(), PlayerSkins.of(player), reply -> {
             joining.remove(player.getUUID());
             if (reply.success()) {
                 dev.hardrush.notice.Notices.broadcast(server, dev.hardrush.notice.Notices.name(player.getScoreboardName()) + " 作为人类中途加入了挑战");

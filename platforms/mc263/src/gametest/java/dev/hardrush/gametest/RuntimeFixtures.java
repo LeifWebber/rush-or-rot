@@ -20,6 +20,8 @@ public final class RuntimeFixtures {
         }catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
     }
     public static CombatRuntime.Scope combat(MinecraftServer server,CombatRuntime.RoundAccess access,Consumer<CombatEvent> events){var restore=restore(CombatRuntime.class,server);CombatRuntime.configure(server,access,events);return restore::run;}
+    /** As {@link #combat}, handing each event the native blow behind it while it lands. */
+    public static CombatRuntime.Scope combatBlows(MinecraftServer server,CombatRuntime.RoundAccess access,java.util.function.BiConsumer<CombatEvent,CombatRuntime.Blow> events){var restore=restore(CombatRuntime.class,server);CombatRuntime.configure(server,access,events);return restore::run;}
     public static MonsterCombatRuntime.Scope monsterCombat(MinecraftServer server,MonsterCombatRuntime.Access access){var restore=restore(MonsterCombatRuntime.class,server);MonsterCombatRuntime.configure(server,access);return restore::run;}
     public static Scope protection(MinecraftServer server,ProtectionRuntime.Access access){var restore=restore(ProtectionRuntime.class,server);ProtectionRuntime.configure(server,access);return restore::run;}
     public static Scope progress(MinecraftServer server,ProgressRuntime.Eligibility access,Consumer<ProgressWrite> writes){var restore=restore(ProgressRuntime.class,server);ProgressRuntime.configure(server,access,writes);return restore::run;}

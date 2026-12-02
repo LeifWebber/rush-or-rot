@@ -137,7 +137,7 @@ public final class RoundRuntime {
                         if (reference[0] == null) bootstrapCallbacks.add(task);
                         else if (SESSIONS.get(server) == reference[0]) task.run();
                     }), (message, error) -> LOGGER.error(message, error), recovery.restored(), recovery.message(),
-                    () -> ServerDifficulty.current(server), dev.hardrush.lobby.pack.PackBuild.modVersion());
+                    () -> ServerDifficulty.current(server), dev.hardrush.ModVersion.current());
             reference[0] = session;
             SESSIONS.put(server, session);
             new dev.hardrush.storage.RecoveryRuntime(server, session, profiles,
@@ -237,11 +237,12 @@ public final class RoundRuntime {
                     session.recordMonsterDamage(origin.roundId(), origin.actor().playerId(), (int) origin.actor().lifeSequence(),
                             (int) origin.actor().deploymentSequence(), victim.getUUID(), Math.round((double) incomingDamage * 1000));
                 }
-            }, event -> {
+            }, (event, blow) -> {
                 var worlds = WORLDS.get(server);
                 var dragon = verifiedFirstDragon(worlds, event);
                 if (dragon.isPresent()) {
-                    session.captureDragonDeath(event, dragon.orElseThrow(), null);
+                    // Looked at now, while the blow lands; the session keeps it only if the arbiter names this attacker.
+                    session.captureDragonDeath(event, dragon.orElseThrow(), dev.hardrush.record.FinisherLooks.capture(server, event, blow));
                     return;
                 }
                 session.captureLethalEvidence(event);

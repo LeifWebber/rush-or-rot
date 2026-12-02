@@ -118,7 +118,7 @@ public final class PackBuild implements AutoCloseable {
     public record Captured(LobbyPlan plan, Box bounds, Map<TileKey, CompoundTag> tiles) {
         /** The header for this content; {@code created} is an ISO-8601 instant. */
         public PackManifest manifest(String id, String name, List<String> authors, int version, String created) {
-            return new PackManifest(PackManifest.FORMAT, id, name, authors, version, created, modVersion(), PackTiles.currentDataVersion(), bounds);
+            return new PackManifest(PackManifest.FORMAT, id, name, authors, version, created, dev.hardrush.ModVersion.current(), PackTiles.currentDataVersion(), bounds);
         }
 
         /** Writes {@code target} atomically, replacing it if present ({@link PackFile#write}); IO thread. */
@@ -152,11 +152,6 @@ public final class PackBuild implements AutoCloseable {
     @Override public void close() {
         chunks.close();
         if (stage != Stage.CAPTURED) stage = Stage.FAILED;
-    }
-
-    public static String modVersion() {
-        return net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("hardrush")
-                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
     }
 
     /** The errors among {@link #problems}, in their order. */
