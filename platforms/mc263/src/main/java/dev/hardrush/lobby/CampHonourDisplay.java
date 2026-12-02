@@ -253,6 +253,9 @@ public final class CampHonourDisplay {
 
     private static Packet<?> bundle(ServerPlayer observer, ClientboundBundlePacket bundle) {
         var outlined = glowing;
+        // Every connection's every bundle passes here: leave it untouched unless there is something to change.
+        var viewer = VIEWERS.get(observer.connection);
+        if (outlined.isEmpty() && (viewer == null || viewer.names.isEmpty())) return bundle;
         // A newly paired subject whose flags are all default comes without a flag byte: one is added after its spawn.
         var paired = new LinkedHashSet<Integer>();
         var children = new ArrayList<Packet<? super ClientGamePacketListener>>();

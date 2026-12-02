@@ -114,7 +114,11 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = "handlePlayerCommand", at = @At("HEAD"), cancellable = true)
     private void hardrush$lobbySprint(ServerboundPlayerCommandPacket packet, CallbackInfo ci) {
         if (!player.level().getServer().isSameThread() || !PlayerProfiles.sealed(player)) return;
-        if (packet.getAction() == ServerboundPlayerCommandPacket.Action.START_FALL_FLYING && CampHonours.mayGlide(player)) return;
+        if (packet.getAction() == ServerboundPlayerCommandPacket.Action.START_FALL_FLYING) {
+            if (CampHonours.mayGlide(player)) return;
+            // The client already glides on its own prediction: tell it the take-off was refused.
+            player.stopFallFlying();
+        }
         boolean sprint = packet.getAction() == ServerboundPlayerCommandPacket.Action.START_SPRINTING
                 || packet.getAction() == ServerboundPlayerCommandPacket.Action.STOP_SPRINTING;
         if (!sprint || !PlayerProfiles.canMoveInLobby(player)) ci.cancel();

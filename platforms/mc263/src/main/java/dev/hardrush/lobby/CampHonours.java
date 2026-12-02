@@ -63,6 +63,8 @@ public final class CampHonours {
     private static final Map<UUID, Integer> NEXT_COLOUR = new HashMap<>();
     /** Where each player's rocket last was: a refill goes back to that slot while it is free. */
     private static final Map<UUID, Integer> ROCKET_SLOT = new HashMap<>();
+    /** The server tick of each player's last refill after a use: one per tick, so a flood of uses cannot flood the camp. */
+    private static final Map<UUID, Integer> REFILLED = new HashMap<>();
     /** The block click each body's honour rocket last answered; both network guards see the same packet. */
     private static final Map<ServerPlayer, Object> CLICKS = new WeakHashMap<>();
 
@@ -299,9 +301,16 @@ public final class CampHonours {
         return isRocket(player.getItemInHand(hand)) && player.isFallFlying() && mayLaunch(player);
     }
 
-    /** After any item use: a rocket just spent is replaced in the same tick, so the hand is never seen empty. */
+    /**
+     * After any item use: a rocket just spent is replaced in the same tick, so the hand is never seen empty. Only once
+     * a tick: a client sending use after use finds the hand empty until the next tick's convergence, so it launches at
+     * most a few rockets a tick however many packets it sends.
+     */
     public static void used(ServerPlayer player) {
-        if (PlayerProfiles.campHumanBody(player)) converge(player, CampHonourRoll.of(player.level().getServer()));
+        if (!PlayerProfiles.campHumanBody(player)) return;
+        int now = player.level().getServer().getTickCount();
+        if (Integer.valueOf(now).equals(REFILLED.put(player.getUUID(), now))) return;
+        converge(player, CampHonourRoll.of(player.level().getServer()));
     }
 
     /**

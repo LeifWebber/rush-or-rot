@@ -1105,6 +1105,8 @@ public final class PlayerProfiles implements AutoCloseable {
                 || !dev.hardrush.world.RoundWorldBundle.safeStanding(spawnLevel, net.minecraft.core.BlockPos.containing(spawn))) return false;
         try {
             var books = historyBooks(player, entry.resume);
+            // Before the body leaves camp: its honour rockets must not ride along (CampHonours).
+            dev.hardrush.lobby.CampHonours.strip(player);
             clearMonsterLobbyState(player);
             giveBackHistoryBooks(player, books);
             resetHumanAttributes(player);
@@ -1515,6 +1517,7 @@ public final class PlayerProfiles implements AutoCloseable {
         var entry = requireCelebrationEntry(player, round);
         if (player.isDeadOrDying()) return respawnInCelebration(player, round, end, position, yaw, mode);
         dev.hardrush.monster.MonsterRoles.suspend(player);
+        dev.hardrush.lobby.CampHonours.strip(player);
         clearMonsterLobbyState(player);
         player.getInventory().setSelectedSlot(0);
         resetHumanAttributes(player);
