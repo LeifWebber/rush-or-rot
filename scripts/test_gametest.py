@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Target selection and verdicts of the GameTest runner; no Gradle, server or filesystem fixture required."""
+"""Target selection, verdicts and timing of the GameTest runner; no Gradle, server or filesystem fixture required."""
 
 from pathlib import Path
 from unittest.mock import patch
@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import gametest
@@ -58,8 +59,8 @@ class TargetTest(unittest.TestCase):
 
     def test_the_command_puts_a_targets_arguments_after_the_shared_ones(self):
         target = gametest.resolve(SPEC, 'monster_*')
-        self.assertEqual(['/jdk/bin/java', '-Dfabric-api.gametest', '-Dfilter=mod:monster_*', '-cp', os.pathsep.join(('a.jar', 'b.jar')), 'Main', 'nogui'],
-                         gametest.command(SPEC, target))
+        self.assertEqual(['/jdk/bin/java', '-Dfabric-api.gametest', '-Dfilter=mod:monster_*', '-Dhardrush.test.report=gametest-report.xml',
+                          '-cp', os.pathsep.join(('a.jar', 'b.jar')), 'Main', 'nogui'], gametest.command(SPEC, target))
 
 
 class VerdictTest(unittest.TestCase):
@@ -89,6 +90,49 @@ class VerdictTest(unittest.TestCase):
     def test_a_stopped_run_fails_whatever_it_logged(self):
         self.assertEqual((False, 'stopped: still running after 600s'),
                          gametest.verdict(log('(Minecraft) All 3 required tests passed :)'), 0, 'still running after 600s')[:2])
+
+
+def at(hour, minute, second, day=2):
+    """A moment of one local day as time.time() would give it."""
+    return time.mktime((2026, 12, day, hour, minute, second, 0, 0, -1))
+
+
+def timed(*lines):
+    return '\n'.join(f'[{clock}] [Server thread/INFO] (Minecraft) {text}' for clock, text in lines)
+
+
+class PhasesTest(unittest.TestCase):
+    RUNNING = '398 tests are now running at position 8558905, 4, 2753019!'
+    COMPLETE = '========= 398 GAME TESTS COMPLETE IN 2.843 min ======================'
+
+    def test_a_finished_run_splits_into_startup_tests_and_shutdown(self):
+        log = timed(('11:13:52', 'Loading'), ('11:14:04', self.RUNNING), ('11:16:54', self.COMPLETE), ('11:16:59', 'Game test server shutting down'))
+        seconds = gametest.phases(log, at(11, 13, 51) + .5, at(11, 17, 0))
+        self.assertEqual({'startup': 12.5, 'tests': 170, 'shutdown': 6}, seconds)
+        self.assertEqual('startup 12s, tests 170s, shutdown 6s', gametest.spent(seconds))
+
+    def test_a_run_stopped_midway_reports_the_phases_it_reached(self):
+        self.assertEqual({'startup': 13, 'tests': 587}, gametest.phases(timed(('11:14:04', self.RUNNING)), at(11, 13, 51), at(11, 23, 51)))
+        self.assertEqual({}, gametest.phases(timed(('11:13:52', 'Loading')), at(11, 13, 51), at(11, 14, 0)))
+        self.assertEqual({}, gametest.phases(log('(Minecraft) All 3 required tests passed :)'), at(11, 13, 51), at(11, 14, 0)))
+
+    def test_the_logs_clock_carries_over_midnight(self):
+        log = timed(('23:59:58', self.RUNNING), ('00:00:40', self.COMPLETE))
+        self.assertEqual({'startup': 12, 'tests': 42, 'shutdown': 2}, gametest.phases(log, at(23, 59, 46), at(0, 0, 42, day=3)))
+
+    def test_the_slowest_tests_come_longest_first_without_their_namespace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / gametest.REPORT
+            report.write_text('<testsuite>' + ''.join(f'<testcase name="mod:{name}" classname="minecraft:empty" time="{seconds}"/>'
+                                                      for name, seconds in (('quick', 0.05), ('slow', 28.3), ('middling', 9.5)))
+                              + '</testsuite>', encoding='utf-8')
+            self.assertEqual([(28.3, 'slow'), (9.5, 'middling')], gametest.slowest(report, 2))
+            # One test is the whole run: its time is already the run's test phase.
+            report.write_text('<testsuite><testcase name="mod:only" time="46.0"/></testsuite>', encoding='utf-8')
+            self.assertEqual([], gametest.slowest(report))
+            report.write_text('<testsuite><testcase name="mod:cut off', encoding='utf-8')
+            self.assertEqual([], gametest.slowest(report))
+            self.assertEqual([], gametest.slowest(Path(directory) / 'absent.xml'))
 
 
 class SlotsTest(unittest.TestCase):
@@ -130,7 +174,7 @@ class SlotsTest(unittest.TestCase):
         class Finished:
             """A run that already ended and passed."""
             def __init__(self, spec, target, slot):
-                self.target, self.process = target, self
+                self.target, self.process, self.phases = target, self, {'startup': 12, 'tests': 30}
                 os.close(slot)
 
             def poll(self):
@@ -151,8 +195,8 @@ class SlotsTest(unittest.TestCase):
 
             with patch.object(gametest, 'Run', Finished), patch.object(gametest.time, 'sleep', side_effect=another_run_ends) as sleeps, \
                     contextlib.redirect_stdout(io.StringIO()) as output:
-                failed = gametest.run_all(SPEC, [gametest.resolve(SPEC, 'baseline'), gametest.resolve(SPEC, 'lobbyRuntime')], 2, 600, False, slots)
-            self.assertEqual([], failed)
+                failed, total = gametest.run_all(SPEC, [gametest.resolve(SPEC, 'baseline'), gametest.resolve(SPEC, 'lobbyRuntime')], 2, 600, False, slots)
+            self.assertEqual(([], {'startup': 24, 'tests': 60}), (failed, total))
             self.assertEqual(['WAIT baseline: every GameTest slot of this machine is busy (1); it starts when another run ends',
                               'RUN  baseline', 'RUN  lobbyRuntime'], output.getvalue().splitlines())
 
