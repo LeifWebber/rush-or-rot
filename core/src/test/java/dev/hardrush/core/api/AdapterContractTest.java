@@ -46,10 +46,14 @@ class AdapterContractTest {
         worlds.clear();
         assertEquals(3, set.worldKeys().size());
         assertThrows(UnsupportedOperationException.class, () -> set.worldKeys().clear());
-        var pages = new ArrayList<>(List.of("上一轮历史"));
+        var page = new dev.hardrush.core.book.BookPage(new dev.hardrush.core.book.BookPage.Line(
+                new dev.hardrush.core.book.BookPage.Text("第 1 轮", dev.hardrush.core.book.BookPage.Tone.HEADING)));
+        var pages = new ArrayList<>(List.of(page));
         var book = new BookPort.Book(round, 1, 1, "战绩", "HardRush", pages);
         pages.clear();
-        assertEquals(List.of("上一轮历史"), book.pages());
+        assertEquals(List.of(page), book.pages());
+        assertThrows(IllegalArgumentException.class, () -> new BookPort.Book(round, 1, 1, "战绩", "HardRush",
+                List.of(page, page, page, page, page)), "A report has at most four pages");
         var cause = UUID.randomUUID();
         var chain = new ArrayList<>(List.of(cause));
         var origin = new DamagePort.AttackOrigin(round, UUID.randomUUID(), Optional.of(UUID.randomUUID()),

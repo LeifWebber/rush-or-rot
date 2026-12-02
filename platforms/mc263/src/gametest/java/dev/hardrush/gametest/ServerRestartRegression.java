@@ -392,13 +392,13 @@ public final class ServerRestartRegression implements ModInitializer {
                 if (!WrittenBookPort.isHistoryBook(stack)) return false;
                 var tag = stack.get(DataComponents.CUSTOM_DATA).copyTag();
                 return tag.getStringOr("hardrush_book_round", "").equals(oldRound.toString())
-                        && tag.getIntOr("hardrush_book_edition", 0) == 1 && tag.getIntOr("hardrush_book_volume", 0) == 1;
+                        && tag.getIntOr("hardrush_book_edition", 0) == 1 && tag.getBooleanOr("hardrush_book_automatic", false);
             }));
-            act("query durable book claim", () -> query = session.ensureBook(a.profile.id(), oldRound, 1, 1));
+            act("query durable book claim", () -> query = session.ensureBook(a.profile.id(), oldRound, 1).thenApply(java.util.Optional::orElseThrow));
             waitFor("inventory-save book ACK", () -> {
                 if (!query.isDone()) return false;
                 if (((dev.hardrush.core.record.BookClaim) query.join()).delivered()) return true;
-                query = session.ensureBook(a.profile.id(), oldRound, 1, 1); return false;
+                query = session.ensureBook(a.profile.id(), oldRound, 1).thenApply(java.util.Optional::orElseThrow); return false;
             });
             act("check unique history", () -> query = session.history(10, 0).thenAccept(history -> require(history.size() == 1 && history.getFirst().roundId().equals(oldRound), "exactly one original terminal")));
             waitFor("history read", () -> query.isDone());

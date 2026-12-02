@@ -749,6 +749,10 @@ public final class RoundSession implements AutoCloseable {
     public CompletableFuture<Optional<RoundHistory>> latestHistoryBefore(long sequence) {
         return query(() -> store.latestHistoryBefore(sequence));
     }
+    /** Everything {@code roundId}'s report shows {@code reader}, as one query; empty while the round is not settled. */
+    public CompletableFuture<Optional<dev.hardrush.core.book.ReportFacts>> report(UUID roundId, UUID reader) {
+        return query(() -> store.reportFacts(roundId, reader));
+    }
     /** A page of the server's single fastest-clear board. */
     public CompletableFuture<List<LeaderboardEntry>> leaderboard(int limit, int offset) {
         return query(() -> store.leaderboard(limit, offset));
@@ -790,16 +794,6 @@ public final class RoundSession implements AutoCloseable {
                     : Optional.of(new Roster(round.get(), store.participantRecords(roundId, limit, offset)));
         });
     }
-    /** A settled round with its number of participants, which sets how many volumes its book has. */
-    public record Entrants(RoundHistory round, long count) {
-        public Entrants { Objects.requireNonNull(round); }
-    }
-    public CompletableFuture<Optional<Entrants>> entrants(UUID roundId) {
-        return query(() -> {
-            var round = store.roundHistory(roundId);
-            return round.isEmpty() ? Optional.<Entrants>empty() : Optional.of(new Entrants(round.get(), store.participantCount(roundId)));
-        });
-    }
     public CompletableFuture<List<ParticipantRecord>> participants(UUID roundId, int limit, int offset) {
         return query(() -> store.participantRecords(roundId, limit, offset));
     }
@@ -812,7 +806,7 @@ public final class RoundSession implements AutoCloseable {
     }
     public void reviseHistory(HistoryRevision revision, AdminAudit audit, Consumer<Reply> reply) {
         adminIo(() -> store.reviseHistory(revision, audit), reply,
-                "成绩修订与审计已持久化；旧书保留快照，可重新领取最新版。", () -> recordsChanged.run());
+                "成绩修订与审计已持久化；营地里的玩家会收到新版战报，替换旧版。", () -> recordsChanged.run());
     }
 
     /** Persist a retry intent before touching external world tasks; never clears a failed session. */
@@ -1123,11 +1117,12 @@ public final class RoundSession implements AutoCloseable {
                 + ",challengeNanos=" + round.challengeNanos() + ",uncertain=" + round.timingUncertain()
                 + ",result=" + round.result() + ",rules=" + round.rules().fingerprint();
     }
-    public CompletableFuture<BookClaim> ensureBook(UUID player, UUID roundId, int edition, int volume) {
-        return durableBook(() -> store.ensureAutomaticBookClaim(player, roundId, edition, volume));
+    /** The automatic report claim of {@code roundId}'s {@code edition} for {@code player}; empty once that edition is stale. */
+    public CompletableFuture<Optional<BookClaim>> ensureBook(UUID player, UUID roundId, int edition) {
+        return durableBook(() -> store.ensureAutomaticBookClaim(player, roundId, edition));
     }
-    public CompletableFuture<Boolean> markBookDelivered(UUID player, UUID roundId, int edition, int volume) {
-        return durableBook(() -> store.markBookDelivered(player, roundId, edition, volume));
+    public CompletableFuture<Boolean> markBookDelivered(UUID player, UUID roundId, int edition) {
+        return durableBook(() -> store.markBookDelivered(player, roundId, edition));
     }
 
     private <T> CompletableFuture<T> durableBook(IoAction<T> action) {

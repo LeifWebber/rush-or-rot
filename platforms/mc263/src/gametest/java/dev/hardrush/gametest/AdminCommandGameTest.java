@@ -158,9 +158,12 @@ public final class AdminCommandGameTest {
             test.assertFalse(original.trustedWinner(), "The fixture's winner has no first-dragon evidence");
             parses(test, dispatcher, admin, "hardrush admin correct " + historyId + " 5000 none 越权", false);
             int beforeCorrection = output.messages.size();
+            // The runtime looks for every camp player's report again on this signal, so a new edition reaches them.
+            var recordsChanged = new java.util.concurrent.atomic.AtomicInteger();
+            session.onRecordsChanged(recordsChanged::incrementAndGet);
             execute(dispatcher, owner, "hardrush admin correct " + historyId + " 5000 none 直接修订成绩");
             pumpUntil(test, callbacks, () -> output.messages.size() > beforeCorrection
-                    && output.last().contains("已持久化") && !session.mutationPending());
+                    && output.last().contains("已持久化") && !session.mutationPending() && recordsChanged.get() >= 1);
             var struck = query(test, callbacks, session.history(historyId)).orElseThrow();
             test.assertValueEqual(struck.edition(), oldEdition + 1, "One correction directly persists a new book edition");
             test.assertValueEqual(struck.challengeMillis(), 5000L, "Correction commits its exact requested duration");

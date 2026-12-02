@@ -37,12 +37,13 @@ public final class BookInventorySaver implements WrittenBookPort.InventorySaver 
         this.server = Objects.requireNonNull(server); this.profiles = Objects.requireNonNull(profiles);
     }
 
-    @Override public CompletionStage<Boolean> save(ServerPlayer player, int slot, ItemStack delivered) {
+    @Override public CompletionStage<Boolean> save(ServerPlayer player, int slot, ItemStack delivered,
+            java.util.function.Predicate<ItemStack> superseded) {
         Objects.requireNonNull(player); Objects.requireNonNull(delivered);
         if (!server.isSameThread() || player.level().getServer() != server) return CompletableFuture.completedFuture(false);
         // A camp body gets back its sealed suspension on reconnect or entry, never this vanilla file.
         var owner = profiles.get().filter(service -> service.keepsSuspended(player));
-        if (owner.isPresent()) return owner.get().sealLobbyDelivery(player, slot, delivered);
+        if (owner.isPresent()) return owner.get().sealLobbyDelivery(player, slot, delivered, superseded);
         if (!PlayerProfiles.allowVanillaSave(player)) return CompletableFuture.completedFuture(false);
         try {
             var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, player.registryAccess());
@@ -67,7 +68,9 @@ public final class BookInventorySaver implements WrittenBookPort.InventorySaver 
     public static boolean matchesSavedInventory(Path file, CompoundTag expected) throws IOException {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_NBT_BYTES) return false;
         var saved = NbtIo.readCompressed(file, NbtAccounter.create(MAX_NBT_BYTES));
+        // The offhand is equipment, saved apart from the main inventory; a replaced report may have been there.
         return expected.getList("Inventory").isPresent() && saved.getList("Inventory").equals(expected.getList("Inventory"))
+                && java.util.Objects.equals(saved.get("equipment"), expected.get("equipment"))
                 && !expected.getStringOr("hardrush_round_id", "").isEmpty()
                 && saved.getString("hardrush_round_id").equals(expected.getString("hardrush_round_id"))
                 && expected.getLongOr("hardrush_generation", 0) > 0

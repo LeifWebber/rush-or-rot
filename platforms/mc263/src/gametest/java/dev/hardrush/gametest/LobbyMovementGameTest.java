@@ -194,8 +194,9 @@ public final class LobbyMovementGameTest {
             test.assertTrue(a.player.level().getBlockState(floor).equals(original) && a.player.level().getBlockState(floor.above()).isAir(), "Both block packets leave terrain unchanged");
             test.assertFalse(a.player.hurtServer(a.player.level(), a.player.damageSources().playerAttack(b.player), 5), "Lobby bodies cannot be damaged");
             a.player.getInventory().clearContent();
-            var book = new BookPort.Book(UUID.randomUUID(), 1, 1, "大厅测试历史书", "HardRush", List.of("只读历史"));
-            a.player.getInventory().setItem(0, WrittenBookPort.createItem(new OperationTag(book.roundId(), UUID.randomUUID(), 1), book));
+            var book = HistoryBookGameTest.simpleBook("大厅测试历史书", "只读历史");
+            a.player.getInventory().setItem(0, WrittenBookPort.createItem(new OperationTag(book.roundId(), UUID.randomUUID(), 1), book,
+                    BookPort.Copy.MANUAL, a.player.registryAccess()));
             int before = a.client.packets().size();
             a.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 3, 0, 0));
             var packets = a.client.packets();

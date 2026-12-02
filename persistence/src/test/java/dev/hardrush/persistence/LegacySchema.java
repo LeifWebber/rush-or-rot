@@ -21,6 +21,7 @@ final class LegacySchema {
      * record in its first encoding, and every correction replayed as untrusted.
      */
     static void downgradeToFive(Path db) throws Exception {
+        downgradeToSix(db);
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             for (String index : List.of("history_by_winner", "history_fastest", "history_crowned", "participant_by_player")) {
                 sql.execute("DROP INDEX " + index);
@@ -53,6 +54,35 @@ final class LegacySchema {
             }
             replayCorrectionsAsFive(raw);
             sql.execute("PRAGMA user_version=5");
+        }
+    }
+
+    /** Schema 6: the book ledger keyed each claim by volume as well, every claim being the first volume. */
+    static void downgradeToSix(Path db) throws Exception {
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            var claims = new ArrayList<Object[]>();
+            try (var rows = sql.executeQuery("SELECT player_id,round_id,edition,delivered FROM book_deliveries")) {
+                while (rows.next()) claims.add(new Object[] {rows.getString(1), rows.getString(2), rows.getInt(3), rows.getBoolean(4)});
+            }
+            sql.execute("DROP TABLE book_deliveries");
+            sql.execute("""
+                CREATE TABLE book_deliveries (
+                  player_id TEXT NOT NULL,round_id TEXT NOT NULL REFERENCES history_rounds(round_id),
+                  edition INTEGER NOT NULL,volume INTEGER NOT NULL,delivered INTEGER NOT NULL CHECK(delivered IN (0,1)),
+                  claim_digest BLOB NOT NULL CHECK(length(claim_digest)=32), PRIMARY KEY(player_id,round_id,edition,volume))
+                """);
+            for (var claim : claims) insertVolumeClaim(raw, (String) claim[0], (String) claim[1], (int) claim[2], 1, (boolean) claim[3]);
+            sql.execute("PRAGMA user_version=6");
+        }
+    }
+
+    /** A schema 6 ledger row, as that build wrote it. */
+    static void insertVolumeClaim(java.sql.Connection raw, String player, String round, int edition, int volume, boolean delivered) throws Exception {
+        try (var statement = raw.prepareStatement("INSERT INTO book_deliveries VALUES (?,?,?,?,?,?)")) {
+            statement.setString(1, player); statement.setString(2, round); statement.setInt(3, edition); statement.setInt(4, volume);
+            statement.setBoolean(5, delivered);
+            statement.setBytes(6, RecordEncoding.volumeClaimDigest(UUID.fromString(player), UUID.fromString(round), edition, volume, delivered));
+            statement.executeUpdate();
         }
     }
 

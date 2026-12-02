@@ -132,11 +132,11 @@ class ProgressHistoryStoreTest {
         try(var store=new SqliteRoundStore(db, "test")) {
             create(store,older,1,RulesConfig.defaults(),false);finish(store,older,1_000_000,true);
             create(store,latest,2,RulesConfig.defaults(),false);finish(store,latest,1_000_000,true);
-            store.ensureAutomaticBookClaim(player,older,1,1);store.ensureAutomaticBookClaim(player,latest,1,1);
+            store.ensureAutomaticBookClaim(player,older,1);store.ensureAutomaticBookClaim(player,latest,1);
             assertEquals(latest,store.latestAutomaticBookClaim(player).orElseThrow().roundId());
-            assertTrue(store.markBookDelivered(player,latest,1,1));assertTrue(store.markBookDelivered(player,latest,1,1));
-            assertTrue(store.ensureAutomaticBookClaim(player,latest,1,1).delivered());
-            assertThrows(IllegalArgumentException.class,()->store.ensureAutomaticBookClaim(player,latest,2,1));
+            assertTrue(store.markBookDelivered(player,latest,1));assertTrue(store.markBookDelivered(player,latest,1));
+            assertTrue(store.ensureAutomaticBookClaim(player,latest,1).orElseThrow().delivered());
+            assertTrue(store.ensureAutomaticBookClaim(player,latest,2).isEmpty());
         }
         try(var store=new SqliteRoundStore(db, "test")) {
             var claim=store.latestAutomaticBookClaim(player).orElseThrow();assertEquals(latest,claim.roundId());assertTrue(claim.delivered());
@@ -147,7 +147,7 @@ class ProgressHistoryStoreTest {
         Path db=database();UUID round=UUID.randomUUID();var write=progress(round,UUID.randomUUID(),Set.of(),setA,false,100);
         try(var store=new SqliteRoundStore(db, "test");var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
             create(store,round,1,RulesConfig.defaults(),false);store.recordProgress(write);finish(store,round,1_000_000,true);
-            store.ensureAutomaticBookClaim(player,round,1,1);
+            store.ensureAutomaticBookClaim(player,round,1);
             sql.execute("UPDATE history_rounds SET challenge_millis=999");assertThrows(SQLException.class,()->store.history(10,0));
             sql.execute("UPDATE progress_events SET payload=x'00'");assertThrows(SQLException.class,()->store.recordProgress(write));
             sql.execute("UPDATE participant_records SET life_sequence=999");assertThrows(SQLException.class,()->store.participantRecord(round,player));

@@ -303,44 +303,90 @@ final class SqliteRecordIndex {
             statement.setString(1, roundId.toString()); try (var rows = statement.executeQuery()) { rows.next(); return rows.getLong(1); }
         }
     }
-    BookClaim ensureClaim(UUID player, UUID round, int edition, int volume) throws SQLException {
-        new BookClaim(player, round, edition, volume, false);
-        var source = history(round).orElseThrow(() -> new IllegalArgumentException("Books require a completed history round"));
-        if (source.edition() != edition) throw new IllegalArgumentException("Book edition does not match history");
-        try (var statement = connection.prepareStatement("INSERT OR IGNORE INTO book_deliveries VALUES (?,?,?,?,0,?)")) {
-            statement.setString(1, player.toString()); statement.setString(2, round.toString()); statement.setInt(3, edition); statement.setInt(4, volume);
-            statement.setBytes(5, RecordEncoding.claimDigest(player, round, edition, volume, false)); statement.executeUpdate();
+    /**
+     * Schema 7: the ledger records automatic report copies only, one per player, round and edition. A claim of the first
+     * volume carries over as that edition's claim; the other volumes (and the desk's copies recorded among them) go.
+     */
+    /**
+     * Schema 6 → 7: the ledger becomes automatic reports only, keyed by edition. Volume 1 rows carry over as the round's
+     * automatic report, other volumes are dropped. Schema 6 wrote volume 1 rows for a desk's first claim as well, and a row
+     * does not say which delivery made it, so a delivered volume 1 row counts as the automatic report already delivered:
+     * a player who only took volume 1 from the desk misses that round's automatic report. Accepted while there are no real
+     * users. An undelivered row keeps its operation ({@code HistoryBookService.automaticOperationId}), so a book that reached
+     * an inventory but was never acknowledged is found again on retry.
+     */
+    void migrateBookLedger() throws SQLException {
+        var kept = new ArrayList<BookClaim>();
+        try (var sql = connection.createStatement(); var rows = sql.executeQuery("SELECT * FROM book_deliveries")) {
+            while (rows.next()) {
+                var player = UUID.fromString(rows.getString("player_id")); var round = UUID.fromString(rows.getString("round_id"));
+                int edition = rows.getInt("edition"), volume = rows.getInt("volume"); boolean delivered = rows.getBoolean("delivered");
+                digest(RecordEncoding.volumeClaimDigest(player, round, edition, volume, delivered), rows.getBytes("claim_digest"), "Book claim");
+                if (volume == 1) kept.add(new BookClaim(player, round, edition, delivered));
+            }
         }
-        return claim(player, round, edition, volume).orElseThrow();
+        try (var sql = connection.createStatement()) {
+            sql.execute("DROP TABLE book_deliveries");
+            sql.execute(BOOK_LEDGER);
+        }
+        for (var claim : kept) insertClaim(claim);
+        try (var sql = connection.createStatement()) { sql.execute("PRAGMA user_version=7"); }
+    }
+    private static final String BOOK_LEDGER = """
+        CREATE TABLE book_deliveries (
+          player_id TEXT NOT NULL,round_id TEXT NOT NULL REFERENCES history_rounds(round_id),
+          edition INTEGER NOT NULL,delivered INTEGER NOT NULL CHECK(delivered IN (0,1)),
+          claim_digest BLOB NOT NULL CHECK(length(claim_digest)=32), PRIMARY KEY(player_id,round_id,edition))
+        """;
+
+    /**
+     * The claim of {@code round}'s {@code edition}, created when missing; empty when an owner's revision has made that
+     * edition stale since the caller read it. That race is ordinary (the next attempt claims the new edition), so it is
+     * an answer, not an error a durable caller would take for a storage failure.
+     */
+    Optional<BookClaim> ensureClaim(UUID player, UUID round, int edition) throws SQLException {
+        var key = new BookClaim(player, round, edition, false);
+        var source = history(round).orElseThrow(() -> new IllegalArgumentException("Books require a completed history round"));
+        if (source.edition() != edition) return Optional.empty();
+        if (claim(player, round, edition).isEmpty()) insertClaim(key);
+        return claim(player, round, edition);
+    }
+    private void insertClaim(BookClaim claim) throws SQLException {
+        try (var statement = connection.prepareStatement("INSERT INTO book_deliveries VALUES (?,?,?,?,?)")) {
+            statement.setString(1, claim.playerId().toString()); statement.setString(2, claim.roundId().toString());
+            statement.setInt(3, claim.edition()); statement.setBoolean(4, claim.delivered());
+            statement.setBytes(5, RecordEncoding.claimDigest(claim.playerId(), claim.roundId(), claim.edition(), claim.delivered()));
+            statement.executeUpdate();
+        }
     }
     Optional<BookClaim> latestClaim(UUID player) throws SQLException {
         try (var statement = connection.prepareStatement("""
             SELECT delivery.* FROM book_deliveries delivery JOIN history_rounds history USING(round_id)
-            WHERE delivery.player_id=? AND volume=1 ORDER BY history.round_sequence DESC,edition DESC LIMIT 1
+            WHERE delivery.player_id=? ORDER BY history.round_sequence DESC,delivery.edition DESC LIMIT 1
             """)) {
             statement.setString(1, player.toString()); try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(claim(rows)) : Optional.empty(); }
         }
     }
-    boolean deliver(UUID player, UUID round, int edition, int volume) throws SQLException {
-        var current = claim(player, round, edition, volume);
+    boolean deliver(UUID player, UUID round, int edition) throws SQLException {
+        var current = claim(player, round, edition);
         if (current.isEmpty()) return false; if (current.orElseThrow().delivered()) return true;
-        try (var statement = connection.prepareStatement("UPDATE book_deliveries SET delivered=1,claim_digest=? WHERE player_id=? AND round_id=? AND edition=? AND volume=? AND delivered=0")) {
-            statement.setBytes(1, RecordEncoding.claimDigest(player, round, edition, volume, true));
-            statement.setString(2, player.toString()); statement.setString(3, round.toString()); statement.setInt(4, edition); statement.setInt(5, volume);
+        try (var statement = connection.prepareStatement("UPDATE book_deliveries SET delivered=1,claim_digest=? WHERE player_id=? AND round_id=? AND edition=? AND delivered=0")) {
+            statement.setBytes(1, RecordEncoding.claimDigest(player, round, edition, true));
+            statement.setString(2, player.toString()); statement.setString(3, round.toString()); statement.setInt(4, edition);
             return statement.executeUpdate() == 1;
         }
     }
-    private Optional<BookClaim> claim(UUID player, UUID round, int edition, int volume) throws SQLException {
-        new BookClaim(player, round, edition, volume, false);
-        try (var statement = connection.prepareStatement("SELECT * FROM book_deliveries WHERE player_id=? AND round_id=? AND edition=? AND volume=?")) {
-            statement.setString(1, player.toString()); statement.setString(2, round.toString()); statement.setInt(3, edition); statement.setInt(4, volume);
+    private Optional<BookClaim> claim(UUID player, UUID round, int edition) throws SQLException {
+        new BookClaim(player, round, edition, false);
+        try (var statement = connection.prepareStatement("SELECT * FROM book_deliveries WHERE player_id=? AND round_id=? AND edition=?")) {
+            statement.setString(1, player.toString()); statement.setString(2, round.toString()); statement.setInt(3, edition);
             try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(claim(rows)) : Optional.empty(); }
         }
     }
     private static BookClaim claim(ResultSet rows) throws SQLException {
         var value = new BookClaim(UUID.fromString(rows.getString("player_id")), UUID.fromString(rows.getString("round_id")),
-                rows.getInt("edition"), rows.getInt("volume"), rows.getBoolean("delivered"));
-        digest(RecordEncoding.claimDigest(value.playerId(), value.roundId(), value.edition(), value.volume(), value.delivered()), rows.getBytes("claim_digest"), "Book claim");
+                rows.getInt("edition"), rows.getBoolean("delivered"));
+        digest(RecordEncoding.claimDigest(value.playerId(), value.roundId(), value.edition(), value.delivered()), rows.getBytes("claim_digest"), "Book claim");
         return value;
     }
     private RoundHistory history(ResultSet rows) throws SQLException {
@@ -498,6 +544,21 @@ final class SqliteRecordIndex {
     }
     Optional<RoundHistory> personalBest(UUID player) throws SQLException {
         return one("SELECT * FROM history_rounds WHERE eligible=1 AND winner_id=? ORDER BY challenge_millis,round_sequence LIMIT 1", player);
+    }
+    /**
+     * Whether {@code round} set a new fastest clear for the server: an eligible clear strictly faster than every eligible
+     * clear of an earlier round (by sequence), or the server's first eligible clear. Later rounds do not take it away.
+     */
+    boolean setNewRecord(RoundHistory round) throws SQLException {
+        if (!round.leaderboardEligible()) return false;
+        try (var statement = connection.prepareStatement("SELECT MIN(challenge_millis) FROM history_rounds WHERE eligible=1 AND round_sequence<?")) {
+            statement.setLong(1, round.sequence());
+            try (var rows = statement.executeQuery()) {
+                rows.next();
+                long previous = rows.getLong(1);
+                return rows.wasNull() || round.challengeMillis() < previous;
+            }
+        }
     }
     Optional<RoundHistory> latestCrowned() throws SQLException {
         return one("SELECT * FROM history_rounds WHERE winner_id IS NOT NULL ORDER BY round_sequence DESC LIMIT 1", null);

@@ -5,13 +5,10 @@ import dev.hardrush.core.api.MonotonicClock;
 import dev.hardrush.core.api.OperationResult;
 import dev.hardrush.core.api.OperationTag;
 import dev.hardrush.core.record.BookClaim;
-import dev.hardrush.core.record.LeaderboardEntry;
-import dev.hardrush.core.record.ParticipantRecord;
 import dev.hardrush.core.record.RoundHistory;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -21,29 +18,33 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;
 
-/** Async IO is supplied by the owner; the delivery adapter rechecks active scope on the game thread. */
+/**
+ * Hands out round reports. Each player is owed one automatic copy of the newest settled round's report (per edition),
+ * kept in a durable ledger; the record desk hands out further copies of any round on request, rate limited and never
+ * touching that ledger. Async IO is supplied by the owner; the delivery adapter rechecks active scope on the game thread.
+ */
 public final class HistoryBookService {
     public static final long MANUAL_COOLDOWN_NANOS = 5_000_000_000L;
     private static final int MAX_TRACKED_PLAYERS = 4_096;
 
     public interface HistorySource {
         CompletionStage<Optional<RoundHistory>> latestHistoryBefore(long sequence);
-        CompletionStage<Optional<RoundHistory>> roundHistory(UUID roundId);
-        CompletionStage<Long> participantCount(UUID roundId);
-        CompletionStage<List<ParticipantRecord>> participantRecords(UUID roundId, int limit, int offset);
-        CompletionStage<Optional<ParticipantRecord>> participantRecord(UUID roundId, UUID playerId);
-        /** A page of the server's single fastest-clear board. */
-        CompletionStage<List<LeaderboardEntry>> leaderboard(int limit, int offset);
+        /** Everything {@code roundId}'s report shows {@code reader}, in one read; empty while the round is not settled. */
+        CompletionStage<Optional<ReportFacts>> report(UUID roundId, UUID reader);
     }
 
+    /** The ledger of automatic copies only; manual copies are never recorded in it. */
     public interface Claims {
-        /** Existing delivered claims must never be reset by this operation. */
-        CompletionStage<BookClaim> ensureAutomaticBookClaim(UUID playerId, UUID roundId, int edition, int volume);
+        /**
+         * Existing delivered claims must never be reset by this operation. Empty when a revision has made
+         * {@code edition} stale since it was read: the next attempt claims the new edition.
+         */
+        CompletionStage<Optional<BookClaim>> ensureAutomaticBookClaim(UUID playerId, UUID roundId, int edition);
         /** True also covers an already acknowledged delivery; false means the key was not acknowledged. */
         CompletionStage<Boolean> markBookDelivered(BookClaim claim);
     }
 
-    public enum Status { DELIVERED, ALREADY_DELIVERED, INVENTORY_FULL, OFFLINE, NO_HISTORY, INVALID_VOLUME,
+    public enum Status { DELIVERED, ALREADY_DELIVERED, INVENTORY_FULL, OFFLINE, NO_HISTORY,
         RATE_LIMITED, BUSY, STALE_SCOPE, RETRYABLE_FAILURE }
 
     public record Result(Status status, Optional<BookPort.Book> book) {
@@ -57,13 +58,22 @@ public final class HistoryBookService {
     private final MonotonicClock clock;
     private final Set<UUID> inFlight = new HashSet<>();
     private final Map<UUID, Long> manualTimes = new HashMap<>();
+    /**
+     * A desk copy whose inventory save was not confirmed stays where it was put; claiming that round again reuses its
+     * operation, so the port finds that copy and saves it again instead of adding another.
+     */
+    private record UnsavedManual(UUID roundId, UUID operationId) {}
+    private final Map<UUID, UnsavedManual> unsavedManual = new HashMap<>();
 
     public HistoryBookService(HistorySource source, Claims claims, BookPort delivery, MonotonicClock clock) {
         this.source = Objects.requireNonNull(source); this.claims = Objects.requireNonNull(claims);
         this.delivery = Objects.requireNonNull(delivery); this.clock = Objects.requireNonNull(clock);
     }
 
-    /** Every login/rotation requests only the newest preceding terminal round's main volume. */
+    /**
+     * The automatic copy of the newest round settled before {@code beforeSequence}. Its operation ID is derived from the
+     * ledger key, so a delivery whose inventory save or acknowledgement failed is retried as the very same operation.
+     */
     public CompletionStage<Result> automatic(UUID playerId, long beforeSequence, OperationTag scope) {
         Objects.requireNonNull(playerId); Objects.requireNonNull(scope);
         if (beforeSequence < 1) throw new IllegalArgumentException("Invalid current round sequence");
@@ -72,89 +82,66 @@ public final class HistoryBookService {
             RoundHistory round = history.orElseThrow();
             if (round.sequence() >= beforeSequence) return completed(Status.STALE_SCOPE);
             int edition = Math.toIntExact(round.edition());
-            return claims.ensureAutomaticBookClaim(playerId, round.roundId(), edition, 1).thenCompose(claim -> {
+            return claims.ensureAutomaticBookClaim(playerId, round.roundId(), edition).thenCompose(claimed -> {
+                if (claimed.isEmpty()) return completed(Status.RETRYABLE_FAILURE);
+                var claim = claimed.get();
                 if (!claim.playerId().equals(playerId) || !claim.roundId().equals(round.roundId())
-                        || claim.edition() != edition || claim.volume() != 1) return completed(Status.RETRYABLE_FAILURE);
+                        || claim.edition() != edition) return completed(Status.RETRYABLE_FAILURE);
                 if (claim.delivered()) return completed(Status.ALREADY_DELIVERED);
                 var tag = new OperationTag(scope.roundId(), automaticOperationId(claim), scope.stateVersion());
-                return loadBook(round, 1).thenCompose(book ->
-                        delivery.deliver(tag, playerId, book).thenCompose(result -> {
-                            Result outcome = interpret(tag, book, result);
-                            if (outcome.status() != Status.DELIVERED) return CompletableFuture.completedFuture(outcome);
-                            // The adapter has saved inventory before this durable acknowledgement is attempted.
-                            return claims.markBookDelivered(claim).thenApply(acknowledged -> acknowledged
-                                    ? outcome : Result.of(Status.RETRYABLE_FAILURE));
-                        }));
-            });
-        }));
-    }
-
-    /** Manual copies do not consume automatic pending claims and receive a fresh delivery operation ID. */
-    public CompletionStage<Result> manual(UUID playerId, UUID sourceRound, int volume, OperationTag scope) {
-        Objects.requireNonNull(playerId); Objects.requireNonNull(sourceRound); Objects.requireNonNull(scope);
-        if (volume < 1 || volume > HistoryBookComposer.MAX_VOLUMES) return completed(Status.INVALID_VOLUME);
-        return start(playerId, true, () -> source.roundHistory(sourceRound).thenCompose(history -> {
-            if (history.isEmpty()) return completed(Status.NO_HISTORY);
-            RoundHistory round = history.orElseThrow();
-            if (!round.roundId().equals(sourceRound)) return completed(Status.STALE_SCOPE);
-            return source.participantCount(sourceRound).thenCompose(count -> {
-                if (volume > HistoryBookComposer.volumeCount(count)) return completed(Status.INVALID_VOLUME);
-                var tag = new OperationTag(scope.roundId(), UUID.randomUUID(), scope.stateVersion());
-                return loadBook(round, volume, count).thenCompose(book ->
-                        delivery.deliver(tag, playerId, book).thenApply(result -> interpret(tag, book, result)));
-            });
-        }));
-    }
-
-    /** Explicit library claim: persist the existing ledger key before touching inventory.
-     * Pending copies reuse its operation ID, so a failed inventory save/ACK can be retried safely.
-     * A previously delivered copy may be requested again with a fresh operation, still rate limited.
-     */
-    public CompletionStage<Result> claim(UUID playerId, UUID sourceRound, int volume, OperationTag scope) {
-        Objects.requireNonNull(playerId); Objects.requireNonNull(sourceRound); Objects.requireNonNull(scope);
-        if (volume < 1 || volume > HistoryBookComposer.MAX_VOLUMES) return completed(Status.INVALID_VOLUME);
-        return start(playerId, true, () -> source.roundHistory(sourceRound).thenCompose(history -> {
-            if (history.isEmpty()) return completed(Status.NO_HISTORY);
-            var round = history.orElseThrow();
-            if (!round.roundId().equals(sourceRound)) return completed(Status.STALE_SCOPE);
-            return source.participantCount(sourceRound).thenCompose(count -> {
-                if (volume > HistoryBookComposer.volumeCount(count)) return completed(Status.INVALID_VOLUME);
-                return claims.ensureAutomaticBookClaim(playerId, sourceRound, Math.toIntExact(round.edition()), volume).thenCompose(claim -> {
-                    if (!claim.playerId().equals(playerId) || !claim.roundId().equals(sourceRound)
-                            || claim.edition() != round.edition() || claim.volume() != volume) return completed(Status.STALE_SCOPE);
-                    var tag = new OperationTag(scope.roundId(), claim.delivered() ? UUID.randomUUID() : automaticOperationId(claim), scope.stateVersion());
-                    return loadBook(round, volume, count).thenCompose(book -> delivery.deliver(tag, playerId, book).thenCompose(delivered -> {
-                        var result = interpret(tag, book, delivered);
-                        if (result.status() != Status.DELIVERED) return CompletableFuture.completedFuture(result);
-                        return claims.markBookDelivered(claim).thenApply(ack -> ack ? result : Result.of(Status.RETRYABLE_FAILURE));
-                    }));
+                return source.report(round.roundId(), playerId).thenCompose(facts -> {
+                    // A revision between the two reads: the next attempt claims the new edition.
+                    if (facts.isEmpty() || facts.get().round().edition() != edition) return completed(Status.RETRYABLE_FAILURE);
+                    var book = HistoryBookComposer.compose(facts.get());
+                    return delivery.deliver(tag, playerId, book, BookPort.Copy.AUTOMATIC).thenCompose(result -> {
+                        Result outcome = interpret(tag, book, result);
+                        if (outcome.status() != Status.DELIVERED) return CompletableFuture.completedFuture(outcome);
+                        // The adapter has saved inventory before this durable acknowledgement is attempted.
+                        return claims.markBookDelivered(claim).thenApply(acknowledged -> acknowledged
+                                ? outcome : Result.of(Status.RETRYABLE_FAILURE));
+                    });
                 });
             });
         }));
     }
 
+    /**
+     * A copy of {@code sourceRound}'s report claimed at the record desk (or by command): rate limited, never consuming or
+     * creating an automatic claim, and never replacing another book. Each claim is a fresh operation, except right after
+     * one whose save was not confirmed: claiming the same round again retries that copy rather than adding a second.
+     */
+    public CompletionStage<Result> manual(UUID playerId, UUID sourceRound, OperationTag scope) {
+        Objects.requireNonNull(playerId); Objects.requireNonNull(sourceRound); Objects.requireNonNull(scope);
+        return start(playerId, true, () -> source.report(sourceRound, playerId).thenCompose(facts -> {
+            if (facts.isEmpty()) return completed(Status.NO_HISTORY);
+            if (!facts.get().round().roundId().equals(sourceRound)) return completed(Status.STALE_SCOPE);
+            UUID operation;
+            synchronized (this) {
+                var unsaved = unsavedManual.get(playerId);
+                operation = unsaved != null && unsaved.roundId().equals(sourceRound) ? unsaved.operationId() : UUID.randomUUID();
+            }
+            var tag = new OperationTag(scope.roundId(), operation, scope.stateVersion());
+            var book = HistoryBookComposer.compose(facts.get());
+            return delivery.deliver(tag, playerId, book, BookPort.Copy.MANUAL).thenApply(result -> {
+                var outcome = interpret(tag, book, result);
+                synchronized (this) {
+                    if (outcome.status() == Status.RETRYABLE_FAILURE && unsavedManual.size() < MAX_TRACKED_PLAYERS)
+                        unsavedManual.put(playerId, new UnsavedManual(sourceRound, operation));
+                    else unsavedManual.remove(playerId);
+                }
+                return outcome;
+            });
+        }));
+    }
+
+    /**
+     * The deterministic operation of a claim's automatic delivery. The trailing {@code /1} is the volume the builds before
+     * reports derived it from (the automatic copy was always volume 1): keeping it lets a schema-6 book that reached an
+     * inventory but was never acknowledged be found again by its operation when the migrated claim is retried.
+     */
     public static UUID automaticOperationId(BookClaim claim) {
         return UUID.nameUUIDFromBytes(("hardrush-auto-book/" + claim.playerId() + "/" + claim.roundId()
-                + "/" + claim.edition() + "/" + claim.volume()).getBytes(StandardCharsets.UTF_8));
-    }
-
-    private CompletionStage<BookPort.Book> loadBook(RoundHistory round, int volume) {
-        return source.participantCount(round.roundId()).thenCompose(count -> loadBook(round, volume, count));
-    }
-
-    private CompletionStage<BookPort.Book> loadBook(RoundHistory round, int volume, long count) {
-        if (volume < 1 || volume > HistoryBookComposer.volumeCount(count)) throw new IllegalArgumentException("Invalid volume");
-        int offset = Math.multiplyExact(volume - 1, HistoryBookComposer.PARTICIPANTS_PER_VOLUME);
-        var roster = source.participantRecords(round.roundId(), HistoryBookComposer.PARTICIPANTS_PER_VOLUME, offset);
-        CompletionStage<List<LeaderboardEntry>> leaders = volume == 1
-                ? source.leaderboard(HistoryBookComposer.LEADERBOARD_SIZE, 0)
-                : CompletableFuture.completedFuture(List.of());
-        CompletionStage<Optional<ParticipantRecord>> winner = volume == 1 && round.result().winner() != null
-                ? source.participantRecord(round.roundId(), round.result().winner())
-                : CompletableFuture.completedFuture(Optional.empty());
-        return roster.thenCombine(leaders, (players, entries) -> new Content(players, entries))
-                .thenCombine(winner, (content, victor) -> HistoryBookComposer.compose(round,
-                        volume, count, content.players(), content.leaders(), victor));
+                + "/" + claim.edition() + "/1").getBytes(StandardCharsets.UTF_8));
     }
 
     private CompletionStage<Result> start(UUID playerId, boolean manual, Supplier<CompletionStage<Result>> request) {
@@ -191,5 +178,4 @@ public final class HistoryBookService {
     }
 
     private static CompletionStage<Result> completed(Status status) { return CompletableFuture.completedFuture(Result.of(status)); }
-    private record Content(List<ParticipantRecord> players, List<LeaderboardEntry> leaders) { }
 }

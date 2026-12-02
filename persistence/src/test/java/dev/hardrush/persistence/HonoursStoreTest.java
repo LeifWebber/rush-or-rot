@@ -241,6 +241,104 @@ class HonoursStoreTest {
         }
     }
 
+    @Test void aNewRecordIsAnEligibleClearFasterThanEveryEarlierOne() throws Exception {
+        try (var store = open()) {
+            UUID first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
+            win(store, first, A, 20_000_000_000L);
+            UUID slower = start(store, RulesConfig.defaults(), false, human(B, "Bob", SKIN_B));
+            win(store, slower, B, 25_000_000_000L);
+            UUID uncertain = start(store, RulesConfig.defaults(), true, human(B, "Bob", SKIN_B));
+            win(store, uncertain, B, 1_000_000_000L);
+            UUID equal = start(store, RulesConfig.defaults(), false, human(C, "Carol", null));
+            win(store, equal, C, 20_000_000_000L);
+            UUID failed = start(store, RulesConfig.defaults(), false, human(C, "Carol", null));
+            end(store, failed, RoundResult.Kind.FAILED);
+            UUID pending = start(store, RulesConfig.defaults(), false, human(C, "Carol", null));
+            winUnattributed(store, pending);
+            UUID faster = start(store, RulesConfig.defaults(), false, human(D, "Dave", null));
+            win(store, faster, D, 19_999_000_000L);
+            assertTrue(store.setNewRecord(first), "The server's first eligible clear is a record");
+            assertFalse(store.setNewRecord(slower));
+            assertFalse(store.setNewRecord(uncertain), "An uncertain time never sets one");
+            assertFalse(store.setNewRecord(equal), "Equalling is not beating");
+            assertFalse(store.setNewRecord(failed)); assertFalse(store.setNewRecord(pending));
+            assertTrue(store.setNewRecord(faster), "Beaten by a millisecond");
+            assertFalse(store.setNewRecord(UUID.randomUUID()));
+            // A later faster clear does not take a record away from the round that set it.
+            UUID fastest = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
+            win(store, fastest, A, 1_000_000_000L);
+            assertTrue(store.setNewRecord(first)); assertTrue(store.setNewRecord(fastest));
+
+            var facts = store.reportFacts(faster, A).orElseThrow();
+            assertEquals(faster, facts.round().roundId()); assertTrue(facts.newRecord());
+            assertEquals(List.of(D), facts.participants().stream().map(ParticipantRecord::playerId).toList());
+            assertEquals(List.of(A, D, C), facts.fastest().stream().map(LeaderboardEntry::playerId).toList().subList(0, 3));
+            assertTrue(facts.fastest().size() <= dev.hardrush.core.book.HistoryBookComposer.BOARD_SIZE);
+            assertEquals(Optional.of(1), facts.reader().orElseThrow().rank());
+            assertTrue(store.reportFacts(faster, UUID.randomUUID()).orElseThrow().reader().isEmpty());
+            assertTrue(store.reportFacts(UUID.randomUUID(), A).isEmpty());
+        }
+    }
+
+    @Test void schemaSixKeepsOnlyFirstVolumeClaimsAsTheAutomaticLedger() throws Exception {
+        UUID round;
+        try (var store = open()) {
+            round = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
+            win(store, round, A, 10_000_000_000L);
+            store.ensureAutomaticBookClaim(A, round, 1);
+            store.ensureAutomaticBookClaim(B, round, 1); store.markBookDelivered(B, round, 1);
+        }
+        LegacySchema.downgradeToSix(db);
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db)) {
+            LegacySchema.insertVolumeClaim(raw, A.toString(), round.toString(), 1, 2, true);
+        }
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(7, rows.getInt(1)); }
+            var columns = new HashSet<String>();
+            try (var rows = sql.executeQuery("PRAGMA table_info(book_deliveries)")) { while (rows.next()) columns.add(rows.getString("name")); }
+            assertFalse(columns.contains("volume"));
+            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM book_deliveries")) { rows.next(); assertEquals(2, rows.getInt(1)); }
+            assertFalse(store.latestAutomaticBookClaim(A).orElseThrow().delivered(), "The second volume's delivery is not the report's");
+            assertTrue(store.latestAutomaticBookClaim(B).orElseThrow().delivered());
+            assertTrue(store.markBookDelivered(A, round, 1));
+            assertTrue(store.ensureAutomaticBookClaim(A, round, 1).orElseThrow().delivered());
+        }
+        // A tampered legacy claim fails the migration instead of being carried over.
+        LegacySchema.downgradeToSix(db);
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            sql.execute("UPDATE book_deliveries SET delivered=0");
+        }
+        assertThrows(SQLException.class, this::open);
+    }
+
+    @Test void aCleanlyStoppedSchemaSixServerIsInspectedWithoutMigratingIt() throws Exception {
+        UUID round;
+        try (var store = open()) {
+            round = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
+            var before = current(store, round);
+            var stopped = new RoundSnapshot(round, before.sequence(), before.seed(), 1, before.rules(), RoundPhase.RUNNING,
+                    PauseReason.NONE, 200, 0, before.participants(), true, false, null);
+            assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, 0, 1, RoundSnapshotCodec.encode(stopped),
+                    UUID.randomUUID(), "CLEAN_SHUTDOWN")));
+        }
+        LegacySchema.downgradeToSix(db);
+        var inspected = SqliteRoundStore.inspectLatest(db).orElseThrow();
+        assertEquals(round, inspected.roundId());
+        assertEquals(1, inspected.version());
+        assertTrue(inspected.cleanShutdown(), "The startup checkpoint sees the clean stop, not a crash to recover");
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement();
+                var rows = sql.executeQuery("PRAGMA user_version")) {
+            rows.next(); assertEquals(6, rows.getInt(1), "Inspection never migrates");
+        }
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement();
+                var rows = sql.executeQuery("PRAGMA user_version")) {
+            rows.next(); assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1), "A read-write open migrates as usual");
+        }
+        // Below the oldest inspectable schema the snapshot tables may differ, so inspection still refuses.
+        LegacySchema.downgradeToFive(db);
+        assertThrows(SQLException.class, () -> SqliteRoundStore.inspectLatest(db));
+    }
+
     @Test void schemaFiveMigratesToOneBoardReplayingCorrectionsUnderTheNewTrustRule() throws Exception {
         UUID first, vetoed, stranger, verified, named, failed, active; byte[] activePayload;
         try (var store = open()) {
@@ -261,7 +359,7 @@ class HonoursStoreTest {
             named = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
             win(store, named, A, 20_000_000_000L, new FinisherLook(A, Collections.nCopies(6, null), "bow"));
             revise(store, legacyCorrection(named, 1, B, 15_000_000_000L));
-            store.ensureAutomaticBookClaim(A, named, 2, 1);
+            store.ensureAutomaticBookClaim(A, named, 2);
             failed = start(store, RulesConfig.defaults(), false, human(B, "Bob", null));
             end(store, failed, RoundResult.Kind.FAILED);
             active = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
@@ -274,7 +372,7 @@ class HonoursStoreTest {
             verification = revisionRows(sql, verified);
         }
         try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(6, rows.getInt(1)); }
+            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1)); }
             var columns = new HashSet<String>();
             try (var rows = sql.executeQuery("PRAGMA table_info(history_rounds)")) { while (rows.next()) columns.add(rows.getString("name")); }
             assertFalse(columns.contains("rules_fingerprint")); assertTrue(columns.containsAll(Set.of("winner_id", "hardrush_version")));

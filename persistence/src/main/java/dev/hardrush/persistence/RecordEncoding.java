@@ -142,7 +142,14 @@ final class RecordEncoding {
     static byte[] participantDigest(UUID round, int lifeSequence, byte[] payload) {
         return WriteDigest.payload(encode(out -> { uuid(out, round); out.writeInt(lifeSequence); out.write(payload); }));
     }
-    static byte[] claimDigest(UUID playerId, UUID roundId, int edition, int volume, boolean delivered) {
+    /** An automatic report claim, schema 7 on: one per player, round and edition. */
+    static byte[] claimDigest(UUID playerId, UUID roundId, int edition, boolean delivered) {
+        return WriteDigest.payload(encode(out -> {
+            out.writeUTF("HR_CLAIM_2"); uuid(out, playerId); uuid(out, roundId); out.writeInt(edition); out.writeBoolean(delivered);
+        }));
+    }
+    /** A book claim as schemas 4 to 6 keyed it, with a volume; only read to migrate. */
+    static byte[] volumeClaimDigest(UUID playerId, UUID roundId, int edition, int volume, boolean delivered) {
         return WriteDigest.payload(encode(out -> {
             out.writeUTF("HR_CLAIM_1"); uuid(out, playerId); uuid(out, roundId); out.writeInt(edition); out.writeInt(volume); out.writeBoolean(delivered);
         }));

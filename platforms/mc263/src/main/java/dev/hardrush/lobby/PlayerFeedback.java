@@ -145,7 +145,7 @@ public final class PlayerFeedback {
     static String facilityTip(LobbyFunction function, boolean altarReady) {
         return switch (function) {
             case RULES -> "右键阅读规则";
-            case HISTORY -> "右键查看历届战绩、领取战绩书";
+            case HISTORY -> "右键查看历届战绩、领取战报";
             case ALTAR_PAD -> altarReady ? "站上祭坛 " + Notices.key((RevivalAltar.DWELL_TICKS / 20)) + " 秒，重返人间 · 消耗 " + Notices.key(1) + " 个复生图腾"
                     : "阵亡后有复生图腾，就能站上祭坛 " + Notices.key((RevivalAltar.DWELL_TICKS / 20)) + " 秒复生";
             case ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER -> "右键展位选择角色，再右键目标模型追猎";

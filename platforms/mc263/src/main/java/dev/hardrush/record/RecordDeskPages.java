@@ -1,6 +1,5 @@
 package dev.hardrush.record;
 
-import dev.hardrush.core.book.HistoryBookComposer;
 import dev.hardrush.core.book.SafeBookText;
 import dev.hardrush.core.record.Career;
 import dev.hardrush.core.record.Champion;
@@ -53,7 +52,6 @@ public final class RecordDeskPages {
     public static final int BOARD_PAGE = 10;
     public static final int ROUNDS_PAGE = 8;
     public static final int ROSTER_PAGE = 10;
-    public static final int VOLUMES_PAGE = 20;
     public static final int FRONT_FASTEST = 5;
     /** The public rules sheet, written out for players whose client ignores web links. */
     public static final String RULES_TEXT = "https://github.com/Trileaf-MC/hardrush/blob/main/docs/规则公示/规则与数值说明.md";
@@ -172,11 +170,10 @@ public final class RecordDeskPages {
                 .collect(Collectors.joining(" · "));
         body.add(message(List.of(Component.literal(facts).withStyle(ChatFormatting.GRAY),
                 Component.literal("规则与数值说明：" + RULES_TEXT).withStyle(ChatFormatting.DARK_GRAY))));
-        int volumes = volumeCount(card.participantCount());
         String back = "/" + id + "/" + from;
         var buttons = List.of(
                 button("全员名单", "roster" + back + "/1", WIDE_BUTTON),
-                button("领取这一轮的战绩书", volumes == 1 ? "book" + back + "/1" : "volumes" + back + "/1", WIDE_BUTTON),
+                button("领取这一轮的战报", "book" + back, WIDE_BUTTON),
                 new ActionButton(new CommonButtonData(Component.literal("规则与数值说明"),
                         Optional.of(Component.literal("在浏览器打开：" + RULES_TEXT)), WIDE_BUTTON),
                         Optional.of(new StaticAction(new ClickEvent.OpenUrl(RULES_URL)))),
@@ -201,22 +198,6 @@ public final class RecordDeskPages {
         buttons.add(button("返回首屏", "front", BUTTON));
         return dialog("第 " + round.sequence() + " 轮全员名单 · 第 " + page + " 页", List.of(message(lines)), buttons, 2,
                 DialogAction.WAIT_FOR_RESPONSE);
-    }
-
-    /** The volumes of a round's book with more than one, a page of them at a time. */
-    public static MultiActionDialog volumes(RoundHistory round, int total, int page, int from) {
-        String at = round.roundId() + "/" + from;
-        var buttons = new ArrayList<ActionButton>();
-        int first = (page - 1) * VOLUMES_PAGE + 1;
-        for (int n = first; n <= Math.min(total, first + VOLUMES_PAGE - 1); n++) {
-            buttons.add(button("第 " + n + " 卷", "book/" + at + "/" + n, NUMBER_BUTTON));
-        }
-        if (page > 1) buttons.add(button("上一批", "volumes/" + at + "/" + (page - 1), NUMBER_BUTTON));
-        if (first + VOLUMES_PAGE - 1 < total) buttons.add(button("下一批", "volumes/" + at + "/" + (page + 1), NUMBER_BUTTON));
-        buttons.add(button("返回成绩卡", "card/" + at, NUMBER_BUTTON));
-        var lines = List.<Component>of(Component.literal("这一轮的战绩书共 " + total + " 卷"),
-                Component.literal("第 1 卷是结果与榜单，之后各卷是参赛名单").withStyle(ChatFormatting.GRAY));
-        return dialog("第 " + round.sequence() + " 轮战绩书", List.of(message(lines)), buttons, 4, DialogAction.WAIT_FOR_RESPONSE);
     }
 
     /**
@@ -251,12 +232,6 @@ public final class RecordDeskPages {
     public static MultiActionDialog unavailable() {
         return dialog(TITLE, List.of(message(List.of(Component.literal("战绩台暂时查不到记录，稍后再试").withStyle(ChatFormatting.GRAY)))),
                 List.of(button("重试", "front", BUTTON)), 1, DialogAction.WAIT_FOR_RESPONSE);
-    }
-
-    /** Volumes of a round's book with this many participants; {@code 0} when the count is past what a book can hold. */
-    static int volumeCount(long participants) {
-        try { return HistoryBookComposer.volumeCount(participants); }
-        catch (IllegalArgumentException unbound) { return 0; }
     }
 
     // ---- Pieces ---------------------------------------------------------------------------------------------------

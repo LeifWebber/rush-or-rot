@@ -1,6 +1,5 @@
 package dev.hardrush.record;
 
-import dev.hardrush.core.book.HistoryBookComposer;
 import dev.hardrush.dialog.DialogClicks;
 import dev.hardrush.lobby.LobbyRuntime;
 import dev.hardrush.notice.Notices;
@@ -32,9 +31,8 @@ import org.slf4j.LoggerFactory;
  * most one of the session's bounded query slots, however fast their client sends.
  *
  * <p>Click paths under {@code hardrush:records/}: {@code front}, {@code board/<page>}, {@code rounds/<page>},
- * {@code card/<round>/<from>}, {@code roster/<round>/<from>/<page>}, {@code volumes/<round>/<from>/<page>},
- * {@code book/<round>/<from>/<volume>}, {@code career/<player>} and {@code close}; {@code from} is the page of rounds
- * the card was opened from.
+ * {@code card/<round>/<from>}, {@code roster/<round>/<from>/<page>}, {@code book/<round>/<from>},
+ * {@code career/<player>} and {@code close}; {@code from} is the page of rounds the card was opened from.
  */
 public final class RecordDesk {
     static final String ACTIONS = "records";
@@ -123,13 +121,7 @@ public final class RecordDesk {
                         roster -> roster.map(r -> RecordDeskPages.roster(r.round(), r.participants(), page, from))
                                 .orElseGet(() -> RecordDeskPages.missingRound(from)));
             }
-            case "volumes" -> {
-                int from = page(part[2]), page = page(part[3]);
-                show(player, request, session.entrants(UUID.fromString(part[1])), entrants -> entrants
-                        .map(e -> RecordDeskPages.volumes(e.round(), RecordDeskPages.volumeCount(e.count()), page, from))
-                        .orElseGet(() -> RecordDeskPages.missingRound(from)));
-            }
-            case "book" -> book(player, UUID.fromString(part[1]), page(part[2]), volume(part[3]), request);
+            case "book" -> book(player, UUID.fromString(part[1]), page(part[2]), request);
             case "career" -> career(player, session, UUID.fromString(part[1]), request);
             default -> throw new IllegalStateException("Validated above");
         }
@@ -153,16 +145,16 @@ public final class RecordDesk {
     }
 
     /**
-     * The card's book button. A book in the inventory closes the desk so the line saying so is seen; a refusal reopens
-     * the card, saying why at its top. The claim and that reopening count as one request.
+     * The card's book button: a copy of that round's report. A book in the inventory closes the desk so the line saying
+     * so is seen; a refusal reopens the card, saying why at its top. The claim and that reopening count as one request.
      */
-    private static void book(ServerPlayer player, UUID round, int from, int volume, Request request) {
-        RoundRuntime.manualBook(player, round, volume, refusal -> {
+    private static void book(ServerPlayer player, UUID round, int from, Request request) {
+        RoundRuntime.manualBook(player, round, refusal -> {
             var session = LobbyRuntime.recordDesk(player).orElse(null);
             if (refusal.isEmpty()) {
                 end(player, request);
                 clear(player);
-                Notices.hint(player, (volume == 1 ? "" : "第 " + Notices.key(volume) + " 卷 ") + Notices.key("战绩书") + " 放进了你的背包");
+                Notices.hint(player, "这一轮的 " + Notices.key("战报") + " 放进了你的背包");
             } else if (session == null) {
                 end(player, request);
                 clear(player);
@@ -220,8 +212,8 @@ public final class RecordDesk {
             case "front" -> expect(part, 1);
             case "board", "rounds" -> { expect(part, 2); page(part[1]); }
             case "card" -> { expect(part, 3); UUID.fromString(part[1]); page(part[2]); }
-            case "roster", "volumes" -> { expect(part, 4); UUID.fromString(part[1]); page(part[2]); page(part[3]); }
-            case "book" -> { expect(part, 4); UUID.fromString(part[1]); page(part[2]); volume(part[3]); }
+            case "roster" -> { expect(part, 4); UUID.fromString(part[1]); page(part[2]); page(part[3]); }
+            case "book" -> { expect(part, 3); UUID.fromString(part[1]); page(part[2]); }
             case "career" -> { expect(part, 2); UUID.fromString(part[1]); }
             default -> throw new IllegalArgumentException("Unknown desk action");
         }
@@ -237,9 +229,4 @@ public final class RecordDesk {
         return page;
     }
 
-    private static int volume(String text) {
-        int volume = Integer.parseInt(text);
-        if (volume < 1 || volume > HistoryBookComposer.MAX_VOLUMES) throw new IllegalArgumentException("Volume out of range");
-        return volume;
-    }
 }
