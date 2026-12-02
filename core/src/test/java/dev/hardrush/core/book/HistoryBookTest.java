@@ -56,7 +56,7 @@ class HistoryBookTest {
         String text = text(main);
         assertTrue(text.contains("上一轮结果")); assertTrue(text.contains("全服最快通关榜"));
         assertTrue(text.replace("\n", "").contains("胜者：player40"));
-        assertTrue(text.contains("战绩书屋"));
+        assertTrue(text.contains("右键战绩台"));
         assertFalse(text.contains("/hardrush"));
         assertTrue(main.pages().size() <= SafeBookText.MAX_PAGES);
         var second = HistoryBookComposer.compose(fake.latest, 2, 41,

@@ -791,6 +791,49 @@ public final class RoundSession implements AutoCloseable {
         return query(() -> store.participantRecord(roundId, playerId));
     }
     public CompletableFuture<Long> participantCount(UUID roundId) { return query(() -> store.participantCount(roundId)); }
+
+    /** A page of settled rounds, newest first; {@code page} is the page actually shown and {@code more} says whether one follows. */
+    public record HistoryPage(int page, List<RoundHistory> rounds, boolean more) {
+        public HistoryPage { rounds = List.copyOf(rounds); }
+    }
+    /**
+     * Page {@code page} (from 1) of settled rounds, {@code size} to a page, moved back onto the last page when it lies
+     * past it. One read: no count of settled rounds is kept, so the newest sequence bounds the last page from above
+     * (every settled round has its own sequence) and any empty page below that bound steps back one page at a time.
+     */
+    public CompletableFuture<HistoryPage> historyPage(int size, int page) {
+        if (size < 1 || size > 50) throw new IllegalArgumentException("Invalid history page size");
+        return query(() -> {
+            var newest = store.history(1, 0);
+            if (newest.isEmpty()) return new HistoryPage(1, List.of(), false);
+            int at = dev.hardrush.core.record.LibraryText.clampPage(page, newest.getFirst().sequence(), size);
+            while (true) {
+                var rows = store.history(size + 1, Math.toIntExact((long) (at - 1) * size));
+                if (!rows.isEmpty() || at == 1) return new HistoryPage(at, rows.subList(0, Math.min(size, rows.size())), rows.size() > size);
+                at--;
+            }
+        });
+    }
+    /** Each listed round's winner as admitted, keyed by round; rounds without a winner or its record are absent. One read. */
+    public CompletableFuture<Map<UUID, ParticipantRecord>> winners(List<RoundHistory> rounds) {
+        if (rounds.size() > 64) throw new IllegalArgumentException("Too many rounds");
+        var wanted = rounds.stream().filter(r -> r.result().winner() != null).toList();
+        return query(() -> {
+            var found = new LinkedHashMap<UUID, ParticipantRecord>();
+            for (var round : wanted) store.participantRecord(round.roundId(), round.result().winner()).ifPresent(r -> found.put(round.roundId(), r));
+            return Map.copyOf(found);
+        });
+    }
+    /** The latest saved skin of each player, keyed by player; players never seen with one are absent. One read. */
+    public CompletableFuture<Map<UUID, ParticipantProfile>> latestProfiles(java.util.Collection<UUID> players) {
+        var wanted = java.util.Set.copyOf(players);
+        if (wanted.size() > 64) throw new IllegalArgumentException("Too many players");
+        return query(() -> {
+            var found = new LinkedHashMap<UUID, ParticipantProfile>();
+            for (var player : wanted) store.latestProfile(player).ifPresent(p -> found.put(player, p));
+            return Map.copyOf(found);
+        });
+    }
     public CompletableFuture<List<AdminAudit>> audits(UUID roundId, int limit, int offset) {
         return query(() -> store.audits(roundId, limit, offset));
     }

@@ -92,7 +92,7 @@ public final class RuleBookText {
                     + (MonsterCoins.enabled(rules) ? "（女巫有货时也能找她换）" : "") + "，也可以从集结区加入。");
         }
         pages.add("结局\n\n通关后所有人到末地为胜者庆祝，最长 " + seconds(RoundEngine.successCelebrationMillis(rules))
-                + " 秒，胜者跳进末地传送门即结束。\n\n历届战绩在书屋查看。");
+                + " 秒，胜者跳进末地传送门即结束。\n\n历届战绩在营地的战绩台查看。");
         pages.add("退出本轮\n\n按住 {key:key.sneak} 再按 {key:key.swapOffhand}，打开确认菜单。\n\n退出后本轮不能再加入，可以用望远镜观战，下一轮恢复。");
         return List.copyOf(pages);
     }

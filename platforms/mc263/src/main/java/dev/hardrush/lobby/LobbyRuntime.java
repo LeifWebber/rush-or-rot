@@ -223,8 +223,7 @@ public final class LobbyRuntime {
             }
             @Override public List<ButtonMenu.Button> buttons(ServerPlayer player, LobbyContext context) {
                 if (context == LobbyContext.WITHDRAWAL) return dev.hardrush.participation.ParticipationControl.withdrawalButtons(player);
-                if (context == LobbyContext.HISTORY) return dev.hardrush.record.HistoryLibrary.buttons(player);
-                // The rule lectern opens a book instead (RuleBook); no other context has a menu.
+                // The rule lectern opens a book (RuleBook) and the history desk a dialog (HistoryDialog); no other context has a menu.
                 return List.of();
             }
             @Override public void act(ServerPlayer player, UUID round, LobbyContext context, String action, String value) {
@@ -232,7 +231,6 @@ public final class LobbyRuntime {
                     if (action.equals("withdraw-confirm")) dev.hardrush.participation.ParticipationControl.confirmWithdrawal(player, round, value);
                     else if (action.equals("withdraw-cancel")) player.closeContainer();
                 }
-                else if (context == LobbyContext.HISTORY) dev.hardrush.record.HistoryLibrary.act(player, action, value);
             }
             @Override public UUID round(ServerPlayer player) { return session.snapshot().orElseThrow().roundId(); }
             @Override public List<ButtonMenu.Button> buttons(ServerPlayer player) { return List.of(); }
@@ -1022,7 +1020,7 @@ public final class LobbyRuntime {
                 var b = BINDINGS.get(player.level().getServer());
                 if (b != null) b.session.snapshot().ifPresent(r -> RuleBook.open(player, r.rules()));
             }
-            case HISTORY -> dev.hardrush.record.HistoryLibrary.open(player);
+            case HISTORY -> dev.hardrush.record.HistoryDialog.open(player);
             case VAULT, OMINOUS_VAULT -> MonsterVaults.use(player, function == LobbyFunction.OMINOUS_VAULT
                     ? ShopOffer.OMINOUS_KEY : ShopOffer.TRIAL_KEY, java.util.Objects.requireNonNull(clicked, "vault position"));
             case PAGE_PREV, PAGE_NEXT, ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT -> courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);
