@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import dev.hardrush.core.combat.CombatActor;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
+import dev.hardrush.gametest.TestArenas;
 import dev.hardrush.gametest.TestClient;
 import dev.hardrush.gametest.TestEnvironments;
 import dev.hardrush.monster.mixin.MonsterLivingAccessor;
@@ -11,7 +12,6 @@ import dev.hardrush.combat.CombatRuntime;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.combat.MonsterCombatRuntime;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -43,7 +43,6 @@ import net.minecraft.world.phys.Vec3;
 
 /** Native species effects and persistence, using native players with simulated transport only. */
 public final class MonsterSkillsGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
     private record Shot(AbstractArrow arrow, long nanos, Vec3 direction) {}
     private static final Map<UUID, List<Shot>> SHOTS = new HashMap<>();
     static {
@@ -473,23 +472,17 @@ public final class MonsterSkillsGameTest {
         final List<ServerPlayer> players = new ArrayList<>();
         final Map<UUID, TestClient> clients = new HashMap<>();
         final Map<UUID, Participant> participants = new HashMap<>();
-        final List<net.minecraft.world.level.ChunkPos> forced = new ArrayList<>();
+        final TestArenas.Arena arena;
         final UUID round = UUID.randomUUID();
         final ServerPlayer owner, target;
         Fixture(GameTestHelper test, int count) {
-            this.test = test; level = test.getLevel(); center = new Vec3(20000 + ARENAS.getAndIncrement() * 128 + .5, 150, .5);
-            for (int dx = -2; dx <= 4; dx++) for (int dz = -2; dz <= 2; dz++) {
-                var chunk = new net.minecraft.world.level.ChunkPos((int)center.x >> 4, (int)center.z >> 4);
-                chunk = new net.minecraft.world.level.ChunkPos(chunk.x() + dx, chunk.z() + dz);
-                level.setChunkForced(chunk.x(), chunk.z(), true); forced.add(chunk);
-            }
-            for (int dx = -8; dx <= count * 24; dx++) for (int dz = -8; dz <= 8; dz++) {
-                var pos = BlockPos.containing(center).offset(dx, 0, dz);
-                level.setBlockAndUpdate(pos.below(), Blocks.SMOOTH_STONE.defaultBlockState());
-                for (int y = 0; y < 5; y++) level.setBlockAndUpdate(pos.above(y), Blocks.AIR.defaultBlockState());
-            }
+            this.test = test; level = test.getLevel();
+            // Players stand 24 blocks apart along +x on a smooth stone floor at y = 149. Arrows, blasts and players
+            // sent 20 blocks west leave the floor; 32 blocks of clearance keep them in ticking chunks.
+            arena = TestArenas.claim(test, TestArenas.Arena.Spec.box(-8, count * 24, -8, 8).clearance(32));
+            center = arena.center();
             for (int index = 0; index < count; index++) {
-                var profile = new GameProfile(UUID.randomUUID(), "HRSkill" + ARENAS.get() + index);
+                var profile = new GameProfile(UUID.randomUUID(), "HRSkill" + arena.id() + "_" + index);
                 var client = new TestClient(level.getServer(), profile);
                 var player = client.place(level);
                 player.teleportTo(center.x + index * 24, center.y, center.z);
@@ -502,10 +495,10 @@ public final class MonsterSkillsGameTest {
             owner = players.get(0); target = players.get(1);
         }
         /**
-         * Starts a sequence once every forced arena chunk tracks and ticks entities.
+         * Starts a sequence once every arena chunk tracks and ticks entities.
          *
-         * <p>{@code setBlockAndUpdate} loads each chunk synchronously, so the blocks are usable at once, but
-         * vanilla hands the chunk's entity-section promotion to a later main-thread task
+         * <p>The arena's chunks are FULL when it is claimed, or loaded by its floor, so the blocks are usable at once, but
+         * vanilla hands a chunk's entity-section promotion to a later main-thread task
          * ({@code ChunkHolder.scheduleFullChunkPromotion}). An entity spawned before that task runs sits in a
          * hidden section: it does not tick and {@code ENTITY_LOAD} fires only when the chunk is promoted. Tests
          * that spawn projectiles or record them through {@code ENTITY_LOAD} must start from here rather than in
@@ -513,7 +506,7 @@ public final class MonsterSkillsGameTest {
          */
         net.minecraft.gametest.framework.GameTestSequence ready() {
             return test.startSequence().thenWaitUntil(() -> {
-                for (var chunk : forced) test.assertTrue(level.isPositionEntityTicking(chunk.getMiddleBlockPosition((int) center.y)),
+                for (var chunk : arena.chunks()) test.assertTrue(level.isPositionEntityTicking(chunk.getMiddleBlockPosition((int) center.y)),
                         "Arena chunk " + chunk + " tracks and ticks entities");
             });
         }
@@ -549,8 +542,8 @@ public final class MonsterSkillsGameTest {
             ((MonsterLivingAccessor)target).hardrush$detectEquipmentUpdates();
         }
         @Override public void close() {
+            // The arena's chunks are released when the test ends.
             for (var player : players) { MonsterRoles.clear(player); clients.get(player.getUUID()).close(); }
-            for (var chunk : forced) level.setChunkForced(chunk.x(), chunk.z(), false);
         }
     }
 }

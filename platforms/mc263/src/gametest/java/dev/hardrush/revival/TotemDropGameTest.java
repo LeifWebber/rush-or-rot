@@ -8,6 +8,7 @@ import dev.hardrush.core.combat.CombatOrigin;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
+import dev.hardrush.gametest.TestArenas;
 import dev.hardrush.gametest.TestClients;
 import dev.hardrush.gametest.TestTeardown;
 import dev.hardrush.notice.Notices;
@@ -18,7 +19,6 @@ import dev.hardrush.round.RoundSession;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -62,7 +62,6 @@ import net.minecraft.world.scores.TeamColor;
  * configured per server and its patrol sweeps every loaded world. {@code -PhardrushTotemDrops=true} runs it alone.
  */
 public final class TotemDropGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
     /** {@code ItemEntity.INFINITE_LIFETIME}, the age {@code setUnlimitedLifetime} fixes. */
     private static final int UNLIMITED_LIFETIME = -32768;
 
@@ -357,8 +356,10 @@ public final class TotemDropGameTest {
             test.assertTrue(((net.minecraft.world.entity.animal.allay.Allay) f.keep.get(2)).getInventory().isEmpty(), "The allay did not take it");
             test.assertTrue(f.registered.get(3).getY() >= f.base.getY() - 1, "In lava it floats instead of burning");
 
-            // Known by token only: a chunk unload replaces the entity object.
-            var far = f.base.offset(2000, 0, 0);
+            // Known by token only: a chunk unload replaces the entity object. This test forces and releases the far chunk
+            // itself, since unloading it is what it checks; it lies south of the arena, off the arena band, where no
+            // arena's or advance ticket would keep it loaded.
+            var far = f.base.offset(0, 0, 2000);
             f.level.setChunkForced(far.getX() >> 4, far.getZ() >> 4, true);
             f.level.setBlockAndUpdate(far.below(), Blocks.STONE.defaultBlockState());
             refs.reload = f.registered(s, Vec3.atBottomCenterOf(far));
@@ -366,7 +367,7 @@ public final class TotemDropGameTest {
             refs.traveller = f.registered(s, Vec3.atBottomCenterOf(f.base.offset(-2, 0, 8)));
             f.level.setChunkForced(far.getX() >> 4, far.getZ() >> 4, false);
         }).thenWaitUntil(() -> require(refs.reload.isRemoved(), "the far chunk unloads")).thenExecute(() -> {
-            var far = f.base.offset(2000, 0, 0);
+            var far = f.base.offset(0, 0, 2000);
             f.level.setChunkForced(far.getX() >> 4, far.getZ() >> 4, true);
         }).thenWaitUntil(() -> require(!f.drops(refs.reloadToken).isEmpty(), "the far chunk loads again")).thenExecute(() -> {
             var reloaded = only(test, f.drops(refs.reloadToken), "Reloaded drop");
@@ -379,10 +380,11 @@ public final class TotemDropGameTest {
             reloaded.playerTouch(human.player);
             test.assertValueEqual(s.requests, asked + 1, "Asked after a reload (age " + reloaded.getAge() + ")");
             test.assertTrue(reloaded.isRemoved() && s.players.get(human.id()).revivalCharges() == 2, "Taken after a reload");
-            var far = f.base.offset(2000, 0, 0);
+            var far = f.base.offset(0, 0, 2000);
             f.level.setChunkForced(far.getX() >> 4, far.getZ() >> 4, false);
 
-            // Through the nether and back: two new objects, the same token, still takeable.
+            // Through the nether and back: two new objects, the same token, still takeable. The scaled spot lies far west of
+            // the nether's arena band, which starts at the same x as the overworld's.
             var nether = f.server.getLevel(Level.NETHER);
             var there = new BlockPos(f.base.getX() / 8, 100, f.base.getZ() / 8);
             nether.setChunkForced(there.getX() >> 4, there.getZ() >> 4, true);
@@ -852,8 +854,8 @@ public final class TotemDropGameTest {
     private static final class Fixture {
         final ServerLevel level;
         final MinecraftServer server;
+        final TestArenas.Arena arena;
         final BlockPos base;
-        final int arena = ARENAS.getAndIncrement();
         final List<Client> clients = new ArrayList<>();
         final List<ItemEntity> registered = new ArrayList<>();
         List<Object> keep = List.of();
@@ -861,18 +863,16 @@ public final class TotemDropGameTest {
         Fixture(GameTestHelper test) {
             level = test.getLevel();
             server = level.getServer();
-            base = new BlockPos(40000 + arena * 64, 150, 3000);
-            level.setChunkForced(base.getX() >> 4, base.getZ() >> 4, true);
-            for (int dx = -12; dx <= 12; dx++) for (int dz = -12; dz <= 12; dz++) {
-                level.setBlockAndUpdate(base.offset(dx, -1, dz), Blocks.SMOOTH_STONE.defaultBlockState());
-                for (int dy = 0; dy < 4; dy++) level.setBlockAndUpdate(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
-            }
-            for (int cx = -1; cx <= 1; cx++) for (int cz = -1; cz <= 1; cz++)
-                level.setChunkForced((base.getX() >> 4) + cx, (base.getZ() >> 4) + cz, true);
+            // A 25 × 25 floor whose east edge (x = 12) the falls are judged against; the box runs on to the column the
+            // test opens to the void at x = 20. Mobs, carts and drops stay on the floor, and the one blast (power 3, no
+            // block damage) is well inside the default clearance.
+            arena = TestArenas.claim(test, TestArenas.Arena.Spec.box(-12, 20, -12, 12).floor(TestArenas.Arena.Spec.DEFAULT_FLOOR_Y, null));
+            arena.fill(new BlockPos(-12, -1, -12), new BlockPos(12, -1, 12), Blocks.SMOOTH_STONE.defaultBlockState());
+            base = arena.origin();
         }
 
         Client client(String tag) {
-            var profile = new GameProfile(UUID.randomUUID(), "HRDrop" + tag + arena);
+            var profile = new GameProfile(UUID.randomUUID(), "HRDrop" + tag + arena.id());
             var bars = new ArrayList<String>();
             var chat = new ArrayList<String>();
             var teams = new ArrayList<ClientboundSetPlayerTeamPacket>();
@@ -890,7 +890,7 @@ public final class TotemDropGameTest {
             return client;
         }
 
-        void awaitArena() { require(level.isPositionEntityTicking(base), "the arena simulates entities"); }
+        void awaitArena() { require(arena.entitiesTicking(), "the arena simulates entities"); }
 
         List<ItemEntity> drops(UUID token) {
             var found = new ArrayList<ItemEntity>();
@@ -938,8 +938,6 @@ public final class TotemDropGameTest {
                 if (current != null) server.getPlayerList().remove(current);
                 c.channel().finishAndReleaseAll();
             }
-            for (int cx = -1; cx <= 1; cx++) for (int cz = -1; cz <= 1; cz++)
-                level.setChunkForced((base.getX() >> 4) + cx, (base.getZ() >> 4) + cz, false);
         }
     }
 

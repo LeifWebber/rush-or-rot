@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import dev.hardrush.HardRushProperties;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
+import dev.hardrush.gametest.TestArenas;
 import dev.hardrush.gametest.TestClients;
 import dev.hardrush.gametest.TestTeardown;
 import dev.hardrush.notice.Notices;
@@ -61,12 +62,11 @@ import net.minecraft.world.phys.Vec3;
  * their holder (2.7). Runs in the default headless storage; {@code -PhardrushRevivalTotems=true} runs it alone.
  */
 public final class RevivalTotemGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
     private static final String HUMAN_USAGE = "拿在手上阵亡时原地复生，消耗 1 个";
     /**
-     * The tick budget covers the wait for the far arena to generate and simulate entities: a test server ticks as fast as
-     * it can while idle, so 200 ticks can pass in about two seconds, before the asynchronous worldgen of a fresh chunk at
-     * x = 30000 finishes. The same budget as the totem drop and save fixtures, which wait for their arenas alike.
+     * The tick budget covers the wait for the arena to simulate entities: its chunks may still be loading when it is
+     * claimed, and a test server ticks as fast as it can while idle, so 200 ticks can pass in about two seconds. The same
+     * budget as the totem drop and save fixtures, which wait for their arenas alike.
      */
     private static final int MAX_TICKS = 1200;
 
@@ -356,19 +356,19 @@ public final class RevivalTotemGameTest {
         final GameProfile profile;
         final EmbeddedChannel channel;
         final RecordingConnection connection = new RecordingConnection();
+        final TestArenas.Arena arena;
         final BlockPos base;
         ServerPlayer player;
 
         Fixture(GameTestHelper test) {
             level = test.getLevel();
             server = level.getServer();
-            base = new BlockPos(30000 + ARENAS.getAndIncrement() * 64, 150, 3000);
-            level.setChunkForced(base.getX() >> 4, base.getZ() >> 4, true);
-            for (int dx = -5; dx <= 5; dx++) for (int dz = -5; dz <= 5; dz++) {
-                level.setBlockAndUpdate(base.offset(dx, -1, dz), Blocks.SMOOTH_STONE.defaultBlockState());
-                for (int dy = 0; dy < 3; dy++) level.setBlockAndUpdate(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
-            }
-            profile = new GameProfile(UUID.randomUUID(), "HRTotem" + ARENAS.get());
+            // An 11 × 11 floor. assertNoFloorTotem looks 16 blocks round the center for totem stacks: 16 blocks of
+            // clearance keep every other arena's box 21 blocks off, so a stack must stray 5 blocks off another floor to
+            // be mistaken for one of these.
+            arena = TestArenas.claim(test, TestArenas.Arena.Spec.square(5).clearance(16));
+            base = arena.origin();
+            profile = new GameProfile(UUID.randomUUID(), "HRTotem" + arena.id());
             player = new ServerPlayer(server, level, profile, TestClients.information());
             channel = new EmbeddedChannel(connection);
             dev.hardrush.gametest.UnmanagedProfileFixtures.run(() -> server.getPlayerList().placeNewPlayer(connection, player,
@@ -378,9 +378,9 @@ public final class RevivalTotemGameTest {
             player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
         }
 
-        /** Floor stacks and the fixture entities are only visible once the forced arena simulates entities. */
+        /** Floor stacks and the fixture entities are only visible once the arena simulates entities. */
         void awaitArena() {
-            if (!level.isPositionEntityTicking(base)) throw new net.minecraft.gametest.framework.GameTestAssertException(
+            if (!arena.entitiesTicking()) throw new net.minecraft.gametest.framework.GameTestAssertException(
                     net.minecraft.network.chat.Component.literal("The arena is not entity ticking yet"), 0);
         }
 
@@ -404,7 +404,6 @@ public final class RevivalTotemGameTest {
             var current = server.getPlayerList().getPlayer(profile.id());
             if (current != null) server.getPlayerList().remove(current);
             channel.finishAndReleaseAll();
-            level.setChunkForced(base.getX() >> 4, base.getZ() >> 4, false);
         }
     }
 

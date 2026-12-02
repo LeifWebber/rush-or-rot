@@ -2,6 +2,6 @@
   "required": true,
   "package": "dev.hardrush.gametest.mixin",
   "compatibilityLevel": "JAVA_25",
-  "mixins": ["UnmanagedMockPlayerMixin", "MockPlayerClientMixin", "UnmanagedProfileLoginMixin", "RegressionCombatClockMixin", "AvoidEntityGoalAccessor", "AwaitingTeleportAccessor", "GameTestInfoFirstFailureMixin", "GameTestSequenceStopMixin", "GameTestHelperAccessor", "TestClientConnectionTickMixin", "GameTestServerChunkWritesMixin"],
+  "mixins": ["UnmanagedMockPlayerMixin", "MockPlayerClientMixin", "UnmanagedProfileLoginMixin", "RegressionCombatClockMixin", "AvoidEntityGoalAccessor", "AwaitingTeleportAccessor", "GameTestInfoFirstFailureMixin", "GameTestSequenceStopMixin", "GameTestHelperAccessor", "TestClientConnectionTickMixin", "GameTestServerChunkWritesMixin", "GameTestRunnerAccessor", "PathTypeCacheAccessor", "GameTestRunnerArenaGateMixin"],
   "injectors": {"defaultRequire": 1}
 }

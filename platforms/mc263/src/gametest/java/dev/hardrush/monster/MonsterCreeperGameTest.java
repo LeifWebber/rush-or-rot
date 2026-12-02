@@ -8,9 +8,9 @@ import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
 import dev.hardrush.combat.CombatRuntime;
 import dev.hardrush.combat.MonsterCombatRuntime;
+import dev.hardrush.gametest.TestArenas;
 import dev.hardrush.gametest.TestClient;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -31,7 +31,6 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.gamerules.GameRules;
@@ -39,8 +38,6 @@ import net.minecraft.world.phys.Vec3;
 
 /** Native-server coverage; the visual swell interpolation still needs human client acceptance. */
 public final class MonsterCreeperGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
-
     @GameTest(maxTicks = 200)
     public void heldIgniterMovesBetweenHandsAndReleaseReversesNativeSwell(GameTestHelper test) {
         var f = new Fixture(test, 2);
@@ -456,26 +453,22 @@ public final class MonsterCreeperGameTest {
         final Vec3 center;
         final List<ServerPlayer> players = new ArrayList<>();
         final List<TestClient> clients = new ArrayList<>();
-        final List<ChunkPos> forced = new ArrayList<>();
+        final TestArenas.Arena arena;
         final List<CombatEvent> events = new ArrayList<>();
         final Map<UUID, Participant> participants = new HashMap<>();
         final ServerPlayer owner;
         UUID round = UUID.randomUUID();
 
         Fixture(GameTestHelper test, int count) {
-            level = test.getLevel(); center = new Vec3(60000 + ARENAS.getAndIncrement() * 128 + .5, 150, .5);
-            var root = new ChunkPos((int)Math.floor(center.x) >> 4, (int)Math.floor(center.z) >> 4);
-            for (int dx = -2; dx <= 4; dx++) for (int dz = -2; dz <= 2; dz++) {
-                var chunk = new ChunkPos(root.x() + dx, root.z() + dz);
-                level.setChunkForced(chunk.x(), chunk.z(), true); forced.add(chunk);
-            }
-            for (int dx = -10; dx <= count * 24; dx++) for (int dz = -10; dz <= 10; dz++) {
-                var pos = BlockPos.containing(center).offset(dx, 0, dz);
-                level.setBlockAndUpdate(pos.below(), Blocks.SMOOTH_STONE.defaultBlockState());
-                for (int y = 0; y < 5; y++) level.setBlockAndUpdate(pos.above(y), Blocks.AIR.defaultBlockState());
-            }
+            level = test.getLevel();
+            // Players stand 24 blocks apart along +x on a smooth stone floor at y = 149. close() discards every
+            // non-player entity within 20 blocks of the owner, and blasts and knockback carry drops and players off
+            // the floor; 32 blocks of clearance keep all of that inside this arena's ticking chunks and away from
+            // every other arena's box.
+            arena = TestArenas.claim(test, TestArenas.Arena.Spec.box(-10, count * 24, -10, 10).clearance(32));
+            center = arena.center();
             for (int index = 0; index < count; index++) {
-                var profile = new GameProfile(UUID.randomUUID(), "HRCreep" + ARENAS.get() + index);
+                var profile = new GameProfile(UUID.randomUUID(), "HRCreep" + arena.id() + "_" + index);
                 var client = new TestClient(level.getServer(), profile); clients.add(client);
                 var player = client.place(level);
                 player.teleportTo(center.x + index * 24, center.y, center.z);
@@ -516,9 +509,8 @@ public final class MonsterCreeperGameTest {
         }
 
         @Override public void close() {
-            level.getEntities((Entity)null, owner.getBoundingBox().inflate(20), entity -> !(entity instanceof ServerPlayer)).forEach(Entity::discard);
+            // The arena sweeps what the blasts left (drops, clouds, mobs) and releases its chunks when the test ends.
             for (var client : clients) { MonsterRoles.clear(client.player()); client.close(); }
-            for (var chunk : forced) level.setChunkForced(chunk.x(), chunk.z(), false);
         }
     }
 

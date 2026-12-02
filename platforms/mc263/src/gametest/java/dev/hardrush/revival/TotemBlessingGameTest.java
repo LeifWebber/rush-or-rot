@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import dev.hardrush.HardRushProperties;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
+import dev.hardrush.gametest.TestArenas;
 import dev.hardrush.gametest.TestClients;
 import dev.hardrush.gametest.TestProperties;
 import dev.hardrush.gametest.TestTeardown;
@@ -11,7 +12,6 @@ import dev.hardrush.revival.TotemProjection.Identity;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -35,7 +35,6 @@ import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -45,7 +44,6 @@ import net.minecraft.world.phys.Vec3;
  * JVM: {@code -PhardrushTotemBlessing=true}. The item test touches no binding and also runs in the baseline.
  */
 public final class TotemBlessingGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
     private static final int MAX_TICKS = 1200;
 
     @GameTest(maxTicks = 100)
@@ -197,6 +195,7 @@ public final class TotemBlessingGameTest {
     private static final class Fixture {
         final ServerLevel level;
         final MinecraftServer server;
+        final TestArenas.Arena arena;
         final BlockPos base;
         final List<ServerPlayer> players = new ArrayList<>();
         final List<EmbeddedChannel> channels = new ArrayList<>();
@@ -204,21 +203,18 @@ public final class TotemBlessingGameTest {
         Fixture(GameTestHelper test) {
             level = test.getLevel();
             server = level.getServer();
-            base = new BlockPos(36000 + ARENAS.getAndIncrement() * 64, 150, 3000);
-            level.setChunkForced(base.getX() >> 4, base.getZ() >> 4, true);
-            for (int dx = -5; dx <= 5; dx++) for (int dz = -5; dz <= 5; dz++) {
-                level.setBlockAndUpdate(base.offset(dx, -1, dz), Blocks.SMOOTH_STONE.defaultBlockState());
-                for (int dy = 0; dy < 3; dy++) level.setBlockAndUpdate(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
-            }
+            // Two players 2 blocks apart on an 11 × 11 floor; nothing here leaves it.
+            arena = TestArenas.claim(test, TestArenas.Arena.Spec.square(5));
+            base = arena.origin();
         }
 
         void awaitArena() {
-            if (!level.isPositionEntityTicking(base)) throw new net.minecraft.gametest.framework.GameTestAssertException(
+            if (!arena.entitiesTicking()) throw new net.minecraft.gametest.framework.GameTestAssertException(
                     net.minecraft.network.chat.Component.literal("The arena is not entity ticking yet"), 0);
         }
 
         ServerPlayer join(String name) {
-            var profile = new GameProfile(UUID.randomUUID(), name + ARENAS.get());
+            var profile = new GameProfile(UUID.randomUUID(), name + arena.id());
             var player = new ServerPlayer(server, level, profile, TestClients.information());
             var connection = new SilentConnection();
             channels.add(new EmbeddedChannel(connection));
@@ -245,7 +241,6 @@ public final class TotemBlessingGameTest {
                 if (current != null) server.getPlayerList().remove(current);
             }
             for (var channel : channels) channel.finishAndReleaseAll();
-            level.setChunkForced(base.getX() >> 4, base.getZ() >> 4, false);
         }
     }
 

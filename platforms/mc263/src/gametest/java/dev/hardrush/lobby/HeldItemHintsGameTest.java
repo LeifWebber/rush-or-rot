@@ -2,15 +2,14 @@ package dev.hardrush.lobby;
 
 import com.mojang.authlib.GameProfile;
 import dev.hardrush.core.lobby.LobbyHints;
+import dev.hardrush.gametest.TestArenas;
 import dev.hardrush.gametest.TestClient;
 import dev.hardrush.gametest.TestTeardown;
 import dev.hardrush.monster.MonsterRoles;
 import dev.hardrush.notice.Notices;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
@@ -19,7 +18,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -28,7 +26,6 @@ import net.minecraft.world.phys.Vec3;
  * a manual check.
  */
 public final class HeldItemHintsGameTest {
-    private static final AtomicInteger ARENAS = new AtomicInteger();
     private static final String IGNITER = "按住右键引爆 · 中途松开取消";
 
     @GameTest(maxTicks = 100)
@@ -99,14 +96,12 @@ public final class HeldItemHintsGameTest {
 
         Fixture(GameTestHelper test) {
             level = test.getLevel();
-            center = new Vec3(-20000 - ARENAS.getAndIncrement() * 64 + .5, 150, .5);
-            var chunk = new net.minecraft.world.level.ChunkPos((int) Math.floor(center.x) >> 4, 0);
-            level.setChunkForced(chunk.x(), chunk.z(), true);
-            for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
-                var pos = BlockPos.containing(center).offset(dx, 0, dz);
-                level.setBlockAndUpdate(pos.below(), Blocks.SMOOTH_STONE.defaultBlockState());
-            }
-            var profile = new GameProfile(UUID.randomUUID(), "HRHeld" + ARENAS.get());
+            // A 5 × 5 floor for one player. The skeleton volley's arrows, loosed level at full power from the eye, sink
+            // below the floor's height within about 21 blocks; 24 blocks of clearance keep any other arena's players
+            // out of their path.
+            var arena = TestArenas.claim(test, TestArenas.Arena.Spec.square(2).clearance(24));
+            center = arena.center();
+            var profile = new GameProfile(UUID.randomUUID(), "HRHeld" + arena.id());
             client = new TestClient(level.getServer(), profile);
             player = client.place(level);
             player.teleportTo(center.x, center.y, center.z);
@@ -126,7 +121,6 @@ public final class HeldItemHintsGameTest {
         void close() {
             MonsterRoles.clear(player);
             client.close();
-            level.setChunkForced((int) Math.floor(center.x) >> 4, 0, false);
         }
     }
 
