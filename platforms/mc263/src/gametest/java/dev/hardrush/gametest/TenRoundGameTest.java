@@ -114,8 +114,11 @@ public final class TenRoundGameTest {
                         && f.profiles.isReady(f.first.profile.id(), f.round()) && f.profiles.isReady(f.offline.profile.id(), f.round()), "Winner in the pool rotates once"))
                 .thenExecute(() -> {
                     test.assertValueEqual(f.worlds.state(), RoundWorldBundle.State.CLOSED, "Pool return closes native world IO");
-                    test.assertTrue(f.first.player.getItemBySlot(EquipmentSlot.CHEST).isEmpty()
-                            && !f.first.player.getInventory().contains(stack -> stack.is(Items.FIREWORK_ROCKET)), "No kit crosses into next round");
+                    // The winner stands in camp wearing the camp's honours (#130); the celebration's own kit is gone.
+                    var chest = f.first.player.getItemBySlot(EquipmentSlot.CHEST);
+                    test.assertTrue((chest.isEmpty() || dev.hardrush.lobby.CampHonours.is(chest))
+                            && !f.first.player.getInventory().contains(stack -> (stack.is(Items.FIREWORK_ROCKET) || stack.is(Items.ELYTRA))
+                                    && !dev.hardrush.lobby.CampHonours.is(stack)), "No kit crosses into next round: " + chest);
                     test.assertFalse(f.offline.player.isSpectator(), "Spectators return as lobby bodies");
                 });
         f.celebrationRound(sequence, true);
@@ -466,7 +469,9 @@ public final class TenRoundGameTest {
         }
 
         void fresh(Actor actor) {
-            test.assertFalse(actor.player.getInventory().contains(stack -> !stack.isEmpty() && !WrittenBookPort.isHistoryBook(stack)), "Cross-round ordinary inventory is empty");
+            // The camp's honours (a past winner's elytra and rocket, #130) are the camp's, not carried over from the round.
+            test.assertFalse(actor.player.getInventory().contains(stack -> !stack.isEmpty() && !WrittenBookPort.isHistoryBook(stack)
+                    && !dev.hardrush.lobby.CampHonours.is(stack)), "Cross-round ordinary inventory is empty: " + actor.player.getInventory().getNonEquipmentItems());
             test.assertTrue(actor.player.getEnderChestInventory().isEmpty(), "Cross-round ender inventory is empty");
             test.assertTrue(actor.player.getActiveEffects().isEmpty() && actor.player.totalExperience == 0, "Cross-round effects and XP are cleared");
             test.assertTrue(actor.player.getRespawnConfig() == null, "Cross-round bed or anchor binding is cleared");
