@@ -173,7 +173,6 @@ public final class LobbyInteractions {
         var service = SERVICES.get(server); if (service == null) return;
         service.synchronizeRound(); service.projections.tick(); service.roleModels.tick(server);
         dev.hardrush.lobby.LobbyMenus.tick(server);
-        dev.hardrush.record.HistoryLibrary.tick(server);
         // Quarantine skips vanilla player doTick, including container invalidation. Still enforce contexts.
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
             if (dev.hardrush.player.PlayerProfiles.simulationFrozen(player)

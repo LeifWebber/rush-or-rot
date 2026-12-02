@@ -7,7 +7,7 @@ import dev.hardrush.core.round.*;
 import dev.hardrush.round.*;
 import dev.hardrush.lobby.*;
 import dev.hardrush.player.PlayerProfiles;
-import dev.hardrush.record.HistoryLibrary;
+import dev.hardrush.record.HistoryDialog;
 import dev.hardrush.world.*;
 import dev.hardrush.celebration.CelebrationRuntime;
 import dev.hardrush.lobby.ButtonMenu;
@@ -17,11 +17,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.network.HashedStack;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.*;
 
 /** Twenty native embedded connections; protocol/state checks, never graphical/performance acceptance. */
@@ -122,7 +120,8 @@ public final class StabilizationGameTest {
         RoundWorldBundle oldWorlds;
         final Set<Integer> ids=new HashSet<>();
         final List<LobbyProjections.Target> targets=new ArrayList<>();
-        final List<Object> closedViews=new ArrayList<>();
+        /** Dialogs each peer had been shown when it closed the desk with its read still in flight. */
+        final Map<UUID,Integer> closedAt=new HashMap<>();
         State(LobbyRuntimeGameTest.Fixture f,FullFlowGameTest.State scene,List<LobbyRuntimeGameTest.Fixture.Peer> peers,GameTestHelper test){
             this.f=f;this.scene=scene;this.peers=peers;this.test=test;
             // Isolated projection stress dataset only, not core participants or played lives.
@@ -131,25 +130,26 @@ public final class StabilizationGameTest {
         Object field(Object owner,String name){try{var field=owner.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(owner);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
         int size(Object container){return container instanceof Map<?,?> map?map.size():((java.util.Collection<?>)container).size();}
         Object service(Class<?> type,String name){try{var field=type.getDeclaredField(name);field.setAccessible(true);return ((Map<?,?>)field.get(null)).get(f.server);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
-        Map<?,?> views(){return (Map<?,?>)field(service(HistoryLibrary.class,"SERVICES"),"views");}
+        /** The history desk's reads still in flight, by player. */
+        Map<?,?> views(){try{var field=HistoryDialog.class.getDeclaredField("PENDING");field.setAccessible(true);return (Map<?,?>)field.get(null);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
         void libraryCloseWhileLoading(){
-            closedViews.clear();
+            closedAt.clear();
             for(var peer:peers)if(peer.current()!=null){
-                scene.facility(peer.player,LobbyFunction.HISTORY);
-                var view=views().get(peer.profile.id());
-                // A read that finished while the main thread was descheduled fills the page as it opens; only a page
-                // still loading at close is one that late IO could update.
-                if(firstLabel(view).equals(LOADING))closedViews.add(view);
-                peer.player.connection.handleContainerClose(new ServerboundContainerClosePacket(peer.player.containerMenu.containerId));
+                scene.desk(peer.player,peer.client);
+                // Answers arrive on a later server task, so the read is still in flight here (unless the bounded query
+                // queue refused it at once, which answers with the retry page before the close).
+                // The close button and Escape both send this.
+                peer.player.connection.handleCustomClickAction(new net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket(
+                        dev.hardrush.dialog.DialogClicks.id("history","close"),Optional.empty()));
+                closedAt.put(peer.profile.id(),FullFlowGameTest.State.dialogs(peer.client).size());
             }
             drain=f.session.history(1,0);
         }
         void assertClosedLibrary(){
-            test.assertValueEqual(views().size(),0,"Closed history pages release owner/selected history");
-            for(var v:closedViews)test.assertValueEqual(firstLabel(v),LOADING,"Late IO cannot update a closed page");
+            test.assertValueEqual(views().size(),0,"Closed desks release every read in flight");
+            for(var peer:peers)if(closedAt.containsKey(peer.profile.id()))
+                test.assertValueEqual(FullFlowGameTest.State.dialogs(peer.client).size(),closedAt.get(peer.profile.id()),"Late IO cannot reopen a closed desk");
         }
-        static final String LOADING="正在翻阅记录……";
-        @SuppressWarnings("unchecked") String firstLabel(Object view){return ((List<ButtonMenu.Button>)field(view,"buttons")).getFirst().label();}
         void projectionAndMenuCycle(){
             var router=LobbyInteractions.get(f.server).orElseThrow();var projections=router.projections();
             for(var peer:peers){
@@ -160,9 +160,7 @@ public final class StabilizationGameTest {
                 for(var selected:next.entities())test.assertTrue(ids.add(selected.entityId()),"Page replacement allocates new IDs");
                 peer.player.connection.handleInteract(new ServerboundInteractPacket(old.entityId(),InteractionHand.MAIN_HAND,null,false));
                 test.assertValueEqual(router.lastResult(peer.player).orElseThrow(),LobbyInteractions.Result.UNREGISTERED,"Late entity packet is unregistered");
-                scene.facility(peer.player,LobbyFunction.HISTORY);
-                var m=peer.player.containerMenu;
-                peer.player.connection.handleContainerClick(new ServerboundContainerClickPacket(m.containerId,m.getStateId(),(short)0,(byte)0,ContainerInput.PICKUP,new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(),HashedStack.EMPTY));
+                scene.desk(peer.player,peer.client);
             }
             test.assertValueEqual(((Map<?,?>)field(projections,"pages")).size(),20,"Exactly one page per native observer");
             for(var page:((Map<?,?>)field(projections,"pages")).values())test.assertValueEqual(((Map<?,?>)field(page,"models")).size(),20,"Only current page models retained");
@@ -178,7 +176,7 @@ public final class StabilizationGameTest {
         }
         void assertUiReleased(int online){
             var router=LobbyInteractions.get(f.server).orElseThrow();
-            test.assertValueEqual(views().size(),0,"No retained library pages");
+            test.assertValueEqual(views().size(),0,"No retained history desk reads");
             test.assertValueEqual(((Map<?,?>)field(field(service(LobbyMenus.class,"BINDINGS"),"throttle"),"clickTimes")).size(),0,"Expired menu throttle UUIDs released");
             test.assertTrue(((Map<?,?>)field(router,"hints")).size()<=online,"Hints retain current connections only");
             test.assertTrue(((Map<?,?>)field(router.projections(),"pages")).size()<=online,"Projection owners bounded by current connections");

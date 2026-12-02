@@ -151,7 +151,6 @@ public final class RoundRuntime {
             dev.hardrush.participation.ParticipationControl.configure(server, session, profiles);
             dev.hardrush.observe.Observation.configure(server, session, profiles);
             LobbyRuntime.configure(server, session, profiles, () -> WORLDS.get(server));
-            dev.hardrush.record.HistoryLibrary.configure(server, session);
             dev.hardrush.lobby.HumanEntry.configure(server, session, profiles, () -> WORLDS.get(server));
             CelebrationRuntime.configure(server, session, profiles, () -> WORLDS.get(server));
             dev.hardrush.pact.DuskPactRuntime.configure(server, new dev.hardrush.pact.DuskPactRuntime.Access() {
@@ -411,7 +410,6 @@ public final class RoundRuntime {
             CelebrationRuntime.disconnected(player);
             dev.hardrush.observe.Observation.disconnected(player);
             LobbyRuntime.disconnected(player);
-            dev.hardrush.record.HistoryLibrary.disconnected(player);
             dev.hardrush.lobby.HumanEntry.disconnected(player);
             dev.hardrush.lobby.RevivalAltar.disconnected(player);
             dev.hardrush.notice.StatusBars.forget(player);
@@ -555,7 +553,6 @@ public final class RoundRuntime {
             dev.hardrush.storage.FullCheckpointRuntime.close(server);
             ProtectionRuntime.unconfigure(server);
             LobbyRuntime.unconfigure(server);
-            dev.hardrush.record.HistoryLibrary.close(server);
             var tab = TABS.get(server); if (tab != null) tab.close();
             dev.hardrush.lobby.PlayerFeedback.close(server);
             dev.hardrush.hunt.HuntBossBars.close(server);
@@ -593,6 +590,7 @@ public final class RoundRuntime {
                         // Operator entries live under /hardrush admin only (docs/plan/管理员命令与面板.md 2).
                         .then(Commands.literal("unready").executes(context -> ready(context.getSource(), false)))));
         dev.hardrush.admin.AdminPanel.install(ADMIN, SESSIONS::get);
+        dev.hardrush.record.HistoryDialog.install(SESSIONS::get);
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(ADMIN.attach(Commands.literal("hardrush"))));
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> dispatcher.register(
@@ -827,18 +825,13 @@ public final class RoundRuntime {
         });
     }
 
-    public static void readOwnedBook(ServerPlayer player) {
-        if (!canReceiveBook(player)) { dev.hardrush.notice.Notices.refuse(player, "现在还不能读书，稍等片刻"); return; }
-        player.closeContainer();
-        if (!BookReader.open(player, -1)) dev.hardrush.notice.Notices.refuse(player, "背包里没有战绩书 · 可在书屋领取");
-    }
     private static int readBook(CommandSourceStack source, int slot) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         var player = source.getPlayerOrException();
         if (!canReceiveBook(player)) {
             source.sendFailure(Component.literal("档案核验完成后可读取历史书。")); return 0;
         }
         if (!BookReader.open(player, slot)) {
-            source.sendFailure(Component.literal("指定格位没有历史书。请到书屋选择轮次领取。")); return 0;
+            source.sendFailure(Component.literal("指定格位没有历史书。请到营地的战绩台选择轮次领取。")); return 0;
         }
         return 1;
     }
@@ -959,7 +952,7 @@ public final class RoundRuntime {
             case INVALID_VOLUME -> "这一轮没有第 " + dev.hardrush.notice.Notices.key(volume) + " 卷";
             case NO_HISTORY -> "这一轮还没有战绩";
             case BUSY -> "正在取书，稍等片刻";
-            case STALE_SCOPE -> "书屋的记录有更新，重新打开再领";
+            case STALE_SCOPE -> "战绩台的记录有更新，重新打开再领";
             case RETRYABLE_FAILURE -> "没能领到战绩书，稍后再试";
         });
     }

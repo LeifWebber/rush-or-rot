@@ -1,25 +1,33 @@
 package dev.hardrush.core.record;
 
-import dev.hardrush.core.book.SafeBookText;
+import dev.hardrush.core.config.Difficulty;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.RoundResult;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 
 /**
- * Player wording of the history library (docs/plan/玩家消息文案.md, N2). Identifiers, reason codes, fingerprints and
- * milliseconds stay in {@code HistoryQueries}, which serves the operator commands.
+ * Player wording of the records (docs/plan/玩家消息文案.md, N2): the camp's history desk, the TAB list and the
+ * history books. Identifiers, reason codes, fingerprints and raw milliseconds stay in {@code HistoryQueries}, which
+ * serves the operator commands.
  */
 public final class LibraryText {
     private LibraryText() {}
 
-    /** Elapsed time as players read it: {@code h:mm:ss}. */
+    /** Elapsed time as players read it at a glance: {@code h:mm:ss}. */
     public static String clock(long millis) {
         if (millis < 0) throw new IllegalArgumentException("Negative duration");
         long seconds = millis / 1000;
         return String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    }
+
+    /**
+     * A recorded time to the millisecond, {@code h:mm:ss.SSS}: board places compare whole milliseconds, so two times
+     * that rank apart never read the same.
+     */
+    public static String precise(long millis) {
+        if (millis < 0) throw new IllegalArgumentException("Negative duration");
+        return clock(millis) + String.format(Locale.ROOT, ".%03d", millis % 1000);
     }
 
     public static String mode(GameMode mode) { return mode == GameMode.NORMAL ? "普通模式" : "极限挑战"; }
@@ -28,49 +36,54 @@ public final class LibraryText {
         return switch (result.kind()) { case COMPLETED -> "挑战成功"; case FAILED -> "挑战失败"; case ABORTED -> "本轮已中止"; };
     }
 
-    /** One round in the list: what, how it ended, how long, and whether the time still awaits review. */
-    public static String round(RoundHistory row) {
-        String line = "第 " + row.sequence() + " 轮 · " + mode(row.rules().mode()) + " · " + outcome(row.result());
-        if (row.result().kind() == RoundResult.Kind.ABORTED) return line;
-        return line + " · " + clock(row.challengeMillis())
-                + (row.result().kind() == RoundResult.Kind.COMPLETED && !row.leaderboardEligible() ? "（有待核实）" : "");
+    /** The one-word result of a round in a list. */
+    public static String verdict(RoundResult result) {
+        return switch (result.kind()) { case COMPLETED -> "成功"; case FAILED -> "失败"; case ABORTED -> "中止"; };
     }
 
-    public static List<String> details(RoundHistory row) {
-        var lines = new ArrayList<String>();
-        lines.add(round(row));
-        lines.add(RoundResultText.reason(row.result()));
-        if (row.result().kind() == RoundResult.Kind.COMPLETED)
-            lines.add(row.leaderboardEligible() ? "成绩有效，计入排行榜" : "成绩有待管理员核实，暂不计入排行榜");
-        lines.add("Minecraft " + row.rules().minecraftVersion() + " · " + difficulty(row.rules().difficulty()) + " · 种子 " + row.seed());
-        return List.copyOf(lines);
+    public static String difficulty(Difficulty difficulty) {
+        return switch (difficulty) { case EASY -> "简单"; case NORMAL -> "普通"; case HARD -> "困难"; };
     }
 
-    public static String participant(ParticipantRecord p) {
-        return SafeBookText.literal(p.playerName(), 64) + " · 人类 " + clock(p.humanNanos() / 1_000_000)
-                + " · 阵亡 " + p.deathCount() + " · 复生 " + p.revivalCount() + " · 进度 " + p.advancementCount()
-                + " · 末地 " + (p.firstEndNanos() == null ? "未到达" : clock(p.firstEndNanos() / 1_000_000))
-                + " · 最终" + finalRole(p.finalRole());
-    }
-
-    public static String leader(LeaderboardEntry row) {
-        return "第 " + row.rank() + " 名 · " + SafeBookText.literal(row.playerName(), 64) + " · " + clock(row.challengeMillis())
-                + " · 第 " + row.roundSequence() + " 轮";
-    }
-
-    private static String finalRole(ParticipantRole role) {
+    /** What a participant was when the round ended. */
+    public static String finalRole(ParticipantRole role) {
         return switch (role) {
-            case HUMAN_ACTIVE, HUMAN_RESPAWNING -> "是人类";
-            case MONSTER_LOBBY, MONSTER_DEPLOYED -> "是怪物";
+            case HUMAN_ACTIVE, HUMAN_RESPAWNING -> "人类";
+            case MONSTER_LOBBY, MONSTER_DEPLOYED -> "怪物";
             case WITHDRAWN -> "退出本轮";
             case DISQUALIFIED -> "被取消资格";
             case LOBBY, TRANSITION_PENDING -> "未参赛";
         };
     }
 
-    private static String difficulty(dev.hardrush.core.config.Difficulty difficulty) {
-        return switch (difficulty) {
-            case EASY -> "简单"; case NORMAL -> "普通"; case HARD -> "困难";
+    public static String title(RoundHighlight.Title title) {
+        return switch (title) {
+            case END_PIONEER -> "末地先锋";
+            case DRAGON_SLAYER -> "屠龙功臣";
+            case TOP_HUNTER -> "头号猎手";
+            case NINE_LIVES -> "九死一生";
         };
+    }
+
+    /** What earned the title, from {@link RoundHighlight#value()}. */
+    public static String feat(RoundHighlight highlight) {
+        double value = highlight.value();
+        return switch (highlight.title()) {
+            case END_PIONEER -> "最早进入末地 · " + precise((long) (value / 1_000_000));
+            case DRAGON_SLAYER -> "对末影龙造成 " + String.format(Locale.ROOT, "%.1f", value) + " 点伤害";
+            case TOP_HUNTER -> "以怪物身份击杀人类 " + (long) value + " 次";
+            case NINE_LIVES -> "复生 " + (long) value + " 次";
+        };
+    }
+
+    /** How many pages {@code total} rows fill, {@code size} to a page; an empty list still shows one page. */
+    public static int pages(long total, int size) {
+        if (total < 0 || size < 1) throw new IllegalArgumentException("Invalid page bounds");
+        return (int) Math.max(1, Math.min(Integer.MAX_VALUE, (total + size - 1) / size));
+    }
+
+    /** {@code page} (from 1) moved into the pages {@code total} rows fill. */
+    public static int clampPage(long page, long total, int size) {
+        return (int) Math.max(1, Math.min(page, pages(total, size)));
     }
 }

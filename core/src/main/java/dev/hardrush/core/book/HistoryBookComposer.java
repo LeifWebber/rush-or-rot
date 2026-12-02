@@ -78,7 +78,7 @@ public final class HistoryBookComposer {
                     + "\n进度 " + player.advancementCount() + " · 死亡 " + player.deathCount() + " · 复生 " + player.revivalCount()
                     + "\n末地：" + (player.firstEndNanos() == null ? "未到达" : duration(player.firstEndNanos() / 1_000_000)));
         }
-        paragraphs.add("战绩书屋\n回到营地右键书屋讲台，可以查看各轮结果、参赛名单和排行榜，并领取任意一卷。\n成绩修正后，重新领取即可得到最新版");
+        paragraphs.add("战绩台\n回到营地右键战绩台，可以查看现任冠军、最快通关榜、各轮成绩和参赛名单，并领取任意一卷。\n成绩修正后，重新领取即可得到最新版");
         String title = SafeBookText.literal("HardRush 第" + history.sequence() + "轮 第" + volume + "卷", 32);
         // The native title limit is UTF-16 length, not code points.
         if (title.length() > 32) title = title.substring(0, 32);
@@ -86,12 +86,6 @@ public final class HistoryBookComposer {
                 SafeBookText.paginate(paragraphs));
     }
 
-    public static String duration(long millis) {
-        if (millis < 0) throw new IllegalArgumentException("Negative duration");
-        long seconds = millis / 1_000;
-        return seconds / 3_600 + ":" + two(seconds / 60 % 60) + ":" + two(seconds % 60) + "." + three(millis % 1_000);
-    }
-
-    private static String two(long value) { return value < 10 ? "0" + value : Long.toString(value); }
-    private static String three(long value) { return value < 10 ? "00" + value : value < 100 ? "0" + value : Long.toString(value); }
+    /** To the millisecond, as the history desk shows it. */
+    public static String duration(long millis) { return dev.hardrush.core.record.LibraryText.precise(millis); }
 }
