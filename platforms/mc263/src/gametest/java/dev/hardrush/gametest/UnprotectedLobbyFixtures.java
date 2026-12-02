@@ -11,8 +11,9 @@ public final class UnprotectedLobbyFixtures implements ModInitializer {
             if (Boolean.getBoolean(TestProperties.PARTICIPATION_EXIT)) return;
             if (Boolean.getBoolean(TestProperties.ADMIN_SPECTATOR)) return;
             if (Boolean.getBoolean(TestProperties.PERSONAL_HUNT) || Boolean.getBoolean(TestProperties.LOBBY_FOUNDATION) || Boolean.getBoolean(TestProperties.IDENTITY_RUNTIME) || Boolean.getBoolean(TestProperties.LOBBY_RUNTIME)
-                    || Boolean.getBoolean(TestProperties.WORKSHOP)) return;
-            // The dedicated lobby runtime test retains the production binding. Native protection
+                    || Boolean.getBoolean(TestProperties.WORKSHOP) || Boolean.getBoolean(TestProperties.CAMP_HONOUR)
+                    || Boolean.getBoolean(TestProperties.CAMP_HONOUR_DISPLAY)) return;
+            // The dedicated lobby runtime and camp honour tests retain the production binding. Native protection
             // fixtures install their own protected levels; unmanaged fixtures do not participate in the protected lobby lifecycle.
             ProtectionRuntime.configure(server, level -> false);
         });

@@ -39,6 +39,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.projectile.FireworkRocketEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.DyeColor;
@@ -66,7 +67,7 @@ public final class CampHonourGameTest {
         var f = new Fixture(test);
         TestTeardown.atEnd(test, f::close);
         test.onEachTick(() -> { if (f.clock != null) f.clock.accumulateAndGet(System.nanoTime(), Math::max); });
-        var refs = new Object() { FireworkRocketEntity rocket; float health; int packets; ServerPlayer dead; };
+        var refs = new Object() { FireworkRocketEntity rocket; float health; int packets; ServerPlayer dead; ArmorStand stand; };
         // A champion who has won twice, a past winner, and someone who has never won.
         var first = new HonourRoll(Map.of(f.a.id(), 2L, f.b.id(), 1L), Optional.of(f.a.id()), Set.of());
         // The past winner takes the title; a newcomer holds the fastest clear; the old champion keeps only the wins.
@@ -140,6 +141,11 @@ public final class CampHonourGameTest {
                     b.teleportTo(f.level(), a.getX() + 1, a.getY(), a.getZ(), Set.of(), 0, 0, true);
                     f.b.client.acknowledge();
                     refs.health = a.getHealth() + b.getHealth();
+                    // A lobby pack's decorative armour stand: its own hurtServer breaks outright on explosion damage.
+                    refs.stand = new ArmorStand(f.level(), a.getX(), a.getY(), a.getZ() + 1);
+                    // Held in place beside the champion: the landing's edge may be void, and a fall would remove it anyway.
+                    refs.stand.setNoGravity(true);
+                    f.level().addFreshEntity(refs.stand);
                     refs.rocket = new FireworkRocketEntity(f.level(), CampHonours.rocket(DyeColor.RED), a);
                     f.level().addFreshEntity(refs.rocket);
                     test.assertFalse(a.hurtServer(f.level(), a.damageSources().flyIntoWall(), 5), "Flying into a wall does not hurt");
@@ -148,6 +154,8 @@ public final class CampHonourGameTest {
                 .thenWaitUntil(() -> f.await(refs.rocket.isRemoved(), "The rocket bursts at the end of its flight"))
                 .thenExecute(() -> {
                     test.assertTrue(f.a.player().getHealth() + f.b.player().getHealth() >= refs.health, "Nobody was hurt by the blast");
+                    test.assertFalse(refs.stand.isRemoved(), "Nor is the camp's armour stand broken: " + refs.stand.getRemovalReason());
+                    refs.stand.discard();
 
                     // capture() never seals an honour: it takes them off the live body, which gets them back next tick.
                     var tag = f.capture(f.a.player());
