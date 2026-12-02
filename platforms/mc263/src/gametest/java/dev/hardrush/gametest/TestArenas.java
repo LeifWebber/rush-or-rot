@@ -2,6 +2,7 @@ package dev.hardrush.gametest;
 
 import com.mojang.logging.LogUtils;
 import dev.hardrush.gametest.mixin.GameTestRunnerAccessor;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -13,6 +14,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestRunner;
 import net.minecraft.gametest.framework.GameTestServer;
@@ -20,12 +22,16 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -36,17 +42,22 @@ import org.slf4j.Logger;
  * <p>Fixtures used to pick distant spots themselves and load them on the server thread: {@code setChunkForced}
  * waits for the chunk to be FULL, and a {@code setBlock} into an unloaded chunk loads it the same way. With chunk
  * generation behind those calls the server thread spent most of a baseline run waiting (issue #127). Here every
- * arena of a level is laid along one band, {@link #BAND_START_X} onwards on {@code z = 0}, at a cursor that only
- * moves forward, and the band keeps the chunks ahead of its cursor loaded in advance. A batch of tests starts only
- * once that advance stretch is loaded ({@code GameTestRunnerArenaGateMixin}), so its fixtures find their chunks
- * ready instead of generating them while the whole server waits.
+ * arena of a level is laid along one band, {@link #BAND_START_X} onwards on {@code z = 0}, in the first gap wide
+ * enough between the arenas still in use, and the band keeps the stretch beyond the farthest arena so far loaded in
+ * advance. A batch of tests starts only once that stretch is loaded ({@code GameTestRunnerArenaGateMixin}), so its
+ * fixtures find their chunks ready instead of generating them while the whole server waits.
+ *
+ * <p>Arenas are reused: once the test that claimed an arena ends, its stretch is free for the next claim, which first
+ * sweeps it ({@link Arena#sweep}). Generating chunks costs far more than sweeping them, and the band stays about as
+ * long as the most arenas one batch holds at once instead of growing with every claim of the run. Every chunk an arena
+ * ever held stays loaded until the server stops, so a sweep always sees what earlier tests left.
  *
  * <p>Only the GameTest server's own overworld, nether and end take arenas. The test world is
  * {@code FLAT_ALL_DIMENSIONS}: ground at {@code y = 3} and air above in all three, no structures and no animals, so a
- * fresh arena is air above its floor and nothing needs clearing. Each run starts from a new world directory and the
- * cursor never goes back, so no arena ever finds another's leftovers.
+ * fresh arena is air above its floor and nothing needs clearing.
  *
- * <p>An arena is released, its tickets removed, when the test that claimed it ends ({@link TestTeardown}).
+ * <p>An arena is released, its tickets removed and its stretch freed, when the test that claimed it ends
+ * ({@link TestTeardown}).
  */
 public final class TestArenas implements ModInitializer {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -55,31 +66,48 @@ public final class TestArenas implements ModInitializer {
     public static final int BAND_START_X = 1_000_000;
     public static final int BAND_Z = 0;
     /**
-     * How far ahead of the overworld cursor chunks are loaded in advance, in blocks. A full baseline run lays roughly
-     * 5 000 blocks of arenas in the overworld, a batch at most about 3 000. Loading a whole batch's worth in advance
-     * held batches back for longer than it saved on a 4-core machine (gate waits of 14 s per baseline at 4 096, 4 s at
-     * 1 024, with 36 chunks left to load on the spot): advance chunks generate no faster than the ones a fixture would
-     * have waited for, and the stretch left ahead at the end of the run is generated for nothing. Tune from the
-     * {@code TestArenas:} summary line.
+     * How far beyond the farthest arena so far the overworld band is loaded in advance, in blocks. With arenas reused
+     * the band only grows when a batch holds more arenas at once than any before it: about 1 450 blocks for the whole
+     * baseline, growing by at most about 480 between two batches. 1 024 covers that, and every chunk loaded in advance
+     * is one the gate waits for before the first batch (about 4 s on a 4-core machine). Tune from the
+     * {@code TestArenas:} summary line: {@code unready_chunks} above 0 means a batch outran the stretch.
      */
     static final int OVERWORLD_AHEAD = 1024;
     /** The nether and end take a few arenas each; their bands load in advance from the start too, just less. */
     static final int OTHER_AHEAD = 512;
     /**
      * Chunk rows ({@code z}) loaded in advance: blocks -80 to 79. An arena's tickets cover its box plus clearance, and a
-     * ticking arena's radius-2 tickets keep two more chunks FULL around that. An actor (±6 plus 12 clearance) and a
-     * skill fixture (±8 plus 32) stay within rows -3 to 2, plus 2: -5 to 4; the secluded actor (±6 plus 36) too.
+     * ticking arena's radius-2 tickets keep two more chunks FULL around that. Every fixture keeps its box's half depth
+     * plus clearance within 48 blocks (rows -3 to 2), plus 2: -5 to 4. A deeper arena still works; its outer rows load
+     * when it is claimed.
      */
     static final int PREWARM_MIN_CHUNK_Z = -5, PREWARM_MAX_CHUNK_Z = 4;
     /** Chunks around an arena's ticket zone that its radius-2 tickets keep FULL; advance loading keeps them too. */
     private static final int HALO = 2;
+    /**
+     * Advance chunks a band keeps loading at once while a batch runs. The stretch ahead is topped up as the band grows,
+     * but a test's own chunk loads (a remote chunk it watches unload, a watcher's view) wait behind every
+     * chunk already queued, within that test's tick budget. Trickling keeps that queue short; the gate loads the rest
+     * of the stretch in one go between batches, when no test is waiting.
+     */
+    static final int TRICKLE = 32;
     /** Longest a batch is held back for the advance stretch; past it the batch starts on whatever is ready. */
     static final long GATE_LIMIT_NANOS = TimeUnit.SECONDS.toNanos(30);
     /** Place blocks the way GameTest places structures: no neighbour or shape updates, no side effects. */
     private static final int PLACE_FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
 
     private static final Map<ResourceKey<Level>, Band> BANDS = new LinkedHashMap<>();
-    private static int claims, unreadyChunks, prewarmChunks;
+
+    /**
+     * Sets a block with {@link #PLACE_FLAGS}. The level forgets the path type it cached for the position only when the
+     * change reaches clients, which needs a block ticking chunk; a {@link Arena.Spec#loadedOnly()} arena's chunks are
+     * not, and on a reused stretch a search would read the path types of the earlier arena's blocks.
+     */
+    private static void place(ServerLevel level, BlockPos pos, BlockState state) {
+        level.setBlock(pos, state, PLACE_FLAGS);
+        level.getPathTypeCache().invalidate(pos);
+    }
+    private static int claims, reused, unreadyChunks, prewarmChunks, sweptBlocks, sweptEntities;
     private static int deferredBatches, gateTimeouts;
     private static long gateWaitNanos;
     private static @Nullable Deferred deferred;
@@ -91,7 +119,10 @@ public final class TestArenas implements ModInitializer {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             if (server instanceof GameTestServer) for (var dimension : List.of(Level.OVERWORLD, Level.NETHER, Level.END)) band(server.getLevel(dimension));
         });
-        ServerTickEvents.END_SERVER_TICK.register(TestArenas::retryDeferredBatch);
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            for (var band : BANDS.values()) band.load(TRICKLE);
+            retryDeferredBatch(server);
+        });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             if (server instanceof GameTestServer) stop();
         });
@@ -109,16 +140,13 @@ public final class TestArenas implements ModInitializer {
      */
     public static Arena claim(GameTestHelper test, ServerLevel level, Arena.Spec spec) {
         var band = band(level);
-        int minX = band.lastMaxX + Math.max(band.lastClearance, spec.clearance()) + 1;
-        int originX = minX - spec.minX();
+        int originX = band.place(spec) - spec.minX();
         var arena = new Arena(band, ++claims, new BlockPos(originX, spec.floorY() + 1, BAND_Z), spec);
-        band.lastMaxX = originX + spec.maxX();
-        band.lastClearance = spec.clearance();
-        arena.acquire();
-        band.retireBehindCursor();
-        band.extendAhead();
+        band.take(arena);
         for (var chunk : arena.chunks) if (level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null) unreadyChunks++;
-        TestTeardown.atEnd(test, arena::close);
+        arena.acquire();
+        arena.sweep();
+        TestTeardown.atEnd(test, arena::retire);
         if (spec.ground() != null) arena.floor(-1, spec.ground());
         return arena;
     }
@@ -151,7 +179,10 @@ public final class TestArenas implements ModInitializer {
             deferred = waiting = null;
         }
         boolean ready = true;
-        for (var band : BANDS.values()) ready &= band.prewarmed();
+        for (var band : BANDS.values()) {
+            band.load(Integer.MAX_VALUE);
+            ready &= band.prewarmed();
+        }
         if (waiting == null) {
             if (ready) return false;
             deferredBatches++;
@@ -186,64 +217,101 @@ public final class TestArenas implements ModInitializer {
     private static void stop() {
         var bands = new StringJoiner(" ");
         for (var band : BANDS.values()) {
-            bands.add(band.level.dimension().identifier().getPath() + "=+" + (band.lastMaxX + 1 - BAND_START_X));
+            bands.add(band.level.dimension().identifier().getPath() + "=+" + (band.reach + 1 - BAND_START_X));
             band.closed = true;
         }
         var waiting = deferred;
         if (waiting != null) gateWaitNanos += System.nanoTime() - waiting.since();
-        LOGGER.info("TestArenas: claims={} unready_chunks={} prewarm_chunks={} deferred_batches={} gate_wait_ms={} gate_timeouts={} {}",
-                claims, unreadyChunks, prewarmChunks, deferredBatches, TimeUnit.NANOSECONDS.toMillis(gateWaitNanos), gateTimeouts, bands);
+        LOGGER.info("TestArenas: claims={} reused={} unready_chunks={} prewarm_chunks={} swept_blocks={} swept_entities={} deferred_batches={} gate_wait_ms={} gate_timeouts={} {}",
+                claims, reused, unreadyChunks, prewarmChunks, sweptBlocks, sweptEntities, deferredBatches,
+                TimeUnit.NANOSECONDS.toMillis(gateWaitNanos), gateTimeouts, bands);
         BANDS.clear();
-        claims = unreadyChunks = prewarmChunks = deferredBatches = gateTimeouts = 0;
+        claims = reused = unreadyChunks = prewarmChunks = sweptBlocks = sweptEntities = deferredBatches = gateTimeouts = 0;
         gateWaitNanos = 0;
         deferred = null;
     }
 
-    /** One level's row of arenas and the stretch ahead of it that is loaded in advance. */
+    /** One level's row of arenas and the stretch beyond them that is loaded in advance. */
     private static final class Band {
         final ServerLevel level;
         final int ahead;
+        /** The flat ground's top block: sweeps clear everything above it. */
+        final int groundTop;
         /** Loaded only, never ticked; one shared instance, since each chunk holds at most one. */
         final TicketType prewarm = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
-        /** Advance chunks not yet seen FULL. */
+        /** Advance chunks not yet ticketed, in the order they were wanted (west to east, column by column). */
+        final LongArrayFIFOQueue queued = new LongArrayFIFOQueue();
+        /** Advance chunks ticketed but not yet seen FULL. */
         final LongOpenHashSet pending = new LongOpenHashSet();
-        /** The last arena's east edge and clearance; the next arena keeps the larger clearance from it. */
-        int lastMaxX = BAND_START_X - 1, lastClearance;
-        /** Chunk columns holding the advance ticket, inclusive; empty while {@code low > high}. */
-        int lowChunkX = (BAND_START_X >> 4) - HALO, highChunkX = lowChunkX - 1;
+        /** Arenas whose tests still run, west to east. */
+        final List<Arena> active = new ArrayList<>();
+        /**
+         * Chunks some arena held or ticked blocks in (its ticket zone and one chunk around it): what a later arena may
+         * find left there. They keep the advance ticket, so they stay loaded and a sweep sees their blocks and entities.
+         */
+        final LongOpenHashSet touched = new LongOpenHashSet();
+        /** The farthest east edge any arena's box has had. */
+        int reach = BAND_START_X - 1;
+        /** The last chunk column queued for advance loading. */
+        int highChunkX = (BAND_START_X >> 4) - HALO - 1;
         boolean closed;
 
-        Band(ServerLevel level, int ahead) { this.level = level; this.ahead = ahead; }
-
-        void extendAhead() {
-            int target = (lastMaxX + 1 + ahead) >> 4;
-            for (int x = highChunkX + 1; x <= target; x++) for (int z = PREWARM_MIN_CHUNK_Z; z <= PREWARM_MAX_CHUNK_Z; z++) {
-                level.getChunkSource().addTicketWithRadius(prewarm, new ChunkPos(x, z), 0);
-                pending.add(ChunkPos.pack(x, z));
-                prewarmChunks++;
-            }
-            highChunkX = Math.max(highChunkX, target);
+        Band(ServerLevel level, int ahead) {
+            this.level = level; this.ahead = ahead;
+            if (!(level.getChunkSource().getGenerator() instanceof FlatLevelSource flat))
+                throw new IllegalStateException("Test arenas expect the GameTest world's flat ground in " + level.dimension().identifier());
+            groundTop = level.getMinY() + flat.settings().getLayers().size() - 1;
         }
 
         /**
-         * Drops the advance ticket west of anything a later arena can reach. A later arena's box starts beyond
-         * {@link #lastMaxX} plus clearance, so its ticket zone starts beyond {@code lastMaxX} and its FULL halo
-         * {@link #HALO} chunks before that. Chunks an arena took over keep that arena's own tickets.
+         * The west edge of the first gap that fits the box of {@code spec} with clearance to the arenas still in use on
+         * either side; between two arenas the larger of their clearances applies.
          */
-        void retireBehindCursor() {
-            int keep = ((lastMaxX + 1) >> 4) - HALO;
-            for (int x = lowChunkX; x < keep && x <= highChunkX; x++) for (int z = PREWARM_MIN_CHUNK_Z; z <= PREWARM_MAX_CHUNK_Z; z++) {
-                level.getChunkSource().removeTicketWithRadius(prewarm, new ChunkPos(x, z), 0);
-                pending.remove(ChunkPos.pack(x, z));
+        int place(Arena.Spec spec) {
+            int width = spec.maxX() - spec.minX(), minX = BAND_START_X;
+            for (var other : active) {
+                var box = other.box();
+                int gap = Math.max(other.spec.clearance(), spec.clearance());
+                if (minX + width + gap < box.minX()) break;
+                minX = Math.max(minX, box.maxX() + gap + 1);
             }
-            lowChunkX = Math.max(lowChunkX, keep);
+            return minX;
         }
 
-        /** Whether every advance chunk is FULL. Must run on the server thread, like {@code getChunkNow}. */
+        void take(Arena arena) {
+            var box = arena.box();
+            int index = 0;
+            while (index < active.size() && active.get(index).box().minX() < box.minX()) index++;
+            active.add(index, arena);
+            if (box.maxX() <= reach) reused++;
+            reach = Math.max(reach, box.maxX());
+            extendAhead();
+        }
+
+        void extendAhead() {
+            int target = (reach + 1 + ahead) >> 4;
+            for (int x = highChunkX + 1; x <= target; x++) for (int z = PREWARM_MIN_CHUNK_Z; z <= PREWARM_MAX_CHUNK_Z; z++)
+                queued.enqueue(ChunkPos.pack(x, z));
+            highChunkX = Math.max(highChunkX, target);
+        }
+
+        /** Tickets queued advance chunks while fewer than {@code limit} are still loading. */
+        void load(int limit) {
+            if (closed) return;
+            if (!pending.isEmpty() && !queued.isEmpty()) prewarmed();
+            while (!queued.isEmpty() && pending.size() < limit) {
+                long key = queued.dequeueLong();
+                level.getChunkSource().addTicketWithRadius(prewarm, new ChunkPos(ChunkPos.getX(key), ChunkPos.getZ(key)), 0);
+                pending.add(key);
+                prewarmChunks++;
+            }
+        }
+
+        /** Whether every advance chunk is ticketed and FULL. Must run on the server thread, like {@code getChunkNow}. */
         boolean prewarmed() {
             var chunks = level.getChunkSource();
             pending.removeIf((long key) -> chunks.getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key)) != null);
-            return pending.isEmpty();
+            return pending.isEmpty() && queued.isEmpty();
         }
     }
 
@@ -290,6 +358,52 @@ public final class TestArenas implements ModInitializer {
             for (var chunk : zone) band.level.getChunkSource().addTicketWithRadius(ticket, chunk, radius);
         }
 
+        /**
+         * Clears what earlier arenas left here: every entity but players across the ticket zone, down to the ground, and
+         * every block above the ground across the zone, in chunks an earlier arena touched. Fresh chunks are air above
+         * the ground already. The floor this arena is about to lay is left where an earlier one laid the same: clearing a
+         * floating block makes the heightmap and sky light scan its column down to the ground. The zone reaches no
+         * other live arena's box, only the clearance between them, where
+         * nothing of a running test belongs. Ground an earlier test dug into ({@code y ≤} {@link Band#groundTop}) is
+         * not restored; no fixture builds there.
+         */
+        private void sweep() {
+            var level = band.level;
+            var box = box();
+            int c = spec.clearance(), minX = box.minX() - c, maxX = box.maxX() + c, minZ = box.minZ() - c, maxZ = box.maxZ() + c;
+            // Entities first: a block still falling, frozen since its arena's tickets went, would land after the sweep.
+            var zoneBox = new AABB(minX, level.getMinY(), minZ, maxX + 1, level.getMaxY() + 1, maxZ + 1);
+            for (var entity : level.getEntities((Entity) null, zoneBox, entity -> !(entity instanceof Player))) {
+                entity.discard();
+                sweptEntities++;
+            }
+            var air = Blocks.AIR.defaultBlockState();
+            var cursor = new BlockPos.MutableBlockPos();
+            for (var pos : zone) {
+                if (!band.touched.contains(pos.pack())) continue;
+                var chunk = level.getChunkSource().getChunkNow(pos.x(), pos.z());
+                if (chunk == null) continue;
+                for (int index = 0; index < chunk.getSectionsCount(); index++) {
+                    var section = chunk.getSection(index);
+                    if (section.hasOnlyAir()) continue;
+                    int bottom = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(index));
+                    for (int y = Math.max(bottom, band.groundTop + 1); y < bottom + 16; y++)
+                        for (int x = Math.max(minX, pos.getMinBlockX()); x <= Math.min(maxX, pos.getMaxBlockX()); x++)
+                            for (int z = Math.max(minZ, pos.getMinBlockZ()); z <= Math.min(maxZ, pos.getMaxBlockZ()); z++) {
+                                var state = section.getBlockState(x & 15, y & 15, z & 15);
+                                if (state.isAir() || state == spec.ground() && y == spec.floorY() && box.isInside(x, y, z)) continue;
+                                place(level, cursor.set(x, y, z), air);
+                                sweptBlocks++;
+                            }
+                }
+            }
+            // From now on this arena may leave things here too: keep its zone and the chunk around it loaded.
+            for (var pos : zone) for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                long key = ChunkPos.pack(pos.x() + dx, pos.z() + dz);
+                if (band.touched.add(key)) level.getChunkSource().addTicketWithRadius(band.prewarm, new ChunkPos(pos.x() + dx, pos.z() + dz), 0);
+            }
+        }
+
         /** Unique among this run's arenas, for names that must not collide. */
         public int id() { return id; }
 
@@ -313,15 +427,17 @@ public final class TestArenas implements ModInitializer {
                     origin.getX() + spec.maxX(), spec.floorY() + spec.height(), origin.getZ() + spec.maxZ());
         }
 
-        /** Every chunk the arena holds: its box widened by its clearance. */
-        public List<ChunkPos> chunks() { return List.copyOf(zone); }
+        /** The chunks the box touches: where the fixture builds and its entities start. */
+        public List<ChunkPos> chunks() { return List.copyOf(chunks); }
 
         /**
-         * Whether every chunk the arena holds ticks entities. Chunks become entity ticking some ticks after they are
-         * FULL; tests that spawn entities and need them to tick (or to fire {@code ENTITY_LOAD}) wait for this.
+         * Whether every chunk of the box ticks entities. Chunks become entity ticking some ticks after they are FULL;
+         * tests that spawn entities and need them to tick (or to fire {@code ENTITY_LOAD}) wait for this. The rest of
+         * the ticket zone gets there on its own, a few ticks later at most; waiting for all of it would make a test's
+         * tick budget pay for chunks nothing of it stands in.
          */
         public boolean entitiesTicking() {
-            for (var chunk : zone) if (!band.level.isPositionEntityTicking(chunk.getMiddleBlockPosition(origin.getY()))) return false;
+            for (var chunk : chunks) if (!band.level.isPositionEntityTicking(chunk.getMiddleBlockPosition(origin.getY()))) return false;
             return true;
         }
 
@@ -342,7 +458,7 @@ public final class TestArenas implements ModInitializer {
                 for (int z = Math.min(from.getZ(), to.getZ()); z <= Math.max(from.getZ(), to.getZ()); z++)
                     for (int y = Math.min(from.getY(), to.getY()); y <= Math.max(from.getY(), to.getY()); y++) {
                         cursor.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
-                        if (level.getBlockState(cursor) != state) level.setBlock(cursor, state, PLACE_FLAGS);
+                        if (level.getBlockState(cursor) != state) place(level, cursor, state);
                     }
         }
 
@@ -354,7 +470,16 @@ public final class TestArenas implements ModInitializer {
             fill(new BlockPos(spec.minX(), dyFrom, spec.minZ()), new BlockPos(spec.maxX(), dyTo, spec.maxZ()), Blocks.AIR.defaultBlockState());
         }
 
-        /** Releases the arena's chunks now rather than when its test ends. Releasing twice does nothing. */
+        /** Its test ended: released, and its stretch free for the next claim. */
+        private void retire() {
+            close();
+            band.active.remove(this);
+        }
+
+        /**
+         * Releases the arena's chunks now rather than when its test ends; its stretch stays taken until then. Releasing
+         * twice does nothing.
+         */
         @Override public void close() {
             if (released) return;
             released = true;
