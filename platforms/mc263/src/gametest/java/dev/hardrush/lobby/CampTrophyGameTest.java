@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import dev.hardrush.HardRushProperties;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
+import dev.hardrush.gametest.TestArenas;
 import dev.hardrush.gametest.TestClient;
 import dev.hardrush.gametest.TestTeardown;
 import dev.hardrush.persistence.CommitResult;
@@ -14,7 +15,6 @@ import dev.hardrush.round.RoundSession;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -41,7 +41,10 @@ import net.minecraft.world.phys.Vec3;
  * configured per server.
  */
 public final class CampTrophyGameTest {
-    private static final AtomicInteger FIXTURES = new AtomicInteger();
+    /**
+     * How far south of the arena the donor throws over a chunk that is gone by the commit: off the arena band, whose
+     * arena and advance tickets would keep that chunk loaded.
+     */
     private static final int FAR = 4000;
 
     @GameTest(maxTicks = 2400)
@@ -52,7 +55,7 @@ public final class CampTrophyGameTest {
         var refs = new Object() { ItemEntity floor; UUID head; };
         test.startSequence().thenWaitUntil(() -> {
             f.pump();
-            test.assertTrue(f.session.state() == RoundSession.State.OPEN && f.level.isPositionEntityTicking(f.base), "The session and the arena are ready");
+            test.assertTrue(f.session.state() == RoundSession.State.OPEN && f.arena.entitiesTicking(), "The session and the arena are ready");
         }).thenExecute(() -> {
             projections(f);
             f.session.adaptersReady(f.id);
@@ -151,7 +154,7 @@ public final class CampTrophyGameTest {
             f.move(f.donor, FAR);
             refs.head = f.throwHead(f.donor);
             f.move(f.donor, 0);
-        }).thenWaitUntil(() -> test.assertFalse(f.level.isPositionEntityTicking(f.base.offset(FAR, 0, 0)), "The far chunk stops ticking"))
+        }).thenWaitUntil(() -> test.assertFalse(f.level.isPositionEntityTicking(f.base.offset(0, 0, FAR)), "The far chunk stops ticking"))
         .thenExecute(() -> {
             test.assertTrue(f.held(f.donor).contains(refs.head), "Not committed yet");
             f.hold = false;
@@ -311,6 +314,7 @@ public final class CampTrophyGameTest {
         final GameTestHelper test;
         final MinecraftServer server;
         final ServerLevel level;
+        final TestArenas.Arena arena;
         final BlockPos base;
         final UUID id = UUID.randomUUID();
         final List<TestClient> clients = new ArrayList<>();
@@ -329,12 +333,11 @@ public final class CampTrophyGameTest {
         Fixture(GameTestHelper test) {
             this.test = test;
             level = test.getLevel(); server = level.getServer();
-            base = new BlockPos(30000 + FIXTURES.getAndIncrement() * 256, 150, 30000);
+            // Players stand 6 blocks apart on a stone floor at y = 149; thrown heads land a few blocks off them, well
+            // within the default clearance.
+            arena = TestArenas.claim(test, TestArenas.Arena.Spec.box(-8, 8, -4, 4).floor(TestArenas.Arena.Spec.DEFAULT_FLOOR_Y, Blocks.STONE.defaultBlockState()));
+            base = arena.origin();
             donor = client("D"); taker = client("T"); human = client("H");
-            for (int x = -8; x <= 8; x++) for (int z = -4; z <= 4; z++) {
-                level.setBlock(base.offset(x, -1, z), Blocks.STONE.defaultBlockState(), 2);
-                for (int y = 0; y < 4; y++) level.setBlock(base.offset(x, y, z), Blocks.AIR.defaultBlockState(), 2);
-            }
             for (int i = 0; i < clients.size(); i++) {
                 var player = clients.get(i).player();
                 player.teleportTo(level, spot(i).x, spot(i).y, spot(i).z, Set.of(), 0, 0, true);
@@ -369,14 +372,14 @@ public final class CampTrophyGameTest {
         }
 
         private TestClient client(String tag) {
-            var client = new TestClient(server, new GameProfile(UUID.randomUUID(), "HRTroph" + tag + FIXTURES.getAndIncrement())).viewDistance(3);
+            var client = new TestClient(server, new GameProfile(UUID.randomUUID(), "HRTroph" + tag + arena.id())).viewDistance(3);
             client.place(level);
             clients.add(client);
             return client;
         }
         Vec3 spot(int client) { return new Vec3(base.getX() + .5 + (client - 1) * 6, base.getY(), base.getZ() + .5); }
         void move(TestClient c, int far) {
-            c.player().teleportTo(level, base.getX() + .5 + far, base.getY(), base.getZ() + .5, Set.of(), 0, 0, true);
+            c.player().teleportTo(level, base.getX() + .5, base.getY(), base.getZ() + .5 + far, Set.of(), 0, 0, true);
         }
 
         void start() { CampTransfers.configure(server, access); CampKit.configure(server, access); }

@@ -458,18 +458,19 @@ public final class CombatGameTest {
         for (boolean bed : new boolean[]{false, true}) {
             var level = bed ? server.getLevel(Level.NETHER) : test.getLevel();
             test.assertTrue(level != null, "Native Nether exists for bed explosion");
-            var pos = new BlockPos(2800, 200, bed ? 30 : 0);
-            for (int dx=-1; dx<=1; dx++) for (int dz=-1; dz<=1; dz++) {
-                level.setChunkForced((pos.getX() >> 4) + dx, (pos.getZ() >> 4) + dz, true);
-            }
+            // The bed or anchor floats at the origin, y = 200, with the dragon 2 blocks south and the player 20 east. A
+            // power-5 blast hurts within 10 blocks and stale dragons are looked up within 15; 16 blocks of clearance keep
+            // both off every other arena's box.
+            var site = TestArenas.claim(test, level, TestArenas.Arena.Spec.box(-2, 21, -8, 8).floor(199, null).clearance(16));
+            var pos = site.origin();
             var dragon = new EnderDragon(EntityTypes.ENDER_DRAGON, level);
             dragon.setNoAi(true); dragon.setPos(Vec3.atCenterOf(pos).add(0, 0, 2)); level.addFreshEntity(dragon);
-            arenas.add(new BlastArena(bed, level, pos, dragon));
+            arenas.add(new BlastArena(bed, level, pos, dragon, site));
         }
         test.startSequence()
                 .thenWaitUntil(() -> {
                     for (var arena : arenas) {
-                        test.assertTrue(arena.level.isPositionEntityTicking(arena.pos), "Native blast arena reaches entity ticking");
+                        test.assertTrue(arena.site.entitiesTicking(), "Native blast arena reaches entity ticking");
                         test.assertTrue(arena.level.getEntitiesOfClass(EnderDragon.class, new AABB(arena.pos).inflate(15)).contains(arena.dragon),
                                 "Exact new dragon is visible to native entity queries before blast");
                     }
@@ -496,15 +497,13 @@ public final class CombatGameTest {
                         }
                     } finally {
                         for (var arena : arenas) {
+                            // The arena's chunks are released when the test ends.
                             arena.dragon.discard();
-                            for (int dx=-1; dx<=1; dx++) for (int dz=-1; dz<=1; dz++) {
-                                arena.level.setChunkForced((arena.pos.getX()>>4)+dx, (arena.pos.getZ()>>4)+dz, false);
-                            }
                         }
                         server.getPlayerList().remove(player);
                     }
                 })
                 .thenSucceed();
     }
-    private record BlastArena(boolean bed, ServerLevel level, BlockPos pos, EnderDragon dragon) {}
+    private record BlastArena(boolean bed, ServerLevel level, BlockPos pos, EnderDragon dragon, TestArenas.Arena site) {}
 }

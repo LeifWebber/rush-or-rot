@@ -48,12 +48,12 @@ public final class PortalActivationGameTest {
                         var overworld = bundle.level(Level.OVERWORLD);
                         var nether = bundle.level(Level.NETHER);
                         var end = bundle.level(Level.END);
-                        assertEndActivation(test, overworld);
+                        assertEndActivation(test, overworld, FRAME);
                         assertEndDestination(test, overworld, end);
                         assertEndDestination(test, end, overworld);
-                        assertNetherActivation(test, overworld, true);
-                        assertNetherActivation(test, nether, true);
-                        assertNetherActivation(test, end, false);
+                        assertNetherActivation(test, overworld, FRAME, true);
+                        assertNetherActivation(test, nether, FRAME, true);
+                        assertNetherActivation(test, end, FRAME, false);
                     } finally {
                         closed[0] = bundle.saveAndClose().toCompletableFuture();
                     }
@@ -70,25 +70,35 @@ public final class PortalActivationGameTest {
     @GameTest(maxTicks = 1200)
     public void vanillaPortalActivationIsPreserved(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        assertEndActivation(test, server.overworld());
-        assertNetherActivation(test, server.overworld(), true);
-        assertNetherActivation(test, server.getLevel(Level.NETHER), true);
-        assertNetherActivation(test, server.getLevel(Level.END), false);
+        var overworld = frame(test, server.overworld());
+        assertEndActivation(test, server.overworld(), overworld);
+        assertNetherActivation(test, server.overworld(), overworld, true);
+        assertNetherActivation(test, server.getLevel(Level.NETHER), frame(test, server.getLevel(Level.NETHER)), true);
+        assertNetherActivation(test, server.getLevel(Level.END), frame(test, server.getLevel(Level.END)), false);
         test.succeed();
     }
 
-    private static void assertNetherActivation(GameTestHelper test, ServerLevel level, boolean allowed) {
+    /**
+     * A frame site in one of the GameTest world's own dimensions: the frame's corner is the origin, and the box is what
+     * {@link #clear} clears. Items act at once and nothing ticks, so its chunks are only loaded.
+     */
+    private static BlockPos frame(GameTestHelper test, ServerLevel level) {
+        return TestArenas.claim(test, level, TestArenas.Arena.Spec.box(-1, 5, -1, 5).floor(FRAME.getY() - 1, null).height(7).loadedOnly())
+                .origin();
+    }
+
+    private static void assertNetherActivation(GameTestHelper test, ServerLevel level, BlockPos frame, boolean allowed) {
         for (var axis : List.of(Direction.Axis.X, Direction.Axis.Z)) {
             var along = axis == Direction.Axis.X ? Direction.EAST : Direction.SOUTH;
             var facing = axis == Direction.Axis.X ? Direction.NORTH : Direction.EAST;
             for (boolean sideIgnition : List.of(false, true)) {
-                clear(level);
+                clear(level, frame);
                 for (int x = 0; x < 4; x++) for (int y = 0; y < 5; y++) {
                     if (x == 0 || x == 3 || y == 0 || y == 4) {
-                        level.setBlockAndUpdate(FRAME.relative(along, x).above(y), Blocks.OBSIDIAN.defaultBlockState());
+                        level.setBlockAndUpdate(frame.relative(along, x).above(y), Blocks.OBSIDIAN.defaultBlockState());
                     }
                 }
-                var ignition = FRAME.relative(along).above(sideIgnition ? 2 : 1);
+                var ignition = frame.relative(along).above(sideIgnition ? 2 : 1);
                 var clicked = sideIgnition ? ignition.relative(along.getOpposite()) : ignition.below();
                 var face = sideIgnition ? along : Direction.UP;
                 if (sideIgnition) {
@@ -97,43 +107,43 @@ public final class PortalActivationGameTest {
                 }
                 use(level, Items.FLINT_AND_STEEL.getDefaultInstance(), clicked, face, facing);
                 for (int x = 1; x <= 2; x++) for (int y = 1; y <= 3; y++) {
-                    var state = level.getBlockState(FRAME.relative(along, x).above(y));
+                    var state = level.getBlockState(frame.relative(along, x).above(y));
                     test.assertValueEqual(state.is(Blocks.NETHER_PORTAL), allowed,
                             "Flint and steel fills exactly the eligible frame in " + level.dimension());
                     if (allowed) test.assertValueEqual(state.getValue(NetherPortalBlock.AXIS), axis, "Portal axis is preserved");
                 }
                 // A missing side frame must never become a portal, including after the eligibility fix.
-                clear(level);
+                clear(level, frame);
                 for (int x = 0; x < 4; x++) {
-                    level.setBlockAndUpdate(FRAME.relative(along, x), Blocks.OBSIDIAN.defaultBlockState());
+                    level.setBlockAndUpdate(frame.relative(along, x), Blocks.OBSIDIAN.defaultBlockState());
                 }
-                use(level, Items.FLINT_AND_STEEL.getDefaultInstance(), FRAME.relative(along), Direction.UP, facing);
-                test.assertFalse(level.getBlockState(FRAME.relative(along).above()).is(Blocks.NETHER_PORTAL),
+                use(level, Items.FLINT_AND_STEEL.getDefaultInstance(), frame.relative(along), Direction.UP, facing);
+                test.assertFalse(level.getBlockState(frame.relative(along).above()).is(Blocks.NETHER_PORTAL),
                         "An incomplete frame cannot activate");
             }
         }
-        clear(level);
+        clear(level, frame);
     }
 
-    private static void assertEndActivation(GameTestHelper test, ServerLevel level) {
-        clear(level);
-        var emptyFrame = FRAME.offset(1, 0, 0);
+    private static void assertEndActivation(GameTestHelper test, ServerLevel level, BlockPos frame) {
+        clear(level, frame);
+        var emptyFrame = frame.offset(1, 0, 0);
         for (int i = 1; i <= 3; i++) {
-            endFrame(level, FRAME.offset(i, 0, 0), Direction.SOUTH, true);
-            endFrame(level, FRAME.offset(i, 0, 4), Direction.NORTH, true);
-            endFrame(level, FRAME.offset(0, 0, i), Direction.EAST, true);
-            endFrame(level, FRAME.offset(4, 0, i), Direction.WEST, true);
+            endFrame(level, frame.offset(i, 0, 0), Direction.SOUTH, true);
+            endFrame(level, frame.offset(i, 0, 4), Direction.NORTH, true);
+            endFrame(level, frame.offset(0, 0, i), Direction.EAST, true);
+            endFrame(level, frame.offset(4, 0, i), Direction.WEST, true);
         }
         endFrame(level, emptyFrame, Direction.SOUTH, false);
-        test.assertFalse(level.getBlockState(FRAME.offset(2, 0, 2)).is(Blocks.END_PORTAL), "Eleven eyes leave End portal inactive");
+        test.assertFalse(level.getBlockState(frame.offset(2, 0, 2)).is(Blocks.END_PORTAL), "Eleven eyes leave End portal inactive");
         var eye = Items.ENDER_EYE.getDefaultInstance();
         use(level, eye, emptyFrame, Direction.UP, Direction.NORTH);
         test.assertTrue(eye.isEmpty(), "Native Ender Eye item is consumed");
         for (int x = 1; x <= 3; x++) for (int z = 1; z <= 3; z++) {
-            test.assertTrue(level.getBlockState(FRAME.offset(x, 0, z)).is(Blocks.END_PORTAL),
+            test.assertTrue(level.getBlockState(frame.offset(x, 0, z)).is(Blocks.END_PORTAL),
                     "Last eye creates all nine End portal blocks in " + level.dimension());
         }
-        clear(level);
+        clear(level, frame);
     }
 
     private static void endFrame(ServerLevel level, BlockPos pos, Direction facing, boolean eye) {
@@ -157,8 +167,8 @@ public final class PortalActivationGameTest {
         });
     }
 
-    private static void clear(ServerLevel level) {
-        for (var pos : BlockPos.betweenClosed(FRAME.offset(-1, -1, -1), FRAME.offset(5, 6, 5))) {
+    private static void clear(ServerLevel level, BlockPos frame) {
+        for (var pos : BlockPos.betweenClosed(frame.offset(-1, -1, -1), frame.offset(5, 6, 5))) {
             level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
         }
     }

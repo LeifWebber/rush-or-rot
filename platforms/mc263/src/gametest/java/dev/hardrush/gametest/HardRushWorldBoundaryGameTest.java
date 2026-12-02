@@ -432,8 +432,10 @@ public final class HardRushWorldBoundaryGameTest {
         ServerLevel roundOverworld = roundLevel(test, Level.OVERWORLD);
         ServerLevel lobby = test.getLevel().getServer().overworld();
         ServerLevel vanillaNether = test.getLevel().getServer().getLevel(Level.NETHER);
-        BlockPos anchor = new BlockPos(64, 100, 64);
-        platform(vanillaNether, anchor);
+        // The vanilla nether is the GameTest world's own: its anchor stands on an arena of its own, only read, never ticked.
+        var arena = TestArenas.claim(test, vanillaNether, TestArenas.Arena.Spec.square(3)
+                .floor(99, Blocks.STONE.defaultBlockState()).loadedOnly());
+        BlockPos anchor = arena.origin();
         vanillaNether.setBlockAndUpdate(anchor, Blocks.RESPAWN_ANCHOR.defaultBlockState().setValue(RespawnAnchorBlock.CHARGE, 2));
         ServerPlayer player = test.makeMockServerPlayerInLevel();
         try {
@@ -450,7 +452,7 @@ public final class HardRushWorldBoundaryGameTest {
             var vanillaRespawn = player.findRespawnPositionAndUseSpawnBlock(true, TeleportTransition.DO_NOTHING);
             test.assertTrue(vanillaRespawn.newLevel() == vanillaNether, "Vanilla anchor route unchanged");
             test.assertValueEqual(vanillaNether.getBlockState(anchor).getValue(RespawnAnchorBlock.CHARGE), 1, "Vanilla anchor consumption unchanged");
-            move(player, vanillaNether, new Vec3(64.5, 100, 64.5));
+            move(player, vanillaNether, Vec3.atBottomCenterOf(anchor));
             assertAdvancement(test, player, "story/enter_the_nether");
             move(player, test.getLevel().getServer().getLevel(Level.END), new Vec3(100.5, 80, 0.5));
             assertAdvancement(test, player, "story/enter_the_end");
@@ -459,8 +461,8 @@ public final class HardRushWorldBoundaryGameTest {
             var exit = ((Portal) Blocks.END_PORTAL).getPortalDestination(pig.level() instanceof ServerLevel level ? level : null, pig, ServerLevel.END_SPAWN_POINT);
             test.assertTrue(exit.newLevel() == lobby, "Vanilla End portal still returns to vanilla overworld");
         } finally {
+            // The arena's chunks are released when the test ends.
             remove(player);
-            vanillaNether.setBlockAndUpdate(anchor, Blocks.AIR.defaultBlockState());
         }
         test.succeed();
     }
