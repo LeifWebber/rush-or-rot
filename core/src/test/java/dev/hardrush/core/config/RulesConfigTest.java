@@ -20,7 +20,7 @@ class RulesConfigTest {
         assertEquals(Difficulty.HARD, rules.difficulty());
         assertEquals("26.3", rules.minecraftVersion());
         assertEquals("normal", rules.generationRule());
-        assertEquals(30_000, rules.startCountdownMillis());
+        assertEquals(15_000, rules.startCountdownMillis());
         assertEquals(90_000, rules.successCelebrationMillis());
         assertEquals(30_000, rules.failureDisplayMillis());
         assertEquals(20, rules.combatValues().get("zombie.maxHealth"));
@@ -165,6 +165,32 @@ class RulesConfigTest {
         }
         assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.hardrush.core.round.TotemExpiry.EXPIRE_KEY, 0.0)));
         assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.hardrush.core.round.TotemExpiry.EXTEND_MAX_KEY, 1.5)));
+    }
+
+    @Test void revisionThirteenShortensAStartCountdownStillOnTheOldDefaultToFifteenSeconds() {
+        var rules = RulesConfig.defaults();
+        var values = new java.util.TreeMap<>(rules.combatValues());
+        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 12.0);
+        var stored = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), values, 30_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        var next = stored.forNewRound();
+        assertEquals(15_000, next.startCountdownMillis());
+        assertEquals(rules.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
+        assertEquals(15_000, RulesConfig.decode(next.encode()).forNewRound().startCountdownMillis(), "Migrated once, then stored");
+
+        // An operator's own countdown is kept, before and after the revision.
+        var operator = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), values, 45_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        assertEquals(45_000, operator.forNewRound().startCountdownMillis());
+        var current = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), rules.combatValues(), 30_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        assertEquals(30_000, current.forNewRound().startCountdownMillis(), "Thirty seconds set after the revision is the operator's");
+
+        // Rules stored before revisions were recorded replay this step too.
+        values.remove(RulesConfig.DEFAULTS_REVISION_KEY);
+        var legacy = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), values, 30_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        assertEquals(15_000, legacy.forNewRound().startCountdownMillis());
     }
 
     @Test void fileReloadOnlyAppliesValidatedNextRoundRules() throws IOException {
