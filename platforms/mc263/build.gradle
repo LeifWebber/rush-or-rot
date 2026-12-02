@@ -208,6 +208,8 @@ def gameTestSuites = [
                         faults: ['none', 'revival']],
     // Round 5 owns the production camp, twenty native connections and sequential worlds.
     stabilization    : [competition: true, mode: 'hardcore', filter: 'stabilization_game_test*', storage: 'lobby-stabilization'],
+    // Winners' camp honours (issue #130): gliding, rockets and their removal on every way out, through a hardcore round.
+    campHonour       : [competition: true, mode: 'hardcore', filter: 'camp_honour_game_test*', storage: 'camp-honour'],
     // Installing and rolling back lobby packs replaces the production lobby dimension.
     lobbyAdmin       : [competition: true, mode: 'normal', filter: 'lobby_admin_game_test*', storage: 'lobby-admin'],
     // In-place revival by a held revival totem binds the combat runtime to the test world, so it never runs beside

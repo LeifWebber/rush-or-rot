@@ -51,7 +51,7 @@ import org.slf4j.LoggerFactory;
  * dragon egg waits there under "虚位以待".
  *
  * <p>The champion is read once for the whole server and kept: when the session opens, after a round's result is
- * committed and after the records are corrected ({@link #championChanged}). A read the session refuses (busy, or
+ * committed and after the records are corrected ({@link LobbyInteractions#recordsChanged}). A read the session refuses (busy, or
  * not open) is tried again a few seconds later. A new champion, name or skin rebuilds every viewer's models; a new
  * subtitle or outfit for the same body is sent in place.
  */
@@ -120,11 +120,7 @@ public final class LobbyPodium {
         this.router = router; production = Objects.requireNonNull(source); this.source = production;
     }
 
-    /** The champion may have changed: read again, and show any change to every viewer. */
-    public static void championChanged(MinecraftServer server) {
-        LobbyInteractions.get(server).ifPresent(router -> router.podium().reload());
-    }
-
+    /** The champion may have changed: read again on the next tick, and show any change to every viewer. */
     public void reload() { router.requireThread(); wanted++; retryAt = 0; }
 
     /** Test seam: where the champion is read from; {@code null} restores the round session. Reads it again. */

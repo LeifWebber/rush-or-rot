@@ -186,10 +186,10 @@ public final class RoundRuntime {
             }, new BookInventorySaver(server)), MonotonicClock.system()));
             session.onCommitted((before, after) -> applyPlayers(server, session.committedEventType(), before, after));
             session.totemAttendance(round -> dev.hardrush.revival.TotemDrops.attended(server, round));
-            // The records' one listener: the TAB list, the camp podium and the automatic reports follow corrections.
+            // The records' one listener: the TAB list, the camp's podium and honours and the automatic reports follow corrections.
             session.onRecordsChanged(() -> {
                 refreshTab(server, true);
-                dev.hardrush.lobby.LobbyPodium.championChanged(server);
+                dev.hardrush.lobby.LobbyInteractions.recordsChanged(server);
                 recheckBooks(server);
             });
             ProgressRuntime.configure(server, player -> {
@@ -264,6 +264,9 @@ public final class RoundRuntime {
                 // A workshop fault must not stop the round; the profile service still ends invalid builders itself.
                 try { dev.hardrush.lobby.workshop.Workshop.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Workshop update failed", error); }
+                // Before recovery may end the tick: honours are taken back from every body that left camp, paused or not.
+                try { dev.hardrush.lobby.CampHonours.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("Camp honours update failed", error); }
                 if (dev.hardrush.storage.RecoveryRuntime.tick(server)) return;
                 if (lobby.failure().isPresent() && session.state() != RoundSession.State.FAILED
                         && session.state() != RoundSession.State.RECHECKING) {
@@ -714,9 +717,9 @@ public final class RoundRuntime {
         if (before.result() == null && CelebrationRuntime.successful(after)) CelebrationRuntime.start(server, after);
         dev.hardrush.revival.TotemDrops.onCommitted(server, eventType, before, after);
         LobbyRuntime.onCommitted(server, before, after);
-        // A result settles the round into the records in the same commit, and may crown a new champion.
+        // A result settles the round into the records in the same commit, and may crown a new champion or winner.
         if (!before.roundId().equals(after.roundId()) || !java.util.Objects.equals(before.result(), after.result()))
-            dev.hardrush.lobby.LobbyPodium.championChanged(server);
+            dev.hardrush.lobby.LobbyInteractions.recordsChanged(server);
         dev.hardrush.lobby.MonsterShop.onCommitted(server, before, after);
         if (!before.roundId().equals(after.roundId())) {
             CelebrationRuntime.nextRound(server);

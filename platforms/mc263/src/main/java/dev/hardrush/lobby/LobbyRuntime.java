@@ -129,6 +129,9 @@ public final class LobbyRuntime {
             public java.util.concurrent.CompletionStage<Optional<dev.hardrush.core.record.ChampionStand>> championStand() {
                 return session.championStand();
             }
+            public java.util.concurrent.CompletionStage<dev.hardrush.core.record.HonourRoll> honourRoll() {
+                return session.honourRoll();
+            }
         });
         MonsterRoundRuntime.configure(server, session, profiles, worlds);
         var camp = new CampAccess() {

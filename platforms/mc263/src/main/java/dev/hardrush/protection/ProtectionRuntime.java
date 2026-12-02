@@ -109,7 +109,8 @@ public final class ProtectionRuntime {
                 net.minecraft.core.Holder.direct(net.minecraft.sounds.SoundEvents.VAULT_REJECT_REWARDED_PLAYER), net.minecraft.sounds.SoundSource.PLAYERS,
                 player.getX(), player.getY(), player.getZ(), 1, 1, 0));
     }
+    /** A camp honour rocket flies its native course; its hits are handled where they happen (ProtectionProjectileMixin). */
     public static boolean rejectProjectilePath(Projectile projectile) {
-        return protectedEntity(projectile);
+        return protectedEntity(projectile) && !dev.hardrush.lobby.CampHonours.campRocket(projectile);
     }
 }

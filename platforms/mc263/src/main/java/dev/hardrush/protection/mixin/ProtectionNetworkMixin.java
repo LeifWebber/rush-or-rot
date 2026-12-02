@@ -67,6 +67,10 @@ public abstract class ProtectionNetworkMixin {
     private void block(ServerboundUseItemOnPacket packet, CallbackInfo ci) {
         if (!mainThread()) return;
         if (LobbyInteractions.consumed(LobbyInteractions.block(player, packet))) { ci.cancel(); return; }
+        // The same answer as the isolation guard gives: decoration first, then the honour rocket's own launch.
+        if (!ProtectionRuntime.interactiveClick(player, packet) && dev.hardrush.lobby.CampHonours.useItemOn(player, packet)) {
+            ci.cancel(); return;
+        }
         if (ProtectionRuntime.rejectInteraction(player, player.level())) {
             // Sneaking skips block interaction in vanilla and would fall through to the held item, so it stays refused.
             // A click the block does not consume (an iron door) may still reach the held item; ItemStack.useOn is sealed separately.
@@ -77,7 +81,8 @@ public abstract class ProtectionNetworkMixin {
     @Inject(method="handleUseItem", at=@At("HEAD"), cancellable=true)
     private void item(ServerboundUseItemPacket packet, CallbackInfo ci) {
         if (mainThread() && ProtectionRuntime.protectedEntity(player)
-                && !WrittenBookPort.isHistoryBook(player.getItemInHand(packet.hand()))) {
+                && !WrittenBookPort.isHistoryBook(player.getItemInHand(packet.hand()))
+                && !dev.hardrush.lobby.CampHonours.launches(player, packet.hand())) {
             dev.hardrush.lobby.CampKit.refusedUse(player, packet.hand());
             ci.cancel();
         }
