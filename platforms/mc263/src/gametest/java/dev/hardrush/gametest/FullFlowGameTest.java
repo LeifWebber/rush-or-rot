@@ -281,6 +281,12 @@ public final class FullFlowGameTest {
                     state.oldRound=f.round().roundId();state.oldWorlds=f.service("WORLDS",RoundWorldBundle.class);
                     test.assertTrue(f.target.player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA),"Winner ceremony elytra");
                     test.assertFalse(f.monster.player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA),"Only the winner receives an elytra");
+                    var end=(ServerLevel)f.target.player.level();
+                    var blast=new net.minecraft.world.damagesource.DamageSource(end.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.DAMAGE_TYPE).getOrThrow(net.minecraft.world.damagesource.DamageTypes.FIREWORKS));
+                    float health=f.target.player.getHealth();
+                    f.target.player.setInvulnerableTime(0);
+                    test.assertFalse(f.target.player.hurtServer(end,blast,7),"The winner's own celebration rocket cannot hurt them");
+                    test.assertValueEqual(f.target.player.getHealth(),health,"Celebration firework damage changes no health");
                     test.assertTrue(MonsterRoles.isMonster(f.monster.player),"Gathered monster keeps its form");
                     state.portal(f.monster.player);
                 })

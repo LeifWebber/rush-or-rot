@@ -14,6 +14,7 @@ public abstract class CombatLivingMixin {
     @WrapMethod(method="hurtServer")
     private boolean damage(ServerLevel level, DamageSource source, float amount, Operation<Boolean> original) {
         if (CombatRuntime.rejectDamage(level)) return false;
+        if (dev.hardrush.celebration.CelebrationRuntime.harmlessFirework(level, source)) return false;
         if (!((Object)this instanceof ServerPlayer player)) return original.call(level, source, amount);
         float before = player.getHealth();
         float shielded = before + player.getAbsorptionAmount();
