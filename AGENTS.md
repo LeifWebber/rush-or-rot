@@ -104,7 +104,7 @@ GameTest 统一用 `python3 scripts/gametest.py` 跑，不要直接调 `./gradle
 
 - **迭代时只跑和改动相关的测试**：按测试名通配，例如 `python3 scripts/gametest.py 'monster_*'`；或者指定独立套件，例如 `python3 scripts/gametest.py lobbyRuntime`（`--list` 列出全部套件）。
 - **提交前跑一次完整基线，加上改动涉及的独立套件**：例如 `python3 scripts/gametest.py baseline lobbyRuntime`。改了共享的测试设施，或者拿不准影响面时，提前跑。
-- `--all` 会跑基线和全部独立套件（约 6 分钟），只在大范围重构或发版前用。
+- `--all` 会跑基线和全部独立套件（约 10 分钟），只在大范围重构或发版前用。
 - 新增独立套件时，在 `platforms/mc263/build.gradle` 的套件表里加一行，不要另写一段配置。
 - 其他会长时间运行的回归（`scripts/lobby-stabilization.py` 等）放到后台跑时，要自己包一层看门狗：总时长上限加日志大小上限（例如 300 MB），超限只结束自己启动的进程。
 
