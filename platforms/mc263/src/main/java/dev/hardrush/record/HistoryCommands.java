@@ -78,7 +78,7 @@ public final class HistoryCommands {
             if (found.isEmpty()) { missing(source); return; }
             var row = found.orElseThrow();
             HistoryQueries.details(row).forEach(text -> say(source, text));
-            if (verify) say(source, "已核对历史快照与进度集合摘要；可信首龙归因 " + row.trustedWinner()
+            if (verify) say(source, "已核对历史快照与进度集合摘要；胜者已确立（首龙证据或管理员修正） " + row.trustedWinner()
                     + "；本查询不修正成绩。旧记录可能缺少首龙证据。书版 " + row.edition());
         });
         return 0;

@@ -76,7 +76,7 @@ public final class SqliteRoundStore implements AutoCloseable {
                 boolean firstRecords = schemaVersion() == 3;
                 if (firstRecords) migrateRecordSchema();
                 if (schemaVersion() == 4) admins.migrate();
-                if (schemaVersion() == 5) records.migrateHonours();
+                if (schemaVersion() == 5) { admins.migrateCorrections(); records.migrateHonours(); }
                 // Existing rounds are indexed only once their tables have reached this build's shape.
                 if (firstRecords) indexExistingRounds();
                 return null;
@@ -412,9 +412,10 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
         for (var snapshot : snapshots) {
             var terminal = terminalInternal(snapshot.roundId());
-            if (terminal.isPresent()) records.index(terminal.orElseThrow().snapshot(), terminal.orElseThrow().firstDragonId());
+            // The build that settled these rounds is not known.
+            if (terminal.isPresent()) records.index(terminal.orElseThrow().snapshot(), terminal.orElseThrow().firstDragonId(), null);
             else records.index(new SnapshotWrite(snapshot.roundId(), snapshot.version() - 1, snapshot.version(),
-                    snapshot.payload(), UUID.randomUUID(), "LEGACY_INDEX"), null);
+                    snapshot.payload(), UUID.randomUUID(), "LEGACY_INDEX"), null, null);
         }
     }
 

@@ -241,33 +241,37 @@ class HonoursStoreTest {
         }
     }
 
-    @Test void schemaFiveMigratesToOneBoardRestoringCorrectedRoundsAndLeavingTheActiveRound() throws Exception {
-        UUID first, corrected, failed, active; byte[] activePayload;
+    @Test void schemaFiveMigratesToOneBoardReplayingCorrectionsUnderTheNewTrustRule() throws Exception {
+        UUID first, vetoed, stranger, verified, named, failed, active; byte[] activePayload;
         try (var store = open()) {
             first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
             win(store, first, A, 10_000_000_000L);
-            store.ensureAutomaticBookClaim(A, first, 1, 1);
-            corrected = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
-            win(store, corrected, B, 20_000_000_000L, new FinisherLook(B, Collections.nCopies(6, null), "bow"));
-            var revision = correction(corrected, 1, A, 15_000_000_000L);
-            store.reviseHistory(revision, audit(revision));
-            store.ensureAutomaticBookClaim(A, corrected, 2, 1);
+            // An owner struck a cheating clear: it must not come back as a trusted record.
+            vetoed = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
+            win(store, vetoed, A, 5_000_000_000L);
+            revise(store, legacyCorrection(vetoed, 1, null, 5_000_000_000L));
+            // Schema 5 never checked a corrected winner against the round's participants.
+            stranger = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
+            win(store, stranger, A, 30_000_000_000L);
+            revise(store, legacyCorrection(stranger, 1, B, 25_000_000_000L));
+            verified = start(store, RulesConfig.defaults(), true, human(A, "Alice", SKIN_A));
+            win(store, verified, A, 7_000_000_000L);
+            revise(store, new HistoryRevision(UUID.randomUUID(), verified, 1, new RoundResult(RoundResult.Kind.COMPLETED, A, "checked"),
+                    7_000_000_000L, false, HistoryRevision.Action.VERIFY));
+            named = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
+            win(store, named, A, 20_000_000_000L, new FinisherLook(A, Collections.nCopies(6, null), "bow"));
+            revise(store, legacyCorrection(named, 1, B, 15_000_000_000L));
+            store.ensureAutomaticBookClaim(A, named, 2, 1);
             failed = start(store, RulesConfig.defaults(), false, human(B, "Bob", null));
             end(store, failed, RoundResult.Kind.FAILED);
             active = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
             activePayload = store.load(active).orElseThrow().payload();
         }
         LegacySchema.downgradeToFive(db);
-        // Schema 5 replayed an owner's correction as untrusted: so it stored this one.
+        List<List<Object>> verification;
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            byte[] payload;
-            try (var rows = sql.executeQuery("SELECT payload FROM history_rounds WHERE round_id='" + corrected + "'")) { rows.next(); payload = rows.getBytes(1); }
-            try (var statement = raw.prepareStatement("UPDATE history_rounds SET trusted_winner=0,eligible=0,payload_digest=? WHERE round_id=?")) {
-                statement.setBytes(1, RecordEncoding.historyDigest(payload, false, 2)); statement.setString(2, corrected.toString()); statement.executeUpdate();
-            }
-            try (var statement = raw.prepareStatement("UPDATE history_revisions SET after_digest=?")) {
-                statement.setBytes(1, RecordEncoding.historyDigest(payload, false, 2)); statement.executeUpdate();
-            }
+            sql.execute("DELETE FROM participant_records WHERE round_id='" + stranger + "' AND player_id='" + B + "'");
+            verification = revisionRows(sql, verified);
         }
         try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(6, rows.getInt(1)); }
@@ -276,29 +280,68 @@ class HonoursStoreTest {
             assertFalse(columns.contains("rules_fingerprint")); assertTrue(columns.containsAll(Set.of("winner_id", "hardrush_version")));
             try (var rows = sql.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE name='history_leaderboard'")) { rows.next(); assertEquals(0, rows.getInt(1)); }
 
-            // The corrected round is its original again: B's first-dragon win, edition 1, and its later book claim gone.
-            var restored = store.roundHistory(corrected).orElseThrow();
-            assertEquals(1, restored.edition()); assertEquals(Optional.of(B), restored.effectiveWinner());
-            assertEquals(20_000, restored.challengeMillis());
-            assertTrue(store.historyRevisions(corrected, 10, 0).isEmpty()); assertEquals(1, store.audits(corrected, 10, 0).size());
-            assertEquals(first, store.latestAutomaticBookClaim(A).orElseThrow().roundId());
-            assertEquals(List.of(A, B), store.leaderboard(10, 0).stream().map(LeaderboardEntry::playerId).toList());
+            var struck = store.roundHistory(vetoed).orElseThrow();
+            assertEquals(2, struck.edition()); assertTrue(struck.effectiveWinner().isEmpty()); assertFalse(struck.leaderboardEligible());
+            var demoted = store.roundHistory(stranger).orElseThrow();
+            assertEquals(2, demoted.edition()); assertNull(demoted.result().winner()); assertFalse(demoted.trustedWinner());
+            assertNull(store.historyRevisions(stranger, 10, 0).getFirst().result().winner());
+            var crowned = store.roundHistory(named).orElseThrow();
+            assertEquals(2, crowned.edition()); assertEquals(Optional.of(B), crowned.effectiveWinner());
+            assertTrue(crowned.timingUncertain()); assertFalse(crowned.leaderboardEligible());
+            assertEquals(1, store.historyRevisions(named, 10, 0).size()); assertEquals(1, store.audits(named, 10, 0).size());
+            assertEquals(2, store.latestAutomaticBookClaim(A).orElseThrow().edition(), "Book claims stay");
+            assertEquals(verification, revisionRows(sql, verified), "A verification chain is untouched");
+            assertEquals(Optional.of(A), store.roundHistory(verified).orElseThrow().effectiveWinner());
+
+            // Alice's struck 5 s clear stays off the board; her verified 7 s clear leads it.
+            var board = store.leaderboard(10, 0);
+            assertEquals(List.of(A), board.stream().map(LeaderboardEntry::playerId).toList());
+            assertEquals(verified, board.getFirst().round().roundId());
             var champion = store.champion().orElseThrow();
-            assertEquals(B, champion.playerId()); assertEquals(1, champion.defenses());
+            assertEquals(B, champion.playerId()); assertEquals(named, champion.round().roundId()); assertEquals(1, champion.defenses());
+            assertEquals(2, store.career(A).orElseThrow().championships()); assertEquals(1, store.career(B).orElseThrow().championships());
+            assertEquals(B, store.roundCard(named).orElseThrow().winner().orElseThrow().playerId());
+            assertTrue(store.roundCard(stranger).orElseThrow().winner().isEmpty());
             // Older rounds record no version, skin or look; their schema-5 participant records still read.
             assertTrue(store.roundCard(first).orElseThrow().hardrushVersion().isEmpty());
             assertNull(store.participantRecord(first, A).orElseThrow().skin());
-            assertTrue(store.finisherLook(corrected).isEmpty());
+            assertTrue(store.finisherLook(named).isEmpty());
             assertEquals(1, store.history(10, 0).stream().filter(h -> h.roundId().equals(failed)).count());
             assertArrayEquals(activePayload, store.load(active).orElseThrow().payload());
 
             // The active round settles under the new schema with its version and skins.
             advance(store, active, 500, human(A, "Alice", SKIN_A), 1);
-            win(store, active, A, 9_000_000_000L);
+            win(store, active, A, 6_000_000_000L);
             assertEquals(Optional.of(VERSION), store.roundCard(active).orElseThrow().hardrushVersion());
             assertEquals(SKIN_A, store.participantRecord(active, A).orElseThrow().skin());
-            assertEquals(9_000, store.leaderboard(10, 0).getFirst().challengeMillis());
+            assertEquals(6_000, store.leaderboard(10, 0).getFirst().challengeMillis());
         }
+        try (var store = open()) {
+            // Every rewritten chain still replays after reopening, and a later correction extends it.
+            var again = correction(named, 2, A, 15_000_000_000L);
+            assertEquals(CommitResult.APPLIED, store.reviseHistory(again, audit(again)));
+            assertEquals(A, store.champion().orElseThrow().playerId());
+            assertEquals(3, store.roundHistory(named).orElseThrow().edition());
+        }
+    }
+
+    private static List<List<Object>> revisionRows(java.sql.Statement sql, UUID round) throws SQLException {
+        var result = new ArrayList<List<Object>>();
+        try (var rows = sql.executeQuery("SELECT payload,write_digest,before_digest,after_digest FROM history_revisions WHERE round_id='" + round + "'")) {
+            while (rows.next()) for (int column = 1; column <= 4; column++) result.add(List.of(HexFormat.of().formatHex(rows.getBytes(column))));
+        }
+        assertFalse(result.isEmpty());
+        return result;
+    }
+
+    private static void revise(SqliteRoundStore store, HistoryRevision revision) throws Exception {
+        assertEquals(CommitResult.APPLIED, store.reviseHistory(revision, audit(revision)));
+    }
+
+    /** A correction as schema 5's owner command stored it: always with its timing in doubt. */
+    private static HistoryRevision legacyCorrection(UUID round, long edition, UUID winner, long nanos) {
+        return new HistoryRevision(UUID.randomUUID(), round, edition, new RoundResult(RoundResult.Kind.COMPLETED, winner, "owner checked"),
+                nanos, true, HistoryRevision.Action.CORRECT);
     }
 
     // ---- Fixtures ---------------------------------------------------------------------------------------------------

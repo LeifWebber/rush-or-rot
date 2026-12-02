@@ -153,24 +153,44 @@ public final class AdminCommandGameTest {
             var rulesAudits = query(test, callbacks, session.audits(null, 20, 0));
             test.assertValueEqual(rulesAudits.size(), 1, "One direct rule command commits one audit");
             test.assertValueEqual(rulesAudits.getFirst().action(), "NEXT_RULES", "Actual execution persists its action");
-            long oldEdition = query(test, callbacks, session.history(historyId)).orElseThrow().edition();
+            var original = query(test, callbacks, session.history(historyId)).orElseThrow();
+            long oldEdition = original.edition(); UUID historicalPlayer = original.result().winner();
+            test.assertFalse(original.trustedWinner(), "The fixture's winner has no first-dragon evidence");
             parses(test, dispatcher, admin, "hardrush admin correct " + historyId + " 5000 none 越权", false);
             int beforeCorrection = output.messages.size();
             execute(dispatcher, owner, "hardrush admin correct " + historyId + " 5000 none 直接修订成绩");
             pumpUntil(test, callbacks, () -> output.messages.size() > beforeCorrection
                     && output.last().contains("已持久化") && !session.mutationPending());
-            var revised = query(test, callbacks, session.history(historyId)).orElseThrow();
-            test.assertValueEqual(revised.edition(), oldEdition + 1, "One correction directly persists a new book edition");
-            test.assertValueEqual(revised.challengeMillis(), 5000L, "Correction commits its exact requested duration");
-            test.assertTrue(revised.timingUncertain(), "Corrected result remains pending verification");
+            var struck = query(test, callbacks, session.history(historyId)).orElseThrow();
+            test.assertValueEqual(struck.edition(), oldEdition + 1, "One correction directly persists a new book edition");
+            test.assertValueEqual(struck.challengeMillis(), 5000L, "Correction commits its exact requested duration");
+            test.assertFalse(struck.timingUncertain(), "An owner's correction states its time outright");
+            test.assertTrue(struck.effectiveWinner().isEmpty() && !struck.leaderboardEligible(), "A correction to nobody crowns and ranks nobody");
+            // The store refuses a winner who never took part, before anything is written.
+            int beforeStranger = output.messages.size();
+            execute(dispatcher, owner, "hardrush admin correct " + historyId + " 4000 " + UUID.randomUUID() + " 指定局外人");
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeStranger && !session.mutationPending());
+            test.assertValueEqual(query(test, callbacks, session.history(historyId)).orElseThrow().edition(), oldEdition + 1,
+                    "A non-participant winner is refused");
+            int beforeNamed = output.messages.size();
+            execute(dispatcher, owner, "hardrush admin correct " + historyId + " 4000 " + historicalPlayer + " 人工核对录像");
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeNamed
+                    && output.last().contains("已持久化") && !session.mutationPending());
+            var crowned = query(test, callbacks, session.history(historyId)).orElseThrow();
+            test.assertValueEqual(crowned.edition(), oldEdition + 2, "The named correction persists the next edition");
+            test.assertValueEqual(crowned.effectiveWinner(), Optional.of(historicalPlayer), "A named correction establishes its winner");
+            test.assertTrue(!crowned.timingUncertain() && crowned.leaderboardEligible(), "An established, certain clear ranks");
+            var board = query(test, callbacks, session.leaderboard(10, 0));
+            test.assertTrue(board.size() == 1 && board.getFirst().round().roundId().equals(historyId)
+                    && board.getFirst().challengeMillis() == 4000L, "The corrected clear is on the server-wide board");
             parses(test, dispatcher, admin, "hardrush admin validate " + historyId + " 越权", false);
             int beforeValidation = output.messages.size();
             execute(dispatcher, owner, "hardrush admin validate " + historyId + " 无可信首龙证据");
             pumpUntil(test, callbacks, () -> output.messages.size() > beforeValidation && !session.mutationPending());
-            test.assertTrue(output.last().contains("不符合原始证据"), "Direct validation still refuses untrusted original evidence");
-            test.assertValueEqual(query(test, callbacks, session.history(historyId)).orElseThrow().edition(), oldEdition + 1,
+            test.assertTrue(output.last().contains("不符合原始证据"), "Validation still refuses an original without first-dragon evidence");
+            test.assertValueEqual(query(test, callbacks, session.history(historyId)).orElseThrow().edition(), oldEdition + 2,
                     "Rejected validation leaves the book edition unchanged");
-            test.assertValueEqual(query(test, callbacks, session.audits(null, 20, 0)).size(), 2,
+            test.assertValueEqual(query(test, callbacks, session.audits(null, 20, 0)).size(), 3,
                     "Only the successful rule and correction writes are audited");
             test.assertFalse(output.hasTicketAfter(0), "Rule, correction and validation commands never request confirmation");
         }

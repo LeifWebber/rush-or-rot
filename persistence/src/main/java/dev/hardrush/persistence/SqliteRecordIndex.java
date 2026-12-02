@@ -69,9 +69,8 @@ final class SqliteRecordIndex {
 
     /**
      * Schema 6: one server-wide board instead of one per rules fingerprint, an indexed established winner, the version
-     * that settled each round and the finisher's look. A revision that corrected a result was replayed as untrusted
-     * before; such a round returns to its original result (its audits stay in the ledger) instead of claiming a trust it
-     * was never stored with. Older rounds record no skins, versions, kills, dragon damage or looks.
+     * that settled each round and the finisher's look. Corrections are replayed under the new trust rule first (see
+     * {@link SqliteAdminIndex#migrateCorrections()}). Older rounds record no skins, versions, kills, dragon damage or looks.
      */
     void migrateHonours() throws SQLException {
         var columns = columns("history_rounds");
@@ -80,37 +79,6 @@ final class SqliteRecordIndex {
             if (columns.contains("rules_fingerprint")) sql.execute("ALTER TABLE history_rounds DROP COLUMN rules_fingerprint");
             if (!columns.contains("winner_id")) sql.execute("ALTER TABLE history_rounds ADD COLUMN winner_id TEXT");
             if (!columns.contains("hardrush_version")) sql.execute("ALTER TABLE history_rounds ADD COLUMN hardrush_version TEXT");
-        }
-        var corrected = new LinkedHashSet<String>();
-        try (var sql = connection.createStatement(); var rows = sql.executeQuery("SELECT round_id,payload FROM history_revisions")) {
-            while (rows.next()) {
-                HistoryRevision revision;
-                try { revision = RecordEncoding.revision(rows.getBytes("payload")); }
-                catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history revision", invalid); }
-                if (revision.action() == HistoryRevision.Action.CORRECT) corrected.add(rows.getString("round_id"));
-            }
-        }
-        for (String round : corrected) {
-            byte[] payload, digest; boolean trusted;
-            try (var statement = connection.prepareStatement("SELECT * FROM history_originals WHERE round_id=?")) {
-                statement.setString(1, round);
-                try (var rows = statement.executeQuery()) {
-                    if (!rows.next()) throw new SQLException("History original is missing");
-                    payload = rows.getBytes("payload"); trusted = rows.getBoolean("trusted_winner"); digest = rows.getBytes("payload_digest");
-                }
-            }
-            digest(RecordEncoding.historyDigest(payload, trusted), digest, "Original history");
-            var snapshot = decodeHistory(payload);
-            for (String table : List.of("DELETE FROM history_revisions WHERE round_id=?", "DELETE FROM book_deliveries WHERE round_id=? AND edition>1")) {
-                try (var statement = connection.prepareStatement(table)) { statement.setString(1, round); statement.executeUpdate(); }
-            }
-            try (var statement = connection.prepareStatement("""
-                UPDATE history_rounds SET challenge_millis=?,eligible=?,trusted_winner=?,payload=?,payload_digest=?,edition=1 WHERE round_id=?
-                """)) {
-                statement.setLong(1, snapshot.challengeMillis()); statement.setBoolean(2, eligible(snapshot, trusted));
-                statement.setBoolean(3, trusted); statement.setBytes(4, payload); statement.setBytes(5, digest);
-                statement.setString(6, round); statement.executeUpdate();
-            }
         }
         var winners = new LinkedHashMap<String, String>();
         try (var sql = connection.createStatement(); var rows = sql.executeQuery("SELECT round_id,payload,trusted_winner FROM history_rounds")) {
@@ -169,7 +137,10 @@ final class SqliteRecordIndex {
      * Index one committed snapshot. {@code firstDragonId} is present only for the terminal commit of a first-dragon kill,
      * whose winner the causal evidence establishes and whose damage evidence names the 屠龙功臣.
      */
-    void index(SnapshotWrite write, UUID firstDragonId) throws SQLException {
+    void index(SnapshotWrite write, UUID firstDragonId) throws SQLException { index(write, firstDragonId, modVersion); }
+
+    /** {@code settledBy} is the build that settled the round, or null when it is not known (rounds from before schema 4). */
+    void index(SnapshotWrite write, UUID firstDragonId, String settledBy) throws SQLException {
         RoundSnapshot snapshot;
         try { snapshot = RoundSnapshotCodec.decode(write.payload()); }
         catch (IllegalArgumentException opaqueLegacySnapshot) { return; }
@@ -216,7 +187,7 @@ final class SqliteRecordIndex {
                 statement.setString(1, snapshot.roundId().toString()); statement.setLong(2, snapshot.sequence());
                 statement.setLong(3, snapshot.challengeMillis()); statement.setBoolean(4, eligible(snapshot, trusted));
                 statement.setBoolean(5, trusted); statement.setString(6, winner == null ? null : winner.toString());
-                statement.setString(7, modVersion); statement.setBytes(8, write.payload());
+                statement.setString(7, settledBy); statement.setBytes(8, write.payload());
                 statement.setBytes(9, RecordEncoding.historyDigest(write.payload(), trusted)); statement.executeUpdate();
             }
         }

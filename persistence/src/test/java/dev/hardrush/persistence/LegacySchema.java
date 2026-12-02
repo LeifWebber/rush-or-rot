@@ -1,5 +1,7 @@
 package dev.hardrush.persistence;
 
+import dev.hardrush.core.record.HistoryRevision;
+import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.core.round.RoundSnapshotCodec;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -15,8 +17,8 @@ final class LegacySchema {
     private LegacySchema() {}
 
     /**
-     * Schema 5: history keyed by rules fingerprint with no indexed winner, version or finisher looks, and every participant
-     * record in its first encoding.
+     * Schema 5: history keyed by rules fingerprint with no indexed winner, version or finisher looks, every participant
+     * record in its first encoding, and every correction replayed as untrusted.
      */
     static void downgradeToFive(Path db) throws Exception {
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
@@ -49,7 +51,46 @@ final class LegacySchema {
                     statement.setString(3, (String) row[0]); statement.setString(4, (String) row[1]); statement.executeUpdate();
                 }
             }
+            replayCorrectionsAsFive(raw);
             sql.execute("PRAGMA user_version=5");
+        }
+    }
+
+    /** Schema 5 replayed an owner's correction as untrusted, whatever winner it named; a verification was trusted. */
+    private static void replayCorrectionsAsFive(java.sql.Connection raw) throws Exception {
+        var rounds = new ArrayList<String>();
+        try (var sql = raw.createStatement(); var rows = sql.executeQuery("SELECT DISTINCT round_id FROM history_revisions")) {
+            while (rows.next()) rounds.add(rows.getString(1));
+        }
+        for (String round : rounds) {
+            byte[] payload; boolean trusted;
+            try (var statement = raw.prepareStatement("SELECT payload,trusted_winner FROM history_originals WHERE round_id=?")) {
+                statement.setString(1, round);
+                try (var rows = statement.executeQuery()) { rows.next(); payload = rows.getBytes(1); trusted = rows.getBoolean(2); }
+            }
+            var chain = new ArrayList<Object[]>();
+            try (var statement = raw.prepareStatement("SELECT operation_id,payload FROM history_revisions WHERE round_id=? ORDER BY edition")) {
+                statement.setString(1, round);
+                try (var rows = statement.executeQuery()) { while (rows.next()) chain.add(new Object[] {rows.getString(1), rows.getBytes(2)}); }
+            }
+            long edition = 1;
+            for (var link : chain) {
+                var request = RecordEncoding.revision((byte[]) link[1]);
+                byte[] before = RecordEncoding.historyDigest(payload, trusted, edition);
+                trusted = request.action() != HistoryRevision.Action.CORRECT;
+                var prior = RoundSnapshotCodec.decode(payload);
+                payload = RoundSnapshotCodec.encode(new RoundSnapshot(prior.roundId(), prior.sequence(), prior.seed(), prior.version(),
+                        prior.rules(), prior.phase(), prior.pauseReason(), request.challengeNanos(), prior.remainingPhaseNanos(),
+                        prior.participants(), prior.cleanShutdown(), request.timingUncertain(), request.result()));
+                try (var statement = raw.prepareStatement("UPDATE history_revisions SET before_digest=?,after_digest=? WHERE operation_id=?")) {
+                    statement.setBytes(1, before); statement.setBytes(2, RecordEncoding.historyDigest(payload, trusted, ++edition));
+                    statement.setString(3, (String) link[0]); statement.executeUpdate();
+                }
+            }
+            try (var statement = raw.prepareStatement("UPDATE history_rounds SET eligible=?,trusted_winner=?,payload_digest=? WHERE round_id=?")) {
+                statement.setBoolean(1, SqliteRecordIndex.eligible(RoundSnapshotCodec.decode(payload), trusted)); statement.setBoolean(2, trusted);
+                statement.setBytes(3, RecordEncoding.historyDigest(payload, trusted, edition)); statement.setString(4, round); statement.executeUpdate();
+            }
         }
     }
 

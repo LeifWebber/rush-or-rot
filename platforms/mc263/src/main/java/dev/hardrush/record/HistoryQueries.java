@@ -34,7 +34,7 @@ public final class HistoryQueries {
         return List.of(line(row), "种子 " + row.seed() + " · 规则 " + row.rules().fingerprint(),
                 "Minecraft " + row.rules().minecraftVersion() + " · " + row.rules().difficulty() + " · " + row.rules().generationRule(),
                 "胜者UUID " + (row.result().winner() == null ? "无／待核验" : row.result().winner()),
-                "原因 " + safe(row.result().reason()) + " · 计时待核验 " + row.timingUncertain() + " · 首龙归因已核验 " + row.trustedWinner(),
+                "原因 " + safe(row.result().reason()) + " · 计时待核验 " + row.timingUncertain() + " · 胜者已确立 " + row.trustedWinner(),
                 "进度集合 " + (row.advancementSetFingerprints().isEmpty() ? "未采集" : String.join(",", row.advancementSetFingerprints().stream().sorted().toList())),
                 "书版 " + row.edition() + " · 已发书册保留原快照");
     }
