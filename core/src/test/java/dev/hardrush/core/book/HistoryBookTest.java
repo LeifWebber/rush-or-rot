@@ -113,6 +113,18 @@ class HistoryBookTest {
         assertTrue(texts(front).noneMatch(t -> t.tone() == Tone.WINNER));
     }
 
+    @Test void aVoidedRoundSaysSoInsteadOfItsWinnerAndTime() {
+        var roster = roster(3);
+        var voided = new RoundHistory(UUID.randomUUID(), 11, 1, RulesConfig.defaults(),
+                new RoundResult(RoundResult.Kind.COMPLETED, WINNER, "FIRST_DRAGON_HUMAN_FINAL_HIT"), 2_232_084_000_000L,
+                false, true, 2, Set.of(), true, false);
+        var front = HistoryBookComposer.compose(facts(voided, roster, false)).pages().getFirst();
+        String text = text(front);
+        assertTrue(text.contains("成 绩 已 作 废"), text);
+        assertFalse(text.contains("挑 战 成 功")); assertFalse(text.contains("胜者有待管理员核实"));
+        assertTrue(texts(front).noneMatch(t -> t.tone() == Tone.WINNER));
+    }
+
     @Test void failedAndAbortedRoundsSaySoWithTheirDuration() {
         var roster = roster(4);
         var failed = new RoundHistory(UUID.randomUUID(), 9, 1, RulesConfig.defaults(),

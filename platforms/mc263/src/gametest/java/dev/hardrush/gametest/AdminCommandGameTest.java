@@ -25,6 +25,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
@@ -70,7 +71,8 @@ public final class AdminCommandGameTest {
             parses(test, dispatcher, owner, command, true);
         }
         for (String command : new String[]{"hardrush admin correct 1 5000 none 测试原因",
-                "hardrush admin validate 1 测试原因", "hardrush admin close-recovery 测试原因",
+                "hardrush admin validate 1 测试原因", "hardrush admin void 1", "hardrush admin void 1 录像有问题",
+                "hardrush admin unvoid 1", "hardrush admin season new 正式赛开始", "hardrush admin close-recovery 测试原因",
                 "hardrush admin close-recovery", "hardrush admin recovery",
                 "hardrush admin recovery yes " + UUID.randomUUID(), "hardrush admin recovery no " + UUID.randomUUID()}) {
             parses(test, dispatcher, player, command, false);
@@ -84,8 +86,8 @@ public final class AdminCommandGameTest {
         for (String command : new String[]{"hardrush admin grant-revival Tester 3 测试补偿",
                 "hardrush retry-world 测试原因", "hardrush config next-mode normal 测试原因",
                 "hardrush admin give Tester totem 0", "hardrush admin give Tester totem all", "hardrush admin timer -1",
-                // Ending a round cannot be undone, so abort alone keeps its reason mandatory.
-                "hardrush admin abort"}) {
+                // Ending a round or a season cannot be undone, so their reasons are mandatory.
+                "hardrush admin abort", "hardrush admin season new"}) {
             parses(test, dispatcher, owner, command, false);
         }
         test.succeed();
@@ -195,6 +197,40 @@ public final class AdminCommandGameTest {
                     "Rejected validation leaves the book edition unchanged");
             test.assertValueEqual(query(test, callbacks, session.audits(null, 20, 0)).size(), 3,
                     "Only the successful rule and correction writes are audited");
+            // A void sets the clear aside: nobody's title, nothing on the board, the round itself kept.
+            parses(test, dispatcher, admin, "hardrush admin void " + historyId + " 越权", false);
+            int beforeVoid = output.messages.size();
+            execute(dispatcher, owner, "hardrush admin void " + historyId);
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeVoid && output.last().contains("已作废") && !session.mutationPending());
+            var voided = query(test, callbacks, session.history(historyId)).orElseThrow();
+            test.assertTrue(voided.voided() && voided.edition() == oldEdition + 3 && voided.effectiveWinner().isEmpty(),
+                    "The void is the next edition and crowns nobody");
+            test.assertTrue(query(test, callbacks, session.leaderboard(10, 0)).isEmpty(), "A voided clear leaves the board");
+            test.assertTrue(query(test, callbacks, session.history(10, 0)).stream().anyMatch(r -> r.roundId().equals(historyId)),
+                    "A voided round stays among the rounds");
+            int beforeTwice = output.messages.size();
+            execute(dispatcher, owner, "hardrush admin void " + historyId + " 再作废一次");
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeTwice && !session.mutationPending());
+            test.assertTrue(output.last().contains("已经作废"), "A voided round cannot be voided again");
+            int beforeUnvoid = output.messages.size();
+            execute(dispatcher, owner, "hardrush admin unvoid " + historyId + " 误操作");
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeUnvoid && output.last().contains("已恢复") && !session.mutationPending());
+            var restored = query(test, callbacks, session.history(historyId)).orElseThrow();
+            test.assertTrue(!restored.voided() && restored.effectiveWinner().equals(Optional.of(historicalPlayer))
+                    && restored.challengeMillis() == 4000L, "Restoring lands on the edition the void set aside");
+            test.assertValueEqual(query(test, callbacks, session.leaderboard(10, 0)).size(), 1, "The restored clear ranks again");
+            var voidAudits = query(test, callbacks, session.audits(historyId, 20, 0)).stream().map(a -> a.action()).toList();
+            test.assertTrue(voidAudits.contains("VOID_RECORD") && voidAudits.contains("UNVOID_RECORD"), "Void and restore are audited");
+            // A new season starts boards and titles afresh without losing a round.
+            long first = dev.hardrush.core.record.Season.firstRoundStartedDuring(session.snapshot().orElseThrow());
+            parses(test, dispatcher, admin, "hardrush admin season new 越权", false);
+            int beforeSeason = output.messages.size();
+            execute(dispatcher, owner, "hardrush admin season new 测试赛季");
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeSeason && output.last().contains("赛季已开始") && !session.mutationPending());
+            var seasons = query(test, callbacks, session.seasons());
+            test.assertTrue(seasons.size() == 2 && seasons.getLast().firstSequence() == first, "The second season starts at the chosen round");
+            test.assertTrue(query(test, callbacks, session.leaderboard(2, 10, 0)).isEmpty(), "The new season's board starts empty");
+            test.assertValueEqual(query(test, callbacks, session.leaderboard(1, 10, 0)).size(), 1, "The old season's board is kept");
             test.assertFalse(output.hasTicketAfter(0), "Rule, correction and validation commands never request confirmation");
         }
         test.succeed();
@@ -453,17 +489,130 @@ public final class AdminCommandGameTest {
                 players, false, true, null, Map.of(), true, 0);
         var dialogs = new ArrayList<net.minecraft.server.dialog.Dialog>();
         for (var round : java.util.List.of(live, rescue)) {
-            dialogs.add(dev.hardrush.admin.AdminPanel.mainDialog(round, round, true));
-            dialogs.add(dev.hardrush.admin.AdminPanel.timerDialog(round));
-            dialogs.add(dev.hardrush.admin.AdminPanel.playersDialog(round, p -> p.id() != late));
+            dialogs.add(dev.hardrush.admin.AdminPages.main(main(round, Optional.empty(), true)));
+            dialogs.add(dev.hardrush.admin.AdminPages.timer(round));
+            dialogs.add(dev.hardrush.admin.AdminPages.players(round, p -> p.id() != late));
             for (var p : round.participants().values()) {
-                dialogs.add(dev.hardrush.admin.AdminPanel.playerDialog(round, round, p, true, p.id().equals(human)));
+                dialogs.add(dev.hardrush.admin.AdminPages.player(round, round, p, true, p.id().equals(human)));
             }
         }
         var waiting = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.WAITING, PauseReason.NOT_RUNNING, 0, 0,
                 Map.of(human, new Participant(human, "Human", ParticipantRole.LOBBY, true, false, 0, -1, 0, false)), false, false, null);
-        dialogs.add(dev.hardrush.admin.AdminPanel.mainDialog(waiting, waiting, false));
-        dialogs.add(dev.hardrush.admin.AdminPanel.playerDialog(waiting, waiting, waiting.participants().get(human), true, false));
+        dialogs.add(dev.hardrush.admin.AdminPages.main(main(waiting, Optional.empty(), false)));
+        dialogs.add(dev.hardrush.admin.AdminPages.player(waiting, waiting, waiting.participants().get(human), true, false));
+        // 二期: every fault the panel can show, each recovery step, and the new confirmation and record pages.
+        var quarantined = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RECOVERY_REQUIRED, PauseReason.NONE, 5, 0, players, false, true, null);
+        var faults = new java.util.ArrayList<Optional<dev.hardrush.admin.AdminFaults.Fault>>();
+        faults.add(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.FAILED, "管理写入失败：磁盘已满。", live, "", Optional.empty(), false));
+        faults.add(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.OPEN, "", quarantined, "崩溃前尚未形成完整保存点，无法自动续局", Optional.empty(), false));
+        faults.add(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.OPEN, "", waiting, "", Optional.of("区块生成超时"), false));
+        faults.add(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.RECHECKING, "", quarantined, "", Optional.empty(), false));
+        faults.add(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.OPEN, "", quarantined, "", Optional.empty(), true));
+        test.assertTrue(faults.stream().allMatch(Optional::isPresent), "Every fault case is recognised");
+        test.assertTrue(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.OPEN, "", live, "已从完整保存点恢复本轮",
+                Optional.empty(), false).isEmpty(), "A resumed round is not a fault");
+        for (var fault : faults) {
+            for (var recovery : dev.hardrush.admin.AdminPages.Recovery.values()) {
+                for (boolean owner : new boolean[] {true, false}) {
+                    dialogs.add(dev.hardrush.admin.AdminPages.main(new dev.hardrush.admin.AdminPages.Main(quarantined, quarantined, fault, "", recovery, owner)));
+                }
+            }
+        }
+        var ownerFrozen = labels(dev.hardrush.admin.AdminPages.main(new dev.hardrush.admin.AdminPages.Main(live, live, faults.get(0), "",
+                dev.hardrush.admin.AdminPages.Recovery.NONE, true)));
+        test.assertTrue(ownerFrozen.containsAll(java.util.List.of("恢复到存档继续本轮…", "放弃本轮，开始新一轮…", "重新核验存储")),
+                "A frozen round offers recovery, giving up and a storage recheck: " + ownerFrozen);
+        var adminFrozen = labels(dev.hardrush.admin.AdminPages.main(new dev.hardrush.admin.AdminPages.Main(live, live, faults.get(0), "",
+                dev.hardrush.admin.AdminPages.Recovery.NONE, false)));
+        test.assertTrue(!adminFrozen.contains("恢复到存档继续本轮…") && adminFrozen.contains("重新核验存储"),
+                "A level-3 operator can recheck storage but not decide the round: " + adminFrozen);
+        test.assertTrue(labels(dev.hardrush.admin.AdminPages.main(new dev.hardrush.admin.AdminPages.Main(waiting, waiting, faults.get(2), "",
+                dev.hardrush.admin.AdminPages.Recovery.NONE, false))).contains("重试世界准备"), "A world failure offers a retry");
+        long now = System.currentTimeMillis();
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverSearching());
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverOffer(now - 400_000, 1, UUID.randomUUID().toString(), now));
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverUnavailable("没有通过核验的本轮保存点", true));
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverRestoring());
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverRestored(now - 60_000));
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverFailed("世界载入超时", true, true));
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverFailed("世界载入超时", false, true));
+        dialogs.add(dev.hardrush.admin.AdminPages.giveUp(quarantined));
+        dialogs.add(dev.hardrush.admin.AdminPages.abort(live));
+        var won = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.SETTLING, PauseReason.NONE, 5, 0, players, false, true,
+                new dev.hardrush.core.round.RoundResult(dev.hardrush.core.round.RoundResult.Kind.COMPLETED, human, "dragon"));
+        var audits = java.util.List.of(
+                new dev.hardrush.core.record.AdminAudit(UUID.randomUUID(), roundId, "entity:" + human, "REVIVAL_ADJUST", "补发",
+                        "round=" + roundId + ",player=" + human + ",revivalCharges=1", "round=" + roundId + ",player=" + human + ",revivalCharges=3", now),
+                new dev.hardrush.core.record.AdminAudit(UUID.randomUUID(), roundId, "console:Server", "PAUSE", "管理员操作", "", "", now));
+        test.assertTrue(won.timingUncertain() && dev.hardrush.admin.AdminPages.reviewable(won)
+                && labels(dev.hardrush.admin.AdminPages.main(main(won, Optional.empty(), true))).contains("复核本轮成绩…")
+                && !labels(dev.hardrush.admin.AdminPages.main(main(won, Optional.empty(), false))).contains("复核本轮成绩…"),
+                "An owner can confirm a settled clear whose timing is in doubt");
+        dialogs.add(dev.hardrush.admin.AdminPages.main(main(won, Optional.empty(), true)));
+        var review = dev.hardrush.admin.AdminPages.review(won, audits, actor -> actor.startsWith("console:") ? "控制台" : "Human");
+        test.assertTrue(text(review).contains("调整复生图腾（Human 图腾 1→3） · 补发") && text(review).contains("暂停比赛"),
+                "The review lists what the operators did: " + text(review));
+        dialogs.add(review);
+        dialogs.add(dev.hardrush.admin.AdminPages.audit("本轮管理审计", "current", audits, 1, "main", actor -> "Human", live));
+        dialogs.add(dev.hardrush.admin.AdminPages.audit("本轮管理审计", "current", java.util.List.of(), 2, "main", actor -> "Human", live));
+        // 战绩管理: the list, its filters and seasons, a round's page in each state, and every confirmation.
+        var seasons = java.util.List.of(dev.hardrush.core.record.Season.FIRST, new dev.hardrush.core.record.Season(2, 3, now));
+        var completed = new RoundResult(RoundResult.Kind.COMPLETED, human, "dragon");
+        var valid = history(1, completed, false, true, false);
+        var pending = history(2, completed, true, false, false);
+        var voided = history(3, completed, false, true, true);
+        var aborted = history(4, new RoundResult(RoundResult.Kind.ABORTED, null, "admin"), false, false, false);
+        var roster = java.util.List.of(new dev.hardrush.core.record.ParticipantRecord(human, "Human", 0, 60_000_000_000L, 0, 0, 3,
+                1_000_000_000L, ParticipantRole.HUMAN_ACTIVE, java.util.Set.of(), null, 0, null, null, 0, null));
+        var rows = java.util.List.of(valid, pending, voided, aborted).stream()
+                .map(r -> new dev.hardrush.core.record.RoundListing(r, r.effectiveWinner().map(w -> roster.getFirst()))).toList();
+        var all = new dev.hardrush.admin.RecordPages.ListState(2, false, 1);
+        var listing = dev.hardrush.admin.RecordPages.list(all, seasons, rows);
+        test.assertTrue(labels(listing).containsAll(java.util.List.of("第 1 轮", "第 4 轮", "只看待核实", "切换赛季…", "开新赛季…")),
+                "The list shows each round, the pending filter, the seasons and a new season: " + labels(listing));
+        var pendingOnly = labels(dev.hardrush.admin.RecordPages.list(new dev.hardrush.admin.RecordPages.ListState(2, true, 1), seasons, rows));
+        test.assertTrue(pendingOnly.contains("第 2 轮") && !pendingOnly.contains("第 1 轮") && pendingOnly.contains("查看全部"),
+                "The pending filter keeps only rounds waiting for review: " + pendingOnly);
+        test.assertTrue(!labels(dev.hardrush.admin.RecordPages.list(new dev.hardrush.admin.RecordPages.ListState(1, false, 1),
+                java.util.List.of(dev.hardrush.core.record.Season.FIRST), java.util.List.of())).contains("切换赛季…"),
+                "A single season needs no season switch");
+        dialogs.add(listing);
+        dialogs.add(dev.hardrush.admin.RecordPages.list(new dev.hardrush.admin.RecordPages.ListState(2, true, 1), seasons, java.util.List.of()));
+        dialogs.add(dev.hardrush.admin.RecordPages.seasons(seasons, 2));
+        Function<String, String> actor = a -> "Human";
+        var validPage = labels(dev.hardrush.admin.RecordPages.detail(seasons, valid, roster, audits, actor, all));
+        test.assertTrue(validPage.containsAll(java.util.List.of("作废成绩…", "修正冠军和用时…")) && !validPage.contains("复核通过")
+                && !validPage.contains("恢复成绩…"), "A valid clear can be voided or corrected: " + validPage);
+        test.assertTrue(labels(dev.hardrush.admin.RecordPages.detail(seasons, pending, roster, audits, actor, all)).contains("复核通过"),
+                "A pending clear can be verified");
+        var voidedPage = labels(dev.hardrush.admin.RecordPages.detail(seasons, voided, roster, audits, actor, all));
+        test.assertTrue(voidedPage.contains("恢复成绩…") && !voidedPage.contains("作废成绩…") && !voidedPage.contains("修正冠军和用时…"),
+                "A voided clear can only be restored: " + voidedPage);
+        var abortedPage = labels(dev.hardrush.admin.RecordPages.detail(seasons, aborted, roster, java.util.List.of(), actor, all));
+        test.assertTrue(abortedPage.equals(java.util.List.of("返回列表")), "A round nobody cleared has nothing to repair: " + abortedPage);
+        for (var round : java.util.List.of(valid, pending, voided, aborted)) {
+            dialogs.add(dev.hardrush.admin.RecordPages.detail(seasons, round, roster, audits, actor, all));
+        }
+        dialogs.add(dev.hardrush.admin.RecordPages.voiding(valid, seasons));
+        dialogs.add(dev.hardrush.admin.RecordPages.unvoiding(voided, seasons));
+        var correcting = dev.hardrush.admin.RecordPages.correcting(pending, seasons, roster);
+        test.assertTrue(labels(correcting).containsAll(java.util.List.of("冠军：Human", "不设冠军")), "Correcting picks the champion: " + labels(correcting));
+        dialogs.add(correcting);
+        var refused = dev.hardrush.admin.RecordPages.correcting(pending, seasons, roster, "abc", "录像核对");
+        test.assertTrue(refused.common().inputs().stream().map(i -> ((net.minecraft.server.dialog.input.TextInput) i.control()).initial())
+                .toList().equals(java.util.List.of("abc", "录像核对")), "A refused correction keeps what was typed");
+        dialogs.add(refused);
+        test.assertTrue(dev.hardrush.admin.RecordPages.detail(seasons, valid, roster, audits, actor, all).common().inputs().isEmpty()
+                        && !dev.hardrush.admin.RecordPages.detail(seasons, pending, roster, audits, actor, all).common().inputs().isEmpty(),
+                "A round's page asks for a reason only when it offers verification");
+        dialogs.add(dev.hardrush.admin.RecordPages.newSeason(seasons, live));
+        var confirm = dev.hardrush.admin.RecordPages.confirmSeason(seasons, waiting, "正式开赛");
+        test.assertTrue(labels(confirm).contains("确定开始第 3 赛季"), "The second confirmation names the season: " + labels(confirm));
+        dialogs.add(confirm);
+        for (var dialog : dialogs) {
+            test.assertValueEqual(((net.minecraft.server.dialog.MultiActionDialog) dialog).common().afterAction(),
+                    net.minecraft.server.dialog.DialogAction.NONE, "The panel stays until the server answers");
+        }
         for (var dialog : dialogs) {
             var buffer = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), server.registryAccess());
             var packet = new net.minecraft.network.protocol.common.ClientboundShowDialogPacket(net.minecraft.core.Holder.direct(dialog));
@@ -472,6 +621,25 @@ public final class AdminCommandGameTest {
             test.assertValueEqual(decoded.dialog().value(), dialog, "The panel dialog round-trips through the packet codec");
         }
         test.succeed();
+    }
+
+    private static dev.hardrush.admin.AdminPages.Main main(RoundSnapshot round, Optional<dev.hardrush.admin.AdminFaults.Fault> fault, boolean owner) {
+        return new dev.hardrush.admin.AdminPages.Main(round, round, fault, "", dev.hardrush.admin.AdminPages.Recovery.NONE, owner);
+    }
+
+    private static dev.hardrush.core.record.RoundHistory history(long sequence, RoundResult result, boolean uncertain, boolean trusted,
+            boolean voided) {
+        return new dev.hardrush.core.record.RoundHistory(UUID.randomUUID(), sequence, 42, RulesConfig.defaults(), result,
+                3_000_000_000_000L, uncertain, trusted, voided ? 2 : 1, java.util.Set.of(), voided, false);
+    }
+
+    private static java.util.List<String> labels(net.minecraft.server.dialog.MultiActionDialog dialog) {
+        return dialog.actions().stream().map(b -> b.button().label().getString()).toList();
+    }
+
+    private static String text(net.minecraft.server.dialog.MultiActionDialog dialog) {
+        return dialog.common().body().stream().map(b -> ((net.minecraft.server.dialog.body.PlainMessage) b).contents().getString())
+                .reduce("", (a, b) -> a + "\n" + b);
     }
 
     private static Participant monster(UUID id, String name, Map<UUID, Long> locks) {

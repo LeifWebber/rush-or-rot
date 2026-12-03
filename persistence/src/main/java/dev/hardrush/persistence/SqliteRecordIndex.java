@@ -123,14 +123,33 @@ final class SqliteRecordIndex {
     }
 
     /** The indexed winner: a result's winner once established, otherwise none. */
-    static UUID winner(RoundSnapshot snapshot, boolean trusted) {
-        return trusted ? snapshot.result().winner() : null;
+    static UUID winner(RoundSnapshot snapshot, boolean trusted) { return winner(snapshot, trusted, false); }
+
+    /** The indexed winner, {@link RoundHistory#effectiveWinner}: nobody for a voided round. */
+    static UUID winner(RoundSnapshot snapshot, boolean trusted, boolean voided) {
+        return trusted && !voided ? snapshot.result().winner() : null;
     }
 
     /** The board's rule, {@link RoundHistory#leaderboardEligible}, from the stored projection. */
-    static boolean eligible(RoundSnapshot snapshot, boolean trusted) {
-        return snapshot.result().kind() == RoundResult.Kind.COMPLETED && snapshot.result().winner() != null
+    static boolean eligible(RoundSnapshot snapshot, boolean trusted) { return eligible(snapshot, trusted, false); }
+
+    /** The board's rule for a projection that may be voided: a voided round is never on the board. */
+    static boolean eligible(RoundSnapshot snapshot, boolean trusted, boolean voided) {
+        return !voided && snapshot.result().kind() == RoundResult.Kind.COMPLETED && snapshot.result().winner() != null
                 && trusted && !snapshot.timingUncertain();
+    }
+
+    /**
+     * The rounds of one season by sequence, {@code first} inclusive to {@code end} exclusive. Every query that counts
+     * toward a board, a title or a career reads one span; {@link #ALL} is every round.
+     */
+    record Span(long first, long end) {
+        static final Span ALL = new Span(1, Long.MAX_VALUE);
+        Span { if (first < 1 || end <= first) throw new IllegalArgumentException("Invalid season span"); }
+    }
+    private static final String IN_SPAN = " round_sequence>=? AND round_sequence<? ";
+    private static int bind(PreparedStatement statement, int index, Span span) throws SQLException {
+        statement.setLong(index, span.first()); statement.setLong(index + 1, span.end()); return index + 2;
     }
 
     /**
@@ -271,10 +290,10 @@ final class SqliteRecordIndex {
             statement.setString(1, roundId.toString()); try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(history(rows)) : Optional.empty(); }
         }
     }
-    List<RoundHistory> histories(int limit, int offset) throws SQLException {
+    List<RoundHistory> histories(Span span, int limit, int offset) throws SQLException {
         bounds(limit, offset); var result = new ArrayList<RoundHistory>();
-        try (var statement = connection.prepareStatement("SELECT * FROM history_rounds ORDER BY round_sequence DESC LIMIT ? OFFSET ?")) {
-            statement.setInt(1, limit); statement.setInt(2, offset);
+        try (var statement = connection.prepareStatement("SELECT * FROM history_rounds WHERE" + IN_SPAN + "ORDER BY round_sequence DESC LIMIT ? OFFSET ?")) {
+            int index = bind(statement, 1, span); statement.setInt(index, limit); statement.setInt(index + 1, offset);
             try (var rows = statement.executeQuery()) { while (rows.next()) result.add(history(rows)); }
         }
         return List.copyOf(result);
@@ -285,10 +304,13 @@ final class SqliteRecordIndex {
         private final String clause;
         SequenceMatch(String clause) { this.clause = clause; }
     }
-    Optional<RoundHistory> bySequence(long sequence, SequenceMatch match) throws SQLException {
+    Optional<RoundHistory> bySequence(long sequence, SequenceMatch match) throws SQLException { return bySequence(sequence, match, Span.ALL); }
+    /** As {@link #bySequence(long, SequenceMatch)}, finding only rounds within {@code span}. */
+    Optional<RoundHistory> bySequence(long sequence, SequenceMatch match, Span span) throws SQLException {
         if (sequence < 1) throw new IllegalArgumentException("Invalid sequence");
-        try (var statement = connection.prepareStatement("SELECT * FROM history_rounds WHERE round_sequence" + match.clause)) {
-            statement.setLong(1, sequence); try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(history(rows)) : Optional.empty(); }
+        try (var statement = connection.prepareStatement("SELECT * FROM history_rounds WHERE" + IN_SPAN + "AND round_sequence" + match.clause)) {
+            int index = bind(statement, 1, span); statement.setLong(index, sequence);
+            try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(history(rows)) : Optional.empty(); }
         }
     }
     List<ParticipantRecord> participants(UUID roundId, int limit, int offset) throws SQLException {
@@ -397,18 +419,24 @@ final class SqliteRecordIndex {
     }
     private RoundHistory history(ResultSet rows) throws SQLException {
         byte[] payload = rows.getBytes("payload"); boolean trusted = rows.getBoolean("trusted_winner");
-        long edition = rows.getLong("edition");
-        digest(RecordEncoding.historyDigest(payload, trusted, edition), rows.getBytes("payload_digest"), "History");
+        long edition = rows.getLong("edition"); boolean voided = rows.getBoolean("voided");
+        // The corrected flag is not digested: verifying the projection replays every revision and checks it there.
+        boolean corrected = rows.getBoolean("corrected");
+        try { digest(RecordEncoding.historyDigest(payload, trusted, edition, voided), rows.getBytes("payload_digest"), "History"); }
+        catch (IllegalArgumentException invalid) { throw new SQLException("Invalid voided history", invalid); }
         RoundSnapshot snapshot;
         try { snapshot = RoundSnapshotCodec.decode(payload); } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history snapshot", invalid); }
         if (snapshot.result() == null || !snapshot.roundId().toString().equals(rows.getString("round_id"))
                 || snapshot.sequence() != rows.getLong("round_sequence")
                 || snapshot.challengeMillis() != rows.getLong("challenge_millis")
-                || !Objects.equals(Objects.toString(winner(snapshot, trusted), null), rows.getString("winner_id"))) {
+                || !Objects.equals(Objects.toString(winner(snapshot, trusted, voided), null), rows.getString("winner_id"))) {
             throw new SQLException("History index tags do not match");
         }
-        var value = new RoundHistory(snapshot.roundId(), snapshot.sequence(), snapshot.seed(), snapshot.rules(), snapshot.result(),
-                snapshot.challengeNanos(), snapshot.timingUncertain(), trusted, edition, fingerprints(snapshot.roundId()));
+        RoundHistory value;
+        try {
+            value = new RoundHistory(snapshot.roundId(), snapshot.sequence(), snapshot.seed(), snapshot.rules(), snapshot.result(),
+                    snapshot.challengeNanos(), snapshot.timingUncertain(), trusted, edition, fingerprints(snapshot.roundId()), voided, corrected);
+        } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history projection", invalid); }
         if (value.leaderboardEligible() != rows.getBoolean("eligible")) throw new SQLException("History eligibility does not match");
         return value;
     }
@@ -513,22 +541,25 @@ final class SqliteRecordIndex {
             statement.setBytes(6, RecordEncoding.participantDigest(round, lifeSequence, payload)); statement.executeUpdate();
         }
     }
-    /** Each player's best eligible clear, ranked by milliseconds: equal times share a rank and the next one skips. */
+    /**
+     * Each player's best eligible clear of one season, ranked by milliseconds: equal times share a rank and the next one
+     * skips. Its first two parameters are the season's {@link Span}.
+     */
     private static final String BOARD = """
         WITH best AS (SELECT round_id,winner_id,challenge_millis,round_sequence,
             ROW_NUMBER() OVER(PARTITION BY winner_id ORDER BY challenge_millis,round_sequence) AS pick
-            FROM history_rounds WHERE eligible=1),
+            FROM history_rounds WHERE eligible=1 AND round_sequence>=? AND round_sequence<?),
         board AS (SELECT round_id,winner_id,challenge_millis,round_sequence,
             RANK() OVER(ORDER BY challenge_millis) AS placement FROM best WHERE pick=1)
         """;
 
-    List<LeaderboardEntry> leaderboard(int limit, int offset) throws SQLException {
+    List<LeaderboardEntry> leaderboard(Span span, int limit, int offset) throws SQLException {
         bounds(limit, offset); var result = new ArrayList<LeaderboardEntry>();
         try (var statement = connection.prepareStatement(BOARD + """
             SELECT history.*,board.placement FROM board JOIN history_rounds history USING(round_id)
             ORDER BY board.challenge_millis,board.round_sequence LIMIT ? OFFSET ?
             """)) {
-            statement.setInt(1, limit); statement.setInt(2, offset);
+            int index = bind(statement, 1, span); statement.setInt(index, limit); statement.setInt(index + 1, offset);
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     RoundHistory value = history(rows);
@@ -539,34 +570,34 @@ final class SqliteRecordIndex {
         }
         return List.copyOf(result);
     }
-    long leaderboardSize() throws SQLException {
-        return count("SELECT COUNT(DISTINCT winner_id) FROM history_rounds WHERE eligible=1", null);
+    long leaderboardSize(Span span) throws SQLException {
+        return count("SELECT COUNT(DISTINCT winner_id) FROM history_rounds WHERE eligible=1 AND" + IN_SPAN, span, null);
     }
-    Optional<Integer> rank(UUID player) throws SQLException {
+    Optional<Integer> rank(Span span, UUID player) throws SQLException {
         try (var statement = connection.prepareStatement(BOARD + "SELECT placement FROM board WHERE winner_id=?")) {
-            statement.setString(1, player.toString());
+            int index = bind(statement, 1, span); statement.setString(index, player.toString());
             try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(rows.getInt(1)) : Optional.empty(); }
         }
     }
-    Optional<RoundHistory> personalBest(UUID player) throws SQLException {
-        return one("SELECT * FROM history_rounds WHERE eligible=1 AND winner_id=? ORDER BY challenge_millis,round_sequence LIMIT 1", player);
+    Optional<RoundHistory> personalBest(Span span, UUID player) throws SQLException {
+        return one("SELECT * FROM history_rounds WHERE" + IN_SPAN + "AND eligible=1 AND winner_id=? ORDER BY challenge_millis,round_sequence LIMIT 1", span, player);
     }
     /**
      * What {@code round}'s clear did to the records when it was played ({@link RecordBreak#judge}): compared with the
-     * server's and its winner's fastest eligible clears of earlier rounds (by sequence) only, so later rounds never take
-     * it away.
+     * server's and its winner's fastest eligible clears of earlier rounds (by sequence) of its own season ({@code span})
+     * only, so later rounds never take it away and a season's first clear is its first record.
      */
-    RecordBreak recordBreak(RoundHistory round) throws SQLException {
+    RecordBreak recordBreak(RoundHistory round, Span span) throws SQLException {
         if (!round.leaderboardEligible()) return RecordBreak.NONE;
-        return RecordBreak.judge(true, round.challengeMillis(), fastestBefore(round.sequence(), null),
-                fastestBefore(round.sequence(), round.result().winner()));
+        return RecordBreak.judge(true, round.challengeMillis(), fastestBefore(span, round.sequence(), null),
+                fastestBefore(span, round.sequence(), round.result().winner()));
     }
-    /** The fastest eligible clear of a round before {@code sequence}, of {@code winner}'s when given. */
-    private OptionalLong fastestBefore(long sequence, UUID winner) throws SQLException {
-        try (var statement = connection.prepareStatement("SELECT MIN(challenge_millis) FROM history_rounds WHERE eligible=1 AND round_sequence<?"
-                + (winner == null ? "" : " AND winner_id=?"))) {
-            statement.setLong(1, sequence);
-            if (winner != null) statement.setString(2, winner.toString());
+    /** The fastest eligible clear within {@code span} of a round before {@code sequence}, of {@code winner}'s when given. */
+    OptionalLong fastestBefore(Span span, long sequence, UUID winner) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT MIN(challenge_millis) FROM history_rounds WHERE eligible=1 AND"
+                + IN_SPAN + "AND round_sequence<?" + (winner == null ? "" : " AND winner_id=?"))) {
+            int index = bind(statement, 1, span); statement.setLong(index, sequence);
+            if (winner != null) statement.setString(index + 1, winner.toString());
             try (var rows = statement.executeQuery()) {
                 rows.next();
                 long fastest = rows.getLong(1);
@@ -601,34 +632,113 @@ final class SqliteRecordIndex {
             return statement.executeUpdate() == 1;
         }
     }
-    Optional<RoundHistory> latestCrowned() throws SQLException {
-        return one("SELECT * FROM history_rounds WHERE winner_id IS NOT NULL ORDER BY round_sequence DESC LIMIT 1", null);
+    Optional<RoundHistory> latestCrowned(Span span) throws SQLException {
+        return one("SELECT * FROM history_rounds WHERE" + IN_SPAN + "AND winner_id IS NOT NULL ORDER BY round_sequence DESC LIMIT 1", span, null);
     }
-    long settledAfter(long sequence) throws SQLException {
-        try (var statement = connection.prepareStatement("SELECT COUNT(*) FROM history_rounds WHERE round_sequence>?")) {
-            statement.setLong(1, sequence); try (var rows = statement.executeQuery()) { rows.next(); return rows.getLong(1); }
+    /** Settled rounds within {@code span} after {@code sequence}. */
+    long settledAfter(Span span, long sequence) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT COUNT(*) FROM history_rounds WHERE" + IN_SPAN + "AND round_sequence>?")) {
+            int index = bind(statement, 1, span); statement.setLong(index, sequence);
+            try (var rows = statement.executeQuery()) { rows.next(); return rows.getLong(1); }
         }
     }
-    long championships(UUID player) throws SQLException {
-        return count("SELECT COUNT(*) FROM history_rounds WHERE winner_id=?", player);
+    long championships(Span span, UUID player) throws SQLException {
+        return count("SELECT COUNT(*) FROM history_rounds WHERE" + IN_SPAN + "AND winner_id=?", span, player);
     }
     /** Each established winner's championship count; the same definition as {@link #championships}, for every winner at once. */
-    Map<UUID, Long> allChampionships() throws SQLException {
+    Map<UUID, Long> allChampionships(Span span) throws SQLException {
         var result = new HashMap<UUID, Long>();
-        try (var statement = connection.createStatement();
-             var rows = statement.executeQuery("SELECT winner_id,COUNT(*) FROM history_rounds WHERE winner_id IS NOT NULL GROUP BY winner_id")) {
-            while (rows.next()) result.put(UUID.fromString(rows.getString(1)), rows.getLong(2));
+        try (var statement = connection.prepareStatement("SELECT winner_id,COUNT(*) FROM history_rounds WHERE" + IN_SPAN
+                + "AND winner_id IS NOT NULL GROUP BY winner_id")) {
+            bind(statement, 1, span);
+            try (var rows = statement.executeQuery()) { while (rows.next()) result.put(UUID.fromString(rows.getString(1)), rows.getLong(2)); }
         }
         return result;
     }
     /** Everyone sharing first place on the board: ties share rank 1. */
-    Set<UUID> recordHolders() throws SQLException {
+    Set<UUID> recordHolders(Span span) throws SQLException {
         var result = new HashSet<UUID>();
-        try (var statement = connection.createStatement(); var rows = statement.executeQuery(BOARD + "SELECT winner_id FROM board WHERE placement=1")) {
-            while (rows.next()) result.add(UUID.fromString(rows.getString(1)));
+        try (var statement = connection.prepareStatement(BOARD + "SELECT winner_id FROM board WHERE placement=1")) {
+            bind(statement, 1, span);
+            try (var rows = statement.executeQuery()) { while (rows.next()) result.add(UUID.fromString(rows.getString(1))); }
         }
         return result;
     }
+    /** Whether any round from {@code sequence} on has settled. */
+    boolean settledFrom(long sequence) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT 1 FROM history_rounds WHERE round_sequence>=? LIMIT 1")) {
+            statement.setLong(1, sequence); try (var rows = statement.executeQuery()) { return rows.next(); }
+        }
+    }
+
+    // ---- Seasons: every season after the first, each started by an audited administrator operation ----
+
+    /** Schema 9: the seasons an administrator started; the first season has no row. Safe to repeat. */
+    void migrateSeasons() throws SQLException {
+        try (var sql = connection.createStatement()) {
+            sql.execute("""
+                CREATE TABLE IF NOT EXISTS seasons (
+                  number INTEGER PRIMARY KEY, first_sequence INTEGER NOT NULL UNIQUE,
+                  started_at_epoch_millis INTEGER NOT NULL,
+                  operation_id TEXT NOT NULL REFERENCES admin_audits(operation_id))
+                """);
+        }
+    }
+    /** Every season by number, the implicit first included; each started season checked against its owning audit. */
+    List<Season> seasons() throws SQLException {
+        var result = new ArrayList<Season>(); result.add(Season.FIRST);
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery("""
+            SELECT seasons.*,audits.occurred_at_epoch_millis,audits.write_digest,audits.operation_id AS audit_operation
+            FROM seasons LEFT JOIN admin_audits audits USING(operation_id) ORDER BY number
+            """)) {
+            while (rows.next()) {
+                Season season;
+                try {
+                    season = new Season(rows.getInt("number"), rows.getLong("first_sequence"), rows.getLong("started_at_epoch_millis"));
+                } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid season", invalid); }
+                var previous = result.getLast();
+                String operation = rows.getString("operation_id");
+                if (season.number() != previous.number() + 1 || season.firstSequence() <= previous.firstSequence()
+                        || rows.getString("audit_operation") == null
+                        || season.startedAtEpochMillis() != rows.getLong("occurred_at_epoch_millis")) {
+                    throw new SQLException("Season " + season.number() + " does not follow its predecessor or its audit");
+                }
+                digest(WriteDigest.payload(RecordEncoding.season(season.firstSequence(), UUID.fromString(operation))),
+                        rows.getBytes("write_digest"), "Season audit owner");
+                result.add(season);
+            }
+        }
+        return List.copyOf(result);
+    }
+    /** The season started by {@code operationId}, if one was. */
+    Optional<Season> seasonStartedBy(UUID operationId) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT number FROM seasons WHERE operation_id=?")) {
+            statement.setString(1, operationId.toString());
+            try (var rows = statement.executeQuery()) {
+                if (!rows.next()) return Optional.empty();
+                int number = rows.getInt(1);
+                return seasons().stream().filter(season -> season.number() == number).findFirst();
+            }
+        }
+    }
+    void insertSeason(Season season, UUID operationId) throws SQLException {
+        try (var statement = connection.prepareStatement("INSERT INTO seasons VALUES (?,?,?,?)")) {
+            statement.setInt(1, season.number()); statement.setLong(2, season.firstSequence());
+            statement.setLong(3, season.startedAtEpochMillis()); statement.setString(4, operationId.toString());
+            statement.executeUpdate();
+        }
+    }
+    /** The rounds of {@code season}, given every season in order. */
+    static Span span(List<Season> seasons, int season) {
+        for (int index = 0; index < seasons.size(); index++) {
+            if (seasons.get(index).number() != season) continue;
+            long end = index + 1 < seasons.size() ? seasons.get(index + 1).firstSequence() : Long.MAX_VALUE;
+            return new Span(seasons.get(index).firstSequence(), end);
+        }
+        throw new IllegalArgumentException("No such season: " + season);
+    }
+    /** The season {@code sequence} belongs to: the latest one starting at or before it. */
+    static Season seasonOf(List<Season> seasons, long sequence) { return Season.of(seasons, sequence); }
     Optional<String> hardrushVersion(UUID round) throws SQLException {
         try (var statement = connection.prepareStatement("SELECT hardrush_version FROM history_rounds WHERE round_id=?")) {
             statement.setString(1, round.toString());
@@ -644,14 +754,15 @@ final class SqliteRecordIndex {
         }
         return List.copyOf(result);
     }
-    /** One player's records of settled rounds, the latest first. */
-    List<ParticipantRecord> settledRecords(UUID player) throws SQLException {
+    /** One player's records of settled rounds within {@code span}, the latest first. */
+    List<ParticipantRecord> settledRecords(Span span, UUID player) throws SQLException {
         var result = new ArrayList<ParticipantRecord>();
         try (var statement = connection.prepareStatement("""
             SELECT participant.* FROM participant_records participant JOIN history_rounds history USING(round_id)
-            WHERE participant.player_id=? ORDER BY history.round_sequence DESC
+            WHERE participant.player_id=? AND history.round_sequence>=? AND history.round_sequence<?
+            ORDER BY history.round_sequence DESC
             """)) {
-            statement.setString(1, player.toString());
+            statement.setString(1, player.toString()); bind(statement, 2, span);
             try (var rows = statement.executeQuery()) { while (rows.next()) result.add(participant(rows)); }
         }
         return List.copyOf(result);
@@ -679,15 +790,18 @@ final class SqliteRecordIndex {
             }
         }
     }
-    private Optional<RoundHistory> one(String sql, UUID player) throws SQLException {
+    /** {@code sql}'s first two parameters are {@code span}, then {@code player} when given. */
+    private Optional<RoundHistory> one(String sql, Span span, UUID player) throws SQLException {
         try (var statement = connection.prepareStatement(sql)) {
-            if (player != null) statement.setString(1, player.toString());
+            int index = bind(statement, 1, span);
+            if (player != null) statement.setString(index, player.toString());
             try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(history(rows)) : Optional.empty(); }
         }
     }
-    private long count(String sql, UUID player) throws SQLException {
+    private long count(String sql, Span span, UUID player) throws SQLException {
         try (var statement = connection.prepareStatement(sql)) {
-            if (player != null) statement.setString(1, player.toString());
+            int index = bind(statement, 1, span);
+            if (player != null) statement.setString(index, player.toString());
             try (var rows = statement.executeQuery()) { rows.next(); return rows.getLong(1); }
         }
     }

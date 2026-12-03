@@ -57,8 +57,22 @@ final class LegacySchema {
         }
     }
 
+    /** Schema 8: no voided or corrected flags on history, no seasons. Only a database without voids can be downgraded. */
+    static void downgradeToEight(Path db) throws Exception {
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM history_rounds WHERE voided=1")) {
+                rows.next(); if (rows.getInt(1) != 0) throw new IllegalStateException("Schema 8 knew no voided history");
+            }
+            sql.execute("DROP TABLE IF EXISTS seasons");
+            sql.execute("ALTER TABLE history_rounds DROP COLUMN voided");
+            sql.execute("ALTER TABLE history_rounds DROP COLUMN corrected");
+            sql.execute("PRAGMA user_version=8");
+        }
+    }
+
     /** Schema 7: no ledger of crown ceremonies yet. */
     static void downgradeToSeven(Path db) throws Exception {
+        downgradeToEight(db);
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             sql.execute("DROP TABLE IF EXISTS crown_ceremonies");
             sql.execute("PRAGMA user_version=7");

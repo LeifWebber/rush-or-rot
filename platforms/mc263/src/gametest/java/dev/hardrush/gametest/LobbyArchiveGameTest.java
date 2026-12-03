@@ -142,6 +142,8 @@ public final class LobbyArchiveGameTest {
                     var text = DeskScreens.text(dialog);
                     test.assertTrue(text.contains("第 4 轮") && text.contains("第 1 轮"), "Every round is listed: " + text);
                     test.assertFalse(text.contains("完整名单"), "No roster on the board's page");
+                    test.assertTrue(dialog.actions().stream().noneMatch(b -> b.button().label().getString().equals("往届赛季")),
+                            "No way to past seasons before one has ended");
                     f.click(f.a, dialog, "第 3 轮");
                 })
                 .thenWaitUntil(() -> f.await(f.archive().page().equals(new ArchivePages.Round(3)) && f.shows(f.ids("Fay", "Finn", "Flo")),
@@ -156,6 +158,24 @@ public final class LobbyArchiveGameTest {
                 // The stand-in round is not in the session's records: the desk answers that it has no card yet.
                 .thenWaitUntil(() -> f.await(DeskScreens.answers(f.a.client.packets()) > f.deskAnswers
                         && DeskScreens.page(f.a.client.packets()).contains("这一轮还没有结束"), "The roster button asks the record desk"))
+                // ---- Past seasons: read in the list, never on the stands ----
+                .thenExecute(() -> {
+                    f.records.past.add(dev.hardrush.core.record.Season.FIRST);
+                    f.records.pastBoard.add(f.records.board.getFirst());
+                    f.press(LobbyFunction.ARCHIVE_INDEX);
+                })
+                .thenWaitUntil(() -> f.await(DeskScreens.page(f.a.client.packets()).startsWith("档案目录")
+                        && DeskScreens.page(f.a.client.packets()).contains("往届赛季"), "The list offers the past seasons"))
+                .thenExecute(() -> f.click(f.a, DeskScreens.showing(f.a.client.packets()).orElseThrow(), "往届赛季"))
+                .thenWaitUntil(() -> f.await(DeskScreens.page(f.a.client.packets()).startsWith("往届赛季"), "The past seasons open"))
+                .thenExecute(() -> f.click(f.a, DeskScreens.showing(f.a.client.packets()).orElseThrow(), "第 1 赛季"))
+                .thenWaitUntil(() -> f.await(DeskScreens.page(f.a.client.packets()).startsWith("第 1 赛季"), "A past season opens"))
+                .thenExecute(() -> {
+                    var text = DeskScreens.page(f.a.client.packets());
+                    test.assertTrue(text.contains("最终最快通关榜") && text.contains(f.records.board.getFirst().playerName()),
+                            "A past season shows its final board: " + text);
+                    test.assertTrue(f.archive().page().equals(new ArchivePages.Round(3)), "Reading a past season leaves the stands alone");
+                })
                 // ---- A statue opens a career ----
                 .thenExecute(f::clickStatue)
                 .thenWaitUntil(() -> f.await(DeskScreens.answers(f.a.client.packets()) > f.deskAnswers
@@ -236,6 +256,18 @@ public final class LobbyArchiveGameTest {
                 case AFTER -> oldestFirst.stream().filter(r -> r.round().sequence() > seek.sequence()).findFirst();
             };
             return CompletableFuture.completedFuture(found);
+        }
+        /** Seasons before the one in play, latest first; each has its own board and rounds here. */
+        final List<dev.hardrush.core.record.Season> past = new ArrayList<>();
+        final List<LeaderboardEntry> pastBoard = new ArrayList<>();
+        @Override public CompletionStage<List<dev.hardrush.core.record.Season>> pastSeasons() {
+            reads++; return CompletableFuture.completedFuture(List.copyOf(past));
+        }
+        @Override public CompletionStage<List<LeaderboardEntry>> fastest(int season, int limit) {
+            reads++; return CompletableFuture.completedFuture(List.copyOf(pastBoard.subList(0, Math.min(limit, pastBoard.size()))));
+        }
+        @Override public CompletionStage<List<RoundListing>> rounds(int season, int limit, int offset) {
+            reads++; return CompletableFuture.completedFuture(List.of());
         }
         @Override public CompletionStage<List<RoundListing>> rounds(int limit, int offset) {
             reads++;
@@ -561,6 +593,9 @@ public final class LobbyArchiveGameTest {
             var click = (ClickEvent.Custom) ((StaticAction) button.action().orElseThrow()).value();
             test.assertTrue(click.id().getPath().startsWith(ArchiveIndexPages.ACTIONS + "/"), "An archive click: " + click.id());
             test.assertTrue(click.id().getNamespace().equals(DialogClicks.NAMESPACE), "In the mod's namespace");
+            // Vanilla's waiting screen ignores the clear that answers 关闭, leaving a five-second back button.
+            test.assertValueEqual(dialog.common().afterAction(), net.minecraft.server.dialog.DialogAction.NONE,
+                    "The archive list stays until the server answers");
             peer.player.connection.handleCustomClickAction(new ServerboundCustomClickActionPacket(click.id(), click.payload()));
         }
 

@@ -242,7 +242,9 @@ public final class RoundSession implements AutoCloseable {
                 ? RoundEngine.create(stored.roundId(), stored.sequence(), stored.seed(), stored.rules(), this::engineTime)
                 : RoundEngine.restore(stored, this::engineTime);
         fullCheckpointResumePending = restoredFullCheckpoint;
-        if (!startupRecoveryMessage.isEmpty()) problem = startupRecoveryMessage;
+        // A round resumed from its full checkpoint is not a fault: its note stays in the status and the timing is in
+        // doubt, but TAB must not tell players something went wrong for the rest of the round.
+        if (!restoredFullCheckpoint && !startupRecoveryMessage.isEmpty()) problem = startupRecoveryMessage;
         nextRules = loaded.nextRules();
         if (RoundEngine.requiresLegacyClosure(stored)) problem = "旧投票规则活动轮需在旧构建完成，或经审计结束恢复轮；禁止自动恢复投票或切换个人追猎。";
         endEntrants = loaded.endEntrants();
@@ -583,6 +585,8 @@ public final class RoundSession implements AutoCloseable {
         unsupportedPhase = false;
         recoveringCountdown = false;
         startupRecoveryMessage = "";
+        // Only a startup note can still stand here (a fault stops rotation): it belonged to the round just left.
+        problem = "";
         fullCheckpointResumePending = false;
         lastCheckpointNanos = clock.nanoTime();
         if (!stopping) try { committedListener.accept(before, next); }
@@ -717,8 +721,20 @@ public final class RoundSession implements AutoCloseable {
         });
     }
 
+    /*
+     * Record queries count one season. Without a season they count the season in play: the one the current round
+     * belongs to. A season started while a round is under way takes effect with the next round (its first sequence),
+     * so until then the boards, titles and careers stay those of the season the round began in.
+     */
+
+    /** A page of the season in play's settled rounds, newest first, voided ones included. */
     public CompletableFuture<List<RoundHistory>> history(int limit, int offset) {
-        return query(() -> store.history(limit, offset));
+        long playing = playingSequence();
+        return query(() -> store.history(seasonInPlay(playing), limit, offset));
+    }
+    /** A page of {@code season}'s settled rounds, newest first, voided ones included. */
+    public CompletableFuture<List<RoundHistory>> history(int season, int limit, int offset) {
+        return query(() -> store.history(season, limit, offset));
     }
     public CompletableFuture<Optional<RoundHistory>> history(UUID roundId) {
         return query(() -> store.roundHistory(roundId));
@@ -733,31 +749,45 @@ public final class RoundSession implements AutoCloseable {
     public CompletableFuture<Optional<dev.hardrush.core.book.ReportFacts>> report(UUID roundId, UUID reader) {
         return query(() -> store.reportFacts(roundId, reader));
     }
-    /** A page of the server's single fastest-clear board. */
+    /** A page of the season in play's fastest-clear board. */
     public CompletableFuture<List<LeaderboardEntry>> leaderboard(int limit, int offset) {
-        return query(() -> store.leaderboard(limit, offset));
+        long playing = playingSequence();
+        return query(() -> store.leaderboard(seasonInPlay(playing), limit, offset));
+    }
+    /** A page of {@code season}'s fastest-clear board, as it stands (a past season's is final). */
+    public CompletableFuture<List<LeaderboardEntry>> leaderboard(int season, int limit, int offset) {
+        return query(() -> store.leaderboard(season, limit, offset));
     }
     /** The reigning champion with the head of the fastest-clear board, read together as one query. */
     public record Honours(Optional<Champion> champion, List<LeaderboardEntry> fastest) {
         public Honours { Objects.requireNonNull(champion); fastest = List.copyOf(fastest); }
     }
     public CompletableFuture<Honours> honours(int fastest) {
-        return query(() -> new Honours(store.champion(), store.leaderboard(fastest, 0)));
-    }
-    /** The reigning champion with the look they won in, read together for the camp's podium. */
-    public CompletableFuture<Optional<dev.hardrush.core.record.ChampionStand>> championStand() {
+        long playing = playingSequence();
         return query(() -> {
-            var champion = store.champion();
+            int season = seasonInPlay(playing);
+            return new Honours(store.champion(season), store.leaderboard(season, fastest, 0));
+        });
+    }
+    /** The season in play's reigning champion with the look they won in, read together for the camp's podium. */
+    public CompletableFuture<Optional<dev.hardrush.core.record.ChampionStand>> championStand() {
+        long playing = playingSequence();
+        return query(() -> {
+            var champion = store.champion(seasonInPlay(playing));
             if (champion.isEmpty()) return Optional.<dev.hardrush.core.record.ChampionStand>empty();
             var crowned = champion.orElseThrow();
             return Optional.of(new dev.hardrush.core.record.ChampionStand(crowned, store.finisherLook(crowned.round().roundId())));
         });
     }
-    /** Past winners, the reigning champion and the fastest-clear record holders, read together as one query. */
+    /** The season in play's winners, reigning champion and fastest-clear record holders, read together as one query. */
     public CompletableFuture<dev.hardrush.core.record.HonourRoll> honourRoll() {
-        return query(() -> store.honourRoll());
+        long playing = playingSequence();
+        return query(() -> store.honourRoll(seasonInPlay(playing)));
     }
-    /** What a settled round's clear did to the server's and its winner's records; NONE before it settles. */
+    /**
+     * What a settled round's clear did to its season's and its winner's records, against the earlier rounds of its own
+     * season; NONE before it settles, and for a voided round.
+     */
     public CompletableFuture<dev.hardrush.core.record.RecordBreak> recordBreak(UUID roundId) {
         return query(() -> store.recordBreak(roundId));
     }
@@ -772,33 +802,93 @@ public final class RoundSession implements AutoCloseable {
     public CompletableFuture<Boolean> recordCrownCeremony(UUID roundId, UUID player) {
         return query(() -> store.recordCrownCeremony(roundId, player));
     }
-    /** Settled rounds, newest first, each with its established winner's record. */
+    /** The season in play's settled rounds, newest first, each with its established winner's record. */
     public CompletableFuture<List<RoundListing>> roundListings(int limit, int offset) {
-        return query(() -> store.roundListings(limit, offset));
+        long playing = playingSequence();
+        return query(() -> store.roundListings(seasonInPlay(playing), limit, offset));
+    }
+    /** {@code season}'s settled rounds, newest first, each with its established winner's record. */
+    public CompletableFuture<List<RoundListing>> roundListings(int season, int limit, int offset) {
+        return query(() -> store.roundListings(season, limit, offset));
     }
     public CompletableFuture<Optional<RoundCard>> roundCard(UUID roundId) {
         return query(() -> store.roundCard(roundId));
     }
+    /** One player's record over the season in play; empty when they have not taken part in it. */
     public CompletableFuture<Optional<Career>> career(UUID playerId) {
-        return query(() -> store.career(playerId));
+        long playing = playingSequence();
+        return query(() -> store.career(seasonInPlay(playing), playerId));
     }
+    /**
+     * One player's record over the season in play, with that season's name when there has been more than one season
+     * (empty while there has only been the first, which needs no name).
+     */
+    public record SeasonCareer(Optional<String> season, Optional<Career> career) {
+        public SeasonCareer { Objects.requireNonNull(season); Objects.requireNonNull(career); }
+    }
+    public CompletableFuture<SeasonCareer> seasonCareer(UUID playerId) {
+        long playing = playingSequence();
+        return query(() -> {
+            var seasons = store.seasons();
+            var season = dev.hardrush.core.record.Season.of(seasons, playing);
+            return new SeasonCareer(seasons.size() > 1 ? Optional.of(season.title()) : Optional.empty(),
+                    store.career(season.number(), playerId));
+        });
+    }
+    /** One player's record over {@code season}; empty when they did not take part in it. */
+    public CompletableFuture<Optional<Career>> career(int season, UUID playerId) {
+        return query(() -> store.career(season, playerId));
+    }
+    /** Every season by number, the first included. */
+    public CompletableFuture<List<dev.hardrush.core.record.Season>> seasons() {
+        return query(() -> store.seasons());
+    }
+    /**
+     * The latest season started. While a round that began before it is still under way, this is already the new season,
+     * though the season in play (which the record queries count by default) is still the round's own; see
+     * {@link #seasonInPlay()}.
+     */
+    public CompletableFuture<dev.hardrush.core.record.Season> currentSeason() {
+        return query(() -> store.currentSeason());
+    }
+    /** The season the current round belongs to: the one the record queries count when not given a season. */
+    public CompletableFuture<dev.hardrush.core.record.Season> seasonInPlay() {
+        long playing = playingSequence();
+        return query(() -> store.seasonOf(playing));
+    }
+    /** The seasons before the season in play, latest first: the ones that have ended. */
+    public CompletableFuture<List<dev.hardrush.core.record.Season>> pastSeasons() {
+        long playing = playingSequence();
+        return query(() -> {
+            int now = seasonInPlay(playing);
+            return store.seasons().stream().filter(season -> season.number() < now).toList().reversed();
+        });
+    }
+    /** The sequence of the round in play; with none, a sequence every season starts before, so the latest season. */
+    private long playingSequence() { return engine == null ? Long.MAX_VALUE : engine.committed().sequence(); }
+    /** On the IO thread: the number of the season {@code playing} belongs to. */
+    private int seasonInPlay(long playing) throws java.sql.SQLException { return store.seasonOf(playing).number(); }
     /** A page of a settled round's participants, with the round itself; empty when the round is not settled. */
     public record Roster(RoundHistory round, List<ParticipantRecord> participants) {
         public Roster { Objects.requireNonNull(round); participants = List.copyOf(participants); }
     }
     /**
-     * One settled round for the camp's archive, found by {@code seek}, with every participant and the finisher's look,
-     * read in one read transaction; empty when no settled round answers the seek. A round after a sequence is the
-     * nearest settled one, stepping over sequences that never settled.
+     * One settled round of the season in play for the camp's archive, found by {@code seek}, with every participant and
+     * the finisher's look, read in one read transaction; empty when no settled round of the season answers the seek, so
+     * paging ends at the season's edges. A round after a sequence is the nearest settled one, stepping over sequences
+     * that never settled.
      */
     public CompletableFuture<Optional<dev.hardrush.core.record.ArchiveRound>> archiveRound(dev.hardrush.core.lobby.ArchivePages.Seek seek) {
         Objects.requireNonNull(seek);
-        long sequence = seek.sequence();
-        return query(() -> switch (seek.kind()) {
-            case LATEST -> store.latestArchiveRound();
-            case AT -> store.archiveRoundAt(sequence);
-            case BEFORE -> store.archiveRoundBefore(sequence);
-            case AFTER -> store.archiveRoundAfter(sequence);
+        long sequence = seek.sequence(), playing = playingSequence();
+        return query(() -> {
+            int season = seasonInPlay(playing);
+            return switch (seek.kind()) {
+                case LATEST -> store.latestArchiveRound(season);
+                case AT -> store.archiveRoundAt(season, sequence);
+                case BEFORE -> store.archiveRoundBefore(season, sequence);
+                case AFTER -> store.archiveRoundAfter(season, sequence);
+            };
         });
     }
     public CompletableFuture<Optional<Roster>> roster(UUID roundId, int limit, int offset) {
@@ -818,9 +908,33 @@ public final class RoundSession implements AutoCloseable {
     public CompletableFuture<List<AdminAudit>> audits(UUID roundId, int limit, int offset) {
         return query(() -> store.audits(roundId, limit, offset));
     }
+    /** Commits any revision, a void or its undoing included; the store refuses one its constraints do not allow. */
     public void reviseHistory(HistoryRevision revision, AdminAudit audit, Consumer<Reply> reply) {
-        adminIo(() -> store.reviseHistory(revision, audit), reply,
-                "成绩修订与审计已持久化；营地里的玩家会收到新版战报，替换旧版。", () -> recordsChanged.run());
+        var sequence = new java.util.concurrent.atomic.AtomicLong();
+        adminIo(() -> {
+            sequence.set(store.roundHistory(revision.roundId()).map(RoundHistory::sequence).orElse(0L));
+            return store.reviseHistory(revision, audit);
+        }, reply, () -> switch (revision.action()) {
+            case VOID -> "第 " + sequence.get() + " 轮成绩已作废：这一轮不再计入最快榜、冠军和荣誉，参赛记录照常保留。";
+            case UNVOID -> "第 " + sequence.get() + " 轮成绩已恢复，重新计入最快榜、冠军和荣誉。";
+            case CORRECT, VERIFY -> "成绩修订与审计已持久化；营地里的玩家会收到新版战报，替换旧版。";
+        }, () -> recordsChanged.run());
+    }
+
+    /**
+     * Starts the next season at round {@code firstSequence}, with its audit. The caller picks the first round: the current
+     * one while it has not begun, otherwise the next. Refused when that round is not after the current season's first,
+     * or when a round from it on has already settled.
+     */
+    public void startSeason(long firstSequence, AdminAudit audit, Consumer<Reply> reply) {
+        Objects.requireNonNull(audit);
+        var started = new java.util.concurrent.atomic.AtomicReference<dev.hardrush.core.record.Season>();
+        adminIo(() -> {
+            var result = store.startSeason(firstSequence, audit);
+            started.set(store.seasonOf(firstSequence));
+            return result;
+        }, reply, () -> "第 " + started.get().number() + " 赛季已开始，从第 " + firstSequence + " 轮起计入新赛季。",
+                () -> recordsChanged.run());
     }
 
     /** Persist a retry intent before touching external world tasks; never clears a failed session. */
@@ -834,6 +948,11 @@ public final class RoundSession implements AutoCloseable {
     }
 
     private void adminIo(IoAction<CommitResult> action, Consumer<Reply> reply, String success, Runnable applied) {
+        adminIo(action, reply, () -> success, applied);
+    }
+
+    /** {@code success} is read on the server thread once the write has applied. */
+    private void adminIo(IoAction<CommitResult> action, Consumer<Reply> reply, Supplier<String> success, Runnable applied) {
         if (state != State.OPEN || stopping || shutdownBoundary != null) { reply.accept(new Reply(false, status())); return; }
         if (mutationPending() || !events.isEmpty()) { reply.accept(new Reply(false, "上一项状态仍在提交，请稍后重试。")); return; }
         var write = supplyIo(action);
@@ -855,7 +974,7 @@ public final class RoundSession implements AutoCloseable {
                 if (result == CommitResult.STALE) {
                     reply.accept(new Reply(false, "管理目标已改变，请重新查看后执行命令。")); return;
                 }
-                try { applied.run(); reply.accept(new Reply(true, success)); }
+                try { applied.run(); reply.accept(new Reply(true, success.get())); }
                 catch (RuntimeException failed) {
                     // The durable intent remains available even if the external adapter refuses the retry.
                     reply.accept(new Reply(false, "请求已审计，但适配器未执行：" + failed.getMessage()));

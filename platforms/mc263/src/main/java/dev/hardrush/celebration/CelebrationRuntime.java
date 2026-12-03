@@ -55,11 +55,12 @@ public final class CelebrationRuntime {
     /** Players whose record beat has played (or who have none to see). */
     private final Set<UUID> beaten = new HashSet<>();
     /** Where the round's record break is read from; a test seam, the session otherwise. */
-    private Function<UUID, CompletionStage<RecordBreak>> recordSource;
     /** What this round's clear did to the records; null until the read lands. */
     private RecordBreak recordBreak;
     private boolean recordReading;
     private int recordRetryAt;
+    /** Bumped whenever the record break must be read afresh, so an answer to an earlier read is ignored. */
+    private long recordAsk;
     /** Above the exit portal's bedrock pillar, where the record's lightning strikes; found on first use. */
     private Vec3 strikeAt;
     private UUID roundId;
@@ -76,18 +77,6 @@ public final class CelebrationRuntime {
     private CelebrationRuntime(MinecraftServer server, RoundSession session, PlayerProfiles profiles,
             Supplier<RoundWorldBundle> worlds) {
         this.server = server; this.session = session; this.profiles = profiles; this.worlds = worlds;
-        recordSource = session::recordBreak;
-    }
-
-    /**
-     * Test seam: where each round's record break is read from; {@code null} restores the round session. A real record
-     * would take settled rounds of controlled length.
-     */
-    public static void useRecordSource(MinecraftServer server,
-            Function<UUID, CompletionStage<RecordBreak>> source) {
-        var service = SERVICES.get(server);
-        if (service == null) throw new IllegalStateException("Celebration is not configured");
-        service.recordSource = source == null ? service.session::recordBreak : source;
     }
 
     public static void configure(MinecraftServer server, RoundSession session, PlayerProfiles profiles,
@@ -95,6 +84,16 @@ public final class CelebrationRuntime {
         SERVICES.put(server, new CelebrationRuntime(server, session, profiles, worlds));
     }
     public static void unconfigure(MinecraftServer server) { SERVICES.remove(server); }
+    /**
+     * The records changed while a round may be celebrating (an administrator voided or corrected it): the record beats
+     * still to come follow the records as they now stand, so a voided round's beat never plays. Beats already shown stay.
+     */
+    public static void recordsChanged(MinecraftServer server) {
+        var service = SERVICES.get(server);
+        if (service == null || service.roundId == null) return;
+        service.recordBreak = null; service.recordReading = false; service.recordRetryAt = 0; service.recordAsk++;
+        service.readRecordBreak();
+    }
     public static void nextRound(MinecraftServer server) {
         var service = SERVICES.get(server);
         if (service != null) service.reset(null);
@@ -116,7 +115,7 @@ public final class CelebrationRuntime {
 
     private void reset(RoundSnapshot round) {
         gathered.clear(); fallen.clear(); deathTicks.clear(); skillReadyAt.clear(); titles.clear();
-        titledAt.clear(); beaten.clear(); recordBreak = null; recordReading = false; recordRetryAt = 0; strikeAt = null;
+        titledAt.clear(); beaten.clear(); recordBreak = null; recordReading = false; recordRetryAt = 0; recordAsk++; strikeAt = null;
         roundId = round == null ? null : round.roundId();
         winner = round == null ? null : round.result().winner();
         var participant = winner == null ? null : round.participants().get(winner);
@@ -213,13 +212,13 @@ public final class CelebrationRuntime {
     private void readRecordBreak() {
         if (recordReading || roundId == null || server.getTickCount() < recordRetryAt) return;
         recordReading = true;
-        var asked = roundId;
+        var asked = roundId; long ask = recordAsk;
         CompletionStage<RecordBreak> pending;
-        try { pending = recordSource.apply(asked); }
+        try { pending = session.recordBreak(asked); }
         catch (RuntimeException error) { pending = CompletableFuture.failedFuture(error); }
         pending.whenComplete((value, error) -> {
             Runnable answer = () -> {
-                if (!asked.equals(roundId)) return;
+                if (!asked.equals(roundId) || ask != recordAsk) return;
                 recordReading = false;
                 if (error != null || value == null) {
                     LOGGER.debug("The celebration could not read round {}'s record break yet", asked, error);

@@ -82,7 +82,11 @@ public final class HistoryBookComposer {
         if (round.edition() > 1) lines.add(new Line(new Text("成绩经第 " + (round.edition() - 1) + " 次修订", Tone.ASIDE)));
         lines.add(Line.BLANK);
         var kind = round.result().kind();
-        switch (kind) {
+        if (round.voided()) {
+            lines.add(new Line(new Text("成 绩 已 作 废", Tone.FAILURE, true)));
+            lines.add(Line.BLANK);
+            lines.addAll(wrap(RecordText.VOIDED, Tone.ASIDE));
+        } else switch (kind) {
             case COMPLETED -> {
                 lines.add(new Line(new Text("挑 战 成 功", Tone.SUCCESS, true)));
                 lines.add(Line.BLANK);

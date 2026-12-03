@@ -134,6 +134,15 @@ public final class AdminCommands {
                                 .executes(c -> revise(c.getSource(), StringArgumentType.getString(c, "round"),
                                     LongArgumentType.getLong(c, "millis"), StringArgumentType.getString(c, "winner"),
                                     StringArgumentType.getString(c, "reason"), false, null)))))))
+            .then(Commands.literal("void").requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
+                .then(reasoned(Commands.argument("round", StringArgumentType.word()),
+                    (c, r) -> setVoided(c.getSource(), StringArgumentType.getString(c, "round"), true, r, null))))
+            .then(Commands.literal("unvoid").requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
+                .then(reasoned(Commands.argument("round", StringArgumentType.word()),
+                    (c, r) -> setVoided(c.getSource(), StringArgumentType.getString(c, "round"), false, r, null))))
+            .then(Commands.literal("season").requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
+                .then(Commands.literal("new").then(Commands.argument("reason", StringArgumentType.greedyString())
+                    .executes(c -> newSeason(c.getSource(), StringArgumentType.getString(c, "reason"), null)))))
             .then(Commands.literal("validate").requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
                 .then(reasoned(Commands.argument("round", StringArgumentType.word()),
                     (c, r) -> revise(c.getSource(), StringArgumentType.getString(c, "round"), 0, "none", r, true, null))))
@@ -187,6 +196,16 @@ public final class AdminCommands {
     }
 
     // ---- Panel ---------------------------------------------------------------------------------------------------
+
+    /** Why this round's worlds could not be prepared, if they could not. */
+    public Optional<String> worldFailure(MinecraftServer server) { return worldFailure.apply(server); }
+
+    /** What needs an operator right now, if anything (docs/plan/管理面板二期.md 2). */
+    public Optional<AdminFaults.Fault> fault(MinecraftServer server) {
+        var session = sessions.apply(server);
+        if (session == null) return Optional.empty();
+        return AdminFaults.of(session, worldFailure.apply(server), dev.hardrush.storage.RecoveryRuntime.busy(server));
+    }
 
     private int panelOrStatus(CommandSourceStack source) {
         var player = source.getPlayer();
@@ -460,9 +479,105 @@ public final class AdminCommands {
                     verify ? "VERIFY_RECORD" : "CORRECT_RECORD", reason, historyValue(before),
                     "edition=" + (before.edition() + 1) + ",result=" + result + ",challengeNanos=" + nanos + ",uncertain=false",
                     System.currentTimeMillis());
-            session.reviseHistory(revision, audit, r -> reply(source, r, after));
+            // A correction is announced with the winner's name, read before it is committed.
+            CompletableFuture<String> named = verify ? CompletableFuture.completedFuture("")
+                    : winner == null ? CompletableFuture.completedFuture("无") : winnerName(session, before, winner);
+            named.whenComplete((name, ignored) -> session.reviseHistory(revision, audit, r -> {
+                if (r.success() && !verify) announceRevision(source.getServer(), session, before, "成绩已修正",
+                        "冠军 " + name + " · 用时 " + RaceTime.format(millis), reason);
+                reply(source, r, after);
+            }));
         });
         return 0;
+    }
+
+    /**
+     * Voids a completed round's result, or restores the one a void set aside (docs/plan/管理面板二期.md 4.1): the round
+     * then counts as nobody's clear, or counts again. The reason is optional; the store refuses a round that is not a
+     * clear, or one already in the state asked for.
+     */
+    public int setVoided(CommandSourceStack source, String input, boolean voiding, String reason, Runnable after) {
+        if (!owner(source)) return failure(source, "当前权限不足，管理操作未受理。", after);
+        if (!checked(source, reason, after)) return 0;
+        var session = session(source);
+        if (session == null) return done(after, 0);
+        resolve(session, input).whenComplete((found, error) -> {
+            if (error != null || found.isEmpty()) { failure(source, "目标历史轮次不存在或查询失败。", after); return; }
+            if (!owner(source)) { failure(source, "当前权限不足，管理操作未受理。", after); return; }
+            var before = found.orElseThrow();
+            if (voiding && before.result().kind() != RoundResult.Kind.COMPLETED) {
+                failure(source, "只有通关的轮次可以作废：失败或中止的轮次本来就没有成绩。", after); return;
+            }
+            if (voiding == before.voided()) {
+                failure(source, voiding ? "这一轮的成绩已经作废。" : "这一轮的成绩没有作废，无需恢复。", after); return;
+            }
+            var operation = UUID.randomUUID();
+            var revision = new HistoryRevision(operation, before.roundId(), before.edition(), before.result(),
+                    before.challengeNanos(), before.timingUncertain(),
+                    voiding ? HistoryRevision.Action.VOID : HistoryRevision.Action.UNVOID);
+            var audit = new AdminAudit(operation, before.roundId(), actor(source).identity(),
+                    voiding ? "VOID_RECORD" : "UNVOID_RECORD", reason, historyValue(before),
+                    "edition=" + (before.edition() + 1) + ",voided=" + voiding, System.currentTimeMillis());
+            session.reviseHistory(revision, audit, r -> {
+                if (r.success()) announceRevision(source.getServer(), session, before, voiding ? "成绩已作废" : "成绩已恢复",
+                        voiding ? "不再计入最快榜和冠军" : "重新计入最快榜和冠军", reason);
+                reply(source, r, after);
+            });
+        });
+        return 0;
+    }
+
+    /**
+     * Starts the next season (docs/plan/管理面板二期.md 5): with the current round when it has not begun yet, otherwise
+     * with the next one. No undo: the old seasons' records all stay, only the boards and titles start again.
+     */
+    public int newSeason(CommandSourceStack source, String reason, Runnable after) {
+        if (!owner(source)) return failure(source, "当前权限不足，管理操作未受理。", after);
+        if (reason.isBlank() || reason.equals(DEFAULT_REASON)) return failure(source, "开新赛季必须填写原因。", after);
+        if (!checked(source, reason, after)) return 0;
+        var session = session(source);
+        if (session == null || session.snapshot().isEmpty()) return done(after, 0);
+        var round = session.snapshot().orElseThrow();
+        long first = Season.firstRoundStartedDuring(round);
+        var operation = UUID.randomUUID();
+        var audit = new AdminAudit(operation, round.roundId(), actor(source).identity(), "NEW_SEASON", reason,
+                "", "firstSequence=" + first, System.currentTimeMillis());
+        session.startSeason(first, audit, r -> {
+            if (r.success()) {
+                var server = source.getServer();
+                session.seasons().whenComplete((seasons, error) -> {
+                    if (error != null) return;
+                    var season = seasons.getLast();
+                    boolean now = first == round.sequence();
+                    Notices.broadcast(server, "**" + season.title() + "开始** · " + (now ? "从本轮起" : "从下一轮起")
+                            + "重新计算最快榜和冠军，往届成绩都还在 · 原因：" + Notices.plain(reason));
+                    for (var player : server.getPlayerList().getPlayers()) {
+                        Notices.title(player, season.title() + "开始", now ? "从本轮起重新计算最快榜和冠军" : "从下一轮起重新计算最快榜和冠军");
+                    }
+                });
+            }
+            reply(source, r, after);
+        });
+        return 0;
+    }
+
+    /** One line to everyone online: what an administrator did to a round's result, and why when they said. */
+    private static void announceRevision(MinecraftServer server, RoundSession session, RoundHistory round, String what,
+            String detail, String reason) {
+        session.seasons().whenComplete((seasons, error) -> {
+            String label = error == null ? Season.roundLabel(seasons, round.sequence()) : "第 " + round.sequence() + " 轮";
+            Notices.broadcast(server, "**" + label + what + "** · " + detail
+                    + (reason.equals(DEFAULT_REASON) ? "" : " · 原因：" + Notices.plain(reason)));
+        });
+    }
+
+    /** A correction's winner as players know them: the name they played the round under; never fails. */
+    private static CompletableFuture<String> winnerName(RoundSession session, RoundHistory round, UUID winner) {
+        String fallback = winner.toString().substring(0, 8);
+        return session.roster(round.roundId(), 1000, 0)
+                .thenApply(roster -> roster.flatMap(r -> r.participants().stream().filter(p -> p.playerId().equals(winner)).findFirst())
+                        .map(p -> Notices.name(p.playerName())).orElse(fallback))
+                .exceptionally(error -> fallback);
     }
 
     private int audit(CommandSourceStack source, String input, int page) {
@@ -608,6 +723,7 @@ public final class AdminCommands {
         return HardRushPermissions.hasReal(source, action == AdminAction.VERIFY_RECORD || action == AdminAction.CORRECT_RECORD
                 || action == AdminAction.CLOSE_RECOVERY ? HardRushPermissions.OP_OWNER : HardRushPermissions.OP_ADMIN);
     }
+    private static boolean owner(CommandSourceStack source) { return HardRushPermissions.hasReal(source, HardRushPermissions.OP_OWNER); }
     private RoundSession session(CommandSourceStack source) {
         var session = sessions.apply(source.getServer());
         if (session == null) failure(source, "比赛模式尚未启用。", null);

@@ -146,7 +146,7 @@ class RevivalStoreTest {
                 assertEquals(ParticipantRole.MONSTER_LOBBY, fixture.player(monster).role());
                 fixture.clock.millis(2_000);
                 fixture.commit(fixture.engine.proposeCheckpoint(UUID.randomUUID(), false));
-                assertEquals(58_000, fixture.engine.committed().remainingPhaseMillis());
+                assertEquals(RoundEngine.rescueMillis(fixture.engine.committed().rules()) - 2_000, fixture.engine.committed().remainingPhaseMillis());
                 assertEquals(challenge, fixture.engine.committed().challengeNanos(), "Rescue is outside human race time");
                 if (cycle == 9) fixture.reopen();
 
