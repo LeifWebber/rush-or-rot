@@ -104,12 +104,9 @@ public final class PlayerFeedback {
             if (holdsTotem && !suspended && lobby.ready() && LobbyWorld.isLobby(player.level()) && server.getTickCount() % 10 == 0) altarBeam(player, lobby);
             dev.hardrush.world.FarLandings.arrived(player).ifPresent(text -> hints.offer("landing", LobbyHints.Priority.TARGET, text, now + 6000));
             // Absent humans are waited for as a rescue, which speaks through its stage bar; see RoundEngine.live.
-            if (dev.hardrush.celebration.CelebrationRuntime.arena(player)) {
-                hints.offer("celebration", LobbyHints.Priority.FACILITY, dev.hardrush.celebration.CelebrationRuntime.winner(player)
-                        ? "跳进末地传送门即可结束庆祝"
-                        : player.isSpectator() ? "你已阵亡，正在旁观庆祝"
-                        : Notices.key(dev.hardrush.celebration.CelebrationRuntime.winnerName(server)) + " 正在庆祝 · 阵亡转为旁观，不计战绩", now + 300);
-            }
+            // Only the winner is told how to end the celebration; everyone else sees what is happening for themselves.
+            if (dev.hardrush.celebration.CelebrationRuntime.winner(player))
+                hints.offer("celebration", LobbyHints.Priority.FACILITY, "跳进末地传送门即可结束庆祝", now + 300);
             if (lobby.ready() && LobbyWorld.isLobby(player.level()) && PlayerProfiles.verifiedLobbyBody(player)) {
                 nearestFacility(player, lobby.plan()).ifPresent(function -> {
                     boolean altarReady = function == LobbyFunction.ALTAR_PAD && holdsTotem;

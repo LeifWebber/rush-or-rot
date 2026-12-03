@@ -354,11 +354,6 @@ public final class CelebrationRuntime {
         return service != null && player.getUUID().equals(service.winner) && arena(player);
     }
 
-    public static String winnerName(MinecraftServer server) {
-        var service = SERVICES.get(server);
-        return service == null || service.winnerName == null ? "胜者" : service.winnerName;
-    }
-
     public static void died(ServerPlayer player) {
         var service = SERVICES.get(player.level().getServer());
         if (service == null || service.gathered.get(player.getUUID()) != player) return;
