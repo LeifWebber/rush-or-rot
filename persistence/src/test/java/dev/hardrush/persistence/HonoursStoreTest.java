@@ -197,6 +197,82 @@ class HonoursStoreTest {
         }
     }
 
+    @Test void theCrownNamesTheChampionsRoundAndAPendingWinnerCrownsNobody() throws Exception {
+        try (var store = open()) {
+            assertTrue(store.honourRoll().crown().isEmpty());
+            UUID first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
+            win(store, first, A, 10_000_000_000L);
+            assertEquals(Optional.of(new HonourRoll.Crown(A, first)), store.honourRoll().crown());
+            UUID pending = start(store, RulesConfig.defaults(), false, human(B, "Bob", null));
+            winUnattributed(store, pending);
+            assertEquals(Optional.of(new HonourRoll.Crown(A, first)), store.honourRoll().crown(), "A winner awaiting verification is crowned by nobody");
+        }
+    }
+
+    @Test void eachCrownCeremonyIsRecordedOncePerRoundAndPlayer() throws Exception {
+        UUID round;
+        try (var store = open()) {
+            var both = new Participant[]{human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B)};
+            round = start(store, RulesConfig.defaults(), false, both);
+            win(store, round, A, 10_000_000_000L);
+            assertFalse(store.crownCeremonyPlayed(round, A));
+            assertTrue(store.recordCrownCeremony(round, A));
+            assertFalse(store.recordCrownCeremony(round, A), "Recorded once");
+            assertTrue(store.crownCeremonyPlayed(round, A));
+            // An owner who names another winner leaves the new champion's ceremony still to play.
+            assertFalse(store.crownCeremonyPlayed(round, B));
+            assertThrows(SQLException.class, () -> store.recordCrownCeremony(UUID.randomUUID(), A), "Only a settled round crowns anyone");
+        }
+        try (var store = open()) { assertTrue(store.crownCeremonyPlayed(round, A), "The ledger survives a restart"); }
+    }
+
+    @Test void schemaSevenGainsAnEmptyCrownLedger() throws Exception {
+        UUID round;
+        try (var store = open()) {
+            round = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
+            win(store, round, A, 10_000_000_000L);
+        }
+        LegacySchema.downgradeToSeven(db);
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(8, rows.getInt(1)); }
+            assertFalse(store.crownCeremonyPlayed(round, A), "The champion of before plays once on the next return");
+            assertTrue(store.recordCrownCeremony(round, A));
+        }
+    }
+
+    @Test void aRecordBreakComparesOnlyWithEarlierEligibleClears() throws Exception {
+        try (var store = open()) {
+            UUID first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
+            win(store, first, A, 20_000_000_000L);
+            UUID slowerFirst = start(store, RulesConfig.defaults(), false, human(B, "Bob", SKIN_B));
+            win(store, slowerFirst, B, 30_000_000_000L);
+            UUID personal = start(store, RulesConfig.defaults(), false, human(B, "Bob", SKIN_B));
+            win(store, personal, B, 28_500_000_000L);
+            UUID equal = start(store, RulesConfig.defaults(), false, human(B, "Bob", SKIN_B));
+            win(store, equal, B, 28_500_000_000L);
+            UUID uncertain = start(store, RulesConfig.defaults(), true, human(C, "Carol", null));
+            win(store, uncertain, C, 1_000_000_000L);
+            UUID faster = start(store, RulesConfig.defaults(), false, human(C, "Carol", null));
+            win(store, faster, C, 19_750_000_000L);
+
+            assertEquals(RecordBreak.Kind.FIRST_RECORD, store.recordBreak(first).kind());
+            assertEquals(20_000, store.recordBreak(first).millis());
+            var bobFirst = store.recordBreak(slowerFirst);
+            assertEquals(RecordBreak.Kind.PERSONAL_BEST, bobFirst.kind()); assertTrue(bobFirst.fasterByMillis().isEmpty());
+            var bobBetter = store.recordBreak(personal);
+            assertEquals(RecordBreak.Kind.PERSONAL_BEST, bobBetter.kind()); assertEquals(OptionalLong.of(1_500), bobBetter.fasterByMillis());
+            assertEquals(RecordBreak.NONE, store.recordBreak(equal), "Equalling one's own best breaks nothing");
+            assertEquals(RecordBreak.NONE, store.recordBreak(uncertain), "An uncertain time never counts");
+            var carol = store.recordBreak(faster);
+            assertEquals(RecordBreak.Kind.NEW_RECORD, carol.kind()); assertEquals(OptionalLong.of(250), carol.fasterByMillis());
+            assertEquals(RecordBreak.NONE, store.recordBreak(UUID.randomUUID()));
+            // Later rounds never change what a round did.
+            win(store, start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A)), A, 1_000_000_000L);
+            assertEquals(RecordBreak.Kind.FIRST_RECORD, store.recordBreak(first).kind());
+            assertEquals(carol, store.recordBreak(faster));
+        }
+    }
+
     @Test void theScoreCardNamesItsHighlightsFromSettledRecordsAndItsVersion() throws Exception {
         try (var store = open()) {
             UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B),
@@ -374,17 +450,17 @@ class HonoursStoreTest {
             winUnattributed(store, pending);
             UUID faster = start(store, RulesConfig.defaults(), false, human(D, "Dave", null));
             win(store, faster, D, 19_999_000_000L);
-            assertTrue(store.setNewRecord(first), "The server's first eligible clear is a record");
-            assertFalse(store.setNewRecord(slower));
-            assertFalse(store.setNewRecord(uncertain), "An uncertain time never sets one");
-            assertFalse(store.setNewRecord(equal), "Equalling is not beating");
-            assertFalse(store.setNewRecord(failed)); assertFalse(store.setNewRecord(pending));
-            assertTrue(store.setNewRecord(faster), "Beaten by a millisecond");
-            assertFalse(store.setNewRecord(UUID.randomUUID()));
+            assertTrue(store.recordBreak(first).serverRecord(), "The server's first eligible clear is a record");
+            assertFalse(store.recordBreak(slower).serverRecord());
+            assertFalse(store.recordBreak(uncertain).serverRecord(), "An uncertain time never sets one");
+            assertFalse(store.recordBreak(equal).serverRecord(), "Equalling is not beating");
+            assertFalse(store.recordBreak(failed).serverRecord()); assertFalse(store.recordBreak(pending).serverRecord());
+            assertTrue(store.recordBreak(faster).serverRecord(), "Beaten by a millisecond");
+            assertFalse(store.recordBreak(UUID.randomUUID()).serverRecord());
             // A later faster clear does not take a record away from the round that set it.
             UUID fastest = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
             win(store, fastest, A, 1_000_000_000L);
-            assertTrue(store.setNewRecord(first)); assertTrue(store.setNewRecord(fastest));
+            assertTrue(store.recordBreak(first).serverRecord()); assertTrue(store.recordBreak(fastest).serverRecord());
 
             var facts = store.reportFacts(faster, A).orElseThrow();
             assertEquals(faster, facts.round().roundId()); assertTrue(facts.newRecord());
@@ -410,7 +486,7 @@ class HonoursStoreTest {
             LegacySchema.insertVolumeClaim(raw, A.toString(), round.toString(), 1, 2, true);
         }
         try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(7, rows.getInt(1)); }
+            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1)); }
             var columns = new HashSet<String>();
             try (var rows = sql.executeQuery("PRAGMA table_info(book_deliveries)")) { while (rows.next()) columns.add(rows.getString("name")); }
             assertFalse(columns.contains("volume"));

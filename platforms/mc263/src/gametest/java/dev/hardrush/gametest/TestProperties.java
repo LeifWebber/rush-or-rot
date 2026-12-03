@@ -8,6 +8,8 @@ public final class TestProperties {
     public static final String CAMP_HONOUR = "hardrush.test.campHonour";
     public static final String CAMP_HONOUR_DISPLAY = "hardrush.test.campHonourDisplay";
     public static final String CELEBRATION = "hardrush.test.celebration";
+    public static final String CELEBRATION_RECORD = "hardrush.test.celebrationRecord";
+    public static final String CAMP_CEREMONY = "hardrush.test.campCeremony";
     public static final String COMBAT_DEPARTURE = "hardrush.test.combatDeparture";
     public static final String CREEPER_UNLOCK = "hardrush.test.creeperUnlock";
     public static final String CRASH_BOUNDARY = "hardrush.test.crash.boundary";

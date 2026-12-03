@@ -5,11 +5,20 @@ import dev.hardrush.core.round.PauseReason;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundSnapshot;
 import java.util.Objects;
+import java.util.OptionalLong;
 
 /** Plain text for the vanilla TAB header/footer; never changes the online player list. */
 public record RoundTab(String header, String footer) {
     public static RoundTab from(RoundSnapshot round, long endEntrants, String problem) {
-        Objects.requireNonNull(round);
+        return from(round, endEntrants, problem, OptionalLong.empty());
+    }
+
+    /**
+     * @param serverRecord the server's fastest clear in milliseconds as it stood when the round began; shown beside the
+     *                     elapsed time while the challenge is on, so everyone can see what they race against
+     */
+    public static RoundTab from(RoundSnapshot round, long endEntrants, String problem, OptionalLong serverRecord) {
+        Objects.requireNonNull(round); Objects.requireNonNull(serverRecord);
         if (endEntrants < 0) throw new IllegalArgumentException("Negative End entrant count");
         // A life still entering is on the server: it counts as present, never as offline.
         long humans = round.participants().values().stream().filter(p -> p.role().isActiveHuman() && p.connected()).count();
@@ -26,7 +35,8 @@ public record RoundTab(String header, String footer) {
             state += " · 剩余 " + seconds(round.remainingPhaseNanos()) + " 秒";
         }
         String header = "HardRush · 第 " + round.sequence() + " 轮 · " + RecordText.mode(round.rules().mode())
-                + "\n" + state + " · 用时 " + duration(round.challengeMillis());
+                + "\n" + state + " · 用时 " + duration(round.challengeMillis())
+                + (racing(round) && serverRecord.isPresent() ? " · 纪录 " + RaceTime.format(serverRecord.getAsLong()) : "");
         String footer = "人类 " + humans + (offline > 0 ? "（离线 " + offline + "）· " : " · ")
                 + "怪物 " + monsters + (offlineMonsters > 0 ? "（离线 " + offlineMonsters + "）" : "")
                 + "\n进入过末地 " + endEntrants + " 人";
@@ -46,6 +56,10 @@ public record RoundTab(String header, String footer) {
 
     /** Elapsed time as players read it, {@code h:mm:ss}; see {@link RecordText#clock}. */
     public static String duration(long millis) { return RecordText.clock(millis); }
+    /** The challenge is on: the clock runs (or is paused within it) and nobody has won yet. */
+    private static boolean racing(RoundSnapshot round) {
+        return round.result() == null && (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE);
+    }
     private static long seconds(long nanos) { return nanos / 1_000_000_000L + (nanos % 1_000_000_000L == 0 ? 0 : 1); }
     private static String safeName(String name) {
         return SafeBookText.literal(name.replace("§", ""), 64);

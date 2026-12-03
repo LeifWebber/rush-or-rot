@@ -146,6 +146,104 @@ public final class TenRoundGameTest {
                 }).thenSucceed();
     }
 
+    /**
+     * The record beat of issue #131 through real celebrations: three seconds after the result titles, a new server record
+     * strikes everyone's client with a harmless bolt above the exit portal and names the record; an equalled time
+     * ({@link dev.hardrush.core.record.RecordBreak#NONE}) shows nothing; a personal best is the winner's subtitle and
+     * chime alone. The record break itself is scripted ({@link dev.hardrush.celebration.CelebrationRuntime#useRecordSource});
+     * which clear breaks what is the records' own test.
+     */
+    @GameTest(maxTicks = 100000)
+    public void celebrationRecordBeatStrikesForANewRecordOnlyAndShowsAPersonalBestToTheWinnerAlone(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.CELEBRATION_RECORD)) { test.succeed(); return; }
+        var f = new Fixture(test);
+        var scripted = new java.util.concurrent.atomic.AtomicReference<dev.hardrush.core.record.RecordBreak>();
+        TestTeardown.atEnd(test, () -> { dev.hardrush.celebration.CelebrationRuntime.useRecordSource(f.server, null); accelerated = null; });
+        test.onEachTick(() -> {
+            test.assertFalse(RoundRuntime.sessionState(f.server).filter(s -> s == RoundSession.State.FAILED).isPresent(),
+                    "Celebration runtime failed: " + RoundRuntime.status(f.server));
+            for (var actor : List.of(f.first, f.offline)) {
+                if (actor.player == null) continue;
+                var live = f.server.getPlayerList().getPlayer(actor.profile.id());
+                if (live != null) actor.player = live;
+                actor.client.acknowledge();
+            }
+        });
+        var sequence = test.startSequence().thenWaitUntil(() -> f.await(RoundRuntime.sessionState(f.server)
+                        .filter(s -> s == RoundSession.State.OPEN).isPresent(), "Runtime bootstrap"))
+                .thenExecute(f::installClock)
+                .thenExecute(() -> dev.hardrush.celebration.CelebrationRuntime.useRecordSource(f.server,
+                        round -> CompletableFuture.completedFuture(scripted.get())));
+        f.login(sequence, f.first); f.login(sequence, f.offline);
+        var marks = new int[2];
+        // A new server record, 1.25 s faster: both celebrants see the bolt and the title.
+        sequence.thenExecute(() -> {
+            scripted.set(dev.hardrush.core.record.RecordBreak.judge(true, 60_000, java.util.OptionalLong.of(61_250), java.util.OptionalLong.empty()));
+            f.first.client.clearPackets(); f.offline.client.clearPackets();
+        });
+        f.celebrationRound(sequence, true);
+        sequence.thenWaitUntil(() -> f.await(f.titled(f.first, "你获胜了") && f.titled(f.offline, "击败了末影龙"), "Result titles shown"))
+                .thenExecute(() -> {
+                    test.assertFalse(f.bolt(f.first) || f.bolt(f.offline), "No bolt before the beat");
+                    marks[0] = f.server.getTickCount();
+                })
+                .thenWaitUntil(() -> f.await(f.titled(f.first, "新纪录") && f.titled(f.offline, "新纪录"), "The record's title for everyone"))
+                .thenExecute(() -> {
+                    test.assertTrue(f.server.getTickCount() - marks[0] >= 50, "The beat follows the result title by about three seconds");
+                    for (var actor : List.of(f.first, f.offline)) {
+                        test.assertTrue(f.bolt(actor), "A client-only bolt for " + actor.profile.name());
+                        test.assertTrue(f.subtitled(actor, "快了 1.250 秒"), "How much faster, to the millisecond");
+                    }
+                    var end = f.worlds.level(Level.END);
+                    test.assertTrue(end.getEntities(net.minecraft.world.entity.EntityTypes.LIGHTNING_BOLT, bolt -> true).isEmpty(),
+                            "The bolt never exists on the server: no fire, no damage");
+                    var bolt = f.first.client.packets(ClientboundAddEntityPacket.class).stream()
+                            .filter(packet -> packet.getType() == net.minecraft.world.entity.EntityTypes.LIGHTNING_BOLT).findFirst().orElseThrow();
+                    test.assertTrue(Math.abs(bolt.getX() - .5) < 1e-6 && Math.abs(bolt.getZ() - .5) < 1e-6, "Above the exit portal's pillar");
+                    f.portal(f.first.player);
+                })
+                .thenWaitUntil(() -> f.await(f.round().sequence() == 2 && f.round().phase() == RoundPhase.WAITING
+                        && f.profiles.isReady(f.first.profile.id(), f.round()) && f.profiles.isReady(f.offline.profile.id(), f.round()), "Back in camp"));
+        // Equalling the record breaks nothing: no bolt, no record title.
+        sequence.thenExecute(() -> {
+            scripted.set(dev.hardrush.core.record.RecordBreak.judge(true, 60_000, java.util.OptionalLong.of(60_000), java.util.OptionalLong.of(60_000)));
+            f.first.client.clearPackets(); f.offline.client.clearPackets();
+        });
+        f.celebrationRound(sequence, true);
+        sequence.thenWaitUntil(() -> f.await(f.titled(f.first, "你获胜了"), "Result title shown"))
+                .thenIdle(dev.hardrush.celebration.CelebrationRuntime.RECORD_BEAT_TICKS + 40)
+                .thenExecute(() -> {
+                    for (var actor : List.of(f.first, f.offline)) {
+                        test.assertFalse(f.bolt(actor), "An equalled record strikes nobody");
+                        test.assertFalse(f.titled(actor, "新纪录") || f.titled(actor, "首个纪录"), "Nor is it a record");
+                    }
+                    f.portal(f.first.player);
+                })
+                .thenWaitUntil(() -> f.await(f.round().sequence() == 3 && f.round().phase() == RoundPhase.WAITING
+                        && f.profiles.isReady(f.first.profile.id(), f.round()) && f.profiles.isReady(f.offline.profile.id(), f.round()), "Back in camp again"));
+        // The winner's own best only: a subtitle under an empty title and the level-up chime, for the winner alone.
+        sequence.thenExecute(() -> {
+            scripted.set(dev.hardrush.core.record.RecordBreak.judge(true, 70_000, java.util.OptionalLong.of(60_000), java.util.OptionalLong.of(72_000)));
+            f.first.client.clearPackets(); f.offline.client.clearPackets();
+        });
+        f.celebrationRound(sequence, true);
+        sequence.thenWaitUntil(() -> f.await(f.titled(f.first, "你获胜了"), "Result title shown"))
+                .thenWaitUntil(() -> f.await(f.subtitled(f.first, "刷新个人最快，快了 2.000 秒"), "The winner's personal best"))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    test.assertTrue(f.titled(f.first, ""), "Under an empty title");
+                    test.assertTrue(f.first.client.packets(ClientboundSoundPacket.class).stream()
+                            .anyMatch(packet -> packet.getSound().value() == net.minecraft.sounds.SoundEvents.PLAYER_LEVELUP), "With the level-up chime");
+                    test.assertFalse(f.bolt(f.first) || f.bolt(f.offline), "A personal best strikes nobody");
+                    test.assertFalse(f.subtitled(f.offline, "刷新个人最快"), "Only the winner reads it");
+                    f.portal(f.first.player);
+                })
+                .thenWaitUntil(() -> f.await(f.round().sequence() == 4 && f.round().phase() == RoundPhase.WAITING
+                        && f.profiles.isReady(f.first.profile.id(), f.round()), "Back in camp once more"))
+                .thenExecute(() -> { f.disconnect(f.first); f.disconnect(f.offline); })
+                .thenSucceed();
+    }
+
     /** Called only by the separately packaged GameTest mixin; ordinary suites retain the system clock. */
     public static long observationTime() {
         if (ServerRestartRegression.clockInstalled()) return ServerRestartRegression.observationTime();
@@ -286,6 +384,19 @@ public final class TenRoundGameTest {
         }
 
         RoundSnapshot round() { return RoundRuntime.snapshot(server).orElseThrow(); }
+        /** Whether {@code actor}'s client was shown a title containing {@code text} (exactly empty for ""). */
+        boolean titled(Actor actor, String text) {
+            return actor.client.packets(ClientboundSetTitleTextPacket.class).stream()
+                    .anyMatch(packet -> text.isEmpty() ? packet.text().getString().isEmpty() : packet.text().getString().contains(text));
+        }
+        boolean subtitled(Actor actor, String text) {
+            return actor.client.packets(ClientboundSetSubtitleTextPacket.class).stream().anyMatch(packet -> packet.text().getString().contains(text));
+        }
+        /** Whether {@code actor}'s client was sent a lightning bolt. */
+        boolean bolt(Actor actor) {
+            return actor.client.packets(ClientboundAddEntityPacket.class).stream()
+                    .anyMatch(packet -> packet.getType() == net.minecraft.world.entity.EntityTypes.LIGHTNING_BOLT);
+        }
         void advance(long seconds) { accelerated.addAndGet(TimeUnit.SECONDS.toNanos(seconds)); }
         void await(boolean condition, String message) {
             java.util.concurrent.locks.LockSupport.parkNanos(2_000_000);

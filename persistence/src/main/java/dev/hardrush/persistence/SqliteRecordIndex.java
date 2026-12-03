@@ -552,18 +552,53 @@ final class SqliteRecordIndex {
         return one("SELECT * FROM history_rounds WHERE eligible=1 AND winner_id=? ORDER BY challenge_millis,round_sequence LIMIT 1", player);
     }
     /**
-     * Whether {@code round} set a new fastest clear for the server: an eligible clear strictly faster than every eligible
-     * clear of an earlier round (by sequence), or the server's first eligible clear. Later rounds do not take it away.
+     * What {@code round}'s clear did to the records when it was played ({@link RecordBreak#judge}): compared with the
+     * server's and its winner's fastest eligible clears of earlier rounds (by sequence) only, so later rounds never take
+     * it away.
      */
-    boolean setNewRecord(RoundHistory round) throws SQLException {
-        if (!round.leaderboardEligible()) return false;
-        try (var statement = connection.prepareStatement("SELECT MIN(challenge_millis) FROM history_rounds WHERE eligible=1 AND round_sequence<?")) {
-            statement.setLong(1, round.sequence());
+    RecordBreak recordBreak(RoundHistory round) throws SQLException {
+        if (!round.leaderboardEligible()) return RecordBreak.NONE;
+        return RecordBreak.judge(true, round.challengeMillis(), fastestBefore(round.sequence(), null),
+                fastestBefore(round.sequence(), round.result().winner()));
+    }
+    /** The fastest eligible clear of a round before {@code sequence}, of {@code winner}'s when given. */
+    private OptionalLong fastestBefore(long sequence, UUID winner) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT MIN(challenge_millis) FROM history_rounds WHERE eligible=1 AND round_sequence<?"
+                + (winner == null ? "" : " AND winner_id=?"))) {
+            statement.setLong(1, sequence);
+            if (winner != null) statement.setString(2, winner.toString());
             try (var rows = statement.executeQuery()) {
                 rows.next();
-                long previous = rows.getLong(1);
-                return rows.wasNull() || round.challengeMillis() < previous;
+                long fastest = rows.getLong(1);
+                return rows.wasNull() ? OptionalLong.empty() : OptionalLong.of(fastest);
             }
+        }
+    }
+
+    // ---- Crown ceremonies: the camp's coronation of each champion, played once per round and player ----
+
+    /** Schema 8: the ledger of crown ceremonies already played in camp. */
+    void migrateCrownCeremonies() throws SQLException {
+        try (var sql = connection.createStatement()) {
+            sql.execute("""
+                CREATE TABLE IF NOT EXISTS crown_ceremonies (
+                  round_id TEXT NOT NULL REFERENCES history_rounds(round_id), player_id TEXT NOT NULL,
+                  played_at_millis INTEGER NOT NULL, PRIMARY KEY(round_id,player_id))
+                """);
+            sql.execute("PRAGMA user_version=8");
+        }
+    }
+    boolean crownCeremonyPlayed(UUID round, UUID player) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT 1 FROM crown_ceremonies WHERE round_id=? AND player_id=?")) {
+            statement.setString(1, round.toString()); statement.setString(2, player.toString());
+            try (var rows = statement.executeQuery()) { return rows.next(); }
+        }
+    }
+    /** Records the ceremony; false when it was already recorded. The round must be settled. */
+    boolean recordCrownCeremony(UUID round, UUID player, long playedAtMillis) throws SQLException {
+        try (var statement = connection.prepareStatement("INSERT INTO crown_ceremonies VALUES (?,?,?) ON CONFLICT(round_id,player_id) DO NOTHING")) {
+            statement.setString(1, round.toString()); statement.setString(2, player.toString()); statement.setLong(3, playedAtMillis);
+            return statement.executeUpdate() == 1;
         }
     }
     Optional<RoundHistory> latestCrowned() throws SQLException {

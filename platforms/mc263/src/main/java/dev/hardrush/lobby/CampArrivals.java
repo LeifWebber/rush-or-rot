@@ -12,28 +12,18 @@ import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.core.round.TotemDrop;
 import dev.hardrush.core.round.Trophy;
+import dev.hardrush.notice.ClientEffects;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.observe.Observation;
 import dev.hardrush.player.ClientLevelLoad;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.revival.TrophyHead;
 import java.util.*;
-import net.minecraft.core.Holder;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
-import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
-import net.minecraft.network.protocol.game.ClientboundSoundPacket;
-import net.minecraft.network.protocol.game.ClientboundStopSoundPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
-import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.entity.EntityEvent;
-import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.item.component.DeathProtection;
 
 /**
  * What a commit brought a player, told once its body stands in camp and the client shows it: kills, seized totems and
@@ -340,10 +330,10 @@ public final class CampArrivals {
             switch (arrival.kind) {
                 case HUNT -> {
                     if (!arrival.trophies.isEmpty()) reveal(player, arrival.trophies.getFirst());
-                    sound(player, BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE), 1f);
+                    ClientEffects.sound(player, SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.PLAYERS, 1f, 1f);
                 }
-                case SEIZED -> sound(player, BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.PLAYER_LEVELUP), 1f);
-                case DEATH -> sound(player, SoundEvents.SOUL_ESCAPE, .5f);
+                case SEIZED -> ClientEffects.sound(player, SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 1f, 1f);
+                case DEATH -> ClientEffects.sound(player, SoundEvents.SOUL_ESCAPE, SoundSource.PLAYERS, .5f, 1f);
                 case NOTE -> {
                     if (arrival.coins > 0) Notices.hintNext(player, arrival.note); else Notices.hint(player, arrival.note);
                     if (arrival.chime) LobbyRuntime.sound(player, true);
@@ -355,20 +345,11 @@ public final class CampArrivals {
     }
 
     /**
-     * The native totem pop, seen by this player alone, showing the victim's head: for entity event 35 the client shows
-     * whichever held item protects from death. It is handed one in the off hand, which a hotbar switch on its way cannot
-     * change, and gets its own back at once; the pop keeps a copy. The server's inventory never changes.
+     * The native totem pop, seen by this player alone, showing the victim's head ({@link ClientEffects#totemPop}); its
+     * own sound gives way to the challenge's. The server's inventory never changes.
      */
     private static void reveal(ServerPlayer player, Trophy trophy) {
-        // The client asks the main hand first, and would show that item instead.
-        if (player.getMainHandItem().has(DataComponents.DEATH_PROTECTION)) return;
-        var shown = TrophyHead.item(trophy, player.registryAccess());
-        shown.set(DataComponents.DEATH_PROTECTION, DeathProtection.TOTEM_OF_UNDYING);
-        player.connection.send(new ClientboundSetPlayerInventoryPacket(Inventory.SLOT_OFFHAND, shown));
-        player.connection.send(new ClientboundEntityEventPacket(player, EntityEvent.PROTECTED_FROM_DEATH));
-        player.connection.send(new ClientboundSetPlayerInventoryPacket(Inventory.SLOT_OFFHAND, player.getOffhandItem().copy()));
-        // The pop's own sound gives way to the challenge's.
-        player.connection.send(new ClientboundStopSoundPacket(SoundEvents.TOTEM_USE.location(), null));
+        ClientEffects.totemPop(player, TrophyHead.item(trophy, player.registryAccess()));
     }
 
     private static void pointToAltar(ServerPlayer player, Participant p, Arrival told, Queue<Arrival> waiting) {
@@ -388,12 +369,6 @@ public final class CampArrivals {
     }
 
     private static void coinChime(ServerPlayer player) {
-        player.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.EXPERIENCE_ORB_PICKUP),
-                SoundSource.PLAYERS, player.getX(), player.getY(), player.getZ(), 0.3f, 1.2f, player.getRandom().nextLong()));
-    }
-
-    private static void sound(ServerPlayer player, Holder<SoundEvent> sound, float volume) {
-        player.connection.send(new ClientboundSoundPacket(sound, SoundSource.PLAYERS, player.getX(), player.getY(), player.getZ(),
-                volume, 1f, player.getRandom().nextLong()));
+        ClientEffects.sound(player, SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.3f, 1.2f);
     }
 }

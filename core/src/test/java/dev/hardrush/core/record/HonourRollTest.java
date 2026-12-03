@@ -15,7 +15,17 @@ class HonourRollTest {
             BOTH = UUID.randomUUID(), TIED = UUID.randomUUID(), STRANGER = UUID.randomUUID();
 
     private static HonourRoll roll() {
-        return new HonourRoll(Map.of(PAST, 1L, REIGNING, 2L, FAST, 1L, BOTH, 5L, TIED, 1L), Optional.of(BOTH), Set.of(BOTH, FAST, TIED));
+        return new HonourRoll(Map.of(PAST, 1L, REIGNING, 2L, FAST, 1L, BOTH, 5L, TIED, 1L), crown(BOTH), Set.of(BOTH, FAST, TIED));
+    }
+
+    private static Optional<HonourRoll.Crown> crown(UUID player) { return Optional.of(new HonourRoll.Crown(player, UUID.randomUUID())); }
+
+    @Test void theChampionIsTheCrownsPlayer() {
+        var round = UUID.randomUUID();
+        var roll = new HonourRoll(Map.of(REIGNING, 1L), Optional.of(new HonourRoll.Crown(REIGNING, round)), Set.of());
+        assertEquals(Optional.of(REIGNING), roll.champion());
+        assertEquals(round, roll.crown().orElseThrow().roundId());
+        assertTrue(HonourRoll.EMPTY.champion().isEmpty());
     }
 
     @Test void aPlayerWithoutWinsOrTitlesHasNoHonour() {
@@ -32,7 +42,7 @@ class HonourRollTest {
     }
 
     @Test void theReigningChampionGlowsGoldAndLaunchesRockets() {
-        var roll = new HonourRoll(Map.of(REIGNING, 2L), Optional.of(REIGNING), Set.of());
+        var roll = new HonourRoll(Map.of(REIGNING, 2L), crown(REIGNING), Set.of());
         var honour = roll.honour(REIGNING).orElseThrow();
         assertTrue(honour.champion()); assertFalse(honour.recordHolder());
         assertEquals(Glow.GOLD, honour.glow()); assertFalse(honour.sparks()); assertTrue(honour.rockets());
@@ -66,7 +76,7 @@ class HonourRollTest {
     }
 
     @Test void titlesWithoutRecordedWinsStillCountAsOneWin() {
-        var roll = new HonourRoll(Map.of(), Optional.of(REIGNING), Set.of(FAST));
+        var roll = new HonourRoll(Map.of(), crown(REIGNING), Set.of(FAST));
         assertEquals("★", roll.honour(REIGNING).orElseThrow().badge());
         assertEquals("★", roll.honour(FAST).orElseThrow().badge());
         assertTrue(roll.honour(FAST).orElseThrow().elytra());

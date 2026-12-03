@@ -83,6 +83,25 @@ final class RoundTabTest {
         assertFalse(text.footer().contains("SecretOwner"));
         assertFalse(text.footer().contains("胜者"));
     }
+    @Test void theServerRecordStandsBesideTheClockOnlyWhileTheChallengeIsOn() {
+        var record = java.util.OptionalLong.of(2_232_084);
+        for (var phase : java.util.List.of(RoundPhase.RUNNING, RoundPhase.RESCUE)) {
+            var racing = RoundTab.from(snapshot(phase, PauseReason.NONE, 0, Map.of(), false, null), 0, null, record);
+            assertTrue(racing.header().contains("用时 1:02:03 · 纪录 0:37:12.084"), racing.header());
+        }
+        var paused = RoundTab.from(snapshot(RoundPhase.RUNNING, PauseReason.NO_ONLINE_HUMANS, 0, Map.of(), false, null), 0, null, record);
+        assertTrue(paused.header().contains("纪录 0:37:12.084"), "A paused challenge is still on");
+        var none = RoundTab.from(snapshot(RoundPhase.RUNNING, PauseReason.NONE, 0, Map.of(), false, null), 0, null, java.util.OptionalLong.empty());
+        assertFalse(none.header().contains("纪录"), "No record yet, nothing to show");
+        assertEquals(RoundTab.from(snapshot(RoundPhase.RUNNING, PauseReason.NONE, 0, Map.of(), false, null), 0, null).header().lines().skip(1).findFirst(),
+                none.header().lines().skip(1).findFirst());
+        for (var phase : java.util.List.of(RoundPhase.WAITING, RoundPhase.COUNTDOWN, RoundPhase.SETTLING, RoundPhase.CELEBRATING, RoundPhase.ROTATING)) {
+            var result = phase == RoundPhase.WAITING || phase == RoundPhase.COUNTDOWN
+                    ? null : new RoundResult(RoundResult.Kind.FAILED, null, "terminal");
+            var text = RoundTab.from(snapshot(phase, PauseReason.NOT_RUNNING, 0, Map.of(), false, result), 0, null, record);
+            assertFalse(text.header().contains("纪录"), phase + " is not the challenge");
+        }
+    }
     private static Participant human(String name, boolean online) {
         return new Participant(UUID.randomUUID(), name, ParticipantRole.HUMAN_ACTIVE, online, false, 0, 0, 1, false);
     }

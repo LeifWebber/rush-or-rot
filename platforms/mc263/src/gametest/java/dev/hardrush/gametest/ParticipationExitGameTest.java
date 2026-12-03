@@ -89,7 +89,7 @@ public final class ParticipationExitGameTest {
                             && !LobbyMenus.isMenu(f.a.player), "Unmodified swap still uses vanilla hand swapping");
                     shortcut(f.a.player, false);
                     var tab = new TabListRuntime();
-                    tab.refresh(f.server, f.round(), 0, null, true);
+                    tab.refresh(f.server, f.round(), 0, null, java.util.OptionalLong.empty(), true);
                     test.assertTrue(latestFooter(f.a).contains("退出本轮并观战"), "Eligible player receives a persistent native TAB hint");
                     arrow[0] = new Arrow(f.a.player.level(), f.a.player, new ItemStack(Items.ARROW), new ItemStack(Items.BOW));
                     test.assertTrue(CombatRuntime.originOf(arrow[0]).isPresent(), "Real human arrow origin");
@@ -113,7 +113,7 @@ public final class ParticipationExitGameTest {
                         && PlayerProfiles.canMoveInLobby(f.a.player) && spyglasses(f.a.player) == 1 && f.idle(),
                         "Voluntary exit returns an empty body to the camp with one spyglass"))
                 .thenExecute(() -> {
-                    new TabListRuntime().refresh(f.server, f.round(), 0, null, true);
+                    new TabListRuntime().refresh(f.server, f.round(), 0, null, java.util.OptionalLong.empty(), true);
                     test.assertFalse(latestFooter(f.a).contains("退出本轮并观战"), "Excluded observer no longer receives an actionable shortcut hint");
                     test.assertTrue(latestFooter(f.b).contains("退出本轮并观战"), "Still eligible peer retains the hint independently");
                     shortcut(f.a.player, true);
@@ -156,7 +156,7 @@ public final class ParticipationExitGameTest {
                 })
                 .thenWaitUntil(() -> f.await(dev.hardrush.observe.Observation.audience(f.b.player) == 1, "Watched human counts the camera"))
                 .thenExecute(() -> {
-                    new TabListRuntime().refresh(f.server, f.round(), 0, null, true);
+                    new TabListRuntime().refresh(f.server, f.round(), 0, null, java.util.OptionalLong.empty(), true);
                     test.assertTrue(latestFooter(f.b).contains("正在被 1 名玩家观看"), "The watched human's TAB shows the audience");
                     sneak(f.a.player, true);
                     test.assertTrue(!Observation.observing(f.a.player) && LobbyWorld.isLobby(f.a.player.level())

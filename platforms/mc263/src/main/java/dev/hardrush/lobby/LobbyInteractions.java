@@ -141,6 +141,8 @@ public final class LobbyInteractions {
             result = service.podium.click(player, packet);
             if (consumed(result)) return result;
             result = service.archive.click(player, packet);
+            if (consumed(result)) return result;
+            result = CampCareerCards.click(service, player, packet);
             return consumed(result) ? result : service.taggedEntity(player, packet);
         });
     }

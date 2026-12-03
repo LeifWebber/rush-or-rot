@@ -179,6 +179,8 @@ def gameTestSuites = [
     // The production round lifecycle alone: other GameTests intentionally mutate the shared lobby.
     tenRounds        : [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'ten-rounds'],
     celebration      : [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'celebration-regression'],
+    // The record beat of issue #131 through three real celebrations, on a production lifecycle of its own.
+    celebrationRecord: [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'celebration-record'],
     // The deliberately impossible disk reserve, away from every production-runtime regression.
     storageReserve   : [filter: 'storage_reserve_game_test*', storage: 'storage-reserve'],
     // Recovery mutates the formal runtime deliberately.
@@ -213,6 +215,8 @@ def gameTestSuites = [
     // The honours on the players for camp viewers only (stars, outlines, sparks), beside operator teams, through a round.
     // Its own JVM: it runs a round of its own, which the campHonour fixture would share in one batch.
     campHonourDisplay: [competition: true, mode: 'hardcore', filter: 'camp_honour_display_game_test*', storage: 'camp-honour-display'],
+    // The champion's crown ceremony and career cards (issue #131) on the production camp, through a hardcore round.
+    campCeremony     : [competition: true, mode: 'hardcore', filter: 'camp_ceremony_game_test*', storage: 'camp-ceremony'],
     // Installing and rolling back lobby packs replaces the production lobby dimension.
     lobbyAdmin       : [competition: true, mode: 'normal', filter: 'lobby_admin_game_test*', storage: 'lobby-admin'],
     // The camp archive (issue #131) on a pack installed on the spot, then rolled back; it replaces the production lobby too.

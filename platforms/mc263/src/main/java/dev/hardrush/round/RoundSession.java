@@ -777,6 +777,21 @@ public final class RoundSession implements AutoCloseable {
     public CompletableFuture<dev.hardrush.core.record.HonourRoll> honourRoll() {
         return query(() -> store.honourRoll());
     }
+    /** What a settled round's clear did to the server's and its winner's records; NONE before it settles. */
+    public CompletableFuture<dev.hardrush.core.record.RecordBreak> recordBreak(UUID roundId) {
+        return query(() -> store.recordBreak(roundId));
+    }
+    /** Whether the camp has played {@code player}'s crown ceremony for {@code roundId}. */
+    public CompletableFuture<Boolean> crownCeremonyPlayed(UUID roundId, UUID player) {
+        return query(() -> store.crownCeremonyPlayed(roundId, player));
+    }
+    /**
+     * Records the crown ceremony just played. Not durable evidence: a lost write only means the ceremony plays once more
+     * after a restart, so a failure never stops the session.
+     */
+    public CompletableFuture<Boolean> recordCrownCeremony(UUID roundId, UUID player) {
+        return query(() -> store.recordCrownCeremony(roundId, player));
+    }
     /** Settled rounds, newest first, each with its established winner's record. */
     public CompletableFuture<List<RoundListing>> roundListings(int limit, int offset) {
         return query(() -> store.roundListings(limit, offset));

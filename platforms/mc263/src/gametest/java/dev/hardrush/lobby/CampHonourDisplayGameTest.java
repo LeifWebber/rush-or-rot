@@ -61,9 +61,9 @@ public final class CampHonourDisplayGameTest {
         test.onEachTick(() -> { if (f.clock != null) f.clock.accumulateAndGet(System.nanoTime(), Math::max); });
         var refs = new Object() { int data; int teams; ServerPlayer dead; };
         // A twice-crowned champion, a past winner, and a record holder who has won once and sits in an operator team.
-        var first = new HonourRoll(Map.of(f.a.id(), 2L, f.b.id(), 1L, f.c.id(), 1L), Optional.of(f.a.id()), Set.of(f.c.id()));
+        var first = new HonourRoll(Map.of(f.a.id(), 2L, f.b.id(), 1L, f.c.id(), 1L), Optional.of(new HonourRoll.Crown(f.a.id(), UUID.randomUUID())), Set.of(f.c.id()));
         // The past winner takes the title.
-        var second = new HonourRoll(Map.of(f.a.id(), 2L, f.b.id(), 2L, f.c.id(), 1L), Optional.of(f.b.id()), Set.of(f.c.id()));
+        var second = new HonourRoll(Map.of(f.a.id(), 2L, f.b.id(), 2L, f.c.id(), 1L), Optional.of(new HonourRoll.Crown(f.b.id(), UUID.randomUUID())), Set.of(f.c.id()));
         var sequence = test.startSequence()
                 .thenWaitUntil(() -> f.await(RoundRuntime.sessionState(f.server).filter(s -> s == RoundSession.State.OPEN).isPresent()
                         && LobbyWorld.open(f.server).ready(), "Runtime bootstrap"))

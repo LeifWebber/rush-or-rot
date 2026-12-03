@@ -57,8 +57,17 @@ final class LegacySchema {
         }
     }
 
+    /** Schema 7: no ledger of crown ceremonies yet. */
+    static void downgradeToSeven(Path db) throws Exception {
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            sql.execute("DROP TABLE IF EXISTS crown_ceremonies");
+            sql.execute("PRAGMA user_version=7");
+        }
+    }
+
     /** Schema 6: the book ledger keyed each claim by volume as well, every claim being the first volume. */
     static void downgradeToSix(Path db) throws Exception {
+        downgradeToSeven(db);
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             var claims = new ArrayList<Object[]>();
             try (var rows = sql.executeQuery("SELECT player_id,round_id,edition,delivered FROM book_deliveries")) {

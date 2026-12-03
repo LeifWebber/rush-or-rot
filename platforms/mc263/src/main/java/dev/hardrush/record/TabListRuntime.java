@@ -17,11 +17,12 @@ public final class TabListRuntime {
     public void close() { displayed.clear(); }
     private long lastRefresh = Long.MIN_VALUE;
 
-    public void refresh(MinecraftServer server, RoundSnapshot round, long endEntrants, String problem, boolean immediate) {
+    public void refresh(MinecraftServer server, RoundSnapshot round, long endEntrants, String problem,
+            java.util.OptionalLong serverRecord, boolean immediate) {
         long now = System.nanoTime();
         if (!immediate && lastRefresh != Long.MIN_VALUE && now - lastRefresh < 1_000_000_000L) return;
         lastRefresh = now;
-        var text = RoundTab.from(round, endEntrants, problem);
+        var text = RoundTab.from(round, endEntrants, problem, serverRecord);
         displayed.keySet().removeIf(connection -> server.getPlayerList().getPlayers().stream()
                 .noneMatch(player -> player.connection == connection));
         String pact = dev.hardrush.pact.DuskPactRuntime.tabLine(server).map(line -> "\n" + line).orElse("");
