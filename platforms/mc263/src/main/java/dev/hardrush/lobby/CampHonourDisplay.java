@@ -32,10 +32,12 @@ import net.minecraft.world.scores.TeamColor;
 
 /**
  * What the camp shows of the honour roll on the players themselves (issue #130), to whoever stands in the camp world
- * and to nobody else: a star before every winner's name (with the win count from the second win on), and for the
- * reigning champion and the record holders, while they stand in camp as humans ({@link PlayerProfiles#campHumanBody}),
- * a gold or aqua name with an outline of the same colour; record holders also throw a few electric sparks at their
- * feet while running or gliding. A winner anywhere else (a camp monster, a round, a camera) keeps only the star.
+ * or in a workshop draft and to nobody else: a star before every winner's name (with the win count from the second
+ * win on), and for the reigning champion and the record holders, for as long as they are in camp
+ * ({@link PlayerProfiles#campHonourBody}: a camp human, a camp monster in the courtyard, a builder in its draft), a gold
+ * or aqua name with an outline of the same colour, which they see on themselves too (in third person); record holders
+ * also throw a few electric sparks at their feet while running or gliding. A winner anywhere else (a round, a camera)
+ * keeps only the star.
  *
  * <p>Nothing here touches the server: the names come from one packet-only team per honoured player, sent per camp
  * viewer and taken back the moment the viewer leaves the camp world, so a round's TAB list and name tags stay exactly
@@ -78,6 +80,8 @@ public final class CampHonourDisplay {
     /** Holds the packet-only teams the packets are built from; never sent as a whole. */
     private final Scoreboard scoreboard = new Scoreboard();
     private final Map<String, PlayerTeam> teams = new HashMap<>();
+    /** The world each outlined subject stood in when its flags were last sent. */
+    private final Map<Integer, net.minecraft.world.level.Level> glowLevels = new HashMap<>();
     /** Where each record holder stood at the last spark check. */
     private final Map<UUID, Vec3> lastPositions = new HashMap<>();
 
@@ -92,21 +96,26 @@ public final class CampHonourDisplay {
         for (var player : players) {
             var honour = roll.honour(player.getUUID()).filter(Honour::any).orElse(null);
             if (honour == null) continue;
-            boolean human = PlayerProfiles.campHumanBody(player) && !MonsterDisguise.disguised(player);
-            var glow = human ? honour.glow() : Honour.Glow.NONE;
+            boolean inCamp = PlayerProfiles.campHonourBody(player) && !MonsterDisguise.disguised(player);
+            var glow = inCamp ? honour.glow() : Honour.Glow.NONE;
             wanted.put(player.getScoreboardName(), look(server, player.getScoreboardName(), honour, glow));
             if (glow != Honour.Glow.NONE) glows.put(player.getId(), player);
-            if (human && honour.sparks()) sparking.add(player);
+            if (inCamp && honour.sparks()) sparking.add(player);
         }
         var online = new HashSet<ServerGamePacketListenerImpl>();
         for (var player : players) {
             online.add(player.connection);
-            if (LobbyWorld.isLobby(player.level())) show(server, VIEWERS.computeIfAbsent(player.connection, Viewer::new), wanted);
+            if (honourLevel(player.level())) show(server, VIEWERS.computeIfAbsent(player.connection, Viewer::new), wanted);
             else revoke(server, player.connection);
         }
         VIEWERS.keySet().retainAll(online);
         outline(glows);
         sparks(server, sparking);
+    }
+
+    /** Where honours are shown: the camp, and a workshop draft, where a builder is still in camp. */
+    private static boolean honourLevel(net.minecraft.world.level.Level level) {
+        return level instanceof ServerLevel world && (LobbyWorld.isLobby(world) || dev.hardrush.world.LobbyDimension.isWorkshop(world));
     }
 
     private static Look look(MinecraftServer server, String name, Honour honour, Honour.Glow glow) {
@@ -164,7 +173,7 @@ public final class CampHonourDisplay {
         if (real != null) viewer.connection.send(ClientboundSetPlayerTeamPacket.createPlayerPacket(real, name, ClientboundSetPlayerTeamPacket.Action.ADD));
     }
 
-    /** The viewer left the camp world: its client goes back to the server's own teams at once. */
+    /** The viewer left the camp and the workshops: its client goes back to the server's own teams at once. */
     private void revoke(MinecraftServer server, ServerGamePacketListenerImpl connection) {
         var viewer = VIEWERS.remove(connection);
         if (viewer == null) return;
@@ -173,22 +182,30 @@ public final class CampHonourDisplay {
 
     /**
      * Swaps in the new outlined set and resends the current shared flags of whoever starts or stops glowing to its
-     * trackers, so the outline appears or goes at once rather than at the next sneak or sprint. The subject's own
-     * client is left out: its sprint and sneak are predicted locally, and a stale flag byte could undo them.
+     * trackers and to itself, so the outline appears or goes at once rather than at the next sneak or sprint. The
+     * subject's own client gets the same byte the server would send it natively: a player's dirty entity data always
+     * goes to the trackers and to the player ({@code ServerEntity.sendDirtyEntityData}). A subject that has changed
+     * worlds while outlined (camp to a workshop draft and back) is told again rather than trusted to have kept the bit.
      */
-    private static void outline(Map<Integer, ServerPlayer> next) {
+    private void outline(Map<Integer, ServerPlayer> next) {
         var before = glowing;
-        if (before.equals(next)) return;
-        glowing = Map.copyOf(next);
         var changed = new HashSet<ServerPlayer>();
         for (var entry : before.entrySet()) if (next.get(entry.getKey()) != entry.getValue()) changed.add(entry.getValue());
-        for (var entry : next.entrySet()) if (before.get(entry.getKey()) != entry.getValue()) changed.add(entry.getValue());
+        for (var entry : next.entrySet()) {
+            if (before.get(entry.getKey()) != entry.getValue()) changed.add(entry.getValue());
+            if (glowLevels.put(entry.getKey(), entry.getValue().level()) != entry.getValue().level()) changed.add(entry.getValue());
+        }
+        glowLevels.keySet().retainAll(next.keySet());
+        if (changed.isEmpty()) return;
+        glowing = Map.copyOf(next);
         for (var subject : changed) {
             if (subject.isRemoved()) continue;
             var flags = SharedFlagsAccessor.hardrush$sharedFlags();
             var packet = new ClientboundSetEntityDataPacket(subject.getId(),
                     List.of(SynchedEntityData.DataValue.create(flags, subject.getEntityData().get(flags))));
             for (var tracker : PlayerLookup.tracking(subject)) tracker.connection.send(packet);
+            // Its own client tracks nobody's copy of it: told directly, and outlined by the rewrite like any viewer.
+            if (subject.connection != null && subject.connection.isAcceptingMessages()) subject.connection.send(packet);
         }
     }
 
@@ -206,7 +223,7 @@ public final class CampHonourDisplay {
             double distance = Math.sqrt(dx * dx + dz * dz);
             if (distance > SPARK_JUMP) continue;
             if (!player.isFallFlying() && distance < SPARK_SPEED * SPARK_INTERVAL) continue;
-            // The camp world only holds camp viewers, so a level broadcast reaches exactly them.
+            // The camp world and a draft only hold honour viewers, so a level broadcast reaches exactly them.
             ((ServerLevel) player.level()).sendParticles(ParticleTypes.ELECTRIC_SPARK,
                     position.x, position.y + 0.1, position.z, 3, 0.25, 0.05, 0.25, 0.02);
         }
@@ -242,13 +259,13 @@ public final class CampHonourDisplay {
     }
 
     /**
-     * Whether {@code observer} is shown {@code subject}'s outline. The outlined set is refreshed once a tick, so a subject
-     * admitted to a round in between is still listed: only a camp viewer beside the subject in camp ever sees the bit,
-     * never a round's player pairing with a body that has just left camp.
+     * Whether {@code observer} is shown {@code subject}'s outline; the subject is its own observer too. The outlined set
+     * is refreshed once a tick, so a subject admitted to a round in between is still listed: only a camp viewer beside
+     * the subject in camp ever sees the bit, never a round's player pairing with a body that has just left camp.
      */
     private static boolean outlinedFor(ServerPlayer observer, ServerPlayer subject) {
-        return subject != null && subject != observer && subject.level() == observer.level()
-                && LobbyWorld.isLobby(observer.level());
+        return subject != null && subject.level() == observer.level()
+                && honourLevel(observer.level());
     }
 
     private static Packet<?> bundle(ServerPlayer observer, ClientboundBundlePacket bundle) {

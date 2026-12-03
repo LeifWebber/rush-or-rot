@@ -56,6 +56,9 @@ public final class ProtectionRuntime {
         if (victim instanceof ServerPlayer && victim.level() instanceof ServerLevel level
                 && dev.hardrush.world.LobbyDimension.isWorkshop(level)) return true;
         Entity direct = source.getDirectEntity();
+        // A winner's honour rocket hurts nothing wherever it may fly: a workshop draft is no protected level, and a
+        // builder's burst must not break the draft's stands and markers.
+        if (dev.hardrush.lobby.CampHonours.campRocket(direct)) return true;
         if (protectedEntity(victim) || protectedEntity(direct)) return true;
         if (direct instanceof ProtectionOriginHolder holder && holder.hardrush$protectedOrigin()) return true;
         // A projectile retains launch-time permission even if its owner later returns to a protected area.

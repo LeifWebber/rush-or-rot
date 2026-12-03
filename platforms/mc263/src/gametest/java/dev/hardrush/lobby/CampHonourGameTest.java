@@ -4,7 +4,11 @@ import com.mojang.authlib.GameProfile;
 import dev.hardrush.core.api.MonotonicClock;
 import dev.hardrush.core.lobby.plan.Landing;
 import dev.hardrush.core.record.HonourRoll;
+import dev.hardrush.core.round.MonsterRole;
+import dev.hardrush.core.round.MonsterWallet;
 import dev.hardrush.core.round.ParticipantRole;
+import dev.hardrush.core.round.ShopOffer;
+import dev.hardrush.monster.MonsterGacha;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.gametest.TestClient;
@@ -57,8 +61,8 @@ import net.minecraft.world.phys.Vec3;
  *
  * <p>A past winner wears the elytra and glides; the champion and record holders also fire rockets that never run out,
  * in a new colour each time. Nothing about them hurts in camp, gliding never readies anyone, flying off the build
- * brings the glider back still, and no path out of the camp human body (capture, observation, a round, a monster
- * body) keeps them.
+ * brings the glider back still, and no path out of camp (capture, observation, a round) keeps them. A winner who comes
+ * back to camp as a monster has them again, the elytra standing in for the vault chest piece the next sortie wears.
  */
 public final class CampHonourGameTest {
     @GameTest(maxTicks = 40000)
@@ -67,7 +71,7 @@ public final class CampHonourGameTest {
         var f = new Fixture(test);
         TestTeardown.atEnd(test, f::close);
         test.onEachTick(() -> { if (f.clock != null) f.clock.accumulateAndGet(System.nanoTime(), Math::max); });
-        var refs = new Object() { FireworkRocketEntity rocket; float health; int packets; ServerPlayer dead; ArmorStand stand; };
+        var refs = new Object() { FireworkRocketEntity rocket; float health; int sync, packets; ServerPlayer dead; ArmorStand stand; };
         // A champion who has won twice, a past winner, and someone who has never won.
         var first = new HonourRoll(Map.of(f.a.id(), 2L, f.b.id(), 1L), Optional.of(new HonourRoll.Crown(f.a.id(), UUID.randomUUID())), Set.of());
         // The past winner takes the title; a newcomer holds the fastest clear; the old champion keeps only the wins.
@@ -260,8 +264,44 @@ public final class CampHonourGameTest {
                 .thenExecute(() -> {
                     var monster = f.a.current();
                     test.assertFalse(PlayerProfiles.campHumanBody(monster), "A camp monster is no camp human body");
-                    test.assertFalse(f.holdsAny(monster), "A camp monster carries no honour, whatever its wins");
-                    test.assertTrue(f.honours().current().honour(f.a.id()).orElseThrow().elytra(), "Although the roll still honours it");
+                    test.assertTrue(PlayerProfiles.campHonourBody(monster), "But it is still in camp, where honours live");
+                    test.assertTrue(CampHonours.isElytra(monster.getItemBySlot(EquipmentSlot.CHEST)), "The champion keeps the elytra as a camp monster");
+                    int rockets = f.honours().current().honour(f.a.id()).orElseThrow().rockets() ? 1 : 0;
+                    test.assertValueEqual(f.rockets(monster), rockets, "And whatever rocket the roll gives it");
+                    test.assertTrue(CampHonours.mayGlide(monster), "A camp monster may glide on it");
+                });
+        // A vault chestplate drawn in the courtyard: the elytra keeps the chest slot, the piece waits in the backpack.
+        f.step(sequence, "Choose the zombie", reply -> f.session.requestMonsterRole(f.round().roundId(), f.a.id(),
+                f.participant(f.a).lifeSequence(), f.participant(f.a).monsterDeploymentSequence(), MonsterRole.ZOMBIE, reply));
+        f.step(sequence, "Grant coins for a trial key", reply -> f.session.adminCoins(f.round().roundId(), f.a.id(),
+                f.participant(f.a).lifeSequence(), f.participant(f.a).wallet().coins(),
+                f.participant(f.a).wallet().nextPrice(f.round().rules(), ShopOffer.TRIAL_KEY), "gametest", "试炼钥匙", reply));
+        f.step(sequence, "Buy a trial key", reply -> f.session.requestShopPurchase(f.round().roundId(), f.a.id(),
+                f.participant(f.a).lifeSequence(), f.participant(f.a).monsterDeploymentSequence(), ShopOffer.TRIAL_KEY,
+                f.participant(f.a).wallet().nextPrice(f.round().rules(), ShopOffer.TRIAL_KEY), reply));
+        f.step(sequence, "Open a vault", reply -> f.session.requestVaultOpen(f.round().roundId(), f.a.id(),
+                f.participant(f.a).lifeSequence(), f.participant(f.a).monsterDeploymentSequence(), ShopOffer.TRIAL_KEY,
+                MonsterWallet.GearSlot.CHEST, java.util.EnumSet.allOf(MonsterRole.class),
+                MonsterGacha.encode(f.server.registryAccess(), new ItemStack(Items.DIAMOND_CHESTPLATE)), reply));
+        sequence.thenIdle(5)
+                .thenExecute(() -> {
+                    var monster = f.a.current();
+                    test.assertTrue(CampHonours.isElytra(monster.getItemBySlot(EquipmentSlot.CHEST)), "The elytra keeps the chest slot: "
+                            + monster.getItemBySlot(EquipmentSlot.CHEST));
+                    test.assertValueEqual(f.count(monster, Items.DIAMOND_CHESTPLATE), 1, "The vault chestplate waits in the backpack");
+                    test.assertTrue(f.participant(f.a).wallet().gear().stream().anyMatch(piece -> piece.slot() == MonsterWallet.GearSlot.CHEST),
+                            "The wallet still holds the piece the next sortie wears");
+                    refs.sync = f.a.client.packets(net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket.class).size()
+                            + f.a.client.packets(net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket.class).size();
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    var monster = f.a.current();
+                    test.assertTrue(CampHonours.isElytra(monster.getItemBySlot(EquipmentSlot.CHEST)), "Still the elytra");
+                    test.assertValueEqual(f.count(monster, Items.DIAMOND_CHESTPLATE), 1, "Still one chestplate");
+                    test.assertValueEqual(f.a.client.packets(net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket.class).size()
+                            + f.a.client.packets(net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket.class).size(), refs.sync,
+                            "The two projections agree: nothing is rebuilt tick after tick");
                 })
                 .thenSucceed();
     }
@@ -329,6 +369,20 @@ public final class CampHonourGameTest {
         }
 
         /** Every place an honour could hide on a body. */
+        int count(ServerPlayer player, net.minecraft.world.item.Item item) {
+            int found = 0;
+            for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) if (player.getInventory().getItem(slot).is(item)) found++;
+            return found;
+        }
+
+        void step(GameTestSequence sequence, String what, java.util.function.Consumer<java.util.function.Consumer<RoundSession.Reply>> request) {
+            var done = new java.util.concurrent.atomic.AtomicReference<RoundSession.Reply>();
+            sequence.thenWaitUntil(() -> await(idle(), "Settled before: " + what))
+                    .thenExecute(() -> request.accept(done::set))
+                    .thenWaitUntil(() -> await(done.get() != null && idle(), "Answered: " + what))
+                    .thenExecute(() -> test.assertTrue(done.get().success(), what + ": " + done.get().message()));
+        }
+
         boolean holdsAny(ServerPlayer player) {
             var stacks = new ArrayList<ItemStack>();
             for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) stacks.add(player.getInventory().getItem(slot));

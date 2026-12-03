@@ -199,6 +199,17 @@ public final class CampKit {
         return false;
     }
 
+    /**
+     * Whether the piece in {@code slot} is a vault piece the player has put on there and the wallet has not recorded as
+     * worn yet. The winners' honour elytra waits for the record before it takes the chest slot back (CampHonours).
+     */
+    static boolean choosing(ServerPlayer player, EquipmentSlot slot) {
+        var key = tag(player.getItemBySlot(slot));
+        if (!key.startsWith(GEAR)) return false;
+        var projected = PROJECTED_WORN.get(player);
+        return WEARING.contains(player.getUUID()) || projected == null || !key.equals(projected.get(slot));
+    }
+
     /** Immediately re-project after a purchase or vault opening, even with the shop menu open. */
     public static void refresh(ServerPlayer player) {
         var access = INSTANCES.get(player.level().getServer());
@@ -292,7 +303,9 @@ public final class CampKit {
         boolean matches = !extra;
         for (var want : wants) {
             expected.put(want.key, want.stack.getCount());
-            if (want.slot != null && !want.key.equals(tag(player.getItemBySlot(want.slot)))) matches = false;
+            // A winner's honour elytra stands in for the worn chest piece, which then waits in the backpack.
+            if (want.slot != null && !want.key.equals(tag(player.getItemBySlot(want.slot)))
+                    && !CampHonours.isElytra(player.getItemBySlot(want.slot))) matches = false;
         }
         var worn = new EnumMap<EquipmentSlot, String>(EquipmentSlot.class);
         for (var want : wants) if (want.slot != null) worn.put(want.slot, want.key);
