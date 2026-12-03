@@ -381,10 +381,8 @@ public final class RoundEngine {
             }
             var standings = Bounty.standings(before.rules(), before.participants());
             for (RoundDeath death : defeats) {
-                for (UUID human : lockedBy(before, players, victims, death)) {
-                    int stars = standings.getOrDefault(human, Bounty.Standing.NONE).stars();
-                    players.put(death.playerId(), players.get(death.playerId()).withHuntLock(human, HuntPressure.lockNanos(stars)));
-                }
+                lockedBy(before, players, victims, death).ifPresent(human -> players.put(death.playerId(),
+                        players.get(death.playerId()).withHuntLock(human, HuntPressure.lockNanos(lockStars(before, standings, human, death)))));
             }
             if (Bounty.enabled(before.rules())) {
                 for (RoundDeath death : deaths) {
@@ -518,19 +516,13 @@ public final class RoundEngine {
                 before.result(), false, before.timingUncertain(), looseTotems);
     }
 
+    /**
+     * A monster in the camp spends its revival entitlement and starts a new human life. Like an entry, the revived human
+     * stays entering until the platform has safely installed the empty human profile and confirms it landed
+     * ({@link #proposeOnline}), so the time spent finding a spot and teleporting does not count.
+     */
     public RoundTransition proposeRevival(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence) {
-        return revival(eventId, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence, false);
-    }
-
-    /** Adapter must safely install the empty human profile before unlocking the online session. */
-    public RoundTransition proposeAdmissionRevival(UUID eventId, UUID roundId, UUID playerId,
-            int expectedLifeSequence, int expectedDeploymentSequence) {
-        return revival(eventId, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence, true);
-    }
-
-    private RoundTransition revival(UUID eventId, UUID roundId, UUID playerId,
-            int expectedLifeSequence, int expectedDeploymentSequence, boolean admissionPending) {
         RoundSnapshot before = capture();
         if (before.rules().mode() != GameMode.HARDCORE) throw new IllegalStateException("Revival requires HARDCORE mode");
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
@@ -538,7 +530,7 @@ public final class RoundEngine {
         requireOpenRescue(before);
         if (!player.revivalEntitled()) throw new IllegalStateException("No revival entitlement");
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
-        players.put(playerId, player.revive(admissionPending));
+        players.put(playerId, player.revive());
         return proposal(eventId, "REVIVAL", before, RoundPhase.RUNNING, 0, players, null, false);
     }
 
@@ -1111,22 +1103,34 @@ public final class RoundEngine {
     }
 
     /**
-     * The humans a deployed monster's fall locks (docs/plan/悬赏分档与追猎强度.md §4): whatever killed it, the human it
-     * was sent onto from the camp; besides, the human credited with the kill, or the one who lit a creeper's fuse.
-     * A deliberate return never comes here. Only humans still living after the batch are locked.
+     * The human a deployed monster's fall locks: whatever killed it, only the human it was sent onto from the camp. A
+     * human who joined the fight, landed the kill or lit a creeper's fuse is not wary of it. A deliberate return never
+     * comes here. The quarry is locked only if still living after the batch.
      */
-    static java.util.Set<UUID> lockedBy(RoundSnapshot before, Map<UUID, Participant> after,
+    static Optional<UUID> lockedBy(RoundSnapshot before, Map<UUID, Participant> after,
             java.util.Set<UUID> victims, RoundDeath death) {
-        var locked = new java.util.LinkedHashSet<UUID>();
-        before.participants().get(death.playerId()).quarry().ifPresent(locked::add);
-        death.detonation().ifPresentOrElse(blast -> {
-            blast.quarry().ifPresent(locked::add);
-            blast.igniter().ifPresent(locked::add);
-        }, () -> humanKiller(before, after, victims, death).ifPresent(killer -> locked.add(killer.id())));
-        locked.remove(death.playerId());
-        locked.removeIf(human -> victims.contains(human) || after.get(human) == null
-                || after.get(human).role() != ParticipantRole.HUMAN_ACTIVE);
-        return locked;
+        return before.participants().get(death.playerId()).quarry()
+                .filter(human -> !human.equals(death.playerId()) && !victims.contains(human) && after.get(human) != null
+                        && after.get(human).role() == ParticipantRole.HUMAN_ACTIVE);
+    }
+
+    /**
+     * The stars a fall's lock runs by: the starriest of its quarry and every human of this round who took part in the
+     * death, by the kill credit or a recent hit (a lit fuse included). Humans who gang up on a monster thus spare it the
+     * longer respite their weakest member would give; who is wary of it does not change ({@link #lockedBy}).
+     */
+    static int lockStars(RoundSnapshot before, Map<UUID, Bounty.Standing> standings, UUID quarry, RoundDeath death) {
+        var involved = new java.util.LinkedHashSet<UUID>();
+        involved.add(quarry);
+        java.util.stream.Stream.concat(death.killCredit().stream(), death.assailants().stream())
+                .filter(origin -> origin.roundId().equals(before.roundId()) && origin.actor().identity().isActiveHuman())
+                .filter(origin -> {
+                    Participant human = before.participants().get(origin.actor().playerId());
+                    return human != null && human.role() == ParticipantRole.HUMAN_ACTIVE
+                            && human.lifeSequence() == origin.actor().lifeSequence();
+                })
+                .forEach(origin -> involved.add(origin.actor().playerId()));
+        return involved.stream().mapToInt(human -> standings.getOrDefault(human, Bounty.Standing.NONE).stars()).max().orElse(1);
     }
 
     /** A kill pays a revival, never coins; an owner still out hunting is sent back to the altar. */
@@ -1171,14 +1175,6 @@ public final class RoundEngine {
                 withoutEntitlements(before.participants()), result, false);
     }
 
-    /**
-     * A tick without the platform's guards: no assembly circle and nobody reported near a loose totem. Only the tests
-     * drive it; the platform's tick is {@link #proposeAdmissionTick}.
-     */
-    public RoundTransition proposeTick(UUID eventId) {
-        return proposeTick(eventId, false, null, java.util.Set.of());
-    }
-
     /** The world adapter has verified every currently connected player is durably back in the lobby. */
     public RoundTransition proposeCelebrationComplete(UUID eventId) {
         RoundSnapshot before = capture();
@@ -1193,21 +1189,17 @@ public final class RoundEngine {
     /**
      * Starts the already verified waiting round without its remaining countdown. Admission,
      * integration, and mode gates remain the session adapter's responsibility, as for normal ticks.
-     * An administrator cannot turn an unready or offline lobby participant into a racing human.
+     * An administrator cannot turn an unready or offline lobby participant into a racing human. Like a countdown that
+     * runs out, the start leaves its entrants entering until the platform confirms each landed ({@link #proposeOnline}).
      */
-    public RoundTransition proposeAdminStart(UUID eventId) { return proposeAdminStart(eventId, false); }
-
-    /** The platform must durably isolate admitted profiles before unlocking their online sessions. */
-    public RoundTransition proposeAdmissionAdminStart(UUID eventId) { return proposeAdminStart(eventId, true); }
-
-    private RoundTransition proposeAdminStart(UUID eventId, boolean admissionPending) {
+    public RoundTransition proposeAdminStart(UUID eventId) {
         RoundSnapshot before = capture();
         requirePhase(before, RoundPhase.WAITING, RoundPhase.COUNTDOWN);
         if (readyOnline(before.participants()) == 0) {
             throw new IllegalStateException("At least one online ready lobby participant is required");
         }
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
-        startReady(players, admissionPending);
+        startReady(players);
         // Skipping the wait before anyone races changes no race time, so the record stays as trusted as before.
         return proposal(eventId, "ADMIN_START", before, RoundPhase.RUNNING, 0,
                 players, null, false);
@@ -1414,23 +1406,20 @@ public final class RoundEngine {
     }
 
     /**
-     * The platform's once-a-second tick in full. {@code eligible}, when the server guards the assembly circle, holds the
-     * participants verified inside it; {@code null} without such a guard. {@code attendedTotems} holds the drop tokens of
-     * loose totems the platform found someone near ({@link TotemExpiry#attendRadius}); unregistered tokens are ignored.
-     */
-    public RoundTransition proposeAdmissionTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems) {
-        return proposeTick(eventId, true, eligible, Objects.requireNonNull(attendedTotems));
-    }
-
-
-    /**
      * Event type of a tick on which at least one loose totem returned to the witch; the returned tokens are those
      * registered before and not after, and the stock grew by as many.
      */
     public static final String TOTEM_RETURN = "TOTEM_RETURN";
 
-    private RoundTransition proposeTick(UUID eventId, boolean admissionPending, java.util.Set<UUID> eligible,
-            java.util.Set<UUID> attendedTotems) {
+    /**
+     * The platform's once-a-second tick in full. {@code eligible}, when the server guards the assembly circle, holds the
+     * participants verified inside it; {@code null} without such a guard. {@code attendedTotems} holds the drop tokens of
+     * loose totems the platform found someone near ({@link TotemExpiry#attendRadius}); unregistered tokens are ignored.
+     * A countdown that runs out here leaves its entrants entering until the platform confirms each landed
+     * ({@link #proposeOnline}), so the time spent finding a spot and teleporting does not count.
+     */
+    public RoundTransition proposeTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems) {
+        Objects.requireNonNull(attendedTotems);
         RoundSnapshot before = capture();
         RoundPhase phase = before.phase();
         long remaining = before.remainingPhaseNanos();
@@ -1446,7 +1435,7 @@ public final class RoundEngine {
                 players.replaceAll((id, p) -> p.withReady(false));
             } else if (remaining == 0) {
                 phase = RoundPhase.RUNNING;
-                startReady(players, admissionPending);
+                startReady(players);
             }
         } else if (phase == RoundPhase.RESCUE && remaining == 0) {
             return failureProposal(eventId, "TICK", before, players, hasHuman(players) ? "HUMANS_OFFLINE" : "RESCUE_EXPIRED");
@@ -1647,8 +1636,9 @@ public final class RoundEngine {
 
     /**
      * No human is left in the race. A monster holding a revival opens (or keeps) the rescue, and so does a totem in the
-     * witch's stock that a monster could buy now ({@link TotemTrade#rescueInStock}); with nobody able to return the round
-     * fails for {@code reason}. No caller changes the stock, so {@code before}'s is the one that stands.
+     * witch's stock that a monster could buy now ({@link TotemTrade#rescueInStock}), or one on the ground that a monster
+     * already out there could walk to ({@link LooseTotem#rescueInReach}); with nobody able to return the round fails for
+     * {@code reason}. No caller changes the stock, so {@code before}'s is the one that stands.
      */
     private RoundTransition lastHumanGone(UUID eventId, String type, RoundSnapshot before,
             Map<UUID, Participant> players, String reason, boolean uncertain) {
@@ -1658,7 +1648,8 @@ public final class RoundEngine {
     private RoundTransition lastHumanGone(UUID eventId, String type, RoundSnapshot before,
             Map<UUID, Participant> players, String reason, boolean uncertain, Map<UUID, LooseTotem> looseTotems) {
         if (players.values().stream().noneMatch(p -> p.role().isMonster() && p.revivalEntitled())
-                && !TotemTrade.rescueInStock(before.rules(), before.witchTotemStock(), players.values())) {
+                && !TotemTrade.rescueInStock(before.rules(), before.witchTotemStock(), players.values())
+                && !LooseTotem.rescueInReach(looseTotems, players.values())) {
             return failureProposal(eventId, type, before, players, reason, uncertain);
         }
         long remaining = rescueNanos(before.rules());
@@ -1703,7 +1694,7 @@ public final class RoundEngine {
 
     /** How long a rescue waits for a revival or a mid-round join after the last human died. */
     public static long rescueMillis(RulesConfig rules) {
-        return rules.combatValues().getOrDefault("round.rescueMillis", 60_000.0).longValue();
+        return rules.combatValues().getOrDefault("round.rescueMillis", 90_000.0).longValue();
     }
 
     /** How long a round waits for its absent humans; rounds stored before this value use the default. */
@@ -1743,9 +1734,9 @@ public final class RoundEngine {
         }
     }
 
-    private static void startReady(Map<UUID, Participant> players, boolean admissionPending) {
+    private static void startReady(Map<UUID, Participant> players) {
         players.replaceAll((id, p) -> p.ready() && p.online() && p.role() == ParticipantRole.LOBBY
-                ? admissionPending ? p.start(0).awaitingAdmission() : p.start(0)
+                ? p.start(0).awaitingAdmission()
                 : p.withReady(false));
     }
 

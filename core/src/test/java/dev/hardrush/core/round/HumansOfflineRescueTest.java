@@ -60,12 +60,12 @@ class HumansOfflineRescueTest {
         assertTrue(RoundTab.from(e.view(), 0, null).footer().contains("人类 0（离线 1）· 怪物 0（离线 1）"));
         seconds(150);
         assertTrue(e.rescueExpiredAt(clock.get()));
-        apply(e, e.proposeTick(UUID.randomUUID()));
+        apply(e, TestTicks.tick(e));
         assertEquals(RoundPhase.SETTLING, e.view().phase());
         assertEquals("HUMANS_OFFLINE", e.view().result().reason());
         assertEquals("人类全部离线，救场时间内没有人回来", RoundResultText.reason(e.view().result()));
         seconds(e.view().remainingPhaseMillis() / 1000);
-        apply(e, e.proposeTick(UUID.randomUUID()));
+        apply(e, TestTicks.tick(e));
         assertEquals(RoundPhase.ROTATING, e.view().phase());
     }
 
@@ -83,7 +83,7 @@ class HumansOfflineRescueTest {
         seconds(181);
         apply(e, online(e, a, true));
         assertEquals(RoundPhase.RESCUE, e.view().phase(), "A late reconnect cannot reopen an expired rescue");
-        apply(e, e.proposeTick(UUID.randomUUID()));
+        apply(e, TestTicks.tick(e));
         assertEquals("HUMANS_OFFLINE", e.view().result().reason());
     }
 
@@ -128,7 +128,7 @@ class HumansOfflineRescueTest {
     @Test void restoredRoundStaysPausedUntilSomebodyReturnsAndThenWaitsForItsHumans() {
         var e = engine(GameMode.HARDCORE, human(a, false), monster(false, false));
         seconds(600);
-        apply(e, e.proposeTick(UUID.randomUUID()));
+        apply(e, TestTicks.tick(e));
         assertEquals(RoundPhase.RUNNING, e.view().phase(), "An empty server after a restart ends nothing");
         assertEquals(PauseReason.NO_ONLINE_HUMANS, e.view().pauseReason());
 
@@ -137,7 +137,7 @@ class HumansOfflineRescueTest {
         assertTrue(e.view().awaitingReconnect());
         assertEquals(180_000, e.view().remainingPhaseMillis());
         seconds(180);
-        apply(e, e.proposeTick(UUID.randomUUID()));
+        apply(e, TestTicks.tick(e));
         assertEquals("HUMANS_OFFLINE", e.view().result().reason());
 
         var returned = engine(GameMode.HARDCORE, human(a, false), monster(true, false));
@@ -175,7 +175,7 @@ class HumansOfflineRescueTest {
         apply(expired, online(expired, a, true));
         assertEquals(RoundPhase.RESCUE, expired.view().phase(), "A late reconnect cannot reopen the round across a restart");
         assertTrue(expired.rescueExpiredAt(clock.get()));
-        apply(expired, expired.proposeTick(UUID.randomUUID()));
+        apply(expired, TestTicks.tick(expired));
         assertEquals("HUMANS_OFFLINE", expired.view().result().reason());
 
         var open = restoredWait(1, human(a, false), monster(false, false));
@@ -191,7 +191,7 @@ class HumansOfflineRescueTest {
         apply(e, online(e, b, true));
         apply(e, online(e, lobbyOnly.id(), true));
         seconds(600);
-        apply(e, e.proposeTick(UUID.randomUUID()));
+        apply(e, TestTicks.tick(e));
         assertEquals(RoundPhase.RUNNING, e.view().phase(), "A spectator or a lobby-only entry cannot fail the round");
         assertEquals(PauseReason.NO_ONLINE_HUMANS, e.view().pauseReason());
         apply(e, online(e, b, false));
@@ -207,7 +207,7 @@ class HumansOfflineRescueTest {
         apply(e, e.proposeParticipationExit(UUID.randomUUID(), round, a, ParticipantRole.HUMAN_ACTIVE, 1, 0, ParticipantRole.DISQUALIFIED));
         assertEquals(RoundPhase.RESCUE, e.view().phase());
         assertFalse(e.view().awaitingReconnect());
-        assertEquals(60_000, e.view().remainingPhaseMillis(), "Capped at the rescue length");
+        assertEquals(RoundEngine.rescueMillis(e.view().rules()), e.view().remainingPhaseMillis(), "Capped at the rescue length");
 
         var late = engine(GameMode.HARDCORE, human(a, true), monster(true, true));
         apply(late, online(late, a, false));
@@ -220,7 +220,7 @@ class HumansOfflineRescueTest {
         var revived = engine(GameMode.HARDCORE, human(a, true), monster(true, true));
         apply(revived, online(revived, a, false));
         seconds(100);
-        apply(revived, revived.proposeAdmissionRevival(UUID.randomUUID(), round, m, 1, 0));
+        apply(revived, revived.proposeRevival(UUID.randomUUID(), round, m, 1, 0));
         var entering = revived.view().participants().get(m);
         assertFalse(entering.online());
         assertTrue(entering.connected(), "Present, though the profile adapter has not admitted the body yet");
@@ -245,7 +245,7 @@ class HumansOfflineRescueTest {
         var e = RoundEngine.create(round, 1, 123, RulesConfig.defaults().withMode(GameMode.HARDCORE), clock::get);
         apply(e, e.proposeWorldReady(UUID.randomUUID()));
         apply(e, TestJoins.ready(e, a, "Solo"));
-        apply(e, e.proposeAdmissionAdminStart(UUID.randomUUID()));
+        apply(e, e.proposeAdminStart(UUID.randomUUID()));
         assertEquals(RoundPhase.RUNNING, e.view().phase());
         apply(e, online(e, a, false));
         assertEquals(RoundPhase.RESCUE, e.view().phase());

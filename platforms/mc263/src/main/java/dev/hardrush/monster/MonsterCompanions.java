@@ -133,6 +133,8 @@ public final class MonsterCompanions {
     static final String BABY_EGG = "baby_egg", ADULT_EGG = "adult_egg";
     /** A zombie horseman's egg (docs/plan/骑兵形态.md §6): a zombie horse carrying a zombie with an iron spear. */
     static final String HORSEMAN_EGG = "horseman_egg";
+    /** A hatched drowned gets a trident one time in this many, besides vanilla's own spawn-equipment roll. */
+    static final int DROWNED_TRIDENT_ONE_IN = 5;
     private static final String EGG_USAGE = "右键方块或水面，放出一只随从";
 
     /** {@code form} must be a zombie-line form: the egg hatches its species, a horseman's its body's. */
@@ -264,7 +266,9 @@ public final class MonsterCompanions {
         // Explicit group data prevents vanilla creating an extra chicken before applying egg NBT.
         zombie.finalizeSpawn(level, difficulty, EntitySpawnReason.SPAWN_ITEM_USE, new Zombie.ZombieGroupData(baby, false));
         zombie.setBaby(baby);
-        if (zombie instanceof Drowned) {
+        // The owner always holds a trident (MonsterRoles); a hatched drowned only sometimes, on top of whatever vanilla
+        // equipment finalizeSpawn already rolled, so one in five of an egg's drowned throws, not every one.
+        if (zombie instanceof Drowned && zombie.getRandom().nextInt(DROWNED_TRIDENT_ONE_IN) == 0) {
             zombie.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.TRIDENT));
             ((CompanionMobAccessor) zombie).hardrush$enchantSpawnedWeapon(level, zombie.getRandom(), difficulty);
         }

@@ -97,13 +97,11 @@ public final class LobbyRuntimeGameTest {
         f.monster.login(sequence);
         f.target.login(sequence);
         sequence.thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.WAITING && !f.session.mutationPending(), "World/profile barriers"))
-                .thenExecute(() -> f.monster.command("hardrush join"))
+                .thenExecute(() -> SpatialInputFixtures.enterAssembly(f.monster.player))
                 .thenWaitUntil(() -> f.await(f.monster.participant() != null && !f.session.mutationPending(), "First formal join"))
-                .thenExecute(() -> f.target.command("hardrush join"))
+                .thenExecute(() -> SpatialInputFixtures.enterAssembly(f.target.player))
                 .thenWaitUntil(() -> f.await(f.target.participant() != null && !f.session.mutationPending(), "Second formal join"))
-                .thenExecute(() -> f.monster.command("hardrush ready"))
                 .thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.COUNTDOWN && !f.session.mutationPending(), "Ready countdown"))
-                .thenExecute(() -> f.target.command("hardrush ready"))
                 .thenWaitUntil(() -> f.await(f.target.participant().ready() && !f.session.mutationPending(), "Second ready"))
                 .thenExecute(() -> f.clock.addAndGet(TimeUnit.SECONDS.toNanos(30)))
                 .thenWaitUntil(() -> f.await(f.humansReady(), "Both native human lives admitted"))
@@ -465,7 +463,7 @@ public final class LobbyRuntimeGameTest {
                     // docs/plan/复生补给与女巫说明.md 2.6: coins to spare and nothing bought yet, so the witch calls the
                     // monster back from the altar; the rite runs on, and stepping off is the answer.
                     final var calls = new java.util.concurrent.atomic.AtomicLong();
-                    sequence.thenExecute(() -> { calls.set(witchCalls(hunter)); hunter.command("hardrush revive"); })
+                    sequence.thenExecute(() -> { calls.set(witchCalls(hunter)); SpatialInputFixtures.standOnAltar(hunter.player); })
                             .thenWaitUntil(() -> f.await(dev.hardrush.lobby.RevivalAltar.channeling(hunter.player), "The rite starts with coins to spare"))
                             .thenExecute(() -> {
                                 var hint = dev.hardrush.lobby.LobbyInteractions.get(f.server).orElseThrow().hints(hunter.player)
@@ -518,7 +516,7 @@ public final class LobbyRuntimeGameTest {
                                 hints.clear("notice");
                                 // Nor must which bought supply or head has just come into the hand.
                                 hints.clear("item");
-                                hunter.command("hardrush revive");
+                                SpatialInputFixtures.standOnAltar(hunter.player);
                                 dev.hardrush.lobby.RevivalAltar.tick(f.server, f.round(), f.session);
                                 var hint = hints.current(System.nanoTime() / 1_000_000).orElse("");
                                 f.test.assertTrue(hunter.participant().revivalEntitled()
@@ -527,7 +525,7 @@ public final class LobbyRuntimeGameTest {
                                         "An unsafe spawn keeps the altar from starting a rite and keeps the entitlement: " + hint);
                             } finally { f.level.getChunkAt(floor).setBlockState(floor, original, 2); }
                         }
-                        hunter.command("hardrush revive");
+                        SpatialInputFixtures.standOnAltar(hunter.player);
                     });
             if (iteration == 0) {
                 // #72: the player leaves at "正在复生……", so the revival commits while its body still stands in camp and
@@ -1209,11 +1207,6 @@ public final class LobbyRuntimeGameTest {
                             player = client.player(); client.acknowledge();
                             test.assertTrue(player.level() == LobbyWorld.open(server).holdingLevel() && PlayerProfiles.isLocked(player), "Native login starts in real profile quarantine");
                         }).thenWaitUntil(() -> await(profiles.isReady(profile.id(), round()), "Real profile journal ready: " + profile.name()));
-            }
-            void command(String command) {
-                if (SpatialInputFixtures.handle(player, command)) return;
-                try { server.getCommands().getDispatcher().execute(command, player.createCommandSourceStack()); }
-                catch (Exception error) { throw new IllegalStateException(command, error); }
             }
             /** The skeleton volley: a fully drawn, sneaking release funnels into this production call. */
             void burst() { MonsterRoles.burst(player); }

@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /** Shared real-rule/SQLite setup; no production crash hooks or Minecraft runtime are involved. */
@@ -36,7 +37,9 @@ final class StorageFaultFixture {
             accept(store, engine, TestJoins.ready(engine, ALICE, "Alice"));
             accept(store, engine, TestJoins.ready(engine, BOB, "Bob"));
             clock.millis(30_000);
-            accept(store, engine, engine.proposeTick(UUID.randomUUID()));
+            accept(store, engine, engine.proposeTick(UUID.randomUUID(), null, Set.of()));
+            accept(store, engine, TestJoins.landed(engine, ALICE, "Alice"));
+            accept(store, engine, TestJoins.landed(engine, BOB, "Bob"));
 
             RoundTransition target;
             CombatEvent evidence = null;
@@ -52,7 +55,7 @@ final class StorageFaultFixture {
                 accept(store, engine, engine.proposeDeathBatch(UUID.randomUUID(), ROUND,
                         List.of(death(engine.committed().participants().get(BOB), Optional.empty())), null));
                 clock.millis(45_000);
-                accept(store, engine, engine.proposeTick(UUID.randomUUID()));
+                accept(store, engine, engine.proposeTick(UUID.randomUUID(), null, Set.of()));
                 var bob = engine.committed().participants().get(BOB);
                 accept(store, engine, engine.proposeMonsterDeploy(UUID.randomUUID(), ROUND, BOB,
                         bob.lifeSequence(), bob.monsterDeploymentSequence()));
@@ -69,7 +72,7 @@ final class StorageFaultFixture {
                     accept(store, engine, target);
                     // Bob's kill already returned him to the camp; he revives from there.
                     bob = engine.committed().participants().get(BOB);
-                    target = engine.proposeAdmissionRevival(event(scenario), ROUND, BOB,
+                    target = engine.proposeRevival(event(scenario), ROUND, BOB,
                             bob.lifeSequence(), bob.monsterDeploymentSequence());
                 }
             }

@@ -95,9 +95,8 @@ public abstract class ProtectionNetworkMixin {
     }
     @Inject(method="handleContainerClick", at=@At("HEAD"), cancellable=true)
     private void inventory(ServerboundContainerClickPacket packet, CallbackInfo ci) {
-        if (dev.hardrush.lobby.LobbyMenus.isMenu(player) || dev.hardrush.observe.ObservationMenu.isMenu(player)) return;
-        // The witch's menu accepts only its own guarded result click; see MonsterShop.ShopMenu.
-        if (mainThread() && dev.hardrush.lobby.MonsterShop.isShop(player)) return;
+        // Server-owned menus (buttons, the witch's shop, anvil prompts) validate their own clicks.
+        if (mainThread() && dev.hardrush.lobby.GuardedMenu.isOpen(player)) return;
         if (!mainThread() || !ProtectionRuntime.protectedEntity(player)) return;
         if (CampTransfers.throwsFromInventory(player, packet)) return;
         // Personal inventory sorting is allowed. QUICK_CRAFT uses negative-slot control packets

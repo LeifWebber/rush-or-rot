@@ -33,7 +33,8 @@ class RoundEngineTest {
         RoundEngine engine = waiting();
         apply(engine, TestJoins.ready(engine, A, "Alice"));
         clock.millis(30_000);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
+        TestJoins.landAll(engine, t -> apply(engine, t));
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
         return engine;
     }
@@ -59,7 +60,8 @@ class RoundEngineTest {
         apply(engine, TestJoins.ready(engine, A, "Alice"));
         assertEquals(15_000, engine.view().remainingPhaseMillis());
         clock.millis(15_000);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
+        TestJoins.landAll(engine, t -> apply(engine, t));
         assertEquals(ParticipantRole.HUMAN_ACTIVE, engine.view().participants().get(A).role());
         assertEquals(ParticipantRole.LOBBY, engine.view().participants().get(B).role());
     }
@@ -79,7 +81,7 @@ class RoundEngineTest {
         RoundEngine engine = running();
         clock.millis(5_200);
         clock.now += 731;
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(5_200_000_731L, engine.view().challengeNanos());
         assertEquals(5_200_000_731L, engine.view().participants().get(A).humanNanos());
         clock.millis(1_800);
@@ -240,7 +242,8 @@ class RoundEngineTest {
         assertEquals(8_000, restored.view().remainingPhaseMillis());
         apply(restored, restored.proposeOnline(UUID.randomUUID(), A, "Alice", true));
         clock.millis(8_000);
-        apply(restored, restored.proposeTick(UUID.randomUUID()));
+        apply(restored, TestTicks.tick(restored));
+        TestJoins.landAll(restored, t -> apply(restored, t));
         assertEquals(RoundPhase.RUNNING, restored.view().phase());
         assertEquals(0, restored.view().challengeMillis());
     }
@@ -255,11 +258,11 @@ class RoundEngineTest {
         apply(engine, finish);
         assertEquals(8_765, engine.view().challengeMillis());
         assertEquals(78_000, engine.view().remainingPhaseMillis());
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.CELEBRATING, engine.view().phase());
         assertThrows(IllegalStateException.class, () -> engine.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.COMPLETED, A, "duplicate")));
         clock.millis(78_000);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.ROTATING, engine.view().phase());
     }
 
@@ -292,15 +295,15 @@ class RoundEngineTest {
                 Map.of(), true, false, failed);
         var engine = RoundEngine.restore(stored, clock);
         clock.millis(100_000); // Time spent offline does not consume the saved display remainder.
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.SETTLING, engine.view().phase());
         assertEquals(17_000, engine.view().remainingPhaseMillis());
         clock.millis(16_999);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.SETTLING, engine.view().phase());
         assertEquals(1, engine.view().remainingPhaseMillis());
         clock.millis(1);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.ROTATING, engine.view().phase());
         assertEquals(12_345, engine.view().challengeMillis());
         assertEquals(failed, engine.view().result());
@@ -313,15 +316,16 @@ class RoundEngineTest {
         apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
         apply(engine, TestJoins.ready(engine, A, "Alice"));
         clock.millis(30_000);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
+        TestJoins.landAll(engine, t -> apply(engine, t));
         apply(engine, engine.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.COMPLETED, A, "verified hook")));
         assertEquals(180_000, engine.view().remainingPhaseMillis());
         assertEquals(legacy.fingerprint(), engine.view().rules().fingerprint());
         clock.millis(179_999);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.CELEBRATING, engine.view().phase());
         clock.millis(1);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.ROTATING, engine.view().phase());
     }
 
@@ -364,7 +368,7 @@ class RoundEngineTest {
         RoundEngine settling = RoundEngine.restore(engine.committed(), clock);
         assertEquals(RoundPhase.ROTATING, settling.view().phase());
 
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.CELEBRATING, engine.committed().phase());
         clock.millis(10_000);
         apply(engine, engine.proposeCheckpoint(UUID.randomUUID(), true));
@@ -392,7 +396,8 @@ class RoundEngineTest {
         apply(engine, TestJoins.unready(engine, B, "Bob"));
         apply(engine, TestJoins.ready(engine, A, "Alice"));
         clock.millis(30_000);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
+        TestJoins.landAll(engine, t -> apply(engine, t));
         assertThrows(IllegalArgumentException.class, () -> engine.proposeFinish(UUID.randomUUID(),
                 new RoundResult(RoundResult.Kind.COMPLETED, B, "invalid lobby attribution")));
         assertFalse(engine.pending());

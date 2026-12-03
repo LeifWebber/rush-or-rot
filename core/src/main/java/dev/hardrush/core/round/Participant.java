@@ -340,19 +340,23 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         return copy(c -> c.revivalCharges = revivalCharges - 1);
     }
 
-    Participant revive(boolean admissionPending) {
+    /**
+     * The monster's new human life. A connected player stays entering, offline until the platform confirms it landed;
+     * one who is away stays plain offline and resumes like any reconnecting human.
+     */
+    Participant revive() {
         int life = Math.addExact(lifeSequence, 1);
         // Revival supplies are the one purchase that outlives the monster: they go with the life the altar starts.
         var supplies = new java.util.EnumMap<ShopOffer, Integer>(ShopOffer.class);
         wallet.order().forEach((offer, count) -> { if (offer.revival()) supplies.put(offer, count); });
         var record = supplies.isEmpty() ? witch : witch.supplied(life, supplies);
         return copy(c -> {
-            c.role = ParticipantRole.HUMAN_ACTIVE; c.online = online && !admissionPending; c.ready = false;
+            c.role = ParticipantRole.HUMAN_ACTIVE; c.online = false; c.ready = false;
             c.lifeSequence = life; c.revivalCharges = revivalCharges - 1;
             // A revived human starts a new life with no survival time; coins, other paid goods and hunt locks never
             // outlive the monster.
             c.monsterCooldownNanos = 0; c.wallet = MonsterWallet.EMPTY; c.lifeHumanNanos = 0;
-            c.entering = online && admissionPending; c.huntLocks = Map.of(); c.witch = record;
+            c.entering = online; c.huntLocks = Map.of(); c.witch = record;
             c.sortie = Sortie.NONE; c.shelterWaived = false; c.trophies = trophies.revived(life);
         });
     }

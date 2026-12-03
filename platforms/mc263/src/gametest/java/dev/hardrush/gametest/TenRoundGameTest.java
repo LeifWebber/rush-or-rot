@@ -230,13 +230,12 @@ public final class TenRoundGameTest {
 
         void celebrationRound(GameTestSequence sequence, boolean secondInEnd) {
             sequence.thenWaitUntil(() -> await(round().phase() == RoundPhase.WAITING && !session.mutationPending(), "Waiting round"))
-                    .thenExecute(() -> { worlds = service("WORLDS", RoundWorldBundle.class); command(first, "hardrush join"); })
+                    .thenExecute(() -> { worlds = service("WORLDS", RoundWorldBundle.class); SpatialInputFixtures.enterAssembly(first.player); })
                     .thenWaitUntil(() -> await(!session.mutationPending() && round().participants().containsKey(first.profile.id()), "First join"))
-                    .thenExecute(() -> command(first, "hardrush ready"))
                     .thenWaitUntil(() -> await(round().phase() == RoundPhase.COUNTDOWN && !session.mutationPending(), "Ready countdown"))
                     .thenExecute(() -> advance(30))
                     .thenWaitUntil(() -> await(round().phase() == RoundPhase.RUNNING && !PlayerProfiles.isLocked(first.player) && !session.mutationPending(), "First admitted"))
-                    .thenExecute(() -> command(offline, "hardrush join"))
+                    .thenExecute(() -> SpatialInputFixtures.enterAssembly(offline.player))
                     .thenWaitUntil(() -> await(!PlayerProfiles.isLocked(offline.player) && !session.mutationPending(), "Second admitted"))
                     .thenExecute(() -> {
                         for (var actor : List.of(first, offline)) {
@@ -341,10 +340,9 @@ public final class TenRoundGameTest {
                         .thenExecute(() -> checked = session.ensureBook(first.profile.id(), ids.get(number - 2), 1).thenApply(java.util.Optional::orElseThrow))
                         .thenWaitUntil(() -> awaitBookAck(first, ids.get(number - 2)));
             }
-            sequence.thenExecute(() -> command(first, "hardrush join"))
+            sequence.thenExecute(() -> SpatialInputFixtures.enterAssembly(first.player))
                     .thenWaitUntil(() -> await(round().participants().containsKey(first.profile.id()) && !session.mutationPending(), "Join committed"))
-                    .thenExecute(() -> command(first, "hardrush ready"))
-                    .thenWaitUntil(() -> await(round().phase() == RoundPhase.COUNTDOWN && !session.mutationPending(), "Native command starts countdown"))
+                    .thenWaitUntil(() -> await(round().phase() == RoundPhase.COUNTDOWN && !session.mutationPending(), "Standing in the circle starts countdown"))
                     .thenExecute(() -> advance(30))
                     .thenWaitUntil(() -> await(round().phase() == RoundPhase.RUNNING && !session.mutationPending()
                             && !PlayerProfiles.isLocked(first.player), "Actual runtime admits committed human"))
@@ -370,7 +368,7 @@ public final class TenRoundGameTest {
                         move(first, levels[0], Vec3.atBottomCenterOf(worlds.spawn()));
                     });
             if (number == 1 || number == 5) {
-                sequence.thenExecute(() -> command(offline, "hardrush join"))
+                sequence.thenExecute(() -> SpatialInputFixtures.enterAssembly(offline.player))
                         .thenWaitUntil(() -> await(!session.mutationPending() && !PlayerProfiles.isLocked(offline.player), "Drop-in human profile admission"))
                         .thenExecute(() -> {
                             offline.player.getInventory().setItem(0, new ItemStack(Items.GOLD_INGOT, 7));
@@ -530,11 +528,6 @@ public final class TenRoundGameTest {
                 weather.setClearWeatherTime(clear); weather.setRainTime(rain); weather.setThunderTime(thunder);
                 weather.setRaining(raining); weather.setThundering(thundering);
             }
-        }
-        void command(Actor actor, String command) {
-            if (SpatialInputFixtures.handle(actor.player, command)) return;
-            try { server.getCommands().getDispatcher().execute(command, actor.player.createCommandSourceStack()); }
-            catch (Exception error) { throw new IllegalStateException(command, error); }
         }
         void move(Actor actor, ServerLevel level, Vec3 position) {
             actor.player.teleport(new TeleportTransition(level, position, Vec3.ZERO, 0, 0, TeleportTransition.DO_NOTHING));

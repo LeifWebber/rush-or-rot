@@ -36,6 +36,19 @@ class DraftTest {
     }
 
     @Test
+    void namesFollowThePackNameRules() throws PackException {
+        var draft = Draft.create("draft1", "旧名", "空白", 256).ready().published(3);
+        var renamed = draft.withName("新营地");
+        assertEquals("新营地", renamed.name());
+        assertEquals(draft, renamed.withName("旧名"), "Renaming touches nothing else");
+        assertEquals(renamed, WorkshopStorage.fromJson(WorkshopStorage.toJson(renamed)));
+        assertThrows(IllegalArgumentException.class, () -> draft.withName(" "));
+        var longest = "名".repeat(dev.hardrush.core.lobby.plan.PackManifest.MAX_NAME);
+        assertEquals(longest, draft.withName(longest).name());
+        assertThrows(IllegalArgumentException.class, () -> draft.withName(longest + "名"));
+    }
+
+    @Test
     void draftJsonKeepsEntryBottomAndRange() throws PackException {
         var draft = Draft.create("draft2", "名字", "存档 a", 256).ready()
                 .withParticipant(UUID.randomUUID(), "A").withBorder(3, 4, 64).withBottomY(60)

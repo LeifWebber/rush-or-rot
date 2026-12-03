@@ -74,11 +74,9 @@ public final class FullFlowGameTest {
                 .thenWaitUntil(()->f.await(f.monsterReady(true),"Hardcore death in camp"))
                 .thenExecute(()->{f.monster.player=f.monster.current();HuntInputFixtures.role(f.monster.player,"zombie");})
                 .thenWaitUntil(()->f.await(!f.session.mutationPending(),"Role saved"))
-                .thenExecute(state::withdrawalShortcut)
                 .thenExecute(()->f.clock.addAndGet(TimeUnit.SECONDS.toNanos(46)))
                 .thenExecute(()->HuntInputFixtures.hunt(f.monster.client,f.target.profile.id()))
                 .thenWaitUntil(()->f.await(f.deployed(1),"Model right click safely deployed"))
-                .thenExecute(state::withdrawalShortcut)
                 .thenIdle(5)
                 .thenExecute(()->{
                     state.use(f.monster.player,7);state.use(f.monster.player,7);
@@ -154,7 +152,7 @@ public final class FullFlowGameTest {
                     }
                     f.await(f.round().phase()==RoundPhase.RESCUE&&f.monster.participant().revivalEntitled()&&!f.session.mutationPending(),"Death batch grants entitlement then starts rescue");})
                 .thenExecute(()->{
-                    test.assertValueEqual(f.session.view().orElseThrow().remainingPhaseMillis(),60000L,"Rescue starts at sixty seconds under controlled clock");
+                    test.assertValueEqual(f.session.view().orElseThrow().remainingPhaseMillis(),RoundEngine.rescueMillis(f.round().rules()),"Rescue starts at the full rescue time under controlled clock");
                     test.assertValueEqual(f.monster.participant().role(),dev.hardrush.core.round.ParticipantRole.MONSTER_LOBBY,"The kill's revival sends the hunter straight back to the camp");
                 })
                 .thenWaitUntil(()->f.await(f.monsterReady(false),"Recalled hunter is in the camp with a deployment cooldown"));
@@ -319,7 +317,7 @@ public final class FullFlowGameTest {
                 .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 1 轮夺冠")&&state.showing(visitor.client.packets(),"LobbyTarget"),
                         "Record desk opens as a dialog headed by the first round's champion"))
                 .thenExecute(()->{
-                    test.assertFalse(LobbyMenus.isMenu(visitor.player),"The desk is a dialog, never a chest");
+                    test.assertFalse(ButtonMenu.isMenu(visitor.player),"The desk is a dialog, never a chest");
                     test.assertTrue(state.showing(visitor.client.packets(),"纪录保持者"),"The champion's clear heads the board");
                     state.press(visitor.player,visitor.client.packets(),"历届轮次");
                 })
@@ -544,17 +542,6 @@ public final class FullFlowGameTest {
         }
         void assembly(ServerPlayer p){var l=LobbyWorld.open(f.server);move(p,l.holdingLevel(),LobbyPlanFixtures.inAssembly(f.server));}
         static void move(ServerPlayer p,ServerLevel level,Vec3 point){p.teleportTo(level,point.x,point.y,point.z,Set.of(),0,0,true);}
-        void withdrawalShortcut() {
-            var p = f.monster.player;
-            var participant = f.monster.participant();
-            var main = p.getMainHandItem().copy(); var offhand = p.getOffhandItem().copy();
-            ParticipationExitGameTest.shortcut(p, true);
-            test.assertTrue(LobbyMenus.isMenu(p), "Lobby and deployed monsters can open withdrawal confirmation through fixed inventory locks");
-            p.connection.handleContainerClose(new ServerboundContainerClosePacket(p.containerMenu.containerId));
-            ParticipationExitGameTest.sneak(p, false);
-            test.assertTrue(ItemStack.matches(main, p.getMainHandItem()) && ItemStack.matches(offhand, p.getOffhandItem()), "Shortcut preserves monster loadout");
-            test.assertTrue(f.monster.participant().equals(participant) && !f.session.mutationPending(), "Opening and closing never commits a monster exit");
-        }
         void use(ServerPlayer p,int slot){p.connection.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(slot));p.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND,1,0,0));}
         /** One vanilla right-click on a block with nothing in the off hand: main hand on the block, main-hand item, off hand on the block. */
         void clickBlock(ServerPlayer p,int slot,BlockPos pos){

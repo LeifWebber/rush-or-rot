@@ -58,7 +58,7 @@ class TotemReturnTest {
     private RoundEngine engine() { return engine(Map.of(token, dropped(LooseTotem.Source.HUMAN))); }
 
     private RoundTransition tick(RoundEngine engine, Set<UUID> attended) {
-        var transition = engine.proposeAdmissionTick(UUID.randomUUID(), null, attended);
+        var transition = engine.proposeTick(UUID.randomUUID(), null, attended);
         apply(engine, transition);
         return transition;
     }

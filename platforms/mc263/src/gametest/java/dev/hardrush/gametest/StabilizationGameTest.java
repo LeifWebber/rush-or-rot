@@ -9,7 +9,7 @@ import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.world.*;
 import dev.hardrush.celebration.CelebrationRuntime;
 import dev.hardrush.record.DeskScreens;
-import dev.hardrush.lobby.LobbyMenus;
+import dev.hardrush.lobby.ButtonMenu;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -185,7 +185,7 @@ public final class StabilizationGameTest {
                 // A past winner's camp honours (#130) are the camp's own elytra and rocket, not a leak.
                 test.assertFalse(peer.player.getInventory().contains(s->(s.is(Items.ECHO_SHARD)||s.is(Items.ELYTRA)||s.is(Items.FIREWORK_ROCKET)||s.is(Items.DIAMOND))
                         &&!dev.hardrush.lobby.CampHonours.is(s)),"No controls/celebration/old inventory leaks");
-                test.assertFalse(LobbyMenus.isMenu(peer.player),"Old menu closed on rotation");
+                test.assertFalse(ButtonMenu.isMenu(peer.player),"Old menu closed on rotation");
             }
             test.assertTrue(f.round().participants().values().stream().noneMatch(Participant::ready),"No inherited preparation");
             var router=LobbyInteractions.get(f.server).orElseThrow();

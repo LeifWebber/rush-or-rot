@@ -396,10 +396,7 @@ public final class RoundRuntime {
                 try { dev.hardrush.locator.TotemWaypoints.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Revival totem waypoint update failed", error); }
                 // Observers follow the same committed phase; their hints also feed the action bar.
-                try {
-                    dev.hardrush.observe.Observation.tick(server);
-                    dev.hardrush.observe.Spyglass.tick(server, session.snapshot().orElse(null));
-                } catch (RuntimeException error) { LOGGER.error("Observation update failed", error); }
+                try { dev.hardrush.observe.Observation.tick(server); } catch (RuntimeException error) { LOGGER.error("Observation update failed", error); }
                 // Before feedback renders: the compass's own hint shares the action bar.
                 try { dev.hardrush.revival.FallenCompass.tick(server, session.snapshot().orElse(null)); }
                 catch (RuntimeException error) { LOGGER.error("Fallen compass update failed", error); }
@@ -440,6 +437,8 @@ public final class RoundRuntime {
             if (!(entity instanceof ServerPlayer player)) return;
             // Taken for every death, like the credit below, so that the next one never reads this one's.
             var epitaph = dev.hardrush.death.DeathNarration.takeEpitaph(player);
+            // Read before the credit, which forgets them: who else took part in a deployed monster's fall.
+            var assailants = CombatRuntime.assailants(player.level(), player);
             // Resolved for every death so that the next body never inherits this one's memory.
             var killCredit = CombatRuntime.killCredit(player.level(), player, source);
             var session = SESSIONS.get(player.level().getServer());
@@ -474,7 +473,7 @@ public final class RoundRuntime {
                 boolean reported = dev.hardrush.lobby.CampArrivals.report(player.level().getServer(), report);
                 boolean captured = session.captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(),
                         participant.monsterDeploymentSequence(), CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
-                        false, drop, Optional.empty(), trophy);
+                        false, drop, trophy);
                 if (reported && !captured) dev.hardrush.lobby.CampArrivals.withdraw(player.level().getServer(), report);
                 drop.ifPresent(spot -> dev.hardrush.revival.TotemDrops.captured(player, round.roundId(), spot.token(), captured));
                 // A monster back in the camp learns what its cloud or slimes did; the totem would otherwise come from nowhere.
@@ -487,15 +486,9 @@ public final class RoundRuntime {
                     && RoundWorldBundle.owns(player.level())) {
                 var profiles = PROFILES.get(player.level().getServer());
                 if (profiles != null) profiles.holdDeath(player);
-                // A creeper spent in its own blast locks the human it was sent after (docs/plan/击败锁定与怪物平衡.md §1).
-                var detonation = dev.hardrush.monster.MonsterCreeper.detonating(player)
-                        ? Optional.of(new dev.hardrush.core.round.RoundDeath.Detonation(
-                                dev.hardrush.hunt.HuntBossBars.hunted(player, round).map(dev.hardrush.hunt.HuntBossBars.Hunted::target),
-                                dev.hardrush.monster.MonsterCreeper.litBy(player)))
-                        : Optional.<dev.hardrush.core.round.RoundDeath.Detonation>empty();
                 session.captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(), participant.monsterDeploymentSequence(),
                         CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
-                        dev.hardrush.monster.MonsterRoles.recentlyHurtByOtherPlayer(player), Optional.empty(), detonation);
+                        dev.hardrush.monster.MonsterRoles.recentlyHurtByOtherPlayer(player), Optional.empty(), Optional.empty(), assailants);
             }
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
@@ -593,19 +586,8 @@ public final class RoundRuntime {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(Commands.literal("hardrush")
                         .executes(context -> status(context.getSource()))
-                        .then(Commands.literal("status").executes(context -> status(context.getSource())))
-                        .then(Commands.literal("join").executes(context -> {
-                            var source = context.getSource();
-                            var player = source.getPlayerOrException();
-                            var session = SESSIONS.get(source.getServer());
-                            if (session == null) return reply(source, disabled());
-                            if (!profileReady(player)) return reply(source, new RoundSession.Reply(false, "玩家档案仍在隔离／转换，请稍后重试。"));
-                            source.sendFailure(Component.literal("开局请站入集结区；挑战中站入集结区 4 秒中途加入。"));
-                            return 0;
-                        }))
-                        .then(Commands.literal("ready").executes(context -> ready(context.getSource(), true)))
-                        // Operator entries live under /hardrush admin only (docs/plan/管理员命令与面板.md 2).
-                        .then(Commands.literal("unready").executes(context -> ready(context.getSource(), false)))));
+                        // Players enter only by standing in the assembly circle; operator entries live under /hardrush admin.
+                        .then(Commands.literal("status").executes(context -> status(context.getSource())))));
         dev.hardrush.admin.AdminPanel.install(ADMIN, SESSIONS::get);
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(ADMIN.attach(Commands.literal("hardrush"))));
@@ -632,7 +614,7 @@ public final class RoundRuntime {
     public static String status(MinecraftServer server) {
         var session = SESSIONS.get(server);
         var worlds = WORLDS.get(server);
-        return session == null ? disabled().message() : session.status()
+        return session == null ? DISABLED_STATUS : session.status()
                 + " 大厅准备：" + LobbyWorld.status(server)
                 + (worlds == null ? "" : " 世界准备：" + (worlds.ready() ? "已完成" : worlds.failure().orElse("进行中")));
     }
@@ -678,15 +660,6 @@ public final class RoundRuntime {
         return Optional.of(event.victimId());
     }
 
-    private static int ready(CommandSourceStack source, boolean ready) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-        var player = source.getPlayerOrException();
-        var session = SESSIONS.get(source.getServer());
-        if (session == null) return reply(source, disabled());
-        if (!profileReady(player)) return reply(source, new RoundSession.Reply(false, "玩家档案仍在隔离／转换，请稍后重试。"));
-        source.sendFailure(Component.literal("请站入集结区准备，离开取消准备。"));
-        return 0;
-    }
-
     private static boolean profileReady(ServerPlayer player) {
         var profiles = PROFILES.get(player.level().getServer());
         var session = SESSIONS.get(player.level().getServer());
@@ -720,8 +693,8 @@ public final class RoundRuntime {
             var player = server.getPlayerList().getPlayer(p.id());
             if (player != null && p.role().isExcluded() && (previous == null || previous.role() != p.role()))
                 dev.hardrush.notice.Notices.personal(player, p.role() == ParticipantRole.DISQUALIFIED
-                        ? "你已被取消本轮参赛资格，可以用望远镜观战。下一轮恢复参赛资格"
-                        : "你已退出本轮，可以用望远镜观战。下一轮恢复参赛资格");
+                        ? "你已被取消本轮参赛资格，下一轮恢复"
+                        : "你已被管理员移出本轮，下一轮恢复参赛资格");
         }
         refreshTab(server, true);
         dev.hardrush.pact.DuskPactRuntime.tick(server);
@@ -1088,14 +1061,6 @@ public final class RoundRuntime {
                 });
     }
 
-    private static int reply(CommandSourceStack source, RoundSession.Reply result) {
-        if (result.success()) source.sendSuccess(() -> Component.literal(result.message()), false);
-        else source.sendFailure(Component.literal(result.message()));
-        return result.success() ? 1 : 0;
-    }
-
-    private static RoundSession.Reply disabled() {
-        return new RoundSession.Reply(false,
-                "比赛模式默认关闭；服务端启动参数 -Dhardrush.competition.enabled=true 可启用独立世界／档案与普通模式开发入口。");
-    }
+    private static final String DISABLED_STATUS =
+            "比赛模式默认关闭；服务端启动参数 -Dhardrush.competition.enabled=true 可启用独立世界／档案与普通模式开发入口。";
 }

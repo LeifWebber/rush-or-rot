@@ -1,5 +1,6 @@
 package dev.hardrush.lobby.workshop;
 
+import dev.hardrush.lobby.AnvilPrompt;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.LobbyAdmin;
@@ -13,7 +14,8 @@ import net.minecraft.world.item.Items;
 
 /**
  * The workshop chest (design 12), opened by the camp's {@link WorkshopTable} or {@code /hardrush lobby}: the draft
- * list, a draft's page (enter, publish, delete), its publish page and the new-draft page. Buttons a player may not
+ * list, a draft's page (enter, rename, publish, delete), its publish page and the new-draft page. Renaming happens in
+ * an {@link AnvilPrompt}, which comes back to the draft's page. Buttons a player may not
  * use are greyed out with the reason in their lore.
  * The pack library, install and roll-back live in {@link LobbyAdminMenu}.
  */
@@ -28,8 +30,17 @@ final class WorkshopMenu {
 
     private WorkshopMenu() {}
 
-    static boolean open(Workshop workshop, ServerPlayer player) {
+    static boolean open(Workshop workshop, ServerPlayer player) { return open(workshop, player, new View()); }
+
+    /** Opens straight on a draft's page. */
+    private static boolean openDraft(Workshop workshop, ServerPlayer player, String id) {
         var view = new View();
+        view.page = Page.DRAFT;
+        view.selected = id;
+        return open(workshop, player, view);
+    }
+
+    private static boolean open(Workshop workshop, ServerPlayer player, View view) {
         return ButtonMenu.open(player, Component.literal("大厅工坊"), workshop.throttle, new ButtonMenu.Spec() {
             @Override public boolean valid(ServerPlayer owner) {
                 return Workshop.get(owner.level().getServer()).orElse(null) == workshop && Workshop.gamemaster(owner);
@@ -61,6 +72,8 @@ final class WorkshopMenu {
                 var refusal = enterRefusal(workshop, player, selected);
                 out.add(refusal == null ? new Button(Items.ENDER_PEARL, "进入工坊", "enter", selected.id())
                         : Button.disabled("进入工坊", refusal));
+                out.add(new Button(Items.NAME_TAG, "重命名", "rename", selected.id(),
+                        List.of("在铁砧界面输入新名字，不耗经验", "发布时它就是大厅包的名字")));
                 var job = workshop.publishJob(selected.id()).orElse(null);
                 if (!Workshop.owner(player)) out.add(Button.disabled("发布", "需要 4 级管理员权限"));
                 else if (job != null) out.add(new Button(Items.WRITTEN_BOOK, "发布：" + job.progress(), "publish-page", selected.id()));
@@ -157,6 +170,21 @@ final class WorkshopMenu {
         return dev.hardrush.round.RoundRuntime.buildingRefusal(player).orElse(null);
     }
 
+    private static void rename(Workshop workshop, ServerPlayer player, String id) {
+        var draft = workshop.draft(id).orElse(null);
+        if (draft == null) return;
+        AnvilPrompt.open(player, Component.literal("重命名草稿"), draft.name(), "点击确认改名", new AnvilPrompt.Spec() {
+            @Override public boolean valid(ServerPlayer owner) {
+                return Workshop.get(owner.level().getServer()).orElse(null) == workshop && Workshop.gamemaster(owner)
+                        && workshop.draft(id).isPresent();
+            }
+            @Override public void submit(ServerPlayer owner, String text) {
+                workshop.rename(owner, id, text).ifPresent(reason -> Notices.refuse(owner, reason));
+                openDraft(workshop, owner, id);
+            }
+        });
+    }
+
     private static void act(Workshop workshop, ServerPlayer player, View view, Button button) {
         switch (button.action()) {
             case "draft" -> { view.selected = button.value(); view.page = Page.DRAFT; }
@@ -169,6 +197,7 @@ final class WorkshopMenu {
                 if (refusal.isPresent()) Notices.refuse(player, refusal.get());
                 else player.closeContainer();
             }
+            case "rename" -> rename(workshop, player, button.value());
             case "delete" -> view.page = Page.CONFIRM_DELETE;
             case "delete-confirm" -> {
                 workshop.delete(player, button.value()).ifPresent(reason -> Notices.refuse(player, reason));

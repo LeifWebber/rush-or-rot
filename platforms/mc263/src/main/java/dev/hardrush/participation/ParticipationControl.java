@@ -1,28 +1,25 @@
 package dev.hardrush.participation;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
-import dev.hardrush.core.lobby.LobbyContext;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
-import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.round.RoundSession;
 import dev.hardrush.player.PlayerProfiles;
-import dev.hardrush.lobby.ButtonMenu;
-import dev.hardrush.lobby.LobbyMenus;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.item.Items;
 
-/** Native shortcut, command and confirmation adapters; every exit uses the session's audited durable API. */
+/**
+ * Administrator exits (withdraw / disqualify) and the input seal while one commits. Players have no self-service exit:
+ * a human who gives up dies the vanilla way and joins the monsters; one who must leave just disconnects.
+ */
 public final class ParticipationControl {
     private record Binding(RoundSession session, PlayerProfiles profiles) {}
     private static final Map<MinecraftServer, Binding> BINDINGS = new IdentityHashMap<>();
@@ -53,13 +50,7 @@ public final class ParticipationControl {
                                         .executes(c -> administrativeExit(c.getSource(), StringArgumentType.getString(c, "player"),
                                                 StringArgumentType.getString(c, "reason"), destination(action), null)))));
             }
-            dispatcher.register(Commands.literal("hardrush").then(admin)
-                    .then(Commands.literal("spectate").executes(c -> {
-                        var player = c.getSource().getPlayerOrException();
-                        if (!LobbyMenus.open(player, LobbyContext.WITHDRAWAL))
-                            c.getSource().sendFailure(Component.literal("当前不能退出：请等待身份处理完成，或本轮已退出／结算。"));
-                        return 1;
-                    })));
+            dispatcher.register(Commands.literal("hardrush").then(admin));
         });
     }
 
@@ -92,63 +83,6 @@ public final class ParticipationControl {
     }
 
     private static int done(Runnable after, int result) { if (after != null) after.run(); return result; }
-
-    public static boolean canWithdraw(ServerPlayer player) {
-        var b = BINDINGS.get(player.level().getServer());
-        var round = b == null ? null : b.session.snapshot().orElse(null);
-        var p = round == null ? null : round.participants().get(player.getUUID());
-        return p != null && !p.role().isExcluded() && p.role() != ParticipantRole.HUMAN_RESPAWNING
-                && p.role() != ParticipantRole.TRANSITION_PENDING && player.isAlive()
-                && player.level().getServer().getPlayerList().getPlayer(player.getUUID()) == player
-                && b.profiles.isReady(player.getUUID(), round) && b.session.state() == RoundSession.State.OPEN
-                && !PlayerProfiles.simulationFrozen(player)
-                && !pending(player) && !b.session.admissionReserved(player.getUUID())
-                && (round.phase() == RoundPhase.WAITING || round.phase() == RoundPhase.COUNTDOWN
-                    || round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE);
-    }
-
-    public static List<ButtonMenu.Button> withdrawalButtons(ServerPlayer player) {
-        var b = BINDINGS.get(player.level().getServer());
-        var p = b.session.snapshot().orElseThrow().participants().get(player.getUUID());
-        return List.of(new ButtonMenu.Button(Items.PAPER, "退出后本轮不能再加入、追猎或复生，下一轮恢复", "info", ""),
-                new ButtonMenu.Button(Items.CHEST, "身上的物资封存，空手回到营地，可以用望远镜观战 · 不算阵亡，不给任何人击杀奖励", "info", ""),
-                new ButtonMenu.Button(Items.EMERALD, "确认退出本轮并观战", "withdraw-confirm", token(p)),
-                new ButtonMenu.Button(Items.BARRIER, "取消，继续游戏", "withdraw-cancel", ""));
-    }
-
-    public static void confirmWithdrawal(ServerPlayer player, UUID expectedRound, String token) {
-        if (!canWithdraw(player)) return;
-        var b = BINDINGS.get(player.level().getServer());
-        var round = b.session.snapshot().orElseThrow();
-        var p = round.participants().get(player.getUUID());
-        if (!round.roundId().equals(expectedRound) || !token(p).equals(token)) return;
-        // Either answer closes the confirmation chest, which covers the action bar, but never a screen opened since.
-        var origin = player.containerMenu;
-        b.session.requestParticipationExit(expectedRound, p.id(), p.role(), p.lifeSequence(), p.monsterDeploymentSequence(),
-                ParticipantRole.WITHDRAWN, "player:" + p.id(), "玩家主动确认退出本轮并观战", reply -> {
-                    if (origin != player.inventoryMenu && player.containerMenu == origin) player.closeContainer();
-                    // Success is told once by the round's identity change; only a refusal needs words here.
-                    if (!reply.success()) dev.hardrush.notice.Replies.refuse(player, reply, "现在不能退出本轮");
-                });
-    }
-
-    private static String token(Participant p) { return p.role() + ":" + p.lifeSequence() + ":" + p.monsterDeploymentSequence(); }
-
-    /** Uses native keybind components so the client displays its own configured controls. */
-    public static Component shortcutHint() {
-        return Component.literal("退出本轮并观战：按住 ").append(Component.keybind("key.sneak"))
-                .append(" + ").append(Component.keybind("key.swapOffhand")).append(" 打开确认菜单")
-                .withStyle(ChatFormatting.GRAY);
-    }
-
-    /** Consume only an eligible player's deliberate sneak + swap gesture; opening never commits an exit. */
-    public static boolean withdrawalShortcut(ServerPlayer player) {
-        if (!player.isShiftKeyDown() || !canWithdraw(player)) return false;
-        // A repeated/forged packet must not replace an open menu or release its carried stack.
-        if (player.containerMenu == player.inventoryMenu) LobbyMenus.open(player, LobbyContext.WITHDRAWAL);
-        player.containerMenu.sendAllDataToRemote();
-        return true;
-    }
 
     public static boolean disabled(MinecraftServer server, UUID player) {
         var b = BINDINGS.get(server);

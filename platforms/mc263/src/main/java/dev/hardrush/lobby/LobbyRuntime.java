@@ -234,30 +234,9 @@ public final class LobbyRuntime {
             @Override public boolean competitionLocked() { return session.competitionLocked(); }
             @Override public boolean formalLevel(ServerLevel level) { return !dimension(binding, level).equals("lobby"); }
         });
-        LobbyMenus.configure(server, new LobbyMenus.Access() {
-            // The old competition menu is gone: every action has an in-world entrance (models, altar, items).
-            @Override public boolean available(ServerPlayer player) { return false; }
-            @Override public boolean available(ServerPlayer player, LobbyContext context) {
-                return context == LobbyContext.COMPETITION ? available(player) : contextAvailable(player, binding, context);
-            }
-            @Override public List<ButtonMenu.Button> buttons(ServerPlayer player, LobbyContext context) {
-                if (context == LobbyContext.WITHDRAWAL) return dev.hardrush.participation.ParticipationControl.withdrawalButtons(player);
-                // The rule lectern opens a book (RuleBook) and the record desk a dialog (RecordDesk); only withdrawal has a menu.
-                return List.of();
-            }
-            @Override public void act(ServerPlayer player, UUID round, LobbyContext context, String action, String value) {
-                if (context == LobbyContext.WITHDRAWAL) {
-                    if (action.equals("withdraw-confirm")) dev.hardrush.participation.ParticipationControl.confirmWithdrawal(player, round, value);
-                    else if (action.equals("withdraw-cancel")) player.closeContainer();
-                }
-            }
-            @Override public UUID round(ServerPlayer player) { return session.snapshot().orElseThrow().roundId(); }
-            @Override public List<ButtonMenu.Button> buttons(ServerPlayer player) { return List.of(); }
-            @Override public void act(ServerPlayer player, UUID round, String action, String value) { }
-        });
     }
     public static void unconfigure(MinecraftServer server) {
-        BINDINGS.remove(server); LobbyInteractions.close(server); LobbyMenus.unconfigure(server); dev.hardrush.revival.RevivalTotems.unconfigure(server);
+        BINDINGS.remove(server); LobbyInteractions.close(server); dev.hardrush.revival.RevivalTotems.unconfigure(server);
         dev.hardrush.revival.TotemDrops.unconfigure(server); dev.hardrush.revival.TotemSave.unconfigure(server);
         dev.hardrush.revival.TotemTab.unconfigure(server); dev.hardrush.locator.TotemWaypoints.unconfigure(server);
         CampArrivals.unconfigure(server); CampTransfers.unconfigure(server);
@@ -277,16 +256,9 @@ public final class LobbyRuntime {
     private static boolean contextAvailable(ServerPlayer player, Binding b, LobbyContext context) {
         boolean verified = current(player, b) && PlayerProfiles.verifiedLobbyBody(player);
         return switch (context) {
-            case WITHDRAWAL -> dev.hardrush.participation.ParticipationControl.canWithdraw(player);
             case RULES -> verified;
             case HISTORY -> verified;
             case DISPLAY -> verified && dev.hardrush.round.RoundRuntime.lobbyActivityAllowed(player);
-            case COMPETITION -> verified && dev.hardrush.round.RoundRuntime.lobbyActivityAllowed(player)
-                    && b.worlds.get() != null && b.worlds.get().ready()
-                    && b.session.snapshot().filter(r -> switch (r.phase()) {
-                        case WAITING, COUNTDOWN, RUNNING, RESCUE -> true;
-                        default -> false;
-                    }).isPresent();
         };
     }
 

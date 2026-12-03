@@ -209,11 +209,10 @@ public final class LobbyInteractions {
         service.archive.tick(server);
         service.honours.tick(server);
         service.honourDisplay.tick(server, service.honours.current());
-        dev.hardrush.lobby.LobbyMenus.tick(server);
-        // Quarantine skips vanilla player doTick, including container invalidation. Still enforce contexts.
+        // Quarantine skips vanilla player doTick, including container invalidation. Still close stale button menus.
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
             if (dev.hardrush.player.PlayerProfiles.simulationFrozen(player)
-                    && dev.hardrush.lobby.LobbyMenus.isMenu(player)) player.containerMenu.broadcastChanges();
+                    && ButtonMenu.isMenu(player)) player.containerMenu.broadcastChanges();
         }
         service.hints.values().removeIf(h -> server.getPlayerList().getPlayer(h.owner.getUUID()) != h.owner
                 || h.owner.connection != h.connection || !h.connection.isAcceptingMessages());

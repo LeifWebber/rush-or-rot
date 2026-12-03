@@ -42,8 +42,8 @@ public final class RuleBookText {
                     + " 秒返回营地，本次物资暂存到下次。");
             pages.add("追迹罗盘\n\n追迹罗盘的指针指向你的目标，发光时右键，边走边引导 " + seconds(RoundEngine.retrackChannelMillis(rules))
                     + " 秒就能循迹到目标附近。\n\n受伤或动手会打断引导；落地后罗盘冷却 " + seconds(RoundEngine.retrackCooldownMillis(rules)) + " 秒。");
-            pages.add("提防与满员\n\n怪物出击中倒下后，这次追的人类和击杀它的人类会提防它一阵：一星 " + seconds(HuntPressure.lockMillis(1))
-                    + " 秒，五星 " + seconds(HuntPressure.lockMillis(5)) + " 秒。返回营地不算。\n\n"
+            pages.add("提防与满员\n\n怪物出击中倒下后，只有这次追的人类会提防它一阵：一星 " + seconds(HuntPressure.lockMillis(1))
+                    + " 秒，五星 " + seconds(HuntPressure.lockMillis(5)) + " 秒，几人合打按最高星算。返回营地不算。\n\n"
                     + "人类有几颗星，最多就有几只怪物同时追他，满员时排队。\n\n人类用打火石或火焰弹右键苦力怕，可以强行点燃它。");
             pages.add("钟声\n\n敲钟时，若 " + BellAlarm.RESONATE_RADIUS + " 格内有怪物玩家，钟会嗡嗡共鸣，随后 "
                     + BellAlarm.REVEAL_RADIUS + " 格内的怪物玩家发光 " + BellAlarm.GLOW_SECONDS + " 秒，随从不发光。女巫、掠夺者等原版袭击者也会引起共鸣。\n\n"
@@ -91,11 +91,11 @@ public final class RuleBookText {
                     + "人类戴上玩家头颅，别人的定位栏上就看不到他。");
             pages.add("救场\n\n所有人类阵亡后进入 " + seconds(RoundEngine.rescueMillis(rules))
                     + " 秒救场：有图腾的怪物可以复生"
-                    + (MonsterCoins.enabled(rules) ? "（女巫有货时也能找她换）" : "") + "，也可以从集结区加入。");
+                    + (MonsterCoins.enabled(rules) ? "（女巫有货时也能找她换）" : "")
+                    + "，出击中的怪物可以去捡地上的图腾，也可以从集结区加入。");
         }
         pages.add("结局\n\n通关后所有人到末地为胜者庆祝，最长 " + seconds(RoundEngine.successCelebrationMillis(rules))
                 + " 秒，胜者跳进末地传送门即结束。\n\n历届战绩在战绩台查看。");
-        pages.add("退出本轮\n\n按住 {key:key.sneak} 再按 {key:key.swapOffhand}，打开确认菜单。\n\n退出后本轮不能再加入，可以用望远镜观战，下一轮恢复。");
         return List.copyOf(pages);
     }
 

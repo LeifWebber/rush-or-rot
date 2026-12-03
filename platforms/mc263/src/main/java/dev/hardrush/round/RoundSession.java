@@ -330,20 +330,20 @@ public final class RoundSession implements AutoCloseable {
                 drop, Optional.empty());
     }
 
-    /** As above; {@code detonation} is present when a deployed creeper died in its own blast ({@link RoundDeath#detonation}). */
-    public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
-            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop,
-            Optional<RoundDeath.Detonation> detonation) {
-        return captureDeath(roundId, playerId, lifeSequence, deploymentSequence, batchId, killCredit, recentlyHurtByPlayer,
-                drop, detonation, Optional.empty());
-    }
-
     /** As above; {@code trophy} is the dying human's head, given only if the engine credits a monster ({@link RoundDeath#trophy}). */
     public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
             Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop,
-            Optional<RoundDeath.Detonation> detonation, Optional<Trophy> trophy) {
-        Objects.requireNonNull(killCredit); Objects.requireNonNull(drop); Objects.requireNonNull(detonation);
-        Objects.requireNonNull(trophy);
+            Optional<Trophy> trophy) {
+        return captureDeath(roundId, playerId, lifeSequence, deploymentSequence, batchId, killCredit, recentlyHurtByPlayer,
+                drop, trophy, List.of());
+    }
+
+    /** As above; {@code assailants} is everyone recently remembered to have hurt the player ({@link RoundDeath#assailants}). */
+    public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
+            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop,
+            Optional<Trophy> trophy, List<CombatOrigin> assailants) {
+        Objects.requireNonNull(killCredit); Objects.requireNonNull(drop);
+        Objects.requireNonNull(trophy); Objects.requireNonNull(assailants);
         if (engine == null || stopping || state != State.OPEN || !roundId.equals(engine.committed().roundId())
                 || engine.committed().result() != null || terminalQueued) return false;
         var participant = engine.committed().participants().get(playerId);
@@ -355,7 +355,7 @@ public final class RoundSession implements AutoCloseable {
         capturedDeaths.put(playerId, identity);
         UUID batch = batchId == null ? UUID.randomUUID() : batchId;
         var death = new RoundDeath(playerId, lifeSequence, deploymentSequence, Optional.empty(), killCredit, recentlyHurtByPlayer,
-                drop, detonation, trophy);
+                drop, trophy, assailants);
         boolean taken = deathBatches.computeIfAbsent(batch, ignored -> new LinkedHashMap<>()).putIfAbsent(playerId, death) == null;
         if (batchId == null) finishDamageBatch(roundId, batch);
         return taken;
@@ -867,7 +867,7 @@ public final class RoundSession implements AutoCloseable {
     }
 
     public void adminStart(String actor, String reason, Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, false, () -> engine.proposeAdmissionAdminStart(UUID.randomUUID()), reply,
+        requestAdminTransition(actor, reason, false, () -> engine.proposeAdminStart(UUID.randomUUID()), reply,
                 "管理员开赛已持久化；只带已就绪的玩家出发。");
     }
 
@@ -1265,7 +1265,7 @@ public final class RoundSession implements AutoCloseable {
 
     public void requestRevival(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
             Consumer<Reply> reply) {
-        requestAction(() -> engine.proposeAdmissionRevival(UUID.randomUUID(), roundId, playerId,
+        requestAction(() -> engine.proposeRevival(UUID.randomUUID(), roundId, playerId,
                 lifeSequence, deploymentSequence), reply, "复生资格已消费，正在降落到远离出生点的荒野。");
     }
 
@@ -1708,7 +1708,7 @@ public final class RoundSession implements AutoCloseable {
             if (adaptersReady) {
                 var eligible = assemblyGuard == null ? null : engine.committed().participants().keySet().stream()
                         .filter(assemblyGuard).collect(java.util.stream.Collectors.toSet());
-                submit(engine.proposeAdmissionTick(UUID.randomUUID(), eligible, java.util.Set.copyOf(totemAttendance.apply(engine.committed()))));
+                submit(engine.proposeTick(UUID.randomUUID(), eligible, java.util.Set.copyOf(totemAttendance.apply(engine.committed()))));
             }
             else submit(engine.proposeCheckpoint(UUID.randomUUID(), false));
         }

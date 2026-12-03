@@ -430,14 +430,14 @@ public final class PlayerProfiles implements AutoCloseable {
             return Optional.of(false);
         }
         if (mode == GameType.SPECTATOR) {
-            // Free flight is an operator's own tool; excluded players watch by riding a camera from the camp.
+            // Free flight is an operator's own tool; excluded players do not watch the round they left.
             if (entry.observing) {
                 source.sendFailure(Component.literal("该玩家正在附身观战，潜行退出后才能切换。"));
                 return Optional.of(false);
             }
             if (dev.hardrush.participation.ParticipationControl.disabled(player.level().getServer(), player.getUUID())
                     && !Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(player.createCommandSourceStack())) {
-                source.sendFailure(Component.literal("已退出本轮的玩家请在营地使用望远镜附身观战，不再授予自由旁观。"));
+                source.sendFailure(Component.literal("已退出或被取消资格的玩家本轮不能观战，下一轮恢复。"));
                 return Optional.of(false);
             }
             if (!administrativeBody(service, entry, player)
@@ -910,7 +910,7 @@ public final class PlayerProfiles implements AutoCloseable {
         }
     }
 
-    /** An excluded body stands among the camp's arrivals; its spyglass is projected there. */
+    /** An excluded body stands among the camp's arrivals. */
     private void placeExcluded(ServerPlayer player) {
         var camp = dev.hardrush.world.LobbyWorld.open(server);
         if (camp.ready() && lobby.get() == camp.holdingLevel() && camp.safeLanding(dev.hardrush.core.lobby.plan.Landing.CENTRAL))

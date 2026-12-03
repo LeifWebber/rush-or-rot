@@ -72,6 +72,7 @@ class RevivalStoreTest {
                 assertEquals(remaining + 1, alice.revivalCharges());
                 fixture.commit(fixture.engine.proposeRevival(UUID.randomUUID(), fixture.round(), ALICE,
                         alice.lifeSequence(), alice.monsterDeploymentSequence()));
+                fixture.commit(TestJoins.landed(fixture.engine, ALICE, "Alice"));
                 fixture.reopen();
                 assertEquals(remaining, fixture.player(ALICE).revivalCharges());
                 assertEquals(ParticipantRole.HUMAN_ACTIVE, fixture.player(ALICE).role());
@@ -103,7 +104,7 @@ class RevivalStoreTest {
             UUID human = ALICE, monster = BOB;
             for (int cycle = 0; cycle < 20; cycle++) {
                 fixture.clock.millis(45_000);
-                fixture.commit(fixture.engine.proposeTick(UUID.randomUUID()));
+                fixture.commit(fixture.engine.proposeTick(UUID.randomUUID(), null, Set.of()));
                 Participant attacker = fixture.player(monster);
                 if (attacker.monsterRole() != MonsterRole.SKELETON) {
                     fixture.commit(fixture.engine.proposeMonsterRole(UUID.randomUUID(), fixture.round(), monster,
@@ -151,7 +152,7 @@ class RevivalStoreTest {
 
                 attacker = fixture.player(monster);
                 int oldLife = attacker.lifeSequence(), oldDeployment = attacker.monsterDeploymentSequence();
-                fixture.commit(fixture.engine.proposeAdmissionRevival(UUID.randomUUID(), fixture.round(), monster,
+                fixture.commit(fixture.engine.proposeRevival(UUID.randomUUID(), fixture.round(), monster,
                         oldLife, oldDeployment));
                 Participant revived = fixture.player(monster);
                 assertEquals(RoundPhase.RUNNING, fixture.engine.committed().phase());
@@ -161,7 +162,7 @@ class RevivalStoreTest {
                 assertFalse(revived.revivalEntitled());
                 assertEquals(skillDeadlines.get(monster), revived.monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
                 final UUID consumedBy = monster;
-                assertThrows(IllegalStateException.class, () -> fixture.engine.proposeAdmissionRevival(UUID.randomUUID(),
+                assertThrows(IllegalStateException.class, () -> fixture.engine.proposeRevival(UUID.randomUUID(),
                         fixture.round(), consumedBy, oldLife, oldDeployment));
                 fixture.commit(fixture.engine.proposeOnline(UUID.randomUUID(), monster, revived.name(), true));
                 assertEquals(CommitResult.DUPLICATE, fixture.store.commit(deathWrite), "Late death replay cannot undo a consumed life");
@@ -197,7 +198,7 @@ class RevivalStoreTest {
             fixture.commit(TestJoins.admit(fixture.engine, newcomer, "Newcomer"));
             fixture.commit(TestJoins.landed(fixture.engine, newcomer, "Newcomer"));
             fixture.clock.millis(45_000);
-            fixture.commit(fixture.engine.proposeTick(UUID.randomUUID()));
+            fixture.commit(fixture.engine.proposeTick(UUID.randomUUID(), null, Set.of()));
             var bob = fixture.player(BOB);
             fixture.commit(fixture.engine.proposeMonsterDeploy(UUID.randomUUID(), fixture.round(), BOB,
                     bob.lifeSequence(), bob.monsterDeploymentSequence()));
@@ -284,7 +285,9 @@ class RevivalStoreTest {
             commit(TestJoins.ready(engine, ALICE, "Alice"));
             commit(TestJoins.ready(engine, BOB, "Bob"));
             clock.millis(30_000);
-            commit(engine.proposeTick(UUID.randomUUID()));
+            commit(engine.proposeTick(UUID.randomUUID(), null, Set.of()));
+            commit(TestJoins.landed(engine, ALICE, "Alice"));
+            commit(TestJoins.landed(engine, BOB, "Bob"));
         }
         void commit(RoundTransition transition) throws Exception {
             assertEquals(CommitResult.APPLIED, store.commit(write(transition)));

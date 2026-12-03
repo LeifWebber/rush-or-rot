@@ -77,10 +77,8 @@ public final class ServerCrashRegression implements ModInitializer {
         void writeCrash() {
             readyWorlds();
             act("native world sentinels", this::writeWorlds);
-            login(a); login(b); join(a); join(b);
-            act("first ready", () -> command(a, "hardrush ready"));
+            login(a); login(b); enterAssembly(a); enterAssembly(b);
             waitFor("countdown", () -> round().phase() == RoundPhase.COUNTDOWN && idle());
-            act("second ready", () -> command(b, "hardrush ready"));
             waitFor("both ready", () -> round().participants().get(b.profile.id()).ready() && idle());
             act("finish countdown", () -> advance(31));
             waitFor("both native humans admitted", () -> round().phase() == RoundPhase.RUNNING && idle()
@@ -132,7 +130,7 @@ public final class ServerCrashRegression implements ModInitializer {
                         && a.player.isAlive() && profiles.isReady(a.profile.id(), round());
             });
             arm();
-            act("formal revival command", () -> command(a, "hardrush revive"));
+            act("step onto the revival altar", () -> SpatialInputFixtures.standOnAltar(a.player));
         }
 
         void terminal() {
@@ -266,7 +264,7 @@ public final class ServerCrashRegression implements ModInitializer {
             quarantinedLogin(a); quarantinedLogin(b);
             waitFor("repeated quarantine ticks", () -> ++recoveryTicks >= 20);
             act("reject repeated consumption and new participation", () -> {
-                command(a, "hardrush revive"); SpatialInputFixtures.closedAssembly(a.player);
+                SpatialInputFixtures.standOnAltar(a.player); SpatialInputFixtures.closedAssembly(a.player);
                 require(round().version() == expected.version() && round().challengeNanos() == expected.challengeNanos(), "recovery never consumes or advances time");
                 for (var actor : List.of(a, b)) require(actor.player.level() == LobbyWorld.open(server).holdingLevel() && PlayerProfiles.isLocked(actor.player), "native reconnect remains in permanent lobby");
                 stopping = true; server.halt(false);

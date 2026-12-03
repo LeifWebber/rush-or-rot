@@ -1,13 +1,10 @@
 package dev.hardrush.gametest;
 
-import dev.hardrush.core.round.RoundPhase;
-import dev.hardrush.round.RoundRuntime;
 import dev.hardrush.world.LobbyWorld;
-import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 
-/** Migration of historical fixture commands to actual spatial/menu inputs. Not a production API. */
+/** Spatial player inputs (circle, altar) that stand in for a real client walking around the camp. Not a production API. */
 final class SpatialInputFixtures {
     /** Quarantine intentionally keeps the circle inert; standing in it never starts admission. */
     static void closedAssembly(ServerPlayer player) {
@@ -27,23 +24,16 @@ final class SpatialInputFixtures {
         move(player, LobbyPlanFixtures.inAssembly(player.level().getServer()));
         dev.hardrush.lobby.HumanEntry.tick(player.level().getServer());
     }
-    /** The historical revive command: stand on the altar's north-west gold cell; the rite submits after the portal delay. */
+    /**
+     * Walk into the circle without ticking entry: before the start this registers and readies the player,
+     * mid-round it begins the portal-delay admission. The production tick observes the new position.
+     */
+    static void enterAssembly(ServerPlayer player) {
+        move(player, LobbyPlanFixtures.inAssembly(player.level().getServer()));
+    }
+    /** Stand on the altar's north-west gold cell; the rite submits after the portal delay. */
     static void standOnAltar(ServerPlayer player) {
         move(player, LobbyPlanFixtures.onAltar(player.level().getServer()));
-    }
-    static boolean handle(ServerPlayer player, String command) {
-        if (command.equals("hardrush revive")) { standOnAltar(player); return true; }
-        if (!command.equals("hardrush join") && !command.equals("hardrush ready") && !command.equals("hardrush unready")) return false;
-        var server = player.level().getServer();
-        var round = RoundRuntime.snapshot(server).orElseThrow();
-        if (command.equals("hardrush unready")) { move(player, LobbyPlanFixtures.outsideAssembly(server)); return true; }
-        if (round.phase() == RoundPhase.WAITING || round.phase() == RoundPhase.COUNTDOWN) {
-            move(player, LobbyPlanFixtures.inAssembly(server)); return true;
-        }
-        if (command.equals("hardrush ready")) return true;
-        // Mid-round: stand in the circle; admission follows after the portal delay.
-        move(player, LobbyPlanFixtures.inAssembly(server));
-        return true;
     }
     private static void move(ServerPlayer player, Vec3 pos) {
         player.teleportTo(LobbyWorld.open(player.level().getServer()).holdingLevel(), pos.x, pos.y, pos.z, java.util.Set.of(), 0, 0, true);
