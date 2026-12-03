@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * What the camp's podium (颁奖台) shows: the reigning champion, dressed as they were at the blow that won it.
@@ -21,8 +22,10 @@ public record ChampionStand(Champion champion, Optional<FinisherLook> look) {
     }
 
     /** Whether the recorded look is the champion's own, so the model may wear it. */
-    public boolean dressed() {
-        return look.map(value -> value.playerId().equals(champion.playerId())).orElse(false);
+    public boolean dressed() { return dressed(champion.playerId(), look); }
+
+    private static boolean dressed(UUID wearer, Optional<FinisherLook> look) {
+        return look.map(value -> value.playerId().equals(wearer)).orElse(false);
     }
 
     /**
@@ -30,9 +33,16 @@ public record ChampionStand(Champion champion, Optional<FinisherLook> look) {
      * hand); an empty slot is {@code null}. The main hand holds the item the winning blow came from, when known. All
      * empty unless {@link #dressed()}: someone else's gear on the champion would be a lie.
      */
-    public List<String> wear() {
+    public List<String> wear() { return wear(champion.playerId(), look); }
+
+    /**
+     * What {@code wearer} wears as the winner of a round whose blow looked like {@code look}: {@link #wear()} for anyone
+     * shown as a round's winner, champion or not (the camp's archive dresses every round's winner this way).
+     */
+    public static List<String> wear(UUID wearer, Optional<FinisherLook> look) {
+        Objects.requireNonNull(wearer); Objects.requireNonNull(look);
         var slots = new ArrayList<String>(Collections.nCopies(FinisherLook.SLOTS, null));
-        if (!dressed()) return Collections.unmodifiableList(slots);
+        if (!dressed(wearer, look)) return Collections.unmodifiableList(slots);
         var value = look.orElseThrow();
         for (int i = 0; i < FinisherLook.SLOTS; i++) slots.set(i, value.equipment().get(i));
         if (value.killItem() != null) slots.set(MAIN_HAND, value.killItem());

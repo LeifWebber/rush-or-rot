@@ -57,4 +57,13 @@ class LandingRulesTest {
         assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -32, 65, 11), "Right beside it");
         assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
     }
+
+    @Test void scattersKeepOffArchiveStandsToo() {
+        var draft = new LobbyPlanTest.Draft();
+        draft.point(LobbyFunction.ARCHIVE_SLOT, -30.5, 65, 10.5);
+        var plan = draft.build();
+        var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -31, 65, 10), "The stand's own block");
+        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
+    }
 }

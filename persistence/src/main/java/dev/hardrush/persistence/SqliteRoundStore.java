@@ -280,13 +280,46 @@ public final class SqliteRoundStore implements AutoCloseable {
         var value = records.history(roundId); if (value.isPresent()) verifyHistory(value.orElseThrow()); return value;
     }
     public synchronized Optional<RoundHistory> historyBySequence(long sequence) throws SQLException {
-        checkOpenPath(); var value = records.bySequence(sequence, false);
-        if (value.isPresent()) verifyHistory(value.orElseThrow()); return value;
+        checkOpenPath(); return historyMatching(sequence, SqliteRecordIndex.SequenceMatch.AT);
     }
     public synchronized Optional<RoundHistory> roundBySequence(long sequence) throws SQLException { return historyBySequence(sequence); }
     public synchronized Optional<RoundHistory> latestHistoryBefore(long sequence) throws SQLException {
-        checkOpenPath(); var value = records.bySequence(sequence, true);
+        checkOpenPath(); return historyMatching(sequence, SqliteRecordIndex.SequenceMatch.BEFORE);
+    }
+    /** The nearest settled round after {@code sequence}, stepping over sequences that never settled. */
+    public synchronized Optional<RoundHistory> nextHistoryAfter(long sequence) throws SQLException {
+        checkOpenPath(); return historyMatching(sequence, SqliteRecordIndex.SequenceMatch.AFTER);
+    }
+    private Optional<RoundHistory> historyMatching(long sequence, SqliteRecordIndex.SequenceMatch match) throws SQLException {
+        var value = records.bySequence(sequence, match);
         if (value.isPresent()) verifyHistory(value.orElseThrow()); return value;
+    }
+
+    /*
+     * One settled round for the camp's archive, with every participant and the finisher's look, read in one read
+     * transaction so a round settling or a correction landing in between cannot mix two states. Empty when no settled
+     * round answers: the latest, the one at a sequence, or the nearest before or after one (stepping over sequences that
+     * never settled).
+     */
+    public synchronized Optional<ArchiveRound> latestArchiveRound() throws SQLException {
+        checkOpenPath(); return readTransaction(() -> archiveRound(records.histories(1, 0).stream().findFirst()));
+    }
+    public synchronized Optional<ArchiveRound> archiveRoundAt(long sequence) throws SQLException {
+        return archiveRound(sequence, SqliteRecordIndex.SequenceMatch.AT);
+    }
+    public synchronized Optional<ArchiveRound> archiveRoundBefore(long sequence) throws SQLException {
+        return archiveRound(sequence, SqliteRecordIndex.SequenceMatch.BEFORE);
+    }
+    public synchronized Optional<ArchiveRound> archiveRoundAfter(long sequence) throws SQLException {
+        return archiveRound(sequence, SqliteRecordIndex.SequenceMatch.AFTER);
+    }
+    private Optional<ArchiveRound> archiveRound(long sequence, SqliteRecordIndex.SequenceMatch match) throws SQLException {
+        checkOpenPath(); return readTransaction(() -> archiveRound(records.bySequence(sequence, match)));
+    }
+    private Optional<ArchiveRound> archiveRound(Optional<RoundHistory> found) throws SQLException {
+        if (found.isEmpty()) return Optional.empty();
+        var round = found.orElseThrow(); verifyHistory(round);
+        return Optional.of(new ArchiveRound(round, records.allParticipants(round.roundId()), records.finisher(round.roundId())));
     }
     public synchronized List<RoundHistory> history(int limit, int offset) throws SQLException {
         checkOpenPath(); var values = records.histories(limit, offset); for (var value : values) verifyHistory(value); return values;
@@ -1091,12 +1124,17 @@ public final class SqliteRoundStore implements AutoCloseable {
         catch (IOException unsafePath) { throw new SQLException("Database path is no longer safe", unsafePath); }
     }
 
-    private <T> T transaction(SqlAction<T> action) throws SQLException {
+    private <T> T transaction(SqlAction<T> action) throws SQLException { return transaction("BEGIN IMMEDIATE", action); }
+
+    /** Several reads that see one snapshot of the database; takes no write lock, so writers on other connections go on. */
+    private <T> T readTransaction(SqlAction<T> action) throws SQLException { return transaction("BEGIN DEFERRED", action); }
+
+    private <T> T transaction(String begin, SqlAction<T> action) throws SQLException {
         // Xerial's Connection.commit/rollback restart a transaction while autoCommit is false.
         // Explicit SQL avoids a second lock attempt after a commit already became durable.
         boolean began = false;
         try (var statement = connection.createStatement()) {
-            statement.execute("BEGIN IMMEDIATE");
+            statement.execute(begin);
             began = true;
             T value = action.run();
             statement.execute("COMMIT");

@@ -275,6 +275,52 @@ class HonoursStoreTest {
         }
     }
 
+    @Test void theArchiveFindsSettledRoundsAcrossGapsWithEveryParticipantAndTheLook() throws Exception {
+        try (var store = open()) {
+            assertTrue(store.latestArchiveRound().isEmpty());
+            var look = new FinisherLook(A, Arrays.asList("h", null, null, null, "m", null), null);
+            UUID first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B), human(C, "Cid", null));
+            win(store, first, A, 1_000_000_000L, look);
+            start(store, RulesConfig.defaults(), false, human(A, "Alice", null)); // sequence 2 never settles
+            UUID third = start(store, RulesConfig.defaults(), false, human(B, "Bob", null));
+            end(store, third, RoundResult.Kind.FAILED);
+            start(store, RulesConfig.defaults(), false, human(A, "Alice", null)); // sequence 4 is still running
+
+            var latest = store.latestArchiveRound().orElseThrow();
+            assertEquals(third, latest.round().roundId()); assertTrue(latest.finisher().isEmpty());
+            assertEquals(List.of(B), latest.participants().stream().map(ParticipantRecord::playerId).toList());
+
+            var at = store.archiveRoundAt(1).orElseThrow();
+            assertEquals(first, at.round().roundId()); assertEquals(Optional.of(look), at.finisher());
+            assertEquals(List.of(A, B, C), at.participants().stream().map(ParticipantRecord::playerId).toList());
+            assertTrue(store.archiveRoundAt(2).isEmpty()); assertTrue(store.archiveRoundAt(99).isEmpty());
+
+            assertEquals(third, store.archiveRoundAfter(1).orElseThrow().round().roundId());
+            assertEquals(third, store.archiveRoundAfter(2).orElseThrow().round().roundId());
+            assertTrue(store.archiveRoundAfter(3).isEmpty());
+            assertEquals(first, store.archiveRoundBefore(3).orElseThrow().round().roundId());
+            assertEquals(first, store.archiveRoundBefore(2).orElseThrow().round().roundId());
+            assertTrue(store.archiveRoundBefore(1).isEmpty());
+
+            assertEquals(3, store.nextHistoryAfter(1).orElseThrow().sequence());
+            assertTrue(store.nextHistoryAfter(3).isEmpty());
+            assertThrows(IllegalArgumentException.class, () -> store.nextHistoryAfter(0));
+            assertThrows(IllegalArgumentException.class, () -> store.archiveRoundAfter(0));
+        }
+    }
+
+    @Test void theArchiveRoundVerifiesItsHistoryAndLeavesNoTransactionOpenOnFailure() throws Exception {
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+            win(store, round, A, 1_000_000_000L);
+            sql.execute("UPDATE history_rounds SET challenge_millis=999");
+            assertThrows(SQLException.class, store::latestArchiveRound);
+            assertThrows(SQLException.class, () -> store.archiveRoundAt(1));
+            // The failed read ended its transaction: the store still writes.
+            start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+        }
+    }
+
     @Test void theFinishersLookIsKeptWithTheTerminalAndItsIntegrityChecked() throws Exception {
         try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             UUID refused = start(store, RulesConfig.defaults(), false, human(A, "Alice", null), human(B, "Bob", null));

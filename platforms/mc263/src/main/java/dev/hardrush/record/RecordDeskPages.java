@@ -247,7 +247,7 @@ public final class RecordDeskPages {
     }
 
     /** A list line: the round, its result, the winner when established, and how long it ran. */
-    private static MutableComponent listing(RoundListing row) {
+    static MutableComponent listing(RoundListing row) {
         var round = row.round();
         var line = Component.literal("第 " + round.sequence() + " 轮 · " + RecordText.shortOutcome(round.result()));
         switch (round.result().kind()) {

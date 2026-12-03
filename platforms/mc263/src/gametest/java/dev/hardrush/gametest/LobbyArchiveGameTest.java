@@ -1,0 +1,544 @@
+package dev.hardrush.gametest;
+
+import com.mojang.authlib.GameProfile;
+import dev.hardrush.core.config.RulesConfig;
+import dev.hardrush.core.lobby.ArchivePacing;
+import dev.hardrush.core.lobby.ArchivePages;
+import dev.hardrush.core.lobby.plan.*;
+import dev.hardrush.core.record.ArchiveRound;
+import dev.hardrush.core.record.FinisherLook;
+import dev.hardrush.core.record.LeaderboardEntry;
+import dev.hardrush.core.record.ParticipantRecord;
+import dev.hardrush.core.record.RoundHistory;
+import dev.hardrush.core.record.RoundListing;
+import dev.hardrush.core.round.ParticipantRole;
+import dev.hardrush.core.round.RoundPhase;
+import dev.hardrush.core.round.RoundResult;
+import dev.hardrush.dialog.DialogClicks;
+import dev.hardrush.lobby.LobbyArchive;
+import dev.hardrush.lobby.LobbyInteractions;
+import dev.hardrush.lobby.pack.*;
+import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.record.ArchiveIndexPages;
+import dev.hardrush.record.DeskScreens;
+import dev.hardrush.record.ItemLooks;
+import dev.hardrush.round.RoundRuntime;
+import dev.hardrush.world.LobbyWorld;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.common.ClientboundClearDialogPacket;
+import net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket;
+import net.minecraft.network.protocol.game.*;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.dialog.MultiActionDialog;
+import net.minecraft.server.dialog.action.StaticAction;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ResolvableProfile;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.entity.SignTextSlot;
+import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import xyz.nucleoid.fantasy.Fantasy;
+import xyz.nucleoid.fantasy.RuntimeLevelConfig;
+
+/**
+ * The camp's archive (档案区, issue #131) on the production lobby, through a pack installed on the spot: the built-in
+ * camp with five archive stands (one raised above the others), the three archive buttons as bookshelves, and a title
+ * sign. The records come from a stand-in source, so the rounds can be shaped freely: a won round of eight, a failed
+ * round of three, and two more.
+ *
+ * <p>Checked, in order: the board's top five on the five stands with first place on the highest; {@code 上一轮} puts
+ * the latest round on every peer's stands, winner first in the gear of the winning blow, only five of eight shown and
+ * the title saying all eight; one more turn shows the failed round without any winner; thirty seconds later the board is
+ * back, its first read failing and retried well before another thirty seconds; the round list jumps to round 3; a right click on a statue opens that player's career and a left click does
+ * nothing. Rolling back to the built-in pack (which has no archive) installs as usual and stops the archive.
+ */
+public final class LobbyArchiveGameTest {
+    private static final String PACK_NAME = "档案测试营地";
+    private static final long MINUTE = 60_000_000_000L;
+
+    @GameTest(maxTicks = 60000)
+    public void archiveShowsTheBoardTurnsTogetherAndRollsBack(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.LOBBY_ARCHIVE)) { test.succeed(); return; }
+        var f = new Fixture(test);
+        var sequence = test.startSequence().thenWaitUntil(() -> f.await(LobbyWorld.open(f.server).ready()
+                && RoundRuntime.snapshot(f.server).filter(r -> r.phase() == RoundPhase.WAITING).isPresent(), "Lobby ready"));
+        f.a.login(sequence); f.b.login(sequence);
+        sequence.thenExecute(() -> {
+                    test.assertFalse(f.archive().active(), "The built-in camp has no archive");
+                    f.archive().useSource(f.records);
+                })
+                .thenExecute(f::openScratch)
+                .thenWaitUntil(() -> f.await(f.scratchChunks.tick(), "Scratch dimension loaded"))
+                .thenExecute(f::writePack)
+                .thenWaitUntil(() -> {
+                    var library = LobbyAdmin.library(f.server);
+                    f.await(!library.loading() && library.packs().stream().anyMatch(p -> p.file().equals(f.pack)), "Library lists the pack");
+                })
+                .thenExecute(() -> {
+                    test.assertValueEqual(f.records.reads, 0, "Without stands the archive reads nothing");
+                    f.before = LobbyWorld.open(f.server).installation().orElseThrow().seq();
+                    f.oldKey = LobbyWorld.open(f.server).key();
+                    var install = LobbyAdmin.install(f.server, f.pack, null);
+                    test.assertTrue(install.accepted(), install.message());
+                })
+                .thenWaitUntil(() -> f.await(LobbyAdmin.progress(f.server).isEmpty()
+                        && LobbyWorld.open(f.server).installation().orElseThrow().seq() != f.before, "Switched to the archive pack"))
+                .thenExecute(() -> { for (var peer : f.peers()) f.teleport(peer, f.front()); })
+                // ---- The board ----
+                .thenWaitUntil(() -> f.await(f.shows(f.board(5)), "Both peers see the board's top five"))
+                .thenWaitUntil(() -> f.await(f.titleReads(List.of("全服最快通关榜", "前 5 名", "", "右键模型看生涯")), "The title names the board"))
+                .thenExecute(f::checkBoard)
+                // ---- 上一轮: the latest round ----
+                .thenExecute(() -> f.press(LobbyFunction.ARCHIVE_PREV))
+                .thenWaitUntil(() -> f.await(f.shows(f.ids("Victor", "Ann", "Abe", "Hal", "Hugo")), "The latest round, winner first, on every stand"))
+                .thenWaitUntil(() -> f.await(f.titleReads(List.of("第 4 轮", "胜利", "用时 0:40:00", "共 8 人参赛")), "The title says round 4, won, eight took part"))
+                .thenExecute(f::checkLatestRound)
+                .thenIdle(ArchivePacing.TURN_GAP + 2)
+                // ---- 上一轮 again: a failed round ----
+                .thenExecute(() -> f.press(LobbyFunction.ARCHIVE_PREV))
+                .thenWaitUntil(() -> f.await(f.shows(f.ids("Fay", "Finn", "Flo")), "The failed round"))
+                .thenWaitUntil(() -> f.await(f.titleReads(List.of("第 3 轮", "失败", "用时 0:30:00", "共 3 人参赛")), "The title says round 3 failed"))
+                .thenExecute(f::checkFailedRound)
+                // ---- Thirty seconds alone: the board again, its first read failing and retried soon ----
+                .thenExecute(() -> f.records.failBoard = 1)
+                .thenWaitUntil(() -> f.await(f.archive().page() instanceof ArchivePages.Fastest && f.shows(f.board(5)), "The board comes back by itself"))
+                .thenExecute(() -> {
+                    int idle = f.server.getTickCount() - f.lastTurn;
+                    test.assertValueEqual(f.records.failBoard, 0, "The first return to the board failed");
+                    test.assertTrue(idle >= ArchivePacing.IDLE_RETURN, "Not before thirty seconds: " + idle + " ticks");
+                    test.assertTrue(idle < 2 * ArchivePacing.IDLE_RETURN, "A failed return is retried soon, not after another idle spell: " + idle + " ticks");
+                })
+                // ---- The round list: jump to round 3 ----
+                .thenExecute(() -> f.press(LobbyFunction.ARCHIVE_INDEX))
+                .thenWaitUntil(() -> f.await(DeskScreens.page(f.a.client.packets()).startsWith("档案目录"), "The round list opens"))
+                .thenExecute(() -> {
+                    var dialog = DeskScreens.showing(f.a.client.packets()).orElseThrow();
+                    var text = DeskScreens.text(dialog);
+                    test.assertTrue(text.contains("第 4 轮") && text.contains("第 1 轮"), "Every round is listed: " + text);
+                    test.assertFalse(text.contains("完整名单"), "No roster on the board's page");
+                    f.click(f.a, dialog, "第 3 轮");
+                })
+                .thenWaitUntil(() -> f.await(f.archive().page().equals(new ArchivePages.Round(3)) && f.shows(f.ids("Fay", "Finn", "Flo")),
+                        "The picked round on everyone's stands"))
+                .thenExecute(() -> test.assertTrue(DeskScreens.latest(f.a.client.packets()) instanceof ClientboundClearDialogPacket, "Picking closes the list"))
+                .thenExecute(() -> f.press(LobbyFunction.ARCHIVE_INDEX))
+                .thenWaitUntil(() -> f.await(DeskScreens.page(f.a.client.packets()).contains("第 3 轮完整名单"), "On a round, the list offers its roster"))
+                .thenExecute(() -> {
+                    f.deskAnswers = DeskScreens.answers(f.a.client.packets());
+                    f.click(f.a, DeskScreens.showing(f.a.client.packets()).orElseThrow(), "第 3 轮完整名单");
+                })
+                // The stand-in round is not in the session's records: the desk answers that it has no card yet.
+                .thenWaitUntil(() -> f.await(DeskScreens.answers(f.a.client.packets()) > f.deskAnswers
+                        && DeskScreens.page(f.a.client.packets()).contains("这一轮还没有结束"), "The roster button asks the record desk"))
+                // ---- A statue opens a career ----
+                .thenExecute(f::clickStatue)
+                .thenWaitUntil(() -> f.await(DeskScreens.answers(f.a.client.packets()) > f.deskAnswers
+                        && DeskScreens.page(f.a.client.packets()).contains("的生涯"), "A right click opens the player's career"))
+                .thenExecute(f::leftClickStatue)
+                // ---- Rolling back to a pack without an archive ----
+                .thenExecute(() -> {
+                    f.before = LobbyWorld.open(f.server).installation().orElseThrow().seq();
+                    f.oldKey = LobbyWorld.open(f.server).key();
+                    var rollback = LobbyAdmin.rollback(f.server, null);
+                    test.assertTrue(rollback.accepted(), rollback.message());
+                })
+                .thenWaitUntil(() -> f.await(LobbyAdmin.progress(f.server).isEmpty()
+                        && LobbyWorld.open(f.server).installation().orElseThrow().seq() != f.before, "Rolled back to the built-in camp"))
+                .thenExecute(() -> {
+                    test.assertValueEqual(LobbyWorld.open(f.server).installation().orElseThrow().pack().id(), "default", "Back to the default pack");
+                    f.reads = f.records.reads;
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    test.assertFalse(f.archive().active(), "No stands, no archive");
+                    for (var peer : f.peers()) test.assertTrue(f.archive().view(peer.player).isEmpty(), "No statues for " + peer.profile.name());
+                    test.assertValueEqual(f.records.reads, f.reads, "A lobby without stands reads nothing");
+                    f.archive().useSource(null);
+                })
+                .thenWaitUntil(() -> f.await(f.server.getLevel(f.oldKey) == null, "Archive lobby dimension deleted"))
+                .thenExecute(() -> {
+                    f.a.disconnect(); f.b.disconnect();
+                    try { Files.deleteIfExists(f.pack); } catch (IOException ignored) {}
+                    System.out.println("LOBBY_ARCHIVE_PASS: board, shared turns, failed round, idle return, round list, career, rollback");
+                })
+                .thenSucceed();
+    }
+
+    /** The records as the archive reads them, made up for the test; reads are counted. */
+    static final class Records implements LobbyArchive.Source {
+        final List<LeaderboardEntry> board = new ArrayList<>();
+        /** Newest first. */
+        final List<ArchiveRound> rounds = new ArrayList<>();
+        int reads;
+        /** Reads of the board still to fail. */
+        int failBoard;
+
+        @Override public CompletionStage<List<LeaderboardEntry>> fastest(int limit) {
+            reads++;
+            if (failBoard > 0) { failBoard--; return CompletableFuture.failedFuture(new IllegalStateException("archive test: board unavailable")); }
+            return CompletableFuture.completedFuture(List.copyOf(board.subList(0, Math.min(limit, board.size()))));
+        }
+        @Override public CompletionStage<Optional<ArchiveRound>> round(ArchivePages.Seek seek) {
+            reads++;
+            var oldestFirst = rounds.reversed();
+            Optional<ArchiveRound> found = switch (seek.kind()) {
+                case LATEST -> rounds.stream().findFirst();
+                case AT -> rounds.stream().filter(r -> r.round().sequence() == seek.sequence()).findFirst();
+                case BEFORE -> rounds.stream().filter(r -> r.round().sequence() < seek.sequence()).findFirst();
+                case AFTER -> oldestFirst.stream().filter(r -> r.round().sequence() > seek.sequence()).findFirst();
+            };
+            return CompletableFuture.completedFuture(found);
+        }
+        @Override public CompletionStage<List<RoundListing>> rounds(int limit, int offset) {
+            reads++;
+            return CompletableFuture.completedFuture(rounds.stream().skip(offset).limit(limit).map(r -> new RoundListing(r.round(),
+                    r.participants().stream().filter(p -> r.round().effectiveWinner().map(p.playerId()::equals).orElse(false)).findFirst())).toList());
+        }
+    }
+
+    private static final class Fixture {
+        final GameTestHelper test;
+        final MinecraftServer server;
+        final Peer a, b;
+        final Records records = new Records();
+        final Map<String, UUID> people = new HashMap<>();
+        String lastStage;
+        int stageStarted;
+        xyz.nucleoid.fantasy.RuntimeLevelHandle scratch;
+        ChunkWarmup scratchChunks;
+        PackContents base;
+        Path pack;
+        int before;
+        ResourceKey<Level> oldKey;
+        /** The plan's stands, the raised one first; the buttons and the title sign. */
+        final List<Point> slots = new ArrayList<>();
+        final Map<LobbyFunction, BlockPos> buttons = new EnumMap<>(LobbyFunction.class);
+        BlockPos titleSign;
+        int lastTurn;
+        long deskAnswers;
+        int reads;
+
+        Fixture(GameTestHelper test) {
+            this.test = test; server = test.getLevel().getServer();
+            a = new Peer("ArchiveA"); b = new Peer("ArchiveB");
+            makeRecords();
+        }
+
+        List<Peer> peers() { return List.of(a, b); }
+        LobbyArchive archive() { return LobbyInteractions.get(server).orElseThrow().archive(); }
+
+        void await(boolean condition, String stage) {
+            if (!stage.equals(lastStage)) {
+                lastStage = stage; stageStarted = server.getTickCount();
+                System.out.println("Lobby archive stage: " + stage);
+            }
+            if (!condition && server.getTickCount() - stageStarted > 6000) throw new IllegalStateException("Lobby archive stage timed out: " + stage
+                    + "; " + RoundRuntime.status(server) + "; " + LobbyAdmin.progress(server));
+            java.util.concurrent.locks.LockSupport.parkNanos(2_000_000);
+            test.assertTrue(condition, stage + ": " + RoundRuntime.status(server));
+        }
+
+        // ---- The made-up records ---------------------------------------------------------------------------------
+
+        UUID person(String name) { return people.computeIfAbsent(name, n -> UUID.nameUUIDFromBytes(("archive-test:" + n).getBytes())); }
+
+        List<Optional<UUID>> ids(String... names) { return Arrays.stream(names).map(n -> Optional.of(person(n))).toList(); }
+
+        List<Optional<UUID>> board(int count) {
+            return records.board.stream().limit(count).map(e -> Optional.of(e.playerId())).toList();
+        }
+
+        private RoundHistory history(long sequence, RoundResult.Kind kind, UUID winner, long nanos) {
+            var result = switch (kind) {
+                case COMPLETED -> new RoundResult(kind, winner, "FIRST_DRAGON_HUMAN_FINAL_HIT");
+                case FAILED -> new RoundResult(kind, null, "ALL_HUMANS_DEAD");
+                case ABORTED -> new RoundResult(kind, null, "archive test");
+            };
+            return new RoundHistory(UUID.randomUUID(), sequence, 42, RulesConfig.defaults(), result, nanos, false, winner != null, 1, Set.of());
+        }
+
+        private ParticipantRecord p(String name, long humanMinutes, Long endMinute, ParticipantRole role, int kills) {
+            return new ParticipantRecord(person(name), name, 0, humanMinutes * MINUTE, 0, 0, 0, endMinute == null ? null : endMinute * MINUTE,
+                    role, Set.of(), null, kills, kills == 0 ? null : 1L, null, 0, null);
+        }
+
+        /**
+         * Seven on the board; round 4 won by Victor among eight (two reached the End, three more humans, two monsters),
+         * round 3 failed among three, round 2 aborted, round 1 won.
+         */
+        private void makeRecords() {
+            for (int i = 1; i <= 7; i++) {
+                var name = "Fast" + i;
+                records.board.add(new LeaderboardEntry(i, person(name), name, null, history(100 + i, RoundResult.Kind.COMPLETED, person(name), (20 + i) * MINUTE)));
+            }
+            var registries = server.registryAccess();
+            var look = new FinisherLook(person("Victor"), Arrays.asList(ItemLooks.encode(new ItemStack(Items.DIAMOND_HELMET), registries),
+                    null, null, null, ItemLooks.encode(new ItemStack(Items.IRON_SWORD), registries), null),
+                    ItemLooks.encode(new ItemStack(Items.DIAMOND_SWORD), registries));
+            records.rounds.add(new ArchiveRound(history(4, RoundResult.Kind.COMPLETED, person("Victor"), 40 * MINUTE), List.of(
+                    p("Mona", 10, null, ParticipantRole.MONSTER_LOBBY, 2), p("Hal", 50, null, ParticipantRole.HUMAN_ACTIVE, 0),
+                    p("Abe", 40, 30L, ParticipantRole.HUMAN_ACTIVE, 0), p("Victor", 40, 20L, ParticipantRole.HUMAN_ACTIVE, 0),
+                    p("Hugo", 40, null, ParticipantRole.HUMAN_ACTIVE, 0), p("Ann", 40, 10L, ParticipantRole.HUMAN_ACTIVE, 0),
+                    p("Mick", 5, null, ParticipantRole.MONSTER_DEPLOYED, 0), p("Hope", 30, null, ParticipantRole.WITHDRAWN, 0)),
+                    Optional.of(look)));
+            records.rounds.add(new ArchiveRound(history(3, RoundResult.Kind.FAILED, null, 30 * MINUTE), List.of(
+                    p("Finn", 10, null, ParticipantRole.MONSTER_LOBBY, 1), p("Flo", 8, null, ParticipantRole.MONSTER_LOBBY, 0),
+                    p("Fay", 20, null, ParticipantRole.WITHDRAWN, 0)), Optional.empty()));
+            records.rounds.add(new ArchiveRound(history(2, RoundResult.Kind.ABORTED, null, 2 * MINUTE),
+                    List.of(p("Gus", 2, null, ParticipantRole.HUMAN_ACTIVE, 0)), Optional.empty()));
+            records.rounds.add(new ArchiveRound(history(1, RoundResult.Kind.COMPLETED, person("Yan"), 55 * MINUTE),
+                    List.of(p("Yan", 55, 30L, ParticipantRole.HUMAN_ACTIVE, 0)), Optional.empty()));
+        }
+
+        // ---- The test pack ---------------------------------------------------------------------------------------
+
+        /** A throwaway void dimension holding the built-in lobby, to change and capture into the test pack. */
+        void openScratch() {
+            try (var in = LobbyInstall.Source.builtIn().open()) { base = PackFile.read(in, PackLimits.forServer(256)); }
+            catch (IOException | PackException e) { throw new IllegalStateException(e); }
+            var config = new RuntimeLevelConfig().setGenerator(new xyz.nucleoid.fantasy.util.VoidChunkGenerator(server))
+                    .setDimensionType(BuiltinDimensionTypes.OVERWORLD).setDifficulty(Difficulty.PEACEFUL)
+                    .setMirrorOverworldGameRules(false).setShouldTickTime(false)
+                    .setGameRule(GameRules.SPAWN_MOBS, false).setGameRule(GameRules.RANDOM_TICK_SPEED, 0);
+            scratch = Fantasy.get(server).openTemporaryLevel(config);
+            scratch.setTickWhenEmpty(true);
+            scratchChunks = new ChunkWarmup(scratch.asLevel(), base.manifest().bounds());
+        }
+
+        /**
+         * The built-in camp plus an archive away from the central landing: five stands (the first on a stone block, so
+         * it is the highest), bookshelves for the three buttons, and a sign for the title.
+         */
+        void writePack() {
+            var level = scratch.asLevel();
+            var bounds = base.manifest().bounds();
+            for (var tile : base.tiles().entrySet()) {
+                var copy = PackTiles.upgrade(tile.getValue().copy(), base.manifest().dataVersion());
+                TileSanitizer.sanitize(copy, SanitizeMode.INSTALL);
+                PackPlacer.place(level, tile.getKey(), copy, bounds);
+            }
+            var plan = base.plan();
+            var central = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
+            FallbackSites.Ground ground = c -> {
+                var pos = new BlockPos(c.x(), c.y(), c.z());
+                return level.getBlockState(pos).isAir() && level.getBlockState(pos.above()).isAir() && level.getBlockState(pos.above(2)).isAir()
+                        && level.getBlockState(pos.below()).isCollisionShapeFullBlock(level, pos.below());
+            };
+            var away = new Point(central.x() - 12, central.y(), central.z(), 0);
+            var taken = new ArrayList<Cell>();
+            for (int i = 0; i < 9; i++) taken.add(FallbackSites.find(plan, away, taken, ground).orElseThrow(() -> new AssertionError("No room for the archive")));
+            var raised = taken.getFirst();
+            level.setBlock(new BlockPos(raised.x(), raised.y(), raised.z()), Blocks.STONE.defaultBlockState(), 3);
+            slots.add(new Point(raised.x() + .5, raised.y() + 1, raised.z() + .5, 0));
+            for (int i = 1; i < 5; i++) slots.add(new Point(taken.get(i).x() + .5, taken.get(i).y(), taken.get(i).z() + .5, 0));
+            var triggers = new ArrayList<>(plan.triggers());
+            var functions = List.of(LobbyFunction.ARCHIVE_PREV, LobbyFunction.ARCHIVE_NEXT, LobbyFunction.ARCHIVE_INDEX);
+            for (int i = 0; i < functions.size(); i++) {
+                var cell = taken.get(5 + i);
+                var pos = new BlockPos(cell.x(), cell.y(), cell.z());
+                level.setBlock(pos, Blocks.BOOKSHELF.defaultBlockState(), 3);
+                buttons.put(functions.get(i), pos);
+                triggers.add(new Trigger(functions.get(i), cell, "minecraft:bookshelf", new Point(cell.x() + .5, cell.y() + 1, cell.z() + .5, 0)));
+            }
+            var signCell = taken.get(8);
+            titleSign = new BlockPos(signCell.x(), signCell.y(), signCell.z());
+            level.setBlock(titleSign, Blocks.OAK_SIGN.defaultBlockState(), 3);
+            var texts = new ArrayList<>(plan.texts());
+            texts.add(new TextSlot(LobbyFunction.ARCHIVE_TITLE, signCell, new Point(signCell.x() + .5, signCell.y() + 1, signCell.z() + .5, 0)));
+            var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
+            points.putAll(plan.points());
+            points.put(LobbyFunction.ARCHIVE_SLOT, List.copyOf(slots));
+            var changed = new LobbyPlan(bounds, triggers, plan.models(), points, plan.zones(), plan.altarLights(), texts);
+            var m = base.manifest();
+            var manifest = new PackManifest(m.format(), "archive-test", PACK_NAME, List.of("档案"), 1, m.created(), m.modVersion(),
+                    PackTiles.currentDataVersion(), bounds);
+            pack = LobbyWorld.open(server).storage().packs().resolve(manifest.fileName());
+            try {
+                PackFile.write(pack, manifest, changed, PackCapture.captureAll(level, bounds, OptionalInt.empty()));
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            } finally {
+                scratchChunks.close();
+                scratch.delete();
+            }
+        }
+
+        // ---- What the peers see ----------------------------------------------------------------------------------
+
+        /** Two blocks in front of the stands' middle, close enough to everything. */
+        Vec3 front() {
+            double x = slots.stream().mapToDouble(Point::x).average().orElseThrow();
+            double z = slots.stream().mapToDouble(Point::z).average().orElseThrow();
+            return new Vec3(x, slots.get(1).y(), z);
+        }
+
+        /** Both peers' statues have caught up and stand in exactly this order. */
+        boolean shows(List<Optional<UUID>> expected) {
+            var want = new ArrayList<>(expected);
+            while (want.size() < slots.size()) want.add(Optional.empty());
+            return peers().stream().allMatch(peer -> archive().standing(peer.player).map(want::equals).orElse(false));
+        }
+
+        boolean titleReads(List<String> lines) {
+            if (!(LobbyWorld.open(server).holdingLevel().getBlockEntity(titleSign) instanceof SignBlockEntity sign)) return false;
+            return sign.getText(SignTextSlot.FRONT).getMessages(false).stream().map(Component::getString).toList().equals(lines);
+        }
+
+        /** The spawn packet of the statue on stand {@code index}, as this peer was sent it. */
+        ClientboundAddEntityPacket statue(Peer peer, int index) {
+            int id = archive().view(peer.player).get(index);
+            return peer.client.packets(ClientboundAddEntityPacket.class).stream().filter(p -> p.getId() == id).reduce((x, y) -> y)
+                    .orElseThrow(() -> new AssertionError("No spawn packet for statue " + index));
+        }
+
+        /** The words synced for entity {@code id}: its name and the line under it. */
+        List<String> texts(Peer peer, int id) {
+            var out = new ArrayList<String>();
+            for (var p : peer.client.packets(ClientboundSetEntityDataPacket.class)) {
+                if (p.id() != id) continue;
+                for (var value : p.packedItems().stream().map(SynchedEntityData.DataValue::value).toList()) {
+                    if (value instanceof Optional<?> optional && optional.orElse(null) instanceof Component text) out.add(text.getString());
+                    if (value instanceof Component text) out.add(text.getString());
+                }
+            }
+            return out;
+        }
+
+        Optional<UUID> profile(Peer peer, int id) {
+            return peer.client.packets(ClientboundSetEntityDataPacket.class).stream().filter(p -> p.id() == id)
+                    .flatMap(p -> p.packedItems().stream()).map(SynchedEntityData.DataValue::value).filter(v -> v instanceof ResolvableProfile)
+                    .map(v -> ((ResolvableProfile) v).partialProfile().id()).reduce((x, y) -> y);
+        }
+
+        List<com.mojang.datafixers.util.Pair<EquipmentSlot, ItemStack>> worn(Peer peer, int id) {
+            return peer.client.packets(ClientboundSetEquipmentPacket.class).stream().filter(p -> p.getEntity() == id)
+                    .flatMap(p -> p.getSlots().stream()).toList();
+        }
+
+        /** First place on the highest stand, in Fast1's skin, named, its rank and time below; packets only. */
+        void checkBoard() {
+            var ordered = archive().stands();
+            test.assertValueEqual(ordered.size(), 5, "Five stands");
+            test.assertValueEqual(ordered.getFirst(), slots.getFirst(), "The raised stand is filled first");
+            for (var peer : peers()) {
+                var first = statue(peer, 0);
+                var at = LobbyWorld.position(slots.getFirst());
+                test.assertTrue(new Vec3(first.getX(), first.getY(), first.getZ()).distanceToSqr(at) < 1e-6, "First place stands on the raised stand");
+                test.assertValueEqual(profile(peer, first.getId()), Optional.of(person("Fast1")), "Wearing first place's profile");
+                var words = texts(peer, first.getId());
+                test.assertTrue(words.contains("Fast1") && words.stream().anyMatch(w -> w.startsWith("第 1 名 · ")), "Name, rank and time: " + words);
+                for (int id : archive().view(peer.player)) test.assertTrue(peer.player.level().getEntity(id) == null, "Statues are packets only");
+            }
+            test.assertTrue(archive().view(a.player).stream().noneMatch(archive().view(b.player)::contains), "Each connection owns its own statue IDs");
+        }
+
+        /** The winner in front in the gear of the blow, the kill item in hand; the smoke reached the other peer too. */
+        void checkLatestRound() {
+            for (var peer : peers()) {
+                int id = archive().view(peer.player).getFirst();
+                test.assertValueEqual(profile(peer, id), Optional.of(person("Victor")), "The winner on the first stand");
+                test.assertTrue(texts(peer, id).contains("胜者 · 0:40:00.000"), "The winner's line: " + texts(peer, id));
+                var worn = worn(peer, id);
+                test.assertTrue(worn.stream().anyMatch(p -> p.getFirst() == EquipmentSlot.MAINHAND && p.getSecond().is(Items.DIAMOND_SWORD)),
+                        "The kill item in the main hand: " + worn);
+                test.assertTrue(worn.stream().anyMatch(p -> p.getFirst() == EquipmentSlot.HEAD && p.getSecond().is(Items.DIAMOND_HELMET)), "The helmet of the blow");
+                test.assertTrue(texts(peer, archive().view(peer.player).get(1)).contains("末地先锋"), "Ann reached the End first");
+            }
+            test.assertTrue(b.client.packets(ClientboundLevelParticlesPacket.class).stream().anyMatch(p -> p.particle().getType() == ParticleTypes.POOF),
+                    "A puff of smoke over the stands for the peer who did not click");
+        }
+
+        /** No winner in a failed round: nobody wears gear or a winner's line. */
+        void checkFailedRound() {
+            for (var peer : peers()) {
+                for (int id : archive().view(peer.player)) {
+                    test.assertTrue(texts(peer, id).stream().noneMatch(w -> w.startsWith("胜者")), "No winner's line: " + texts(peer, id));
+                    test.assertTrue(worn(peer, id).isEmpty(), "Nobody is dressed");
+                }
+            }
+        }
+
+        /** A right click on Fast-something's statue: A stands right before the first stand. */
+        void clickStatue() {
+            var at = LobbyWorld.position(slots.getFirst());
+            teleport(a, at.add(0, 0, 2));
+            int id = archive().view(a.player).getFirst();
+            deskAnswers = DeskScreens.answers(a.client.packets());
+            a.player.connection.handleInteract(new ServerboundInteractPacket(id, InteractionHand.MAIN_HAND, new Vec3(0, 1, 0), false));
+            test.assertValueEqual(LobbyInteractions.get(server).orElseThrow().lastResult(a.player).orElseThrow(), LobbyInteractions.Result.ACCEPTED,
+                    "The archive takes the right click");
+        }
+
+        void leftClickStatue() {
+            int id = archive().view(a.player).getFirst();
+            long answers = DeskScreens.answers(a.client.packets());
+            a.player.connection.handleAttack(new ServerboundAttackPacket(id));
+            test.assertValueEqual(LobbyInteractions.get(server).orElseThrow().lastResult(a.player).orElseThrow(), LobbyInteractions.Result.ACCEPTED,
+                    "The archive swallows the left click");
+            test.assertValueEqual(DeskScreens.answers(a.client.packets()), answers, "A left click opens nothing");
+        }
+
+        // ---- Acting ----------------------------------------------------------------------------------------------
+
+        /** A right-clicks the button block of {@code function}, standing on top of it. */
+        void press(LobbyFunction function) {
+            var pos = buttons.get(function);
+            teleport(a, Vec3.atBottomCenterOf(pos.above()));
+            if (function != LobbyFunction.ARCHIVE_INDEX) lastTurn = server.getTickCount();
+            a.player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,
+                    new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false), 700 + server.getTickCount() % 1000));
+            test.assertValueEqual(LobbyInteractions.get(server).orElseThrow().lastResult(a.player).orElseThrow(), LobbyInteractions.Result.ACCEPTED,
+                    "The " + function.id() + " button takes the click");
+        }
+
+        /** Presses the archive list's button labelled {@code label}, the way a vanilla client sends it. */
+        void click(Peer peer, MultiActionDialog dialog, String label) {
+            var button = dialog.actions().stream().filter(x -> x.button().label().getString().equals(label)).findFirst()
+                    .orElseThrow(() -> new AssertionError("Expected button " + label + " in " + DeskScreens.text(dialog)));
+            var click = (ClickEvent.Custom) ((StaticAction) button.action().orElseThrow()).value();
+            test.assertTrue(click.id().getPath().startsWith(ArchiveIndexPages.ACTIONS + "/"), "An archive click: " + click.id());
+            test.assertTrue(click.id().getNamespace().equals(DialogClicks.NAMESPACE), "In the mod's namespace");
+            peer.player.connection.handleCustomClickAction(new ServerboundCustomClickActionPacket(click.id(), click.payload()));
+        }
+
+        void teleport(Peer peer, Vec3 pos) { peer.player.connection.teleport(pos.x, pos.y, pos.z, 0, 0); peer.client.acknowledge(); }
+
+        final class Peer {
+            final GameProfile profile;
+            final TestClient client;
+            ServerPlayer player;
+            Peer(String name) { profile = new GameProfile(UUID.randomUUID(), name); client = new TestClient(server, profile); }
+            void login(GameTestSequence sequence) {
+                sequence.thenExecute(client::beginLogin)
+                        .thenWaitUntil(() -> await(client.finishLogin(), "Native login data loaded"))
+                        .thenExecute(() -> { player = client.player(); client.acknowledge(); })
+                        .thenWaitUntil(() -> await(PlayerProfiles.canMoveInLobby(player), "Profile verification opens lobby movement"));
+            }
+            void disconnect() { client.disconnect(Component.literal("档案区回归结束")); player = client.player(); }
+        }
+    }
+}

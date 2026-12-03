@@ -37,7 +37,7 @@ lobby-packs/<id>/out/                  构建产物，不进版本库
 
 | 区域 | 里面有什么 |
 | --- | --- |
-| 抵达区 | 中央落点 `landing_central`（1–16 个）、规则 `rules`、战绩 `history`、可选的颁奖台 `podium`、可选的状态牌 `status` 和署名牌 `credits` |
+| 抵达区 | 中央落点 `landing_central`（1–16 个）、规则 `rules`、战绩 `history`、可选的颁奖台 `podium`、可选的档案区（展位 `archive_slot`、翻页 `archive_prev`／`archive_next`、目录 `archive_index`、标题牌 `archive_title`）、可选的状态牌 `status` 和署名牌 `credits` |
 | 怪物庭院 `courtyard` | **庭院设施必须全部放在庭院区域内**：选角展位 `role_zombie`／`role_skeleton`／`role_creeper`、女巫商人 `merchant`、追猎目标展位 `display_slot`、翻页 `page_prev`／`page_next`、两种宝库 `vault`／`ominous_vault`、庭院落点 `landing_monster` 都必须放在同一个空间内，不要相隔太远或者需要绕道才能互相抵达。因为它们共用庭院的开放时间，怪物玩家离开庭院区域追猎就会取消 |
 | 集结区 `assembly` | 一片专用材质的连片地板，玩家走进去就是“准备”。旁边是复生祭坛：祭坛踏板 `altar_pad`、可选的祭坛落点 `landing_altar` 和光柱 `altar_light` |
 
@@ -52,6 +52,7 @@ lobby-packs/<id>/out/                  构建产物，不进版本库
 | 选角展位、女巫商人 | 各至少一个基座。模组在这个点显示怪物或女巫的模型：基座上方留 1×1×2 的空间，朝向访客 |
 | 规则、战绩 | 可点击的方块，讲台最自然 |
 | 颁奖台 | 可选的点位，最多 4 个，每个都展示同一位现任冠军的模型（还没人通关时是一颗龙蛋）。做成高出地面的台子，点位放在台面上、朝向访客；台面上方留 1×1×2 的空间，最好在战绩台附近 |
+| 档案区 | 全部可选。展位 `archive_slot` 最多 60 个，所有展位一起展示同一页：默认是最快通关榜前几名，翻页后换成某一轮的参赛者（胜者站第一个展位）。展位按高度从高到低、同高时离所有展位的中心从近到远依次填人，所以最高、最中间的基座放给第一名，例如做成阶梯看台或名人堂。每个点位朝向访客，上方留 1×1×2 的空间。上一轮 `archive_prev`／下一轮 `archive_next`、目录 `archive_index` 是展位旁的可点击方块（讲台、书架、按钮都可以），标题牌 `archive_title` 是告示牌，写当前展示的内容 |
 | 两种宝库 | `vault[ominous=false]`、`vault[ominous=true]` 方块各至少一个 |
 | 翻页 | 展位两侧各一个可点击方块 |
 | 祭坛光柱 | `tinted_glass`，最多 4 块。模组复生时把它换成黄色玻璃，靠原版信标打出光柱，所以每块玻璃**正下方要有信标**，信标下面一层是 3×3 的铁块（或金、钻石、绿宝石块），玻璃上方直通天空；底下垫别的方块不会报错，但光柱永远不会亮 |

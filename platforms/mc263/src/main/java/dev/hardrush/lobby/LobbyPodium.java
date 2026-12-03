@@ -23,7 +23,6 @@ import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.minecraft.ChatFormatting;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.*;
@@ -39,7 +38,6 @@ import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.slf4j.Logger;
@@ -64,8 +62,7 @@ public final class LobbyPodium {
     private static final float WATCH_YAW = 60, WATCH_PITCH = 30;
     /** The "虚位以待" text floats just over the egg. */
     private static final double LABEL_HEIGHT = 1.35;
-    private static final List<EquipmentSlot> SLOTS = List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS,
-            EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND);
+    private static final List<EquipmentSlot> SLOTS = CampMannequins.SLOTS;
 
     /** The champion as the models show it, decoded once per change and copied for each viewer. */
     private record Crowned(ChampionStand stand, ResolvableProfile profile, Component name, Component subtitle, List<ItemStack> gear) {
@@ -113,8 +110,6 @@ public final class LobbyPodium {
     private boolean reading;
     private int retryAt;
     private boolean closed;
-    // Uses vanilla's shared monotonic entity allocator, like the other packet-only camp models.
-    private static int lastNativeId = -1;
 
     LobbyPodium(LobbyInteractions router, Supplier<CompletionStage<Optional<ChampionStand>>> source) {
         this.router = router; production = Objects.requireNonNull(source); this.source = production;
@@ -228,16 +223,7 @@ public final class LobbyPodium {
         for (var stand : viewer.stands) {
             var at = LobbyWorld.position(stand.point);
             if (crowned != null) {
-                var model = new Mannequin(EntityTypes.MANNEQUIN, level);
-                claim(model);
-                model.setPos(at); model.setYRot(stand.point.yaw()); model.setYHeadRot(stand.point.yaw()); model.setYBodyRot(stand.point.yaw());
-                model.setNoGravity(true); model.setSilent(true);
-                model.setComponent(DataComponents.PROFILE, crowned.profile);
-                model.setCustomName(crowned.name);
-                model.setCustomNameVisible(true);
-                ((MannequinAccessor) model).hardrush$setDescription(crowned.subtitle);
-                for (int i = 0; i < SLOTS.size(); i++) model.setItemSlot(SLOTS.get(i), crowned.gear.get(i).copy());
-                stand.model = model;
+                stand.model = CampMannequins.statue(level, stand.point, crowned.profile, crowned.name, crowned.subtitle, crowned.gear);
             } else {
                 var egg = new Display.BlockDisplay(EntityTypes.BLOCK_DISPLAY, level);
                 claim(egg);
@@ -350,22 +336,7 @@ public final class LobbyPodium {
     /** The interaction service is closing: models go, and a read still running is ignored when it answers. */
     void close() { clear(); closed = true; }
 
-    private static void claim(Entity entity) {
-        if (entity.getId() <= lastNativeId) throw new IllegalStateException("Native entity IDs exhausted; restart required");
-        lastNativeId = entity.getId();
-    }
+    private static void claim(Entity entity) { CampMannequins.claim(entity); }
 
-    private static void spawn(Entity entity, Consumer<Packet<? super ClientGamePacketListener>> send) {
-        // Not the (entity, data, BlockPos) form: that one sends the block's integer corner, meant for hanging entities.
-        send.accept(new ClientboundAddEntityPacket(entity.getId(), entity.getUUID(), entity.getX(), entity.getY(), entity.getZ(),
-                entity.getXRot(), entity.getYRot(), entity.getType(), 0, Vec3.ZERO, entity.getYHeadRot()));
-        var values = entity.getEntityData().getNonDefaultValues();
-        if (values != null) send.accept(new ClientboundSetEntityDataPacket(entity.getId(), values));
-        entity.getEntityData().packDirty(); // Everything is sent; a later restyle sends only what it changes.
-        if (entity instanceof Mannequin model) {
-            var worn = new ArrayList<Pair<EquipmentSlot, ItemStack>>();
-            for (var slot : SLOTS) if (!model.getItemBySlot(slot).isEmpty()) worn.add(Pair.of(slot, model.getItemBySlot(slot).copy()));
-            if (!worn.isEmpty()) send.accept(new ClientboundSetEquipmentPacket(model.getId(), worn));
-        }
-    }
+    private static void spawn(Entity entity, Consumer<Packet<? super ClientGamePacketListener>> send) { CampMannequins.spawn(entity, send); }
 }

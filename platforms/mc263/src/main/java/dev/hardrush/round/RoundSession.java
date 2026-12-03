@@ -791,6 +791,21 @@ public final class RoundSession implements AutoCloseable {
     public record Roster(RoundHistory round, List<ParticipantRecord> participants) {
         public Roster { Objects.requireNonNull(round); participants = List.copyOf(participants); }
     }
+    /**
+     * One settled round for the camp's archive, found by {@code seek}, with every participant and the finisher's look,
+     * read in one read transaction; empty when no settled round answers the seek. A round after a sequence is the
+     * nearest settled one, stepping over sequences that never settled.
+     */
+    public CompletableFuture<Optional<dev.hardrush.core.record.ArchiveRound>> archiveRound(dev.hardrush.core.lobby.ArchivePages.Seek seek) {
+        Objects.requireNonNull(seek);
+        long sequence = seek.sequence();
+        return query(() -> switch (seek.kind()) {
+            case LATEST -> store.latestArchiveRound();
+            case AT -> store.archiveRoundAt(sequence);
+            case BEFORE -> store.archiveRoundBefore(sequence);
+            case AFTER -> store.archiveRoundAfter(sequence);
+        });
+    }
     public CompletableFuture<Optional<Roster>> roster(UUID roundId, int limit, int offset) {
         return query(() -> {
             var round = store.roundHistory(roundId);

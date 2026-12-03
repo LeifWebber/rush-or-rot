@@ -283,6 +283,11 @@ public final class LobbyWorld {
         texts.set(LobbyFunction.STATUS, new LobbyTexts.Content(lines, String.join("\n", lines)));
         texts.apply(level, plan, server.getTickCount());
     }
+    /** What every archive title slot reads: four sign lines, and the text of a display. Written on the next apply. */
+    public void archiveTitle(List<String> sign, String display) {
+        if (!ready) return;
+        texts.set(LobbyFunction.ARCHIVE_TITLE, new LobbyTexts.Content(sign, display));
+    }
     public LobbyPlan plan() {
         if (!ready) throw new IllegalStateException("大厅尚未就绪");
         return plan;

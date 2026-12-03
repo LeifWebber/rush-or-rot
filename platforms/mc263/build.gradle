@@ -215,6 +215,8 @@ def gameTestSuites = [
     campHonourDisplay: [competition: true, mode: 'hardcore', filter: 'camp_honour_display_game_test*', storage: 'camp-honour-display'],
     // Installing and rolling back lobby packs replaces the production lobby dimension.
     lobbyAdmin       : [competition: true, mode: 'normal', filter: 'lobby_admin_game_test*', storage: 'lobby-admin'],
+    // The camp archive (issue #131) on a pack installed on the spot, then rolled back; it replaces the production lobby too.
+    lobbyArchive     : [competition: true, mode: 'normal', filter: 'lobby_archive_game_test*', storage: 'lobby-archive'],
     // In-place revival by a held revival totem binds the combat runtime to the test world, so it never runs beside
     // other fixtures.
     totemSave        : [filter: 'totem_save_game_test*'],

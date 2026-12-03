@@ -43,7 +43,20 @@ public enum LobbyFunction {
      * Optional: where the reigning champion's model stands, facing the point's yaw. Every podium shows the same
      * champion; a pack without one simply has no podium, and the record desk still names the champion.
      */
-    PODIUM("podium", "颁奖台", Set.of(POINT), 0, 4, false, Fallback.NONE, null);
+    PODIUM("podium", "颁奖台", Set.of(POINT), 0, 4, false, Fallback.NONE, null),
+    /**
+     * Optional, like everything of the archive (档案区): a stand facing the point's yaw. All stands together show one
+     * page for the whole camp, by default the head of the fastest-clear board; a pack without any has no archive.
+     */
+    ARCHIVE_SLOT("archive_slot", "档案展位", Set.of(POINT), 0, 60, false, Fallback.NONE, null),
+    /** Turns the archive one round further back (from the board, to the latest round). */
+    ARCHIVE_PREV("archive_prev", "档案上一轮", Set.of(CLICK), 0, Integer.MAX_VALUE, false, Fallback.NONE, null),
+    /** Turns the archive one round forward, and past the latest round back to the board. */
+    ARCHIVE_NEXT("archive_next", "档案下一轮", Set.of(CLICK), 0, Integer.MAX_VALUE, false, Fallback.NONE, null),
+    /** Opens the list of settled rounds; picking one puts it on the archive's stands. */
+    ARCHIVE_INDEX("archive_index", "档案目录", Set.of(CLICK), 0, Integer.MAX_VALUE, false, Fallback.NONE, null),
+    /** Same block rule as {@link #STATUS}: says what the archive's stands show. */
+    ARCHIVE_TITLE("archive_title", "档案标题牌", Set.of(TEXT), 0, 8, false, Fallback.NONE, null);
 
     private static final Map<String, LobbyFunction> BY_ID = new HashMap<>();
     static { for (var f : values()) BY_ID.put(f.id, f); }

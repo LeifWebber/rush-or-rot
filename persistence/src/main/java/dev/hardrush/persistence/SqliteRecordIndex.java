@@ -279,9 +279,15 @@ final class SqliteRecordIndex {
         }
         return List.copyOf(result);
     }
-    Optional<RoundHistory> bySequence(long sequence, boolean before) throws SQLException {
+    /** Which settled round {@link #bySequence} finds relative to a sequence: that one, the nearest before it, or the nearest after it. */
+    enum SequenceMatch {
+        AT("=?"), BEFORE("<? ORDER BY round_sequence DESC LIMIT 1"), AFTER(">? ORDER BY round_sequence LIMIT 1");
+        private final String clause;
+        SequenceMatch(String clause) { this.clause = clause; }
+    }
+    Optional<RoundHistory> bySequence(long sequence, SequenceMatch match) throws SQLException {
         if (sequence < 1) throw new IllegalArgumentException("Invalid sequence");
-        try (var statement = connection.prepareStatement("SELECT * FROM history_rounds WHERE round_sequence" + (before ? "<? ORDER BY round_sequence DESC LIMIT 1" : "=?"))) {
+        try (var statement = connection.prepareStatement("SELECT * FROM history_rounds WHERE round_sequence" + match.clause)) {
             statement.setLong(1, sequence); try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(history(rows)) : Optional.empty(); }
         }
     }

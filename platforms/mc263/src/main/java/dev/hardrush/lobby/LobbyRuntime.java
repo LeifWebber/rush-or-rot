@@ -132,6 +132,19 @@ public final class LobbyRuntime {
             public java.util.concurrent.CompletionStage<dev.hardrush.core.record.HonourRoll> honourRoll() {
                 return session.honourRoll();
             }
+            public LobbyArchive.Source archive() {
+                return new LobbyArchive.Source() {
+                    public java.util.concurrent.CompletionStage<List<dev.hardrush.core.record.LeaderboardEntry>> fastest(int limit) {
+                        return session.leaderboard(limit, 0);
+                    }
+                    public java.util.concurrent.CompletionStage<Optional<dev.hardrush.core.record.ArchiveRound>> round(dev.hardrush.core.lobby.ArchivePages.Seek seek) {
+                        return session.archiveRound(seek);
+                    }
+                    public java.util.concurrent.CompletionStage<List<dev.hardrush.core.record.RoundListing>> rounds(int limit, int offset) {
+                        return session.roundListings(limit, offset);
+                    }
+                };
+            }
         });
         MonsterRoundRuntime.configure(server, session, profiles, worlds);
         var camp = new CampAccess() {
@@ -1013,6 +1026,8 @@ public final class LobbyRuntime {
         return switch (function) {
             case RULES -> LobbyContext.RULES;
             case HISTORY -> LobbyContext.HISTORY;
+            // The archive is read-only, like the record desk it opens; any camp body may turn its shared pages.
+            case ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX -> LobbyContext.HISTORY;
             case VAULT, OMINOUS_VAULT -> LobbyContext.DISPLAY;
             // The courtyard facilities explain their own refusal when used, so their click always gets through.
             case PAGE_PREV, PAGE_NEXT, ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT -> LobbyContext.RULES;
@@ -1035,6 +1050,10 @@ public final class LobbyRuntime {
                 if (b != null) b.session.snapshot().ifPresent(r -> RuleBook.open(player, r.rules()));
             }
             case HISTORY -> dev.hardrush.record.RecordDesk.open(player);
+            case ARCHIVE_PREV, ARCHIVE_NEXT -> LobbyInteractions.get(player.level().getServer()).ifPresent(router -> router.archive().turn(player,
+                    function == LobbyFunction.ARCHIVE_PREV ? dev.hardrush.core.lobby.ArchivePages.Direction.OLDER : dev.hardrush.core.lobby.ArchivePages.Direction.NEWER,
+                    clicked == null ? null : net.minecraft.world.phys.Vec3.atCenterOf(clicked)));
+            case ARCHIVE_INDEX -> LobbyInteractions.get(player.level().getServer()).ifPresent(router -> router.archive().openIndex(player));
             case VAULT, OMINOUS_VAULT -> MonsterVaults.use(player, function == LobbyFunction.OMINOUS_VAULT
                     ? ShopOffer.OMINOUS_KEY : ShopOffer.TRIAL_KEY, java.util.Objects.requireNonNull(clicked, "vault position"));
             case PAGE_PREV, PAGE_NEXT, ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT -> courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);

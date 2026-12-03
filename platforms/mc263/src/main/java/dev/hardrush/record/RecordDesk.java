@@ -32,7 +32,8 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Click paths under {@code hardrush:records/}: {@code front}, {@code board/<page>}, {@code rounds/<page>},
  * {@code card/<round>/<from>}, {@code roster/<round>/<from>/<page>}, {@code book/<round>/<from>},
- * {@code career/<player>} and {@code close}; {@code from} is the page of rounds the card was opened from.
+ * {@code career/<player>} and {@code close}; {@code from} is the page of rounds the card was opened from. The camp
+ * archive (档案区) opens careers and rosters here too ({@link #openCareer}, {@link #openRoster}).
  */
 public final class RecordDesk {
     static final String ACTIONS = "records";
@@ -80,6 +81,20 @@ public final class RecordDesk {
         if (session == null) return false;
         var request = begin(viewer);
         if (request != null) card(viewer, session, round, 1, Optional.empty(), request);
+        return true;
+    }
+
+    /**
+     * The first page of {@code round}'s full roster, shown to {@code viewer}: what the camp archive's round list offers
+     * for the round on its stands. Its way back leads to that round's card. False when the viewer cannot use the desk now.
+     */
+    public static boolean openRoster(ServerPlayer viewer, UUID round) {
+        var session = LobbyRuntime.recordDesk(viewer).orElse(null);
+        if (session == null) return false;
+        var request = begin(viewer);
+        if (request != null) show(viewer, request, session.roster(round, RecordDeskPages.ROSTER_PAGE + 1, 0),
+                roster -> roster.map(r -> RecordDeskPages.roster(r.round(), r.participants(), 1, 1))
+                        .orElseGet(() -> RecordDeskPages.missingRound(1)));
         return true;
     }
 
