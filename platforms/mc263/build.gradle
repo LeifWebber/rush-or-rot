@@ -185,6 +185,13 @@ def gameTestSuites = [
     recovery         : [competition: true, filter: 'recovery_game_test*', storage: 'recovery'],
     // The formal identity listener/SQLite/profile flow, separate from legacy lobby fixtures.
     identityRuntime  : [competition: true, mode: 'hardcore', filter: 'identity_runtime_game_test*', storage: 'identity-runtime'],
+    // Fixtures whose bodies need the competition runtime (player profiles stay inert without it) but bring their own
+    // rounds. A filter holds one glob, so each class is a row of its own. Round lifecycle also turns the production
+    // next-round mode and expects that round untouched, so it never shares a JVM with a suite that starts one.
+    playerProfile    : [competition: true, filter: 'player_profile_game_test*', storage: 'player-profile'],
+    identityRespawn  : [competition: true, filter: 'identity_respawn_game_test*', storage: 'identity-respawn'],
+    roundLifecycle   : [competition: true, filter: 'round_lifecycle_game_test*', storage: 'round-lifecycle'],
+    progress         : [competition: true, filter: 'progress_game_test*', storage: 'progress'],
     // Leaving mid-fight (docs/plan/战斗中断线.md): five native humans in a fresh hardcore round.
     combatDeparture  : [competition: true, mode: 'hardcore', filter: 'combat_departure_game_test*', storage: 'combat-departure'],
     // Formal lobby/sortie lifecycle.
