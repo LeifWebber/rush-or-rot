@@ -93,22 +93,19 @@ public final class LobbyMovementGameTest {
                             && Math.abs(f.a.player.getY() - landing.y) < .001 && f.a.player.position().distanceTo(landing) < 15,
                             "The fallen player stands at the central landing again: " + f.a.player.position());
                     test.assertTrue(PlayerProfiles.canMoveInLobby(f.a.player), "Rescue keeps the lobby body");
-                    f.a.command("hardrush join");
+                    SpatialInputFixtures.enterAssembly(f.a.player);
                 })
-                .thenWaitUntil(() -> f.await(!f.session.mutationPending(), "Join committed"))
-                .thenExecute(() -> f.a.command("hardrush ready"))
                 .thenWaitUntil(() -> f.await(RoundRuntime.snapshot(f.server).orElseThrow().phase() == RoundPhase.COUNTDOWN
                         && !f.session.mutationPending(), "Countdown committed"))
                 .thenExecute(() -> { f.assertLobby(); f.a.move(.2, 0, 180, 0, false); f.a.disconnect(); });
         f.a.login(sequence);
         sequence.thenWaitUntil(() -> f.await(!f.session.mutationPending() && RoundRuntime.snapshot(f.server).orElseThrow()
                         .participants().get(f.a.profile.id()).online(), "Reconnect online committed"))
-                .thenExecute(() -> { f.assertLobby(); f.a.command("hardrush ready"); })
+                .thenExecute(() -> { f.assertLobby(); SpatialInputFixtures.enterAssembly(f.a.player); })
                 .thenWaitUntil(() -> f.await(!f.session.mutationPending() && RoundRuntime.snapshot(f.server).orElseThrow()
                         .participants().get(f.a.profile.id()).ready(), "Reconnected peer readied"))
-                .thenExecute(() -> f.b.command("hardrush join"))
+                .thenExecute(() -> SpatialInputFixtures.enterAssembly(f.b.player))
                 .thenWaitUntil(() -> f.await(!f.session.mutationPending() && RoundRuntime.snapshot(f.server).orElseThrow().participants().containsKey(f.b.profile.id()), "Second join committed"))
-                .thenExecute(() -> f.b.command("hardrush ready"))
                 .thenWaitUntil(() -> f.await(!f.session.mutationPending() && RoundRuntime.snapshot(f.server).orElseThrow()
                         .participants().get(f.b.profile.id()).ready(), "Second ready committed"))
                 .thenExecute(() -> f.clock.addAndGet(TimeUnit.SECONDS.toNanos(30)))
@@ -237,11 +234,6 @@ public final class LobbyMovementGameTest {
                             && move.getEntity(player.level()) == other && (!position || move.hasPosition()) && (!rotation || move.hasRotation())
                         || packet instanceof ClientboundEntityPositionSyncPacket sync && sync.id() == other.getId()
                             && (!position || sync.hasPosition()) && (!rotation || sync.hasRotation()));
-            }
-            void command(String command) {
-                if (SpatialInputFixtures.handle(player, command)) return;
-                try { server.getCommands().getDispatcher().execute(command, player.createCommandSourceStack()); }
-                catch (Exception error) { throw new IllegalStateException(error); }
             }
             void disconnect() {
                 client.disconnect(Component.literal("大厅原生重连回归")); player = client.player();

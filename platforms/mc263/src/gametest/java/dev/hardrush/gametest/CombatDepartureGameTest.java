@@ -69,9 +69,8 @@ public final class CombatDepartureGameTest {
         for (var actor : f.actors) actor.login(sequence);
         sequence.thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.WAITING && !f.session.mutationPending(), "The round waits"));
         for (var actor : f.actors) {
-            sequence.thenExecute(() -> actor.command("hardrush join"))
+            sequence.thenExecute(() -> SpatialInputFixtures.enterAssembly(actor.player))
                     .thenWaitUntil(() -> f.await(actor.participant() != null && !f.session.mutationPending(), actor.name() + " joins"))
-                    .thenExecute(() -> actor.command("hardrush ready"))
                     .thenWaitUntil(() -> f.await(actor.participant().ready() && !f.session.mutationPending(), actor.name() + " is ready"));
         }
         sequence.thenExecute(() -> f.clock.addAndGet(TimeUnit.SECONDS.toNanos(30)))
@@ -287,12 +286,6 @@ public final class CombatDepartureGameTest {
             return participant().role() == ParticipantRole.MONSTER_LOBBY && participant().online() && current != null
                     && current.isAlive() && current.level() == LobbyWorld.open(f.server).holdingLevel()
                     && f.profiles.isReady(profile.id(), f.round()) && !f.session.mutationPending();
-        }
-
-        void command(String text) {
-            if (SpatialInputFixtures.handle(player, text)) return;
-            try { f.server.getCommands().getDispatcher().execute(text, player.createCommandSourceStack()); }
-            catch (Exception error) { throw new IllegalStateException(text, error); }
         }
 
         void move(Vec3 target) {

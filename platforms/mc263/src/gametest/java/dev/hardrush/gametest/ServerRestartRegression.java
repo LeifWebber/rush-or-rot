@@ -531,8 +531,8 @@ public final class ServerRestartRegression implements ModInitializer {
             });
             waitFor("durable native profile " + actor.profile.name(), () -> profiles.isReady(actor.profile.id(), round()));
         }
-        void join(Actor actor) {
-            act("native join command", () -> command(actor, "hardrush join"));
+        void enterAssembly(Actor actor) {
+            act("stand in the assembly circle", () -> SpatialInputFixtures.enterAssembly(actor.player));
             waitFor("join committed", () -> round().participants().containsKey(actor.profile.id()) && idle());
         }
         void state(Actor actor, int index) {
@@ -663,7 +663,7 @@ public final class ServerRestartRegression implements ModInitializer {
         void act(String name, Runnable work) { steps.add(new Step(name, () -> { work.run(); return true; })); }
         void waitFor(String name, BooleanSupplier work) { steps.add(new Step(name, work)); }
         void advance(long seconds) { CLOCK.addAndGet(TimeUnit.SECONDS.toNanos(seconds)); }
-        void command(Actor actor, String text) { if (SpatialInputFixtures.handle(actor.player, text)) return; try { server.getCommands().getDispatcher().execute(text, actor.player.createCommandSourceStack()); } catch (Exception error) { throw new IllegalStateException(error); } }
+        void command(Actor actor, String text) { try { server.getCommands().getDispatcher().execute(text, actor.player.createCommandSourceStack()); } catch (Exception error) { throw new IllegalStateException(error); } }
         /** Player combat opens at the first dusk; advance the real round clock rather than bypass the production pact gate. */
         void pastFirstDusk() {
             dev.hardrush.pact.DuskPactRuntime.tick(server);

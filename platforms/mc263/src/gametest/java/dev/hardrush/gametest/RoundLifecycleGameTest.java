@@ -21,8 +21,12 @@ public final class RoundLifecycleGameTest {
         var server = test.getLevel().getServer();
         var command = server.getCommands().getDispatcher().getRoot().getChild("hardrush");
         test.assertTrue(command != null, "Competition command registered by mod initialization");
-        for (String entry : new String[]{"status", "join", "ready", "unready", "admin"}) {
+        for (String entry : new String[]{"status", "admin"}) {
             test.assertTrue(command.getChild(entry) != null, "Competition command entry exists: " + entry);
+        }
+        // Players enter by standing in the assembly circle; typed participation commands must not come back.
+        for (String removed : new String[]{"join", "ready", "unready", "revive"}) {
+            test.assertTrue(command.getChild(removed) == null, "No typed participation command: " + removed);
         }
         test.assertTrue(command.getChild("config") == null && command.getChild("retry-world") == null,
                 "Operator entries live under /hardrush admin only");
@@ -55,17 +59,6 @@ public final class RoundLifecycleGameTest {
                     test.assertTrue(!round.cleanShutdown(), "Running process was marked dirty before runtime opened");
                     test.assertValueEqual(round.challengeNanos(), 0L, "Worldless foundation has no race time");
                     test.assertTrue(round.participants().isEmpty(), "Worldless foundation has no participants");
-                    var player = TestClient.mockPlayer(test);
-                    try {
-                        for (String request : new String[]{"hardrush join", "hardrush ready", "hardrush unready"}) {
-                            test.assertValueEqual(dispatch(player.createCommandSourceStack(), request), 0,
-                                    "Unprepared world rejects player request: " + request);
-                        }
-                    } finally {
-                        server.getPlayerList().remove(player);
-                    }
-                    test.assertTrue(RoundRuntime.snapshot(server).orElseThrow().participants().isEmpty(),
-                            "Rejected commands do not fabricate participants");
                     var pendingRules = RoundRuntime.nextRules(server).orElseThrow();
                     test.assertValueEqual(dispatch(adminSource, "hardrush admin next-mode normal 大厅生命周期测试设为普通"),
                             1, "Legacy config entry directly submits the rule write");

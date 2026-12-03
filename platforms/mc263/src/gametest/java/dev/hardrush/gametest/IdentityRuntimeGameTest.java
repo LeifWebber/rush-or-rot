@@ -65,13 +65,11 @@ public final class IdentityRuntimeGameTest {
         offlineHuman.login(sequence);
         sequence.thenWaitUntil(() -> fixture.await(fixture.round().phase() == RoundPhase.WAITING
                         && !fixture.session.mutationPending(), "Independent round is ready"))
-                .thenExecute(() -> fixture.command("hardrush join"))
-                .thenWaitUntil(() -> fixture.await(fixture.participant() != null && !fixture.session.mutationPending(), "Native join is durable"))
-                .thenExecute(() -> offlineHuman.command("hardrush join"))
-                .thenWaitUntil(() -> fixture.await(offlineHuman.participant() != null && !fixture.session.mutationPending(), "Second native join is durable"))
-                .thenExecute(() -> fixture.command("hardrush ready"))
+                .thenExecute(() -> SpatialInputFixtures.enterAssembly(fixture.player))
+                .thenWaitUntil(() -> fixture.await(fixture.participant() != null && !fixture.session.mutationPending(), "Circle entry is durable"))
+                .thenExecute(() -> SpatialInputFixtures.enterAssembly(offlineHuman.player))
+                .thenWaitUntil(() -> fixture.await(offlineHuman.participant() != null && !fixture.session.mutationPending(), "Second circle entry is durable"))
                 .thenWaitUntil(() -> fixture.await(fixture.round().phase() == RoundPhase.COUNTDOWN && !fixture.session.mutationPending(), "Hardcore countdown is admitted"))
-                .thenExecute(() -> offlineHuman.command("hardrush ready"))
                 .thenWaitUntil(() -> fixture.await(offlineHuman.participant().ready() && !fixture.session.mutationPending(), "Second human is ready"))
                 .thenExecute(() -> fixture.clock.addAndGet(TimeUnit.SECONDS.toNanos(30)))
                 .thenWaitUntil(() -> fixture.await(fixture.round().phase() == RoundPhase.RUNNING && !fixture.session.mutationPending()
@@ -294,11 +292,6 @@ public final class IdentityRuntimeGameTest {
             test.assertTrue(LobbyWorld.open(server).inAssembly(player, true), "The circle never relocates the monster");
             test.assertValueEqual(participant().role(), before.role(), "Rejected admission preserves the monster role");
             test.assertValueEqual(participant().lifeSequence(), before.lifeSequence(), "Rejected admission cannot create another human life");
-        }
-        void command(String text) {
-            if (SpatialInputFixtures.handle(player, text)) return;
-            try { server.getCommands().getDispatcher().execute(text, player.createCommandSourceStack()); }
-            catch (Exception error) { throw new IllegalStateException(text, error); }
         }
         void move(Vec3 target) { player.teleport(new TeleportTransition(roundLevel, target, Vec3.ZERO, 0, 0, TeleportTransition.DO_NOTHING)); client.acknowledge(); }
         void disconnect() {

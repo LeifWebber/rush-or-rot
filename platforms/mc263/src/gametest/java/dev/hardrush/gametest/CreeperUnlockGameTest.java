@@ -61,12 +61,11 @@ public final class CreeperUnlockGameTest {
         sequence.thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.WAITING && !f.session.mutationPending(), "Camp ready"))
                 .thenExecute(() -> test.assertTrue(MonsterCoins.creeperPaid(f.round().rules()), "Fresh hardcore rules charge for creepers"));
         for (var peer : peers) {
-            sequence.thenExecute(() -> peer.command("hardrush join"))
+            sequence.thenExecute(() -> SpatialInputFixtures.enterAssembly(peer.player))
                     .thenWaitUntil(() -> f.await(peer.participant() != null && !f.session.mutationPending(), "Joined " + peer.profile.name()));
         }
         for (var peer : peers) {
-            sequence.thenExecute(() -> peer.command("hardrush ready"))
-                    .thenWaitUntil(() -> f.await(peer.participant().ready() && !f.session.mutationPending(), "Ready " + peer.profile.name()));
+            sequence.thenWaitUntil(() -> f.await(peer.participant().ready() && !f.session.mutationPending(), "Ready " + peer.profile.name()));
         }
         sequence.thenExecute(() -> {
                     booth(f, f.monster);
