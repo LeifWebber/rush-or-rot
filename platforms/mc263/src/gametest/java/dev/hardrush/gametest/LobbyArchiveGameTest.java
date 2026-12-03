@@ -561,6 +561,9 @@ public final class LobbyArchiveGameTest {
             var click = (ClickEvent.Custom) ((StaticAction) button.action().orElseThrow()).value();
             test.assertTrue(click.id().getPath().startsWith(ArchiveIndexPages.ACTIONS + "/"), "An archive click: " + click.id());
             test.assertTrue(click.id().getNamespace().equals(DialogClicks.NAMESPACE), "In the mod's namespace");
+            // Vanilla's waiting screen ignores the clear that answers 关闭, leaving a five-second back button.
+            test.assertValueEqual(dialog.common().afterAction(), net.minecraft.server.dialog.DialogAction.NONE,
+                    "The archive list stays until the server answers");
             peer.player.connection.handleCustomClickAction(new ServerboundCustomClickActionPacket(click.id(), click.payload()));
         }
 

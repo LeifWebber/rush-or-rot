@@ -96,6 +96,8 @@ public final class RecordDeskGameTest {
                 test.assertFalse(hasObject(button.button().label()), "Button labels carry words only: " + button.button().label().getString());
             }
             test.assertTrue(sent.exitAction().flatMap(ActionButton::action).isPresent(), "Closing is a request the server answers");
+            // Vanilla's waiting screen ignores the clear that answers 关闭, leaving a five-second back button.
+            test.assertValueEqual(sent.common().afterAction(), DialogAction.NONE, "Page " + i + " stays until the server answers");
             test.assertValueEqual(sent.common().pause(), false, "The desk never pauses");
         }
 

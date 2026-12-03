@@ -44,9 +44,10 @@ import net.minecraft.server.dialog.body.PlainMessage;
  * directly. {@link RecordDesk} queries, routes the clicks and re-checks them; the click paths are listed there.
  *
  * <p>Heads are drawn only in the body: a button label is a plain vanilla button, so buttons carry words alone. Every
- * page but the round card waits for the server's answer; the card keeps itself open after a click instead
- * ({@link DialogAction#NONE}) because its rules button opens a web link, and the client returns from the link prompt to
- * whatever the click left behind.
+ * page keeps itself open after a click ({@link DialogAction#NONE}) until the server replaces it with the next page or
+ * clears it. Vanilla's waiting screen ({@code WAIT_FOR_RESPONSE}) would be wrong here: a clear does not close it, so
+ * "关闭" would strand the player on a back button that unlocks only after five seconds. The card's rules button opens
+ * a web link, and the client returns from the link prompt to the card as it was.
  */
 public final class RecordDeskPages {
     public static final int BOARD_PAGE = 10;
@@ -89,7 +90,7 @@ public final class RecordDeskPages {
         body.add(message(board));
         var buttons = List.of(button("完整榜单", "board/1", BUTTON), button("历届轮次", "rounds/1", BUTTON),
                 button("我的生涯", "career/" + viewer, BUTTON));
-        return dialog(TITLE, body, buttons, 3, DialogAction.WAIT_FOR_RESPONSE);
+        return dialog(TITLE, body, buttons, 3);
     }
 
     /** One page of the full board; {@code rows} may hold one more than a page, which only says another page follows. */
@@ -102,7 +103,7 @@ public final class RecordDeskPages {
         if (page > 1) buttons.add(button("上一页", "board/" + (page - 1), BUTTON));
         if (rows.size() > BOARD_PAGE) buttons.add(button("下一页", "board/" + (page + 1), BUTTON));
         buttons.add(button("返回首屏", "front", BUTTON));
-        return dialog("最快通关榜 · 第 " + page + " 页", List.of(message(lines)), buttons, 3, DialogAction.WAIT_FOR_RESPONSE);
+        return dialog("最快通关榜 · 第 " + page + " 页", List.of(message(lines)), buttons, 3);
     }
 
     /** One page of settled rounds, newest first; each round's button opens its card. */
@@ -119,7 +120,7 @@ public final class RecordDeskPages {
         buttons.add(button("返回首屏", "front", NUMBER_BUTTON));
         var body = List.<DialogBody>of(message(lines),
                 message(List.of(Component.literal("点下面的轮次查看成绩卡").withStyle(ChatFormatting.GRAY))));
-        return dialog("历届轮次 · 第 " + page + " 页", body, buttons, 4, DialogAction.WAIT_FOR_RESPONSE);
+        return dialog("历届轮次 · 第 " + page + " 页", body, buttons, 4);
     }
 
     /**
@@ -179,7 +180,7 @@ public final class RecordDeskPages {
                         Optional.of(new StaticAction(new ClickEvent.OpenUrl(RULES_URL)))),
                 button("返回历届轮次", "rounds/" + from, WIDE_BUTTON),
                 button("返回首屏", "front", WIDE_BUTTON));
-        return dialog("第 " + round.sequence() + " 轮成绩", body, buttons, 2, DialogAction.NONE);
+        return dialog("第 " + round.sequence() + " 轮成绩", body, buttons, 2);
     }
 
     /** One page of a round's roster; {@code rows} may hold one more than a page. */
@@ -196,8 +197,7 @@ public final class RecordDeskPages {
         if (rows.size() > ROSTER_PAGE) buttons.add(button("下一页", "roster/" + at + "/" + (page + 1), BUTTON));
         buttons.add(button("返回成绩卡", "card/" + at, BUTTON));
         buttons.add(button("返回首屏", "front", BUTTON));
-        return dialog("第 " + round.sequence() + " 轮全员名单 · 第 " + page + " 页", List.of(message(lines)), buttons, 2,
-                DialogAction.WAIT_FOR_RESPONSE);
+        return dialog("第 " + round.sequence() + " 轮全员名单 · 第 " + page + " 页", List.of(message(lines)), buttons, 2);
     }
 
     /**
@@ -218,20 +218,19 @@ public final class RecordDeskPages {
         }, () -> lines.add(Component.literal(self ? "你还没有打完过一轮，战绩会在第一轮结束后出现" : "还没有打完过一轮的记录")
                 .withStyle(ChatFormatting.GRAY)));
         String title = self ? "我的生涯" : SafeBookText.literal(name == null ? "这位玩家" : name, NAME_LENGTH) + " 的生涯";
-        return dialog(title, List.of(message(lines)), List.of(button("返回首屏", "front", BUTTON)), 1, DialogAction.WAIT_FOR_RESPONSE);
+        return dialog(title, List.of(message(lines)), List.of(button("返回首屏", "front", BUTTON)), 1);
     }
 
     /** A round that has no card (not settled yet, or gone). */
     public static MultiActionDialog missingRound(int from) {
         return dialog(TITLE, List.of(message(List.of(Component.literal("这一轮还没有结束，结束后再来看").withStyle(ChatFormatting.GRAY)))),
-                List.of(button("返回历届轮次", "rounds/" + from, BUTTON), button("返回首屏", "front", BUTTON)), 2,
-                DialogAction.WAIT_FOR_RESPONSE);
+                List.of(button("返回历届轮次", "rounds/" + from, BUTTON), button("返回首屏", "front", BUTTON)), 2);
     }
 
     /** The records could not be read just now; nothing was lost. */
     public static MultiActionDialog unavailable() {
         return dialog(TITLE, List.of(message(List.of(Component.literal("战绩台暂时查不到记录，稍后再试").withStyle(ChatFormatting.GRAY)))),
-                List.of(button("重试", "front", BUTTON)), 1, DialogAction.WAIT_FOR_RESPONSE);
+                List.of(button("重试", "front", BUTTON)), 1);
     }
 
     // ---- Pieces ---------------------------------------------------------------------------------------------------
@@ -293,12 +292,10 @@ public final class RecordDeskPages {
                 Optional.of(new StaticAction(DialogClicks.click(RecordDesk.ACTIONS, path))));
     }
 
-    /**
-     * Every page closes through a request the server answers with a clear: with no action the button would leave a
-     * waiting screen (or, on the card, nothing) behind.
-     */
-    private static MultiActionDialog dialog(String title, List<DialogBody> body, List<ActionButton> buttons, int columns, DialogAction after) {
-        var common = new CommonDialogData(Component.literal(title), Optional.of(Component.literal(TITLE)), true, false, after, body, List.of());
+    /** Every page closes through a request the server answers with a clear; the page stays until then. */
+    private static MultiActionDialog dialog(String title, List<DialogBody> body, List<ActionButton> buttons, int columns) {
+        var common = new CommonDialogData(Component.literal(title), Optional.of(Component.literal(TITLE)), true, false,
+                DialogAction.NONE, body, List.of());
         return new MultiActionDialog(common, buttons, Optional.of(button("关闭", "close", BUTTON)), columns);
     }
 

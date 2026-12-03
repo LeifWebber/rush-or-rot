@@ -76,10 +76,14 @@ public final class ArchiveIndexPages {
                 Optional.of(new StaticAction(DialogClicks.click(ACTIONS, path))));
     }
 
-    /** Every button is answered by the server, with a clear, another page, or the record desk. */
+    /**
+     * Every button is answered by the server, with a clear, another page, or the record desk; the page stays until then.
+     * Not {@code WAIT_FOR_RESPONSE}: vanilla's waiting screen ignores a clear, so "关闭" would leave the player waiting
+     * five seconds for its back button.
+     */
     private static MultiActionDialog dialog(String title, List<DialogBody> body, List<ActionButton> buttons) {
         var common = new CommonDialogData(Component.literal(title), Optional.of(Component.literal(TITLE)), true, false,
-                DialogAction.WAIT_FOR_RESPONSE, body, List.of());
+                DialogAction.NONE, body, List.of());
         return new MultiActionDialog(common, buttons, Optional.of(button("关闭", "close", NUMBER_BUTTON)), 4);
     }
 }

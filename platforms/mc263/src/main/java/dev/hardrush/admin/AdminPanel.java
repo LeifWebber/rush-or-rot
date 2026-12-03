@@ -11,6 +11,7 @@ import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundResult;
 import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.dialog.DialogClicks;
+import dev.hardrush.dialog.DialogStamps;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.round.RoundSession;
 import java.util.ArrayList;
@@ -51,6 +52,8 @@ public final class AdminPanel {
     private static final int BUTTON = 148;
     private static final int MAX_PLAYERS = 60;
     private static final int MAX_RECORDS = 10;
+    /** The panel stays open after a click, so each shown panel answers only its first click. */
+    private static final DialogStamps STAMPS = new DialogStamps(ACTIONS);
     private static AdminCommands commands;
     private static Function<MinecraftServer, RoundSession> sessions;
 
@@ -220,8 +223,12 @@ public final class AdminPanel {
 
     // ---- Clicks ---------------------------------------------------------------------------------------------------
 
-    private static void clicked(ServerPlayer player, String action, Optional<Tag> payload) {
-        // The client waits for every click's answer: anything that does not reopen a dialog closes it.
+    private static void clicked(ServerPlayer player, String path, Optional<Tag> payload) {
+        // A second click on the same panel, or a click on one already replaced, is dropped: the answer to the first
+        // click replaces the panel anyway. Anything accepted that does not reopen a dialog closes it.
+        var accepted = STAMPS.accept(player, path);
+        if (accepted.isEmpty()) return;
+        String action = accepted.get();
         if (commands == null || !admin(player)) { clear(player); return; }
         var source = player.createCommandSourceStack();
         var values = payload.filter(CompoundTag.class::isInstance).map(CompoundTag.class::cast).orElseGet(CompoundTag::new);
@@ -282,19 +289,21 @@ public final class AdminPanel {
 
     private static MultiActionDialog dialog(String title, List<String> lines, List<Input> inputs, List<ActionButton> buttons) {
         var body = Component.literal(String.join("\n", lines));
+        // Not WAIT_FOR_RESPONSE: vanilla's waiting screen ignores the clear that answers 关闭, leaving a back button
+        // that unlocks only after five seconds. The panel stays until the server replaces or clears it instead.
         var common = new CommonDialogData(Component.literal(title), Optional.of(Component.literal("HardRush 管理")), true, false,
-                DialogAction.WAIT_FOR_RESPONSE, List.of(new PlainMessage(body, WIDTH)), inputs);
-        // Every button waits for an answer, so closing is a request too: the server answers with a clear.
-        var close = button("关闭", "close");
+                DialogAction.NONE, List.of(new PlainMessage(body, WIDTH)), inputs);
+        var close = button("关闭", DialogStamps.CLOSE);
         return new MultiActionDialog(common, buttons, Optional.of(close), 2);
     }
 
     private static void clear(ServerPlayer player) {
+        STAMPS.forget(player);
         player.connection.send(net.minecraft.network.protocol.common.ClientboundClearDialogPacket.INSTANCE);
     }
 
     private static void send(ServerPlayer player, MultiActionDialog dialog) {
-        player.connection.send(new ClientboundShowDialogPacket(Holder.direct(dialog)));
+        player.connection.send(new ClientboundShowDialogPacket(Holder.direct(STAMPS.stamp(player, dialog))));
     }
 
     /** Every button sends the dialog's inputs along; the handler reads only the ones it needs. */
