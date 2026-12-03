@@ -941,7 +941,7 @@ public final class LobbyRuntimeGameTest {
             test.assertValueEqual(MonsterRoles.nativeModel(monster.player).getType(), form.type, "The form drives the real native body");
             String key = kind.name().toLowerCase(java.util.Locale.ROOT);
             var values = round().rules().combatValues();
-            test.assertValueEqual((double)monster.player.getMaxHealth(), values.get(key + ".maxHealth"), "Formal health comes from the immutable round rules");
+            test.assertValueEqual((double)monster.player.getMaxHealth(), values.get(key + ".maxHealth") * form.maxHealthScale, "Formal health comes from the immutable round rules");
             double movement = values.get(key + ".movementAttribute");
             test.assertTrue(Math.abs(monster.player.getAttributeValue(Attributes.MOVEMENT_SPEED) - movement * movement) < .00001,
                     "Formal movement translates the saved native attribute to player input");
