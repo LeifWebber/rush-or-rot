@@ -216,7 +216,7 @@ public final class WorldPreparationGameTest {
                     org.slf4j.LoggerFactory.getLogger("hardrush-round-world-test").info("Round world initial preparation metrics: {}", bundle.metrics());
                     building[0] = bundle.spawn().offset(3, 0, 3);
                     overworld.setBlockAndUpdate(building[0], Blocks.CHEST.defaultBlockState());
-                    var player = test.makeMockServerPlayerInLevel();
+                    var player = TestClient.mockPlayer(test);
                     try {
                         for (var level : initialLevels) {
                             player.teleportTo(level, bundle.spawn().getX() + .5, bundle.spawn().getY(), bundle.spawn().getZ() + .5,

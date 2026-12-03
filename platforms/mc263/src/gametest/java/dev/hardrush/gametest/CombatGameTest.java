@@ -39,7 +39,7 @@ public final class CombatGameTest {
     @GameTest(maxTicks=24000)
     public void actualFirstDragonAttackCommitsOneTerminalAndItsEvidence(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         java.nio.file.Path database;
         try {
             var root = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).toRealPath()
@@ -208,7 +208,7 @@ public final class CombatGameTest {
 
     @GameTest(maxTicks=100)
     public void terminalCaptureFinishesItsBatchThenSealsNativeCombat(GameTestHelper test) {
-        var level = test.getLevel(); var server = level.getServer(); var player = test.makeMockServerPlayerInLevel();
+        var level = test.getLevel(); var server = level.getServer(); var player = TestClient.mockPlayer(test);
         var round = UUID.randomUUID(); var events = new ArrayList<CombatEvent>();
         var frozen = new boolean[]{false}; var terminalBatch = new UUID[1]; var closed = new ArrayList<UUID>();
         var access = new CombatRuntime.RoundAccess() {
@@ -309,7 +309,7 @@ public final class CombatGameTest {
 
     @GameTest(maxTicks=100)
     public void removedShooterKeepsAnActualHumanArrow(GameTestHelper test) {
-        var level = test.getLevel(); var server = level.getServer(); var player = test.makeMockServerPlayerInLevel();
+        var level = test.getLevel(); var server = level.getServer(); var player = TestClient.mockPlayer(test);
         var round = UUID.randomUUID(); var events = new ArrayList<CombatEvent>();
         var access = new CombatRuntime.RoundAccess() {
             @Override public Optional<UUID> roundOf(ServerLevel any) { return Optional.of(round); }
@@ -337,7 +337,7 @@ public final class CombatGameTest {
     @GameTest(maxTicks=100)
     public void creationSnapshotsAndNativeDamageStayCausal(GameTestHelper test) {
         var level = test.getLevel(); var server = level.getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var round = new UUID[]{UUID.randomUUID()};
         var identity = new ParticipantRole[]{ParticipantRole.HUMAN_ACTIVE};
         var events = new ArrayList<CombatEvent>();
@@ -456,7 +456,7 @@ public final class CombatGameTest {
 
     @GameTest(maxTicks=3000)
     public void bedAndAnchorUseCaptureTheActualInteractor(GameTestHelper test) {
-        var server = test.getLevel().getServer(); var player = test.makeMockServerPlayerInLevel();
+        var server = test.getLevel().getServer(); var player = TestClient.mockPlayer(test);
         var id = UUID.randomUUID(); var events = new ArrayList<CombatEvent>();
         var looks = new ArrayList<Optional<dev.hardrush.core.record.FinisherLook>>();
         var access = new CombatRuntime.RoundAccess() {

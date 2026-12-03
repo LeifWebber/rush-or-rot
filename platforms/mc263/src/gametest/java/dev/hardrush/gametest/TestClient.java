@@ -224,9 +224,11 @@ public final class TestClient implements AutoCloseable {
     }
 
     /**
-     * The test player of a GameTest that needs nothing from the client: a fixture-only player placed into the test's
-     * level, which leaves once the test has ended. Every GameTest creates its players through {@link TestClient}, never
-     * through vanilla's mock players, so a change in how the game makes test players is answered here alone.
+     * A connected player for a GameTest that needs nothing from its client: a fixture-only player placed into the test's
+     * level, which leaves once the test has ended. Its client behaves as every other here does: the player's own body
+     * ticks and teleports are accepted. GameTests that need a joined {@link ServerPlayer} create it through
+     * {@link TestClient}, never through vanilla's mock server players, so a change in how the game makes them is answered
+     * here alone.
      */
     public static ServerPlayer mockPlayer(GameTestHelper test) {
         return named(test.getLevel().getServer(), "Mock").place(test);
@@ -237,9 +239,9 @@ public final class TestClient implements AutoCloseable {
      * however it ended, the client {@linkplain #close() leaves} unless it already has.
      */
     public ServerPlayer place(GameTestHelper test) {
-        var player = place(test.getLevel());
+        // Registered first, so a placement that fails halfway still leaves.
         TestTeardown.atEnd(test, this::close);
-        return player;
+        return place(test.getLevel());
     }
 
     /** Places a fixture-only player into {@code level}, outside HardRush's player profiles. */

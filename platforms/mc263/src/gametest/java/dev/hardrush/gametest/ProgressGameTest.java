@@ -1,5 +1,6 @@
 package dev.hardrush.gametest;
 
+import dev.hardrush.player.NativeRespawn;
 import dev.hardrush.HardRushProperties;
 import dev.hardrush.core.record.ProgressWrite;
 import dev.hardrush.monster.MonsterRoles;
@@ -25,7 +26,7 @@ public final class ProgressGameTest {
     @GameTest(maxTicks = 100)
     public void monsterFormsCannotAdvanceCriteriaAndHumanProgressResumesAfterClearing(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var completed = server.getAdvancements().get(Identifier.parse("minecraft:story/mine_stone"));
         var challenge = server.getAdvancements().get(Identifier.parse("minecraft:adventure/adventuring_time"));
         var criteria = challenge.value().criteria().keySet().stream().sorted().toList();
@@ -71,7 +72,7 @@ public final class ProgressGameTest {
     @GameTest(maxTicks = 100)
     public void nativeEndEntryGrantsAdvancementOnlyAfterLeavingMonsterForm(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var end = server.getLevel(Level.END);
         var holder = server.getAdvancements().get(Identifier.parse("minecraft:story/enter_the_end"));
         var origin = player.position();
@@ -100,7 +101,7 @@ public final class ProgressGameTest {
     @GameTest(maxTicks = 100)
     public void onlyTheFinalNativeCriterionRecordsTheDisplayAdvancement(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var writes = new ArrayList<ProgressWrite>();
         var context = new ProgressRuntime.Context(UUID.randomUUID(), 10);
         try (var ignored = dev.hardrush.gametest.RuntimeFixtures.progress(server,
@@ -138,7 +139,7 @@ public final class ProgressGameTest {
         // Profile quarantine is deliberately disabled with competition mode; the enabled suite exercises this gate.
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var writes = new ArrayList<ProgressWrite>();
         var context = new ProgressRuntime.Context(UUID.randomUUID(), 20);
         var live = new boolean[]{true};
@@ -178,7 +179,7 @@ public final class ProgressGameTest {
     @GameTest(maxTicks = 100)
     public void nativeEndTransitionCountsOneUuidAndKeepsItAfterLeavingAndDeath(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = new ServerPlayer[]{test.makeMockServerPlayerInLevel()};
+        var player = new ServerPlayer[]{TestClient.mockPlayer(test)};
         var identity = player[0].getUUID();
         var writes = new ArrayList<ProgressWrite>();
         var context = new ProgressRuntime.Context(UUID.randomUUID(), 30);
@@ -195,7 +196,7 @@ public final class ProgressGameTest {
             var dead = player[0];
             dead.setHealth(0);
             dead.die(dead.damageSources().genericKill());
-            player[0] = server.getPlayerList().respawn(dead, false, net.minecraft.world.entity.Entity.RemovalReason.KILLED);
+            player[0] = NativeRespawn.respawn(dead);
             test.assertTrue(player[0] != dead && player[0].getUUID().equals(identity), "Native death respawn replaces the object while retaining the UUID");
             ProgressRuntime.tick(server);
             player[0].teleport(new TeleportTransition(end, new Vec3(.5, 128, .5), Vec3.ZERO, 0, 0, TeleportTransition.DO_NOTHING));

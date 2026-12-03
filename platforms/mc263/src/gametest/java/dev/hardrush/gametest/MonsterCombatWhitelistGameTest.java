@@ -257,7 +257,7 @@ public final class MonsterCombatWhitelistGameTest {
             human.setDeltaMovement(Vec3.ZERO);
         }
         ServerPlayer player(int x, ParticipantRole role) {
-            var player = test.makeMockServerPlayerInLevel(); players.add(player);
+            var player = TestClient.mockPlayer(test); players.add(player);
             player.setGameMode(GameType.SURVIVAL); player.getAbilities().invulnerable = false; player.setHealth(20);
             player.setPosRaw(center.x + x, center.y, center.z);
             player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());

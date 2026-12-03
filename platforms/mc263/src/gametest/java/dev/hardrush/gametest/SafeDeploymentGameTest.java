@@ -381,7 +381,7 @@ public final class SafeDeploymentGameTest {
         int chunkX = ((int)target.x) >> 4, chunkZ = ((int)target.z) >> 4;
         test.assertTrue(level.getChunkSource().getChunkNow(chunkX, chunkZ) == null, "The test destination starts unloaded");
         var clock = new AtomicLong();
-        var search = new SafeDeployment.Search(level, test.makeMockServerPlayerInLevel(), MonsterRole.ZOMBIE,
+        var search = new SafeDeployment.Search(level, TestClient.mockPlayer(test), MonsterRole.ZOMBIE,
                 SafeDeployment.Quarry.standing(target), List.of(target), fixedRandom(), clock::get);
         var result = complete(search, clock);
         test.assertValueEqual(result.status(), SafeDeployment.Status.FAILED, "Unloaded terrain fails closed");
@@ -453,7 +453,7 @@ public final class SafeDeploymentGameTest {
         }
         private Fixture(GameTestHelper test, ServerLevel level, int y, TestArenas.Arena.Spec spec, int feetX) {
             this.level = java.util.Objects.requireNonNull(level);
-            hunter = test.makeMockServerPlayerInLevel();
+            hunter = TestClient.mockPlayer(test);
             feet = TestArenas.claim(test, level, spec.height(BELOW + 13).floor(y - BELOW - 1, null)).pos(feetX, BELOW, 0);
             target = Vec3.atBottomCenterOf(feet);
         }

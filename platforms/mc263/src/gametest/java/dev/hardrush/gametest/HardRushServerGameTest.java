@@ -77,7 +77,7 @@ public final class HardRushServerGameTest {
 
     @GameTest(maxTicks = 100)
     public void disguisePreservesEquipment(GameTestHelper test) {
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         try {
             for (String kind : new String[]{"zombie", "skeleton", "creeper"}) {
                 MonsterDisguise.apply(player, kind);

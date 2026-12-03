@@ -1,5 +1,6 @@
 package dev.hardrush.gametest;
 
+import dev.hardrush.player.NativeRespawn;
 import dev.hardrush.development.world.DevelopmentWorlds;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.advancements.predicates.LocationPredicate;
@@ -82,7 +83,7 @@ public final class HardRushWorldBoundaryGameTest {
 
     @GameTest(maxTicks = 1200)
     public void pearlsAndMountedEntitiesStayInRound(GameTestHelper test) {
-        ServerPlayer player = test.makeMockServerPlayerInLevel();
+        ServerPlayer player = TestClient.mockPlayer(test);
         Entity vehicle = null;
         try {
             for (var semantic : java.util.List.of(Level.OVERWORLD, Level.NETHER, Level.END)) {
@@ -125,7 +126,7 @@ public final class HardRushWorldBoundaryGameTest {
 
     @GameTest(maxTicks = 1200)
     public void sameUuidReconnectRestoresRoundState(GameTestHelper test) {
-        ServerPlayer player = test.makeMockServerPlayerInLevel();
+        ServerPlayer player = TestClient.mockPlayer(test);
         GameProfile profile = player.getGameProfile();
         ServerLevel nether = roundLevel(test, Level.NETHER);
         Vec3 position = new Vec3(96.5, 100, 96.5);
@@ -162,7 +163,7 @@ public final class HardRushWorldBoundaryGameTest {
     @GameTest(maxTicks = 1800)
     public void ordinaryDragonDeathAndCrystalRespawnStayInRound(GameTestHelper test) {
         ServerLevel end = roundLevel(test, Level.END);
-        ServerPlayer player = test.makeMockServerPlayerInLevel();
+        ServerPlayer player = TestClient.mockPlayer(test);
         move(player, end, new Vec3(0.5, 128, 0.5));
         var originalFight = end.getDragonFight();
         BlockPos portal = new BlockPos(0, 64, 0);
@@ -357,7 +358,7 @@ public final class HardRushWorldBoundaryGameTest {
 
     @GameTest(maxTicks = 1200)
     public void vanillaDimensionAdvancementsInRound(GameTestHelper test) {
-        ServerPlayer player = test.makeMockServerPlayerInLevel();
+        ServerPlayer player = TestClient.mockPlayer(test);
         try {
             move(player, roundLevel(test, Level.OVERWORLD), new Vec3(0.5, 200, 0.5));
             move(player, roundLevel(test, Level.NETHER), new Vec3(0.5, 100, 0.5));
@@ -386,7 +387,7 @@ public final class HardRushWorldBoundaryGameTest {
         overworld.setBlockAndUpdate(bed.west(), Blocks.BED.pick(DyeColor.RED).defaultBlockState()
                 .setValue(AbstractBedBlock.FACING, Direction.EAST).setValue(AbstractBedBlock.PART, BedPart.FOOT));
         nether.setBlockAndUpdate(anchor, Blocks.RESPAWN_ANCHOR.defaultBlockState().setValue(RespawnAnchorBlock.CHARGE, 2));
-        ServerPlayer player = test.makeMockServerPlayerInLevel();
+        ServerPlayer player = TestClient.mockPlayer(test);
         try {
             move(player, end, new Vec3(100.5, 80, 0.5));
             spawnAt(player, overworld, bed);
@@ -417,7 +418,7 @@ public final class HardRushWorldBoundaryGameTest {
 
             player.setRespawnPosition(null, false);
             player.die(player.damageSources().genericKill());
-            player = test.getLevel().getServer().getPlayerList().respawn(player, false, Entity.RemovalReason.KILLED);
+            player = NativeRespawn.respawn(player);
             test.assertTrue(player.level() == overworld && player.isAlive(), "Actual player death/respawn stays in round");
         } finally {
             remove(player);
@@ -437,7 +438,7 @@ public final class HardRushWorldBoundaryGameTest {
                 .floor(99, Blocks.STONE.defaultBlockState()).loadedOnly());
         BlockPos anchor = arena.origin();
         vanillaNether.setBlockAndUpdate(anchor, Blocks.RESPAWN_ANCHOR.defaultBlockState().setValue(RespawnAnchorBlock.CHARGE, 2));
-        ServerPlayer player = test.makeMockServerPlayerInLevel();
+        ServerPlayer player = TestClient.mockPlayer(test);
         try {
             move(player, round, new Vec3(100.5, 80, 0.5));
             spawnAt(player, vanillaNether, anchor);

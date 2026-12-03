@@ -31,10 +31,10 @@ public final class MeleeProvenanceGameTest {
     @GameTest(maxTicks = 100)
     public void spearAndMaceHitsCreditTheirHumanLikeASword(GameTestHelper test) {
         var level = test.getLevel(); var server = level.getServer();
-        var attacker = test.makeMockServerPlayerInLevel();
-        var jabbed = test.makeMockServerPlayerInLevel();
-        var charged = test.makeMockServerPlayerInLevel();
-        var smashed = test.makeMockServerPlayerInLevel();
+        var attacker = TestClient.mockPlayer(test);
+        var jabbed = TestClient.mockPlayer(test);
+        var charged = TestClient.mockPlayer(test);
+        var smashed = TestClient.mockPlayer(test);
         var everyone = List.of(attacker, jabbed, charged, smashed);
         var humans = new HashSet<UUID>(); everyone.forEach(p -> humans.add(p.getUUID()));
         var round = UUID.randomUUID(); var events = new ArrayList<CombatEvent>(); var frozen = new boolean[1];

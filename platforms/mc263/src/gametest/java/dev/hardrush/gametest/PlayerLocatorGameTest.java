@@ -132,7 +132,7 @@ public final class PlayerLocatorGameTest {
         final ServerPlayer player;
         final Capture capture;
         Actor(GameTestHelper test, TestArenas.Arena arena, int dx) {
-            player = test.makeMockServerPlayerInLevel();
+            player = TestClient.mockPlayer(test);
             capture = new Capture(player);
             player.snapTo(Vec3.atLowerCornerOf(arena.pos(dx, 0, 0)));
             player.setChunkTrackingView(ChunkTrackingView.of(player.chunkPosition(), 4));

@@ -1,5 +1,6 @@
 package dev.hardrush.gametest;
 
+import dev.hardrush.player.NativeRespawn;
 import dev.hardrush.HardRushProperties;
 import com.mojang.authlib.GameProfile;
 import dev.hardrush.core.config.GameMode;
@@ -62,7 +63,7 @@ public final class PlayerProfileGameTest {
     private static void celebrationBody(GameTestHelper test, CelebrationBody kind) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var body = new ServerPlayer[]{player};
         var position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(2, 3, 2)));
         fixtureStanding(test, position);
@@ -147,7 +148,7 @@ public final class PlayerProfileGameTest {
     private static void recoverPersistedReset(GameTestHelper test, ProfileJournal.Phase phase) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(1, 2, 1)));
         fixtureStanding(test, position);
         var root = server.getWorldPath(LevelResource.ROOT).resolve("hardrush/profile-tests/" + UUID.randomUUID());
@@ -203,7 +204,7 @@ public final class PlayerProfileGameTest {
     public void preparedConversionWithoutTargetSnapshotRetainsQuarantineAndOldInventory(GameTestHelper test) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(1, 2, 1)));
         fixtureStanding(test, position);
         var root = server.getWorldPath(LevelResource.ROOT).resolve("hardrush/profile-tests/" + UUID.randomUUID());
@@ -267,7 +268,7 @@ public final class PlayerProfileGameTest {
     public void connectedSuspensionMovesNativePlayerMembershipBeforeWorldRelease(GameTestHelper test) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var previous = server.getLevel(net.minecraft.world.level.Level.NETHER);
         var position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(1, 2, 1)));
         fixtureStanding(test, position);
@@ -295,7 +296,7 @@ public final class PlayerProfileGameTest {
     public void shutdownRejectsAProfileWriteFailureBeforeItsMainThreadCallback(GameTestHelper test) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(1, 2, 1)));
         fixtureStanding(test, position);
         var root = server.getWorldPath(LevelResource.ROOT).resolve("hardrush/profile-tests/" + UUID.randomUUID());
@@ -329,7 +330,7 @@ public final class PlayerProfileGameTest {
     public void celebrationReconnectRestoresOneSuspensionAndClosesTheOldContainer(GameTestHelper test) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var lobby = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(1, 2, 1)));
         var position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(4, 2, 4)));
         fixtureStanding(test, position);
@@ -387,7 +388,7 @@ public final class PlayerProfileGameTest {
     public void resetSuspensionReconnectAndThreeOfflineRounds(GameTestHelper test) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var lobbyPosition = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(1, 2, 1)));
         fixtureStanding(test, lobbyPosition);
         var spawnPosition = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(4, 2, 4)));
@@ -511,7 +512,7 @@ public final class PlayerProfileGameTest {
     public void suspendedStopRestoresLatestStateInsteadOfOlderVanillaFile(GameTestHelper test) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(2, 2, 2)));
         fixtureStanding(test, position);
         var root = server.getWorldPath(LevelResource.ROOT).resolve("hardrush/profile-tests/" + UUID.randomUUID());
@@ -555,7 +556,7 @@ public final class PlayerProfileGameTest {
     public void campBookSurvivesReconnectAndReentry(GameTestHelper test) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(2, 2, 2)));
         fixtureStanding(test, position);
         var profiles = new PlayerProfiles(server, server.getWorldPath(LevelResource.ROOT)
@@ -938,7 +939,7 @@ public final class PlayerProfileGameTest {
         BookFixture(GameTestHelper test, GameMode mode) {
             this.test = test;
             var server = test.getLevel().getServer();
-            player = test.makeMockServerPlayerInLevel();
+            player = TestClient.mockPlayer(test);
             position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(2, 2, 2)));
             fixtureStanding(test, position);
             root = server.getWorldPath(LevelResource.ROOT).resolve("hardrush/profile-tests/" + UUID.randomUUID());
@@ -996,7 +997,7 @@ public final class PlayerProfileGameTest {
     public void normalRespawnWaitsForCommittedLifeAndKeepsVanillaDestination(GameTestHelper test) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = new ServerPlayer[]{test.makeMockServerPlayerInLevel()};
+        var player = new ServerPlayer[]{TestClient.mockPlayer(test)};
         var position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(2, 2, 2)));
         fixtureStanding(test, position);
         var profiles = new PlayerProfiles(server, server.getWorldPath(LevelResource.ROOT)
@@ -1014,7 +1015,7 @@ public final class PlayerProfileGameTest {
                     player[0].setRespawnPosition(new ServerPlayer.RespawnConfig(LevelData.RespawnData.of(
                             test.getLevel().dimension(), test.absolutePos(new net.minecraft.core.BlockPos(2, 2, 2)), 0, 0), true), false);
                     var previous = player[0];
-                    player[0] = server.getPlayerList().respawn(previous, false, net.minecraft.world.entity.Entity.RemovalReason.KILLED);
+                    player[0] = NativeRespawn.respawn(previous);
                     destination[0] = player[0].position();
                     profiles.onRespawn(previous, player[0], life(initial, ParticipantRole.HUMAN_RESPAWNING, 1, false));
                     test.assertTrue(PlayerProfiles.isLocked(player[0]), "Native respawn remains isolated before replacement life commits");
@@ -1045,7 +1046,7 @@ public final class PlayerProfileGameTest {
     public void deadHumanReconnectAllowsOnlyNativeRespawnThenWaitsForNewLife(GameTestHelper test) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = new ServerPlayer[]{test.makeMockServerPlayerInLevel()};
+        var player = new ServerPlayer[]{TestClient.mockPlayer(test)};
         var position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(2, 2, 2)));
         fixtureStanding(test, position);
         var profiles = new PlayerProfiles(server, server.getWorldPath(LevelResource.ROOT)
@@ -1095,7 +1096,7 @@ public final class PlayerProfileGameTest {
     public void persistedNativeNewbornFinishesExistingLifeWithoutRespawningAgain(GameTestHelper test) {
         if (!HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var server = test.getLevel().getServer();
-        var player = new ServerPlayer[]{test.makeMockServerPlayerInLevel()};
+        var player = new ServerPlayer[]{TestClient.mockPlayer(test)};
         var position = Vec3.atBottomCenterOf(test.absolutePos(new net.minecraft.core.BlockPos(2, 2, 2)));
         fixtureStanding(test, position);
         var root = server.getWorldPath(LevelResource.ROOT).resolve("hardrush/profile-tests/" + UUID.randomUUID());
@@ -1110,7 +1111,7 @@ public final class PlayerProfileGameTest {
                 .thenExecute(() -> {
                     test.assertTrue(profiles[0].admit(player[0], initial, test.getLevel(), position, level -> level == test.getLevel()), "Initial human admitted");
                     var previous = player[0];
-                    player[0] = server.getPlayerList().respawn(previous, false, net.minecraft.world.entity.Entity.RemovalReason.KILLED);
+                    player[0] = NativeRespawn.respawn(previous);
                     bornPosition[0] = player[0].position();
                     profiles[0].onRespawn(previous, player[0], dead);
                 })
