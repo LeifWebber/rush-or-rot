@@ -39,14 +39,15 @@ public final class MonsterCombatWhitelistGameTest {
     @GameTest(maxTicks=200)
     public void roundsHeldSideBySideAnswerOnlyForTheirOwnAndCloseInAnyOrder(GameTestHelper test) {
         // Tests running together on one server each hold a formal round across ticks; none may replace another's.
-        try (var a = new Fixture(test); var b = new Fixture(test)) {
-            var first = a.formal(); var second = b.formal();
+        // Closing early inside is safe: a round closes once, and the resources only make sure nothing outlives the test.
+        try (var a = new Fixture(test); var b = new Fixture(test); var first = a.formal(); var second = b.formal()) {
             var modelA = a.model(); var modelB = b.model();
             test.assertTrue(MonsterCombatRuntime.source(modelA).orElseThrow().roundId().equals(a.round)
                     && MonsterCombatRuntime.source(modelB).orElseThrow().roundId().equals(b.round), "Each body is stamped in its own round");
             test.assertFalse(MonsterCombatRuntime.reject(modelA, a.human), "The earlier round still fights after a later one opens");
             test.assertFalse(MonsterCombatRuntime.reject(modelB, b.human), "The later round fights");
             test.assertTrue(MonsterCombatRuntime.reject(modelA, b.human), "A body never reaches a human of another round");
+            test.assertTrue(MonsterCombatRuntime.formalMonsterPlayer(a.owner), "An open round lists its monsters");
             first.close();
             test.assertTrue(MonsterCombatRuntime.reject(modelA, a.human), "A closed round no longer admits its bodies");
             test.assertFalse(MonsterCombatRuntime.formalMonsterPlayer(a.owner), "A closed round no longer lists its monsters");

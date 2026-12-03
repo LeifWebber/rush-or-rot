@@ -39,7 +39,7 @@ public final class MonsterCombatRuntime {
      * Binds a further round beside the server's own until the scope closes. Every query is asked of the round it
      * concerns (the one listing the acting player, or the one a frozen source was stamped in), never of "the" round,
      * so isolated rounds held side by side, such as GameTests running together on one server, cannot see or replace
-     * each other.
+     * each other. A server's own round is always bound with {@link #configure}; this is for isolated fixtures.
      */
     public static Scope bind(MinecraftServer server, Access access) {
         Objects.requireNonNull(access);
@@ -54,7 +54,7 @@ public final class MonsterCombatRuntime {
     private static List<Bound> rounds(MinecraftServer server) {
         var bound = new ArrayList<Bound>();
         var beside = BESIDE.get(server);
-        if (beside != null) for (var access : List.copyOf(beside)) access.snapshot().ifPresent(round -> bound.add(new Bound(access, round)));
+        if (beside != null) for (var access : beside) access.snapshot().ifPresent(round -> bound.add(new Bound(access, round)));
         var own = BINDINGS.get(server);
         if (own != null) own.snapshot().ifPresent(round -> bound.add(new Bound(own, round)));
         return bound;
