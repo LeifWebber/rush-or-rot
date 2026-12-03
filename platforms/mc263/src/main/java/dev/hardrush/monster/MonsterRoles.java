@@ -624,6 +624,8 @@ public final class MonsterRoles {
     }
     private static void syncNativeContext(ServerPlayer player, Role role) {
         role.model.snapTo(player.position()); role.model.setYRot(player.getYRot()); role.model.setXRot(player.getXRot());
+        // A spear's scans run along the head (ProjectileUtil.getHitEntitiesAlong: getHeadLookAngle), not the body's yaw.
+        role.model.setYHeadRot(player.getYHeadRot()); role.model.setYBodyRot(player.yBodyRot);
         role.model.setHealth(Math.min(player.getHealth(), role.model.getMaxHealth()));
         role.model.setRemainingFireTicks(player.getRemainingFireTicks());
         ((MonsterEntityAccessor) role.model).hardrush$updateFluidInteraction();
