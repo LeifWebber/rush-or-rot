@@ -450,7 +450,16 @@ public final class ServerRestartRegression implements ModInitializer {
             waitFor("one recovered revival restores challenge", () -> idle()&&round().phase()==RoundPhase.RUNNING
                     &&round().participants().get(a.profile.id()).lifeSequence()==2&&!PlayerProfiles.isLocked(a.player));
             act("no repeated qualification consumption", () -> {
-                require(!round().participants().get(a.profile.id()).revivalEntitled()&&a.player.getInventory().isEmpty(),"one empty new human life");
+                var life=round().participants().get(a.profile.id());
+                require(!life.revivalEntitled(),"the qualification is consumed once");
+                // The revived body carries the head of the last human it hunted, and nothing else.
+                var carried=life.trophies().carriedBy(life.lifeSequence());
+                require(carried.size()==1&&carried.getFirst().victim().equals(b.profile.id()),"the new life carries exactly the hunted human's head: "+carried);
+                var head=dev.hardrush.revival.TrophyHead.item(carried.getFirst(),server.registryAccess());
+                var inventory=a.player.getInventory();var held=new ArrayList<ItemStack>();
+                for(int slot=0;slot<inventory.getContainerSize();slot++)if(!inventory.getItem(slot).isEmpty())held.add(inventory.getItem(slot));
+                require(held.size()==1&&held.getFirst().getCount()==1&&ItemStack.isSameItemSameComponents(held.getFirst(),head),
+                        "the new human life holds only the victim's head: "+held);
                 details.addProperty("rescueRemainderPreserved",true);details.addProperty("singleRevivalAfterRestart",true);stop();
             });
         }
