@@ -89,7 +89,8 @@ public final class RuleBookText {
                     + "人类戴上玩家头颅，别人的定位栏上就看不到他。");
             pages.add("救场\n\n所有人类阵亡后进入 " + seconds(RoundEngine.rescueMillis(rules))
                     + " 秒救场：有图腾的怪物可以复生"
-                    + (MonsterCoins.enabled(rules) ? "（女巫有货时也能找她换）" : "") + "，也可以从集结区加入。");
+                    + (MonsterCoins.enabled(rules) ? "（女巫有货时也能找她换）" : "")
+                    + "，出击中的怪物可以去捡地上的图腾，也可以从集结区加入。");
         }
         pages.add("结局\n\n通关后所有人到末地为胜者庆祝，最长 " + seconds(RoundEngine.successCelebrationMillis(rules))
                 + " 秒，胜者跳进末地传送门即结束。\n\n历届战绩在战绩台查看。");

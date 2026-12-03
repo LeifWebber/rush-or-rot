@@ -49,7 +49,7 @@ class RuleBookTextTest {
         assertTrue(page.contains("人类带着图腾时获得幸运，击杀掉落如同抢夺。"), page);
         assertTrue(page.contains("地上的图腾 15 分钟没人捡就回到营地，附近有人时多等一会儿。累计消费满 250 币的怪物可以找女巫换。"), page);
         assertEquals(hardcore.indexOf(page(hardcore, "复生")) + 1, hardcore.indexOf(page), "Right after the revival page");
-        assertTrue(page(hardcore, "救场").contains("有图腾的怪物可以复生（女巫有货时也能找她换），也可以从集结区加入。"));
+        assertTrue(page(hardcore, "救场").contains("有图腾的怪物可以复生（女巫有货时也能找她换），出击中的怪物可以去捡地上的图腾，也可以从集结区加入。"));
 
         var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
         values.put("totem.expireMillis", 30_000.0);

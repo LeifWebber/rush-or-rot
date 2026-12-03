@@ -1,5 +1,7 @@
 package dev.hardrush.core.round;
 
+import java.util.Collection;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -58,6 +60,18 @@ public record LooseTotem(UUID victim, int victimLife, Source source, Optional<UU
     /** The same totem, now lying at {@code place} ({@link RoundEngine#proposeLooseTotemMoved}). */
     public LooseTotem movedTo(TotemPlace place) {
         return new LooseTotem(victim, victimLife, source, killer, droppedAtChallengeNanos, place, attendedAtChallengeNanos);
+    }
+
+    /**
+     * Whether a totem on the ground can still put a human back in a race whose last human is gone: one of {@code
+     * registered} lies there, and an online monster of {@code players} is out on a sortie, the only ones who can walk to
+     * it and take it ({@link RoundEngine#proposeLooseTotemPickup}). A monster in the camp does not count: it sets out
+     * only onto a living human, and there is none. How far the totem lies is not judged; the rescue's deadline is.
+     */
+    public static boolean rescueInReach(Map<UUID, LooseTotem> registered, Collection<Participant> players) {
+        Objects.requireNonNull(registered); Objects.requireNonNull(players);
+        return !registered.isEmpty()
+                && players.stream().anyMatch(p -> p.role() == ParticipantRole.MONSTER_DEPLOYED && p.online());
     }
 
     /**
