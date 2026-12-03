@@ -235,7 +235,6 @@ public final class CombatGameTest {
             player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
             player.setPermanentlyInvulnerable(false);
             player.setInvulnerableTime(0);
-            player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
             test.assertTrue(player.connection.hasClientLoaded(), "Native client-loaded admission is complete before the fixture applies damage");
             // A native dragon death occurs midway through this explosion batch; later victims must still be processed.
             try (var batch = CombatRuntime.explosion(level, null)) {

@@ -278,7 +278,6 @@ public final class ProtectionGameTest {
             var player = TestClient.mockPlayer(test); players.add(player);
             player.setGameMode(GameType.SURVIVAL); player.getAbilities().invulnerable = false; player.setHealth(20);
             player.setPosRaw(center.x+x, center.y, center.z);
-            player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
             return player;
         }
         dev.hardrush.gametest.RuntimeFixtures.Scope empty() {
