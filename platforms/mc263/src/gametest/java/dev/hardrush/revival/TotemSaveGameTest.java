@@ -379,6 +379,7 @@ public final class TotemSaveGameTest {
         java.nio.file.Path directory;
         RoundSession session;
         Difficulty difficulty;
+        dev.hardrush.combat.MonsterCombatRuntime.Scope monsterCombat;
 
         Harness(Fixture f) { this.f = f; }
 
@@ -449,7 +450,7 @@ public final class TotemSaveGameTest {
                 }
             });
             // The deployed monster's model may only hit within its own running round.
-            dev.hardrush.combat.MonsterCombatRuntime.configure(server, new dev.hardrush.combat.MonsterCombatRuntime.Access() {
+            monsterCombat = dev.hardrush.gametest.RuntimeFixtures.monsterCombat(server, new dev.hardrush.combat.MonsterCombatRuntime.Access() {
                 @Override public Optional<RoundSnapshot> snapshot() { return session.snapshot(); }
                 @Override public boolean competitionLocked() { return session.competitionLocked(); }
                 @Override public boolean formalLevel(ServerLevel level) { return level == f.level; }
@@ -483,7 +484,7 @@ public final class TotemSaveGameTest {
             TotemDrops.unconfigure(f.server);
             RevivalTotems.unconfigure(f.server);
             CombatRuntime.unconfigure(f.server);
-            dev.hardrush.combat.MonsterCombatRuntime.unconfigure(f.server);
+            if (monsterCombat != null) monsterCombat.close();
             if (difficulty != null) f.server.setDifficulty(difficulty, true);
             try { if (session != null) session.close(); }
             catch (Exception error) { throw new IllegalStateException(error); }

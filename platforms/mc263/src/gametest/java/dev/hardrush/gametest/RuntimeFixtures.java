@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.server.MinecraftServer;
 
-/** Test-mod-only temporary bindings; always restore the exact previous production binding. */
+/** Test-mod-only temporary bindings; each restores the exact previous production binding, or holds a round beside it. */
 public final class RuntimeFixtures {
     public interface Scope extends AutoCloseable {@Override void close();}
     private RuntimeFixtures(){}
@@ -28,7 +28,11 @@ public final class RuntimeFixtures {
     public static CombatRuntime.Scope combat(MinecraftServer server,CombatRuntime.RoundAccess access,Consumer<CombatEvent> events){java.util.Objects.requireNonNull(events);var restore=restore(CombatRuntime.class,server);CombatRuntime.configure(server,access,(event,blow)->events.accept(event));return restore::run;}
     /** As {@link #combat}, handing each event the native blow behind it while it lands. */
     public static CombatRuntime.Scope combatBlows(MinecraftServer server,CombatRuntime.RoundAccess access,java.util.function.BiConsumer<CombatEvent,CombatRuntime.Blow> events){var restore=restore(CombatRuntime.class,server);CombatRuntime.configure(server,access,events);return restore::run;}
-    public static MonsterCombatRuntime.Scope monsterCombat(MinecraftServer server,MonsterCombatRuntime.Access access){var restore=restore(MonsterCombatRuntime.class,server);MonsterCombatRuntime.configure(server,access);return restore::run;}
+    /**
+     * A formal round of the test's own beside the server's and any other test's; it answers only for its own
+     * participants and rounds, so tests holding one each across ticks may run side by side.
+     */
+    public static MonsterCombatRuntime.Scope monsterCombat(MinecraftServer server,MonsterCombatRuntime.Access access){return MonsterCombatRuntime.bind(server,access);}
     public static Scope protection(MinecraftServer server,ProtectionRuntime.Access access){var restore=restore(ProtectionRuntime.class,server);ProtectionRuntime.configure(server,access);return restore::run;}
     public static Scope progress(MinecraftServer server,ProgressRuntime.Eligibility access,Consumer<ProgressWrite> writes){var restore=restore(ProgressRuntime.class,server);ProgressRuntime.configure(server,access,writes);return restore::run;}
     public static Scope duskPact(MinecraftServer server,dev.hardrush.pact.DuskPactRuntime.Access access){
