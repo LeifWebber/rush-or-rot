@@ -74,7 +74,10 @@ import xyz.nucleoid.fantasy.RuntimeLevelConfig;
  * the latest round on every peer's stands, winner first in the gear of the winning blow, only five of eight shown and
  * the title saying all eight; one more turn shows the failed round without any winner; thirty seconds later the board is
  * back, its first read failing and retried well before another thirty seconds; the round list jumps to round 3; a right click on a statue opens that player's career and a left click does
- * nothing. Rolling back to the built-in pack (which has no archive) installs as usual and stops the archive.
+ * nothing. Rolling back to the built-in pack installs as usual and puts the archive back on the built-in camp's own five
+ * stands. Then the same test pack without any archive binding: no statue for anyone and no read of the records. Rolling
+ * back from there is the built-in camp again. The test pack leaves the built-in camp's archive blocks in place but
+ * drops their bindings, so only its own stands and controls count.
  */
 public final class LobbyArchiveGameTest {
     private static final String PACK_NAME = "档案测试营地";
@@ -88,7 +91,7 @@ public final class LobbyArchiveGameTest {
                 && RoundRuntime.snapshot(f.server).filter(r -> r.phase() == RoundPhase.WAITING).isPresent(), "Lobby ready"));
         f.a.login(sequence); f.b.login(sequence);
         sequence.thenExecute(() -> {
-                    test.assertFalse(f.archive().active(), "The built-in camp has no archive");
+                    test.assertTrue(f.archive().active(), "The built-in camp has an archive");
                     f.archive().useSource(f.records);
                 })
                 .thenExecute(f::openScratch)
@@ -99,7 +102,6 @@ public final class LobbyArchiveGameTest {
                     f.await(!library.loading() && library.packs().stream().anyMatch(p -> p.file().equals(f.pack)), "Library lists the pack");
                 })
                 .thenExecute(() -> {
-                    test.assertValueEqual(f.records.reads, 0, "Without stands the archive reads nothing");
                     f.before = LobbyWorld.open(f.server).installation().orElseThrow().seq();
                     f.oldKey = LobbyWorld.open(f.server).key();
                     var install = LobbyAdmin.install(f.server, f.pack, null);
@@ -158,9 +160,42 @@ public final class LobbyArchiveGameTest {
                 .thenExecute(f::clickStatue)
                 .thenWaitUntil(() -> f.await(DeskScreens.answers(f.a.client.packets()) > f.deskAnswers
                         && DeskScreens.page(f.a.client.packets()).contains("的生涯"), "A right click opens the player's career"))
-                .thenExecute(f::leftClickStatue)
-                // ---- Rolling back to a pack without an archive ----
+                .thenExecute(f::leftClickStatue);
+        // ---- Rolling back to the built-in camp and its own archive ----
+        rollBack(test, f, sequence);
+        // ---- A pack without any archive: nothing shown, nothing read ----
+        sequence.thenExecute(() -> {
+                    f.before = LobbyWorld.open(f.server).installation().orElseThrow().seq();
+                    var install = LobbyAdmin.install(f.server, f.bare, null);
+                    test.assertTrue(install.accepted(), install.message());
+                })
+                .thenWaitUntil(() -> f.await(LobbyAdmin.progress(f.server).isEmpty()
+                        && LobbyWorld.open(f.server).installation().orElseThrow().seq() != f.before, "Switched to the pack without an archive"))
+                .thenExecute(() -> f.reads = f.records.reads)
+                .thenIdle(40)
                 .thenExecute(() -> {
+                    test.assertFalse(f.archive().active(), "No stands, no archive");
+                    for (var peer : f.peers()) test.assertTrue(f.archive().view(peer.player).isEmpty(), "No statues for " + peer.profile.name());
+                    test.assertValueEqual(f.records.reads, f.reads, "A lobby without stands reads nothing");
+                });
+        // ---- And back: the roll-back from there is the built-in camp again ----
+        rollBack(test, f, sequence);
+        sequence.thenExecute(() -> f.archive().useSource(null))
+                .thenWaitUntil(() -> f.await(f.server.getLevel(f.oldKey) == null, "Archive lobby dimension deleted"))
+                .thenExecute(() -> {
+                    f.a.disconnect(); f.b.disconnect();
+                    try { Files.deleteIfExists(f.pack); Files.deleteIfExists(f.bare); } catch (IOException ignored) {}
+                    System.out.println("LOBBY_ARCHIVE_PASS: board, shared turns, failed round, idle return, round list, career, rollback, no stands");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Rolls back to the previous lobby, which must be the built-in camp, and checks the archive moved to its own five
+     * stands. Remembers the left dimension in {@code oldKey}.
+     */
+    private static void rollBack(GameTestHelper test, Fixture f, GameTestSequence sequence) {
+        sequence.thenExecute(() -> {
                     f.before = LobbyWorld.open(f.server).installation().orElseThrow().seq();
                     f.oldKey = LobbyWorld.open(f.server).key();
                     var rollback = LobbyAdmin.rollback(f.server, null);
@@ -168,24 +203,13 @@ public final class LobbyArchiveGameTest {
                 })
                 .thenWaitUntil(() -> f.await(LobbyAdmin.progress(f.server).isEmpty()
                         && LobbyWorld.open(f.server).installation().orElseThrow().seq() != f.before, "Rolled back to the built-in camp"))
-                .thenExecute(() -> {
-                    test.assertValueEqual(LobbyWorld.open(f.server).installation().orElseThrow().pack().id(), "default", "Back to the default pack");
-                    f.reads = f.records.reads;
-                })
+                .thenExecute(() -> test.assertValueEqual(LobbyWorld.open(f.server).installation().orElseThrow().pack().id(), "default", "Back to the default pack"))
                 .thenIdle(40)
                 .thenExecute(() -> {
-                    test.assertFalse(f.archive().active(), "No stands, no archive");
-                    for (var peer : f.peers()) test.assertTrue(f.archive().view(peer.player).isEmpty(), "No statues for " + peer.profile.name());
-                    test.assertValueEqual(f.records.reads, f.reads, "A lobby without stands reads nothing");
-                    f.archive().useSource(null);
-                })
-                .thenWaitUntil(() -> f.await(f.server.getLevel(f.oldKey) == null, "Archive lobby dimension deleted"))
-                .thenExecute(() -> {
-                    f.a.disconnect(); f.b.disconnect();
-                    try { Files.deleteIfExists(f.pack); } catch (IOException ignored) {}
-                    System.out.println("LOBBY_ARCHIVE_PASS: board, shared turns, failed round, idle return, round list, career, rollback");
-                })
-                .thenSucceed();
+                    var stands = LobbyWorld.open(f.server).plan().points(LobbyFunction.ARCHIVE_SLOT);
+                    test.assertTrue(f.archive().active() && stands.size() == 5 && !stands.equals(f.slots),
+                            "The archive moves to the built-in camp's own stands: " + stands);
+                });
     }
 
     /** The records as the archive reads them, made up for the test; reads are counted. */
@@ -232,6 +256,8 @@ public final class LobbyArchiveGameTest {
         ChunkWarmup scratchChunks;
         PackContents base;
         Path pack;
+        /** The same pack without any archive binding: no stands, controls or title. */
+        Path bare;
         int before;
         ResourceKey<Level> oldKey;
         /** The plan's stands, the raised one first; the buttons and the title sign. */
@@ -355,8 +381,9 @@ public final class LobbyArchiveGameTest {
             level.setBlock(new BlockPos(raised.x(), raised.y(), raised.z()), Blocks.STONE.defaultBlockState(), 3);
             slots.add(new Point(raised.x() + .5, raised.y() + 1, raised.z() + .5, 0));
             for (int i = 1; i < 5; i++) slots.add(new Point(taken.get(i).x() + .5, taken.get(i).y(), taken.get(i).z() + .5, 0));
-            var triggers = new ArrayList<>(plan.triggers());
             var functions = List.of(LobbyFunction.ARCHIVE_PREV, LobbyFunction.ARCHIVE_NEXT, LobbyFunction.ARCHIVE_INDEX);
+            // The built-in camp's own archive stays as blocks only: this pack's stands and controls replace its bindings.
+            var triggers = new ArrayList<>(plan.triggers().stream().filter(t -> !functions.contains(t.function())).toList());
             for (int i = 0; i < functions.size(); i++) {
                 var cell = taken.get(5 + i);
                 var pos = new BlockPos(cell.x(), cell.y(), cell.z());
@@ -367,7 +394,7 @@ public final class LobbyArchiveGameTest {
             var signCell = taken.get(8);
             titleSign = new BlockPos(signCell.x(), signCell.y(), signCell.z());
             level.setBlock(titleSign, Blocks.OAK_SIGN.defaultBlockState(), 3);
-            var texts = new ArrayList<>(plan.texts());
+            var texts = new ArrayList<>(plan.texts().stream().filter(t -> t.function() != LobbyFunction.ARCHIVE_TITLE).toList());
             texts.add(new TextSlot(LobbyFunction.ARCHIVE_TITLE, signCell, new Point(signCell.x() + .5, signCell.y() + 1, signCell.z() + .5, 0)));
             var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
             points.putAll(plan.points());
@@ -377,8 +404,20 @@ public final class LobbyArchiveGameTest {
             var manifest = new PackManifest(m.format(), "archive-test", PACK_NAME, List.of("档案"), 1, m.created(), m.modVersion(),
                     PackTiles.currentDataVersion(), bounds);
             pack = LobbyWorld.open(server).storage().packs().resolve(manifest.fileName());
+            // The same world with every archive binding dropped: the blocks stay, nothing is a stand or a control.
+            var archive = EnumSet.of(LobbyFunction.ARCHIVE_SLOT, LobbyFunction.ARCHIVE_PREV, LobbyFunction.ARCHIVE_NEXT,
+                    LobbyFunction.ARCHIVE_INDEX, LobbyFunction.ARCHIVE_TITLE);
+            var barePoints = new EnumMap<>(points);
+            barePoints.remove(LobbyFunction.ARCHIVE_SLOT);
+            var barePlan = new LobbyPlan(bounds, triggers.stream().filter(t -> !archive.contains(t.function())).toList(), plan.models(),
+                    barePoints, plan.zones(), plan.altarLights(), texts.stream().filter(t -> !archive.contains(t.function())).toList());
+            var bareManifest = new PackManifest(m.format(), "archive-test-bare", PACK_NAME + "（无档案区）", List.of("档案"), 1, m.created(),
+                    m.modVersion(), PackTiles.currentDataVersion(), bounds);
+            bare = LobbyWorld.open(server).storage().packs().resolve(bareManifest.fileName());
             try {
-                PackFile.write(pack, manifest, changed, PackCapture.captureAll(level, bounds, OptionalInt.empty()));
+                var tiles = PackCapture.captureAll(level, bounds, OptionalInt.empty());
+                PackFile.write(pack, manifest, changed, tiles);
+                PackFile.write(bare, bareManifest, barePlan, tiles);
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             } finally {
