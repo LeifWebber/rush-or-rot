@@ -249,7 +249,7 @@ final class TerminalSessionTest {
     }
 
     private static RoundSession open(Path database, AtomicLong clock, LinkedBlockingQueue<Runnable> callbacks) throws Exception {
-        var session = new RoundSession(database, clock::get, callbacks::add);
+        var session = TestSessions.open(database, clock::get, callbacks::add);
         pump(callbacks, () -> session.state() == RoundSession.State.OPEN);
         session.adaptersReady(session.snapshot().orElseThrow().roundId());
         pump(callbacks, () -> !session.mutationPending());

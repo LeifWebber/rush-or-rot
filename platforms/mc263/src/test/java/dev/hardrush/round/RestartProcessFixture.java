@@ -85,7 +85,7 @@ public final class RestartProcessFixture {
             if (phase != RoundPhase.PREPARING) {
                 readyAdapters(session);
                 session.onOnline(PLAYER, NEW_NAME, true);
-                session.requestJoin(PLAYER, NEW_NAME, reply -> check(reply.success(), reply.message()));
+                TestSessions.join(session, PLAYER, NEW_NAME, reply -> check(reply.success(), reply.message()));
                 idle(session);
             }
             if (phase == RoundPhase.COUNTDOWN || phase == RoundPhase.RUNNING || phase == RoundPhase.SETTLING
@@ -306,7 +306,7 @@ public final class RestartProcessFixture {
     }
 
     private RoundSession open(Path database) throws Exception {
-        var session = new RoundSession(database, clock::get, callbacks::add);
+        var session = TestSessions.open(database, clock::get, callbacks::add);
         pump(() -> session.state() != RoundSession.State.OPENING);
         equal(RoundSession.State.OPEN, session.state(), session.problem());
         idle(session);
@@ -321,7 +321,7 @@ public final class RestartProcessFixture {
     private void enterRunning(RoundSession session, String name) throws Exception {
         session.onOnline(PLAYER, name, true);
         if (session.recoveringCountdown()) session.restoreReady(snapshot(session).roundId(), PLAYER, name, true, reply -> check(reply.success(), reply.message()));
-        session.requestJoin(PLAYER, name, reply -> check(reply.success(), reply.message()));
+        TestSessions.join(session, PLAYER, name, reply -> check(reply.success(), reply.message()));
         idle(session);
         session.requestReady(PLAYER, true, reply -> check(reply.success(), reply.message()));
         idle(session);

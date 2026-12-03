@@ -97,7 +97,7 @@ public final class AdminCommandGameTest {
         Path database = Files.createTempDirectory("hardrush-recovery-command-").toRealPath().resolve("rounds.sqlite");
         seedHistoricalFixture(database);
         var callbacks = new LinkedBlockingQueue<Runnable>(); var output = new RecordingSource();
-        try (var session = new RoundSession(database, () -> 0, callbacks::add)) {
+        try (var session = RuntimeFixtures.session(database, () -> 0, callbacks::add)) {
             pumpUntil(test, callbacks, () -> session.state() == RoundSession.State.OPEN && !session.mutationPending());
             var commands = new AdminCommands(ignored -> session, ignored -> Optional.empty(), (ignored, failure) -> {});
             var dispatcher = new CommandDispatcher<CommandSourceStack>();
@@ -130,7 +130,7 @@ public final class AdminCommandGameTest {
         Path database = Files.createTempDirectory("hardrush-admin-command-test-").toRealPath().resolve("rounds.sqlite");
         UUID historyId = seedHistoricalFixture(database);
         var callbacks = new LinkedBlockingQueue<Runnable>(); var output = new RecordingSource();
-        try (var session = new RoundSession(database, () -> 0, callbacks::add)) {
+        try (var session = RuntimeFixtures.session(database, () -> 0, callbacks::add)) {
             pumpUntil(test, callbacks, () -> session.state() == RoundSession.State.OPEN && !session.mutationPending());
             var commands = new AdminCommands(ignored -> session, ignored -> Optional.empty(), (ignored, failure) -> {});
             var dispatcher = new CommandDispatcher<CommandSourceStack>();
@@ -213,7 +213,7 @@ public final class AdminCommandGameTest {
             store.commit(new SnapshotWrite(initial.roundId(), -1, 0, RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "ROUND_CREATED"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>(); var output = new RecordingSource();
-        try (var session = new RoundSession(database, () -> 0, callbacks::add)) {
+        try (var session = RuntimeFixtures.session(database, () -> 0, callbacks::add)) {
             pumpUntil(test, callbacks, () -> session.state() == RoundSession.State.OPEN && !session.mutationPending());
             var commands = new AdminCommands(ignored -> session, ignored -> Optional.empty(), (ignored, failure) -> {});
             var dispatcher = new CommandDispatcher<CommandSourceStack>();
@@ -245,7 +245,7 @@ public final class AdminCommandGameTest {
         seedHistoricalFixture(database);
         var callbacks = new LinkedBlockingQueue<Runnable>(); var output = new RecordingSource();
         var retries = new java.util.concurrent.atomic.AtomicInteger();
-        try (var session = new RoundSession(database, () -> 0, callbacks::add)) {
+        try (var session = RuntimeFixtures.session(database, () -> 0, callbacks::add)) {
             pumpUntil(test, callbacks, () -> session.state() == RoundSession.State.OPEN && !session.mutationPending());
             var round = session.snapshot().orElseThrow();
             var commands = new AdminCommands(ignored -> session, ignored -> Optional.of("测试世界准备失败"),
@@ -284,7 +284,7 @@ public final class AdminCommandGameTest {
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
         var output = new RecordingSource();
-        try (var session = new RoundSession(database, () -> 0, callbacks::add)) {
+        try (var session = RuntimeFixtures.session(database, () -> 0, callbacks::add)) {
             pumpUntil(test, callbacks, () -> session.state() == RoundSession.State.OPEN && !session.mutationPending());
             session.adaptersReady(roundId);
             pumpUntil(test, callbacks, () -> !session.mutationPending());
@@ -362,7 +362,7 @@ public final class AdminCommandGameTest {
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
         var output = new RecordingSource();
-        var session = new RoundSession(database, () -> 0, callbacks::add);
+        var session = RuntimeFixtures.session(database, () -> 0, callbacks::add);
         pumpUntil(test, callbacks, () -> session.state() == RoundSession.State.OPEN && !session.mutationPending());
         session.adaptersReady(roundId);
         pumpUntil(test, callbacks, () -> !session.mutationPending());

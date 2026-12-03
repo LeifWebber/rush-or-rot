@@ -206,19 +206,9 @@ public final class RoundEngine {
         return proposal(eventId, "WORLD_READY", before, RoundPhase.WAITING, 0, before.participants(), before.result(), false);
     }
 
-    /** A join whose skin the platform does not know. */
-    public RoundTransition proposeJoin(UUID eventId, UUID playerId, String name) {
-        return proposeJoin(eventId, playerId, name, (PlayerSkin) null);
-    }
-
     /** {@code skin} is the player's skin as it entered, {@code null} when unknown (an offline server). */
     public RoundTransition proposeJoin(UUID eventId, UUID playerId, String name, PlayerSkin skin) {
         return joinProposal(eventId, playerId, name, skin, false);
-    }
-
-    /** A platform admission whose skin the platform does not know. */
-    public RoundTransition proposeAdmissionJoin(UUID eventId, UUID playerId, String name) {
-        return proposeAdmissionJoin(eventId, playerId, name, null);
     }
 
     /** Platform admission is durable before play opens; online timing begins at the later unlock event. */
@@ -250,12 +240,10 @@ public final class RoundEngine {
         return proposal(eventId, "JOIN", before, phase, remaining, players, before.result(), false);
     }
 
-    /** One spatial intention: registration and readiness share a single durable transition. */
-    public RoundTransition proposeAssembly(UUID eventId, UUID roundId, UUID playerId, String name, boolean ready) {
-        return proposeAssembly(eventId, roundId, playerId, name, null, ready);
-    }
-
-    /** As above; {@code skin} is the player's skin as it registered, {@code null} when unknown. */
+    /**
+     * One spatial intention: registration and readiness share a single durable transition. {@code skin} is the player's
+     * skin as it registered, {@code null} when unknown or when it is not seen anew (a cancellation keeps the recorded one).
+     */
     public RoundTransition proposeAssembly(UUID eventId, UUID roundId, UUID playerId, String name, PlayerSkin skin,
             boolean ready) {
         RoundSnapshot before = capture();

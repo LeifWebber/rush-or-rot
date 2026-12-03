@@ -8,6 +8,7 @@ import dev.hardrush.core.combat.CombatActor;
 import dev.hardrush.core.combat.CombatOrigin;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
+import dev.hardrush.gametest.RuntimeFixtures;
 import dev.hardrush.gametest.TestArenas;
 import dev.hardrush.gametest.TestClients;
 import dev.hardrush.gametest.TestProperties;
@@ -392,7 +393,7 @@ public final class TotemSaveGameTest {
                     if (store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"))
                             != CommitResult.APPLIED) throw new IllegalStateException("Fixture round not stored");
                 }
-                session = new RoundSession(path, clock::get, callbacks::add);
+                session = RuntimeFixtures.session(path, clock::get, callbacks::add);
             } catch (Exception error) { throw new IllegalStateException(error); }
         }
 
@@ -464,7 +465,7 @@ public final class TotemSaveGameTest {
                 @Override public void playerDamaged(ServerLevel level, ServerPlayer victim, CombatOrigin origin, float actualDamage) {
                     coins.add(actualDamage);
                 }
-            }, event -> session.captureLethalEvidence(event));
+            }, (event, blow) -> session.captureLethalEvidence(event));
         }
 
         /** {@code RoundRuntime}'s capture of a human's death, minus the profile hold; nothing is captured while locked. */

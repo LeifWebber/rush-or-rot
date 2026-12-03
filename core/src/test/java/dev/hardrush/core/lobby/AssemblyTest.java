@@ -14,15 +14,15 @@ class AssemblyTest {
     final RoundEngine engine = RoundEngine.create(id, 1, 7, RulesConfig.defaults(), clock::get);
     void accept(RoundTransition transition) { assertTrue(engine.accept(transition)); }
     void open() { accept(engine.proposeWorldReady(UUID.randomUUID())); }
-    void ready(UUID player) { accept(engine.proposeAssembly(UUID.randomUUID(), id, player, "Human", true)); }
+    void ready(UUID player) { accept(TestJoins.assemble(engine, id, player, "Human", true)); }
     @Test void registrationAndReadyAreOneCommitAndOtherPlayersNeverResetClock() {
-        open(); var transition = engine.proposeAssembly(UUID.randomUUID(), id, a, "A", true);
+        open(); var transition = TestJoins.assemble(engine, id, a, "A", true);
         assertTrue(engine.committed().participants().isEmpty()); assertTrue(transition.after().participants().get(a).ready());
         accept(transition); clock.addAndGet(7_000_000_000L); ready(b);
         assertEquals(8_000, engine.committed().remainingPhaseMillis());
-        accept(engine.proposeAssembly(UUID.randomUUID(), id, a, "A", false));
+        accept(TestJoins.assemble(engine, id, a, "A", false));
         assertEquals(RoundPhase.COUNTDOWN, engine.committed().phase());
-        accept(engine.proposeAssembly(UUID.randomUUID(), id, b, "B", false));
+        accept(TestJoins.assemble(engine, id, b, "B", false));
         assertEquals(RoundPhase.WAITING, engine.committed().phase()); ready(a);
         assertEquals(15_000, engine.committed().remainingPhaseMillis());
     }
@@ -41,7 +41,7 @@ class AssemblyTest {
         assertFalse(engine.committed().participants().get(a).ready());
         assertTrue(engine.committed().participants().get(b).ready());
         clock.addAndGet(30_000_000_000L); accept(engine.proposeAdmissionTick(UUID.randomUUID(), Set.of(b), Set.of()));
-        assertThrows(IllegalStateException.class, () -> engine.proposeAssembly(UUID.randomUUID(), id, b, "B", true));
+        assertThrows(IllegalStateException.class, () -> TestJoins.assemble(engine, id, b, "B", true));
     }
     @Test void unsafeOriginalDoesNotDiscardOtherAbsentOriginalAndOneProofPreservesRemainder() {
         open(); ready(a); ready(b); clock.addAndGet(9_000_000_000L);

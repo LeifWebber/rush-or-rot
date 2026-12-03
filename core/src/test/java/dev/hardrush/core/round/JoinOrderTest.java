@@ -33,9 +33,9 @@ class JoinOrderTest {
         var engine = RoundEngine.create(UUID.randomUUID(), 1, 1, RulesConfig.defaults().withMode(GameMode.NORMAL), clock);
         apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
         // C joined the lobby first, but A and C start together: by id. B stays in the lobby, unready.
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), C, "Cleo"));
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), A, "Ada"));
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), B, "Bea"));
+        apply(engine, TestJoins.join(engine, C, "Cleo"));
+        apply(engine, TestJoins.join(engine, A, "Ada"));
+        apply(engine, TestJoins.join(engine, B, "Bea"));
         apply(engine, engine.proposeReady(UUID.randomUUID(), C, true));
         apply(engine, engine.proposeReady(UUID.randomUUID(), A, true));
         assertEquals(List.of(), engine.view().joinOrder(), "Nobody has entered play in the lobby");
@@ -45,8 +45,8 @@ class JoinOrderTest {
         assertEquals(List.of(A, C), engine.view().joinOrder(), "An unready lobby player has not entered");
 
         // D joins mid-round, then B leaves the lobby for the race: each after everyone before, whatever its id.
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), D, "Dan"));
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), B, "Bea"));
+        apply(engine, TestJoins.join(engine, D, "Dan"));
+        apply(engine, TestJoins.join(engine, B, "Bea"));
         assertEquals(List.of(A, C, D, B), engine.view().joinOrder());
 
         // Disconnecting and reconnecting, or a restart from the stored snapshot, changes nothing.

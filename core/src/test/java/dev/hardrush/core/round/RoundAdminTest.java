@@ -26,9 +26,9 @@ class RoundAdminTest {
     private RoundEngine countdown() {
         RoundEngine engine = create();
         accept(engine, engine.proposeWorldReady(UUID.randomUUID()));
-        accept(engine, engine.proposeJoin(UUID.randomUUID(), A, "Alice"));
-        accept(engine, engine.proposeJoin(UUID.randomUUID(), B, "Bob"));
-        accept(engine, engine.proposeJoin(UUID.randomUUID(), C, "Charlie"));
+        accept(engine, TestJoins.join(engine, A, "Alice"));
+        accept(engine, TestJoins.join(engine, B, "Bob"));
+        accept(engine, TestJoins.join(engine, C, "Charlie"));
         accept(engine, engine.proposeReady(UUID.randomUUID(), A, true));
         accept(engine, engine.proposeReady(UUID.randomUUID(), C, true));
         accept(engine, engine.proposeOnline(UUID.randomUUID(), C, "Charlie", false));
@@ -73,7 +73,7 @@ class RoundAdminTest {
         assertThrows(IllegalStateException.class, () -> preparing.proposeAdminStart(UUID.randomUUID()));
         accept(preparing, preparing.proposeWorldReady(UUID.randomUUID()));
         assertThrows(IllegalStateException.class, () -> preparing.proposeAdminStart(UUID.randomUUID()));
-        accept(preparing, preparing.proposeJoin(UUID.randomUUID(), A, "Alice"));
+        accept(preparing, TestJoins.join(preparing, A, "Alice"));
         assertThrows(IllegalStateException.class, () -> preparing.proposeAdminStart(UUID.randomUUID()));
         accept(preparing, preparing.proposeReady(UUID.randomUUID(), A, true));
         accept(preparing, preparing.proposeOnline(UUID.randomUUID(), A, "Alice", false));

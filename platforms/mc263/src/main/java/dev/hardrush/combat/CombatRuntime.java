@@ -4,7 +4,6 @@ import dev.hardrush.core.api.DamagePort.AttackKind;
 import dev.hardrush.core.combat.*;
 import java.util.*;
 import java.util.function.BiConsumer;
-import java.util.function.Consumer;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -68,10 +67,6 @@ public final class CombatRuntime {
     private static final Set<ServerPlayer> REVIVED = Collections.newSetFromMap(new IdentityHashMap<>());
     private CombatRuntime() {}
 
-    public static void configure(MinecraftServer server, RoundAccess access, Consumer<CombatEvent> events) {
-        Objects.requireNonNull(events);
-        configure(server, access, (event, blow) -> events.accept(event));
-    }
     /** {@code events} receives each actual damage with the native {@link Blow} behind it, synchronously inside the hit. */
     public static void configure(MinecraftServer server, RoundAccess access, BiConsumer<CombatEvent, Blow> events) {
         BINDINGS.put(Objects.requireNonNull(server), new Binding(Objects.requireNonNull(access), Objects.requireNonNull(events)));

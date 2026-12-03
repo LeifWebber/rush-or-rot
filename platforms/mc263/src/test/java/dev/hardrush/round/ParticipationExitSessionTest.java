@@ -35,7 +35,7 @@ class ParticipationExitSessionTest {
         return path;
     }
     private RoundSession open(Path path, LinkedBlockingQueue<Runnable> callbacks) throws Exception {
-        var session = new RoundSession(path, () -> 0, callbacks::add);
+        var session = TestSessions.open(path, () -> 0, callbacks::add);
         pump(callbacks, () -> session.state() == RoundSession.State.OPEN && !session.mutationPending());
         session.adaptersReady(session.snapshot().orElseThrow().roundId());
         pump(callbacks, () -> !session.mutationPending());

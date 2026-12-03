@@ -123,7 +123,7 @@ public final class SessionCrashProcessFixture {
                 session.adaptersReady(ROUND);
                 check(!session.mutationPending(), "Adapter-ready cannot release recovery quarantine");
                 var joined = new AtomicReference<RoundSession.Reply>();
-                session.requestJoin(UUID.randomUUID(), "UnexpectedJoin", joined::set);
+                TestSessions.join(session, UUID.randomUUID(), "UnexpectedJoin", joined::set);
                 check(joined.get() != null && !joined.get().success(), "New participation is rejected");
                 var revived = new AtomicReference<RoundSession.Reply>();
                 session.requestRevival(ROUND, HUNTER, 1, 1, revived::set);
@@ -253,7 +253,7 @@ public final class SessionCrashProcessFixture {
     }
 
     private RoundSession open(Path database) throws Exception {
-        var session = new RoundSession(database, clock::get, callbacks::add);
+        var session = TestSessions.open(database, clock::get, callbacks::add);
         pump(() -> session.state() != RoundSession.State.OPENING);
         equal(RoundSession.State.OPEN, session.state(), session.problem());
         idle(session);

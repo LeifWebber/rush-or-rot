@@ -64,7 +64,7 @@ class ParticipationExitTest {
         for (var role : new ParticipantRole[]{ParticipantRole.WITHDRAWN, ParticipantRole.DISQUALIFIED}) {
             var e = engine(GameMode.HARDCORE, RoundPhase.RUNNING, 0, human(a), human(b), monster());
             apply(e, exit(e, a, role));
-            assertThrows(IllegalStateException.class, () -> e.proposeJoin(UUID.randomUUID(), a, "Again"));
+            assertThrows(IllegalStateException.class, () -> TestJoins.join(e, a, "Again"));
             assertThrows(IllegalStateException.class, () -> e.proposeRevival(UUID.randomUUID(), round, a, 2, 4));
             assertThrows(IllegalStateException.class, () -> e.proposeAdminGrantRevival(UUID.randomUUID(), round, a, 2, 0, 1));
             assertThrows(IllegalStateException.class, () -> e.proposeAdmissionRespawn(UUID.randomUUID(), a, 2));
@@ -104,7 +104,7 @@ class ParticipationExitTest {
         apply(e, exit(e, a, ParticipantRole.DISQUALIFIED));
         assertEquals(RoundPhase.WAITING, e.view().phase());
         assertFalse(e.view().participants().get(a).ready());
-        assertThrows(IllegalStateException.class, () -> e.proposeAssembly(UUID.randomUUID(), round, a, "Prepared", true));
+        assertThrows(IllegalStateException.class, () -> TestJoins.assemble(e, round, a, "Prepared", true));
     }
 
     @Test void exitDoesNotResetAnExistingRescueDeadline() {
@@ -143,10 +143,10 @@ class ParticipationExitTest {
         var restored = RoundEngine.restore(stored, clock::get);
         apply(restored, restored.proposeOnline(UUID.randomUUID(), a, "Reconnected", true));
         assertEquals(ParticipantRole.DISQUALIFIED, restored.view().participants().get(a).role());
-        assertThrows(IllegalStateException.class, () -> restored.proposeJoin(UUID.randomUUID(), a, "Reconnected"));
+        assertThrows(IllegalStateException.class, () -> TestJoins.join(restored, a, "Reconnected"));
         var next = RoundEngine.create(UUID.randomUUID(), 2, 123, stored.rules(), clock::get);
         apply(next, next.proposeWorldReady(UUID.randomUUID()));
-        apply(next, next.proposeJoin(UUID.randomUUID(), a, "Reconnected"));
+        apply(next, TestJoins.join(next, a, "Reconnected"));
         assertEquals(ParticipantRole.LOBBY, next.view().participants().get(a).role());
     }
 }

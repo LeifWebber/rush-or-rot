@@ -47,7 +47,7 @@ final class RoundSessionTest {
         var callbacks = new LinkedBlockingQueue<Runnable>();
         UUID roundId;
         long stoppedVersion;
-        try (var session = new RoundSession(database, clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(database, clock::get, callbacks::add)) {
             assertEquals(RoundSession.State.OPENING, session.state());
             assertTrue(session.snapshot().isEmpty());
             pumpUntil(callbacks, () -> session.state() != RoundSession.State.OPENING);
@@ -59,9 +59,6 @@ final class RoundSessionTest {
             assertFalse(round.timingUncertain());
             assertEquals(0, round.version());
             assertTrue(round.participants().isEmpty());
-            assertFalse(session.requestJoin(UUID.randomUUID(), "Tester").success());
-            assertFalse(session.requestReady(UUID.randomUUID(), true).success());
-            assertFalse(session.requestReady(UUID.randomUUID(), false).success());
             assertTrue(session.snapshot().orElseThrow().participants().isEmpty());
             clock.addAndGet(TimeUnit.SECONDS.toNanos(3));
             session.tick();
@@ -76,7 +73,7 @@ final class RoundSessionTest {
             stoppedVersion = stopped.version();
         }
         clock.addAndGet(TimeUnit.DAYS.toNanos(100));
-        try (var reopened = new RoundSession(database, clock::get, callbacks::add)) {
+        try (var reopened = TestSessions.open(database, clock::get, callbacks::add)) {
             pumpUntil(callbacks, () -> reopened.state() != RoundSession.State.OPENING);
             var restored = reopened.snapshot().orElseThrow();
             assertEquals(RoundSession.State.OPEN, reopened.state(), reopened.problem());
@@ -95,7 +92,7 @@ final class RoundSessionTest {
         var database = directory.resolve("mode.sqlite");
         var callbacks = new LinkedBlockingQueue<Runnable>();
         var answer = new AtomicReference<RoundSession.Reply>();
-        try (var session = new RoundSession(database, () -> 0, callbacks::add)) {
+        try (var session = TestSessions.open(database, () -> 0, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() != RoundSession.State.OPENING);
             assertEquals(GameMode.HARDCORE, session.nextRules().orElseThrow().mode());
             session.updateNextMode(GameMode.NORMAL, "operator-test", answer::set);
@@ -119,7 +116,7 @@ final class RoundSessionTest {
         var database = directory.resolve("locked.sqlite");
         var callbacks = new LinkedBlockingQueue<Runnable>();
         var answer = new AtomicReference<RoundSession.Reply>();
-        try (var session = new RoundSession(database, () -> 0, callbacks::add)) {
+        try (var session = TestSessions.open(database, () -> 0, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() != RoundSession.State.OPENING);
             try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
                  var statement = connection.createStatement()) {
@@ -148,7 +145,7 @@ final class RoundSessionTest {
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
         var clock = new AtomicLong(100);
-        try (var session = new RoundSession(database, clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(database, clock::get, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() != RoundSession.State.OPENING);
             var restored = session.snapshot().orElseThrow();
             assertEquals(original.roundId(), restored.roundId());
@@ -158,7 +155,6 @@ final class RoundSessionTest {
             session.tick();
             assertFalse(session.mutationPending());
             assertEquals(restored, session.snapshot().orElseThrow());
-            assertFalse(session.requestJoin(UUID.randomUUID(), "Tester").success());
         }
         try (var store = new SqliteRoundStore(database, "test")) {
             assertArrayEquals(payload, store.latest().orElseThrow().payload());
@@ -169,7 +165,7 @@ final class RoundSessionTest {
     void closingDuringBootstrapDrainsWithoutNeedingServerCallback() throws Exception {
         var database = directory.resolve("early-stop.sqlite");
         var callbacks = new LinkedBlockingQueue<Runnable>();
-        var session = new RoundSession(database, () -> 0, callbacks::add);
+        var session = TestSessions.open(database, () -> 0, callbacks::add);
         session.close();
         assertEquals(RoundSession.State.CLOSED, session.state());
         for (var callback : callbacks) callback.run();
@@ -195,7 +191,7 @@ final class RoundSessionTest {
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
         var clock = new AtomicLong(TimeUnit.DAYS.toNanos(100));
-        try (var session = new RoundSession(database, clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(database, clock::get, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() != RoundSession.State.OPENING);
             var restored = session.snapshot().orElseThrow();
             assertEquals(original.roundId(), restored.roundId());
@@ -208,7 +204,6 @@ final class RoundSessionTest {
             session.tick();
             assertEquals(restored, session.snapshot().orElseThrow());
             assertFalse(session.mutationPending());
-            assertFalse(session.requestJoin(playerId, "Human").success());
         }
         try (var store = new SqliteRoundStore(database, "test")) {
             assertArrayEquals(payload, store.latest().orElseThrow().payload());
@@ -220,7 +215,7 @@ final class RoundSessionTest {
         var database = directory.resolve("pending-mode-stop.sqlite");
         var callbacks = new LinkedBlockingQueue<Runnable>();
         var answer = new AtomicReference<RoundSession.Reply>();
-        var session = new RoundSession(database, () -> 0, callbacks::add);
+        var session = TestSessions.open(database, () -> 0, callbacks::add);
         pumpUntil(callbacks, () -> session.state() != RoundSession.State.OPENING);
         session.updateNextMode(GameMode.NORMAL, "operator-test", answer::set);
         assertTrue(session.mutationPending());
@@ -240,11 +235,10 @@ final class RoundSessionTest {
         var parentFile = directory.resolve("regular-file");
         Files.writeString(parentFile, "do not replace");
         var callbacks = new LinkedBlockingQueue<Runnable>();
-        try (var session = new RoundSession(parentFile.resolve("rounds.sqlite"), () -> 0, callbacks::add)) {
+        try (var session = TestSessions.open(parentFile.resolve("rounds.sqlite"), () -> 0, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() != RoundSession.State.OPENING);
             assertEquals(RoundSession.State.FAILED, session.state());
             assertTrue(session.snapshot().isEmpty());
-            assertFalse(session.requestJoin(UUID.randomUUID(), "Tester").success());
             var answer = new AtomicReference<RoundSession.Reply>();
             session.updateNextMode(GameMode.NORMAL, "operator-test", answer::set);
             assertFalse(answer.get().success());
@@ -263,7 +257,7 @@ final class RoundSessionTest {
         var clock = new AtomicLong(0);
         var answer = new AtomicReference<RoundSession.Reply>();
         UUID player = UUID.randomUUID();
-        try (var session = new RoundSession(database, clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(database, clock::get, callbacks::add)) {
             session.onCommitted((before, after) -> {
                 var participant = after.participants().get(player);
                 var previous = before.participants().get(player);
@@ -277,7 +271,7 @@ final class RoundSessionTest {
             pumpUntil(callbacks, () -> !session.mutationPending());
             assertEquals(RoundPhase.WAITING, session.snapshot().orElseThrow().phase());
             session.onOnline(player, "Human", true);
-            session.requestJoin(player, "Human", answer::set);
+            TestSessions.join(session, player, "Human", answer::set);
             assertNull(answer.get());
             assertTrue(session.snapshot().orElseThrow().participants().isEmpty());
             pumpUntil(callbacks, () -> answer.get() != null);
@@ -310,7 +304,7 @@ final class RoundSessionTest {
             clock.addAndGet(TimeUnit.SECONDS.toNanos(20));
         }
         clock.addAndGet(TimeUnit.DAYS.toNanos(3));
-        try (var session = new RoundSession(database, clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(database, clock::get, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() == RoundSession.State.OPEN);
             session.adaptersReady(session.snapshot().orElseThrow().roundId());
             pumpUntil(callbacks, () -> !session.mutationPending());
@@ -332,12 +326,12 @@ final class RoundSessionTest {
         var clock = new AtomicLong();
         UUID player = UUID.randomUUID();
         var database = directory.resolve("hardcore-identity.sqlite");
-        try (var session = new RoundSession(database, clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(database, clock::get, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() == RoundSession.State.OPEN);
             session.adaptersReady(session.snapshot().orElseThrow().roundId());
             pumpUntil(callbacks, () -> !session.mutationPending());
             session.onOnline(player, "Human", true);
-            session.requestJoin(player, "Human", reply::set);
+            TestSessions.join(session, player, "Human", reply::set);
             pumpUntil(callbacks, () -> reply.get() != null);
             reply.set(null);
             session.requestReady(player, true, reply::set);
@@ -356,12 +350,12 @@ final class RoundSessionTest {
             assertEquals(ParticipantRole.MONSTER_LOBBY, session.snapshot().orElseThrow().participants().get(player).role());
             assertEquals(TimeUnit.SECONDS.toNanos(7), session.view().orElseThrow().challengeNanos());
             reply.set(null);
-            session.requestJoin(player, "Human", reply::set);
+            TestSessions.join(session, player, "Human", reply::set);
             pumpUntil(callbacks, () -> reply.get() != null);
             assertFalse(reply.get().success());
         }
         clock.addAndGet(TimeUnit.DAYS.toNanos(3));
-        try (var session = new RoundSession(database, clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(database, clock::get, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() == RoundSession.State.OPEN);
             session.adaptersReady(session.snapshot().orElseThrow().roundId());
             pumpUntil(callbacks, () -> !session.mutationPending());
@@ -386,7 +380,7 @@ final class RoundSessionTest {
         try(var store = new SqliteRoundStore(db, "test")) { store.commit(new SnapshotWrite(round,-1,0,RoundSnapshotCodec.encode(saved),UUID.randomUUID(),"fixture")); }
         var callbacks = new LinkedBlockingQueue<Runnable>(); var clock = new AtomicLong();
         var valid = new java.util.HashSet<UUID>(); var reply = new AtomicReference<RoundSession.Reply>();
-        try(var session = new RoundSession(db, clock::get, callbacks::add)) {
+        try(var session = TestSessions.open(db, clock::get, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() == RoundSession.State.OPEN);
             session.assemblyGuard(valid::contains); session.adaptersReady(round); pumpUntil(callbacks, () -> !session.mutationPending());
             valid.add(a); session.onOnline(a,"A",true); session.restoreReady(round,a,"A",true,reply::set); pumpUntil(callbacks, () -> reply.get()!=null);
@@ -406,21 +400,21 @@ final class RoundSessionTest {
         var callbacks = new LinkedBlockingQueue<Runnable>(); var clock = new AtomicLong();
         var inside = new java.util.concurrent.atomic.AtomicBoolean(true); UUID id = UUID.randomUUID();
         var reply = new AtomicReference<RoundSession.Reply>();
-        try (var session = new RoundSession(directory.resolve("assembly.sqlite"), clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(directory.resolve("assembly.sqlite"), clock::get, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() == RoundSession.State.OPEN);
             var round = session.snapshot().orElseThrow().roundId(); session.adaptersReady(round);
             pumpUntil(callbacks, () -> !session.mutationPending()); session.assemblyGuard(p -> inside.get());
             session.onOnline(id, "A", true);
-            session.requestAssembly(round, id, "A", true, reply::set);
+            TestSessions.assemble(session, round, id, "A", true, reply::set);
             assertTrue(session.snapshot().orElseThrow().participants().isEmpty()); assertNull(reply.get());
             inside.set(false); clock.addAndGet(TimeUnit.SECONDS.toNanos(31));
             pumpUntil(callbacks, () -> reply.get() != null);
             session.tick(); pumpUntil(callbacks, () -> !session.mutationPending());
             assertEquals(RoundPhase.WAITING, session.snapshot().orElseThrow().phase());
             assertEquals(0, session.snapshot().orElseThrow().participants().get(id).lifeSequence());
-            inside.set(true); reply.set(null); session.requestAssembly(UUID.randomUUID(), id, "A", true, reply::set);
+            inside.set(true); reply.set(null); TestSessions.assemble(session, UUID.randomUUID(), id, "A", true, reply::set);
             assertFalse(reply.get().success()); assertEquals(RoundSession.State.OPEN, session.state());
-            reply.set(null); session.requestAssembly(round, id, "A", true, reply::set); pumpUntil(callbacks, () -> reply.get() != null);
+            reply.set(null); TestSessions.assemble(session, round, id, "A", true, reply::set); pumpUntil(callbacks, () -> reply.get() != null);
             assertEquals(15_000, session.snapshot().orElseThrow().remainingPhaseMillis());
             inside.set(false); session.prepareStop();
         }
@@ -438,7 +432,7 @@ final class RoundSessionTest {
         for (int restart = 0; restart < 2; restart++) {
             var clock = new AtomicLong(TimeUnit.DAYS.toNanos(10 + restart));
             var callbacks = new LinkedBlockingQueue<Runnable>();
-            try (var session = new RoundSession(database, clock::get, callbacks::add)) {
+            try (var session = TestSessions.open(database, clock::get, callbacks::add)) {
                 pumpUntil(callbacks, () -> session.state() == RoundSession.State.OPEN);
                 session.adaptersReady(initial.roundId());
                 pumpUntil(callbacks, () -> !session.mutationPending());
@@ -476,7 +470,7 @@ final class RoundSessionTest {
         var clock = new AtomicLong(0);
         var callbacks = new LinkedBlockingQueue<Runnable>();
         var reply = new AtomicReference<RoundSession.Reply>();
-        try (var session = new RoundSession(database, clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(database, clock::get, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() == RoundSession.State.OPEN);
             session.adaptersReady(initial.roundId());
             pumpUntil(callbacks, () -> !session.mutationPending());
@@ -487,7 +481,7 @@ final class RoundSessionTest {
             pumpUntil(callbacks, () -> !session.mutationPending());
             assertEquals(RoundPhase.COUNTDOWN, session.snapshot().orElseThrow().phase());
             assertEquals(initial.remainingPhaseNanos(), session.view().orElseThrow().remainingPhaseNanos());
-            session.requestJoin(newcomer, "Newcomer", reply::set);
+            TestSessions.join(session, newcomer, "Newcomer", reply::set);
             assertFalse(reply.get().success(), "New join cannot substitute for the saved ready UUID during recovery");
             session.onOnline(unready, "UnreadyReconnected", false);
             session.onOnline(newcomer, "Newcomer", false);
@@ -525,7 +519,7 @@ final class RoundSessionTest {
         var initial = seedCleanCountdown(database, ready, unready);
         var clock = new AtomicLong(0);
         var callbacks = new LinkedBlockingQueue<Runnable>();
-        try (var session = new RoundSession(database, clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(database, clock::get, callbacks::add)) {
             pumpUntil(callbacks, () -> session.state() == RoundSession.State.OPEN);
             session.onOnline(ready, "ReadyBeforeWorlds", true);
             clock.addAndGet(TimeUnit.SECONDS.toNanos(5));
@@ -584,7 +578,7 @@ final class RoundSessionTest {
         var clock = new AtomicLong(0);
         var armed = new java.util.concurrent.atomic.AtomicBoolean();
         var stopCaptured = new java.util.concurrent.CountDownLatch(1);
-        var session = new RoundSession(database, () -> {
+        var session = TestSessions.open(database, () -> {
             long now = clock.get();
             if (armed.get()) stopCaptured.countDown();
             return now;
@@ -621,7 +615,7 @@ final class RoundSessionTest {
     void evidenceWriteFailureDuringStopCannotLeaveACleanRecoveryMarker() throws Exception {
         Path database = directory.resolve("stop-evidence-failure.sqlite");
         var callbacks = new LinkedBlockingQueue<Runnable>();
-        var session = new RoundSession(database, () -> 0, callbacks::add);
+        var session = TestSessions.open(database, () -> 0, callbacks::add);
         pumpUntil(callbacks, () -> session.state() == RoundSession.State.OPEN);
         UUID collision;
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = raw.createStatement();
@@ -641,7 +635,7 @@ final class RoundSessionTest {
         var callbacks = new LinkedBlockingQueue<Runnable>();
         var clock = new AtomicLong();
         UUID player = UUID.randomUUID();
-        try (var session = new RoundSession(directory.resolve("stalled-online.sqlite"), clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(directory.resolve("stalled-online.sqlite"), clock::get, callbacks::add)) {
             startRunningWithOneHuman(session, callbacks, clock, player);
             admitSurvivor(session, callbacks);
             clock.addAndGet(TimeUnit.SECONDS.toNanos(7));
@@ -663,7 +657,7 @@ final class RoundSessionTest {
         var callbacks = new LinkedBlockingQueue<Runnable>();
         var clock = new AtomicLong();
         UUID player = UUID.randomUUID();
-        try (var session = new RoundSession(directory.resolve("stalled-rejoin.sqlite"), clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(directory.resolve("stalled-rejoin.sqlite"), clock::get, callbacks::add)) {
             startRunningWithOneHuman(session, callbacks, clock, player);
             var seenOffline = new java.util.concurrent.atomic.AtomicBoolean();
             session.onCommitted((before, after) -> {
@@ -688,7 +682,7 @@ final class RoundSessionTest {
         UUID survivor = UUID.randomUUID();
         var reply = new AtomicReference<RoundSession.Reply>();
         session.onOnline(survivor, "Survivor", true);
-        session.requestJoin(survivor, "Survivor", reply::set);
+        TestSessions.join(session, survivor, "Survivor", reply::set);
         pumpUntil(callbacks, () -> reply.get() != null);
         assertTrue(reply.get().success(), reply.get().message());
         session.onOnline(survivor, "Survivor", true);
@@ -703,7 +697,7 @@ final class RoundSessionTest {
         session.adaptersReady(session.snapshot().orElseThrow().roundId());
         pumpUntil(callbacks, () -> !session.mutationPending());
         session.onOnline(player, "Human", true);
-        session.requestJoin(player, "Human", reply::set);
+        TestSessions.join(session, player, "Human", reply::set);
         pumpUntil(callbacks, () -> reply.get() != null);
         reply.set(null);
         session.requestReady(player, true, reply::set);

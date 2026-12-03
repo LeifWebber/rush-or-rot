@@ -59,7 +59,7 @@ final class LobbyRuleUpgradeTest {
         }
     }
     private RoundSession open(Path db) throws Exception {
-        var session = new RoundSession(db, () -> 0, callbacks::add);
+        var session = TestSessions.open(db, () -> 0, callbacks::add);
         pump(() -> session.state() == RoundSession.State.OPEN || session.state() == RoundSession.State.FAILED);
         assertEquals(RoundSession.State.OPEN, session.state(), session.problem()); return session;
     }

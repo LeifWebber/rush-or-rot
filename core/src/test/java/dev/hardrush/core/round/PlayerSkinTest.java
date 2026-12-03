@@ -28,7 +28,7 @@ class PlayerSkinTest {
         var changed = new PlayerSkin("Y2hhbmdlZA==", null);
         assertTrue(engine.accept(engine.proposeAssembly(UUID.randomUUID(), round, A, "Alice", changed, true)));
         assertEquals(changed, engine.committed().participants().get(A).skin(), "A newer skin replaces it");
-        assertTrue(engine.accept(engine.proposeAssembly(UUID.randomUUID(), round, B, "Bob", true)));
+        assertTrue(engine.accept(engine.proposeAssembly(UUID.randomUUID(), round, B, "Bob", null, true)));
         assertNull(engine.committed().participants().get(B).skin(), "An offline server's player has none");
         var snapshot = engine.committed();
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);

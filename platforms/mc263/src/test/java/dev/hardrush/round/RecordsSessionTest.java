@@ -33,7 +33,7 @@ final class RecordsSessionTest {
                 assertEquals(number, initial.sequence());
                 assertEquals(0, session.endEntrants());
                 assertTrue(initial.participants().isEmpty());
-                session.requestJoin(player, "Human" + number, result -> assertTrue(result.success(), result.message()));
+                TestSessions.join(session, player, "Human" + number, result -> assertTrue(result.success(), result.message()));
                 pump(() -> !session.mutationPending());
                 session.onOnline(player, "Human" + number, true);
                 pump(() -> !session.mutationPending());
@@ -125,7 +125,7 @@ final class RecordsSessionTest {
     }
     private RoundSession open(Path database) throws Exception {
         callbacks.clear();
-        var session = new RoundSession(database, clock::get, callbacks::add);
+        var session = TestSessions.open(database, clock::get, callbacks::add);
         pump(() -> session.state() == RoundSession.State.OPEN);
         pump(() -> !session.mutationPending());
         session.adaptersReady(session.snapshot().orElseThrow().roundId());

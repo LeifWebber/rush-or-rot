@@ -75,7 +75,7 @@ class TotemSaveSessionTest {
     }
 
     @Test void aLockedStoppingOrNotYetReadySessionSavesNobody() throws Exception {
-        try (var session = new RoundSession(seed(3), clock::get, callbacks::add)) {
+        try (var session = TestSessions.open(seed(3), clock::get, callbacks::add)) {
             pump(() -> session.state() == RoundSession.State.OPEN);
             assertFalse(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "Adapters not ready");
             assertEquals(0, session.pendingTotemSaves(human));
@@ -238,7 +238,7 @@ class TotemSaveSessionTest {
 
     RoundSession open(Path path) throws Exception {
         committed.clear();
-        var session = new RoundSession(path, clock::get, callbacks::add);
+        var session = TestSessions.open(path, clock::get, callbacks::add);
         pump(() -> session.state() == RoundSession.State.OPEN);
         session.adaptersReady(round);
         pump(() -> !session.mutationPending());

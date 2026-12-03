@@ -31,7 +31,7 @@ class RoundEngineTest {
     }
     private RoundEngine running() {
         RoundEngine engine = waiting();
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), A, "Alice"));
+        apply(engine, TestJoins.join(engine, A, "Alice"));
         apply(engine, engine.proposeReady(UUID.randomUUID(), A, true));
         clock.millis(30_000);
         apply(engine, engine.proposeTick(UUID.randomUUID()));
@@ -41,7 +41,7 @@ class RoundEngineTest {
 
     @Test void incompleteWorldNeverAcceptsJoinOrReady() {
         RoundEngine engine = create();
-        assertThrows(IllegalStateException.class, () -> engine.proposeJoin(UUID.randomUUID(), A, "Alice"));
+        assertThrows(IllegalStateException.class, () -> TestJoins.join(engine, A, "Alice"));
         assertThrows(IllegalStateException.class, () -> engine.proposeReady(UUID.randomUUID(), A, true));
         assertFalse(engine.pending());
         assertTrue(engine.view().participants().isEmpty());
@@ -49,8 +49,8 @@ class RoundEngineTest {
 
     @Test void countdownCancellationRestartsFifteenSecondsAndStartsOnlyReadyOnlinePlayers() {
         RoundEngine engine = waiting();
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), A, "Alice"));
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), B, "Bob"));
+        apply(engine, TestJoins.join(engine, A, "Alice"));
+        apply(engine, TestJoins.join(engine, B, "Bob"));
         apply(engine, engine.proposeReady(UUID.randomUUID(), A, true));
         clock.millis(7_000);
         assertEquals(8_000, engine.view().remainingPhaseMillis());
@@ -66,7 +66,7 @@ class RoundEngineTest {
 
     @Test void finalReadyDisconnectCancelsCountdownAndRenameDoesNotCreateAnotherParticipant() {
         RoundEngine engine = waiting();
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), A, "Alice"));
+        apply(engine, TestJoins.join(engine, A, "Alice"));
         apply(engine, engine.proposeReady(UUID.randomUUID(), A, true));
         apply(engine, engine.proposeOnline(UUID.randomUUID(), A, "Alice2", false));
         assertEquals(RoundPhase.WAITING, engine.view().phase());
@@ -90,7 +90,7 @@ class RoundEngineTest {
     @Test void lateJoiningHumanHasSeparatePersonalTimeAndRoundElapsedJoinOffset() {
         RoundEngine engine = running();
         clock.millis(12_000);
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), B, "Bob"));
+        apply(engine, TestJoins.join(engine, B, "Bob"));
         clock.millis(3_000);
         RoundSnapshot current = engine.view();
         assertEquals(15_000, current.challengeMillis());
@@ -152,7 +152,7 @@ class RoundEngineTest {
         clock.millis(30_000);
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
         assertEquals(2_000, engine.view().challengeMillis());
-        assertThrows(IllegalStateException.class, () -> engine.proposeJoin(UUID.randomUUID(), A, "Alice"));
+        assertThrows(IllegalStateException.class, () -> TestJoins.join(engine, A, "Alice"));
         apply(engine, engine.proposeAdmissionRespawn(UUID.randomUUID(), A, 1));
         apply(engine, engine.proposeOnline(UUID.randomUUID(), A, "Alice", true));
         assertThrows(IllegalStateException.class, () -> firstLifeDeath(engine));
@@ -163,7 +163,7 @@ class RoundEngineTest {
 
     @Test void oneDeadHumanDoesNotPauseOtherLiveHumans() {
         RoundEngine engine = running();
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), B, "Bob"));
+        apply(engine, TestJoins.join(engine, B, "Bob"));
         apply(engine, firstLifeDeath(engine));
         clock.millis(5_000);
         assertEquals(5_000, engine.view().challengeMillis());
@@ -178,10 +178,10 @@ class RoundEngineTest {
 
     @Test void writeFailureNeverPublishesProposedParticipantAndHaltsConflictActions() {
         RoundEngine engine = waiting();
-        RoundTransition join = engine.proposeJoin(UUID.randomUUID(), A, "Alice");
+        RoundTransition join = TestJoins.join(engine, A, "Alice");
         assertTrue(engine.pending());
         assertTrue(engine.view().participants().isEmpty());
-        assertThrows(IllegalStateException.class, () -> engine.proposeJoin(UUID.randomUUID(), B, "Bob"));
+        assertThrows(IllegalStateException.class, () -> TestJoins.join(engine, B, "Bob"));
         assertTrue(engine.reject(join, "disk full"));
         assertEquals(RoundPhase.RECOVERY_REQUIRED, engine.view().phase());
         assertTrue(engine.view().participants().isEmpty());
@@ -190,9 +190,9 @@ class RoundEngineTest {
 
     @Test void oldRoundOrDuplicateCallbacksCannotCommitCurrentPendingMutation() {
         RoundEngine first = waiting();
-        RoundTransition old = first.proposeJoin(UUID.randomUUID(), A, "Alice");
+        RoundTransition old = TestJoins.join(first, A, "Alice");
         RoundEngine second = waiting();
-        RoundTransition current = second.proposeJoin(UUID.randomUUID(), B, "Bob");
+        RoundTransition current = TestJoins.join(second, B, "Bob");
         assertFalse(second.accept(old));
         assertTrue(second.pending());
         assertTrue(second.accept(current));
@@ -230,7 +230,7 @@ class RoundEngineTest {
 
     @Test void stopKeepsCountdownRemainderAndDoesNotCountServerDowntime() {
         RoundEngine engine = waiting();
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), A, "Alice"));
+        apply(engine, TestJoins.join(engine, A, "Alice"));
         apply(engine, engine.proposeReady(UUID.randomUUID(), A, true));
         clock.millis(7_000);
         apply(engine, engine.proposeCheckpoint(UUID.randomUUID(), true));
@@ -310,7 +310,7 @@ class RoundEngineTest {
         var legacy = RulesConfig.decode(defaults.encode().replace("successCelebrationMillis=" + defaults.successCelebrationMillis(), "successCelebrationMillis=600000"));
         RoundEngine engine = RoundEngine.create(UUID.randomUUID(), 1, 1, legacy, clock);
         apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), A, "Alice"));
+        apply(engine, TestJoins.join(engine, A, "Alice"));
         apply(engine, engine.proposeReady(UUID.randomUUID(), A, true));
         clock.millis(30_000);
         apply(engine, engine.proposeTick(UUID.randomUUID()));
@@ -327,7 +327,7 @@ class RoundEngineTest {
 
     @Test void codecIsDeterministicRejectsTruncationAndDoesNotAliasMutablePlayerMap() {
         RoundEngine engine = running();
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), B, "Bob"));
+        apply(engine, TestJoins.join(engine, B, "Bob"));
         RoundSnapshot snapshot = engine.committed();
         var reversed = new LinkedHashMap<UUID, Participant>();
         reversed.put(B, snapshot.participants().get(B)); reversed.put(A, snapshot.participants().get(A));
@@ -388,8 +388,8 @@ class RoundEngineTest {
 
     @Test void lobbyOnlyParticipantCannotWinButOfflineHumanAttackKeepsAValidWinner() {
         RoundEngine engine = waiting();
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), A, "Alice"));
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), B, "Bob"));
+        apply(engine, TestJoins.join(engine, A, "Alice"));
+        apply(engine, TestJoins.join(engine, B, "Bob"));
         apply(engine, engine.proposeReady(UUID.randomUUID(), A, true));
         clock.millis(30_000);
         apply(engine, engine.proposeTick(UUID.randomUUID()));

@@ -166,26 +166,6 @@ public final class RoundSession implements AutoCloseable {
     private boolean fullCheckpointCaptured;
     private boolean fullCheckpointResumePending;
 
-    public RoundSession(Path database, MonotonicClock clock, Executor callbacks) {
-        this(database, clock, callbacks, (message, error) -> {});
-    }
-
-    public RoundSession(Path database, MonotonicClock clock, Executor callbacks,
-            BiConsumer<String, Throwable> diagnostics) {
-        this(database, clock, callbacks, diagnostics, false, "");
-    }
-
-    public RoundSession(Path database, MonotonicClock clock, Executor callbacks,
-            BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage) {
-        this(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage, () -> null);
-    }
-
-    public RoundSession(Path database, MonotonicClock clock, Executor callbacks,
-            BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
-            Supplier<Difficulty> serverDifficulty) {
-        this(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage, serverDifficulty, "unversioned");
-    }
-
     /**
      * serverDifficulty is read when each new round is created; null keeps the stored rule (e.g. peaceful servers).
      * modVersion is recorded with each settled round; the caller supplies it so the session never needs a loader.
@@ -1212,11 +1192,10 @@ public final class RoundSession implements AutoCloseable {
                 && round.participants().containsKey(id) && round.participants().get(id).ready()
                 && round.participants().get(id).role() == ParticipantRole.LOBBY;
     }
-    /** Guard and round tag are checked at acceptance; late completion is reconciled before any start. */
-    public void requestAssembly(UUID roundId, UUID playerId, String name, boolean ready, Consumer<Reply> reply) {
-        requestAssembly(roundId, playerId, name, null, ready, reply);
-    }
-    /** As above; {@code skin} is the player's skin as it registers, recorded with the round, {@code null} when unknown. */
+    /**
+     * Guard and round tag are checked at acceptance; late completion is reconciled before any start. {@code skin} is the
+     * player's skin as it registers, recorded with the round, {@code null} when unknown.
+     */
     public void requestAssembly(UUID roundId, UUID playerId, String name, PlayerSkin skin, boolean ready, Consumer<Reply> reply) {
         if (ready && assemblyGuard != null && !assemblyGuard.test(playerId)) {
             reply.accept(new Reply(false, "请在档案核验完成后主动站入集结区。")); return;
@@ -1244,20 +1223,6 @@ public final class RoundSession implements AutoCloseable {
             }
             reply.accept(result);
         }, safe ? "恢复上次准备，离区取消。" : "原集结落点不安全，已取消准备并放到圈外。");
-    }
-
-    public Reply requestJoin(UUID playerId, String name) {
-        Objects.requireNonNull(playerId); Objects.requireNonNull(name);
-        return blockedParticipation();
-    }
-
-    public Reply requestReady(UUID playerId, boolean ready) {
-        Objects.requireNonNull(playerId);
-        return blockedParticipation();
-    }
-
-    public void requestJoin(UUID playerId, String name, Consumer<Reply> reply) {
-        requestJoin(playerId, name, null, reply);
     }
 
     /** {@code skin} is the player's skin as it joins, recorded with the round; {@code null} when unknown. */
@@ -1690,7 +1655,7 @@ public final class RoundSession implements AutoCloseable {
         if (assemblyGuard != null && engine.committed().phase() == RoundPhase.COUNTDOWN) {
             for (var player : engine.committed().participants().values()) {
                 if (player.ready() && player.online() && !assemblyGuard.test(player.id())) {
-                    submit(engine.proposeAssembly(UUID.randomUUID(), engine.committed().roundId(), player.id(), player.name(), false)); return;
+                    submit(engine.proposeAssembly(UUID.randomUUID(), engine.committed().roundId(), player.id(), player.name(), null, false)); return;
                 }
             }
         }
@@ -1847,7 +1812,7 @@ public final class RoundSession implements AutoCloseable {
                     if (engine.committed().phase() != RoundPhase.COUNTDOWN) break;
                     if (player.ready() && player.online() && !(stopAssemblyEligible == null ? assemblyGuard.test(player.id()) : stopAssemblyEligible.contains(player.id()))) {
                         eventTime = shutdownTime;
-                        var cancelled = engine.proposeAssembly(UUID.randomUUID(), engine.committed().roundId(), player.id(), player.name(), false);
+                        var cancelled = engine.proposeAssembly(UUID.randomUUID(), engine.committed().roundId(), player.id(), player.name(), null, false);
                         eventTime = Long.MIN_VALUE;
                         var result = supplyIo(() -> commitTransition(cancelled)).get(); requireCommitted(result); complete(cancelled, result, null);
                     }
