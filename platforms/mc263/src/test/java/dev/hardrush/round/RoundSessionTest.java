@@ -8,6 +8,7 @@ import dev.hardrush.core.round.RoundEngine;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.PauseReason;
+import dev.hardrush.core.round.Refusal;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.core.round.RoundSnapshotCodec;
@@ -247,7 +248,7 @@ final class RoundSessionTest {
     }
 
     @Test
-    void verifiedAdaptersUnlockDurableJoinAndCountdownThenNormalDeathPausesAtCapturedEvent() throws Exception {
+    void verifiedAdaptersUnlockDurableAssemblyAndCountdownThenNormalDeathPausesAtCapturedEvent() throws Exception {
         Path database = directory.resolve("playable.sqlite");
         try (var store = new SqliteRoundStore(database, "test")) {
             store.savePendingRules(RulesConfig.defaults().withMode(GameMode.NORMAL).encode().getBytes(StandardCharsets.UTF_8),
@@ -271,14 +272,11 @@ final class RoundSessionTest {
             pumpUntil(callbacks, () -> !session.mutationPending());
             assertEquals(RoundPhase.WAITING, session.snapshot().orElseThrow().phase());
             session.onOnline(player, "Human", true);
-            TestSessions.join(session, player, "Human", answer::set);
+            TestSessions.assemble(session, session.snapshot().orElseThrow().roundId(), player, "Human", true, answer::set);
             assertNull(answer.get());
             assertTrue(session.snapshot().orElseThrow().participants().isEmpty());
             pumpUntil(callbacks, () -> answer.get() != null);
             assertTrue(answer.get().success(), answer.get().message());
-            answer.set(null);
-            session.requestReady(player, true, answer::set);
-            pumpUntil(callbacks, () -> answer.get() != null);
             clock.addAndGet(TimeUnit.SECONDS.toNanos(30));
             session.tick();
             clock.addAndGet(TimeUnit.SECONDS.toNanos(10)); // Database delay before the adapter opens actual play.
@@ -331,10 +329,7 @@ final class RoundSessionTest {
             session.adaptersReady(session.snapshot().orElseThrow().roundId());
             pumpUntil(callbacks, () -> !session.mutationPending());
             session.onOnline(player, "Human", true);
-            TestSessions.join(session, player, "Human", reply::set);
-            pumpUntil(callbacks, () -> reply.get() != null);
-            reply.set(null);
-            session.requestReady(player, true, reply::set);
+            TestSessions.assemble(session, session.snapshot().orElseThrow().roundId(), player, "Human", true, reply::set);
             pumpUntil(callbacks, () -> reply.get() != null);
             assertTrue(reply.get().success(), reply.get().message());
             clock.addAndGet(TimeUnit.SECONDS.toNanos(30));
@@ -481,8 +476,9 @@ final class RoundSessionTest {
             pumpUntil(callbacks, () -> !session.mutationPending());
             assertEquals(RoundPhase.COUNTDOWN, session.snapshot().orElseThrow().phase());
             assertEquals(initial.remainingPhaseNanos(), session.view().orElseThrow().remainingPhaseNanos());
-            TestSessions.join(session, newcomer, "Newcomer", reply::set);
-            assertFalse(reply.get().success(), "New join cannot substitute for the saved ready UUID during recovery");
+            TestSessions.assemble(session, initial.roundId(), newcomer, "Newcomer", true, reply::set);
+            assertFalse(reply.get().success(), "New assembly cannot substitute for the saved ready UUID during recovery");
+            assertEquals(Refusal.RESTART_WAIT, reply.get().refusal());
             session.onOnline(unready, "UnreadyReconnected", false);
             session.onOnline(newcomer, "Newcomer", false);
             session.onOnline(ready, "ReadyReconnected", true);
@@ -496,12 +492,12 @@ final class RoundSessionTest {
             pumpUntil(callbacks, () -> !session.mutationPending());
             assertEquals(initial.remainingPhaseNanos() - TimeUnit.SECONDS.toNanos(4), session.snapshot().orElseThrow().remainingPhaseNanos());
             reply.set(null);
-            session.requestReady(ready, false, reply::set);
+            TestSessions.assemble(session, initial.roundId(), ready, "ReadyReconnected", false, reply::set);
             pumpUntil(callbacks, () -> reply.get() != null);
             assertTrue(reply.get().success());
             assertEquals(RoundPhase.WAITING, session.snapshot().orElseThrow().phase(), "Explicit unready still cancels after recovery");
             reply.set(null);
-            session.requestReady(ready, true, reply::set);
+            TestSessions.assemble(session, initial.roundId(), ready, "ReadyReconnected", true, reply::set);
             pumpUntil(callbacks, () -> reply.get() != null);
             assertTrue(reply.get().success());
             assertEquals(TimeUnit.SECONDS.toNanos(15), session.snapshot().orElseThrow().remainingPhaseNanos(), "A fresh countdown uses the full rule duration");
@@ -697,10 +693,7 @@ final class RoundSessionTest {
         session.adaptersReady(session.snapshot().orElseThrow().roundId());
         pumpUntil(callbacks, () -> !session.mutationPending());
         session.onOnline(player, "Human", true);
-        TestSessions.join(session, player, "Human", reply::set);
-        pumpUntil(callbacks, () -> reply.get() != null);
-        reply.set(null);
-        session.requestReady(player, true, reply::set);
+        TestSessions.assemble(session, session.snapshot().orElseThrow().roundId(), player, "Human", true, reply::set);
         pumpUntil(callbacks, () -> reply.get() != null);
         assertTrue(reply.get().success(), reply.get().message());
         clock.addAndGet(TimeUnit.SECONDS.toNanos(30));

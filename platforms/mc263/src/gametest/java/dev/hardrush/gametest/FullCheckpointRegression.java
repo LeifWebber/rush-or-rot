@@ -256,7 +256,7 @@ public final class FullCheckpointRegression implements ModInitializer {
                 nativeLogin(false);
                 act("native reconnect remains in lobby", () -> {
                     require(LobbyWorld.isLobby(a.player.level()) && PlayerProfiles.isLocked(a.player), "unsafe player is not released");
-                    RuntimeFixtures.join(session, a.profile.id(), a.profile.name(), reply -> require(!reply.success(), "assembly cannot bypass recovery"));
+                    RuntimeFixtures.join(session, a.profile.id(), a.profile.name(), reply -> require(!reply.success(), "mid-round entry cannot bypass recovery"));
                     stop();
                 });
                 return;

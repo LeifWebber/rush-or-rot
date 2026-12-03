@@ -33,11 +33,9 @@ final class RecordsSessionTest {
                 assertEquals(number, initial.sequence());
                 assertEquals(0, session.endEntrants());
                 assertTrue(initial.participants().isEmpty());
-                TestSessions.join(session, player, "Human" + number, result -> assertTrue(result.success(), result.message()));
-                pump(() -> !session.mutationPending());
                 session.onOnline(player, "Human" + number, true);
-                pump(() -> !session.mutationPending());
-                session.requestReady(player, true, result -> assertTrue(result.success(), result.message()));
+                TestSessions.assemble(session, initial.roundId(), player, "Human" + number, true,
+                        result -> assertTrue(result.success(), result.message()));
                 pump(() -> !session.mutationPending());
                 clock.addAndGet(TimeUnit.SECONDS.toNanos(30));
                 session.tick();

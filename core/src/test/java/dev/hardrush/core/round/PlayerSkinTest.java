@@ -21,7 +21,7 @@ class PlayerSkinTest {
     @Test void anEntrysSkinIsKeptAndAnUnknownOneNeverErasesIt() {
         var engine = waiting();
         UUID round = engine.committed().roundId();
-        assertTrue(engine.accept(engine.proposeJoin(UUID.randomUUID(), A, "Alice", SKIN)));
+        assertTrue(engine.accept(engine.proposeAssembly(UUID.randomUUID(), round, A, "Alice", SKIN, false)));
         assertEquals(SKIN, engine.committed().participants().get(A).skin());
         assertTrue(engine.accept(engine.proposeAssembly(UUID.randomUUID(), round, A, "Alice", null, true)));
         assertEquals(SKIN, engine.committed().participants().get(A).skin(), "Unknown keeps the skin seen");

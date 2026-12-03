@@ -39,6 +39,6 @@ public final class RuntimeFixtures {
     public static final String TEST_MOD_VERSION="test";
     /** A session with test defaults: silent diagnostics, no restored checkpoint, no server difficulty. */
     public static RoundSession session(Path database,MonotonicClock clock,Executor callbacks){return new RoundSession(database,clock,callbacks,(message,error)->{},false,"",()->null,TEST_MOD_VERSION);}
-    /** Joins with an unknown skin. */
+    /** A mid-round entry (RUNNING/RESCUE only) with an unknown skin; timing starts once the landing is confirmed online. */
     public static void join(RoundSession session,UUID playerId,String name,Consumer<RoundSession.Reply> reply){session.requestJoin(playerId,name,(PlayerSkin)null,reply);}
 }

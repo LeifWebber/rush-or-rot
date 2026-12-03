@@ -25,11 +25,11 @@ class MonsterRoundTest {
     private RoundEngine monster() {
         var engine = RoundEngine.create(round, 1, 123, RulesConfig.defaults(), clock);
         apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
-        apply(engine, TestJoins.join(engine, player, "Monster"));
-        apply(engine, engine.proposeReady(UUID.randomUUID(), player, true));
+        apply(engine, TestJoins.ready(engine, player, "Monster"));
         clock.seconds(30);
         apply(engine, engine.proposeTick(UUID.randomUUID()));
-        apply(engine, TestJoins.join(engine, survivor, "Survivor"));
+        apply(engine, TestJoins.admit(engine, survivor, "Survivor"));
+        apply(engine, TestJoins.landed(engine, survivor, "Survivor"));
         clock.seconds(4);
         apply(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
                 List.of(new RoundDeath(player, 1, 0, Optional.empty())), null));

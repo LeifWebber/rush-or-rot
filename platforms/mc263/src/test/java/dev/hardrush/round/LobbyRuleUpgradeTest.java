@@ -40,7 +40,7 @@ final class LobbyRuleUpgradeTest {
             assertEquals(RoundPhase.RECOVERY_REQUIRED, session.snapshot().orElseThrow().phase());
             assertTrue(session.competitionLocked());
             var rejected = new AtomicReference<RoundSession.Reply>();
-            session.requestReady(player, true, rejected::set); assertFalse(rejected.get().success());
+            TestSessions.assemble(session, id, player, "SavedReady", true, rejected::set); assertFalse(rejected.get().success());
             try (var store = new SqliteRoundStore(db, "test")) { assertArrayEquals(original, store.latest().orElseThrow().payload()); }
             assertEquals(RulesConfig.HuntRule.PERSONAL_TARGET, session.nextRules().orElseThrow().huntRule());
             var closed = new AtomicReference<RoundSession.Reply>();

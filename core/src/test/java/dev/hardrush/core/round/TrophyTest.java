@@ -469,7 +469,7 @@ class TrophyTest {
         }
         var next = RoundEngine.create(UUID.randomUUID(), 2, 5, RULES, clock);
         apply(next, next.proposeWorldReady(UUID.randomUUID()));
-        apply(next, TestJoins.join(next, MONSTER, "Monster"));
+        apply(next, TestJoins.unready(next, MONSTER, "Monster"));
         assertEquals(Trophies.NONE, player(next, MONSTER).trophies());
     }
 
