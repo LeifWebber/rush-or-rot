@@ -346,6 +346,25 @@ public final class Workshop {
         return Optional.empty();
     }
 
+    /**
+     * Renames a draft (2-level operators); its next publish carries the new name as the pack name. A blank name keeps
+     * the old one. Returns why it cannot.
+     */
+    public Optional<String> rename(ServerPlayer actor, String id, String name) {
+        if (!gamemaster(actor)) return Optional.of("需要 2 级管理员权限");
+        var draft = drafts.get(id);
+        if (draft == null) return Optional.of("草稿不存在了");
+        var stripped = name.strip();
+        if (stripped.isEmpty() || stripped.equals(draft.name())) return Optional.empty();
+        Draft updated;
+        try { updated = draft.withName(stripped); }
+        catch (IllegalArgumentException invalid) { return Optional.of(invalid.getMessage()); }
+        drafts.put(id, updated);
+        persist(updated);
+        LOGGER.info("{} 把草稿 {} 从「{}」改名为「{}」", actor.getScoreboardName(), id, draft.name(), stripped);
+        return Optional.empty();
+    }
+
     // ---- Toolbox actions (design 11.1, 19.1) ---------------------------------------------------------------------
 
     /** Moves the build range's centre to the builder. */

@@ -27,7 +27,7 @@ import net.minecraft.world.item.component.ItemLore;
  * comes from a server-side slot mapping, never from item metadata; every inventory transfer is sealed. Pages of 45,
  * with previous/refresh/close/next controls on the bottom row; the list is rebuilt every second.
  */
-public final class ButtonMenu extends ChestMenu {
+public final class ButtonMenu extends ChestMenu implements GuardedMenu {
     public static final int PAGE_SIZE = 45;
     public static final long BUTTON_COOLDOWN_NANOS = 250_000_000L;
 

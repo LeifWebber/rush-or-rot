@@ -4,6 +4,7 @@ import dev.hardrush.core.lobby.plan.Landing;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerTags;
 import dev.hardrush.core.round.RoundPhase;
+import dev.hardrush.lobby.AnvilPrompt;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.workshop.Draft;
 import dev.hardrush.lobby.workshop.Toolkit;
@@ -23,7 +24,11 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.HashedStack;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
+import net.minecraft.network.protocol.game.ServerboundContainerClosePacket;
+import net.minecraft.network.protocol.game.ServerboundRenameItemPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.server.level.ServerLevel;
@@ -35,6 +40,8 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.inventory.AnvilMenu;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -89,6 +96,42 @@ public final class WorkshopGameTest {
                     test.assertValueEqual(workshop(f).enter(f.b.player, "draft1").orElse(""), "草稿还在导入，稍等片刻", "An importing draft cannot be entered");
                 })
                 .thenWaitUntil(() -> f.await(ready(f, "draft1"), "Draft from the current lobby imported"))
+                .thenExecute(() -> {
+                    // Renaming goes through the real packets of a sealed camp body: the anvil must pass the network gates.
+                    test.assertTrue(PlayerProfiles.sealed(f.a.player), "An operator in camp is a sealed body");
+                    s.name = workshop(f).draft("draft1").orElseThrow().name();
+                    s.tags = f.a.player.getInventory().countItem(Items.NAME_TAG);
+                    packet(f.a.player, "hardrush lobby");
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    click(f.a.player, labels(f.a.player).indexOf(s.name));
+                    click(f.a.player, labels(f.a.player).indexOf("重命名"));
+                    s.clicked = System.nanoTime();
+                    test.assertTrue(f.a.player.containerMenu instanceof AnvilPrompt, "The draft page's name tag opens an anvil");
+                    var anvil = (AnvilPrompt) f.a.player.containerMenu;
+                    test.assertValueEqual(anvil.getSlot(AnvilMenu.INPUT_SLOT).getItem().getHoverName().getString(), s.name, "The anvil starts from the current name");
+                    rename(f.a.player, "   ");
+                    test.assertTrue(anvil.getSlot(AnvilMenu.RESULT_SLOT).getItem().isEmpty(), "A blank name offers nothing to take");
+                    rename(f.a.player, " 新营地 ");
+                    test.assertValueEqual(anvil.getSlot(AnvilMenu.RESULT_SLOT).getItem().getHoverName().getString(), "新营地", "The result carries the stripped name");
+                    test.assertValueEqual(anvil.getCost(), 0, "Renaming costs no experience");
+                    click(f.a.player, AnvilMenu.RESULT_SLOT);
+                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().name(), "新营地", "Taking the result renames the draft");
+                    test.assertTrue(ButtonMenu.isMenu(f.a.player) && labels(f.a.player).contains("新营地") && labels(f.a.player).contains("重命名"),
+                            "…and comes back to the draft's page under the new name");
+                })
+                .thenWaitUntil(() -> test.assertTrue(System.nanoTime() - s.clicked > ButtonMenu.BUTTON_COOLDOWN_NANOS + 50_000_000L, "Button cooldown"))
+                .thenExecute(() -> {
+                    click(f.a.player, labels(f.a.player).indexOf("重命名"));
+                    test.assertTrue(f.a.player.containerMenu instanceof AnvilPrompt, "The anvil opens again");
+                    rename(f.a.player, "不要这个");
+                    f.a.player.connection.handleContainerClose(new ServerboundContainerClosePacket(f.a.player.containerMenu.containerId));
+                    test.assertTrue(f.a.player.containerMenu == f.a.player.inventoryMenu, "Closing the anvil cancels");
+                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().name(), "新营地", "…and keeps the name");
+                    test.assertValueEqual(f.a.player.getInventory().countItem(Items.NAME_TAG), s.tags, "No name tag ever reaches the inventory");
+                    test.assertTrue(f.a.player.containerMenu.getCarried().isEmpty(), "…or the cursor");
+                })
                 .thenExecute(() -> {
                     test.assertTrue(workshop(f).create(f.a.player, new Workshop.Seed.Blank()).isEmpty(), "A blank draft starts");
                     // Design 11.1 / 17: Fantasy dimensions keep their own world border.
@@ -284,6 +327,9 @@ public final class WorkshopGameTest {
     private static final class State {
         Body before;
         BlockPos placed;
+        String name;
+        int tags;
+        long clicked;
     }
 
     /** What leaving a workshop must give back. */
@@ -349,6 +395,15 @@ public final class WorkshopGameTest {
     }
     static void op(HumanEntryGameTest.Fixture f, HumanEntryGameTest.Fixture.Peer peer, PermissionLevel level) {
         f.server.getPlayerList().op(new NameAndId(peer.profile), Optional.of(LevelBasedPermissionSet.forLevel(level)), Optional.empty());
+    }
+    /** A left click on a slot of the open menu, as the native client sends it. */
+    private static void click(ServerPlayer player, int slot) {
+        var menu = player.containerMenu;
+        player.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(), (short) slot, (byte) 0,
+                ContainerInput.PICKUP, new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
+    }
+    private static void rename(ServerPlayer player, String name) {
+        player.connection.handleRenameItem(new ServerboundRenameItemPacket(name));
     }
     static void packet(ServerPlayer player, String command) {
         player.connection.handleChatCommand(new ServerboundChatCommandPacket(command));

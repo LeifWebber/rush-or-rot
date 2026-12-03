@@ -36,7 +36,7 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = {"handleMoveVehicle", "handlePunch", "handlePaddleBoat",
             "handlePlaceRecipe", "handleContainerButtonClick", "handleSetCreativeModeSlot",
             "handlePlayerAbilities",
-            "handleRenameItem", "handleSetBeaconPacket", "handleEditBook", "handleSignUpdate",
+            "handleSetBeaconPacket", "handleEditBook", "handleSignUpdate",
             "handlePickItemFromBlock", "handlePickItemFromEntity", "handleBundleItemSelectedPacket",
             "handleContainerSlotStateChanged", "handleSetCommandBlock", "handleSetCommandMinecart",
             "handleSetStructureBlock", "handleSetTestBlock", "handleTestInstanceBlockAction", "handleSetJigsawBlock",
@@ -44,6 +44,14 @@ public abstract class PlayerIsolationNetworkMixin {
             at = @At("HEAD"), cancellable = true)
     private void hardrush$holdGameplay(CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && PlayerProfiles.sealed(player)) ci.cancel();
+    }
+
+    // Anvil text is held like any other gameplay input, except in an anvil prompt (a guarded menu): an operator in
+    // camp names a workshop draft there.
+    @Inject(method = "handleRenameItem", at = @At("HEAD"), cancellable = true)
+    private void hardrush$holdRename(CallbackInfo ci) {
+        if (player.level().getServer().isSameThread() && !dev.hardrush.lobby.GuardedMenu.isOpen(player)
+                && (PlayerProfiles.sealed(player) || CombatRuntime.competitionFrozen(player.level()))) ci.cancel();
     }
 
     // A camp monster's isolated body may still pick an offer in the witch's guarded menu.
@@ -162,8 +170,7 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = "handleContainerClick", at = @At("HEAD"), cancellable = true)
     private void hardrush$lobbyMenuClick(net.minecraft.network.protocol.game.ServerboundContainerClickPacket packet, CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && CampTransfers.throwsFromInventory(player, packet)) return;
-        if (player.level().getServer().isSameThread() && !dev.hardrush.lobby.ButtonMenu.isMenu(player)
-                && !dev.hardrush.lobby.MonsterShop.isShop(player)
+        if (player.level().getServer().isSameThread() && !dev.hardrush.lobby.GuardedMenu.isOpen(player)
                 && (PlayerProfiles.sealed(player) || CombatRuntime.competitionFrozen(player.level()))) {
             // This handler runs before the protection mixin, so a refused totem throw is explained here.
             if (packet.containerInput() == net.minecraft.world.inventory.ContainerInput.THROW && packet.slotNum() >= 0
@@ -177,7 +184,7 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = "handleContainerClose", at = @At("HEAD"), cancellable = true)
     private void hardrush$lobbyMenuClose(CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && PlayerProfiles.sealed(player)
-                && !dev.hardrush.lobby.ButtonMenu.isMenu(player) && !dev.hardrush.lobby.MonsterShop.isShop(player)) ci.cancel();
+                && !dev.hardrush.lobby.GuardedMenu.isOpen(player)) ci.cancel();
     }
 
     @Inject(method = "handleSetCreativeModeSlot", at = @At("HEAD"), cancellable = true)
@@ -214,7 +221,7 @@ public abstract class PlayerIsolationNetworkMixin {
     // Celebration allows movement and closing a menu, while sealing all new competitive actions.
     @Inject(method = {"handleAttack", "handlePunch",
             "handlePlaceRecipe", "handleContainerButtonClick", "handleSetCreativeModeSlot",
-            "handleRenameItem", "handleSelectTrade", "handleSetBeaconPacket", "handleEditBook", "handleSignUpdate",
+            "handleSelectTrade", "handleSetBeaconPacket", "handleEditBook", "handleSignUpdate",
             "handlePickItemFromBlock", "handlePickItemFromEntity", "handleBundleItemSelectedPacket",
             "handleContainerSlotStateChanged", "handleSetCommandBlock", "handleSetCommandMinecart",
             "handleSetStructureBlock", "handleSetTestBlock", "handleTestInstanceBlockAction", "handleSetJigsawBlock",
