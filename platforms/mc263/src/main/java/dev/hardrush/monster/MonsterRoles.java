@@ -68,6 +68,8 @@ public final class MonsterRoles {
 
     public static void initialize() {
         MonsterCompanions.initialize();
+        // First: a monster's horse answers no right-click but its rider's (MonsterMounts.interact).
+        MonsterMounts.initialize();
         MonsterPiglinAnger.initialize();
         AttackEntityCallback.EVENT.register((p, level, hand, target, hit) -> {
             if (!(p instanceof ServerPlayer owner) || !isMonster(owner)) return InteractionResult.PASS;
@@ -177,15 +179,17 @@ public final class MonsterRoles {
      * the form the landing site gives ({@link MonsterHabitat}), never first as its base form and then again: each bind
      * swaps the disguise and sends the skin and player info anew.
      * @param submerged the landing is under water ({@code SafeDeployment.Result.submerged()})
+     * @param mounted the quarry rides a live mount on land ({@code SafeDeployment.riding}) and the landing has room for a
+     *        horse ({@code SafeDeployment.Result.mounted()}): the body lands as a horseman
      * @return whether the body landed as a variant rather than its role's base form: a parked variant landing as the
      *         base form again is told nothing of it
      */
-    public static boolean deploy(ServerPlayer player, String requested, boolean submerged) {
-        var site = player.level() instanceof ServerLevel level ? MonsterHabitat.at(level, player.blockPosition(), submerged) : null;
+    public static boolean deploy(ServerPlayer player, String requested, boolean submerged, boolean mounted) {
+        var site = player.level() instanceof ServerLevel level ? MonsterHabitat.at(level, player.blockPosition(), submerged, mounted) : null;
         var selected = select(player, requested, site);
         if (selected.bound()) return selected.turned();
         // Already in the role (nothing was selected): the landing still decides its body.
-        settle(player, submerged);
+        settle(player, submerged, mounted);
         var form = currentForm(player);
         return form != null && !form.base;
     }
@@ -227,6 +231,7 @@ public final class MonsterRoles {
         var kit = MonsterRoundRuntime.sortieKit(player);
         if (parked != null) {
             resume(player, parked, kit, landing != null);
+            if (landing != null) mountUp(player, role);
             return new Selected("已继续上次暂存的出场。" + status(player), true, turned);
         }
         var gear = MonsterVaultGear.arrange(player.level().registryAccess(), kit.activeGear(), form.role);
@@ -252,8 +257,9 @@ public final class MonsterRoles {
         player.getInventory().setItem(6, trackingCompass(player, role));
         player.getInventory().setSelectedSlot(0);
         applyPurchases(player, kit, form, spares);
-        // A body that lands as a form with a weapon of its own holds it at once.
-        formWeapon(player, role.form, true);
+        // A body that lands as a form with gear of its own holds or wears it at once.
+        formGear(player, role.form, true);
+        if (landing != null) mountUp(player, role);
         repairLoadout(player);
         return new Selected("已进入怪物角色；可整理背包与装备，出生物资仅限本次出场本人使用。" + status(player), true, turned);
     }
@@ -297,8 +303,12 @@ public final class MonsterRoles {
         for (var stack : leftovers) inventory.add(stack);
         // Before the lowered tier rolls its own armour, which only fills what is left bare. What it replaces is stowed
         // last, with the purchases, so it never takes the hand a form weapon is due.
-        var spares = role.form == MonsterForm.CREEPER ? List.<ItemStack>of() : MonsterVaultGear.wear(player,
-                MonsterVaultGear.arrange(player.level().registryAccess(), kit.activeGear(), role.form.role), true);
+        var spares = role.form == MonsterForm.CREEPER ? new ArrayList<ItemStack>() : new ArrayList<>(MonsterVaultGear.wear(player,
+                MonsterVaultGear.arrange(player.level().registryAccess(), kit.activeGear(), role.form.role), true));
+        // Worn form gear the vault armour pushes off (a skeleton horseman's helmet) is no spare: it is the form's own,
+        // never stowed, and so never dropped as a world item by a full backpack either. Another form's is foreign
+        // gear, which goes below; this form's is put on again only where its slot is bare (formGear).
+        spares.removeIf(stack -> MonsterForm.outfitting(player, stack) != null);
         if (lowered && role.form != MonsterForm.CREEPER) {
             var worn = new java.util.HashSet<EquipmentSlot>();
             for (var slot : EquipmentSlot.VALUES) if (!player.getItemBySlot(slot).isEmpty()) worn.add(slot);
@@ -308,11 +318,11 @@ public final class MonsterRoles {
         if (body.selected() >= 0 && body.selected() < 9) inventory.setSelectedSlot(body.selected());
         // The landing decides the form afresh: a parked drowned resuming ashore keeps no trident, nor a parked
         // zombified piglin outside the nether its sword.
-        dropForeignWeapons(player, role.form);
+        dropForeignGear(player, role.form);
         // A drowned resuming under water that parked without its trident (a full inventory at the conversion, or a trident
         // worn out in melee)
         // takes it now: world items are never parked, so the resumed body nearly always has room.
-        formWeapon(player, role.form, landed);
+        formGear(player, role.form, landed);
         if (body.charged()) MonsterCreeper.charge(player);
         for (var effect : body.effects()) player.addEffect(effect);
         // A resumed absorption effect would natively refill its hearts; only what was left of them comes back.
@@ -340,10 +350,88 @@ public final class MonsterRoles {
     private static int surplusStarterEggs(MonsterParking.Body body, dev.hardrush.core.round.MonsterWallet kit, int tier) {
         int held = body.items().values().stream().filter(stack -> MonsterItems.purpose(stack).equals(MonsterCompanions.ADULT_EGG))
                 .mapToInt(ItemStack::getCount).sum();
-        int boughtBeforePause = Math.max(0, kit.bought(dev.hardrush.core.round.ShopOffer.ADULT_EGG)
-                - kit.carried(dev.hardrush.core.round.ShopOffer.ADULT_EGG));
-        int ownLeft = Math.max(0, held - boughtBeforePause);
-        return Math.max(0, ownLeft - dev.hardrush.core.round.HuntPressure.starterAdultEggs(tier));
+        // This deployment's purchases join the body after this.
+        return Math.max(0, ownAdultEggs(held, kit, false) - dev.hardrush.core.round.HuntPressure.starterAdultEggs(tier));
+    }
+
+    /**
+     * Of {@code held} adult eggs, those the sortie brought of its own rather than bought from the witch: what a lowered
+     * tier takes back (§5.1) and what a zombie horseman turns into horseman eggs (docs/plan/骑兵形态.md §6). Bought and
+     * own eggs share one stack and are alike, so the bought ones are taken to be spent last, in the monster's favour.
+     * @param carriedHeld this deployment's purchases ({@code kit.carried}) are among the held, as they are once the body
+     *        has landed; a parked body does not hold them yet
+     */
+    static int ownAdultEggs(int held, dev.hardrush.core.round.MonsterWallet kit, boolean carriedHeld) {
+        int bought = kit.bought(dev.hardrush.core.round.ShopOffer.ADULT_EGG)
+                - (carriedHeld ? 0 : kit.carried(dev.hardrush.core.round.ShopOffer.ADULT_EGG));
+        return Math.max(0, held - Math.max(0, bought));
+    }
+
+    /**
+     * A body that just landed as a horseman (bound already): its mount comes out under it, and a zombie horseman's own
+     * adult eggs turn into horseman eggs (docs/plan/骑兵形态.md §4, §6). Gear is the form's own business ({@link #formGear}).
+     */
+    private static void mountUp(ServerPlayer player, Role role) {
+        if (role.form.mount() == null) return;
+        MonsterMounts.summon(player, role.form);
+        if (role.form.egg != null) enlistHorsemen(player, MonsterRoundRuntime.sortieKit(player));
+    }
+
+    /**
+     * Half the body's own adult eggs, rounded up, turn into horseman eggs; the other half are gone. Bought adult eggs and
+     * every baby egg stay as they are ({@link #ownAdultEggs}). A body with no place for the new stack keeps its eggs.
+     */
+    static void enlistHorsemen(ServerPlayer player, dev.hardrush.core.round.MonsterWallet kit) {
+        var places = stash(player);
+        int held = 0;
+        for (var place : places) if (MonsterItems.matches(player, place.get(), MonsterCompanions.ADULT_EGG)) held += place.get().getCount();
+        int own = ownAdultEggs(held, kit, true);
+        if (own == 0) return;
+        // The first stack the exchange empties takes the horseman eggs, else the first free slot.
+        Stash emptied = null;
+        int left = own;
+        for (var place : places) {
+            var stack = place.get();
+            if (left == 0) break;
+            if (!MonsterItems.matches(player, stack, MonsterCompanions.ADULT_EGG)) continue;
+            if (emptied == null && stack.getCount() <= left) emptied = place;
+            left -= Math.min(left, stack.getCount());
+        }
+        int free = player.getInventory().getFreeSlot();
+        if (emptied == null && free < 0) return;
+        left = own;
+        for (var place : places) {
+            var stack = place.get();
+            if (left == 0) break;
+            if (!MonsterItems.matches(player, stack, MonsterCompanions.ADULT_EGG)) continue;
+            int taken = Math.min(left, stack.getCount());
+            left -= taken;
+            if (taken == stack.getCount()) place.set(ItemStack.EMPTY); else stack.shrink(taken);
+        }
+        var horsemen = MonsterCompanions.horsemanEgg(player).copyWithCount((own + 1) / 2);
+        if (emptied != null) emptied.set(horsemen); else player.getInventory().setItem(free, horsemen);
+    }
+
+    /** A place the body keeps sortie items in. */
+    private record Stash(java.util.function.Supplier<ItemStack> reader, java.util.function.Consumer<ItemStack> writer) {
+        ItemStack get() { return reader.get(); }
+        void set(ItemStack stack) { writer.accept(stack); }
+    }
+    /** Every place the body keeps sortie items in: the inventory (worn and held slots too), the cursor, the crafting grid. */
+    private static List<Stash> stash(ServerPlayer player) {
+        var places = new ArrayList<Stash>();
+        var inventory = player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            int slot = i;
+            places.add(new Stash(() -> inventory.getItem(slot), stack -> inventory.setItem(slot, stack)));
+        }
+        var menu = player.containerMenu;
+        places.add(new Stash(menu::getCarried, menu::setCarried));
+        for (int i = 1; i <= 4; i++) {
+            var slot = player.inventoryMenu.slots.get(i);
+            places.add(new Stash(slot::getItem, slot::set));
+        }
+        return places;
     }
 
     /** The parked bag takes this deployment's tier and capacity; a body parked before the soulcatcher receives one. */
@@ -571,8 +659,8 @@ public final class MonsterRoles {
         for (var slot : EquipmentSlot.VALUES) {
             if (slot.getType() != EquipmentSlot.Type.HUMANOID_ARMOR && slot.getType() != EquipmentSlot.Type.HAND) continue;
             var stack = player.getItemBySlot(slot);
-            // A form weapon drops like the native mob's spawned weapon (a drowned's trident, a zombified piglin's sword).
-            boolean formWeapon = MonsterForm.wielding(player, stack) != null;
+            // Form gear drops like the native mob's spawned equipment (a drowned's trident, a skeleton horseman's helmet).
+            boolean formWeapon = MonsterForm.outfitting(player, stack) != null;
             if (stack.isEmpty() || !MonsterItems.matches(player, stack, "gear") && !MonsterItems.matches(player, stack, SPAWN_GEAR)
                     && !formWeapon
                     || EnchantmentHelper.has(stack, EnchantmentEffectComponents.PREVENT_EQUIPMENT_DROP)) continue;
@@ -624,6 +712,8 @@ public final class MonsterRoles {
     }
     private static void syncNativeContext(ServerPlayer player, Role role) {
         role.model.snapTo(player.position()); role.model.setYRot(player.getYRot()); role.model.setXRot(player.getXRot());
+        // A spear's scans run along the head (ProjectileUtil.getHitEntitiesAlong: getHeadLookAngle), not the body's yaw.
+        role.model.setYHeadRot(player.getYHeadRot()); role.model.setYBodyRot(player.yBodyRot);
         role.model.setHealth(Math.min(player.getHealth(), role.model.getMaxHealth()));
         role.model.setRemainingFireTicks(player.getRemainingFireTicks());
         ((MonsterEntityAccessor) role.model).hardrush$updateFluidInteraction();
@@ -668,6 +758,10 @@ public final class MonsterRoles {
     public static final String SEA_TRIDENT = "sea_trident";
     /** Purpose of the bound golden sword every zombified piglin holds; it parks and resumes like the drowned's trident. */
     public static final String PIGLIN_SWORD = "piglin_sword";
+    /** Purpose of the bound iron spear every zombie horseman holds (docs/plan/骑兵形态.md §2). */
+    public static final String HORSEMAN_SPEAR = "horseman_spear";
+    /** Purpose of the bound iron helmet a skeleton horseman wears where its head was bare (docs/plan/骑兵形态.md §3). */
+    public static final String HORSEMAN_HELMET = "horseman_helmet";
     /** Armour and weapons a sortie spawned with by its tier, unlike vault gear, which coins bought. */
     public static final String SPAWN_GEAR = "spawn_gear";
     /** Purpose of the echo shard that channels the return to camp. */
@@ -680,23 +774,55 @@ public final class MonsterRoles {
      * The body just put down at its current position lands as the form the site gives ({@link MonsterHabitat}),
      * without the conversion: it never was the other species here. It has just arrived holding nothing it is
      * using, so a form weapon goes straight into its hand. A body that already is the right form keeps it, and
-     * one that parked without its weapon takes it now.
+     * one that parked without its gear takes it now; a horseman's live mount comes along.
      * @param submerged the landing is under water ({@code SafeDeployment.Result.submerged()})
+     * @param mounted the quarry rides a live mount on land ({@code SafeDeployment.riding}) and the landing has room for a
+     *        horse ({@code SafeDeployment.Result.mounted()}): only then does a body turn into a horseman
      * @return whether the body changed form
      */
-    public static boolean settle(ServerPlayer player, boolean submerged) { return settle(player, submerged, false); }
+    public static boolean settle(ServerPlayer player, boolean submerged, boolean mounted) { return settle(player, submerged, mounted, false); }
     /**
-     * {@link #settle(ServerPlayer, boolean)} for a sortie's landing ({@link MonsterHabitat#sortie}) or, with
-     * {@code retrack}, a retrack's ({@link MonsterHabitat#retrack}).
+     * {@link #settle(ServerPlayer, boolean, boolean)} for a sortie's landing ({@link MonsterHabitat#sortie}) or, with
+     * {@code retrack}, a retrack's ({@link MonsterHabitat#retrack}). The landing has room for a horse.
      */
-    public static boolean settle(ServerPlayer player, boolean submerged, boolean retrack) {
+    public static boolean settle(ServerPlayer player, boolean submerged, boolean mounted, boolean retrack) {
+        return settle(player, submerged, mounted, retrack, true);
+    }
+    /**
+     * {@link #settle(ServerPlayer, boolean, boolean, boolean)}; {@code stable}: the landing was chosen with room for the
+     * hunter's horse ({@code SafeDeployment.Result.mounted()}). Without it a horseman landing there leaves its live
+     * horse where it was, still its own, and stays a horseman on foot (docs/plan/骑兵形态.md §4); the next landing
+     * with room brings the horse along again.
+     */
+    public static boolean settle(ServerPlayer player, boolean submerged, boolean mounted, boolean retrack, boolean stable) {
         var role = ROLES.get(player.getUUID());
         if (role == null || !(player.level() instanceof ServerLevel level)) return false;
-        var site = MonsterHabitat.at(level, player.blockPosition(), submerged);
-        var form = retrack ? MonsterHabitat.retrack(role.form, site) : MonsterHabitat.sortie(role.form, site);
+        var site = MonsterHabitat.at(level, player.blockPosition(), submerged, mounted);
+        var form = landing(role.form, site, retrack);
         if (form != role.form) { convert(player, form, true); return true; }
-        if (form.weapon != null) { formWeapon(player, form, true); repairLoadout(player); }
+        if (form.gear != null) { formGear(player, form, true); repairLoadout(player); }
+        // A teleport throws the rider off; a live mount is brought along, a dead one stays dead (docs/plan/骑兵形态.md §1).
+        if (form.mount() != null && stable) MonsterMounts.follow(player);
         return false;
+    }
+    /** The form a body that is {@code current} lands as at {@code site}: a retrack's landing or a sortie's. */
+    private static MonsterForm landing(MonsterForm current, MonsterHabitat.Site site, boolean retrack) {
+        return retrack ? MonsterHabitat.retrack(current, site) : MonsterHabitat.sortie(current, site);
+    }
+    /**
+     * The horse {@code player} would ride on landing at {@code site} as a monster of {@code kind}, exactly as
+     * {@link #deploy} and {@link #settle} will decide it there; null when it would land on foot. A sortie lands as
+     * whatever the site makes of the role's base form; a retrack keeps the form it is, and an existing horseman only
+     * brings its horse along while that still lives ({@link MonsterMounts#follow}).
+     */
+    public static EntityType<? extends net.minecraft.world.entity.animal.equine.AbstractHorse> landingMount(ServerPlayer player,
+            dev.hardrush.core.round.MonsterRole kind, MonsterHabitat.Site site, boolean retrack) {
+        var current = retrack ? currentForm(player) : MonsterForm.base(kind);
+        if (current == null || current.role != kind) return null;
+        var form = landing(current, site, retrack);
+        if (form.mount() == null) return null;
+        if (form == current && MonsterMounts.mount(player) == null) return null;
+        return form.mount();
     }
     /** The environment turns the body: water makes a zombie a drowned, powder snow a skeleton a stray. */
     public static void convert(ServerPlayer player, MonsterForm form) { convert(player, form, false); }
@@ -704,26 +830,26 @@ public final class MonsterRoles {
         var role = ROLES.get(player.getUUID());
         if (role == null || role.form.role != form.role || role.form == form) return;
         var turning = role.form.conversion();
+        boolean horseman = role.form.mount() != null;
         stopActions(player); role.form = form; role.exposure = 0; role.conversion = -1;
-        dropForeignWeapons(player, form);
+        // Out of the saddle for good: the mount leaves with the form (docs/plan/骑兵形态.md §4).
+        if (horseman) MonsterMounts.dismiss(player);
+        dropForeignGear(player, form);
         float health = player.getHealth();
         bind(player, role, false); player.setHealth(Math.min(health, player.getMaxHealth()));
         if (form.egg != null) {
-            // The eggs follow the species: a drowned hatches drowned.
-            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-                var old = player.getInventory().getItem(i);
+            // The eggs follow the species: a drowned hatches drowned. A horseman's eggs are adult eggs again, one for one.
+            for (var place : stash(player)) {
+                var old = place.get();
                 boolean baby = MonsterItems.matches(player, old, MonsterCompanions.BABY_EGG);
-                if (baby || MonsterItems.matches(player, old, MonsterCompanions.ADULT_EGG)) {
-                    var egg = MonsterCompanions.egg(player, baby, form); egg.setCount(old.getCount()); player.getInventory().setItem(i, egg);
-                }
-            }
-            var held = player.containerMenu.getCarried();
-            boolean baby = MonsterItems.matches(player, held, MonsterCompanions.BABY_EGG);
-            if (baby || MonsterItems.matches(player, held, MonsterCompanions.ADULT_EGG)) {
-                var egg = MonsterCompanions.egg(player, baby, form); egg.setCount(held.getCount()); player.containerMenu.setCarried(egg);
+                boolean enlisted = form.mount() == null && MonsterItems.matches(player, old, MonsterCompanions.HORSEMAN_EGG);
+                if (baby || enlisted || MonsterItems.matches(player, old, MonsterCompanions.ADULT_EGG))
+                    place.set(MonsterCompanions.egg(player, baby, form).copyWithCount(old.getCount()));
             }
         }
-        formWeapon(player, form, risen);
+        formGear(player, form, risen);
+        // Only a landing makes a horseman: the mount comes out under the body just bound.
+        if (risen) mountUp(player, role);
         if (!risen && turning != null && turning.into() == form) {
             player.level().playSound(null, player.blockPosition(), turning.sound(), SoundSource.HOSTILE, 1, 1);
             // The native conversion sound and the changed eggs and model say it; no chat line.
@@ -731,45 +857,44 @@ public final class MonsterRoles {
         repairLoadout(player);
     }
     /**
-     * The old species' weapon goes with it: a zombified piglin turned drowned trades its sword for a trident, and one
-     * back in a zombie's body keeps no sword. Removes every form weapon but {@code form}'s own.
+     * The old species' gear goes with it: a zombified piglin turned drowned trades its sword for a trident, one back in
+     * a zombie's body keeps no sword, and a skeleton horseman off its horse no helmet. Removes every form's gear but
+     * {@code form}'s own.
      */
-    private static void dropForeignWeapons(ServerPlayer player, MonsterForm form) {
+    private static void dropForeignGear(ServerPlayer player, MonsterForm form) {
         for (var other : MonsterForm.values())
-            if (other.weapon != null && (form.weapon == null || !form.weapon.purpose().equals(other.weapon.purpose())))
-                dropFormWeapon(player, other.weapon);
+            if (other.gear != null && (form.gear == null || !form.gear.purpose().equals(other.gear.purpose())))
+                dropFormGear(player, other.gear);
     }
-    /** Removes every bound copy of {@code weapon}: inventory, worn and held slots, cursor and crafting grid. */
-    private static void dropFormWeapon(ServerPlayer player, MonsterForm.Weapon weapon) {
-        var inventory = player.getInventory();
-        for (int i = 0; i < inventory.getContainerSize(); i++)
-            if (MonsterItems.matches(player, inventory.getItem(i), weapon.purpose())) inventory.setItem(i, ItemStack.EMPTY);
-        if (MonsterItems.matches(player, player.containerMenu.getCarried(), weapon.purpose())) player.containerMenu.setCarried(ItemStack.EMPTY);
-        for (int i = 1; i <= 4; i++)
-            if (MonsterItems.matches(player, player.inventoryMenu.slots.get(i).getItem(), weapon.purpose())) player.inventoryMenu.slots.get(i).set(ItemStack.EMPTY);
+    /** Removes every bound copy of {@code gear}: inventory, worn and held slots, cursor and crafting grid. */
+    private static void dropFormGear(ServerPlayer player, MonsterForm.Gear gear) {
+        for (var place : stash(player)) if (MonsterItems.matches(player, place.get(), gear.purpose())) place.set(ItemStack.EMPTY);
     }
-    /** Whether {@code player} carries a bound copy of {@code weapon} anywhere {@link #dropFormWeapon} looks. */
-    private static boolean carriesFormWeapon(ServerPlayer player, MonsterForm.Weapon weapon) {
-        var inventory = player.getInventory();
-        for (int i = 0; i < inventory.getContainerSize(); i++) if (MonsterItems.matches(player, inventory.getItem(i), weapon.purpose())) return true;
-        if (MonsterItems.matches(player, player.containerMenu.getCarried(), weapon.purpose())) return true;
-        for (int i = 1; i <= 4; i++) if (MonsterItems.matches(player, player.inventoryMenu.slots.get(i).getItem(), weapon.purpose())) return true;
+    /** Whether {@code player} carries a bound copy of {@code gear} anywhere {@link #dropFormGear} looks. */
+    private static boolean carriesFormGear(ServerPlayer player, MonsterForm.Gear gear) {
+        for (var place : stash(player)) if (MonsterItems.matches(player, place.get(), gear.purpose())) return true;
         return false;
     }
     /**
-     * A form with its own {@link MonsterForm.Weapon} holds one bound copy of it, however it became that form: every
+     * A form with its own {@link MonsterForm.Gear} has one bound copy of it, however it became that form: every
      * drowned holds one bound trident. Vanilla gives a converted drowned none and a spawned one only sometimes; here
      * the form is the weapon, so a player never has to tell the two ways apart.
-     * {@code intoHand}: a sortie that just rose from the sea takes it into its hand, moving what it held aside;
-     * one converted mid-sortie keeps what it is using and finds the weapon in the first free slot, hotbar first.
+     * Worn gear goes on where that slot is bare, and only there, as the skeleton trap's helmet does
+     * ({@code SkeletonTrapGoal.createSkeleton}); a body already wearing something there goes without.
+     * A weapon, with {@code intoHand}: a sortie that just rose from the sea takes it into its hand, moving what it held
+     * aside; one converted mid-sortie keeps what it is using and finds the weapon in the first free slot, hotbar first.
      * A full inventory gets none this time; it is never dropped, and the next resume of the parked body tops it up.
      */
-    private static void formWeapon(ServerPlayer player, MonsterForm form, boolean intoHand) {
-        var weapon = form.weapon;
-        if (weapon == null) return;
-        if (carriesFormWeapon(player, weapon)) return;
+    private static void formGear(ServerPlayer player, MonsterForm form, boolean intoHand) {
+        var gear = form.gear;
+        if (gear == null) return;
+        if (carriesFormGear(player, gear)) return;
+        var item = MonsterItems.bind(player, gear.item().get(), gear.purpose());
+        if (gear.worn()) {
+            if (player.getItemBySlot(gear.slot()).isEmpty()) player.setItemSlot(gear.slot(), item);
+            return;
+        }
         var inventory = player.getInventory();
-        var item = MonsterItems.bind(player, weapon.item().get(), weapon.purpose());
         int slot = inventory.getSelectedSlot();
         var held = inventory.getItem(slot);
         if (held.isEmpty()) { inventory.setItem(slot, item); return; }
@@ -789,6 +914,8 @@ public final class MonsterRoles {
             + "; equipment=inventory; ordinaryItems=false; burstRemaining=" + role.burstRemaining + "; arrowsFired=" + role.arrowsFired;
     }
     public static void tick(MinecraftServer server) {
+        // Ahead of MonsterDisguise.tick: a rider boards in the tick after its skin refresh, never in the same one.
+        MonsterMounts.tick(server);
         for (var entry : List.copyOf(ROLES.entrySet())) {
             Role role = entry.getValue(); ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
             if (player == null || !player.isAlive()) continue;
@@ -905,9 +1032,7 @@ public final class MonsterRoles {
         }
         return MonsterNativeWeapons.startUse(player, hand);
     }
-    private static boolean isEgg(ServerPlayer player, ItemStack item) {
-        return MonsterItems.matches(player, item, MonsterCompanions.BABY_EGG) || MonsterItems.matches(player, item, MonsterCompanions.ADULT_EGG);
-    }
+    private static boolean isEgg(ServerPlayer player, ItemStack item) { return MonsterCompanions.ownEgg(player, item); }
     public static boolean performingSkill(ServerPlayer player) {
         var role = ROLES.get(player.getUUID());
         return role != null && (role.burstRemaining > 0 || role.chargeTick >= 0 || MonsterRoundRuntime.casting(player)
@@ -1210,8 +1335,8 @@ public final class MonsterRoles {
                     : dev.hardrush.lobby.LobbyRuntime.channeling(player) ? "正在循迹"
                     : HuntRetracks.quarry(player).isEmpty() ? "目标已离线或阵亡，罗盘失去了指向"
                     : HuntRetracks.resting(player) ? "罗盘冷却中" : "目标暂时无法循迹");
-        var wielding = MonsterForm.wielding(player, stack);
-        return wielding == null ? Optional.empty() : Optional.ofNullable(wielding.weapon.hint());
+        var outfitting = MonsterForm.outfitting(player, stack);
+        return outfitting == null ? Optional.empty() : Optional.ofNullable(outfitting.gear.hint());
     }
     private static String retrackUsage(Role role) {
         return "发光时右键，引导 " + Notices.key(retrackChannelSeconds(role)) + " 秒循迹到目标附近，可以边走边引导";

@@ -13,14 +13,17 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 
 /**
  * A landing on land from which vanilla walking reaches the quarry within {@link SafeDeployment#MAX_PATH} blocks (a
  * skeleton may instead see it within bow range), at least {@link SafeDeployment#MIN_HUMAN_DISTANCE} from every human.
- * Candidates come from the quarry's footprints, the road ahead of a runner and a ring around it. Judging them also
- * keeps the closest reachable spot, the far {@link SafeDeployment.Landing#FALLBACK} of the search.
+ * Candidates come from the quarry's footprints, the road ahead of a runner and a ring around it; for a quarry riding
+ * on, only from the {@linkplain AheadColumns columns ahead} of it, as for a boat at sea, where the walk back may be as
+ * long as {@link SafeDeployment#AHEAD_PATH}. Judging them also keeps the closest reachable spot, the far
+ * {@link SafeDeployment.Landing#FALLBACK} of the search.
  */
 final class WalkLanding implements LandingStrategy {
     private final ServerLevel level;
@@ -39,6 +42,16 @@ final class WalkLanding implements LandingStrategy {
         var quarry = sweep.quarry;
         var seen = new HashSet<BlockPos>();
         var list = new ArrayList<Candidate>();
+        if (quarry.galloping()) {
+            // Two to three and a half seconds down its road: by the time the monster is out, the rider is on it.
+            AheadColumns.each(quarry.velocity(), (angle, radius) -> {
+                int before = list.size();
+                column(sweep, list, seen, angle, radius);
+                for (var candidate : list.subList(before, list.size())) candidate.ahead = true;
+            });
+            queue.clear(); queue.addAll(list);
+            return;
+        }
         // Footprints: the quarry walked here, so the way back to it usually exists.
         Vec3 previous = null; int trail = 0;
         for (var step : quarry.trail()) {
@@ -81,10 +94,11 @@ final class WalkLanding implements LandingStrategy {
     Candidate closest() { return closest; }
 
     @Override
-    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans) {
-        double radius = candidate.landing == SafeDeployment.Landing.WALK ? SafeDeployment.MAX_PATH + 4 : SafeDeployment.FALLBACK_RADIUS;
+    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, EntityType<?> mount) {
+        double radius = candidate.ahead ? SafeDeployment.AHEAD_RADIUS + 4
+                : candidate.landing == SafeDeployment.Landing.WALK ? SafeDeployment.MAX_PATH + 4 : SafeDeployment.FALLBACK_RADIUS;
         return SafeDeployment.allowed(level, candidate.point, target, humans, radius, SafeDeployment.MIN_HUMAN_DISTANCE)
-                && SafeDeployment.canDeployAt(level, player, candidate.point);
+                && SafeDeployment.canDeployAt(level, player, candidate.point, mount);
     }
 
     /** The two floors in this column nearest the quarry's height. */
@@ -119,27 +133,32 @@ final class WalkLanding implements LandingStrategy {
      * How far the quarry is from a landing it reaches: the length of a vanilla walk within {@link SafeDeployment#MAX_PATH},
      * or for a skeleton the sight line within bow range, whichever is shorter; infinite when neither reaches it.
      */
-    static double reach(Sweep sweep, Vec3 point, Path path) {
+    static double reach(Sweep sweep, Vec3 point, Path path) { return reach(sweep, point, path, SafeDeployment.MAX_PATH); }
+
+    /** {@link #reach(Sweep, Vec3, Path)} with walks of up to {@code limit} blocks. */
+    static double reach(Sweep sweep, Vec3 point, Path path, int limit) {
         var quarry = sweep.quarry;
         double length = path != null && path.canReach() ? SafeDeployment.length(path) : Double.POSITIVE_INFINITY;
         var eye = point.add(0, sweep.player.getEyeHeight(), 0);
         boolean sight = sweep.kind == MonsterRole.SKELETON && eye.distanceTo(quarry.eye()) <= SafeDeployment.SKELETON_SIGHT
                 && sweep.clear(eye, quarry.eye());
-        if (length <= SafeDeployment.MAX_PATH + EPSILON || sight) return Math.min(length, eye.distanceTo(quarry.eye()));
+        if (length <= limit + EPSILON || sight) return Math.min(length, eye.distanceTo(quarry.eye()));
         return Double.POSITIVE_INFINITY;
     }
 
     private void judge(Sweep sweep, Candidate candidate) {
-        if (!SafeDeployment.canDeployAt(level, player, candidate.point)) return;
+        if (!SafeDeployment.canDeployAt(level, player, candidate.point, sweep.mount)) return;
         sweep.judged();
         admitted++;
         if (candidate.point.y > sweep.quarry.position().y - SafeDeployment.ELEVATED_DROP + EPSILON) allBelow = false;
         var path = sweep.path(candidate.point);
         double length = path != null && path.canReach() ? SafeDeployment.length(path) : Double.POSITIVE_INFINITY;
-        double reach = reach(sweep, candidate.point, path);
+        double reach = reach(sweep, candidate.point, path, candidate.ahead ? SafeDeployment.AHEAD_PATH : SafeDeployment.MAX_PATH);
         if (Double.isFinite(reach)) {
             candidate.landing = SafeDeployment.Landing.WALK;
             candidate.score = ambush(sweep, candidate, reach);
+            // Straight down the road first, as at sea.
+            if (candidate.ahead) candidate.score += AheadColumns.bonus(sweep.quarry.position(), candidate.point, sweep.quarry.velocity());
             if (best == null || candidate.score > best.score) best = candidate;
         } else if (path != null) {
             // Closest walkable spot: a reachable long walk counts as no gap at all.

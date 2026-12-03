@@ -25,22 +25,28 @@ public final class MonsterHabitat {
      * @param nether the round's nether, whatever the level is called
      * @param snowing snow, not rain, falls at the feet
      * @param openSky the feet see the sky
+     * @param mounted the quarry rides a live mount on land ({@code SafeDeployment.riding}): the body lands as a
+     *        horseman (docs/plan/骑兵形态.md §1)
      * @param natives the monsters the biome's own spawn table lists there
      */
-    public record Site(boolean submerged, boolean nether, boolean snowing, boolean openSky, Set<EntityType<?>> natives) {
+    public record Site(boolean submerged, boolean nether, boolean snowing, boolean openSky, boolean mounted,
+                       Set<EntityType<?>> natives) {
         public Site { natives = Set.copyOf(natives); }
         /** Whether the biome spawns {@code type} as a monster. */
         public boolean hosts(EntityType<?> type) { return natives.contains(type); }
     }
 
-    /** The site at {@code feet} in {@code level}; {@code submerged} comes from the deployment search. */
-    public static Site at(ServerLevel level, BlockPos feet, boolean submerged) {
+    /**
+     * The site at {@code feet} in {@code level}; {@code submerged} comes from the deployment search, {@code mounted} from
+     * the quarry ({@code SafeDeployment.riding}).
+     */
+    public static Site at(ServerLevel level, BlockPos feet, boolean submerged, boolean mounted) {
         boolean nether = Level.NETHER.equals(RoundWorldRouting.semanticDimension(level));
         boolean snowing = level.getBiome(feet).value().getPrecipitationAt(feet, level.getSeaLevel()) == Biome.Precipitation.SNOW;
         var natives = new HashSet<EntityType<?>>();
         for (var spawner : level.environmentAttributes().getValue(EnvironmentAttributes.NATURAL_MOB_SPAWNS, feet)
                 .getMobsToSpawn(MobCategory.MONSTER).unwrap()) natives.add(spawner.value().type());
-        return new Site(submerged, nether, snowing, level.canSeeSky(feet), natives);
+        return new Site(submerged, nether, snowing, level.canSeeSky(feet), mounted, natives);
     }
 
     /**

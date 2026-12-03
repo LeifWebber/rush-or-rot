@@ -122,8 +122,15 @@ public final class MonsterBox {
      * when the level refuses the creature (e.g. a hostile in peaceful), in which case nothing is left behind.
      */
     static Mob letOut(ServerPlayer player, MonsterCompanions.Landing landing, Result result) {
+        return letOut(player, build(player, landing, result));
+    }
+
+    /**
+     * Lets {@code root}, built but not yet in the level, out with everything riding it as the owner's companions. Null
+     * when there is nothing to let out or the level refuses it, in which case nothing is left behind.
+     */
+    static Mob letOut(ServerPlayer player, Mob root) {
         var level = player.level();
-        Mob root = build(player, landing, result);
         if (root == null) return null;
         var bodies = root.getSelfAndPassengers().toList();
         for (Entity body : bodies) {
@@ -141,14 +148,7 @@ public final class MonsterBox {
         return switch (result) {
             case ZOMBIE, HUSK, DROWNED, ZOMBIE_VILLAGER -> zombie(player, landing, zombieType(result), false);
             case BABY_ZOMBIE -> zombie(player, landing, EntityTypes.ZOMBIE, true);
-            case ZOMBIE_HORSEMAN -> {
-                // Native zombie horses only bring their spear-armed rider when they spawn naturally (ZombieHorse.finalizeSpawn).
-                var horse = placed(player, landing, EntityTypes.ZOMBIE_HORSE, EntitySpawnReason.SPAWN_ITEM_USE, null);
-                if (horse == null) yield null;
-                var rider = rider(level, horse, EntityTypes.ZOMBIE, new Zombie.ZombieGroupData(false, false));
-                if (rider != null) rider.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SPEAR));
-                yield horse;
-            }
+            case ZOMBIE_HORSEMAN -> horseman(player, landing);
             case CHICKEN_JOCKEY -> {
                 // As Zombie.finalizeSpawn makes one: a jockey chicken carrying a baby zombie.
                 var chicken = placed(player, landing, EntityTypes.CHICKEN, EntitySpawnReason.JOCKEY, null);
@@ -179,6 +179,23 @@ public final class MonsterBox {
                  EVOKER, BREEZE, PIGLIN_BRUTE, RAVAGER, CHICKEN, PIG, VILLAGER ->
                     placed(player, landing, simpleType(result), EntitySpawnReason.SPAWN_ITEM_USE, null);
         };
+    }
+
+    /**
+     * A zombie horse carrying a grown zombie with an iron spear, placed at the landing but not yet in the level: native
+     * zombie horses only bring their spear-armed rider when they spawn naturally (ZombieHorse.finalizeSpawn). The box's
+     * 僵尸骑兵 and a horseman egg's ({@link MonsterCompanions}) alike.
+     */
+    static Mob horseman(ServerPlayer player, MonsterCompanions.Landing landing) {
+        // Always grown, never a foal too small to carry its rider. A lone spawn's group data already rolls no foal
+        // (AgeableMob.finalizeSpawn skips the first of a group); asking for no baby and setting the age keep that explicit.
+        var horse = placed(player, landing, EntityTypes.ZOMBIE_HORSE, EntitySpawnReason.SPAWN_ITEM_USE,
+                new net.minecraft.world.entity.AgeableMob.AgeableMobGroupData(false));
+        if (horse == null) return null;
+        ((net.minecraft.world.entity.AgeableMob) horse).setAge(0);
+        var rider = rider(player.level(), horse, EntityTypes.ZOMBIE, new Zombie.ZombieGroupData(false, false));
+        if (rider != null) rider.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SPEAR));
+        return horse;
     }
 
     private static Mob zombie(ServerPlayer player, MonsterCompanions.Landing landing, EntityType<? extends Zombie> type, boolean baby) {

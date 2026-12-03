@@ -1,6 +1,7 @@
 package dev.hardrush.hunt;
 
 import java.util.List;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -16,6 +17,9 @@ interface LandingStrategy {
     boolean step(Sweep sweep, long tickStartedNanos);
     /** This sweep's best landing, or {@code null}. */
     Candidate best();
-    /** Judge the landing again, against the terrain and the humans as they are now, right before departure. */
-    boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans);
+    /**
+     * Judge the landing again, against the terrain and the humans as they are now, right before departure, for a hunter
+     * landing on a horse of type {@code mount} as it would now ({@link Sweep#mount}; null on foot).
+     */
+    boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, EntityType<?> mount);
 }

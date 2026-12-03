@@ -15,6 +15,8 @@ import net.minecraft.util.Unit;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.animal.equine.AbstractHorse;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.Item;
@@ -33,16 +35,25 @@ public enum MonsterForm {
             SoundEvents.ZOMBIE_AMBIENT, SoundEvents.ZOMBIE_HURT, SoundEvents.ZOMBIE_DEATH, null, Items.ZOMBIE_SPAWN_EGG, null, 1),
     DROWNED(MonsterRole.ZOMBIE, EntityTypes.DROWNED, "溺尸", false,
             SoundEvents.DROWNED_AMBIENT, SoundEvents.DROWNED_HURT, SoundEvents.DROWNED_DEATH, null, Items.DROWNED_SPAWN_EGG,
-            new Weapon(MonsterRoles.SEA_TRIDENT, () -> ItemText.lore(new ItemStack(Items.TRIDENT), MonsterRoles.TRIDENT_USAGE),
-                    MonsterRoles.TRIDENT_USAGE), 1),
+            new Gear(MonsterRoles.SEA_TRIDENT, EquipmentSlot.MAINHAND,
+                    () -> ItemText.lore(new ItemStack(Items.TRIDENT), MonsterRoles.TRIDENT_USAGE), MonsterRoles.TRIDENT_USAGE), 1),
     // ZombifiedPiglin.populateDefaultEquipmentSlots: the golden sword; unbreakable, as a native mob never wears its weapon out.
     ZOMBIFIED_PIGLIN(MonsterRole.ZOMBIE, EntityTypes.ZOMBIFIED_PIGLIN, "僵尸猪灵", false,
             SoundEvents.ZOMBIFIED_PIGLIN_AMBIENT, SoundEvents.ZOMBIFIED_PIGLIN_HURT, SoundEvents.ZOMBIFIED_PIGLIN_DEATH, null,
-            Items.ZOMBIFIED_PIGLIN_SPAWN_EGG, new Weapon(MonsterRoles.PIGLIN_SWORD, MonsterForm::piglinSword, null), 1),
+            Items.ZOMBIFIED_PIGLIN_SPAWN_EGG, new Gear(MonsterRoles.PIGLIN_SWORD, EquipmentSlot.MAINHAND, MonsterForm::piglinSword, null), 1),
+    // ZombieHorse.finalizeSpawn: a zombie horse spawning naturally carries a zombie holding an iron spear. The body is a
+    // zombie's in every respect; only its mount and its spear set it apart (docs/plan/骑兵形态.md §2).
+    ZOMBIE_HORSEMAN(MonsterRole.ZOMBIE, EntityTypes.ZOMBIE, "僵尸骑兵", false,
+            SoundEvents.ZOMBIE_AMBIENT, SoundEvents.ZOMBIE_HURT, SoundEvents.ZOMBIE_DEATH, null, Items.ZOMBIE_SPAWN_EGG,
+            new Gear(MonsterRoles.HORSEMAN_SPEAR, EquipmentSlot.MAINHAND, MonsterForm::horsemanSpear, null), 1),
     HUSK(MonsterRole.ZOMBIE, EntityTypes.HUSK, "尸壳", false,
             SoundEvents.HUSK_AMBIENT, SoundEvents.HUSK_HURT, SoundEvents.HUSK_DEATH, null, Items.HUSK_SPAWN_EGG, null, 1),
     SKELETON(MonsterRole.SKELETON, EntityTypes.SKELETON, "骷髅", true,
             SoundEvents.SKELETON_AMBIENT, SoundEvents.SKELETON_HURT, SoundEvents.SKELETON_DEATH, "骷髅之弓", null, null, 1),
+    // SkeletonTrapGoal.createSkeleton: the skeleton trap's rider wears an iron helmet where its head is bare (§3).
+    SKELETON_HORSEMAN(MonsterRole.SKELETON, EntityTypes.SKELETON, "骷髅骑兵", false,
+            SoundEvents.SKELETON_AMBIENT, SoundEvents.SKELETON_HURT, SoundEvents.SKELETON_DEATH, "骷髅之弓", null,
+            new Gear(MonsterRoles.HORSEMAN_HELMET, EquipmentSlot.HEAD, MonsterForm::horsemanHelmet, null), 1),
     STRAY(MonsterRole.SKELETON, EntityTypes.STRAY, "流浪者", false,
             SoundEvents.STRAY_AMBIENT, SoundEvents.STRAY_HURT, SoundEvents.STRAY_DEATH, "流浪者之弓", null, null, 1),
     // Bogged and parched pay for their arrows with vanilla's 16 of 20 health (Bogged/Parched.createAttributes).
@@ -64,12 +75,24 @@ public enum MonsterForm {
         HUSK.conversion = new Conversion(soaked, ZOMBIE, SoundEvents.HUSK_CONVERTED_TO_ZOMBIE, "泡在水里会慢慢变回僵尸");
         SKELETON.conversion = new Conversion(player -> player.isInPowderSnow, STRAY,
                 SoundEvents.SKELETON_CONVERTED_TO_STRAY, "陷在细雪里会慢慢化身流浪者");
+        // A horseman's body is a zombie's or a skeleton's: the water and the snow turn it the same way (§2, §3).
+        ZOMBIE_HORSEMAN.conversion = ZOMBIE.conversion;
+        SKELETON_HORSEMAN.conversion = SKELETON.conversion;
+
+        // The only riders vanilla has (ZombieHorse.finalizeSpawn, SkeletonTrapGoal).
+        ZOMBIE_HORSEMAN.mount = EntityTypes.ZOMBIE_HORSE;
+        SKELETON_HORSEMAN.mount = EntityTypes.SKELETON_HORSE;
 
         // Where vanilla would have spawned the variant instead (natural_mob_spawns and SpawnPlacements). Water comes
         // first: a husk cannot fight under water. A retrack into water keeps the body as it is and lets the water
         // convert it natively (docs/plan/追猎出场与重新循迹.md).
         DROWNED.landing = new Landing(MonsterHabitat.Site::submerged, false);
         ZOMBIFIED_PIGLIN.landing = new Landing(MonsterHabitat.Site::nether, true);
+        // A quarry riding a live mount on land meets a horseman, ahead of every land variant: only the sea and the nether
+        // keep theirs (docs/plan/骑兵形态.md §1). Declared ahead of the husk and the stray, so it wins over them.
+        Predicate<MonsterHabitat.Site> cavalry = site -> site.mounted() && !site.submerged() && !site.nether();
+        ZOMBIE_HORSEMAN.landing = new Landing(cavalry, true);
+        SKELETON_HORSEMAN.landing = new Landing(cavalry, true);
         // The land variants spawn on land only: no landing under water makes one.
         HUSK.landing = new Landing(site -> !site.submerged() && site.openSky() && site.hosts(EntityTypes.HUSK), true);
         STRAY.landing = new Landing(site -> !site.submerged() && site.snowing() && site.openSky(), true);
@@ -78,6 +101,10 @@ public enum MonsterForm {
         BOGGED.landing = new Landing(site -> !site.submerged() && site.hosts(EntityTypes.BOGGED), true);
         // A zombified piglin belongs to the nether: landing anywhere else, the body is a zombie again (§1).
         ZOMBIFIED_PIGLIN.homeland = MonsterHabitat.Site::nether;
+        // A horse is no mount under water: a horseman a retrack puts down in the sea is on foot in its base body again,
+        // its mount sent away (docs/plan/骑兵形态.md §1).
+        ZOMBIE_HORSEMAN.homeland = site -> !site.submerged();
+        SKELETON_HORSEMAN.homeland = site -> !site.submerged();
 
         // Vanilla's own arrow effects (Stray/Bogged/Parched.getArrow), capped for a player's arrows (§3).
         STRAY.arrowEffect = new ArrowEffect(MobEffects.SLOWNESS, 200);
@@ -88,10 +115,14 @@ public enum MonsterForm {
     /** Native conversion: while {@code exposed}, the body slowly turns {@code into}; the first soak of a round shows {@code hint}. */
     public record Conversion(Predicate<ServerPlayer> exposed, MonsterForm into, SoundEvent sound, String hint) {}
     /**
-     * A weapon the form always carries, bound under {@code purpose}; {@code item} makes a fresh unbound one.
-     * {@code hint} is its action-bar usage while held, null when it needs none.
+     * Gear the form always has, bound under {@code purpose}: a weapon ({@code slot} a hand) it holds, or a piece of armour
+     * it wears where that slot is bare. {@code item} makes a fresh unbound one. {@code hint} is its action-bar usage while
+     * held, null when it needs none. Leaving the form takes it back.
      */
-    public record Weapon(String purpose, Supplier<ItemStack> item, String hint) {}
+    public record Gear(String purpose, EquipmentSlot slot, Supplier<ItemStack> item, String hint) {
+        /** Worn rather than held. */
+        public boolean worn() { return slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR; }
+    }
     /**
      * A landing site where the role's body lands as this form ({@link MonsterHabitat}). {@code onRetrack}: a
      * retrack's landing turns the body too, not only a sortie's.
@@ -113,8 +144,8 @@ public enum MonsterForm {
     public final String bowName;
     /** The companion egg of zombie-line forms, null otherwise; it hatches this form's own species. */
     public final Item egg;
-    /** Null for forms without a weapon of their own. */
-    public final Weapon weapon;
+    /** Null for forms without gear of their own. */
+    public final Gear gear;
     /** Multiplies the role's configured max health. */
     public final double maxHealthScale;
     /**
@@ -128,12 +159,13 @@ public enum MonsterForm {
     private Predicate<MonsterHabitat.Site> homeland;
     private ArrowEffect arrowEffect;
     private List<Holder<MobEffect>> ownEffects;
+    private EntityType<? extends AbstractHorse> mount;
 
     MonsterForm(MonsterRole role, EntityType<? extends Mob> type, String label, boolean base, SoundEvent ambientSound,
-                SoundEvent hurtSound, SoundEvent deathSound, String bowName, Item egg, Weapon weapon, double maxHealthScale) {
+                SoundEvent hurtSound, SoundEvent deathSound, String bowName, Item egg, Gear gear, double maxHealthScale) {
         this.role = role; this.type = type; this.label = label; this.base = base; this.ambientSound = ambientSound;
         this.hurtSound = hurtSound; this.deathSound = deathSound; this.bowName = bowName; this.egg = egg;
-        this.weapon = weapon; this.maxHealthScale = maxHealthScale; this.fireImmune = type.fireImmune();
+        this.gear = gear; this.maxHealthScale = maxHealthScale; this.fireImmune = type.fireImmune();
     }
     public boolean zombie() { return role == MonsterRole.ZOMBIE; }
     public boolean skeleton() { return role == MonsterRole.SKELETON; }
@@ -148,6 +180,13 @@ public enum MonsterForm {
      * back to its base. A sortie's landing keeps no variant at all ({@link MonsterHabitat#sortie}).
      */
     public boolean staysAt(MonsterHabitat.Site site) { return homeland == null || homeland.test(site); }
+    /**
+     * The horse this form rides into battle on, a horseman's own (docs/plan/骑兵形态.md §4); null for a form on foot.
+     * Its rider keeps this form even once the horse is gone.
+     */
+    public EntityType<? extends AbstractHorse> mount() { return mount; }
+    /** The form whose body this is: a horseman rides in its base form's body, every other form is its own. */
+    public MonsterForm body() { return mount == null ? this : baseForm(); }
     /** Null when the form's arrows carry nothing of their own. */
     public ArrowEffect arrowEffect() { return arrowEffect; }
     /**
@@ -162,9 +201,9 @@ public enum MonsterForm {
         for (var form : values()) if (form.carries(effect)) return true;
         return false;
     }
-    /** The form whose {@link Weapon} {@code stack} is, bound to {@code player}'s sortie; null for anything else. */
-    public static MonsterForm wielding(ServerPlayer player, ItemStack stack) {
-        for (var form : values()) if (form.weapon != null && MonsterItems.matches(player, stack, form.weapon.purpose())) return form;
+    /** The form whose {@link Gear} {@code stack} is, bound to {@code player}'s sortie; null for anything else. */
+    public static MonsterForm outfitting(ServerPlayer player, ItemStack stack) {
+        for (var form : values()) if (form.gear != null && MonsterItems.matches(player, stack, form.gear.purpose())) return form;
         return null;
     }
     private static ItemStack piglinSword() {
@@ -172,11 +211,23 @@ public enum MonsterForm {
         sword.set(DataComponents.UNBREAKABLE, Unit.INSTANCE);
         return ItemText.lore(sword, "僵尸猪灵的金剑 · 不会损坏");
     }
-    /** The selectable form of this form's role: a husk's is the zombie. */
-    public MonsterForm baseForm() {
+    private static ItemStack horsemanSpear() {
+        var spear = new ItemStack(Items.IRON_SPEAR);
+        spear.set(DataComponents.UNBREAKABLE, Unit.INSTANCE);
+        return ItemText.lore(spear, "僵尸骑兵的铁矛 · 不会损坏");
+    }
+    private static ItemStack horsemanHelmet() {
+        var helmet = new ItemStack(Items.IRON_HELMET);
+        helmet.set(DataComponents.UNBREAKABLE, Unit.INSTANCE);
+        return ItemText.lore(helmet, "骷髅骑兵的铁头盔 · 不会损坏");
+    }
+    /** The selectable form of {@code role}: the one a sortie of it sets out as. */
+    public static MonsterForm base(MonsterRole role) {
         for (var form : values()) if (form.role == role && form.base) return form;
         throw new IllegalStateException("No base form for " + role);
     }
+    /** The selectable form of this form's role: a husk's is the zombie. */
+    public MonsterForm baseForm() { return base(role); }
 
     /** The form whose {@link #id()} is {@code id}, or null. */
     public static MonsterForm byId(String id) {

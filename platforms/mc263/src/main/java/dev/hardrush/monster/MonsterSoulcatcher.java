@@ -200,6 +200,8 @@ public final class MonsterSoulcatcher {
         if (ProtectionRuntime.protectedEntity(mob) || ProtectionRuntime.protectedEntity(player)) {
             dev.hardrush.notice.Notices.refuse(player, "保护区里的生物不能收编"); return false;
         }
+        // A horseman's mount belongs to the horseman form, not to the bag (docs/plan/骑兵形态.md §4).
+        if (MonsterMounts.isMount(mob)) { dev.hardrush.notice.Notices.refuse(player, "坐骑不能收编"); return false; }
         var owner = MonsterCompanions.owner(mob);
         if (owner != null && (!owner.equals(player.getUUID()) || MonsterCompanions.isDismissing(mob))) {
             dev.hardrush.notice.Notices.refuse(player, "这是别人的随从"); return false;

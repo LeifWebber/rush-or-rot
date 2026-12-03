@@ -19,6 +19,8 @@
     "SummonedZombieMixin",
     "MonsterArrowMixin",
     "SummonTargetMixin",
+    "MonsterMountInventoryMixin",
+    "MonsterMountDaylightMixin",
     "ai.NearestSpeciesTargetMixin",
     "ai.SpeciesAttackerReferenceMixin",
     "ai.SpeciesAvoidanceMixin",
