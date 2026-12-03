@@ -30,6 +30,10 @@ class CampPlanFixtureTest {
         assertEquals(1, plan.models(LobbyFunction.MERCHANT).size());
         assertEquals(java.util.List.of(new Cell(29, 6, -23)), plan.altarLights());
         assertEquals(new Cell(12, 4, -7), plan.texts(LobbyFunction.STATUS).getFirst().sign());
+        assertEquals(5, plan.points(LobbyFunction.ARCHIVE_SLOT).size());
+        for (var f : new LobbyFunction[]{LobbyFunction.ARCHIVE_PREV, LobbyFunction.ARCHIVE_NEXT, LobbyFunction.ARCHIVE_INDEX, LobbyFunction.ARCHIVE_TITLE})
+            assertEquals(1, plan.count(f), f.id());
+        assertEquals(new Cell(-11, 4, 0), plan.texts(LobbyFunction.ARCHIVE_TITLE).getFirst().sign());
     }
 
     @Test void zonesMatchTheBuiltCamp() {

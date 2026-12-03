@@ -15,7 +15,7 @@ class LobbyFunctionTest {
             else assertFalse(f.publishEnforced(), f.id());
         }
         assertEquals(enforced, EnumSet.copyOf(Arrays.stream(values()).filter(LobbyFunction::publishEnforced).toList()));
-        assertEquals(21, values().length);
+        assertEquals(26, values().length);
     }
     @Test void idsAreUniqueAndRoundTrip() {
         var ids = new HashSet<String>();
@@ -32,6 +32,14 @@ class LobbyFunctionTest {
         assertFalse(LANDING_ALTAR.required());
         assertFalse(PODIUM.required());
         assertEquals(Set.of(Binding.POINT), PODIUM.bindings());
+        for (var archive : List.of(ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX, ARCHIVE_TITLE)) {
+            assertFalse(archive.required(), archive.id());
+            assertEquals(0, archive.min(), archive.id());
+            assertEquals(Fallback.NONE, archive.fallback(), archive.id());
+        }
+        assertEquals(60, ARCHIVE_SLOT.max());
+        assertEquals(Set.of(Binding.POINT), ARCHIVE_SLOT.bindings());
+        assertEquals(Set.of(Binding.TEXT), ARCHIVE_TITLE.bindings());
         assertEquals(Integer.MAX_VALUE, RULES.max());
     }
 }

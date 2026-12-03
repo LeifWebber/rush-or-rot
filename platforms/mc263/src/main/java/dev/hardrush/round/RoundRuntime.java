@@ -93,6 +93,7 @@ public final class RoundRuntime {
     private static final Map<MinecraftServer, ReplayPort> RECORDINGS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, CompletableFuture<Void>> REPLAY_FLUSHES = new IdentityHashMap<>();
     private static final Map<MinecraftServer, TabListRuntime> TABS = new IdentityHashMap<>();
+    private static final Map<MinecraftServer, dev.hardrush.record.TabRecord> TAB_RECORDS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, HistoryBookService> BOOKS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, Map<UUID, BookAttempt>> BOOK_ATTEMPTS = new IdentityHashMap<>();
     private static boolean initialized;
@@ -170,6 +171,12 @@ public final class RoundRuntime {
             ProtectionRuntime.configure(server, level -> session.snapshot().isPresent()
                     && (LobbyWorld.isLobby(level) || level == server.overworld()));
             TABS.put(server, new TabListRuntime());
+            TAB_RECORDS.put(server, new dev.hardrush.record.TabRecord(server, () -> session.leaderboard(1, 0).thenApply(board -> board.isEmpty()
+                    ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(board.getFirst().round().challengeMillis()))));
+            dev.hardrush.lobby.CampCrowning.configure(server, new dev.hardrush.lobby.CampCrowning.Ledger() {
+                @Override public java.util.concurrent.CompletionStage<Boolean> played(UUID round, UUID player) { return session.crownCeremonyPlayed(round, player); }
+                @Override public java.util.concurrent.CompletionStage<?> record(UUID round, UUID player) { return session.recordCrownCeremony(round, player); }
+            });
             BOOK_ATTEMPTS.put(server, new java.util.HashMap<>());
             BOOKS.put(server, new HistoryBookService(new HistoryBookService.HistorySource() {
                 @Override public java.util.concurrent.CompletionStage<Optional<RoundHistory>> latestHistoryBefore(long sequence) { return session.latestHistoryBefore(sequence); }
@@ -267,6 +274,8 @@ public final class RoundRuntime {
                 // Before recovery may end the tick: honours are taken back from every body that left camp, paused or not.
                 try { dev.hardrush.lobby.CampHonours.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Camp honours update failed", error); }
+                try { dev.hardrush.lobby.CampCrowning.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("Camp crowning failed", error); }
                 if (dev.hardrush.storage.RecoveryRuntime.tick(server)) return;
                 if (lobby.failure().isPresent() && session.state() != RoundSession.State.FAILED
                         && session.state() != RoundSession.State.RECHECKING) {
@@ -564,6 +573,8 @@ public final class RoundRuntime {
             dev.hardrush.hunt.HuntBossBars.close(server);
             CelebrationRuntime.unconfigure(server);
             TABS.remove(server);
+            TAB_RECORDS.remove(server);
+            dev.hardrush.lobby.CampCrowning.unconfigure(server);
             BOOKS.remove(server);
             BOOK_ATTEMPTS.remove(server);
             ProgressRuntime.unconfigure(server);
@@ -803,8 +814,10 @@ public final class RoundRuntime {
     private static void refreshTab(MinecraftServer server, boolean immediate) {
         var session = SESSIONS.get(server);
         var tab = TABS.get(server);
+        var record = TAB_RECORDS.get(server);
         if (session != null && tab != null) session.view().ifPresent(round ->
-                tab.refresh(server, round, session.endEntrants(), session.problem(), immediate));
+                tab.refresh(server, round, session.endEntrants(), session.problem(),
+                        record == null ? java.util.OptionalLong.empty() : record.forRound(round.roundId()), immediate));
     }
 
     private static void manualBook(CommandSourceStack source, UUID roundId) {

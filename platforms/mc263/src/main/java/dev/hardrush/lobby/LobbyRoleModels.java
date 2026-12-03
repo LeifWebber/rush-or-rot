@@ -328,15 +328,11 @@ public final class LobbyRoleModels {
         }
     }
 
-    /**
-     * A lightning bolt only this viewer is sent. The client draws it, plays its thunder and discards it on its own
-     * ({@code LightningBolt.tick}); fire and damage are the server's side of a bolt, and this one never exists there.
-     */
+    /** A lightning bolt only this viewer is sent ({@link dev.hardrush.notice.ClientEffects#lightning}). */
     private static Packet<? super ClientGamePacketListener> strike(ServerPlayer observer, Point point) {
         var bolt = new LightningBolt(EntityTypes.LIGHTNING_BOLT, observer.level());
         place(bolt, point, 0);
-        return new ClientboundAddEntityPacket(bolt.getId(), bolt.getUUID(), bolt.getX(), bolt.getY(), bolt.getZ(),
-                0, 0, bolt.getType(), 0, Vec3.ZERO, 0);
+        return dev.hardrush.notice.ClientEffects.lightning(bolt);
     }
 
     /**

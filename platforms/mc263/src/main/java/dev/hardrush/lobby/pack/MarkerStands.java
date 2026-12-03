@@ -117,6 +117,11 @@ public final class MarkerStands {
             case STATUS -> Items.OAK_SIGN;
             case CREDITS -> Items.NAME_TAG;
             case PODIUM -> Items.DRAGON_EGG;
+            case ARCHIVE_SLOT -> Items.PLAYER_HEAD;
+            case ARCHIVE_PREV -> Items.FEATHER;
+            case ARCHIVE_NEXT -> Items.INK_SAC;
+            case ARCHIVE_INDEX -> Items.BOOKSHELF;
+            case ARCHIVE_TITLE -> Items.BIRCH_SIGN;
         };
     }
 }

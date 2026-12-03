@@ -126,12 +126,13 @@ public final class PlayerFeedback {
 
     /** How near a facility a player must come to be taught it. */
     private static final double FACILITY_TIP_RANGE_SQR = 16;
-    /** The nearest facility with a tip within range: trigger anchors, model points, podiums and altar centres. */
+    /** The nearest facility with a tip within range: trigger anchors, model points, podiums, archive stands and altar centres. */
     private static java.util.Optional<LobbyFunction> nearestFacility(ServerPlayer player, LobbyPlan plan) {
         var places = new java.util.ArrayList<java.util.Map.Entry<LobbyFunction, Point>>();
         plan.triggers().forEach(t -> places.add(java.util.Map.entry(t.function(), t.anchor())));
         plan.models().forEach(m -> places.add(java.util.Map.entry(m.function(), m.point())));
         plan.points(LobbyFunction.PODIUM).forEach(p -> places.add(java.util.Map.entry(LobbyFunction.PODIUM, p)));
+        plan.points(LobbyFunction.ARCHIVE_SLOT).forEach(p -> places.add(java.util.Map.entry(LobbyFunction.ARCHIVE_SLOT, p)));
         plan.zones(LobbyFunction.ALTAR_PAD).forEach(z -> places.add(java.util.Map.entry(LobbyFunction.ALTAR_PAD, z.center())));
         LobbyFunction nearest = null; double best = FACILITY_TIP_RANGE_SQR;
         for (var place : places) {
@@ -155,6 +156,9 @@ public final class PlayerFeedback {
             case OMINOUS_VAULT -> "手持 " + Notices.key("不祥试炼钥匙") + " 右键，开出一件一次性装备";
             // Taught the same way whether the champion or the egg stands there.
             case PODIUM -> Notices.key("颁奖台") + " · 现任冠军的位置，右键冠军查看他夺冠那一轮的成绩";
+            case ARCHIVE_SLOT -> Notices.key("档案区") + " · 默认是最快通关榜，右键模型查看他的生涯";
+            case ARCHIVE_PREV, ARCHIVE_NEXT -> "右键翻到上一轮或下一轮 · 档案区大家一起看";
+            case ARCHIVE_INDEX -> "右键打开历届轮次，选一轮让档案区换成那一轮";
             default -> null;
         };
     }

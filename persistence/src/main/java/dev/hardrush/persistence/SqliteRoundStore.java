@@ -23,12 +23,13 @@ import java.util.UUID;
 
 /** Durable, Minecraft-independent storage. Calls serialize on one connection and may block for IO. */
 public final class SqliteRoundStore implements AutoCloseable {
-    public static final int SCHEMA_VERSION = 7;
+    public static final int SCHEMA_VERSION = 8;
     /**
      * The oldest schema a read-only inspection accepts as is. A server stopped by the build before this one left schema 6,
      * and the startup checkpoint inspects it before any read-write open migrates it, so rejecting it would turn every clean
-     * upgrade into a recovery. Inspection reads only the round snapshot tables, which schema 7 left untouched (it rebuilt
-     * book_deliveries alone). Raise this whenever a migration changes a table inspection reads.
+     * upgrade into a recovery. Inspection reads only the round snapshot tables, which schemas 7 and 8 left untouched (7
+     * rebuilt book_deliveries alone, 8 only added crown_ceremonies). Raise this whenever a migration changes a table
+     * inspection reads.
      */
     static final int OLDEST_INSPECTABLE_SCHEMA = 6;
     public static final int DEFAULT_BUSY_TIMEOUT_MILLIS = 1_000;
@@ -87,6 +88,7 @@ public final class SqliteRoundStore implements AutoCloseable {
                 if (schemaVersion() == 4) admins.migrate();
                 if (schemaVersion() == 5) { admins.migrateCorrections(); records.migrateHonours(); }
                 if (schemaVersion() == 6) records.migrateBookLedger();
+                if (schemaVersion() == 7) records.migrateCrownCeremonies();
                 // Existing rounds are indexed only once their tables have reached this build's shape.
                 if (firstRecords) indexExistingRounds();
                 return null;
@@ -280,13 +282,46 @@ public final class SqliteRoundStore implements AutoCloseable {
         var value = records.history(roundId); if (value.isPresent()) verifyHistory(value.orElseThrow()); return value;
     }
     public synchronized Optional<RoundHistory> historyBySequence(long sequence) throws SQLException {
-        checkOpenPath(); var value = records.bySequence(sequence, false);
-        if (value.isPresent()) verifyHistory(value.orElseThrow()); return value;
+        checkOpenPath(); return historyMatching(sequence, SqliteRecordIndex.SequenceMatch.AT);
     }
     public synchronized Optional<RoundHistory> roundBySequence(long sequence) throws SQLException { return historyBySequence(sequence); }
     public synchronized Optional<RoundHistory> latestHistoryBefore(long sequence) throws SQLException {
-        checkOpenPath(); var value = records.bySequence(sequence, true);
+        checkOpenPath(); return historyMatching(sequence, SqliteRecordIndex.SequenceMatch.BEFORE);
+    }
+    /** The nearest settled round after {@code sequence}, stepping over sequences that never settled. */
+    public synchronized Optional<RoundHistory> nextHistoryAfter(long sequence) throws SQLException {
+        checkOpenPath(); return historyMatching(sequence, SqliteRecordIndex.SequenceMatch.AFTER);
+    }
+    private Optional<RoundHistory> historyMatching(long sequence, SqliteRecordIndex.SequenceMatch match) throws SQLException {
+        var value = records.bySequence(sequence, match);
         if (value.isPresent()) verifyHistory(value.orElseThrow()); return value;
+    }
+
+    /*
+     * One settled round for the camp's archive, with every participant and the finisher's look, read in one read
+     * transaction so a round settling or a correction landing in between cannot mix two states. Empty when no settled
+     * round answers: the latest, the one at a sequence, or the nearest before or after one (stepping over sequences that
+     * never settled).
+     */
+    public synchronized Optional<ArchiveRound> latestArchiveRound() throws SQLException {
+        checkOpenPath(); return readTransaction(() -> archiveRound(records.histories(1, 0).stream().findFirst()));
+    }
+    public synchronized Optional<ArchiveRound> archiveRoundAt(long sequence) throws SQLException {
+        return archiveRound(sequence, SqliteRecordIndex.SequenceMatch.AT);
+    }
+    public synchronized Optional<ArchiveRound> archiveRoundBefore(long sequence) throws SQLException {
+        return archiveRound(sequence, SqliteRecordIndex.SequenceMatch.BEFORE);
+    }
+    public synchronized Optional<ArchiveRound> archiveRoundAfter(long sequence) throws SQLException {
+        return archiveRound(sequence, SqliteRecordIndex.SequenceMatch.AFTER);
+    }
+    private Optional<ArchiveRound> archiveRound(long sequence, SqliteRecordIndex.SequenceMatch match) throws SQLException {
+        checkOpenPath(); return readTransaction(() -> archiveRound(records.bySequence(sequence, match)));
+    }
+    private Optional<ArchiveRound> archiveRound(Optional<RoundHistory> found) throws SQLException {
+        if (found.isEmpty()) return Optional.empty();
+        var round = found.orElseThrow(); verifyHistory(round);
+        return Optional.of(new ArchiveRound(round, records.allParticipants(round.roundId()), records.finisher(round.roundId())));
     }
     public synchronized List<RoundHistory> history(int limit, int offset) throws SQLException {
         checkOpenPath(); var values = records.histories(limit, offset); for (var value : values) verifyHistory(value); return values;
@@ -315,8 +350,9 @@ public final class SqliteRoundStore implements AutoCloseable {
      */
     public synchronized HonourRoll honourRoll() throws SQLException {
         checkOpenPath();
-        var champion = records.latestCrowned().flatMap(RoundHistory::effectiveWinner);
-        return new HonourRoll(records.allChampionships(), champion, records.recordHolders());
+        var crown = records.latestCrowned().flatMap(round -> round.effectiveWinner()
+                .map(winner -> new HonourRoll.Crown(winner, round.roundId())));
+        return new HonourRoll(records.allChampionships(), crown, records.recordHolders());
     }
 
     /** A page of settled rounds, the latest first, each with its established winner's record. */
@@ -401,12 +437,27 @@ public final class SqliteRoundStore implements AutoCloseable {
         return transaction(() -> records.deliver(playerId, roundId, edition));
     }
 
-    /** Whether a settled round set a new fastest clear for the server when it was played; false for any other round. */
-    public synchronized boolean setNewRecord(UUID roundId) throws SQLException {
+    /**
+     * What a settled round's clear did to the server's and its winner's records when it was played; {@link RecordBreak#NONE}
+     * for any round that has not settled or did not stand on the board.
+     */
+    public synchronized RecordBreak recordBreak(UUID roundId) throws SQLException {
         Objects.requireNonNull(roundId); checkOpenPath();
-        var round = records.history(roundId); if (round.isEmpty()) return false;
+        var round = records.history(roundId); if (round.isEmpty()) return RecordBreak.NONE;
         verifyHistory(round.orElseThrow());
-        return records.setNewRecord(round.orElseThrow());
+        return records.recordBreak(round.orElseThrow());
+    }
+
+    /** Whether the camp has played {@code player}'s crown ceremony for {@code roundId}. */
+    public synchronized boolean crownCeremonyPlayed(UUID roundId, UUID player) throws SQLException {
+        Objects.requireNonNull(roundId); Objects.requireNonNull(player); checkOpenPath();
+        return records.crownCeremonyPlayed(roundId, player);
+    }
+
+    /** Records that the camp played {@code player}'s crown ceremony for the settled {@code roundId}; false when already recorded. */
+    public synchronized boolean recordCrownCeremony(UUID roundId, UUID player) throws SQLException {
+        Objects.requireNonNull(roundId); Objects.requireNonNull(player); checkOpenPath();
+        return transaction(() -> records.recordCrownCeremony(roundId, player, System.currentTimeMillis()));
     }
 
     /**
@@ -418,7 +469,7 @@ public final class SqliteRoundStore implements AutoCloseable {
         var round = records.history(roundId); if (round.isEmpty()) return Optional.empty();
         var value = round.orElseThrow(); verifyHistory(value);
         return Optional.of(new ReportFacts(value, records.allParticipants(roundId), leaderboard(HistoryBookComposer.BOARD_SIZE, 0),
-                records.setNewRecord(value), reader, career(reader)));
+                records.recordBreak(value).serverRecord(), reader, career(reader)));
     }
 
     private void verifyHistory(RoundHistory history) throws SQLException {
@@ -1091,12 +1142,17 @@ public final class SqliteRoundStore implements AutoCloseable {
         catch (IOException unsafePath) { throw new SQLException("Database path is no longer safe", unsafePath); }
     }
 
-    private <T> T transaction(SqlAction<T> action) throws SQLException {
+    private <T> T transaction(SqlAction<T> action) throws SQLException { return transaction("BEGIN IMMEDIATE", action); }
+
+    /** Several reads that see one snapshot of the database; takes no write lock, so writers on other connections go on. */
+    private <T> T readTransaction(SqlAction<T> action) throws SQLException { return transaction("BEGIN DEFERRED", action); }
+
+    private <T> T transaction(String begin, SqlAction<T> action) throws SQLException {
         // Xerial's Connection.commit/rollback restart a transaction while autoCommit is false.
         // Explicit SQL avoids a second lock attempt after a commit already became durable.
         boolean began = false;
         try (var statement = connection.createStatement()) {
-            statement.execute("BEGIN IMMEDIATE");
+            statement.execute(begin);
             began = true;
             T value = action.run();
             statement.execute("COMMIT");

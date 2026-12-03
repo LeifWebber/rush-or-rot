@@ -1,0 +1,74 @@
+package dev.hardrush.lobby;
+
+import com.mojang.datafixers.util.Pair;
+import dev.hardrush.core.lobby.plan.Point;
+import dev.hardrush.world.LobbyWorld;
+import dev.hardrush.world.mixin.MannequinAccessor;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.decoration.Mannequin;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ResolvableProfile;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Packet-only player statues for the camp's podium and archive: a mannequin in a recorded skin, standing still on a plan
+ * point under a name and a line of text, never added to the world. Each viewer gets their own entity IDs.
+ */
+final class CampMannequins {
+    /** The worn slots, in {@link dev.hardrush.core.record.FinisherLook}'s order. */
+    static final List<EquipmentSlot> SLOTS = List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS,
+            EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND);
+    // Uses vanilla's shared monotonic entity allocator, like the other packet-only camp models.
+    private static int lastNativeId = -1;
+
+    private CampMannequins() {}
+
+    /** A statue on {@code point}, facing its yaw; {@code gear} holds one stack per {@link #SLOTS} entry. */
+    static Mannequin statue(Level level, Point point, ResolvableProfile profile, Component name, Component subtitle, List<ItemStack> gear) {
+        var model = new Mannequin(EntityTypes.MANNEQUIN, level);
+        claim(model);
+        model.setPos(LobbyWorld.position(point));
+        model.setYRot(point.yaw()); model.setYHeadRot(point.yaw()); model.setYBodyRot(point.yaw());
+        model.setNoGravity(true); model.setSilent(true);
+        model.setComponent(DataComponents.PROFILE, profile);
+        model.setCustomName(name);
+        model.setCustomNameVisible(true);
+        ((MannequinAccessor) model).hardrush$setDescription(subtitle);
+        for (int i = 0; i < SLOTS.size(); i++) model.setItemSlot(SLOTS.get(i), gear.get(i).copy());
+        return model;
+    }
+
+    /** Takes the next native entity ID for a packet-only entity just made. */
+    static void claim(Entity entity) {
+        if (entity.getId() <= lastNativeId) throw new IllegalStateException("Native entity IDs exhausted; restart required");
+        lastNativeId = entity.getId();
+    }
+
+    /** Everything a client needs to draw {@code entity}: the spawn, its non-default data and what a mannequin wears. */
+    static void spawn(Entity entity, Consumer<Packet<? super ClientGamePacketListener>> send) {
+        // Not the (entity, data, BlockPos) form: that one sends the block's integer corner, meant for hanging entities.
+        send.accept(new ClientboundAddEntityPacket(entity.getId(), entity.getUUID(), entity.getX(), entity.getY(), entity.getZ(),
+                entity.getXRot(), entity.getYRot(), entity.getType(), 0, Vec3.ZERO, entity.getYHeadRot()));
+        var values = entity.getEntityData().getNonDefaultValues();
+        if (values != null) send.accept(new ClientboundSetEntityDataPacket(entity.getId(), values));
+        entity.getEntityData().packDirty(); // Everything is sent; a later restyle sends only what it changes.
+        if (entity instanceof Mannequin model) {
+            var worn = new ArrayList<Pair<EquipmentSlot, ItemStack>>();
+            for (var slot : SLOTS) if (!model.getItemBySlot(slot).isEmpty()) worn.add(Pair.of(slot, model.getItemBySlot(slot).copy()));
+            if (!worn.isEmpty()) send.accept(new ClientboundSetEquipmentPacket(model.getId(), worn));
+        }
+    }
+}

@@ -17,7 +17,7 @@ import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 
 /**
- * The lobby's text slots (design 3, {@code status} and {@code credits}): signs from the plan and text displays tagged
+ * The lobby's text slots (design 3, {@code status}, {@code credits} and {@code archive_title}): signs from the plan and text displays tagged
  * {@code hardrush.fn.<id>}, found by tag. Owners say what a function should read; {@link #apply} writes only where
  * the world differs, so it runs every second and also catches text displays that turned up or reloaded since.
  */
@@ -59,7 +59,8 @@ final class LobbyTexts {
     /** The text function a display's tags bind it to, if any. */
     static Optional<LobbyFunction> function(Set<String> tags) {
         if (!(MarkerTags.parseTrigger(tags).orElse(null) instanceof MarkerTags.Ok ok)) return Optional.empty();
-        return Optional.of(ok.spec().function()).filter(f -> f == LobbyFunction.STATUS || f == LobbyFunction.CREDITS);
+        return Optional.of(ok.spec().function()).filter(f -> f == LobbyFunction.STATUS || f == LobbyFunction.CREDITS
+                || f == LobbyFunction.ARCHIVE_TITLE);
     }
 
     private static void sign(ServerLevel level, BlockPos pos, List<String> lines) {

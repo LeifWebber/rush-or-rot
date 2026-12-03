@@ -35,8 +35,11 @@ import net.minecraft.world.phys.AABB;
  */
 public final class LobbyInstallGameTest {
     private static final int MAX_SIZE = 256;
-    /** Every marker of the default pack: 3 zones, 24 points (the podium among them), 4 models, 6 triggers, the altar light and the status sign. */
-    private static final int DEFAULT_MARKERS = 39;
+    /**
+     * Every marker of the default pack: 3 zones, 29 points (the podium and the five archive stands among them), 4 models,
+     * 9 triggers, the altar light, the status sign and the archive's title sign.
+     */
+    private static final int DEFAULT_MARKERS = 48;
 
     /** GameTests tick unthrottled; chunk generation and entity IO run on worker threads by wall clock. */
     @GameTest(maxTicks = 60000)
@@ -103,6 +106,10 @@ public final class LobbyInstallGameTest {
         test.assertTrue(podium.getFirst().cell().equals(new Cell(-19, 66, 3)) && Math.abs(net.minecraft.util.Mth.wrapDegrees(podium.getFirst().yaw())) == 180,
                 "The podium stands east of the record desk, facing north: " + podium);
         test.assertTrue(level.getBlockState(new BlockPos(-19, 65, 3)).is(Blocks.CHISELED_STONE_BRICKS), "The podium's base block");
+        // The archive south of the record desk: five stands, one of each control and the title sign.
+        test.assertValueEqual(plan.points(LobbyFunction.ARCHIVE_SLOT).size(), 5, "Archive stands");
+        for (var f : List.of(LobbyFunction.ARCHIVE_PREV, LobbyFunction.ARCHIVE_NEXT, LobbyFunction.ARCHIVE_INDEX, LobbyFunction.ARCHIVE_TITLE))
+            test.assertValueEqual(plan.count(f), 1, "One 【" + f.displayName() + "】");
         var status = plan.texts(LobbyFunction.STATUS).getFirst().sign();
         if (!(level.getBlockEntity(new BlockPos(status.x(), status.y(), status.z())) instanceof SignBlockEntity sign))
             throw new AssertionError("The status sign has its block entity");

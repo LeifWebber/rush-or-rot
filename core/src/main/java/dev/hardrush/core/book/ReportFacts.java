@@ -16,7 +16,7 @@ import java.util.UUID;
  * @param participants every record of the round
  * @param fastest      the head of the server's fastest-clear board when the report is composed, at most
  *                     {@link HistoryBookComposer#BOARD_SIZE}
- * @param newRecord    the round set a new fastest clear for the server (see {@code SqliteRoundStore#setNewRecord})
+ * @param newRecord    the round set a new fastest clear for the server (see {@link dev.hardrush.core.record.RecordBreak#serverRecord})
  * @param reader       the reader's career; empty when they have not finished a round yet
  */
 public record ReportFacts(RoundHistory round, List<ParticipantRecord> participants, List<LeaderboardEntry> fastest,

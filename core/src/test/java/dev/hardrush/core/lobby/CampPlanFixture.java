@@ -7,11 +7,11 @@ import java.util.*;
  * The built-in camp's plan, built in code, relative to an anchor (the block a player's feet are in at the central
  * landing; floor below). The default lobby pack ({@code default.hrlobby}, anchor 0 65 0) was exported from exactly
  * this layout, except that its altar pad also holds the gold cell under the beacon; the podium was added later, on a
- * chiseled stone brick east of the record desk. Kept as a realistic fixture for the core rules, which have no JSON
+ * chiseled stone brick east of the record desk, and after it the archive on the lawn south of the record desk. Kept as a realistic fixture for the core rules, which have no JSON
  * reader for the pack itself.
  */
 public final class CampPlanFixture {
-    static final String LECTERN = "minecraft:lectern", VAULT = "minecraft:vault";
+    static final String LECTERN = "minecraft:lectern", VAULT = "minecraft:vault", BUTTON = "minecraft:stone_button";
     static final int MIN_X = -32, MAX_X = 31, MIN_Z = -24, MAX_Z = 23;
     /** The 4 × 5 display slots, three blocks apart, facing north; anchor-relative x and z. */
     static final List<int[]> DISPLAY_SLOTS = java.util.stream.IntStream.range(0, 20)
@@ -28,6 +28,9 @@ public final class CampPlanFixture {
         triggers.add(at.trigger(LobbyFunction.PAGE_NEXT, 29, 8, 0, LECTERN));
         triggers.add(at.trigger(LobbyFunction.VAULT, 27, 1, 90, VAULT));
         triggers.add(at.trigger(LobbyFunction.OMINOUS_VAULT, 29, 1, 90, VAULT));
+        triggers.add(at.trigger(LobbyFunction.ARCHIVE_INDEX, -19, 5, 0, LECTERN));
+        triggers.add(at.trigger(LobbyFunction.ARCHIVE_PREV, -20, 8, 180, BUTTON));
+        triggers.add(at.trigger(LobbyFunction.ARCHIVE_NEXT, -18, 8, 180, BUTTON));
 
         var models = List.of(
                 new Model(LobbyFunction.ROLE_ZOMBIE, at.point(17, -4, 0)),
@@ -43,6 +46,10 @@ public final class CampPlanFixture {
         points.put(LobbyFunction.DISPLAY_SLOT, DISPLAY_SLOTS.stream().map(s -> at.point(s[0], s[1], 180)).toList());
         // On a one-block base beside the record desk's lectern, facing the path north of it.
         points.put(LobbyFunction.PODIUM, List.of(new Point(ax - 19 + .5, ay + 1, az + 3 + .5, 180)));
+        // The archive's five stands in a row facing north, the middle two blocks up and each pair outward one lower.
+        points.put(LobbyFunction.ARCHIVE_SLOT, List.of(new Point(ax - 24 + .5, ay, az + 9 + .5, 180),
+                new Point(ax - 21 + .5, ay + 1, az + 9 + .5, 180), new Point(ax - 19 + .5, ay + 2, az + 9 + .5, 180),
+                new Point(ax - 16 + .5, ay + 1, az + 9 + .5, 180), new Point(ax - 13 + .5, ay, az + 9 + .5, 180)));
 
         var zones = new EnumMap<LobbyFunction, List<Zone>>(LobbyFunction.class);
         // The wool circle of radius 7 around (0, -16): the floor cells whose centre lies within it.
@@ -60,7 +67,8 @@ public final class CampPlanFixture {
         // The beam glass above the beacon (which sits one block above the gold core).
         var lights = List.of(at.cell(21, 2, -15));
         var status = new TextSlot(LobbyFunction.STATUS, at.cell(4, 0, 1), at.point(4, 1, 0));
-        return new LobbyPlan(bounds, triggers, models, points, zones, lights, List.of(status));
+        var archiveTitle = new TextSlot(LobbyFunction.ARCHIVE_TITLE, at.cell(-19, 0, 8), at.point(-19, 8, 180));
+        return new LobbyPlan(bounds, triggers, models, points, zones, lights, List.of(status, archiveTitle));
     }
 
     private record Anchor(int x, int y, int z) {

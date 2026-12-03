@@ -8,6 +8,8 @@ public final class TestProperties {
     public static final String CAMP_HONOUR = "hardrush.test.campHonour";
     public static final String CAMP_HONOUR_DISPLAY = "hardrush.test.campHonourDisplay";
     public static final String CELEBRATION = "hardrush.test.celebration";
+    public static final String CELEBRATION_RECORD = "hardrush.test.celebrationRecord";
+    public static final String CAMP_CEREMONY = "hardrush.test.campCeremony";
     public static final String COMBAT_DEPARTURE = "hardrush.test.combatDeparture";
     public static final String CREEPER_UNLOCK = "hardrush.test.creeperUnlock";
     public static final String CRASH_BOUNDARY = "hardrush.test.crash.boundary";
@@ -20,6 +22,7 @@ public final class TestProperties {
     public static final String HUMAN_ENTRY = "hardrush.test.humanEntry";
     public static final String IDENTITY_RUNTIME = "hardrush.test.identityRuntime";
     public static final String LOBBY_ADMIN = "hardrush.test.lobbyAdmin";
+    public static final String LOBBY_ARCHIVE = "hardrush.test.lobbyArchive";
     /** Absolute path of a lobby pack source directory to build (scripts/lobby-pack.py). */
     public static final String LOBBY_PACK = "hardrush.test.lobbyPack";
     public static final String LOBBY_FOUNDATION = "hardrush.test.lobbyFoundation";

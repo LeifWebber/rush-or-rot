@@ -757,6 +757,21 @@ public final class RoundSession implements AutoCloseable {
     public CompletableFuture<dev.hardrush.core.record.HonourRoll> honourRoll() {
         return query(() -> store.honourRoll());
     }
+    /** What a settled round's clear did to the server's and its winner's records; NONE before it settles. */
+    public CompletableFuture<dev.hardrush.core.record.RecordBreak> recordBreak(UUID roundId) {
+        return query(() -> store.recordBreak(roundId));
+    }
+    /** Whether the camp has played {@code player}'s crown ceremony for {@code roundId}. */
+    public CompletableFuture<Boolean> crownCeremonyPlayed(UUID roundId, UUID player) {
+        return query(() -> store.crownCeremonyPlayed(roundId, player));
+    }
+    /**
+     * Records the crown ceremony just played. Not durable evidence: a lost write only means the ceremony plays once more
+     * after a restart, so a failure never stops the session.
+     */
+    public CompletableFuture<Boolean> recordCrownCeremony(UUID roundId, UUID player) {
+        return query(() -> store.recordCrownCeremony(roundId, player));
+    }
     /** Settled rounds, newest first, each with its established winner's record. */
     public CompletableFuture<List<RoundListing>> roundListings(int limit, int offset) {
         return query(() -> store.roundListings(limit, offset));
@@ -770,6 +785,21 @@ public final class RoundSession implements AutoCloseable {
     /** A page of a settled round's participants, with the round itself; empty when the round is not settled. */
     public record Roster(RoundHistory round, List<ParticipantRecord> participants) {
         public Roster { Objects.requireNonNull(round); participants = List.copyOf(participants); }
+    }
+    /**
+     * One settled round for the camp's archive, found by {@code seek}, with every participant and the finisher's look,
+     * read in one read transaction; empty when no settled round answers the seek. A round after a sequence is the
+     * nearest settled one, stepping over sequences that never settled.
+     */
+    public CompletableFuture<Optional<dev.hardrush.core.record.ArchiveRound>> archiveRound(dev.hardrush.core.lobby.ArchivePages.Seek seek) {
+        Objects.requireNonNull(seek);
+        long sequence = seek.sequence();
+        return query(() -> switch (seek.kind()) {
+            case LATEST -> store.latestArchiveRound();
+            case AT -> store.archiveRoundAt(sequence);
+            case BEFORE -> store.archiveRoundBefore(sequence);
+            case AFTER -> store.archiveRoundAfter(sequence);
+        });
     }
     public CompletableFuture<Optional<Roster>> roster(UUID roundId, int limit, int offset) {
         return query(() -> {

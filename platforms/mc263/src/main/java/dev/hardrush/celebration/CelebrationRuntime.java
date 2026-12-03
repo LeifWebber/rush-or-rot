@@ -1,17 +1,25 @@
 package dev.hardrush.celebration;
 
+import dev.hardrush.core.record.RecordBreak;
 import dev.hardrush.core.round.*;
+import dev.hardrush.notice.ClientEffects;
+import dev.hardrush.notice.Notices;
 import dev.hardrush.round.RoundSession;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.world.LobbyWorld;
 import dev.hardrush.world.RoundWorldBundle;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -26,6 +34,12 @@ public final class CelebrationRuntime {
     private static final Map<MinecraftServer, CelebrationRuntime> SERVICES = new IdentityHashMap<>();
     /** Lets the native death animation play before the server replaces the body with a spectator. */
     private static final int SPECTATOR_RESPAWN_DELAY_TICKS = 20;
+    /** The record beat follows each player's own result title after this long. */
+    public static final int RECORD_BEAT_TICKS = 60;
+    /** A refused or failed read of the round's record break is tried again after this long. */
+    private static final int RECORD_RETRY_TICKS = 40;
+    /** How far in front of a player the record's bolt strikes while the exit portal's chunk is not loaded. */
+    private static final double FALLBACK_STRIKE_BLOCKS = 8;
     private final MinecraftServer server;
     private final RoundSession session;
     private final PlayerProfiles profiles;
@@ -36,6 +50,18 @@ public final class CelebrationRuntime {
     /** The round's result title, held until the gathered body has loaded the End so the move cannot clear it. */
     private final Map<UUID, String[]> titles = new HashMap<>();
     private final Map<UUID, Map<MonsterSkill, Long>> skillReadyAt = new HashMap<>();
+    /** The server tick each player's result title was shown; the record beat follows {@link #RECORD_BEAT_TICKS} later. */
+    private final Map<UUID, Integer> titledAt = new HashMap<>();
+    /** Players whose record beat has played (or who have none to see). */
+    private final Set<UUID> beaten = new HashSet<>();
+    /** Where the round's record break is read from; a test seam, the session otherwise. */
+    private Function<UUID, CompletionStage<RecordBreak>> recordSource;
+    /** What this round's clear did to the records; null until the read lands. */
+    private RecordBreak recordBreak;
+    private boolean recordReading;
+    private int recordRetryAt;
+    /** Above the exit portal's bedrock pillar, where the record's lightning strikes; found on first use. */
+    private Vec3 strikeAt;
     private UUID roundId;
     private UUID winner;
     private String winnerName;
@@ -50,6 +76,18 @@ public final class CelebrationRuntime {
     private CelebrationRuntime(MinecraftServer server, RoundSession session, PlayerProfiles profiles,
             Supplier<RoundWorldBundle> worlds) {
         this.server = server; this.session = session; this.profiles = profiles; this.worlds = worlds;
+        recordSource = session::recordBreak;
+    }
+
+    /**
+     * Test seam: where each round's record break is read from; {@code null} restores the round session. A real record
+     * would take settled rounds of controlled length.
+     */
+    public static void useRecordSource(MinecraftServer server,
+            Function<UUID, CompletionStage<RecordBreak>> source) {
+        var service = SERVICES.get(server);
+        if (service == null) throw new IllegalStateException("Celebration is not configured");
+        service.recordSource = source == null ? service.session::recordBreak : source;
     }
 
     public static void configure(MinecraftServer server, RoundSession session, PlayerProfiles profiles,
@@ -78,11 +116,14 @@ public final class CelebrationRuntime {
 
     private void reset(RoundSnapshot round) {
         gathered.clear(); fallen.clear(); deathTicks.clear(); skillReadyAt.clear(); titles.clear();
+        titledAt.clear(); beaten.clear(); recordBreak = null; recordReading = false; recordRetryAt = 0; strikeAt = null;
         roundId = round == null ? null : round.roundId();
         winner = round == null ? null : round.result().winner();
         var participant = winner == null ? null : round.participants().get(winner);
         winnerName = participant == null ? "胜者" : dev.hardrush.core.book.SafeBookText.literal(participant.name(), 64);
         awarded = false; endReason = null; slots = null; nextSlot = 0;
+        // The round has settled into the records in the commit that started this celebration.
+        if (round != null) readRecordBreak();
     }
 
     /** Returns true once the winner has left the celebration (pool, death or disconnect); the caller then rotates. */
@@ -109,10 +150,87 @@ public final class CelebrationRuntime {
             var body = gathered.get(entry.getKey());
             if (body == null || server.getPlayerList().getPlayer(entry.getKey()) != body) return true;
             if (body.level() != end || body.connection == null || !body.connection.hasClientLoaded()) return false;
-            dev.hardrush.notice.Notices.title(body, entry.getValue()[0], entry.getValue()[1]);
+            Notices.title(body, entry.getValue()[0], entry.getValue()[1]);
+            titledAt.putIfAbsent(entry.getKey(), server.getTickCount());
             return true;
         });
+        recordBeats(end);
         return false;
+    }
+
+    /**
+     * The record beat (issue #131), a few seconds after each player's own result title: when the clear beat the server's
+     * fastest, everyone sees a harmless bolt strike the exit portal and the record's title; when it only beat the
+     * winner's own best, the winner alone reads it and hears the level-up chime. The read of the round's record break
+     * starts with the celebration; a beat whose moment comes before it lands waits for it, and one still waiting when
+     * the celebration ends never plays.
+     */
+    private void recordBeats(ServerLevel end) {
+        if (recordBreak == null) { readRecordBreak(); return; }
+        int now = server.getTickCount();
+        for (var entry : titledAt.entrySet()) {
+            var id = entry.getKey();
+            if (beaten.contains(id) || now - entry.getValue() < RECORD_BEAT_TICKS) continue;
+            var body = gathered.get(id);
+            if (body == null || server.getPlayerList().getPlayer(id) != body) continue;
+            if (body.level() != end || body.connection == null || !body.connection.hasClientLoaded()) continue;
+            beaten.add(id);
+            beat(body, id.equals(winner), end);
+        }
+    }
+
+    private void beat(ServerPlayer body, boolean isWinner, ServerLevel end) {
+        var result = recordBreak;
+        switch (result.kind()) {
+            case FIRST_RECORD, NEW_RECORD -> {
+                ClientEffects.lightning(body, strikeAt(end, body));
+                Notices.title(body, result.title(), result.subtitle());
+            }
+            case PERSONAL_BEST -> {
+                if (!isWinner) return;
+                // An empty title still shows its subtitle: the native client draws both while the title is set.
+                Notices.title(body, "", result.subtitle());
+                ClientEffects.sound(body, SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 1f, 1f);
+            }
+            case NONE -> {}
+        }
+    }
+
+    /**
+     * Top of the exit portal's bedrock pillar, where the dragon egg sits. The pillar's chunk is never loaded for this:
+     * while it is not loaded, the bolt strikes {@link #FALLBACK_STRIKE_BLOCKS} in front of {@code observer} instead.
+     */
+    private Vec3 strikeAt(ServerLevel end, ServerPlayer observer) {
+        if (strikeAt == null) {
+            if (end.getChunkSource().getChunkNow(0, 0) == null)
+                return observer.position().add(Vec3.directionFromRotation(0, observer.getYRot()).scale(FALLBACK_STRIKE_BLOCKS));
+            var pillar = end.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, BlockPos.ZERO);
+            strikeAt = Vec3.atBottomCenterOf(pillar);
+        }
+        return strikeAt;
+    }
+
+    private void readRecordBreak() {
+        if (recordReading || roundId == null || server.getTickCount() < recordRetryAt) return;
+        recordReading = true;
+        var asked = roundId;
+        CompletionStage<RecordBreak> pending;
+        try { pending = recordSource.apply(asked); }
+        catch (RuntimeException error) { pending = CompletableFuture.failedFuture(error); }
+        pending.whenComplete((value, error) -> {
+            Runnable answer = () -> {
+                if (!asked.equals(roundId)) return;
+                recordReading = false;
+                if (error != null || value == null) {
+                    LOGGER.debug("The celebration could not read round {}'s record break yet", asked, error);
+                    recordRetryAt = server.getTickCount() + RECORD_RETRY_TICKS;
+                    return;
+                }
+                recordBreak = value;
+                LOGGER.info("Round {} record break: {}", asked, value.kind());
+            };
+            if (server.isSameThread()) answer.run(); else server.execute(answer);
+        });
     }
 
     private void gather(RoundSnapshot round, ServerLevel end, ServerPlayer player) {
