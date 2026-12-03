@@ -29,6 +29,8 @@ class FullCheckpointSessionTest {
             assertEquals(RoundPhase.RUNNING, session.snapshot().orElseThrow().phase());
             assertTrue(session.competitionLocked());
             assertTrue(session.snapshot().orElseThrow().timingUncertain());
+            assertEquals("", session.problem(), "A resumed round is not a fault: TAB must not say something went wrong");
+            assertTrue(session.status().contains("自动恢复完整保存点"), "The resume note stays in the status");
             assertFalse(session.snapshot().orElseThrow().participants().get(player).online());
             clock.addAndGet(TimeUnit.HOURS.toNanos(2));
             assertEquals(round.challengeNanos(), session.view().orElseThrow().challengeNanos());
@@ -70,6 +72,7 @@ class FullCheckpointSessionTest {
             session.adaptersReady(round.roundId());
             assertTrue(session.competitionLocked()); assertFalse(session.beginFullCheckpoint());
             assertTrue(session.status().contains("保存点文件损坏"));
+            assertTrue(session.problem().contains("保存点文件损坏"), "A failed restore is a fault until an operator handles it");
         }
     }
 

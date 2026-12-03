@@ -242,7 +242,9 @@ public final class RoundSession implements AutoCloseable {
                 ? RoundEngine.create(stored.roundId(), stored.sequence(), stored.seed(), stored.rules(), this::engineTime)
                 : RoundEngine.restore(stored, this::engineTime);
         fullCheckpointResumePending = restoredFullCheckpoint;
-        if (!startupRecoveryMessage.isEmpty()) problem = startupRecoveryMessage;
+        // A round resumed from its full checkpoint is not a fault: its note stays in the status and the timing is in
+        // doubt, but TAB must not tell players something went wrong for the rest of the round.
+        if (!restoredFullCheckpoint && !startupRecoveryMessage.isEmpty()) problem = startupRecoveryMessage;
         nextRules = loaded.nextRules();
         if (RoundEngine.requiresLegacyClosure(stored)) problem = "旧投票规则活动轮需在旧构建完成，或经审计结束恢复轮；禁止自动恢复投票或切换个人追猎。";
         endEntrants = loaded.endEntrants();
@@ -583,6 +585,8 @@ public final class RoundSession implements AutoCloseable {
         unsupportedPhase = false;
         recoveringCountdown = false;
         startupRecoveryMessage = "";
+        // Only a startup note can still stand here (a fault stops rotation): it belonged to the round just left.
+        problem = "";
         fullCheckpointResumePending = false;
         lastCheckpointNanos = clock.nanoTime();
         if (!stopping) try { committedListener.accept(before, next); }
