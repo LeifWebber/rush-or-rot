@@ -790,16 +790,20 @@ class HonoursStoreTest {
             assertThrows(IllegalArgumentException.class, () -> store.startSeason(1, seasonAudit()), "Not after the first season's first round");
             assertThrows(IllegalArgumentException.class, () -> store.startSeason(0, seasonAudit()));
 
+            assertThrows(IllegalArgumentException.class, () -> store.startSeason(2, seasonAudit()), "A round under way keeps its season");
+            assertThrows(IllegalArgumentException.class, () -> store.startSeason(9, seasonAudit()), "Only the next round may open it");
+            var mislabelled = new AdminAudit(UUID.randomUUID(), null, "owner", "ABORT", "新赛季开始", "", "", 5_000);
+            assertThrows(IllegalArgumentException.class, () -> store.startSeason(3, mislabelled), "Only a NEW_SEASON audit starts one");
             var audit = seasonAudit();
-            assertEquals(CommitResult.APPLIED, store.startSeason(2, audit), "A round still running may open the new season");
-            assertEquals(CommitResult.DUPLICATE, store.startSeason(2, audit));
-            assertThrows(EventCollisionException.class, () -> store.startSeason(3, audit));
-            var second = new Season(2, 2, audit.occurredAtEpochMillis());
+            assertEquals(CommitResult.APPLIED, store.startSeason(3, audit), "A season started mid-round opens with the next one");
+            assertEquals(CommitResult.DUPLICATE, store.startSeason(3, audit));
+            assertThrows(EventCollisionException.class, () -> store.startSeason(4, audit));
+            var second = new Season(2, 3, audit.occurredAtEpochMillis());
             assertEquals(List.of(Season.FIRST, second), store.seasons());
             assertEquals(second, store.currentSeason());
-            assertEquals(Season.FIRST, store.seasonOf(1)); assertEquals(second, store.seasonOf(2)); assertEquals(second, store.seasonOf(99));
+            assertEquals(Season.FIRST, store.seasonOf(2)); assertEquals(second, store.seasonOf(3)); assertEquals(second, store.seasonOf(99));
             assertEquals(List.of(audit), store.audits(null, 10, 0));
-            assertThrows(IllegalArgumentException.class, () -> store.startSeason(2, seasonAudit()), "Not after the current season's first");
+            assertThrows(IllegalArgumentException.class, () -> store.startSeason(3, seasonAudit()), "Not after the current season's first");
 
             win(store, running, A, 8_000_000_000L);
             UUID third = start(store, RulesConfig.defaults(), false, human(B, "Bob", null));
@@ -812,7 +816,7 @@ class HonoursStoreTest {
         }
         try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             assertEquals(3, store.seasons().size(), "Seasons survive a restart");
-            sql.execute("UPDATE seasons SET first_sequence=3 WHERE number=2");
+            sql.execute("UPDATE seasons SET first_sequence=2 WHERE number=2");
             assertThrows(SQLException.class, store::seasons, "A season must match its audit");
         }
     }

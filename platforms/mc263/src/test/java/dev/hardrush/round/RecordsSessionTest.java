@@ -140,6 +140,7 @@ final class RecordsSessionTest {
             assertEquals(List.of(Season.FIRST), await(session.seasons()));
 
             // Round 2 is under way in the first season; the season an owner starts now opens with round 3.
+            startRunning(session);
             var replies = new ArrayList<RoundSession.Reply>();
             var audit = new AdminAudit(UUID.randomUUID(), null, "owner", "NEW_SEASON", "新赛季", "第 1 赛季", "第 2 赛季", 9_000);
             session.startSeason(3, audit, replies::add);
@@ -178,14 +179,7 @@ final class RecordsSessionTest {
 
     /** Plays the current round to a clear of {@code seconds} by {@link #player}, settles it and rotates to the next one. */
     private UUID winAndRotate(RoundSession session, int seconds) throws Exception {
-        var initial = session.snapshot().orElseThrow();
-        session.onOnline(player, "Human", true);
-        TestSessions.assemble(session, initial.roundId(), player, "Human", true, result -> assertTrue(result.success(), result.message()));
-        pump(() -> !session.mutationPending());
-        clock.addAndGet(TimeUnit.SECONDS.toNanos(30));
-        session.tick();
-        pump(() -> !session.mutationPending());
-        assertEquals(RoundPhase.RUNNING, session.snapshot().orElseThrow().phase());
+        if (session.snapshot().orElseThrow().phase() != RoundPhase.RUNNING) startRunning(session);
         session.onOnline(player, "Human", true);
         pump(() -> !session.mutationPending());
         clock.addAndGet(TimeUnit.SECONDS.toNanos(seconds));
@@ -207,6 +201,18 @@ final class RecordsSessionTest {
         session.adaptersReady(session.snapshot().orElseThrow().roundId());
         pump(() -> !session.mutationPending());
         return live.roundId();
+    }
+
+    /** Assembles {@link #player} for the current round and counts down until it runs. */
+    private void startRunning(RoundSession session) throws Exception {
+        var initial = session.snapshot().orElseThrow();
+        session.onOnline(player, "Human", true);
+        TestSessions.assemble(session, initial.roundId(), player, "Human", true, result -> assertTrue(result.success(), result.message()));
+        pump(() -> !session.mutationPending());
+        clock.addAndGet(TimeUnit.SECONDS.toNanos(30));
+        session.tick();
+        pump(() -> !session.mutationPending());
+        assertEquals(RoundPhase.RUNNING, session.snapshot().orElseThrow().phase());
     }
 
     /** Submits a void or an undoing of {@code history} as it stood, with its matching audit. */

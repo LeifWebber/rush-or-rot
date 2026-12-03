@@ -192,7 +192,6 @@ public final class SqliteRoundStore implements AutoCloseable {
             var current = records.history(request.roundId());
             if (current.isEmpty() || current.orElseThrow().edition() != request.expectedEdition()) return CommitResult.STALE;
             verifyHistory(current.orElseThrow());
-            checkVoiding(request, current.orElseThrow());
             // A correction establishes the winner it names, so it may only name someone who played the round.
             UUID winner = request.result().winner();
             if (request.action() == HistoryRevision.Action.CORRECT && winner != null
@@ -206,32 +205,6 @@ public final class SqliteRoundStore implements AutoCloseable {
             }
             admins.revise(request, audit, current.orElseThrow(), original); return CommitResult.APPLIED;
         });
-    }
-
-    /**
-     * A void sets aside a completed round's projection as it stands, and only its undoing touches a voided one; neither
-     * changes the result or the time. Refused before anything is written, like every other invalid revision.
-     */
-    private static void checkVoiding(HistoryRevision request, RoundHistory current) {
-        switch (request.action()) {
-            case VOID -> {
-                if (current.result().kind() != dev.hardrush.core.round.RoundResult.Kind.COMPLETED) {
-                    throw new IllegalArgumentException("只有通关的轮次可以作废：第 " + current.sequence() + " 轮没有成绩");
-                }
-                if (current.voided()) throw new IllegalArgumentException("第 " + current.sequence() + " 轮的成绩已经作废");
-            }
-            case UNVOID -> {
-                if (!current.voided()) throw new IllegalArgumentException("第 " + current.sequence() + " 轮的成绩没有作废，无需恢复");
-            }
-            case CORRECT, VERIFY -> {
-                if (current.voided()) throw new IllegalArgumentException("第 " + current.sequence() + " 轮的成绩已作废，请先恢复再修订");
-            }
-        }
-        if ((request.action() == HistoryRevision.Action.VOID || request.action() == HistoryRevision.Action.UNVOID)
-                && (!request.result().equals(current.result()) || request.challengeNanos() != current.challengeNanos()
-                    || request.timingUncertain() != current.timingUncertain())) {
-            throw new IllegalArgumentException("作废和恢复不能改变结果或用时");
-        }
     }
 
     // ---- Seasons ----------------------------------------------------------------------------------------------------
@@ -248,13 +221,15 @@ public final class SqliteRoundStore implements AutoCloseable {
     }
 
     /**
-     * Starts the next season at round {@code firstSequence}, with its audit, in one transaction. Refused when the season
-     * would not start after the current one's first round, or when a round from {@code firstSequence} on has already
-     * settled: a settled round never changes season. Replaying the same operation is a duplicate.
+     * Starts the next season at round {@code firstSequence}, with its audit ({@code NEW_SEASON}), in one transaction.
+     * {@code firstSequence} must be {@link Season#firstRoundStartedDuring} the round in play, so a round never changes
+     * season once it has begun. Refused as well when the season would not start after the current one's first round,
+     * or when a round from {@code firstSequence} on has already settled. Replaying the same operation is a duplicate.
      */
     public synchronized CommitResult startSeason(long firstSequence, AdminAudit audit) throws SQLException {
         Objects.requireNonNull(audit); checkOpenPath();
         if (firstSequence < 2) throw new IllegalArgumentException("新赛季最早从第 2 轮开始");
+        if (!"NEW_SEASON".equals(audit.action())) throw new IllegalArgumentException("Season starts are audited as NEW_SEASON");
         byte[] digest = WriteDigest.payload(RecordEncoding.season(firstSequence, audit.operationId()));
         return transaction(() -> {
             if (admins.duplicate(audit, digest)) {
@@ -269,6 +244,12 @@ public final class SqliteRoundStore implements AutoCloseable {
             if (firstSequence <= current.firstSequence()) {
                 throw new IllegalArgumentException("新赛季的首轮第 " + firstSequence + " 轮不在第 " + current.number()
                         + " 赛季的首轮第 " + current.firstSequence() + " 轮之后");
+            }
+            var playing = latest().map(data -> RoundSnapshotCodec.decode(data.payload()))
+                    .orElseThrow(() -> new IllegalArgumentException("还没有任何轮次，不能开新赛季"));
+            long expected = Season.firstRoundStartedDuring(playing);
+            if (firstSequence != expected) {
+                throw new IllegalArgumentException("新赛季应从第 " + expected + " 轮开始：已经开局的轮次不换赛季");
             }
             if (records.settledFrom(firstSequence)) {
                 throw new IllegalArgumentException("第 " + firstSequence + " 轮或之后的轮次已经结算，不能划入新赛季");

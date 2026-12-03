@@ -179,14 +179,16 @@ final class SqliteAdminIndex {
         boolean voiding = request.action() == HistoryRevision.Action.VOID, unvoiding = request.action() == HistoryRevision.Action.UNVOID;
         if (voiding || unvoiding) {
             var snapshot = RoundSnapshotCodec.decode(before.payload());
-            if (voiding == before.voided() || snapshot.result().kind() != RoundResult.Kind.COMPLETED
-                    || !request.result().equals(snapshot.result()) || request.challengeNanos() != snapshot.challengeNanos()
+            if (snapshot.result().kind() != RoundResult.Kind.COMPLETED) throw new IllegalArgumentException("只有通关的轮次可以作废");
+            if (voiding && before.voided()) throw new IllegalArgumentException("这一轮的成绩已经作废");
+            if (unvoiding && !before.voided()) throw new IllegalArgumentException("这一轮的成绩没有作废，无需恢复");
+            if (!request.result().equals(snapshot.result()) || request.challengeNanos() != snapshot.challengeNanos()
                     || request.timingUncertain() != snapshot.timingUncertain()) {
-                throw new IllegalArgumentException("A void or its undoing must repeat the projection it sets aside");
+                throw new IllegalArgumentException("作废和恢复不能改变结果或用时");
             }
             return new Projection(before.payload(), before.trusted(), voiding, before.corrected());
         }
-        if (before.voided()) throw new IllegalArgumentException("A voided history must be restored before it is revised");
+        if (before.voided()) throw new IllegalArgumentException("这一轮的成绩已作废，请先恢复再修订");
         return new Projection(projectionPayload(RoundSnapshotCodec.decode(before.payload()), request), verifiedTrust(request, original),
                 false, before.corrected() || request.action() == HistoryRevision.Action.CORRECT);
     }

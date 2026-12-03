@@ -738,12 +738,7 @@ final class SqliteRecordIndex {
         throw new IllegalArgumentException("No such season: " + season);
     }
     /** The season {@code sequence} belongs to: the latest one starting at or before it. */
-    static Season seasonOf(List<Season> seasons, long sequence) {
-        if (sequence < 1) throw new IllegalArgumentException("Invalid sequence");
-        Season found = seasons.getFirst();
-        for (var season : seasons) if (season.firstSequence() <= sequence) found = season;
-        return found;
-    }
+    static Season seasonOf(List<Season> seasons, long sequence) { return Season.of(seasons, sequence); }
     Optional<String> hardrushVersion(UUID round) throws SQLException {
         try (var statement = connection.prepareStatement("SELECT hardrush_version FROM history_rounds WHERE round_id=?")) {
             statement.setString(1, round.toString());
