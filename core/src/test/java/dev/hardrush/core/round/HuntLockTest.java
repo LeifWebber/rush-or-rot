@@ -167,7 +167,7 @@ class HuntLockTest {
 
     @Test void revivingForgetsTheLocks() {
         var p = camp().withHuntLock(killer, LOCK).addRevivalCharges(1);
-        assertTrue(p.revive(false).huntLocks().isEmpty());
+        assertTrue(p.revive().huntLocks().isEmpty());
     }
 
     @Test void pendingRulesStillOnAnEarlierDefaultFollowTheRetunedOne() {

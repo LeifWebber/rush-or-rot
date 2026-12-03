@@ -195,7 +195,7 @@ class MonsterCoinsTest {
         var wallet = engine.committed().participants().get(human).wallet();
         assertEquals(6, wallet.coins());
         assertFalse(wallet.roleChosen());
-        accept(engine, engine.proposeAdmissionRevival(UUID.randomUUID(), round, human, 1, 0));
+        accept(engine, engine.proposeRevival(UUID.randomUUID(), round, human, 1, 0));
         var revived = engine.committed().participants().get(human);
         assertEquals(MonsterWallet.EMPTY, revived.wallet(), "Coins and paid goods never outlive the monster");
         assertEquals(0, revived.lifeHumanNanos(), "The revived life starts its survival time from zero");
@@ -614,7 +614,7 @@ class MonsterCoinsTest {
         buy(engine, ShopOffer.BREAD, 20);
         buy(engine, ShopOffer.BONUS_CHEST, 35);
         buy(engine, ShopOffer.LONGER_BLESSING, 30);
-        accept(engine, engine.proposeAdmissionRevival(UUID.randomUUID(), round, human, 1, 0));
+        accept(engine, engine.proposeRevival(UUID.randomUUID(), round, human, 1, 0));
         var revived = engine.committed().participants().get(human);
         assertEquals(MonsterWallet.EMPTY, revived.wallet(), "Leftover coins still do not outlive the monster");
         assertEquals(Map.of(ShopOffer.BREAD, 2, ShopOffer.BONUS_CHEST, 1, ShopOffer.LONGER_BLESSING, 1), revived.witch().supplyOf(2));
@@ -631,7 +631,7 @@ class MonsterCoinsTest {
 
     @Test void aRevivalWithoutSuppliesOwesNothingAtLanding() {
         var engine = totemHolder(0);
-        accept(engine, engine.proposeAdmissionRevival(UUID.randomUUID(), round, human, 1, 0));
+        accept(engine, engine.proposeRevival(UUID.randomUUID(), round, human, 1, 0));
         var revived = engine.committed().participants().get(human);
         assertFalse(revived.witch().landingPending(2));
         assertEquals(90_000, revived.witch().blessingMillis(2));
@@ -643,7 +643,7 @@ class MonsterCoinsTest {
         accept(engine, engine.proposeWitchGuideSeen(UUID.randomUUID(), round, human));
         assertThrows(IllegalStateException.class, () -> engine.proposeWitchGuideSeen(UUID.randomUUID(), round, human));
         assertThrows(IllegalStateException.class, () -> engine.proposeWitchGuideSeen(UUID.randomUUID(), UUID.randomUUID(), human));
-        accept(engine, engine.proposeAdmissionRevival(UUID.randomUUID(), round, human, 1, 0));
+        accept(engine, engine.proposeRevival(UUID.randomUUID(), round, human, 1, 0));
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 2, 0, Optional.empty())), null));
         assertTrue(engine.committed().participants().get(human).witch().guideSeen(), "A second death does not repeat the guide");
     }

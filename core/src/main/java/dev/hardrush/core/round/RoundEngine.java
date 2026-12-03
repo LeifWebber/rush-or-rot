@@ -518,19 +518,13 @@ public final class RoundEngine {
                 before.result(), false, before.timingUncertain(), looseTotems);
     }
 
+    /**
+     * A monster in the camp spends its revival entitlement and starts a new human life. Like an entry, the revived human
+     * stays entering until the platform has safely installed the empty human profile and confirms it landed
+     * ({@link #proposeOnline}), so the time spent finding a spot and teleporting does not count.
+     */
     public RoundTransition proposeRevival(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence) {
-        return revival(eventId, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence, false);
-    }
-
-    /** Adapter must safely install the empty human profile before unlocking the online session. */
-    public RoundTransition proposeAdmissionRevival(UUID eventId, UUID roundId, UUID playerId,
-            int expectedLifeSequence, int expectedDeploymentSequence) {
-        return revival(eventId, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence, true);
-    }
-
-    private RoundTransition revival(UUID eventId, UUID roundId, UUID playerId,
-            int expectedLifeSequence, int expectedDeploymentSequence, boolean admissionPending) {
         RoundSnapshot before = capture();
         if (before.rules().mode() != GameMode.HARDCORE) throw new IllegalStateException("Revival requires HARDCORE mode");
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
@@ -538,7 +532,7 @@ public final class RoundEngine {
         requireOpenRescue(before);
         if (!player.revivalEntitled()) throw new IllegalStateException("No revival entitlement");
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
-        players.put(playerId, player.revive(admissionPending));
+        players.put(playerId, player.revive());
         return proposal(eventId, "REVIVAL", before, RoundPhase.RUNNING, 0, players, null, false);
     }
 

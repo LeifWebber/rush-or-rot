@@ -220,7 +220,7 @@ class HumansOfflineRescueTest {
         var revived = engine(GameMode.HARDCORE, human(a, true), monster(true, true));
         apply(revived, online(revived, a, false));
         seconds(100);
-        apply(revived, revived.proposeAdmissionRevival(UUID.randomUUID(), round, m, 1, 0));
+        apply(revived, revived.proposeRevival(UUID.randomUUID(), round, m, 1, 0));
         var entering = revived.view().participants().get(m);
         assertFalse(entering.online());
         assertTrue(entering.connected(), "Present, though the profile adapter has not admitted the body yet");

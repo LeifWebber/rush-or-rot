@@ -72,7 +72,7 @@ final class StorageFaultFixture {
                     accept(store, engine, target);
                     // Bob's kill already returned him to the camp; he revives from there.
                     bob = engine.committed().participants().get(BOB);
-                    target = engine.proposeAdmissionRevival(event(scenario), ROUND, BOB,
+                    target = engine.proposeRevival(event(scenario), ROUND, BOB,
                             bob.lifeSequence(), bob.monsterDeploymentSequence());
                 }
             }

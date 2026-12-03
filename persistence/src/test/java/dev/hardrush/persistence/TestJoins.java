@@ -22,7 +22,7 @@ final class TestJoins {
         return engine.proposeAdmissionJoin(UUID.randomUUID(), playerId, name, (PlayerSkin) null);
     }
 
-    /** The platform confirms an admitted player has safely landed and unlocks its session. */
+    /** The platform confirms an admitted or revived player has safely landed and unlocks its session. */
     static RoundTransition landed(RoundEngine engine, UUID playerId, String name) {
         return engine.proposeOnline(UUID.randomUUID(), playerId, name, true);
     }
