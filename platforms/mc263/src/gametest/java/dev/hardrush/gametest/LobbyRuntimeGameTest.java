@@ -250,7 +250,7 @@ public final class LobbyRuntimeGameTest {
                             "A parked drowned resuming ashore lands as its site gives, not as a drowned: " + resumed);
                     f.test.assertValueEqual(resumed, dev.hardrush.monster.MonsterHabitat.sortie(resumed,
                             dev.hardrush.monster.MonsterHabitat.at((net.minecraft.server.level.ServerLevel) f.monster.player.level(),
-                                    f.monster.player.blockPosition(), false)), "The landing site alone decides the resumed form");
+                                    f.monster.player.blockPosition(), false, false)), "The landing site alone decides the resumed form");
                     f.test.assertTrue(MonsterRoles.nativeModel(f.monster.player).getType() == resumed.type, "Its native model follows");
                     f.test.assertFalse(dev.hardrush.monster.MonsterItems.matches(f.monster.player, inventory.getItem(1), "baby_egg"),
                             "The spent baby egg is not handed out again");

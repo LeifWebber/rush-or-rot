@@ -1,6 +1,8 @@
 package dev.hardrush.hunt;
 
 import dev.hardrush.core.round.MonsterRole;
+import dev.hardrush.monster.MonsterHabitat;
+import dev.hardrush.monster.MonsterRoles;
 import dev.hardrush.protection.ProtectionRuntime;
 import java.util.List;
 import java.util.Objects;
@@ -12,9 +14,14 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.EntityAttachment;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
 import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
 import net.minecraft.world.level.levelgen.structure.Structure;
@@ -62,13 +69,18 @@ public final class SafeDeployment {
     /** At sea a drowned may only rise from the water this close; it cannot walk, so there is no path to check. */
     public static final int SEA_RADIUS = 20;
     /**
-     * Ahead of a cruising quarry a drowned rises at most this far off, and no nearer than {@link #SEA_AHEAD_NEAR}: the
-     * boat keeps going between the search and the departure.
+     * Ahead of a quarry travelling fast (rowing at sea, riding on land: {@link AheadColumns}) a monster lands at most
+     * this far off, and no nearer than {@link #AHEAD_NEAR}: the quarry keeps going between the search and the departure.
      */
-    public static final int SEA_AHEAD_RADIUS = 32, SEA_AHEAD_NEAR = 16;
-    /** Seconds of the quarry's cruise ahead of it that the drowned rises at, nearest to farthest. */
-    static final double SEA_AHEAD_FROM = 2, SEA_AHEAD_TO = 3.5;
-    static final int SEA_AHEAD_COLUMNS = 8;
+    public static final int AHEAD_RADIUS = 32, AHEAD_NEAR = 16;
+    /** Seconds of the quarry's travel ahead of it that the monster lands at, nearest to farthest. */
+    static final double AHEAD_FROM = 2, AHEAD_TO = 3.5;
+    /**
+     * The longest walk from a landing ahead of a rider back to it: the pathfinder's own range ({@link #FALLBACK_PATH}),
+     * a quarter more than the farthest such landing lies in a straight line ({@link #AHEAD_RADIUS}), for the detours of
+     * real ground. A landing nearer the quarry keeps {@link #MAX_PATH}.
+     */
+    public static final int AHEAD_PATH = 40;
     /** A quarry this far over every spot a walk could land on is up where only a skeleton's arrows reach it. */
     static final double ELEVATED_DROP = 5;
     /** Blocks per second over five seconds: swimming, fishing, drifting or the odd nudge, not rowing. */
@@ -109,9 +121,13 @@ public final class SafeDeployment {
     /**
      * {@code landing} is {@code null} until something is found. {@code position} is the landing's feet (a burrow's
      * floor). For a burrow or breach, {@code above}: through the quarry's ceiling rather than a wall beside it;
-     * {@code crawlway}: into a passage one block high. Both are {@code false} for every other landing.
+     * {@code crawlway}: into a passage one block high. Both are {@code false} for every other landing. {@code mounted}:
+     * the landing was chosen to hold the hunter's horse and its rider ({@link Search#mount}); only then may the hunter
+     * land as a horseman, or bring its horse along. A hunter that would ride but finds no room for the horse lands on
+     * foot, and this is {@code false}.
      */
-    public record Result(Status status, Vec3 position, int candidates, Landing landing, boolean above, boolean crawlway) {
+    public record Result(Status status, Vec3 position, int candidates, Landing landing, boolean above, boolean crawlway,
+                         boolean mounted) {
         public boolean fallback() { return landing == Landing.FALLBACK; }
         public boolean submerged() { return landing == Landing.SEA; }
         /** A pocket to hollow out at departure, announced by silverfish, where companions do not follow. */
@@ -121,16 +137,21 @@ public final class SafeDeployment {
     }
 
     /**
-     * Everything the search may know about its quarry: where it stands and looks, how it moves and where it walked;
-     * whether it is out at sea and how fast it has been travelling over the last five seconds; which way it is
-     * tunnelling, and whether it lies prone on dry land ({@code crawling}).
+     * Everything the search may know about its quarry: where it stands ({@linkplain #footing its mount's feet} when it
+     * rides) and looks, how it moves and where it walked; whether it is out at sea and how fast it has been travelling
+     * over the last five seconds; which way it is tunnelling, whether it lies prone on dry land ({@code crawling}), and
+     * whether it {@linkplain #riding rides} a live mount on land ({@code mounted}).
      */
     public record Quarry(Vec3 position, Vec3 eye, float yaw, Vec3 velocity, List<Vec3> trail, boolean atSea, Vec3 cruise, Vec3 digging,
-                         boolean crawling) {
+                         boolean crawling, boolean mounted) {
         public Quarry {
             Objects.requireNonNull(position); Objects.requireNonNull(eye); Objects.requireNonNull(velocity);
             Objects.requireNonNull(cruise); Objects.requireNonNull(digging);
             trail = List.copyOf(trail);
+        }
+        public Quarry(Vec3 position, Vec3 eye, float yaw, Vec3 velocity, List<Vec3> trail, boolean atSea, Vec3 cruise, Vec3 digging,
+                      boolean crawling) {
+            this(position, eye, yaw, velocity, trail, atSea, cruise, digging, crawling, false);
         }
         public Quarry(Vec3 position, Vec3 eye, float yaw, Vec3 velocity, List<Vec3> trail, boolean atSea, Vec3 cruise, Vec3 digging) {
             this(position, eye, yaw, velocity, trail, atSea, cruise, digging, false);
@@ -142,9 +163,9 @@ public final class SafeDeployment {
             this(position, eye, yaw, velocity, trail, false, velocity);
         }
         public static Quarry of(ServerPlayer player) {
-            return new Quarry(player.position(), player.getEyePosition(), player.getYRot(),
+            return new Quarry(footing(player), player.getEyePosition(), player.getYRot(),
                     HuntTrails.velocity(player), HuntTrails.trail(player), SafeDeployment.atSea(player), HuntTrails.velocity(player, 5),
-                    HuntTrails.digging(player), player.getPose() == Pose.SWIMMING && !player.isInWater());
+                    HuntTrails.digging(player), player.getPose() == Pose.SWIMMING && !player.isInWater(), SafeDeployment.riding(player));
         }
         /** The way it is tunnelling (its last few seconds of mining), else the way it faces; horizontal and unit length. */
         public Vec3 heading() {
@@ -160,22 +181,57 @@ public final class SafeDeployment {
         public static Quarry afloat(Vec3 position, Vec3 cruise) {
             return new Quarry(position, position.add(0, 1.62, 0), 0, cruise, List.of(), true, cruise);
         }
+        /**
+         * On a horse at {@code position} (its feet), facing south, travelling at {@code velocity}. The eye is the rider's:
+         * a horse's passenger point less a player's vehicle point, plus a player's eye height.
+         */
+        public static Quarry riding(Vec3 position, Vec3 velocity) {
+            return new Quarry(position, position.add(0, 1.31875 - .6 + 1.62, 0), 0, velocity, List.of(), false, velocity, Vec3.ZERO,
+                    false, true);
+        }
         public boolean moving() { return velocity.horizontalDistance() >= MOVING_SPEED; }
+        /** Riding on, fast enough to land ahead of it ({@link AheadColumns}) rather than around it. */
+        public boolean galloping() { return mounted && moving(); }
         /** Slow enough at sea that a drowned rising from the water can still close in. */
         public boolean drifting() { return cruise.horizontalDistance() <= DRIFTING_SPEED; }
         /** {@link #drifting()} of a live player, read from its footprints alone, without building the whole quarry. */
         public static boolean drifting(ServerPlayer player) { return HuntTrails.velocity(player, 5).horizontalDistance() <= DRIFTING_SPEED; }
     }
 
-    /** Off its feet and in the water, or aboard something floating on it. Wading on a riverbed is land. */
+    /** Not {@linkplain #grounded on the ground}, and in the water or aboard something floating on it. Wading on a riverbed is land. */
     public static boolean atSea(ServerPlayer player) {
-        if (player.onGround()) return false;
+        if (grounded(player)) return false;
         if (player.isInWater()) return true;
-        var vehicle = player.getVehicle();
-        if (vehicle == null) return false;
-        var below = BlockPos.containing(vehicle.position());
-        return player.level().getFluidState(below).is(net.minecraft.tags.FluidTags.WATER)
-                || player.level().getFluidState(below.below()).is(net.minecraft.tags.FluidTags.WATER);
+        if (!player.isPassenger()) return false;
+        var below = BlockPos.containing(player.getRootVehicle().position());
+        return player.level().getFluidState(below).is(FluidTags.WATER) || player.level().getFluidState(below.below()).is(FluidTags.WATER);
+    }
+
+    /**
+     * Riding a live mount on land (docs/plan/骑兵形态.md §1): a horse, donkey, camel or pig, never a boat or a minecart,
+     * nor anything out {@linkplain #atSea at sea}. The one definition of a mounted quarry.
+     */
+    public static boolean riding(ServerPlayer player) {
+        return player.getVehicle() instanceof LivingEntity && !atSea(player);
+    }
+
+    /**
+     * On solid ground: its own feet, or whatever carries it (the bottom of a stack of vehicles). A passenger's own
+     * {@code onGround} tells nothing: vanilla clears it on every tick it rides ({@code Player.tick}), and the server
+     * never moves a passenger itself ({@code ServerGamePacketListenerImpl.handlePlayerPositionChange} only turns it).
+     * What carries it is kept current: by the server's own ticks, or, steered by a player, by that client's vehicle
+     * moves ({@code handleMoveVehicle}). A boat is on the ground beached, on ice or run aground in ankle-deep water, and
+     * off it afloat. A minecart on rails counts as well: vanilla slides it along the track without ever pressing it
+     * down, so its own flag is off there.
+     */
+    public static boolean grounded(ServerPlayer player) {
+        var carrier = player.getRootVehicle();
+        return carrier.onGround() || carrier instanceof AbstractMinecart cart && cart.isOnRails();
+    }
+
+    /** Where the quarry stands: its own feet, or its mount's when it {@linkplain #riding rides} one. */
+    public static Vec3 footing(ServerPlayer player) {
+        return riding(player) ? player.getVehicle().position() : player.position();
     }
 
     private SafeDeployment() {}
@@ -186,6 +242,12 @@ public final class SafeDeployment {
      * judged from the next tick on. A later strategy only runs when the earlier ones of its sweep found nothing. A walk,
      * sea, breach or near landing is taken the moment its strategy completes; only the far fallback waits until the
      * search is five seconds old.
+     * <p>
+     * A hunter that would land on a horse ({@link #mount}) first looks only for room for the horse and its rider, with
+     * the walk and near landings (no breach: a horse digs nowhere). When that finds nothing, the same sweep goes on, in
+     * a tick of its own, with every land strategy for a hunter on foot, which then lands as no horseman. A landing that
+     * holds the horse always wins over one on foot: the foot stages only run once the horse's found none, and at five
+     * seconds the horse's closest walkable spot answers before the foot's.
      */
     public static final class Search {
         private final ServerLevel level;
@@ -194,6 +256,8 @@ public final class SafeDeployment {
         private final RandomGenerator random;
         private final LongSupplier clock;
         private final long started, wait;
+        /** Lands a hunter already out on its sortie ({@link MonsterHabitat#retrack}) rather than one setting out. */
+        private final boolean retrack;
         private final Sweep.Walker walker;
         private final SeaLanding sea;
         private final WalkLanding walk;
@@ -209,7 +273,8 @@ public final class SafeDeployment {
         private Sweep sweep;
         private List<LandingStrategy> stages;
         private int stage;
-        private boolean begun;
+        /** Whether this sweep's current stage has begun; and whether the sweep moved on to landings on foot. */
+        private boolean begun, afoot;
         private long sweepStarted, nextSweep;
         /** This sweep's landing to take at once, from the stage that found it. */
         private Candidate best;
@@ -231,6 +296,14 @@ public final class SafeDeployment {
         /** Re-searching the SAME target life (another dimension, a revoked point) inherits the original start and wait. */
         public Search(ServerLevel level, ServerPlayer player, MonsterRole kind, Quarry quarry, List<Vec3> humans,
                       RandomGenerator random, LongSupplier clock, long startedNanos, long waitNanos) {
+            this(level, player, kind, quarry, humans, random, clock, startedNanos, waitNanos, false);
+        }
+        /**
+         * {@code retrack}: the landing is a retrack's, so the body it lands as, and with it whether a horse must fit
+         * there too ({@link #mount}), follows {@link MonsterHabitat#retrack} rather than a sortie's rule.
+         */
+        public Search(ServerLevel level, ServerPlayer player, MonsterRole kind, Quarry quarry, List<Vec3> humans,
+                      RandomGenerator random, LongSupplier clock, long startedNanos, long waitNanos, boolean retrack) {
             if (waitNanos <= 0) throw new IllegalArgumentException("等待时长必须为正");
             this.level = Objects.requireNonNull(level);
             this.player = Objects.requireNonNull(player);
@@ -241,6 +314,7 @@ public final class SafeDeployment {
             this.clock = Objects.requireNonNull(clock);
             started = startedNanos;
             wait = waitNanos;
+            this.retrack = retrack;
             walker = new Sweep.Walker(level, kind);
             sea = new SeaLanding(level, player);
             walk = new WalkLanding(level, player);
@@ -248,8 +322,8 @@ public final class SafeDeployment {
             near = new NearLanding(level, player);
         }
         public Result result() {
-            return found == null ? new Result(status, null, candidates, null, false, false)
-                    : new Result(status, found.point, candidates, found.landing, found.above, found.crawlway);
+            return found == null ? new Result(status, null, candidates, null, false, false, false)
+                    : new Result(status, found.point, candidates, found.landing, found.above, found.crawlway, found.mount != null);
         }
         public long started() { return started; }
         /**
@@ -271,7 +345,7 @@ public final class SafeDeployment {
             if (tickStarted - started >= wait) { status = Status.FAILED; return result(); }
             // The previous sweep's closest spot answers at exactly five seconds, without another full sweep.
             if (tickStarted - started >= FALLBACK_AFTER_NANOS && lastClosest != null && !quarry.atSea()) {
-                if (walk.revalidate(lastClosest, quarry.position(), humans)) return found(lastClosest, walk);
+                if (walk.revalidate(lastClosest, quarry.position(), humans, lastClosest.mount)) return found(lastClosest, walk);
                 lastClosest = null;
             }
             if (sweep == null) {
@@ -282,18 +356,39 @@ public final class SafeDeployment {
             if (!begun) {
                 begun = true;
                 strategy.begin(sweep);
-                if (stage > 0) return result();
+                if (stage > 0 || afoot) return result();
             }
             if (!strategy.step(sweep, tickStarted)) return result();
             return completed(strategy);
         }
 
-        /** Re-read the player's current body, terrain and live humans immediately before teleport. */
+        /**
+         * Re-read the player's current body, terrain and live humans immediately before teleport: with its horse when
+         * the landing was chosen to hold one ({@link Result#mounted}), on foot otherwise.
+         */
         public boolean revalidate(Vec3 currentTarget, List<Vec3> currentHumans) {
             if (status != Status.FOUND) return false;
-            return foundBy.revalidate(found, currentTarget, currentHumans);
+            return foundBy.revalidate(found, currentTarget, currentHumans, found.mount);
         }
         public boolean revalidate() { return revalidate(quarry.position(), humans); }
+        /** {@link #revalidate(Vec3, List)} against the live quarry as it is now: where it stands, and whether it rides. */
+        public boolean revalidate(ServerPlayer target, List<Vec3> currentHumans) {
+            quarry = Quarry.of(target);
+            return revalidate(quarry.position(), currentHumans);
+        }
+
+        /**
+         * The horse the hunter would land on beside {@code quarry}, so the landing must hold it and its rider; null when it
+         * lands on foot. The very rule its landing applies ({@link MonsterRoles#landingMount}), asked of a dry landing at
+         * the quarry's feet: whether a horseman comes out depends on the quarry, the role, the form and the dimension
+         * only, never on the biome or the sky of the exact spot. Sea landings never ask. Around a quarry whose own
+         * chunk is not loaded nothing is judged at all, and the site is not read there either.
+         */
+        EntityType<?> mount(Quarry quarry) {
+            var feet = BlockPos.containing(quarry.position());
+            if (level.getChunkSource().getChunkNow(feet.getX() >> 4, feet.getZ() >> 4) == null) return null;
+            return MonsterRoles.landingMount(player, kind, MonsterHabitat.at(level, feet, false, quarry.mounted()), retrack);
+        }
 
         /**
          * Whether moving a hunter already out in the world to the found landing brings it any closer: always from another
@@ -312,7 +407,7 @@ public final class SafeDeployment {
         }
 
         private boolean reaches(Vec3 hunter) {
-            var here = new Sweep(level, player, kind, quarry, humans, random, clock, walker, () -> {}, true);
+            var here = new Sweep(level, player, kind, quarry, humans, random, clock, walker, () -> {}, true, null);
             // Vanilla starts the walk from the body's own cell (WalkNodeEvaluator.getStart), so that cell and the one
             // above must be open and the one below solid; otherwise this hunter cannot be walked from at all.
             var body = BlockPos.containing(hunter.x, hunter.y + .5, hunter.z);
@@ -331,19 +426,31 @@ public final class SafeDeployment {
         }
 
         private void begin(long now) {
-            sweepStarted = now; best = null; bestBy = null; closest = null;
-            sweep = new Sweep(level, player, kind, quarry, humans, random, clock, walker, () -> candidates++, walkedLastSweep);
+            sweepStarted = now; best = null; bestBy = null; closest = null; afoot = false;
+            sweep = new Sweep(level, player, kind, quarry, humans, random, clock, walker, () -> candidates++, walkedLastSweep,
+                    quarry.atSea() ? null : mount(quarry));
             stages = sweep.quarry.atSea() ? List.of(sea) : List.of(walk, breach, near);
             stage = 0; begun = false;
         }
 
         /** The current stage judged its last candidate: take its landing, or move on to the next stage that applies. */
         private Result completed(LandingStrategy strategy) {
-            if (strategy.best() != null) { best = strategy.best(); bestBy = strategy; }
-            if (strategy == walk) closest = walk.closest();
+            // Each landing remembers the horse it was judged to hold, if any: that is how it is judged again.
+            if (strategy.best() != null) { best = strategy.best(); best.mount = sweep.mount; bestBy = strategy; }
+            // The horse's closest spot, when it has one, stays ahead of the foot's.
+            if (strategy == walk && closest == null) {
+                closest = walk.closest();
+                if (closest != null) closest.mount = sweep.mount;
+            }
             if (best == null) {
                 while (++stage < stages.size()) {
                     if (stages.get(stage).applies(sweep)) { begun = false; return result(); }
+                }
+                if (sweep.mount != null) {
+                    // No room for the horse anywhere: the same sweep, on foot, in a tick of its own.
+                    sweep = sweep.afoot();
+                    afoot = true; stage = 0; begun = false;
+                    return result();
                 }
             }
             return finish(clock.getAsLong());
@@ -409,11 +516,20 @@ public final class SafeDeployment {
 
     /** Terrain admission only: vanilla ground semantics, relaxed to other physically supported floors.
      * Uses the real player's current body, never the visual monster's larger spawn box. */
-    public static boolean canDeployAt(ServerLevel level, ServerPlayer player, Vec3 point) {
-        // The actual body, but never shorter than standing: a crouching hunter must be able to stand up there.
-        var actual = player.getBoundingBox().move(point.subtract(player.position()));
-        double standing = player.getDimensions(net.minecraft.world.entity.Pose.STANDING).height();
-        var body = actual.setMaxY(Math.max(actual.maxY, actual.minY + standing)).deflate(EPSILON);
+    public static boolean canDeployAt(ServerLevel level, ServerPlayer player, Vec3 point) { return canDeployAt(level, player, point, null); }
+
+    /**
+     * {@link #canDeployAt(ServerLevel, ServerPlayer, Vec3)} for a hunter that lands on a horse of type {@code mount}
+     * (null: on foot): the room the horse takes, and above it its rider, standing up in the saddle.
+     */
+    public static boolean canDeployAt(ServerLevel level, ServerPlayer player, Vec3 point, EntityType<?> mount) {
+        AABB body;
+        if (mount == null) {
+            // The actual body, but never shorter than standing: a crouching hunter must be able to stand up there.
+            var actual = player.getBoundingBox().move(point.subtract(player.position()));
+            double standing = player.getDimensions(net.minecraft.world.entity.Pose.STANDING).height();
+            body = actual.setMaxY(Math.max(actual.maxY, actual.minY + standing)).deflate(EPSILON);
+        } else body = mounted(player, mount, point).deflate(EPSILON);
         var support = body.expandTowards(0, -1, 0);
         // Guard every column the body/support queries can read; never load a missing chunk.
         if (!loaded(level, support) || !level.getWorldBorder().isWithinBounds(BlockPos.containing(point))
@@ -436,6 +552,20 @@ public final class SafeDeployment {
             if (level.getFluidState(pos).is(net.minecraft.tags.FluidTags.LAVA)) return false;
         }
         return true;
+    }
+
+    /**
+     * A horse of type {@code mount} standing at {@code point} with the player in its saddle: the horse's own box, as
+     * wide as the horse, up to the top of the rider. The rider sits where vanilla puts a passenger
+     * ({@code Entity.positionRider}): the horse's passenger point less the player's vehicle point, a standing player's
+     * height above that.
+     */
+    static AABB mounted(ServerPlayer player, EntityType<?> mount, Vec3 point) {
+        var horse = mount.getDimensions();
+        var rider = player.getDimensions(Pose.STANDING);
+        double seat = horse.attachments().get(EntityAttachment.PASSENGER, 0, 0).y
+                - rider.attachments().get(EntityAttachment.VEHICLE, 0, 0).y;
+        return horse.makeBoundingBox(point).setMaxY(point.y + Math.max(horse.height(), seat + rider.height()));
     }
 
     /** A standing body wholly under water with {@link #SEA_COVER} more blocks of water overhead; no solid or entity in the way. */

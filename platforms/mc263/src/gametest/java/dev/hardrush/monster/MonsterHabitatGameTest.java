@@ -170,16 +170,16 @@ public final class MonsterHabitatGameTest {
     public void theLandingSiteReadsFromTheWorldAndSettlesABody(GameTestHelper test) {
         var p = MonsterRoleGameTest.actor(test);
         try {
-            var site = MonsterHabitat.at(test.getLevel(), p.blockPosition(), false);
+            var site = MonsterHabitat.at(test.getLevel(), p.blockPosition(), false, false);
             test.assertTrue(!site.nether(), "The test level is no nether");
             // Its biome and sky depend on the test world; what it gives must agree with the pure table.
             test.assertValueEqual(MonsterHabitat.sortie(MonsterForm.CREEPER, site), MonsterForm.CREEPER, "A creeper never changes");
             MonsterRoles.select(p, "zombie");
-            test.assertTrue(MonsterRoles.settle(p, true), "A zombie landing under water changes form");
+            test.assertTrue(MonsterRoles.settle(p, true, false), "A zombie landing under water changes form");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.DROWNED, "into a drowned");
-            test.assertTrue(!MonsterRoles.settle(p, true), "A drowned landing under water again stays one");
+            test.assertTrue(!MonsterRoles.settle(p, true, false), "A drowned landing under water again stays one");
             MonsterRoles.select(p, "creeper");
-            test.assertTrue(!MonsterRoles.settle(p, true), "A creeper never changes");
+            test.assertTrue(!MonsterRoles.settle(p, true, false), "A creeper never changes");
         } finally { MonsterRoleGameTest.remove(p); }
         test.succeed();
     }
@@ -211,7 +211,7 @@ public final class MonsterHabitatGameTest {
         });
         test.startSequence().thenExecute(() -> {
             paint.accept(Biomes.DESERT);
-            var site = MonsterHabitat.at(level, feet, false);
+            var site = MonsterHabitat.at(level, feet, false, false);
             test.assertTrue(site.hosts(EntityTypes.HUSK) && site.hosts(EntityTypes.PARCHED), "A desert spawns husks and parched: " + site.natives());
             test.assertTrue(site.openSky() && !site.snowing() && !site.nether(), "Open sky, no snow: " + site);
             assertSettles(test, p, "zombie", MonsterForm.HUSK);
@@ -224,35 +224,35 @@ public final class MonsterHabitatGameTest {
             MonsterRoleGameTest.withEggs(p);
             MonsterRoles.convert(p, MonsterForm.ZOMBIFIED_PIGLIN);
             test.assertTrue(p.fireImmune() && carries(p, MonsterRoles.PIGLIN_SWORD), "A zombified piglin, sword and all");
-            test.assertTrue(MonsterRoles.settle(p, false), "Landing outside the nether turns a zombified piglin");
+            test.assertTrue(MonsterRoles.settle(p, false, false), "Landing outside the nether turns a zombified piglin");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK, "back into a zombie, which the open desert makes a husk");
             test.assertFalse(p.fireImmune(), "Out of the piglin body fire hurts again");
             test.assertFalse(carries(p, MonsterRoles.PIGLIN_SWORD), "The sword stays with the piglin");
             test.assertTrue(p.getInventory().getItem(2).is(Items.HUSK_SPAWN_EGG), "Its eggs hatch husks now");
             MonsterRoles.convert(p, MonsterForm.ZOMBIFIED_PIGLIN);
-            test.assertTrue(MonsterRoles.settle(p, false, true), "A retrack's landing turns it as well");
+            test.assertTrue(MonsterRoles.settle(p, false, false, true), "A retrack's landing turns it as well");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK, "into the desert's husk");
             // Sky light follows a block change on the light engine's own schedule, later under a loaded suite: wait for it.
             level.setBlockAndUpdate(roof, Blocks.STONE.defaultBlockState());
         }).thenWaitUntil(() -> test.assertTrue(!level.canSeeSky(feet), "The roof's shadow reaches the feet")).thenExecute(() -> {
-            var site = MonsterHabitat.at(level, feet, false);
+            var site = MonsterHabitat.at(level, feet, false, false);
             test.assertTrue(!site.openSky(), "A roof hides the sky");
             assertSettles(test, p, "zombie", MonsterForm.ZOMBIE);
             assertSettles(test, p, "skeleton", MonsterForm.SKELETON);
 
             paint.accept(Biomes.SWAMP);
-            site = MonsterHabitat.at(level, feet, false);
+            site = MonsterHabitat.at(level, feet, false, false);
             test.assertTrue(site.hosts(EntityTypes.BOGGED) && !site.hosts(EntityTypes.HUSK), "A swamp spawns bogged: " + site.natives());
             assertSettles(test, p, "skeleton", MonsterForm.BOGGED);
             assertSettles(test, p, "zombie", MonsterForm.ZOMBIE);
 
             paint.accept(Biomes.SNOWY_PLAINS);
-            site = MonsterHabitat.at(level, feet, false);
+            site = MonsterHabitat.at(level, feet, false, false);
             test.assertTrue(site.snowing() && !site.openSky(), "Snow falls on snowy plains, the roof still on: " + site);
             assertSettles(test, p, "skeleton", MonsterForm.SKELETON);
             level.setBlockAndUpdate(roof, Blocks.AIR.defaultBlockState());
         }).thenWaitUntil(() -> test.assertTrue(level.canSeeSky(feet), "Sky light is back at the feet")).thenExecute(() -> {
-            var site = MonsterHabitat.at(level, feet, false);
+            var site = MonsterHabitat.at(level, feet, false, false);
             test.assertTrue(site.snowing() && site.openSky(), "Under the open snowy sky: " + site);
             assertSettles(test, p, "skeleton", MonsterForm.STRAY);
             assertSettles(test, p, "zombie", MonsterForm.ZOMBIE);
@@ -262,7 +262,7 @@ public final class MonsterHabitatGameTest {
     private static void assertDeploys(GameTestHelper test, ServerPlayer p, String role, MonsterForm expected) {
         // Out of the role first: a sortie's deployment binds a fresh body.
         MonsterRoles.clear(p);
-        test.assertValueEqual(MonsterRoles.deploy(p, role, false), expected != expected.baseForm(), "Whether the site turns the " + role);
+        test.assertValueEqual(MonsterRoles.deploy(p, role, false, false), expected != expected.baseForm(), "Whether the site turns the " + role);
         test.assertValueEqual(MonsterRoles.currentForm(p), expected, "The " + role + " deploys as " + expected);
         test.assertValueEqual(MonsterRoles.nativeModel(p).getType(), expected.type, "Its native model is the " + expected + "'s");
         if (expected.egg != null) for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
@@ -278,15 +278,21 @@ public final class MonsterHabitatGameTest {
     private static void assertSettles(GameTestHelper test, ServerPlayer p, String role, MonsterForm expected) {
         MonsterRoles.select(p, role);
         test.assertValueEqual(MonsterRoles.currentForm(p), expected.baseForm(), "A fresh " + role);
-        test.assertValueEqual(MonsterRoles.settle(p, false), expected != expected.baseForm(), "Whether the landing turns the " + role);
+        test.assertValueEqual(MonsterRoles.settle(p, false, false), expected != expected.baseForm(), "Whether the landing turns the " + role);
         test.assertValueEqual(MonsterRoles.currentForm(p), expected, "The " + role + " lands as " + expected);
     }
 
+    /** A horseman is its body on a horse (docs/plan/骑兵形态.md §2), so it wears its body's skin; every other form has its own. */
     @GameTest
     public void everyFormWearsASkinOfItsOwn(GameTestHelper test) {
         var seen = new java.util.HashSet<String>();
-        for (var form : MonsterForm.values())
+        for (var form : MonsterForm.values()) {
+            if (form.body() != form) {
+                test.assertValueEqual(textures(form.id()), textures(form.body().id()), "A horseman wears its body's skin: " + form);
+                continue;
+            }
             test.assertTrue(seen.add(textures(form.id())), "Every form has its own pinned skin (monster-skins.json): " + form);
+        }
         test.succeed();
     }
     private static String textures(String kind) {

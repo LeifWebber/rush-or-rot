@@ -11,6 +11,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -51,31 +52,20 @@ final class SeaLanding implements LandingStrategy {
     public Candidate best() { return best; }
 
     @Override
-    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans) {
-        int radius = candidate.ahead ? SafeDeployment.SEA_AHEAD_RADIUS : SafeDeployment.SEA_RADIUS;
+    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, EntityType<?> mount) {
+        int radius = candidate.ahead ? SafeDeployment.AHEAD_RADIUS : SafeDeployment.SEA_RADIUS;
         return SafeDeployment.allowed(level, candidate.point, target, humans, radius + 4,
                 SafeDeployment.MIN_HUMAN_DISTANCE)
                 && SafeDeployment.canSubmergeAt(level, player, candidate.point);
     }
 
-    /**
-     * Eight columns across the quarry's course, 45 degrees either side, between two and three and a half seconds of its
-     * cruise ahead (within {@link SafeDeployment#SEA_AHEAD_NEAR} to {@link SafeDeployment#SEA_AHEAD_RADIUS} blocks), the
-     * distances staggered so neighbouring columns differ. No randomness is drawn.
-     */
+    /** The {@linkplain AheadColumns columns ahead} of the quarry's cruise. */
     private void ahead(Sweep sweep, List<Candidate> list, Set<BlockPos> seen) {
-        var cruise = sweep.quarry.cruise();
-        double speed = cruise.horizontalDistance();
-        double near = Math.clamp(speed * SafeDeployment.SEA_AHEAD_FROM, SafeDeployment.SEA_AHEAD_NEAR, SafeDeployment.SEA_AHEAD_RADIUS);
-        double far = Math.clamp(speed * SafeDeployment.SEA_AHEAD_TO, SafeDeployment.SEA_AHEAD_NEAR, SafeDeployment.SEA_AHEAD_RADIUS);
-        double[] stagger = {0, 2 / 3.0, 1 / 3.0, 1};
-        double base = Math.atan2(cruise.z, cruise.x);
-        for (int i = 0; i < SafeDeployment.SEA_AHEAD_COLUMNS; i++) {
-            double angle = base + Math.toRadians((i / (double) (SafeDeployment.SEA_AHEAD_COLUMNS - 1) - .5) * 90);
+        AheadColumns.each(sweep.quarry.cruise(), (angle, radius) -> {
             int before = list.size();
-            water(sweep, list, seen, angle, near + stagger[i % stagger.length] * (far - near), SafeDeployment.SEA_AHEAD_RADIUS);
+            water(sweep, list, seen, angle, radius, SafeDeployment.AHEAD_RADIUS);
             if (list.size() > before) list.getLast().ahead = true;
-        }
+        });
     }
 
     /** The shallowest spot in this column where a whole body, and two more blocks above it, sit in water. */
@@ -108,13 +98,8 @@ final class SeaLanding implements LandingStrategy {
         if (!sweep.clear(eye, sweep.quarry.eye())) return;
         candidate.landing = SafeDeployment.Landing.SEA;
         candidate.score = WalkLanding.ambush(sweep, candidate, eye.distanceTo(sweep.quarry.eye()));
-        if (candidate.ahead) {
-            // Straight down the course first.
-            var quarry = sweep.quarry;
-            var away = new Vec3(candidate.point.x - quarry.position().x, 0, candidate.point.z - quarry.position().z);
-            if (away.lengthSqr() > SafeDeployment.EPSILON)
-                candidate.score += .5 * away.normalize().dot(quarry.cruise().multiply(1, 0, 1).normalize());
-        }
+        // Straight down the course first.
+        if (candidate.ahead) candidate.score += AheadColumns.bonus(sweep.quarry.position(), candidate.point, sweep.quarry.cruise());
         if (best == null || candidate.score > best.score) best = candidate;
     }
 }
