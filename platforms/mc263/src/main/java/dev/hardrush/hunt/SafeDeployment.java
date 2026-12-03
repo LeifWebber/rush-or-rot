@@ -12,9 +12,11 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
 import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
 import net.minecraft.world.level.levelgen.structure.Structure;
@@ -167,15 +169,27 @@ public final class SafeDeployment {
         public static boolean drifting(ServerPlayer player) { return HuntTrails.velocity(player, 5).horizontalDistance() <= DRIFTING_SPEED; }
     }
 
-    /** Off its feet and in the water, or aboard something floating on it. Wading on a riverbed is land. */
+    /** Not {@linkplain #grounded on the ground}, and in the water or aboard something floating on it. Wading on a riverbed is land. */
     public static boolean atSea(ServerPlayer player) {
-        if (player.onGround()) return false;
+        if (grounded(player)) return false;
         if (player.isInWater()) return true;
-        var vehicle = player.getVehicle();
-        if (vehicle == null) return false;
-        var below = BlockPos.containing(vehicle.position());
-        return player.level().getFluidState(below).is(net.minecraft.tags.FluidTags.WATER)
-                || player.level().getFluidState(below.below()).is(net.minecraft.tags.FluidTags.WATER);
+        if (!player.isPassenger()) return false;
+        var below = BlockPos.containing(player.getRootVehicle().position());
+        return player.level().getFluidState(below).is(FluidTags.WATER) || player.level().getFluidState(below.below()).is(FluidTags.WATER);
+    }
+
+    /**
+     * On solid ground: its own feet, or whatever carries it (the bottom of a stack of vehicles). A passenger's own
+     * {@code onGround} tells nothing: vanilla clears it on every tick it rides ({@code Player.tick}), and the server
+     * never moves a passenger itself ({@code ServerGamePacketListenerImpl.handlePlayerPositionChange} only turns it).
+     * What carries it is kept current: by the server's own ticks, or, steered by a player, by that client's vehicle
+     * moves ({@code handleMoveVehicle}). A boat is on the ground beached, on ice or run aground in ankle-deep water, and
+     * off it afloat. A minecart on rails counts as well: vanilla slides it along the track without ever pressing it
+     * down, so its own flag is off there.
+     */
+    public static boolean grounded(ServerPlayer player) {
+        var carrier = player.getRootVehicle();
+        return carrier.onGround() || carrier instanceof AbstractMinecart cart && cart.isOnRails();
     }
 
     private SafeDeployment() {}
@@ -433,7 +447,7 @@ public final class SafeDeployment {
         // The short settling distance onto a slab must not carry the body through lava.
         for (var pos : BlockPos.betweenClosed(Mth.floor(support.minX), Mth.floor(support.minY), Mth.floor(support.minZ),
                 Mth.floor(support.maxX), Mth.floor(support.maxY), Mth.floor(support.maxZ))) {
-            if (level.getFluidState(pos).is(net.minecraft.tags.FluidTags.LAVA)) return false;
+            if (level.getFluidState(pos).is(FluidTags.LAVA)) return false;
         }
         return true;
     }
@@ -447,7 +461,7 @@ public final class SafeDeployment {
                 || !level.noBlockCollision(player, body) || !level.noEntityCollision(player, body)) return false;
         for (var pos : BlockPos.betweenClosed(Mth.floor(covered.minX), Mth.floor(covered.minY), Mth.floor(covered.minZ),
                 Mth.floor(covered.maxX), Mth.floor(covered.maxY), Mth.floor(covered.maxZ)))
-            if (!level.getFluidState(pos).is(net.minecraft.tags.FluidTags.WATER)) return false;
+            if (!level.getFluidState(pos).is(FluidTags.WATER)) return false;
         return true;
     }
 

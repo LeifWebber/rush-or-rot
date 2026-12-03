@@ -1279,7 +1279,8 @@ public final class LobbyRuntime {
                             } else state = SafeDeployment.Quarry.drifting(quarry) ? name + " 在海上，正在寻找水下出击位置"
                                     : name + " 在海上，正在寻找航线前方的水下出击位置";
                         } else {
-                            state = quarry.onGround()
+                            // A passenger's own onGround is always off; what carries it tells (SafeDeployment.grounded).
+                            state = SafeDeployment.grounded(quarry)
                                     ? "正在寻找 " + name + " 附近的最佳出击位置 · " + Notices.key(waited) + " 秒" + cancel
                                     : name + " 不在地面，等落地后出击" + cancel;
                             // Up on a pillar or a sky box, only a skeleton's arrows reach it from the ground below.
