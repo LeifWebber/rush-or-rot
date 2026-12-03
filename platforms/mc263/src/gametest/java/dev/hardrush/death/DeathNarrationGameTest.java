@@ -309,9 +309,9 @@ public final class DeathNarrationGameTest {
     public void aCreepersPoisonCloudKeepsHurtingOnItsBehalf(GameTestHelper test) {
         var f = new Fixture(test, MonsterRole.CREEPER, 2);
         TestTeardown.atEnd(test, f::close);
-        var combat = new MonsterCombatRuntime.Scope[1];
         test.runAfterDelay(80, () -> {
-            combat[0] = f.installCombat();
+            // The cloud keeps ticking until the second check, so the round's combat stays bound until the test ends.
+            f.holdCombat(test);
             MonsterRoles.select(f.owner, "creeper");
             f.owner.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.POISON, 900));
             var victim = f.players.get(1);
@@ -321,14 +321,12 @@ public final class DeathNarrationGameTest {
             test.assertFalse(f.owner.isAlive(), "The creeper blew up");
         });
         test.runAfterDelay(160, () -> {
-            try {
-                var victim = f.players.get(1);
-                test.assertTrue(victim.hasEffect(net.minecraft.world.effect.MobEffects.POISON), "The cloud hands the creeper's poison on");
-                var told = f.clients.get(0).packets(net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket.class).stream()
-                        .map(packet -> packet.text().getString()).toList();
-                test.assertTrue(told.contains("你留下的药水云伤到了 " + victim.getName().getString()),
-                        "A poison tick of the cloud is the creeper's hit, and the creeper is told: " + told);
-            } finally { if (combat[0] != null) combat[0].close(); }
+            var victim = f.players.get(1);
+            test.assertTrue(victim.hasEffect(net.minecraft.world.effect.MobEffects.POISON), "The cloud hands the creeper's poison on");
+            var told = f.clients.get(0).packets(net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket.class).stream()
+                    .map(packet -> packet.text().getString()).toList();
+            test.assertTrue(told.contains("你留下的药水云伤到了 " + victim.getName().getString()),
+                    "A poison tick of the cloud is the creeper's hit, and the creeper is told: " + told);
             test.succeed();
         });
     }
@@ -386,18 +384,33 @@ public final class DeathNarrationGameTest {
             return epitaph;
         }
 
+        /** The round's combat, for the callback that opens it. */
         MonsterCombatRuntime.Scope installCombat() {
-            var combat = RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
+            var combat = formalRound();
+            var evidence = evidence();
+            return () -> { evidence.close(); combat.close(); };
+        }
+
+        /** {@link #installCombat}, kept across ticks until {@code test} ends. */
+        void holdCombat(GameTestHelper test) {
+            TestTeardown.atEnd(test, formalRound()::close);
+            RuntimeFixtures.hold(test, evidence());
+        }
+
+        private MonsterCombatRuntime.Scope formalRound() {
+            return RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
                 public Optional<RoundSnapshot> snapshot() { return Optional.of(Fixture.this.snapshot()); }
                 public boolean competitionLocked() { return false; }
                 public boolean formalLevel(ServerLevel candidate) { return candidate == level; }
             });
-            var evidence = RuntimeFixtures.combat(level.getServer(), new CombatRuntime.RoundAccess() {
+        }
+
+        private CombatRuntime.Scope evidence() {
+            return RuntimeFixtures.combat(level.getServer(), new CombatRuntime.RoundAccess() {
                 public Optional<UUID> roundOf(ServerLevel candidate) { return candidate == level ? Optional.of(round) : Optional.empty(); }
                 public Optional<CombatActor> actor(UUID roundId, UUID id) { return Optional.ofNullable(participants.get(id))
                         .map(p -> new CombatActor(p.id(), p.role(), p.lifeSequence(), p.monsterDeploymentSequence())); }
             }, event -> {});
-            return () -> { evidence.close(); combat.close(); };
         }
 
         /** A melee credit of the deployed owner in this round. */
