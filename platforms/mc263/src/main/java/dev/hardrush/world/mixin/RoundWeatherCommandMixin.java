@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
  * {@code /weather} sets the weather of the world it runs in when that world has its own ({@link
- * IndependentWorldEnvironment#ownsWeather}: a round's world, a workshop draft); the console stands in the round.
+ * IndependentWorldEnvironment#ownsWeather}: a round's world, the camp, a workshop draft); the console stands in the round.
  */
 // TODO: [Refactor] 26.3's WeatherCommand.setClear/setRain/setThunder each call MinecraftServer.setWeatherParameters once
 // with the source's duration. After a Minecraft upgrade check that /weather still sets weather only there.

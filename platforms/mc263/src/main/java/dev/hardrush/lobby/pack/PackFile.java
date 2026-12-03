@@ -1,6 +1,8 @@
 package dev.hardrush.lobby.pack;
 
 import dev.hardrush.core.lobby.plan.LobbyPlan;
+import dev.hardrush.core.lobby.plan.PackBiomes;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.world.RoundWorldPaths;
 import java.io.*;
@@ -29,7 +31,8 @@ import net.minecraft.nbt.NbtAccounterException;
 import net.minecraft.nbt.NbtIo;
 
 /**
- * A {@code .hrlobby} zip: {@code pack.json} plus gzip NBT structure templates under {@code tiles/}. Packs come from
+ * A {@code .hrlobby} zip: {@code pack.json}, gzip NBT structure templates under {@code tiles/} and, when the lobby is
+ * not all in the default biome, its biomes in {@code biomes.nbt} ({@link PackBiomeIO}). Packs come from
  * strangers, so reading trusts nothing in the zip headers: every limit is counted on the bytes actually inflated,
  * entries are processed in memory one at a time, and entry names never become paths. Reading neither upgrades nor
  * sanitizes; callers go read, {@link PackTiles#upgrade}, {@link TileSanitizer}, {@link PackTiles#load}.
@@ -60,6 +63,7 @@ public final class PackFile {
         var names = new HashSet<String>();
         var tiles = new HashMap<TileKey, CompoundTag>();
         byte[] manifestBytes = null;
+        CompoundTag biomeTag = null;
         var total = new long[1];
         int entries = 0;
         try (var in = new ZipInputStream(new NonClosing(zip), StandardCharsets.UTF_8)) {
@@ -70,6 +74,10 @@ public final class PackFile {
                 if (!names.add(name)) throw new PackException("大厅包里有重复的文件：" + shown(name));
                 if (name.equals(MANIFEST)) {
                     manifestBytes = readLimited(in, MAX_MANIFEST_BYTES, total, MANIFEST + " 超过 1 MB");
+                    continue;
+                }
+                if (name.equals(PackBiomeIO.ENTRY)) {
+                    biomeTag = readTile(in, name, total);
                     continue;
                 }
                 var key = TileKey.parseEntryName(name)
@@ -89,7 +97,8 @@ public final class PackFile {
             if (!key.touches(manifest.bounds()))
                 throw new PackException("瓦片 " + key.entryName() + " 不在大厅范围内");
         }
-        return new PackContents(manifest, plan, tiles);
+        return new PackContents(manifest, plan, LobbyPlanJson.environmentFromPack(json),
+                biomeTag == null ? null : PackBiomeIO.fromNbt(biomeTag, manifest.bounds()), tiles);
     }
 
     /**
@@ -142,11 +151,20 @@ public final class PackFile {
      * Entry order, timestamps and compression are fixed, so equal content gives byte-identical files.
      */
     public static void write(Path target, PackManifest manifest, LobbyPlan plan, Map<TileKey, CompoundTag> tiles) throws IOException {
+        write(target, manifest, plan, null, null, tiles);
+    }
+
+    /**
+     * {@code environment} null writes none, and {@code biomes} null writes no {@code biomes.nbt}: the pack then
+     * installs with the default time, weather and biome.
+     */
+    public static void write(Path target, PackManifest manifest, LobbyPlan plan, PackEnvironment environment, PackBiomes biomes,
+                             Map<TileKey, CompoundTag> tiles) throws IOException {
         target = target.toAbsolutePath().normalize();
         RoundWorldPaths.checkAncestors(target, false);
         var directory = target.getParent();
         Files.createDirectories(directory);
-        byte[] manifestBytes = LobbyPlanJson.write(LobbyPlanJson.packToJson(manifest, plan)).getBytes(StandardCharsets.UTF_8);
+        byte[] manifestBytes = LobbyPlanJson.write(LobbyPlanJson.packToJson(manifest, plan, environment)).getBytes(StandardCharsets.UTF_8);
         Path temporary = Files.createTempFile(directory, target.getFileName().toString(), ".tmp");
         boolean moved = false;
         try {
@@ -157,20 +175,8 @@ public final class PackFile {
                 zip.putNextEntry(json);
                 zip.write(manifestBytes);
                 zip.closeEntry();
-                for (var key : tiles.keySet().stream().sorted(TileKey.ORDER).toList()) {
-                    var bytes = new ByteArrayOutputStream();
-                    NbtIo.writeCompressed(tiles.get(key), bytes);
-                    // Tiles are gzip already; storing avoids inflating twice on every read.
-                    var entry = new ZipEntry(key.entryName());
-                    var data = bytes.toByteArray();
-                    var crc = new CRC32(); crc.update(data);
-                    entry.setMethod(ZipEntry.STORED);
-                    entry.setSize(data.length); entry.setCompressedSize(data.length); entry.setCrc(crc.getValue());
-                    entry.setTimeLocal(ENTRY_TIME);
-                    zip.putNextEntry(entry);
-                    zip.write(data);
-                    zip.closeEntry();
-                }
+                if (biomes != null) store(zip, PackBiomeIO.ENTRY, PackBiomeIO.toNbt(biomes));
+                for (var key : tiles.keySet().stream().sorted(TileKey.ORDER).toList()) store(zip, key.entryName(), tiles.get(key));
                 zip.finish();
                 zip.flush();
                 channel.force(true);
@@ -180,6 +186,21 @@ public final class PackFile {
         } finally {
             if (!moved) Files.deleteIfExists(temporary);
         }
+    }
+
+    /** One gzip NBT entry. It is gzip already; storing avoids inflating twice on every read. */
+    private static void store(ZipOutputStream zip, String name, CompoundTag tag) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        NbtIo.writeCompressed(tag, bytes);
+        var entry = new ZipEntry(name);
+        var data = bytes.toByteArray();
+        var crc = new CRC32(); crc.update(data);
+        entry.setMethod(ZipEntry.STORED);
+        entry.setSize(data.length); entry.setCompressedSize(data.length); entry.setCrc(crc.getValue());
+        entry.setTimeLocal(ENTRY_TIME);
+        zip.putNextEntry(entry);
+        zip.write(data);
+        zip.closeEntry();
     }
 
     public static String sha256(Path file) throws IOException {

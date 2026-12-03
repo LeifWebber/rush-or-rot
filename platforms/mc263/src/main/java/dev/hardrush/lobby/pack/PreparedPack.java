@@ -1,6 +1,8 @@
 package dev.hardrush.lobby.pack;
 
 import dev.hardrush.core.lobby.plan.LobbyPlan;
+import dev.hardrush.core.lobby.plan.PackBiomes;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import java.io.IOException;
 import java.util.Collections;
@@ -13,7 +15,7 @@ import net.minecraft.nbt.NbtUtils;
  * A pack read, upgraded and sanitized, its tiles in {@link TileKey#ORDER} and ready for {@link PackPlacer}. Installs
  * ({@link SanitizeMode#INSTALL}) and draft imports ({@link SanitizeMode#DRAFT}) share this step.
  */
-public record PreparedPack(PackManifest manifest, LobbyPlan plan, Map<TileKey, CompoundTag> tiles, SanitizeReport report) {
+public record PreparedPack(PackManifest manifest, LobbyPlan plan, PackEnvironment environment, PackBiomes biomes, Map<TileKey, CompoundTag> tiles, SanitizeReport report) {
     public PreparedPack { tiles = Collections.unmodifiableMap(new LinkedHashMap<>(tiles)); }
 
     /** Read, upgrade and sanitize; IO thread. */
@@ -28,6 +30,6 @@ public record PreparedPack(PackManifest manifest, LobbyPlan plan, Map<TileKey, C
             tiles.put(entry.getKey(), tile);
         }
         TileSanitizer.checkTotals(tiles.values());
-        return new PreparedPack(contents.manifest(), contents.plan(), tiles, report);
+        return new PreparedPack(contents.manifest(), contents.plan(), contents.environment(), contents.biomes(), tiles, report);
     }
 }

@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.Cell;
+import dev.hardrush.core.lobby.plan.PackBiomes;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -37,6 +39,48 @@ final class PackFileTest {
         assertEquals(List.of(new TileKey(-1, 1, -1), new TileKey(0, 1, 0)), List.copyOf(read.tiles().keySet()));
         try (var listing = Files.list(file.getParent())) { assertEquals(1, listing.count(), "no temporary file left"); }
         assertEquals(64, PackFile.sha256(file).length());
+    }
+
+    @Test void environmentAndBiomesRoundTrip() throws Exception {
+        Path file = directory.toRealPath().resolve("env.hrlobby");
+        var environment = new PackEnvironment(24000 + 18000, true, PackEnvironment.Weather.THUNDER, false);
+        int cx = Math.floorDiv(BOUNDS.min().x(), 16) * 4, cz = Math.floorDiv(BOUNDS.min().z(), 16) * 4;
+        var ids = new String[4 * 2 * 4];
+        Arrays.fill(ids, "minecraft:snowy_plains");
+        ids[5] = "minecraft:cherry_grove";
+        var biomes = PackBiomes.of(cx, 16, cz, 4, 2, 4, ids);
+        PackFile.write(file, manifest(), plan(), environment, biomes, tiles());
+        var read = PackFile.read(file, LIMITS);
+        assertEquals(environment, read.environment());
+        assertEquals(biomes, read.biomes());
+        assertEquals(tiles(), read.tiles());
+        assertEquals(manifest(), PackFile.readHeader(file, LIMITS).manifest(), "the header still reads with biomes behind it");
+
+        // Biomes reaching beyond the pack's chunks are a stranger's mistake or mischief.
+        Path wide = directory.toRealPath().resolve("wide.hrlobby");
+        var beyond = PackBiomes.of(cx - 400, 16, cz, 4, 2, 4, ids);
+        PackFile.write(wide, manifest(), plan(), environment, beyond, tiles());
+        assertThrows(PackException.class, () -> PackFile.read(wide, LIMITS));
+    }
+
+    @Test void packsWithoutAnEnvironmentInstallAsBefore() throws Exception {
+        Path file = directory.toRealPath().resolve("plain.hrlobby");
+        PackFile.write(file, manifest(), plan(), tiles());
+        var read = PackFile.read(file, LIMITS);
+        assertEquals(PackEnvironment.DEFAULT, read.environment());
+        assertNull(read.biomes());
+        assertFalse(LobbyPlanJson.packToJson(manifest(), plan()).has("environment"));
+    }
+
+    @Test void brokenEnvironmentsAreRefused() throws Exception {
+        for (var broken : List.of("{\"time\": 192000}", "{\"time\": -1}", "{\"weather\": \"hail\"}", "{\"day_cycle\": \"yes\"}", "[]")) {
+            var json = LobbyPlanJson.packToJson(manifest(), plan());
+            json.add("environment", com.google.gson.JsonParser.parseString(broken));
+            assertThrows(PackException.class, () -> LobbyPlanJson.environmentFromPack(json), broken);
+        }
+        var partial = LobbyPlanJson.packToJson(manifest(), plan());
+        partial.add("environment", com.google.gson.JsonParser.parseString("{\"weather\": \"rain\"}"));
+        assertEquals(new PackEnvironment(6000, false, PackEnvironment.Weather.RAIN, false), LobbyPlanJson.environmentFromPack(partial));
     }
 
     @Test void equalContentGivesIdenticalBytes() throws Exception {

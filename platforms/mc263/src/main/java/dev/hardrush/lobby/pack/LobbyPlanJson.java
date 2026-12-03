@@ -26,7 +26,10 @@ public final class LobbyPlanJson {
 
     // ---- pack.json ----
 
-    public static JsonObject packToJson(PackManifest manifest, LobbyPlan plan) {
+    public static JsonObject packToJson(PackManifest manifest, LobbyPlan plan) { return packToJson(manifest, plan, null); }
+
+    /** {@code environment} null leaves the field out: such a pack installs with {@link PackEnvironment#DEFAULT}. */
+    public static JsonObject packToJson(PackManifest manifest, LobbyPlan plan, PackEnvironment environment) {
         if (!plan.bounds().equals(manifest.bounds())) throw new IllegalArgumentException("plan and manifest bounds differ");
         var json = new JsonObject();
         json.addProperty("format", manifest.format());
@@ -40,8 +43,41 @@ public final class LobbyPlanJson {
         json.addProperty("mod_version", manifest.modVersion());
         json.addProperty("data_version", manifest.dataVersion());
         json.add("bounds", box(manifest.bounds()));
+        if (environment != null) json.add("environment", environmentToJson(environment));
         json.add("plan", planToJson(plan));
         return json;
+    }
+
+    static JsonObject environmentToJson(PackEnvironment environment) {
+        var json = new JsonObject();
+        json.addProperty("time", environment.time());
+        json.addProperty("day_cycle", environment.dayCycle());
+        json.addProperty("weather", environment.weather().id);
+        json.addProperty("weather_cycle", environment.weatherCycle());
+        return json;
+    }
+
+    /**
+     * The time and weather of {@code pack.json} (issue 146). A pack without the field, or without one of its keys, has
+     * {@link PackEnvironment#DEFAULT}'s there: packs from before lobbies carried an environment install as they did.
+     */
+    public static PackEnvironment environmentFromPack(JsonObject json) throws PackException {
+        if (!json.has("environment")) return PackEnvironment.DEFAULT;
+        try {
+            var o = object(json.get("environment"), "environment");
+            var standard = PackEnvironment.DEFAULT;
+            int time = o.has("time") ? integer(o.get("time"), "environment.time") : standard.time();
+            if (time < 0 || time >= PackEnvironment.TIME_PERIOD) throw new Malformed("environment.time 必须在 0 到 " + (PackEnvironment.TIME_PERIOD - 1) + " 之间");
+            var weather = standard.weather();
+            if (o.has("weather")) {
+                var id = string(o.get("weather"), "environment.weather");
+                weather = PackEnvironment.Weather.byId(id).orElseThrow(() -> new Malformed("未知天气 " + id));
+            }
+            return new PackEnvironment(time, o.has("day_cycle") ? bool(o.get("day_cycle"), "environment.day_cycle") : standard.dayCycle(),
+                    weather, o.has("weather_cycle") ? bool(o.get("weather_cycle"), "environment.weather_cycle") : standard.weatherCycle());
+        } catch (Malformed | RuntimeException e) {
+            throw broken(e);
+        }
     }
 
     /** The header only; callers check {@link PackManifest#problems} before reading the plan. */
@@ -343,6 +379,10 @@ public final class LobbyPlanJson {
     }
     private static String optionalString(JsonObject json, String key) throws Malformed {
         return json.has(key) && !json.get(key).isJsonNull() ? string(json.get(key), key) : null;
+    }
+    private static boolean bool(JsonElement element, String what) throws Malformed {
+        if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isBoolean()) throw new Malformed(what + " 应为 true 或 false");
+        return element.getAsBoolean();
     }
     private static int integer(JsonElement element, String what) throws Malformed {
         if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber())

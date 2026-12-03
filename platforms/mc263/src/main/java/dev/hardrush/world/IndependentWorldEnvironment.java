@@ -5,7 +5,7 @@ import net.minecraft.world.level.saveddata.WeatherData;
 
 /**
  * A runtime world with weather of its own (and its own seed for constructor-time structure checks): round worlds, the
- * optional development worlds and workshop drafts. Fantasy keeps each world's weather broadcasts to its own players.
+ * optional development worlds and lobby dimensions (the camp, workshop drafts). Fantasy keeps each world's weather broadcasts to its own players.
  */
 public interface IndependentWorldEnvironment {
     long getSeed();
@@ -23,9 +23,9 @@ public interface IndependentWorldEnvironment {
 
     /**
      * Whether {@code /weather} run in {@code level} sets the level's own weather rather than the server's: a round's
-     * world while its round owns it (or a development world the tooling owns), and any workshop draft.
+     * world while its round owns it (or a development world the tooling owns), and any lobby dimension.
      */
     static boolean ownsWeather(ServerLevel level) {
-        return level instanceof IndependentWorldEnvironment && (RoundWorldRouting.owns(level) || level instanceof DraftLevel);
+        return level instanceof IndependentWorldEnvironment && (RoundWorldRouting.owns(level) || level instanceof LobbyLevel);
     }
 }

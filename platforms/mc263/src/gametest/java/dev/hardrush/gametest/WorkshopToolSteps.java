@@ -12,6 +12,8 @@ import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.Cell;
 import dev.hardrush.core.lobby.plan.LobbyPlan;
 import dev.hardrush.core.lobby.plan.Model;
+import dev.hardrush.core.lobby.plan.PackBiomes;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.lobby.plan.TextSlot;
@@ -30,6 +32,8 @@ import dev.hardrush.lobby.pack.imports.SampleFiles;
 import dev.hardrush.lobby.workshop.Toolkit;
 import dev.hardrush.lobby.workshop.Workshop;
 import dev.hardrush.world.LobbyDimension;
+import dev.hardrush.world.LobbyEnvironment;
+import dev.hardrush.world.LobbyLevel;
 import dev.hardrush.world.LobbyWorld;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -74,6 +78,7 @@ final class WorkshopToolSteps {
     private static final int CENTER = 8, DIAMETER = 96, BOTTOM = 60;
 
     private static final class State {
+        PackBiomes farBiomes;
         String firstTarget;
         WorkshopGameTest.Body before;
         BlockPos oldLectern;
@@ -384,8 +389,16 @@ final class WorkshopToolSteps {
                     var tiles = new java.util.HashMap<dev.hardrush.lobby.pack.TileKey, net.minecraft.nbt.CompoundTag>();
                     first.tiles().forEach((k, t) -> tiles.put(new dev.hardrush.lobby.pack.TileKey(k.x() + FAR_TILES, k.y(), k.z()), t));
                     var manifest = new PackManifest(m.format(), "far", "远处的营地", m.authors(), 1, m.created(), m.modVersion(), m.dataVersion(), bounds);
+                    // …at midnight on the moon's second day, in a thunderstorm, snowy plains but for one cell of cherry
+                    // grove at the bottom corner (issue 146).
+                    int cellX = (bounds.min().x() >> 4) * 4, cellZ = (bounds.min().z() >> 4) * 4;
+                    int cellsX = ((bounds.max().x() >> 4) - (bounds.min().x() >> 4) + 1) * 4, cellsZ = ((bounds.max().z() >> 4) - (bounds.min().z() >> 4) + 1) * 4;
+                    var ids = new String[cellsX * 96 * cellsZ];
+                    java.util.Arrays.fill(ids, "minecraft:snowy_plains");
+                    ids[0] = "minecraft:cherry_grove";
+                    s.farBiomes = PackBiomes.of(cellX, -16, cellZ, cellsX, 96, cellsZ, ids);
                     try {
-                        PackFile.write(LobbyWorld.open(f.server).storage().packs().resolve(manifest.fileName()), manifest, s.far, tiles);
+                        PackFile.write(LobbyWorld.open(f.server).storage().packs().resolve(manifest.fileName()), manifest, s.far, FAR_ENVIRONMENT, s.farBiomes, tiles);
                     } catch (IOException e) { throw new UncheckedIOException(e); }
                     op(f, f.a, PermissionLevel.OWNERS);
                     check(test, workshop(f).create(f.a.player, new Workshop.Seed.Pack(manifest.fileName())).isEmpty(), "A draft from the far pack starts");
@@ -398,6 +411,13 @@ final class WorkshopToolSteps {
                     var range = draft.range(bounds.min().y(), bounds.max().y());
                     check(test, range.contains(bounds.min()) && range.contains(bounds.max()),
                             "The draft's range follows the far lobby: " + range + " holds " + bounds);
+                    // The draft looks as the pack's lobby does.
+                    var level = (LobbyLevel) draft(f, "draft5");
+                    test.assertValueEqual(LobbyEnvironment.capture(level), FAR_ENVIRONMENT, "A draft from a pack has the pack's time and weather");
+                    test.assertTrue(level.isThundering(), "…at once, not fading in");
+                    var corner = level.getChunk(bounds.min().x() >> 4, bounds.min().z() >> 4);
+                    test.assertValueEqual(biome(corner, s.farBiomes.originX(), -16, s.farBiomes.originZ()), "minecraft:cherry_grove", "…and its biomes, cell by cell");
+                    test.assertValueEqual(biome(corner, s.farBiomes.originX() + 1, 16, s.farBiomes.originZ() + 2), "minecraft:snowy_plains", "The rest is snowy plains");
                     check(test, workshop(f).publish(f.a.player, "draft5").isEmpty(), "Publishing the far draft starts");
                 })
                 .thenWaitUntil(() -> f.await(state(f, "draft5").startsWith("CONFIRM") || state(f, "draft5").startsWith("FAILED"), "The far draft is packed"))
@@ -410,6 +430,8 @@ final class WorkshopToolSteps {
                     var file = workshop(f).publishedFile("draft5").orElseThrow();
                     test.assertValueEqual(file.getFileName().toString(), "far-v2.hrlobby", "The library pack's next version");
                     test.assertValueEqual(read(file).plan(), s.far, "Republishing keeps the far lobby's plan");
+                    test.assertValueEqual(read(file).environment(), FAR_ENVIRONMENT, "…its time and weather");
+                    test.assertValueEqual(read(file).biomes(), s.farBiomes, "…and its biomes");
                     workshop(f).dismissPublish("draft5");
                     check(test, workshop(f).publish(f.a.player, "draft5").isEmpty(), "Publishing the far draft again starts");
                 })
@@ -457,6 +479,11 @@ final class WorkshopToolSteps {
                 plan.texts().stream().map(t -> new TextSlot(t.function(), shift(t.sign()), shift(t.anchor()))).toList());
     }
 
+    private static final PackEnvironment FAR_ENVIRONMENT = new PackEnvironment(24000 + 18000, false, PackEnvironment.Weather.THUNDER, false);
+    /** The biome id of a biome cell (4×4×4 blocks), by absolute cell coordinates. */
+    private static String biome(net.minecraft.world.level.chunk.ChunkAccess chunk, int cellX, int cellY, int cellZ) {
+        return chunk.getNoiseBiome(cellX, cellY, cellZ).unwrapKey().orElseThrow().identifier().toString();
+    }
     private static ServerLevel draft(HumanEntryGameTest.Fixture f, String id) { return workshop(f).level(id).orElseThrow(); }
     /** Forces (or releases) the camp's chunks and the work site's, as a client standing there would keep them. */
     private static void force(HumanEntryGameTest.Fixture f, String id, boolean on) {

@@ -15,9 +15,7 @@ import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.gamerules.GameRules;
-import net.minecraft.world.level.storage.LevelData;
 import xyz.nucleoid.fantasy.Fantasy;
-import xyz.nucleoid.fantasy.RuntimeLevel;
 import xyz.nucleoid.fantasy.RuntimeLevelConfig;
 import xyz.nucleoid.fantasy.RuntimeLevelHandle;
 import xyz.nucleoid.fantasy.util.VoidChunkGenerator;
@@ -25,9 +23,9 @@ import xyz.nucleoid.fantasy.util.VoidChunkGenerator;
 /**
  * The persistent void dimensions lobbies live in (design 10.1): an installed lobby in {@code hardrush:lobby_<seq>}, each
  * install a new one, and a workshop draft in {@code hardrush:workshop_<draftId>}. Both use the same void configuration;
- * nothing in them is generated. Only {@code LobbyWorld.isLobby} makes one of them a protected level. A draft is a
- * {@link DraftLevel}, with weather, clocks, difficulty and game rules of its own (issue 145); lobbies and temporary
- * dimensions keep the shared ones as before.
+ * nothing in them is generated. Only {@code LobbyWorld.isLobby} makes one of them a protected level. Each is a
+ * {@link LobbyLevel}, a world of its own with its weather, clocks, difficulty, game rules and maps; a draft is a
+ * {@link DraftLevel}, which its builders may change.
  */
 public final class LobbyDimension {
     public static final String NAMESPACE = "hardrush";
@@ -81,18 +79,16 @@ public final class LobbyDimension {
 
     /**
      * Opens (creating if needed) a void lobby or workshop dimension. Plains biome, flat sky ({@code setFlat}: low ground would
-     * otherwise darken the sky), peaceful, no mob spawning, frozen time and weather, no random ticks (grass under the
-     * camp's posts would decay to dirt) and no nether portals. A workshop draft starts that way and its builders may
-     * change it ({@link DraftLevel}).
+     * otherwise darken the sky), peaceful, no mob spawning, time and weather standing still, no random ticks (grass
+     * under the camp's posts would decay to dirt; it also keeps rain and snow from changing blocks) and no nether
+     * portals. That is where a dimension starts ({@link LobbyLevel}); a pack's environment and a draft's builders
+     * change it from there.
      */
     public static RuntimeLevelHandle open(MinecraftServer server, ResourceKey<Level> key) {
         var existing = server.getLevel(key);
         if (existing != null && !(existing instanceof LobbyLevel)) throw new IllegalStateException("大厅／工坊维度已被其他世界占用：" + key.identifier());
         boolean draft = key.identifier().getNamespace().equals(NAMESPACE) && workshopDraft(key.identifier().getPath()).isPresent();
-        // A draft's wither, dragon or end portal must not sound across the whole server (globalLevelEvent).
-        var config = draft ? config(server).setGameRule(GameRules.ADVANCE_TIME, false).setGameRule(GameRules.GLOBAL_SOUND_EVENTS, false)
-                .setLevelConstructor(DraftLevel::new) : config(server);
-        return Fantasy.get(server).getOrOpenPersistentLevel(key.identifier(), config);
+        return Fantasy.get(server).getOrOpenPersistentLevel(key.identifier(), draft ? config(server).setLevelConstructor(DraftLevel::new) : config(server));
     }
 
     /**
@@ -108,24 +104,16 @@ public final class LobbyDimension {
                 .setDimensionType(BuiltinDimensionTypes.OVERWORLD).setDifficulty(Difficulty.PEACEFUL)
                 .setMirrorOverworldGameRules(false).setShouldTickTime(false)
                 .setGameRule(GameRules.SPAWN_MOBS, false).setGameRule(GameRules.ADVANCE_WEATHER, false)
+                .setGameRule(GameRules.ADVANCE_TIME, false)
                 .setGameRule(GameRules.RANDOM_TICK_SPEED, 0)
                 .setGameRule(GameRules.ALLOW_ENTERING_NETHER_USING_PORTALS, false)
+                // A wither, dragon or end portal here must not sound across the whole server (globalLevelEvent).
+                .setGameRule(GameRules.GLOBAL_SOUND_EVENTS, false)
                 .setLevelConstructor(LobbyLevel::new);
     }
 
     /** Where vanilla respawns and joins land in this dimension. */
     public static void spawn(net.minecraft.server.level.ServerLevel level, BlockPos spawn) {
-        if (level instanceof LobbyLevel lobby) lobby.spawn = spawn.immutable();
-    }
-
-    /** A lobby, draft or temporary dimension: where vanilla respawns and joins land. */
-    static class LobbyLevel extends RuntimeLevel {
-        private BlockPos spawn;
-        LobbyLevel(MinecraftServer server, ResourceKey<Level> key, RuntimeLevelConfig config, Style style) {
-            super(server, key, config, style);
-        }
-        @Override public LevelData.RespawnData getRespawnData() {
-            return spawn == null ? super.getRespawnData() : LevelData.RespawnData.of(dimension(), spawn, 0, 0);
-        }
+        if (level instanceof LobbyLevel lobby) lobby.spawn(spawn);
     }
 }

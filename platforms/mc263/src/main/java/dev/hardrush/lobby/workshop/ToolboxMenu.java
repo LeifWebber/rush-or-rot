@@ -9,7 +9,8 @@ import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.player.PlayerProfiles;
-import dev.hardrush.world.DraftEnvironment;
+import dev.hardrush.world.LobbyEnvironment;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.world.DraftLevel;
 import java.util.ArrayList;
 import java.util.List;
@@ -55,7 +56,7 @@ final class ToolboxMenu {
     private enum Page { MAIN, CATEGORY, CHECKLIST, ENVIRONMENT, PASTE, PASTE_CONFIRM }
 
     /** Weather buttons: vanilla items that read as the weather. */
-    private static net.minecraft.world.item.Item icon(DraftEnvironment.Weather weather) {
+    private static net.minecraft.world.item.Item icon(PackEnvironment.Weather weather) {
         return switch (weather) { case CLEAR -> Items.SUNFLOWER; case RAIN -> Items.WATER_BUCKET; case THUNDER -> Items.TRIDENT; };
     }
 
@@ -120,14 +121,14 @@ final class ToolboxMenu {
             }
             case ENVIRONMENT -> {
                 if (player.level() instanceof DraftLevel level) {
-                    int time = DraftEnvironment.timeOfDay(level);
-                    boolean running = DraftEnvironment.dayCycleRunning(level);
+                    int time = LobbyEnvironment.timeOfDay(level);
+                    boolean running = LobbyEnvironment.dayCycleRunning(level);
                     var next = DraftDayCycle.next(time);
                     out.add(new Button(Items.CLOCK, "时间：" + DraftDayCycle.current(time).label + "（" + DraftDayCycle.clockFace(time) + "）",
                             "time", next.name(), List.of("昼夜流转：" + (running ? "开" : "关"), "点击：切到" + next.label,
                                     "潜行点击：" + (running ? "暂停" : "恢复") + "昼夜流转")).onShift("day-cycle"));
-                    var weather = DraftEnvironment.weather(level);
-                    for (var w : DraftEnvironment.Weather.values())
+                    var weather = LobbyEnvironment.weather(level);
+                    for (var w : PackEnvironment.Weather.values())
                         out.add(new Button(icon(w), w.label, "weather", w.name(),
                                 List.of(w == weather ? "当前天气" : "点击换成" + w.label)).glowing(w == weather));
                 }
@@ -174,19 +175,19 @@ final class ToolboxMenu {
             case "time" -> {
                 if (!(player.level() instanceof DraftLevel level)) return;
                 var marker = DraftDayCycle.Marker.valueOf(button.value());
-                DraftEnvironment.setTime(level, marker);
+                LobbyEnvironment.setTime(level, marker);
                 Notices.hint(player, "本草稿的时间已切到" + marker.label);
             }
             case "day-cycle" -> {
                 if (!(player.level() instanceof DraftLevel level)) return;
-                boolean running = !DraftEnvironment.dayCycleRunning(level);
-                DraftEnvironment.setDayCycle(level, running);
+                boolean running = !LobbyEnvironment.dayCycleRunning(level);
+                LobbyEnvironment.setDayCycle(level, running);
                 Notices.hint(player, running ? "本草稿的昼夜开始流转" : "本草稿的昼夜已暂停");
             }
             case "weather" -> {
                 if (!(player.level() instanceof DraftLevel level)) return;
-                var weather = DraftEnvironment.Weather.valueOf(button.value());
-                DraftEnvironment.setWeather(level, weather);
+                var weather = PackEnvironment.Weather.valueOf(button.value());
+                LobbyEnvironment.setWeather(level, weather);
                 Notices.hint(player, "本草稿的天气已换成" + weather.label);
             }
             case "back" -> view.page = view.page == Page.PASTE_CONFIRM ? Page.PASTE : Page.MAIN;

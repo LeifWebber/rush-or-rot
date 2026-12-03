@@ -4,7 +4,12 @@ import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.BuildManifest;
 import dev.hardrush.core.lobby.plan.Cell;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
+import dev.hardrush.core.lobby.plan.PackBiomes;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.PackManifest;
+import dev.hardrush.lobby.pack.PackBiomeIO;
+import dev.hardrush.world.LobbyEnvironment;
+import dev.hardrush.world.LobbyLevel;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.lobby.pack.ChunkWarmup;
 import dev.hardrush.lobby.pack.LobbyInstall;
@@ -95,7 +100,8 @@ final class DraftImport {
             var central = pack.plan().points(LobbyFunction.LANDING_CENTRAL);
             var bounds = pack.manifest().bounds();
             // Packs keep absolute coordinates, so the range follows the lobby rather than the origin.
-            return tiles(new ArrayList<>(pack.tiles().entrySet()), bounds, central.isEmpty() ? null : central.getFirst(), horizontalCenter(bounds), List.of(), List.of(), pack.manifest());
+            var blocks = tiles(new ArrayList<>(pack.tiles().entrySet()), bounds, central.isEmpty() ? null : central.getFirst(), horizontalCenter(bounds), List.of(), List.of(), pack.manifest());
+            return withEnvironment(blocks, pack.environment(), pack.biomes());
         };
     }
 
@@ -172,6 +178,34 @@ final class DraftImport {
                 if (applied != null) issues.addAll(applied.issues());
                 return issues;
             }
+        };
+    }
+
+    /**
+     * {@code blocks} followed by one step that makes the draft's time, weather and biomes the pack's (issue 146), so a
+     * draft made from a lobby looks as that lobby does and publishes the same environment again.
+     */
+    private static Content withEnvironment(Content blocks, PackEnvironment environment, PackBiomes biomes) {
+        return new Content() {
+            List<String> unknown = List.of();
+
+            public Box bounds() { return blocks.bounds(); }
+            public int steps() { return blocks.steps() + 1; }
+            public void place(ServerLevel level, int index) throws PackException {
+                if (index < blocks.steps()) { blocks.place(level, index); return; }
+                if (level instanceof LobbyLevel lobby) LobbyEnvironment.apply(lobby, environment);
+                if (biomes != null) unknown = PackBiomeIO.apply(level, biomes);
+            }
+            public Point entry() { return blocks.entry(); }
+            public Cell center() { return blocks.center(); }
+            public List<String> remarks() {
+                if (unknown.isEmpty()) return blocks.remarks();
+                var remarks = new ArrayList<>(blocks.remarks());
+                remarks.add("本服务端没有这些群系，已换成平原：" + String.join("、", unknown));
+                return remarks;
+            }
+            public List<ImportIssue> issues() { return blocks.issues(); }
+            public PackManifest manifest() { return blocks.manifest(); }
         };
     }
 
