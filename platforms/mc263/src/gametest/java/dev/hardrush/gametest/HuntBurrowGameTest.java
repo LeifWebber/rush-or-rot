@@ -249,7 +249,7 @@ public final class HuntBurrowGameTest {
          */
         Fixture(GameTestHelper test, ServerLevel level, int y, Block ground, int half, int reach) {
             this.level = level; this.ground = ground;
-            hunter = test.makeMockServerPlayerInLevel();
+            hunter = TestClient.mockPlayer(test);
             var spec = SafeDeploymentGameTest.arena(half, reach).height(BELOW + 9).floor(y - BELOW - 1, null);
             feet = TestArenas.claim(test, level, spec).pos(0, BELOW, 0);
             target = Vec3.atBottomCenterOf(feet);

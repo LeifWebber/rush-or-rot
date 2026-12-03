@@ -174,7 +174,8 @@ public final class ProtectionGameTest {
         var player = fixture.player(0);
         // Entities only become visible to block queries a few ticks after spawning, so the plate is checked in a second step.
         var plateItem = fixture.player(5);
-        plateItem.setPos(plate.getX() + 0.5, plate.getY(), plate.getZ() + 0.5);
+        // It has to stay on the plate until the second step, so it moves by a teleport its client accepts.
+        plateItem.teleportTo(plate.getX() + 0.5, plate.getY(), plate.getZ() + 0.5);
         try (var ignored = fixture.install()) {
             // Right click opens and closes a door; sneaking keeps the block untouched.
             test.assertTrue(!fixture.level.getBlockState(oakDoor).getValue(DoorBlock.OPEN), "Door starts closed");
@@ -240,12 +241,8 @@ public final class ProtectionGameTest {
 
     private static void use(ServerPlayer player, BlockPos pos, Direction face, boolean sneaking) {
         player.setShiftKeyDown(sneaking);
+        // Moved within the same step as the click: the client's next position report comes only at the end of the tick.
         player.setPos(pos.getX() + 0.5, pos.getY(), pos.getZ() + 1.5);
-        // A mock connection never confirms its join teleport, and vanilla ignores block clicks until it does.
-        try {
-            var awaiting = net.minecraft.server.network.ServerGamePacketListenerImpl.class.getDeclaredField("awaitingPositionFromClient");
-            awaiting.setAccessible(true); awaiting.set(player.connection, null);
-        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
         player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,
                 new BlockHitResult(Vec3.atCenterOf(pos), face, pos, false), 0));
     }
@@ -278,10 +275,9 @@ public final class ProtectionGameTest {
             try (var ignored = empty()) { center = TestArenas.claim(test, ARENA.floor(y - 1, Blocks.STONE.defaultBlockState())).center(); }
         }
         ServerPlayer player(int x) {
-            var player = test.makeMockServerPlayerInLevel(); players.add(player);
+            var player = TestClient.mockPlayer(test); players.add(player);
             player.setGameMode(GameType.SURVIVAL); player.getAbilities().invulnerable = false; player.setHealth(20);
             player.setPosRaw(center.x+x, center.y, center.z);
-            player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
             return player;
         }
         dev.hardrush.gametest.RuntimeFixtures.Scope empty() {

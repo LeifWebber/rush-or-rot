@@ -281,10 +281,9 @@ public final class DuskPactGameTest {
             }));
         }
         ServerPlayer player() {
-            var player = test.makeMockServerPlayerInLevel();
-            var client = new TestClient(level.getServer(), player.getGameProfile());
-            client.attach(player);
+            var client = TestClient.named(level.getServer(), "Pact");
             clients.add(client);
+            var player = client.place(test);
             player.setGameMode(GameType.SURVIVAL); player.getAbilities().invulnerable = false; player.setHealth(20);
             var position = test.absoluteVec(new Vec3(4, 4, 4));
             player.setPosRaw(position.x, position.y, position.z);

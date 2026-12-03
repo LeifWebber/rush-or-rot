@@ -24,8 +24,8 @@ public final class TabListGameTest {
     @GameTest(maxTicks = 100)
     public void nativeHeaderFooterShowsRaceChangesAndNewConnectionGetsItsFirstPacket(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var first = test.makeMockServerPlayerInLevel();
-        var second = test.makeMockServerPlayerInLevel();
+        var first = TestClient.mockPlayer(test);
+        var second = TestClient.mockPlayer(test);
         var runtime = new TabListRuntime();
         var id = UUID.randomUUID();
         try (var a = capture(first); var b = capture(second)) {

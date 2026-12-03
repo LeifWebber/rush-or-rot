@@ -17,7 +17,7 @@ public final class LobbyMenuGameTest {
     @GameTest
     public void nativeMenuSealsEveryInventoryTransferAndDispatchesOnlyItsServerSlot(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var access = new FixtureAccess();
         try {
             LobbyMenus.configure(server, access);
@@ -62,7 +62,7 @@ public final class LobbyMenuGameTest {
     @GameTest
     public void rightClickAndPaginationUseFreshIndependentIconsAndAuthoritativeActions(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var access = new FixtureAccess();
         access.buttons.clear();
         for (int index = 0; index < 48; index++) access.buttons.add(button("Target " + index, "target-" + index));
@@ -95,8 +95,8 @@ public final class LobbyMenuGameTest {
     @GameTest
     public void staleRoundUnavailableAndWrongNativePlayerObjectsCannotAct(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
-        var other = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
+        var other = TestClient.mockPlayer(test);
         var access = new FixtureAccess();
         try {
             LobbyMenus.configure(server, access);

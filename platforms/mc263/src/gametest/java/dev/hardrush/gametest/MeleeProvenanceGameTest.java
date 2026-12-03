@@ -10,7 +10,6 @@ import java.util.*;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityTypes;
@@ -31,10 +30,10 @@ public final class MeleeProvenanceGameTest {
     @GameTest(maxTicks = 100)
     public void spearAndMaceHitsCreditTheirHumanLikeASword(GameTestHelper test) {
         var level = test.getLevel(); var server = level.getServer();
-        var attacker = test.makeMockServerPlayerInLevel();
-        var jabbed = test.makeMockServerPlayerInLevel();
-        var charged = test.makeMockServerPlayerInLevel();
-        var smashed = test.makeMockServerPlayerInLevel();
+        var attacker = TestClient.mockPlayer(test);
+        var jabbed = TestClient.mockPlayer(test);
+        var charged = TestClient.mockPlayer(test);
+        var smashed = TestClient.mockPlayer(test);
         var everyone = List.of(attacker, jabbed, charged, smashed);
         var humans = new HashSet<UUID>(); everyone.forEach(p -> humans.add(p.getUUID()));
         var round = UUID.randomUUID(); var events = new ArrayList<CombatEvent>(); var frozen = new boolean[1];
@@ -45,11 +44,8 @@ public final class MeleeProvenanceGameTest {
             }
             @Override public boolean mayDamage(ServerLevel any, UUID batch) { return !frozen[0]; }
         };
-        // A mock player starts creative and, never sending the client-loaded packet, invulnerable.
-        everyone.forEach(p -> {
-            p.setGameMode(GameType.SURVIVAL); p.setPermanentlyInvulnerable(false); p.setInvulnerableTime(0);
-            p.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
-        });
+        // A test player starts creative, like every player of the GameTest world.
+        everyone.forEach(p -> { p.setGameMode(GameType.SURVIVAL); p.setPermanentlyInvulnerable(false); p.setInvulnerableTime(0); });
         var base = test.absoluteVec(new Vec3(1.5, 2, 1.5));
         for (int i = 1; i < everyone.size(); i++) everyone.get(i).snapTo(base.x + 4 * i, base.y, base.z + 3, 180, 0);
         try (var fixture = RuntimeFixtures.combat(server, access, events::add)) {

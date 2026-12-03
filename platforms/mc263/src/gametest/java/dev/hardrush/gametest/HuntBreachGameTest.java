@@ -446,7 +446,7 @@ public final class HuntBreachGameTest {
          */
         Fixture(GameTestHelper test, int y, int half, int reach) {
             level = test.getLevel();
-            hunter = test.makeMockServerPlayerInLevel();
+            hunter = TestClient.mockPlayer(test);
             arena = TestArenas.claim(test, SafeDeploymentGameTest.arena(half, reach).height(BELOW + 9).floor(y - BELOW - 1, null));
             feet = arena.pos(0, BELOW, 0);
             target = Vec3.atBottomCenterOf(feet);

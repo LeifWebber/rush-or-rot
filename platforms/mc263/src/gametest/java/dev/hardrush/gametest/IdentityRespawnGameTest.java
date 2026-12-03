@@ -1,5 +1,6 @@
 package dev.hardrush.gametest;
 
+import dev.hardrush.player.NativeRespawn;
 import dev.hardrush.HardRushProperties;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.config.RulesConfig;
@@ -27,7 +28,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.stats.Stats;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
@@ -308,6 +308,8 @@ public final class IdentityRespawnGameTest {
         final Path profileRoot;
         PlayerProfiles profiles;
         final UUID roundId = UUID.randomUUID();
+        /** The person's one client: a reconnect places the replacement object through it again. */
+        final TestClient client;
         ServerPlayer player;
 
         IdentityFixture(GameTestHelper test, GameMode mode, ServerLevel spawnLevel, Vec3 spawn) {
@@ -317,7 +319,8 @@ public final class IdentityRespawnGameTest {
             this.spawn = spawn;
             spawnLevel.getChunkSource().addTicketWithRadius(LOOT_FIXTURE, new ChunkPos(BlockPos.containing(spawn).getX() >> 4, BlockPos.containing(spawn).getZ() >> 4), 1);
             lobby = Vec3.atBottomCenterOf(test.absolutePos(new BlockPos(1, 2, 1)));
-            player = test.makeMockServerPlayerInLevel();
+            client = TestClient.named(test.getLevel().getServer(), "Identity");
+            player = client.place(test);
             profileRoot = test.getLevel().getServer().getWorldPath(LevelResource.ROOT)
                     .resolve("hardrush/identity-runtime-tests/" + UUID.randomUUID());
             profiles = new PlayerProfiles(test.getLevel().getServer(), profileRoot, test::getLevel, () -> lobby);
@@ -351,7 +354,7 @@ public final class IdentityRespawnGameTest {
             old.setHealth(0);
             old.die(old.damageSources().genericKill());
             profiles.holdDeath(old);
-            player = test.getLevel().getServer().getPlayerList().respawn(old, false, Entity.RemovalReason.KILLED);
+            player = NativeRespawn.respawn(old);
             profiles.onRespawn(old, player, dead);
             test.assertTrue(PlayerProfiles.isLocked(player), "Native replacement remains locked until its next human life commits");
         }
@@ -388,7 +391,8 @@ public final class IdentityRespawnGameTest {
             var server = test.getLevel().getServer();
             var old = player;
             profiles.onDisconnect(old);
-            server.getPlayerList().remove(old);
+            // Leaves as the placed player always did: removed from the player list.
+            client.close();
             player = new ServerPlayer(server, test.getLevel(), old.getGameProfile(), TestClients.information());
             test.assertValueEqual(player.getStats().getValue(Stats.CUSTOM.get(Stats.JUMP)), 11,
                     "The replacement native player loads cumulative statistics from its separate UUID file");
@@ -403,7 +407,7 @@ public final class IdentityRespawnGameTest {
             // Production quarantine precedes registration, while the loaded Dimension still
             // identifies the round instead of the safe lobby used by native registration.
             profiles.onLogin(player);
-            new TestClient(server, player.getGameProfile()).place(player);
+            client.place(player);
             ((ProfileTagged) player).hardrush$isolated(true);
             profiles.onConnected(player);
             profiles.tick(round);

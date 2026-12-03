@@ -55,7 +55,7 @@ public final class RoundLifecycleGameTest {
                     test.assertTrue(!round.cleanShutdown(), "Running process was marked dirty before runtime opened");
                     test.assertValueEqual(round.challengeNanos(), 0L, "Worldless foundation has no race time");
                     test.assertTrue(round.participants().isEmpty(), "Worldless foundation has no participants");
-                    var player = test.makeMockServerPlayerInLevel();
+                    var player = TestClient.mockPlayer(test);
                     try {
                         for (String request : new String[]{"hardrush join", "hardrush ready", "hardrush unready"}) {
                             test.assertValueEqual(dispatch(player.createCommandSourceStack(), request), 0,

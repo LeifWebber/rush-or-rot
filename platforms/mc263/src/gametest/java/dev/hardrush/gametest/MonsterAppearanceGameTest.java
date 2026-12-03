@@ -1,5 +1,6 @@
 package dev.hardrush.gametest;
 
+import dev.hardrush.player.NativeRespawn;
 import dev.hardrush.disguise.MonsterDisguise;
 import dev.hardrush.development.world.DevelopmentWorlds;
 import java.util.ArrayList;
@@ -20,7 +21,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.portal.TeleportTransition;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -34,8 +34,8 @@ import net.minecraft.world.phys.Vec3;
 public final class MonsterAppearanceGameTest {
     @GameTest(maxTicks = 1200)
     public void twentyApplyClearCyclesPerKindLeaveNoServerState(GameTestHelper test) {
-        var player = test.makeMockServerPlayerInLevel();
-        var observer = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
+        var observer = TestClient.mockPlayer(test);
         var server = test.getLevel().getServer();
         var profile = player.getGameProfile();
         var team = player.getTeam();
@@ -74,8 +74,8 @@ public final class MonsterAppearanceGameTest {
     @GameTest(maxTicks = 1200)
     public void twentyNativeDeathRespawnsRebindWithoutOldIds(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
-        var observer = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
+        var observer = TestClient.mockPlayer(test);
         try {
             for (int cycle = 0; cycle < 20; cycle++) {
                 String kind = List.of("zombie", "skeleton", "creeper").get(cycle % 3);
@@ -83,7 +83,7 @@ public final class MonsterAppearanceGameTest {
                 var stale = spawn(player);
                 player.setHealth(0);
                 player.die(player.damageSources().generic());
-                player = server.getPlayerList().respawn(player, false, Entity.RemovalReason.KILLED);
+                player = NativeRespawn.respawn(player);
                 MonsterDisguise.tick(server);
                 assertSelected(test, player, observer, kind);
                 test.assertTrue(player.isAlive() && !player.isInvisible(), "Native respawn leaves one live visible player");
@@ -105,8 +105,8 @@ public final class MonsterAppearanceGameTest {
     public void twentyRoundDimensionCyclesRetainOnlyCurrentBinding(GameTestHelper test) {
         var server = test.getLevel().getServer();
         DevelopmentWorlds.create(server, 12345L);
-        var player = test.makeMockServerPlayerInLevel();
-        var observer = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
+        var observer = TestClient.mockPlayer(test);
         try {
             for (int cycle = 0; cycle < 20; cycle++) {
                 String kind = List.of("zombie", "skeleton", "creeper").get(cycle % 3);
@@ -137,7 +137,7 @@ public final class MonsterAppearanceGameTest {
 
     @GameTest(maxTicks = 200)
     public void appearancePreservesNativePlayerPoseDimensions(GameTestHelper test) {
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         try {
             for (var kind : List.of("zombie", "skeleton", "creeper")) {
                 MonsterDisguise.apply(player, kind);
@@ -167,8 +167,8 @@ public final class MonsterAppearanceGameTest {
     @GameTest(maxTicks = 2400)
     public void twentySameUuidNativeLoginLoadsRetainSelectionAndClear(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = new ServerPlayer[] { test.makeMockServerPlayerInLevel() };
-        var observer = test.makeMockServerPlayerInLevel();
+        var player = new ServerPlayer[] { TestClient.mockPlayer(test) };
+        var observer = TestClient.mockPlayer(test);
         var profile = player[0].getGameProfile();
         var client = new TestClient(server, profile).unmanaged();
         TestTeardown.atEnd(test, () -> {
@@ -229,8 +229,8 @@ public final class MonsterAppearanceGameTest {
     @GameTest(maxTicks = 200)
     public void observerOnlyPacketsAndOwnerSkinPreserveAuthoritativeState(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var owner = test.makeMockServerPlayerInLevel();
-        var observer = test.makeMockServerPlayerInLevel();
+        var owner = TestClient.mockPlayer(test);
+        var observer = TestClient.mockPlayer(test);
         try (var owned = capture(owner); var watched = capture(observer)) {
             owner.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD));
             owner.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
@@ -345,7 +345,7 @@ public final class MonsterAppearanceGameTest {
     @GameTest(maxTicks = 200)
     public void conversionInOneTickRefreshesOwnerSkinOnce(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         try (var capture = capture(player)) {
             MonsterDisguise.apply(player, "zombie");
             MonsterDisguise.tick(server);
@@ -412,8 +412,8 @@ public final class MonsterAppearanceGameTest {
     @GameTest(maxTicks = 200)
     public void deathRespawnAndReconnectRebindTheSelectedAppearance(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
-        var observer = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
+        var observer = TestClient.mockPlayer(test);
         try {
             MonsterDisguise.apply(player, "skeleton");
             int oldId = player.getId();
@@ -421,7 +421,7 @@ public final class MonsterAppearanceGameTest {
             player.die(player.damageSources().generic());
             MonsterDisguise.tick(server);
             test.assertTrue(MonsterDisguise.status(player).contains("disguise=skeleton"), "Death does not erase selected role appearance");
-            player = server.getPlayerList().respawn(player, false, Entity.RemovalReason.KILLED);
+            player = NativeRespawn.respawn(player);
             MonsterDisguise.tick(server);
             test.assertValueEqual(((ClientboundAddEntityPacket) MonsterDisguise.rewrite(observer, spawn(player))).getType(), EntityTypes.SKELETON,
                 "Vanilla respawn rebinds new authoritative player");
@@ -449,8 +449,8 @@ public final class MonsterAppearanceGameTest {
     @GameTest(maxTicks = 200)
     public void teleportedPlayerSpawnsAtItsLandingForNewViewers(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
-        var viewer = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
+        var viewer = TestClient.mockPlayer(test);
         record Sync(Packet<?> packet, boolean toViewer) {}
         var synced = new ArrayList<Sync>();
         var tracker = new net.minecraft.server.level.ServerEntity(test.getLevel(), player,
@@ -495,7 +495,7 @@ public final class MonsterAppearanceGameTest {
     @GameTest(maxTicks = 200)
     public void ridingDefersCosmeticRefreshWithoutClearingAppearance(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var vehicle = EntityTypes.PIG.create(player.level(), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
         try (var capture = capture(player)) {
             vehicle.snapTo(player.position());

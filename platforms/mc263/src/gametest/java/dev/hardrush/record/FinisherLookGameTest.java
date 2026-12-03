@@ -6,6 +6,7 @@ import dev.hardrush.core.combat.CombatEvent;
 import dev.hardrush.core.record.FinisherLook;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.gametest.RuntimeFixtures;
+import dev.hardrush.gametest.TestClient;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -65,7 +66,7 @@ public final class FinisherLookGameTest {
 
     @GameTest
     public void theKillItemFollowsTheBlow(GameTestHelper test) {
-        var level = test.getLevel(); var server = level.getServer(); var player = test.makeMockServerPlayerInLevel();
+        var level = test.getLevel(); var server = level.getServer(); var player = TestClient.mockPlayer(test);
         var registries = level.registryAccess();
         var round = UUID.randomUUID();
         var events = new ArrayList<CombatEvent>();

@@ -50,7 +50,7 @@ public final class HistoryBookGameTest {
 
     @GameTest
     public void inventoryBookCanBeReadWithoutOverwritingTheHeldItem(GameTestHelper test) {
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var server = test.getLevel().getServer();
         try {
             player.getInventory().setItem(0, new ItemStack(Items.EMERALD, 64));
@@ -130,7 +130,7 @@ public final class HistoryBookGameTest {
 
     @GameTest
     public void fullOfflineStaleAndFailedSaveRetainItemsAndRetryWithoutDuplicates(GameTestHelper test) {
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var server = test.getLevel().getServer();
         try {
             var saved = new boolean[]{false};
@@ -169,7 +169,7 @@ public final class HistoryBookGameTest {
      */
     @GameTest
     public void anAutomaticReportReplacesOlderOnesAndLeavesDeskCopies(GameTestHelper test) {
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var server = test.getLevel().getServer();
         try {
             var saved = new boolean[]{true};
@@ -233,7 +233,7 @@ public final class HistoryBookGameTest {
      */
     @GameTest
     public void aDeskCopyWhoseSaveFailedIsRetriedInPlace(GameTestHelper test) {
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var server = test.getLevel().getServer();
         try {
             var save = new CompletableFuture[]{CompletableFuture.completedFuture(false)};
@@ -270,7 +270,7 @@ public final class HistoryBookGameTest {
      */
     @GameTest
     public void anUnacknowledgedSchemaSixBookIsFoundAgainByItsOperation(GameTestHelper test) {
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var server = test.getLevel().getServer();
         try {
             var port = new WrittenBookPort(server, (scope, id) -> true, (p, slot, stack, superseded) -> CompletableFuture.completedFuture(true));
@@ -296,7 +296,7 @@ public final class HistoryBookGameTest {
 
     @GameTest
     public void nativePlayerSaveIsReadBackAndMismatchCannotAcknowledge(GameTestHelper test) throws Exception {
-        var player = test.makeMockServerPlayerInLevel();
+        var player = TestClient.mockPlayer(test);
         var server = test.getLevel().getServer();
         var temporary = Files.createTempDirectory("hardrush-book-readback-");
         try {
