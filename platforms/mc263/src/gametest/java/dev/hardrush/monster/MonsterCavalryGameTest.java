@@ -67,9 +67,14 @@ public final class MonsterCavalryGameTest {
             test.assertValueEqual(MonsterRoles.currentForm(skeleton), MonsterForm.SKELETON_HORSEMAN, "as a skeleton horseman");
             test.assertValueEqual(MonsterRoles.nativeModel(skeleton).getType(), EntityTypes.SKELETON, "Its body is a skeleton's");
             var helmet = skeleton.getItemBySlot(EquipmentSlot.HEAD);
-            test.assertTrue(helmet.is(Items.IRON_HELMET) && MonsterItems.matches(skeleton, helmet, MonsterRoles.HORSEMAN_HELMET),
-                    "A bare head takes the bound iron helmet: " + helmet);
-            test.assertTrue(helmet.has(DataComponents.UNBREAKABLE), "The helmet never wears out");
+            // A skeleton may land in a helmet of its own (random spawn armour); like the skeleton trap's rider, it keeps that.
+            if (MonsterItems.matches(skeleton, helmet, MonsterRoles.SPAWN_GEAR)) {
+                test.assertValueEqual(count(skeleton, MonsterRoles.HORSEMAN_HELMET), 0, "A head already covered takes no second helmet");
+            } else {
+                test.assertTrue(helmet.is(Items.IRON_HELMET) && MonsterItems.matches(skeleton, helmet, MonsterRoles.HORSEMAN_HELMET),
+                        "A bare head takes the bound iron helmet: " + helmet);
+                test.assertTrue(helmet.has(DataComponents.UNBREAKABLE), "The helmet never wears out");
+            }
             var mount = assertMount(test, skeleton, EntityTypes.SKELETON_HORSE, 15);
             test.assertValueEqual(mount.getAttributeBaseValue(Attributes.MOVEMENT_SPEED), (double) 0.2F, "A skeleton horse's native speed");
             test.assertTrue(bolts(skeleton).size() > boltsBefore, "A lightning bolt strikes where the skeleton horseman lands");

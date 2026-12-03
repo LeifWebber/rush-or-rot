@@ -549,7 +549,7 @@ public final class SafeDeployment {
         // The short settling distance onto a slab must not carry the body through lava.
         for (var pos : BlockPos.betweenClosed(Mth.floor(support.minX), Mth.floor(support.minY), Mth.floor(support.minZ),
                 Mth.floor(support.maxX), Mth.floor(support.maxY), Mth.floor(support.maxZ))) {
-            if (level.getFluidState(pos).is(net.minecraft.tags.FluidTags.LAVA)) return false;
+            if (level.getFluidState(pos).is(FluidTags.LAVA)) return false;
         }
         return true;
     }
@@ -577,7 +577,7 @@ public final class SafeDeployment {
                 || !level.noBlockCollision(player, body) || !level.noEntityCollision(player, body)) return false;
         for (var pos : BlockPos.betweenClosed(Mth.floor(covered.minX), Mth.floor(covered.minY), Mth.floor(covered.minZ),
                 Mth.floor(covered.maxX), Mth.floor(covered.maxY), Mth.floor(covered.maxZ)))
-            if (!level.getFluidState(pos).is(net.minecraft.tags.FluidTags.WATER)) return false;
+            if (!level.getFluidState(pos).is(FluidTags.WATER)) return false;
         return true;
     }
 

@@ -546,6 +546,68 @@ public final class SafeDeploymentGameTest {
         test.succeed();
     }
 
+    /**
+     * Real boats and a real minecart, ticked by the server: a pool, a stone shore, a sheet of ice and a rail. Vanilla
+     * clears a passenger's own {@code onGround} on every tick it rides, so what carries it decides.
+     */
+    @GameTest(maxTicks=300)
+    public void aPassengerIsOnTheGroundOrAtSeaByWhatCarriesIt(GameTestHelper test) {
+        var level = test.getLevel();
+        var arena = TestArenas.claim(test, level, TestArenas.Arena.Spec.box(-6, 6, -3, 3).height(6).floor(244, Blocks.STONE.defaultBlockState())
+                .clearance(SPOT_CLEARANCE));
+        // The ground is the layer at dy = 0: stone, a pool one block deep in the west, ice in the east.
+        arena.floor(0, Blocks.STONE.defaultBlockState());
+        arena.fill(new BlockPos(-5, 0, -2), new BlockPos(-2, 0, 2), Blocks.WATER.defaultBlockState());
+        arena.fill(new BlockPos(2, 0, -2), new BlockPos(5, 0, 2), Blocks.ICE.defaultBlockState());
+        level.setBlock(arena.pos(0, 1, -2), Blocks.RAIL.defaultBlockState(), 3);
+        var entities = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
+        TestTeardown.atEnd(test, () -> entities.forEach(net.minecraft.world.entity.Entity::discard));
+        java.util.function.BiFunction<net.minecraft.world.entity.EntityType<?>, BlockPos, net.minecraft.world.entity.Entity> spawn = (type, at) -> {
+            var entity = type.create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            entity.snapTo(Vec3.atBottomCenterOf(at));
+            level.addFreshEntity(entity); entities.add(entity);
+            return entity;
+        };
+        var afloat = spawn.apply(EntityTypes.OAK_BOAT, arena.pos(-3, 1, 0));
+        var beached = spawn.apply(EntityTypes.OAK_BOAT, arena.pos(0, 1, 2));
+        var onIce = spawn.apply(EntityTypes.OAK_BOAT, arena.pos(4, 1, 0));
+        var cart = (net.minecraft.world.entity.vehicle.minecart.AbstractMinecart) spawn.apply(EntityTypes.MINECART, arena.pos(0, 1, -2));
+        var human = TestClient.named(level.getServer(), "Sailor").place(test);
+        var shore = Vec3.atBottomCenterOf(arena.pos(0, 1, 0));
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(arena.entitiesTicking(), "The arena ticks its boats"))
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    test.assertTrue(!afloat.onGround() && afloat.isInWater(), "Vanilla: a boat afloat is not on the ground");
+                    test.assertTrue(beached.onGround() && onIce.onGround(), "Vanilla: a boat on stone or on ice is on the ground");
+                    test.assertTrue(cart.isOnRails() && !cart.onGround(), "Vanilla: a minecart on rails is not pressed onto the ground");
+                    human.teleportTo(shore.x, shore.y, shore.z);
+                    human.setOnGround(true);
+                    test.assertTrue(SafeDeployment.grounded(human) && !SafeDeployment.atSea(human), "Standing on the shore is on land");
+                    test.assertTrue(human.startRiding(afloat, true, true), "The human steps from the shore into the boat on the water");
+                })
+                // Long enough for anything the server does to a passenger each tick to have happened.
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    test.assertFalse(human.onGround(), "Vanilla: a passenger's own onGround is cleared while it rides, whatever it stood on before");
+                    test.assertFalse(SafeDeployment.grounded(human), "Afloat, it is off the ground");
+                    test.assertTrue(SafeDeployment.atSea(human) && SafeDeployment.Quarry.of(human).atSea(), "Boarding from the shore, it is at sea");
+                    dev.hardrush.hunt.HuntTrails.record(human);
+                    test.assertTrue(dev.hardrush.hunt.HuntTrails.trail(human).stream().noneMatch(print -> print.distanceTo(afloat.position()) < 1.5),
+                            "A boat leaves no footprints");
+                    for (var vehicle : List.of(beached, onIce, cart)) {
+                        human.stopRiding();
+                        test.assertTrue(human.startRiding(vehicle, true, true), "The human boards " + vehicle);
+                        test.assertTrue(SafeDeployment.grounded(human) && !SafeDeployment.atSea(human),
+                                "Beached, on ice or on rails it is on the ground, on land: " + vehicle);
+                        int prints = dev.hardrush.hunt.HuntTrails.trail(human).size();
+                        dev.hardrush.hunt.HuntTrails.record(human);
+                        test.assertValueEqual(dev.hardrush.hunt.HuntTrails.trail(human).size(), prints, "A grounded vehicle leaves no footprints either");
+                    }
+                })
+                .thenSucceed();
+    }
+
     @GameTest(maxTicks=400)
     public void protectionAndUnsupportedVoidCandidatesAreRejected(GameTestHelper test) {
         var fixture = new Fixture(test, test.getLevel(), 228, FLAT, SEARCH_REACH);
