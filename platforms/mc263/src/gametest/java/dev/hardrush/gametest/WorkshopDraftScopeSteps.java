@@ -56,6 +56,8 @@ final class WorkshopDraftScopeSteps {
     private WorkshopDraftScopeSteps() {}
 
     private static final String PROBE_TAG = "hardrush_scope_probe";
+    private static final String TEAM = "hardrush_scope_team";
+    private static final String PORTAL_TAG = "hardrush_scope_portal";
     private static final Identifier TEMPLATE = Identifier.fromNamespaceAndPath("hardrush", "draft_scope_probe");
 
     private static final class State {
@@ -67,6 +69,7 @@ final class WorkshopDraftScopeSteps {
         /** The server's (vanilla overworld's and camp's) weather, difficulty and day before B changes the draft's. */
         boolean raining, thundering;
         Difficulty serverDifficulty, lobbyDifficulty;
+        net.minecraft.world.scores.PlayerTeam team;
         long overworldClock, lobbyClock;
     }
 
@@ -105,7 +108,10 @@ final class WorkshopDraftScopeSteps {
                             f.b.player.createCommandSourceStack())) != null, "/hardrush admin stays closed to B");
                     test.assertValueEqual(permissionLevelEvent(f.b, s.events), 26, "The client is told 2 levels once B stands in the draft");
                     test.assertTrue(f.b.player.canUseGameMasterBlocks(), "Creative B may use command blocks in the draft");
-
+                })
+                // Entities summoned before the chunks around B have their entities loaded would neither tick nor be found.
+                .thenWaitUntil(() -> f.await(entitiesLoaded(s.draft, f.b.player.blockPosition()), "draft2's entities around B are loaded"))
+                .thenExecute(() -> {
                     s.at = f.b.player.blockPosition().above(3);
                     s.aInCamp = f.a.player.position();
                     s.border = s.draft.getWorldBorder().getSize();
@@ -122,6 +128,21 @@ final class WorkshopDraftScopeSteps {
                     packet(f.b.player, "tp " + f.a.profile.name() + " " + coords(s.at));
                     packet(f.b.player, "gamemode spectator");
                     packet(f.b.player, "fill " + coords(s.at) + " " + coords(s.at.above()) + " minecraft:gold_block");
+                    // An ender pearl owned by A lands in the draft: A is not pulled in, though A is a real operator who may
+                    // walk in from anywhere; a pearl from a draft never carries its owner across levels.
+                    var owner = net.minecraft.core.UUIDUtil.uuidToIntArray(f.a.player.getUUID());
+                    packet(f.b.player, "summon minecraft:ender_pearl " + center(s.at.above(3)) + " {Motion:[0.0,-1.0,0.0],Owner:[I;"
+                            + owner[0] + "," + owner[1] + "," + owner[2] + "," + owner[3] + "]}");
+                    // An entity loaded in the draft joins no team of the server's.
+                    s.team = f.server.getScoreboard().addPlayerTeam(TEAM);
+                    packet(f.b.player, "summon minecraft:armor_stand " + center(s.at.offset(-2, 0, 0)) + " {NoGravity:1b,Team:\"" + TEAM
+                            + "\",Tags:[\"" + TEAM + "\"]}");
+                    // Nothing in a draft starts a portal's teleport, which would build a platform in the real End.
+                    var portal = s.at.offset(2, 0, 0);
+                    packet(f.b.player, "setblock " + coords(portal) + " minecraft:gold_block");
+                    packet(f.b.player, "setblock " + coords(portal.above()) + " minecraft:end_portal");
+                    packet(f.b.player, "summon minecraft:item " + center(portal.above()) + " {Item:{id:\"minecraft:stone\",count:1},PickupDelay:32767,Tags:[\""
+                            + PORTAL_TAG + "\"]}");
                     // Other dimensions, server-wide state and the mod's own administration stay out of reach.
                     packet(f.b.player, "execute in " + s.lobby.dimension().identifier() + " run " + probe(s.lobby));
                     packet(f.b.player, "scoreboard objectives add hardrush_scope dummy");
@@ -138,7 +159,26 @@ final class WorkshopDraftScopeSteps {
                 .thenIdle(3)
                 .thenExecute(() -> {
                     test.assertTrue(LobbyWorld.isLobby((ServerLevel) f.a.player.level()) && f.a.player.position().distanceToSqr(s.aInCamp) < 1e-6,
-                            "/tp @a and /tp <name> do not reach A in camp");
+                            "/tp @a, /tp <name> and an ender pearl owned by A do not reach A in camp: A is in "
+                            + f.a.player.level().dimension().identifier() + " at " + f.a.player.position() + ", was at " + s.aInCamp
+                            + "; B's chat " + chat(f.b, s.bPackets));
+                    test.assertTrue(s.draft.getEntities(EntityTypes.ENDER_PEARL, e -> true).isEmpty(), "…though the pearl landed");
+                    var stands = s.draft.getEntities(EntityTypes.ARMOR_STAND, e -> e.entityTags().contains(TEAM));
+                    test.assertValueEqual(stands.size(), 1, "B summoned an armor stand naming a team: stands near it "
+                            + s.draft.getEntities(EntityTypes.ARMOR_STAND, e -> e.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(s.at)) < 100)
+                                    .stream().map(e -> e.position() + " " + e.entityTags() + " removed=" + e.getRemovalReason()).toList());
+                    test.assertFalse(s.team.getPlayers().contains(stands.getFirst().getStringUUID()), "…which the server's team did not take in");
+                    test.assertTrue(stands.getFirst().getTeam() == null, "…so it belongs to no team");
+                    var items = s.draft.getEntities(EntityTypes.ITEM, e -> e.entityTags().contains(PORTAL_TAG));
+                    test.assertValueEqual(items.size(), 1, "An item lies in the draft's end portal");
+                    test.assertTrue(s.draft.getBlockState(s.at.offset(2, 1, 0)).is(Blocks.END_PORTAL)
+                            && items.getFirst().getBoundingBox().intersects(new net.minecraft.world.phys.AABB(s.at.offset(2, 1, 0))), "…inside the portal block");
+                    test.assertTrue(items.getFirst().portalProcess == null, "…and never starts the portal's teleport");
+                    f.a.acknowledge();
+                    stands.forEach(net.minecraft.world.entity.Entity::discard);
+                    items.forEach(net.minecraft.world.entity.Entity::discard);
+                    f.server.getScoreboard().removePlayerTeam(s.team);
+                    for (int dy = 0; dy <= 1; dy++) s.draft.setBlockAndUpdate(s.at.offset(2, dy, 0), Blocks.AIR.defaultBlockState());
                     test.assertValueEqual(f.b.player.gameMode.getGameModeForPlayer(), GameType.SPECTATOR, "B switches to spectator by command");
                     test.assertTrue(s.draft.getBlockState(s.at).is(Blocks.GOLD_BLOCK) && s.draft.getBlockState(s.at.above()).is(Blocks.GOLD_BLOCK),
                             "B fills in the draft");
@@ -248,6 +288,9 @@ final class WorkshopDraftScopeSteps {
                 .thenWaitUntil(() -> f.await(workshop(f).level("draft2").isEmpty() && f.server.getLevel(LobbyDimension.workshopKey("draft2")) == null,
                         "draft2 unloads once empty"))
                 .thenExecute(() -> {
+                    // Each environment file stands on its own: without the rules file the draft's safe rules come back,
+                    // while the difficulty and the clocks stay as saved.
+                    deleteDraftFile(test, f, "workshop_game_rules.dat");
                     s.events = f.b.client.packets().size();
                     var refusal = workshop(f).enter(f.b.player, "draft2");
                     test.assertTrue(refusal.isEmpty(), "B enters draft2 again: " + refusal.orElse(""));
@@ -259,10 +302,41 @@ final class WorkshopDraftScopeSteps {
                     test.assertFalse(DraftEnvironment.dayCycleRunning(draft), "…its stopped day");
                     test.assertValueEqual(draft.getDifficulty(), Difficulty.EASY, "…its difficulty");
                     test.assertValueEqual(lastDifficulty(f.b, s.events), Difficulty.EASY, "…which B's client is told on the way in");
-                    test.assertFalse(draft.getGameRules().get(GameRules.SPAWN_MOBS), "…and its rules");
+                    test.assertFalse(draft.getGameRules().get(GameRules.SPAWN_MOBS) || draft.getGameRules().get(GameRules.ALLOW_ENTERING_NETHER_USING_PORTALS)
+                            || draft.getGameRules().get(GameRules.GLOBAL_SOUND_EVENTS), "A lost rules file brings back the draft's own rules, not vanilla's");
+                    test.assertTrue(draft.getGameRules().get(GameRules.MOB_GRIEFING), "…mob griefing on as vanilla has it");
+                    packet(f.b.player, "gamerule mob_griefing false");
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    test.assertFalse(((DraftLevel) f.b.player.level()).getGameRules().get(GameRules.MOB_GRIEFING), "B turns mob griefing off");
+                    workshop(f).leave(f.b.player, null);
+                })
+                .thenWaitUntil(() -> f.await(tables(f.b.player) == 1 && workshop(f).level("draft2").isEmpty()
+                        && f.server.getLevel(LobbyDimension.workshopKey("draft2")) == null, "draft2 unloads again"))
+                .thenExecute(() -> {
+                    // Without the difficulty file only the difficulty starts over: the rules and the clocks are kept.
+                    deleteDraftFile(test, f, "workshop_environment.dat");
+                    var refusal = workshop(f).enter(f.b.player, "draft2");
+                    test.assertTrue(refusal.isEmpty(), "B enters draft2 a third time: " + refusal.orElse(""));
+                    f.b.acknowledge();
+                    var draft = (DraftLevel) f.b.player.level();
+                    test.assertValueEqual(draft.getDifficulty(), Difficulty.PEACEFUL, "A lost difficulty file starts peaceful");
+                    test.assertFalse(draft.getGameRules().get(GameRules.MOB_GRIEFING), "…but keeps the saved rules");
+                    test.assertValueEqual(DraftEnvironment.timeOfDay(draft), 18000, "…and the saved time, not noon");
                     workshop(f).leave(f.b.player, null);
                 })
                 .thenWaitUntil(() -> f.await(tables(f.b.player) == 1, "B is back in camp"));
+    }
+
+    /** Deletes one of draft2's saved environment files while it is unloaded, as if it had been lost. */
+    private static void deleteDraftFile(GameTestHelper test, HumanEntryGameTest.Fixture f, String name) {
+        try (var files = java.nio.file.Files.walk(f.server.getWorldPath(LevelResource.ROOT))) {
+            var found = files.filter(path -> path.getFileName().toString().equals(name)
+                    && path.toString().replace('\\', '/').contains("/workshop_draft2/")).toList();
+            test.assertValueEqual(found.size(), 1, "draft2's " + name + " is on disk: " + found);
+            java.nio.file.Files.delete(found.getFirst());
+        } catch (java.io.IOException error) { throw new IllegalStateException(error); }
     }
 
     /** The vanilla overworld and the camp keep their weather, difficulty and day whatever the draft does. */
@@ -300,6 +374,13 @@ final class WorkshopDraftScopeSteps {
     }
 
     private static String coords(BlockPos pos) { return pos.getX() + " " + pos.getY() + " " + pos.getZ(); }
+    private static boolean entitiesLoaded(ServerLevel level, BlockPos around) {
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dz = -1; dz <= 1; dz++)
+                if (!level.areEntitiesLoaded(new net.minecraft.world.level.ChunkPos((around.getX() >> 4) + dx, (around.getZ() >> 4) + dz).pack())) return false;
+        return true;
+    }
+    private static String center(BlockPos pos) { return (pos.getX() + .5) + " " + pos.getY() + " " + (pos.getZ() + .5); }
     /** Summons a tagged marker above the lobby's centre: lobbies refuse block writes, so an entity shows what got there. */
     private static String probe(ServerLevel lobby) {
         return "summon minecraft:marker 0.5 " + (lobby.getMinY() + lobby.getMaxY()) / 2 + " 0.5 {Tags:[\"" + PROBE_TAG + "\"]}";

@@ -35,10 +35,11 @@ import xyz.nucleoid.fantasy.RuntimeLevelData;
  * <li>{@code hardrush:workshop_clocks}: its clocks, ticked by this level and advancing only while its own
  * {@code advance_time} is on;</li>
  * <li>{@code hardrush:workshop_game_rules}: its rules;</li>
- * <li>{@code hardrush:workshop_environment}: its difficulty, and by being there, that the defaults were applied.</li>
+ * <li>{@code hardrush:workshop_environment}: its difficulty.</li>
  * </ul>
- * A draft without the last file (a new one, or one from before drafts had an environment) starts at noon, clear,
- * peaceful, with the rules of {@link LobbyDimension}'s draft configuration (day and weather standing still).
+ * Each missing file (a new draft, one from before drafts had an environment, or a file lost on its own) brings only its
+ * own defaults: clocks at noon, clear weather, peaceful, the rules of {@link LobbyDimension}'s draft configuration (day
+ * and weather standing still, no nether portals); the files that are there are kept as saved.
  */
 public final class DraftLevel extends LobbyDimension.LobbyLevel implements IndependentWorldEnvironment {
     private static final SavedDataType<GameRuleMap> RULES = new SavedDataType<>(Identifier.parse("hardrush:workshop_game_rules"),
@@ -55,28 +56,31 @@ public final class DraftLevel extends LobbyDimension.LobbyLevel implements Indep
         super(server, key, config, style);
         this.config = config;
         var storage = getDataStorage();
+        // Each file stands on its own: a missing one gets its defaults, the others stay as saved.
         var saved = storage.get(SETTINGS);
-        boolean fresh = saved == null;
-        if (fresh) {
+        if (saved == null) {
             saved = new Settings(Difficulty.PEACEFUL);
             storage.set(SETTINGS, saved);
         }
         settings = saved;
         config.setDifficulty(settings.difficulty);
 
+        // Asked before GameRules fills the map with vanilla's defaults, after which it is never empty.
+        boolean rulesMissing = storage.get(RULES) == null;
         var savedRules = storage.computeIfAbsent(RULES);
         var own = new GameRules(server.getWorldData().enabledFeatures(), savedRules);
         // Fantasy's rules: vanilla's defaults with the draft configuration on top.
-        if (fresh || savedRules.size() == 0) own.setAll(super.getGameRules(), null);
+        if (rulesMissing) own.setAll(super.getGameRules(), null);
         rules = own;
 
         BooleanSupplier advance = () -> getGameRules().get(GameRules.ADVANCE_TIME);
         var clockType = new SavedDataType<>(Identifier.parse("hardrush:workshop_clocks"),
                 () -> new RuntimeClockManager(PackedClockStates.EMPTY, advance),
                 PackedClockStates.CODEC.xmap(states -> new RuntimeClockManager(states, advance), RuntimeClockManager::packState), null);
+        boolean clocksMissing = storage.get(clockType) == null;
         clocks = storage.computeIfAbsent(clockType);
         clocks.init(server);
-        if (fresh) dayClock().ifPresent(clock -> clocks.moveToTimeMarker(clock, ClockTimeMarkers.NOON));
+        if (clocksMissing) dayClock().ifPresent(clock -> clocks.moveToTimeMarker(clock, ClockTimeMarkers.NOON));
         followOwnEnvironment();
     }
 

@@ -77,10 +77,13 @@ public final class ProtectionRuntime {
     public static void projectileCreated(Projectile projectile, Entity owner) {
         if (projectile instanceof ProtectionOriginHolder holder && protectedEntity(owner)) holder.hardrush$protectedOrigin(true);
     }
-    /** All movements, including passengers and teleport targets, use the administrative spectator and builder boundaries. */
+    /**
+     * All movements, including passengers and teleport targets, use the administrative spectator and builder boundaries,
+     * and the workshop drafts' door: only their builders and real operators come in from elsewhere.
+     */
     public static boolean rejectMove(Entity entity, ServerLevel destination) {
         if (entity instanceof ServerPlayer player && (PlayerProfiles.rejectAdministrativeSpectatorMove(player, destination)
-                || PlayerProfiles.rejectBuilderMove(player, destination))) return true;
+                || PlayerProfiles.rejectBuilderMove(player, destination) || PlayerProfiles.rejectDraftEntry(player, destination))) return true;
         for (var passenger : entity.getPassengers()) if (rejectMove(passenger, destination)) return true;
         return false;
     }

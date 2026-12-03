@@ -34,8 +34,9 @@ import net.minecraft.world.level.portal.TeleportTransition;
  * <li>resolves selectors, names and UUIDs to entities of its own draft only;</li>
  * <li>names no other dimension and cannot be moved into one by an {@code execute} modifier.</li>
  * </ul>
- * Besides commands: nobody but a real operator saves a structure template from a draft, and no entity but a player
- * leaves a draft (players are {@code PlayerProfiles.rejectBuilderMove}'s). The mixins in this package only ask here.
+ * Besides commands: nobody but a real operator saves a structure template from a draft, no entity but a player crosses
+ * a draft's edge (players are {@code ProtectionRuntime.rejectMove}'s), nothing in a draft uses a portal, and entities
+ * loaded in a draft join no scoreboard team. The mixins in this package only ask here.
  */
 public final class DraftCommandScope {
     /** What a refused command says, in the command's own failure colour. */
@@ -176,14 +177,29 @@ public final class DraftCommandScope {
         return LobbyDimension.isWorkshop(level) && !OPERATOR_SAVE.get();
     }
 
-    // ---- Leaving a draft ----------------------------------------------------------------------------------------
+    // ---- Crossing a draft's edge ---------------------------------------------------------------------------------
 
     /**
-     * Whether {@code entity} is kept from moving to another level: anything but a player standing in a draft, through
-     * a portal or otherwise. A command block minecart that left would run its commands unrestricted elsewhere.
+     * Whether a non-player {@code entity} is kept from moving between a draft and any other level, either way, through
+     * a portal or otherwise. A command block minecart that left would run its commands unrestricted elsewhere; an ender
+     * pearl summoned in a draft with a round mob as its owner would pull that mob out of its world. Players are
+     * {@code ProtectionRuntime.rejectMove}'s.
      */
     public static boolean keepsInDraft(Entity entity, TeleportTransition transition) {
-        return !(entity instanceof ServerPlayer) && entity.level() instanceof ServerLevel from && LobbyDimension.isWorkshop(from)
-                && transition.newLevel() != from;
+        return !(entity instanceof ServerPlayer) && entity.level() instanceof ServerLevel from && transition.newLevel() != from
+                && (LobbyDimension.isWorkshop(from) || LobbyDimension.isWorkshop(transition.newLevel()));
+    }
+
+    /**
+     * Whether {@code entity} may not start a portal's teleport at all: nothing in a draft may. Working out where a
+     * portal leads already changes the destination (an end portal builds the obsidian platform in the real End).
+     */
+    public static boolean refusesPortal(Entity entity) {
+        return entity.level() instanceof ServerLevel level && LobbyDimension.isWorkshop(level);
+    }
+
+    /** Whether {@code entity}, loaded in a draft, is kept out of the server's scoreboard teams. */
+    public static boolean refusesTeams(Entity entity) {
+        return entity.level() instanceof ServerLevel level && LobbyDimension.isWorkshop(level);
     }
 }

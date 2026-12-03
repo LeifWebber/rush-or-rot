@@ -45,7 +45,8 @@ public final class WorkshopRosters {
             if (service == null) return;
             var player = handler.player;
             var renamed = service.roster.renamed(player.getUUID(), player.getScoreboardName());
-            if (renamed != service.roster) service.replace(renamed);
+            // A failed save keeps the old name; the next login tries again.
+            if (renamed != service.roster) service.commit(renamed);
         });
     }
 
@@ -84,7 +85,9 @@ public final class WorkshopRosters {
         var name = target.name();
         if (granted == service.roster.has(role, target.id()))
             return new Result(false, name + (granted ? " 已经在" : " 不在") + label + "名单里");
-        var saveError = service.replace(granted ? service.roster.grant(role, target.id(), name) : service.roster.revoke(role, target.id()));
+        var saveError = service.commit(granted ? service.roster.grant(role, target.id(), name) : service.roster.revoke(role, target.id()));
+        // Nothing changed unless the file says so: a retry then really tries again, and a restart agrees with what was shown.
+        if (saveError != null) return new Result(false, "名单没能保存，" + name + (granted ? " 没有加入" : " 没有移出") + label + "名单：" + saveError);
         LOGGER.info("{} 把 {}（{}）{}{}名单", actor, name, target.id(), granted ? "加入" : "移出", label);
         var player = server.getPlayerList().getPlayer(target.id());
         if (player != null) {
@@ -96,7 +99,7 @@ public final class WorkshopRosters {
         var message = (granted ? "已把 " + name + " 加入" : "已把 " + name + " 移出") + label + "名单"
                 + (still.granted() ? "（" + name + " 仍" + reason(still) + "拥有" + label + "权限）"
                         : !granted && role == Role.ADMIN ? "，仍保留建设者身份" : "");
-        return new Result(true, saveError == null ? message : message + "；但名单没能保存：" + saveError);
+        return new Result(true, message);
     }
 
     /** "建设者" or "管理员", as the roster pages and the commands say it. */
@@ -121,20 +124,33 @@ public final class WorkshopRosters {
                         : role == Role.ADMIN ? " · 你仍是建设者" : ""));
     }
 
-    /** Swaps in {@code changed} and saves it; returns why saving failed, or null. */
-    private String replace(WorkshopRoster changed) {
-        roster = changed;
+    /**
+     * Saves {@code changed} and only then makes it the roster; returns why saving failed (the roster in memory and on
+     * disk both stay as they were), or null. An unreadable file is first kept aside as {@code .broken}, once.
+     */
+    String commit(WorkshopRoster changed) {
         try {
             if (damaged && Files.exists(file)) {
                 Files.copy(file, file.resolveSibling(file.getFileName() + ".broken"), StandardCopyOption.REPLACE_EXISTING);
                 LOGGER.warn("无法读取的工坊名单已另存为 {}.broken", file.getFileName());
             }
-            damaged = false;
             WorkshopRosterFile.write(file, changed);
-            return null;
         } catch (IOException error) {
             LOGGER.error("保存工坊名单 {} 失败", file, error);
-            return error.getMessage();
+            return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
         }
+        damaged = false;
+        roster = changed;
+        return null;
     }
+
+    /** A roster service on {@code file} holding {@code roster}, without a server; for tests. */
+    static WorkshopRosters detached(Path file, WorkshopRoster roster, boolean damaged) {
+        var service = new WorkshopRosters(file);
+        service.roster = roster;
+        service.damaged = damaged;
+        return service;
+    }
+
+    WorkshopRoster current() { return roster; }
 }

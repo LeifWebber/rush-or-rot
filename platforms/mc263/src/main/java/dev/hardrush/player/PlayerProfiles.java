@@ -241,6 +241,20 @@ public final class PlayerProfiles implements AutoCloseable {
     }
 
     /**
+     * Nobody arrives in a workshop draft from another level except the builder {@link #startBuilding} is moving there
+     * (its state is set before that teleport) and real operators of level 2 or more. Anything else that would carry a
+     * player in (an ender pearl summoned with their UUID as owner, a vehicle, a command) is refused, so a draft's
+     * commands never reach a player who is not building there.
+     */
+    public static boolean rejectDraftEntry(ServerPlayer player, ServerLevel destination) {
+        if (!dev.hardrush.world.LobbyDimension.isWorkshop(destination) || player.level() == destination) return false;
+        var service = SERVICES.get(player.level().getServer());
+        var entry = service == null ? null : service.players.get(player.getUUID());
+        if (entry != null && entry.player == player && entry.building && destination.dimension().equals(entry.buildingLevel)) return false;
+        return !dev.hardrush.permission.HardRushPermissions.isRealOp(player, dev.hardrush.permission.HardRushPermissions.OP_GAMEMASTER);
+    }
+
+    /**
      * Turns a verified lobby body into a builder in {@code draft} (design 11.2): the lobby body is kept aside exactly as
      * it is, the player arrives empty-handed in creative flight. False when the body may not build now.
      */
@@ -323,7 +337,11 @@ public final class PlayerProfiles implements AutoCloseable {
     /** Loads a sealed lobby body into the entity and stands it in the lobby. */
     private void reloadSuspendedBody(Entry entry, CompoundTag snapshot) {
         var player = entry.player;
+        // load() only adds the snapshot's recipes to the book; forget the live ones first (a builder's creative unlocks),
+        // then tell the client the whole book again, as resetting a profile does.
+        player.resetRecipes(server.getRecipeManager().getRecipes());
         player.load(TagValueInput.create(ProblemReporter.DISCARDING, server.registryAccess(), snapshot.copy()));
+        player.getRecipeBook().sendInitialRecipeBook(player);
         ((ProfileTagged) player).hardrush$clearLoadedProfile();
         restoreAdvancements(player, snapshot);
         moveToLobby(player);
