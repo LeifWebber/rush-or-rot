@@ -867,7 +867,7 @@ public final class RoundSession implements AutoCloseable {
     }
 
     public void adminStart(String actor, String reason, Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, false, () -> engine.proposeAdmissionAdminStart(UUID.randomUUID()), reply,
+        requestAdminTransition(actor, reason, false, () -> engine.proposeAdminStart(UUID.randomUUID()), reply,
                 "管理员开赛已持久化；只带已就绪的玩家出发。");
     }
 
@@ -1708,7 +1708,7 @@ public final class RoundSession implements AutoCloseable {
             if (adaptersReady) {
                 var eligible = assemblyGuard == null ? null : engine.committed().participants().keySet().stream()
                         .filter(assemblyGuard).collect(java.util.stream.Collectors.toSet());
-                submit(engine.proposeAdmissionTick(UUID.randomUUID(), eligible, java.util.Set.copyOf(totemAttendance.apply(engine.committed()))));
+                submit(engine.proposeTick(UUID.randomUUID(), eligible, java.util.Set.copyOf(totemAttendance.apply(engine.committed()))));
             }
             else submit(engine.proposeCheckpoint(UUID.randomUUID(), false));
         }

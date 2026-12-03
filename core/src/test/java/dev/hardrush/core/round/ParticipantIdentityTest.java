@@ -114,7 +114,8 @@ class ParticipantIdentityTest {
         accept(engine, engine.proposeWorldReady(UUID.randomUUID()));
         accept(engine, TestJoins.ready(engine, PLAYER, "Alice"));
         clock.millis(30_000);
-        accept(engine, engine.proposeTick(UUID.randomUUID()));
+        accept(engine, TestTicks.tick(engine));
+        TestJoins.landAll(engine, t -> accept(engine, t));
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
         return engine;
     }

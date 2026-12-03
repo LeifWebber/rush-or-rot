@@ -1,6 +1,8 @@
 package dev.hardrush.core.round;
 
+import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Entry proposals along the platform's two real entry paths, for tests that do not care about skins: a fresh event id and
@@ -12,6 +14,7 @@ import java.util.UUID;
  *   <li>After the start a player joins mid-round: {@link #admit} commits the new life while it is still entering, and
  *       {@link #landed} is the platform's later confirmation that it landed safely, from which its time counts.</li>
  * </ul>
+ * The round start leaves the ready players it lets in entering in the same way, until {@link #landAll} confirms them.
  */
 public final class TestJoins {
     private TestJoins() {}
@@ -38,5 +41,15 @@ public final class TestJoins {
     /** The platform confirms an admitted player has safely landed and unlocks its session. */
     public static RoundTransition landed(RoundEngine engine, UUID playerId, String name) {
         return engine.proposeOnline(UUID.randomUUID(), playerId, name, true);
+    }
+
+    /**
+     * The platform confirms every entering participant landed, as after the round start, handing each confirmation to
+     * {@code commit} before proposing the next.
+     */
+    public static void landAll(RoundEngine engine, Consumer<RoundTransition> commit) {
+        for (Participant p : List.copyOf(engine.committed().participants().values())) {
+            if (p.entering()) commit.accept(landed(engine, p.id(), p.name()));
+        }
     }
 }
