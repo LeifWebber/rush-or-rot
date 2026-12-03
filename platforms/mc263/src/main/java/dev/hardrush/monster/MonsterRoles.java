@@ -215,6 +215,7 @@ public final class MonsterRoles {
             player.closeContainer();
             role = new Role(player);
             ROLES.put(player.getUUID(), role);
+            MonsterRest.recount(player);
         } else {
             stopActions(player); MonsterCompanions.clearOwner(player); settleInventory(player, role, false);
             player.closeContainer();
@@ -526,6 +527,7 @@ public final class MonsterRoles {
         if (role.disconnectedInventory != null) restoreBodyInventory(player, role);
         settleInventory(player, role, dead);
         ROLES.remove(player.getUUID());
+        MonsterRest.recount(player);
         restoreOriginal(player, role);
         dropEndlessEffects(player);
         if (dead) player.setHealth(0);
@@ -541,6 +543,7 @@ public final class MonsterRoles {
         boolean dead = player.isDeadOrDying();
         stopActions(player); MonsterCompanions.clearOwner(player);
         ROLES.remove(player.getUUID());
+        MonsterRest.recount(player);
         restoreOriginal(player, role);
         dropEndlessEffects(player);
         if (dead) player.setHealth(0);
