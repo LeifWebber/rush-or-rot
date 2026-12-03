@@ -2,6 +2,7 @@ package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.Cell;
+import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.world.LobbyDimension;
 import java.util.ArrayList;
@@ -14,6 +15,8 @@ import java.util.UUID;
  * dimension {@code hardrush:workshop_<id>}. The build range is the dimension's vanilla world border: a square of
  * {@code borderDiameter} around {@code (borderCenterX, borderCenterZ)}.
  *
+ * @param name            shown in the workshop and written as the pack name on publish: not blank, at most
+ *                        {@link PackManifest#MAX_NAME} characters
  * @param source          where the draft came from, for people ("当前大厅 默认大厅 v1", "空白")
  * @param participants    builders who entered at least once, in order of first entry
  * @param publishedVersion the last published version, 0 before the first publish
@@ -32,6 +35,9 @@ public record Draft(String id, String name, String source, List<Participant> par
     public Draft {
         if (!LobbyDimension.DRAFT_ID.matcher(id).matches()) throw new IllegalArgumentException("草稿 id 不合法：" + id);
         Objects.requireNonNull(name); Objects.requireNonNull(source); Objects.requireNonNull(state);
+        // The name is the pack name of the next publish, so it obeys the pack's rules.
+        if (name.isBlank()) throw new IllegalArgumentException("草稿名不能为空");
+        if (name.codePointCount(0, name.length()) > PackManifest.MAX_NAME) throw new IllegalArgumentException("草稿名最多 " + PackManifest.MAX_NAME + " 个字");
         participants = List.copyOf(participants);
         if (publishedVersion < 0) throw new IllegalArgumentException("发布版本不能为负");
         if (borderDiameter < 1) throw new IllegalArgumentException("建造范围直径至少为 1");
@@ -41,6 +47,10 @@ public record Draft(String id, String name, String source, List<Participant> par
         return new Draft(id, name, source, List.of(), 0, 0, 0, diameter, null, null, State.IMPORTING);
     }
 
+    /** {@code name} becomes the pack name on the next publish. */
+    public Draft withName(String name) {
+        return new Draft(id, name, source, participants, publishedVersion, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state);
+    }
     public Draft ready() { return with(participants, publishedVersion, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, State.READY); }
     public Draft withBorder(int centerX, int centerZ, int diameter) {
         return with(participants, publishedVersion, centerX, centerZ, diameter, bottomY, entry, state);

@@ -109,8 +109,6 @@ final class PublishJob {
         if (stage != Stage.CONFIRM) throw new IllegalStateException("not waiting for confirmation");
         var authors = draft.participants().stream().filter(p -> !excluded.contains(p.id())).map(Draft.Participant::name)
                 .limit(PackManifest.MAX_AUTHORS).toList();
-        var name = draft.name().codePointCount(0, draft.name().length()) > PackManifest.MAX_NAME
-                ? draft.name().substring(0, draft.name().offsetByCodePoints(0, PackManifest.MAX_NAME)) : draft.name();
         var captured = build.captured();
         int firstVersion = draft.publishedVersion() + 1;
         var created = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
@@ -119,7 +117,7 @@ final class PublishJob {
             try {
                 // A pack of this id may be in the library from an earlier draft with the same id; never overwrite it.
                 for (int version = firstVersion; ; version++) {
-                    var manifest = captured.manifest(draft.id(), name, authors, version, created);
+                    var manifest = captured.manifest(draft.id(), draft.name(), authors, version, created);
                     var file = packs.resolve(manifest.fileName());
                     if (Files.exists(file)) continue;
                     captured.write(file, manifest);

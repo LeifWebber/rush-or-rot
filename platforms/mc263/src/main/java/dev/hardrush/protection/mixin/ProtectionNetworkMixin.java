@@ -95,7 +95,7 @@ public abstract class ProtectionNetworkMixin {
     }
     @Inject(method="handleContainerClick", at=@At("HEAD"), cancellable=true)
     private void inventory(ServerboundContainerClickPacket packet, CallbackInfo ci) {
-        // Server-owned menus (buttons, the witch's shop) validate their own clicks.
+        // Server-owned menus (buttons, the witch's shop, anvil prompts) validate their own clicks.
         if (mainThread() && dev.hardrush.lobby.GuardedMenu.isOpen(player)) return;
         if (!mainThread() || !ProtectionRuntime.protectedEntity(player)) return;
         if (CampTransfers.throwsFromInventory(player, packet)) return;

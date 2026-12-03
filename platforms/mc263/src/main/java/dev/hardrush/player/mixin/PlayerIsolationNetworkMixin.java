@@ -36,7 +36,7 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = {"handleMoveVehicle", "handlePunch", "handlePaddleBoat",
             "handlePlaceRecipe", "handleContainerButtonClick", "handleSetCreativeModeSlot",
             "handlePlayerAbilities",
-            "handleRenameItem", "handleSetBeaconPacket", "handleEditBook", "handleSignUpdate",
+            "handleSetBeaconPacket", "handleEditBook", "handleSignUpdate",
             "handlePickItemFromBlock", "handlePickItemFromEntity", "handleBundleItemSelectedPacket",
             "handleContainerSlotStateChanged", "handleSetCommandBlock", "handleSetCommandMinecart",
             "handleSetStructureBlock", "handleSetTestBlock", "handleTestInstanceBlockAction", "handleSetJigsawBlock",
@@ -44,6 +44,14 @@ public abstract class PlayerIsolationNetworkMixin {
             at = @At("HEAD"), cancellable = true)
     private void hardrush$holdGameplay(CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && PlayerProfiles.sealed(player)) ci.cancel();
+    }
+
+    // Anvil text is held like any other gameplay input, except in an anvil prompt (a guarded menu): an operator in
+    // camp names a workshop draft there.
+    @Inject(method = "handleRenameItem", at = @At("HEAD"), cancellable = true)
+    private void hardrush$holdRename(CallbackInfo ci) {
+        if (player.level().getServer().isSameThread() && !dev.hardrush.lobby.GuardedMenu.isOpen(player)
+                && (PlayerProfiles.sealed(player) || CombatRuntime.competitionFrozen(player.level()))) ci.cancel();
     }
 
     // A camp monster's isolated body may still pick an offer in the witch's guarded menu.
@@ -213,7 +221,7 @@ public abstract class PlayerIsolationNetworkMixin {
     // Celebration allows movement and closing a menu, while sealing all new competitive actions.
     @Inject(method = {"handleAttack", "handlePunch",
             "handlePlaceRecipe", "handleContainerButtonClick", "handleSetCreativeModeSlot",
-            "handleRenameItem", "handleSelectTrade", "handleSetBeaconPacket", "handleEditBook", "handleSignUpdate",
+            "handleSelectTrade", "handleSetBeaconPacket", "handleEditBook", "handleSignUpdate",
             "handlePickItemFromBlock", "handlePickItemFromEntity", "handleBundleItemSelectedPacket",
             "handleContainerSlotStateChanged", "handleSetCommandBlock", "handleSetCommandMinecart",
             "handleSetStructureBlock", "handleSetTestBlock", "handleTestInstanceBlockAction", "handleSetJigsawBlock",
