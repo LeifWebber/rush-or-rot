@@ -96,7 +96,8 @@ import net.minecraft.world.phys.Vec3;
  *   <li>{@link #beginLogin()} / {@link #finishLogin()} (or {@link #login(GameTestHelper, GameTestSequence)}): the native
  *   configuration-phase login, so HardRush manages the player exactly as on a real server;</li>
  *   <li>{@link #place(ServerLevel)}: a fixture-only player placed straight into a level, outside HardRush's player
- *   profiles; {@link #place(ServerPlayer)} places one a fixture prepared itself, for tests of what happens before
+ *   profiles; {@link #place(GameTestHelper)} places one into a test's level until that test ends, and
+ *   {@link #place(ServerPlayer)} places one a fixture prepared itself, for tests of what happens before
  *   registration;</li>
  *   <li>{@link #attach(ServerPlayer)}: a client connection for a player some other fixture already created.</li>
  * </ul>
@@ -220,6 +221,25 @@ public final class TestClient implements AutoCloseable {
     public GameTestSequence login(GameTestHelper test, GameTestSequence sequence) {
         return sequence.thenExecute(this::beginLogin)
                 .thenWaitUntil(() -> test.assertTrue(finishLogin(), "Native login of " + profile.name() + " loads its player data"));
+    }
+
+    /**
+     * The test player of a GameTest that needs nothing from the client: a fixture-only player placed into the test's
+     * level, which leaves once the test has ended. Every GameTest creates its players through {@link TestClient}, never
+     * through vanilla's mock players, so a change in how the game makes test players is answered here alone.
+     */
+    public static ServerPlayer mockPlayer(GameTestHelper test) {
+        return named(test.getLevel().getServer(), "Mock").place(test);
+    }
+
+    /**
+     * Places a fixture-only player into the test's level, outside HardRush's player profiles; once the test has ended,
+     * however it ended, the client {@linkplain #close() leaves} unless it already has.
+     */
+    public ServerPlayer place(GameTestHelper test) {
+        var player = place(test.getLevel());
+        TestTeardown.atEnd(test, this::close);
+        return player;
     }
 
     /** Places a fixture-only player into {@code level}, outside HardRush's player profiles. */
