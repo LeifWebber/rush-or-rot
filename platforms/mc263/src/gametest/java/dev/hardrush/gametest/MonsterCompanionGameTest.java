@@ -47,7 +47,7 @@ import net.minecraft.world.phys.Vec3;
 /** Headless native entity integration; does not use a real client. */
 public final class MonsterCompanionGameTest {
     @GameTest(maxTicks = 200)
-    public void eggsHaveExactAgeOneMobAndGuaranteedDrownedTrident(GameTestHelper test) {
+    public void eggsHaveExactAgeAndCreateOneMob(GameTestHelper test) {
         var player = MonsterRoleGameTest.actor(test);
         test.runAfterDelay(80, () -> {
             try {
@@ -58,9 +58,31 @@ public final class MonsterCompanionGameTest {
                     test.assertTrue((zombie instanceof Drowned) == drowned, "Egg species remains exact");
                     test.assertTrue(zombie.getVehicle() == null && zombie.getPassengers().isEmpty(), "An egg never creates a chicken jockey");
                     test.assertTrue(player.getMainHandItem().isEmpty(), "Successful egg consumes exactly one item");
-                    if (drowned) test.assertTrue(zombie.getMainHandItem().is(Items.TRIDENT), "Every drowned egg receives a trident");
                     zombie.discard();
                 }
+            } finally { clean(player); }
+            test.succeed();
+        });
+    }
+
+    /**
+     * A hatched drowned holds a trident one time in five, on top of vanilla's own ~6.25% spawn roll: about a quarter
+     * overall. The bounds sit more than four standard deviations out, so neither "always" nor "never" can pass.
+     */
+    @GameTest(maxTicks = 200)
+    public void drownedEggsOnlySometimesHoldATrident(GameTestHelper test) {
+        var player = MonsterRoleGameTest.actor(test);
+        test.runAfterDelay(80, () -> {
+            try {
+                MonsterRoles.select(player, "zombie");
+                int hatched = 200, tridents = 0;
+                for (int i = 0; i < hatched; i++) {
+                    Zombie zombie = summon(test, player, i % 2 == 0, true);
+                    if (zombie.getMainHandItem().is(Items.TRIDENT)) tridents++;
+                    zombie.discard();
+                }
+                test.assertTrue(tridents >= 25 && tridents <= 80,
+                        "About a quarter of hatched drowned hold a trident, got " + tridents + "/" + hatched);
             } finally { clean(player); }
             test.succeed();
         });
@@ -108,8 +130,7 @@ public final class MonsterCompanionGameTest {
                 var drowned = owner.level().getEntitiesOfClass(Drowned.class, owner.getBoundingBox().inflate(8)).stream()
                         .filter(mob -> owner.getUUID().equals(MonsterCompanions.owner(mob))).toList();
                 test.assertValueEqual(drowned.size(), 1, "Water-surface use creates exactly one drowned");
-                test.assertTrue(!drowned.getFirst().isBaby() && drowned.getFirst().getMainHandItem().is(Items.TRIDENT),
-                        "Water-surface spawn retains age and guaranteed native trident");
+                test.assertTrue(!drowned.getFirst().isBaby(), "Water-surface spawn retains age");
             } finally {
                 owner.level().setBlockAndUpdate(water, Blocks.AIR.defaultBlockState());
                 clean(owner);
@@ -402,6 +423,7 @@ public final class MonsterCompanionGameTest {
         TestTeardown.atEnd(test, () -> clean(owner));
         var frozen = new FrozenMonsterSource(UUID.randomUUID(), owner.getUUID(), 6, 7, true);
         var travellers = new java.util.LinkedHashMap<UUID, CombatOrigin>();
+        var held = new java.util.HashMap<UUID, ItemStack>();
         test.startSequence()
                 .thenIdle(80)
                 .thenWaitUntil(() -> test.assertTrue(arena.entitiesTicking(), "The Nether landing is loaded and simulated"))
@@ -415,6 +437,8 @@ public final class MonsterCompanionGameTest {
                                 AttackKind.SUMMON, Optional.of(companion.getUUID()), List.of());
                         ((CombatOriginHolder) companion).hardrush$sealCombatOrigin(Optional.of(origin));
                         travellers.put(companion.getUUID(), origin);
+                        if (drowned) companion.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.TRIDENT));
+                        held.put(companion.getUUID(), companion.getMainHandItem().copy());
                     }
                     var left = travellers.keySet().stream().map(id -> (Zombie) owner.level().getEntity(id)).toList();
                     var events = left.stream().map(MonsterCompanions::event).toList();
@@ -435,7 +459,8 @@ public final class MonsterCompanionGameTest {
                         test.assertTrue(((MonsterMobAccessor) arrived).hardrush$goalSelector().getAvailableGoals().stream()
                                 .anyMatch(goal -> goal.getGoal().getClass().getSimpleName().equals("CompanionFollowGoal")),
                                 "Loading the copy configures it to follow again");
-                        if (arrived instanceof Drowned) test.assertTrue(arrived.getMainHandItem().is(Items.TRIDENT), "A drowned keeps its trident");
+                        test.assertTrue(ItemStack.matches(arrived.getMainHandItem(), held.get(arrived.getUUID())),
+                                "The copy keeps whatever its hand held, a drowned's trident included");
                     }
                 })
                 .thenIdle(5)

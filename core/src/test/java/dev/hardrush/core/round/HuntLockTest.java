@@ -15,9 +15,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /**
- * docs/plan/悬赏分档与追猎强度.md §3, §4 and §6: a monster that falls on a sortie is locked from its quarry and from
- * the human who killed it, each for as long as that human's stars say; a return locks nobody; a human's stars
- * cap how many monsters hunt it at once and price its head.
+ * docs/plan/悬赏分档与追猎强度.md §3, §4 and §6: a monster that falls on a sortie is locked from its quarry alone, for
+ * as long as the starriest of the quarry and the humans who took part in the death say; a return locks nobody; a
+ * human's stars cap how many monsters hunt it at once and price its head.
  */
 class HuntLockTest {
     private static final RulesConfig RULES = RulesConfig.defaults();
@@ -36,31 +36,73 @@ class HuntLockTest {
             "minecraft:story/enter_the_nether", "minecraft:story/smelt_iron", "minecraft:story/obtain_armor",
             "minecraft:story/iron_tools", "minecraft:story/lava_bucket", "minecraft:story/form_obsidian"));
 
-    @Test void aHumanKillLocksTheQuarryAndTheKillerAndBenchesNoOne() {
+    @Test void anotherHumansKillLocksOnlyTheQuarryAndBenchesNoOne() {
         var engine = deployed(HumanThreat.NONE, HumanThreat.NONE);
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
-                List.of(death(Optional.of(sword(killer)), Optional.empty())), null));
+                List.of(death(Optional.of(sword(killer)))), null));
         var p = engine.committed().participants().get(monster);
         assertEquals(ParticipantRole.MONSTER_LOBBY, p.role());
         assertEquals(Optional.empty(), p.quarry());
         assertEquals(0, p.monsterCooldownNanos(), "A defeat no longer benches the monster");
-        assertEquals(Map.of(quarry, LOCK, killer, LOCK), p.huntLocks());
+        assertEquals(Map.of(quarry, LOCK), p.huntLocks(), "The killer was not this sortie's quarry");
         assertEquals(8, p.wallet().coins(), "A one-star killer pays eight coins");
     }
 
-    @Test void eachLockAndTheCoinsFollowThatHumansOwnStars() {
-        var engine = deployed(HumanThreat.NONE, NETHER);
+    @Test void theLockFollowsTheQuarrysStarsAndTheCoinsTheKillers() {
+        var engine = deployed(NETHER, HumanThreat.NONE);
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
-                List.of(death(Optional.of(sword(killer)), Optional.empty())), null));
+                List.of(death(Optional.of(sword(killer)))), null));
         var p = engine.committed().participants().get(monster);
-        assertEquals(Map.of(quarry, LOCK, killer, 60_000_000_000L), p.huntLocks(), "Three stars lock for a minute");
+        assertEquals(Map.of(quarry, 60_000_000_000L), p.huntLocks(), "Three stars lock for a minute");
+        assertEquals(8, p.wallet().coins(), "A one-star killer pays eight");
+    }
+
+    @Test void theQuarrysOwnKillLocksItOnce() {
+        var engine = deployed(HumanThreat.NONE, HumanThreat.NONE);
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
+                List.of(death(Optional.of(sword(quarry)))), null));
+        assertEquals(Map.of(quarry, LOCK), engine.committed().participants().get(monster).huntLocks());
+    }
+
+    @Test void aGangUpLocksTheQuarryForAsShortAsItsStarriestMemberSays() {
+        var engine = deployed(HumanThreat.NONE, NETHER);
+        var death = new RoundDeath(monster, 1, 3, Optional.empty(), Optional.of(sword(other)), true, Optional.empty(),
+                Optional.empty(), List.of(sword(killer), sword(other)));
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(death), null));
+        assertEquals(Map.of(quarry, 60_000_000_000L), engine.committed().participants().get(monster).huntLocks(),
+                "A three-star helper's hit sets the quarry's lock, and only the quarry is wary");
+    }
+
+    @Test void aStarrierQuarryIsNeverLengthenedByAWeakerHelper() {
+        var engine = deployed(NETHER, HumanThreat.NONE);
+        var death = new RoundDeath(monster, 1, 3, Optional.empty(), Optional.of(sword(killer)), true, Optional.empty(),
+                Optional.empty(), List.of(sword(killer)));
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(death), null));
+        assertEquals(Map.of(quarry, 60_000_000_000L), engine.committed().participants().get(monster).huntLocks());
+    }
+
+    @Test void aStarryKillCreditAloneAlsoShortensTheLock() {
+        var engine = deployed(HumanThreat.NONE, NETHER);
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(death(Optional.of(sword(killer)))), null));
+        var p = engine.committed().participants().get(monster);
+        assertEquals(Map.of(quarry, 60_000_000_000L), p.huntLocks());
         assertEquals(13, p.wallet().coins(), "A three-star killer pays thirteen");
+    }
+
+    @Test void aStaleLifeOrAMonsterAmongTheAssailantsDoesNotCount() {
+        var engine = deployed(HumanThreat.NONE, NETHER);
+        var oldLife = new CombatOrigin(round, UUID.randomUUID(), new CombatActor(killer, ParticipantRole.HUMAN_ACTIVE, 2, 0),
+                AttackKind.MELEE, Optional.empty(), List.of());
+        var death = new RoundDeath(monster, 1, 3, Optional.empty(), Optional.empty(), false, Optional.empty(),
+                Optional.empty(), List.of(oldLife));
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(death), null));
+        assertEquals(Map.of(quarry, LOCK), engine.committed().participants().get(monster).huntLocks());
     }
 
     @Test void anEnvironmentalDeathStillLocksTheQuarry() {
         var engine = deployed(HumanThreat.NONE, HumanThreat.NONE);
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
-                List.of(death(Optional.empty(), Optional.empty())), null));
+                List.of(death(Optional.empty())), null));
         var p = engine.committed().participants().get(monster);
         assertEquals(Map.of(quarry, LOCK), p.huntLocks());
         assertEquals(0, p.monsterCooldownNanos());
@@ -77,60 +119,56 @@ class HuntLockTest {
                 new PersonalHuntRequest(round, monster, 1, 3, MonsterRole.ZOMBIE, quarry, 1), 3));
     }
 
-    @Test void aLockedHumanCannotBeHuntedButOthersCanAtOnce() {
+    @Test void theLockedQuarryCannotBeHuntedButTheKillerCanAtOnce() {
         var engine = deployed(HumanThreat.NONE, HumanThreat.NONE);
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
-                List.of(death(Optional.of(sword(killer)), Optional.empty())), null));
-        for (UUID locked : List.of(quarry, killer)) {
-            var refused = assertThrows(Refusal.Exception.class, () -> engine.proposePersonalHunt(UUID.randomUUID(),
-                    new PersonalHuntRequest(round, monster, 1, 3, MonsterRole.ZOMBIE, locked, 1), 3));
-            assertEquals(Refusal.HUNT_LOCKED, refused.refusal());
-        }
+                List.of(death(Optional.of(sword(killer)))), null));
+        var refused = assertThrows(Refusal.Exception.class, () -> engine.proposePersonalHunt(UUID.randomUUID(),
+                new PersonalHuntRequest(round, monster, 1, 3, MonsterRole.ZOMBIE, quarry, 1), 3));
+        assertEquals(Refusal.HUNT_LOCKED, refused.refusal());
         accept(engine, engine.proposePersonalHunt(UUID.randomUUID(),
-                new PersonalHuntRequest(round, monster, 1, 3, MonsterRole.ZOMBIE, other, 1), 3));
+                new PersonalHuntRequest(round, monster, 1, 3, MonsterRole.ZOMBIE, killer, 1), 3));
         assertEquals(ParticipantRole.MONSTER_DEPLOYED, engine.committed().participants().get(monster).role());
     }
 
     @Test void theLockRunsWhileHuntingOthersAndIsForgottenWhenSpent() {
         var engine = deployed(HumanThreat.NONE, HumanThreat.NONE);
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
-                List.of(death(Optional.of(sword(killer)), Optional.empty())), null));
+                List.of(death(Optional.of(sword(killer)))), null));
         accept(engine, engine.proposePersonalHunt(UUID.randomUUID(),
                 new PersonalHuntRequest(round, monster, 1, 3, MonsterRole.ZOMBIE, other, 1), 3));
         now[0] = 30_000_000_000L;
-        assertEquals(90_000_000_000L, engine.view().participants().get(monster).huntLockNanos(killer));
+        assertEquals(90_000_000_000L, engine.view().participants().get(monster).huntLockNanos(quarry));
         now[0] = 121_000_000_000L;
         assertTrue(engine.view().participants().get(monster).huntLocks().isEmpty());
     }
 
-    @Test void aCreepersOwnBlastLocksItsQuarryButNotWhoeverHitItFirst() {
+    @Test void eachDefeatLocksOnlyThatSortiesQuarry() {
         var engine = deployed(HumanThreat.NONE, HumanThreat.NONE);
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
-                List.of(death(Optional.of(sword(killer)), Optional.of(new RoundDeath.Detonation(Optional.of(quarry), Optional.empty())))), null));
-        assertEquals(Map.of(quarry, LOCK), engine.committed().participants().get(monster).huntLocks());
-    }
-
-    @Test void aForcedBlastLocksTheQuarryAndTheIgniter() {
-        var engine = deployed(HumanThreat.NONE, HumanThreat.NONE);
-        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
-                List.of(death(Optional.empty(), Optional.of(new RoundDeath.Detonation(Optional.of(quarry), Optional.of(killer))))), null));
-        assertEquals(Map.of(quarry, LOCK, killer, LOCK), engine.committed().participants().get(monster).huntLocks(),
-                "The igniter is locked even when no kill credit names it");
-    }
-
-    @Test void aSecondDefeatRestartsTheLockWithoutStacking() {
-        var engine = deployed(HumanThreat.NONE, HumanThreat.NONE);
-        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
-                List.of(death(Optional.of(sword(killer)), Optional.empty())), null));
+                List.of(death(Optional.of(sword(killer)))), null));
         now[0] = 20_000_000_000L;
         accept(engine, engine.proposePersonalHunt(UUID.randomUUID(),
                 new PersonalHuntRequest(round, monster, 1, 3, MonsterRole.ZOMBIE, other, 1), 3));
         accept(engine, engine.proposeMonsterLanded(UUID.randomUUID(), round, monster, 1, 4));
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
                 List.of(new RoundDeath(monster, 1, 4, Optional.empty(), Optional.of(sword(killer)), true)), null));
-        assertEquals(LOCK, engine.committed().participants().get(monster).huntLockNanos(killer));
+        assertEquals(0, engine.committed().participants().get(monster).huntLockNanos(killer));
         assertEquals(LOCK, engine.committed().participants().get(monster).huntLockNanos(other));
         assertEquals(100_000_000_000L, engine.committed().participants().get(monster).huntLockNanos(quarry));
+    }
+
+    @Test void aSecondDefeatOnTheSameQuarryRestartsTheLockWithoutStacking() {
+        var engine = deployed(HumanThreat.NONE, HumanThreat.NONE);
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(death(Optional.empty())), null));
+        now[0] = 20_000_000_000L;
+        accept(engine, engine.proposeAdminHuntUnlock(UUID.randomUUID(), round, monster, quarry));
+        accept(engine, engine.proposePersonalHunt(UUID.randomUUID(),
+                new PersonalHuntRequest(round, monster, 1, 3, MonsterRole.ZOMBIE, quarry, 1), 3));
+        accept(engine, engine.proposeMonsterLanded(UUID.randomUUID(), round, monster, 1, 4));
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
+                List.of(new RoundDeath(monster, 1, 4, Optional.empty(), Optional.empty(), false)), null));
+        assertEquals(LOCK, engine.committed().participants().get(monster).huntLockNanos(quarry));
     }
 
     @Test void aHumansStarsCapTheMonstersOutOnIt() {
@@ -201,8 +239,8 @@ class HuntLockTest {
         assertEquals(60_000.0, tuned.forNewRound().combatValues().get("monster.deployCooldownMillis"), "An operator's own value is kept");
     }
 
-    private RoundDeath death(Optional<CombatOrigin> credit, Optional<RoundDeath.Detonation> detonation) {
-        return new RoundDeath(monster, 1, 3, Optional.empty(), credit, credit.isPresent(), Optional.empty(), detonation);
+    private RoundDeath death(Optional<CombatOrigin> credit) {
+        return new RoundDeath(monster, 1, 3, Optional.empty(), credit, credit.isPresent());
     }
 
     private CombatOrigin sword(UUID human) {

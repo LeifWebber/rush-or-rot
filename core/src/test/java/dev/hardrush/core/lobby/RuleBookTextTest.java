@@ -108,7 +108,7 @@ class RuleBookTextTest {
         var hardcore = pages(GameMode.HARDCORE);
         assertTrue(page(hardcore, "阵亡").contains("被怪物玩家杀死时，身上的东西和经验都不掉落"));
         var wary = page(hardcore, "提防与满员");
-        assertTrue(wary.contains("一星 120 秒，五星 30 秒") && wary.contains("返回营地不算") && wary.contains("满员时排队"), wary);
+        assertTrue(wary.contains("只有这次追的人类会提防它") && wary.contains("一星 120 秒，五星 30 秒") && wary.contains("几人合打按最高星算") && wary.contains("返回营地不算") && wary.contains("满员时排队"), wary);
         assertFalse(page(hardcore, "悬赏").contains("被怪物从营地追猎"), "Being hunted no longer scores");
         assertFalse(page(pages(GameMode.NORMAL), "阵亡").contains("怪物玩家"));
     }

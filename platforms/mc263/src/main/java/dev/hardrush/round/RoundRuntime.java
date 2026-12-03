@@ -437,6 +437,8 @@ public final class RoundRuntime {
             if (!(entity instanceof ServerPlayer player)) return;
             // Taken for every death, like the credit below, so that the next one never reads this one's.
             var epitaph = dev.hardrush.death.DeathNarration.takeEpitaph(player);
+            // Read before the credit, which forgets them: who else took part in a deployed monster's fall.
+            var assailants = CombatRuntime.assailants(player.level(), player);
             // Resolved for every death so that the next body never inherits this one's memory.
             var killCredit = CombatRuntime.killCredit(player.level(), player, source);
             var session = SESSIONS.get(player.level().getServer());
@@ -471,7 +473,7 @@ public final class RoundRuntime {
                 boolean reported = dev.hardrush.lobby.CampArrivals.report(player.level().getServer(), report);
                 boolean captured = session.captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(),
                         participant.monsterDeploymentSequence(), CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
-                        false, drop, Optional.empty(), trophy);
+                        false, drop, trophy);
                 if (reported && !captured) dev.hardrush.lobby.CampArrivals.withdraw(player.level().getServer(), report);
                 drop.ifPresent(spot -> dev.hardrush.revival.TotemDrops.captured(player, round.roundId(), spot.token(), captured));
                 // A monster back in the camp learns what its cloud or slimes did; the totem would otherwise come from nowhere.
@@ -484,15 +486,9 @@ public final class RoundRuntime {
                     && RoundWorldBundle.owns(player.level())) {
                 var profiles = PROFILES.get(player.level().getServer());
                 if (profiles != null) profiles.holdDeath(player);
-                // A creeper spent in its own blast locks the human it was sent after (docs/plan/击败锁定与怪物平衡.md §1).
-                var detonation = dev.hardrush.monster.MonsterCreeper.detonating(player)
-                        ? Optional.of(new dev.hardrush.core.round.RoundDeath.Detonation(
-                                dev.hardrush.hunt.HuntBossBars.hunted(player, round).map(dev.hardrush.hunt.HuntBossBars.Hunted::target),
-                                dev.hardrush.monster.MonsterCreeper.litBy(player)))
-                        : Optional.<dev.hardrush.core.round.RoundDeath.Detonation>empty();
                 session.captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(), participant.monsterDeploymentSequence(),
                         CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
-                        dev.hardrush.monster.MonsterRoles.recentlyHurtByOtherPlayer(player), Optional.empty(), detonation);
+                        dev.hardrush.monster.MonsterRoles.recentlyHurtByOtherPlayer(player), Optional.empty(), Optional.empty(), assailants);
             }
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
