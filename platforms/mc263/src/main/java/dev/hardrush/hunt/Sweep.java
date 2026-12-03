@@ -49,7 +49,7 @@ final class Sweep {
     /** Whether the search's previous land sweep walked somewhere (the first sweep counts as if it had). */
     final boolean walkedBefore;
     /**
-     * The horseman the hunter lands as at a spot, judged spot by spot as its landing will judge it
+     * The rider form the hunter lands as at a spot, judged spot by spot as its landing will judge it
      * ({@link SafeDeployment.Search#cavalry}); null on foot, wherever it lands.
      */
     private final java.util.function.Function<Vec3, dev.hardrush.monster.MonsterForm> cavalry;
@@ -71,26 +71,32 @@ final class Sweep {
 
     /** This sweep as it stands, for a hunter on foot: same quarry, humans, region and explored space. */
     Sweep afoot() { return new Sweep(this); }
-    private Sweep(Sweep horse) {
-        level = horse.level; player = horse.player; kind = horse.kind; quarry = horse.quarry; humans = horse.humans;
-        random = horse.random; clock = horse.clock; walker = horse.walker; judged = horse.judged; walkedBefore = horse.walkedBefore;
-        region = horse.region; goal = horse.goal; lair = horse.lair; space = horse.space;
+    private Sweep(Sweep mounted) {
+        level = mounted.level; player = mounted.player; kind = mounted.kind; quarry = mounted.quarry; humans = mounted.humans;
+        random = mounted.random; clock = mounted.clock; walker = mounted.walker; judged = mounted.judged; walkedBefore = mounted.walkedBefore;
+        region = mounted.region; goal = mounted.goal; lair = mounted.lair; space = mounted.space;
         cavalry = null;
     }
 
     /** Whether this sweep looks only for landings on a mount. */
     boolean mounted() { return cavalry != null; }
-    /** The horseman the hunter lands as at {@code point}, with room for its mount or not; null on foot. */
+    /** The rider form the hunter lands as at {@code point}, with room for its mount or not; null on foot. */
     dev.hardrush.monster.MonsterForm horseman(Vec3 point) { return cavalry == null ? null : cavalry.apply(point); }
     /**
-     * Whether the hunter fits at {@code point} as it lands there: a sweep on foot asks for its body only; a mounted one
-     * takes only spots where it lands as a horseman, with room for that horseman's mount and riders
+     * Whether the hunter fits at {@code point} on dry land as it lands there: a sweep on foot asks for its body only; a
+     * mounted one takes only spots where it lands as a rider, with room for that rider's mount and riders
      * ({@link SafeDeployment#canDeployAt(ServerLevel, ServerPlayer, Vec3, dev.hardrush.monster.MonsterForm)}).
      */
     boolean fits(Vec3 point) {
         if (cavalry == null) return SafeDeployment.canDeployAt(level, player, point);
         var horseman = cavalry.apply(point);
         return horseman != null && SafeDeployment.canDeployAt(level, player, point, horseman);
+    }
+    /** {@link #fits} under water ({@link SafeDeployment#canSubmergeAt(ServerLevel, ServerPlayer, Vec3, dev.hardrush.monster.MonsterForm)}). */
+    boolean submerges(Vec3 point) {
+        if (cavalry == null) return SafeDeployment.canSubmergeAt(level, player, point);
+        var rider = cavalry.apply(point);
+        return rider != null && SafeDeployment.canSubmergeAt(level, player, point, rider);
     }
 
     /** All active humans in this dimension, as of the current tick. */

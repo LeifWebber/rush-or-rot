@@ -212,7 +212,7 @@ final class WorkshopToolSteps {
                         marker.discard();
                     }
                     checkNot(test, s.assembly.isEmpty(), "The camp has assembly markers");
-                    check(test, workshop(f).publish(f.a.player, "draft1").isPresent(), "2-level operators cannot publish");
+                    check(test, workshop(f).publish(f.a.player, "draft1").isPresent(), "Builders who are no workshop administrators cannot publish");
                     op(f, f.a, PermissionLevel.OWNERS);
                     check(test, workshop(f).publish(f.a.player, "draft1").isEmpty(), "Publishing starts");
                 })

@@ -132,8 +132,9 @@ public final class MonsterCompanions {
 
     static final String BABY_EGG = "baby_egg", ADULT_EGG = "adult_egg";
     /**
-     * A zombie-line horseman's egg (docs/plan/骑兵形态.md §6): its mount's spawn egg, carrying its body with an iron spear
-     * (and its pillion rider behind); which horseman it lets out, its item tells ({@link #enlisting}).
+     * A zombie-line rider's squad egg (docs/plan/骑兵形态.md §6, §7, docs/plan/溺尸骑兵.md §4): a zombie horse carrying a
+     * zombie with an iron spear, a camel husk carrying a husk with an iron spear and a parched behind, or a zombie
+     * nautilus carrying a drowned with a trident ({@link MonsterForm#squad}).
      */
     static final String HORSEMAN_EGG = "horseman_egg";
     /** A hatched drowned gets a trident one time in this many, besides vanilla's own spawn-equipment roll. */
@@ -153,25 +154,13 @@ public final class MonsterCompanions {
         return MonsterItems.bind(player, stack, baby ? BABY_EGG : ADULT_EGG);
     }
 
-    /**
-     * {@code horseman}'s egg, a zombie-line horseman form: it lets out its mount carrying its spear-armed body (and its
-     * pillion rider), every one a companion. It looks like the mount's own spawn egg and is called after the horseman.
-     */
-    public static ItemStack horsemanEgg(ServerPlayer player, MonsterForm horseman) {
-        if (horseman.mount() == null || horseman.egg == null) throw new IllegalArgumentException("No horseman egg for " + horseman);
-        var item = net.minecraft.world.item.SpawnEggItem.byId(horseman.mount()).orElseThrow().value();
-        var stack = dev.hardrush.notice.ItemText.name(new ItemStack(item), horseman.label);
-        var pillion = horseman.pillion() == null ? null : MonsterForm.of(horseman.pillion());
-        var carried = horseman.mountLabel() + "驮着手持铁矛的" + horseman.body().label + (pillion == null ? "" : "，后座坐着" + pillion.label);
-        dev.hardrush.notice.ItemText.lore(stack, EGG_USAGE, carried + " · 本次出击结束时消失");
+    /** {@code form}'s squad egg: it lets out a native rider of its kind on its mount, both companions. */
+    public static ItemStack horsemanEgg(ServerPlayer player, MonsterForm form) {
+        var squad = form.squad();
+        if (squad == null) throw new IllegalArgumentException("No squad egg for " + form);
+        var stack = dev.hardrush.notice.ItemText.name(new ItemStack(squad.egg()), form.label);
+        dev.hardrush.notice.ItemText.lore(stack, EGG_USAGE, squad.description() + " · 本次出击结束时消失");
         return MonsterItems.bind(player, stack, HORSEMAN_EGG);
-    }
-
-    /** The horseman whose egg {@code stack} looks like ({@link #horsemanEgg}), or null. */
-    static MonsterForm enlisting(ItemStack stack) {
-        for (var form : MonsterForm.values())
-            if (form.mount() != null && form.egg != null && net.minecraft.world.item.SpawnEggItem.spawnsEntity(stack, form.mount())) return form;
-        return null;
     }
 
     /** The role's spawn eggs' usage, also the first line of their description. */
@@ -303,14 +292,15 @@ public final class MonsterCompanions {
     }
 
     /**
-     * A horseman egg lets out what a monster box's 僵尸骑兵 does ({@link MonsterBox#horseman}), every one its owner's
-     * companion; checked like a native egg's zombie, the mount must fit where it lands. No egg folds back from it.
+     * A squad egg lets out its rider form's native rider on its mount ({@link MonsterBox#squad}), as a monster box's
+     * 僵尸骑兵 does, both its owner's companions; checked like a native egg's zombie, the mount must fit where it
+     * lands. No egg folds back from it.
      */
     private static boolean spawnHorseman(ServerPlayer player, ItemStack stack, Landing landing) {
         var level = player.level();
-        var horseman = enlisting(stack);
-        if (horseman == null || !landable(player, landing)) return false;
-        var horse = MonsterBox.horseman(player, landing, horseman);
+        var form = MonsterForm.enlisting(stack);
+        if (form == null || !landable(player, landing)) return false;
+        var horse = MonsterBox.squad(player, landing, form);
         if (horse == null) return false;
         if (!safeBox(level, horse, horse.getBoundingBox())) { horse.getSelfAndPassengers().forEach(Entity::discard); return false; }
         if (MonsterBox.letOut(player, horse) == null) return false;

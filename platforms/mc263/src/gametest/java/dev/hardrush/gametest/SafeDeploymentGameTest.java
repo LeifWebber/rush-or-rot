@@ -181,9 +181,9 @@ public final class SafeDeploymentGameTest {
         test.assertTrue(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point, horse), "A three-block roof takes the rider too");
 
         // Who lands on a horse is the landing's own rule (MonsterHabitat via MonsterRoles.landingHorseman).
-        var riding = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, true, java.util.Set.of());
-        var nether = new dev.hardrush.monster.MonsterHabitat.Site(false, true, false, true, true, java.util.Set.of());
-        var onFoot = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, false, java.util.Set.of());
+        var riding = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, java.util.Set.of());
+        var nether = new dev.hardrush.monster.MonsterHabitat.Site(false, true, false, true, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, java.util.Set.of());
+        var onFoot = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, dev.hardrush.monster.MonsterHabitat.Travel.AFOOT, java.util.Set.of());
         test.assertValueEqual(dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE, riding, false), horse,
                 "A zombie set out after a rider lands on a zombie horse");
         test.assertValueEqual(dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.SKELETON, riding, false),
@@ -279,7 +279,7 @@ public final class SafeDeploymentGameTest {
 
             net.minecraft.server.commands.FillBiomeCommand.fill(level, from, to, level.registryAccess()
                     .lookupOrThrow(net.minecraft.core.registries.Registries.BIOME).getOrThrow(net.minecraft.world.level.biome.Biomes.DESERT));
-            var site = dev.hardrush.monster.MonsterHabitat.at(level, BlockPos.containing(plains.position()), false, true);
+            var site = dev.hardrush.monster.MonsterHabitat.at(level, BlockPos.containing(plains.position()), false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
             test.assertValueEqual(dev.hardrush.monster.MonsterHabitat.sortie(dev.hardrush.monster.MonsterForm.ZOMBIE, site),
                     dev.hardrush.monster.MonsterForm.HUSK_HORSEMAN, "Painted, the alley is open desert, where a husk horseman lands");
             test.assertFalse(SafeDeployment.canDeployAt(level, fixture.hunter, plains.position(), dev.hardrush.monster.MonsterForm.HUSK_HORSEMAN),
@@ -330,13 +330,13 @@ public final class SafeDeploymentGameTest {
         .thenExecute(() -> {
             try (var ignored = fixture.empty()) {
                 var inAlley = dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE,
-                        dev.hardrush.monster.MonsterHabitat.at(level, BlockPos.containing(alley), false, true), false);
+                        dev.hardrush.monster.MonsterHabitat.at(level, BlockPos.containing(alley), false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING), false);
                 test.assertTrue(inAlley == huskHorseman, "In the open alley a zombie after a rider would land as a husk horseman: " + inAlley);
                 test.assertFalse(SafeDeployment.canDeployAt(level, fixture.hunter, alley, huskHorseman), "with no room for its camel husk and parched");
                 test.assertTrue(SafeDeployment.canDeployAt(level, fixture.hunter, alley, zombieHorseman),
                         "where a zombie horse would fit, which the site does not give it");
                 var inShade = dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE,
-                        dev.hardrush.monster.MonsterHabitat.at(level, BlockPos.containing(shade), false, true), false);
+                        dev.hardrush.monster.MonsterHabitat.at(level, BlockPos.containing(shade), false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING), false);
                 test.assertTrue(inShade == zombieHorseman, "In the shade it would land as a zombie horseman: " + inShade);
                 test.assertTrue(SafeDeployment.canDeployAt(level, fixture.hunter, shade, zombieHorseman), "whose zombie horse the yard holds");
 
@@ -350,7 +350,7 @@ public final class SafeDeploymentGameTest {
                 test.assertTrue(found.position().x >= fixture.target.x + 3.5 && !level.canSeeSky(spot),
                         "in the shade of the yard, never in the open alley: " + found.position());
                 var atSpot = dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE,
-                        dev.hardrush.monster.MonsterHabitat.at(level, spot, false, true), false);
+                        dev.hardrush.monster.MonsterHabitat.at(level, spot, false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING), false);
                 test.assertTrue(atSpot == zombieHorseman, "the very horseman that spot's own site makes: " + atSpot);
                 test.assertTrue(SafeDeployment.canDeployAt(level, fixture.hunter, found.position(), zombieHorseman), "and holds");
                 test.assertTrue(clock.get() < SafeDeployment.FALLBACK_AFTER_NANOS, "in the first sweep, without waiting for a fallback");
@@ -654,6 +654,47 @@ public final class SafeDeploymentGameTest {
                 test.assertValueEqual(waiting.status(), SafeDeployment.Status.FAILED, kind + " waits for the quarry to land instead of the shore");
                 test.assertValueEqual(waiting.candidates(), 0, kind + " inspects nothing at sea");
             }
+        }
+        test.succeed();
+    }
+
+    /**
+     * docs/plan/溺尸骑兵.md §1: a zombie after a quarry under sail rises ahead of it with room for its nautilus and itself
+     * on top, three blocks of body under two of water; shallower water lets it rise on foot instead, as a drowned.
+     */
+    @GameTest(maxTicks=400)
+    public void underSailAZombieRisesAheadWithRoomForItsNautilusOrElseOnFoot(GameTestHelper test) {
+        var fixture = new Fixture(test, test.getLevel(), 238, SEA, SEARCH_REACH);
+        try (var ignored = fixture.empty()) {
+            fixture.sea(36, 12, 40);
+            var sailor = SafeDeployment.Quarry.afloat(fixture.target, new Vec3(8, 0, 0), true);
+            var clock = new AtomicLong();
+            var search = fixture.search(MonsterRole.ZOMBIE, sailor, List.of(fixture.target), clock);
+            var rider = complete(search, clock);
+            test.assertValueEqual(rider.status(), SafeDeployment.Status.FOUND, "A quarry under sail is met ahead");
+            test.assertTrue(rider.submerged() && rider.horseman() == dev.hardrush.monster.MonsterForm.DROWNED_RIDER,
+                    "under water, with room for the nautilus: " + rider);
+            var ahead = rider.position().subtract(fixture.target).multiply(1, 0, 1);
+            test.assertTrue(ahead.length() >= 15 && ahead.length() <= 29 && ahead.normalize().dot(new Vec3(1, 0, 0)) >= .65,
+                    "On its course, sixteen to twenty-eight blocks ahead: " + ahead);
+            test.assertTrue(SafeDeployment.canSubmergeAt(fixture.level, fixture.hunter, rider.position(), dev.hardrush.monster.MonsterForm.DROWNED_RIDER),
+                    "The nautilus, its rider and two blocks above are water");
+            test.assertTrue(search.revalidate(), "Unchanged water passes departure revalidation");
+            for (var kind : List.of(MonsterRole.SKELETON, MonsterRole.CREEPER)) {
+                var waitClock = new AtomicLong();
+                test.assertValueEqual(complete(fixture.search(kind, sailor, List.of(fixture.target), waitClock), waitClock).status(),
+                        SafeDeployment.Status.FAILED, kind + " still waits for the quarry to land");
+            }
+
+            // Four blocks of water hold a drowned under two of cover, but not a rider on its nautilus.
+            fixture.sea(36, 4, 40);
+            var shallowClock = new AtomicLong();
+            var shallow = complete(fixture.search(MonsterRole.ZOMBIE, sailor, List.of(fixture.target), shallowClock), shallowClock);
+            test.assertValueEqual(shallow.status(), SafeDeployment.Status.FOUND, "Shallow water still lets a zombie rise");
+            test.assertTrue(shallow.submerged() && !shallow.mounted(), "on foot, as a drowned: " + shallow);
+            test.assertTrue(SafeDeployment.canSubmergeAt(fixture.level, fixture.hunter, shallow.position()), "The body and its cover are water");
+            test.assertFalse(SafeDeployment.canSubmergeAt(fixture.level, fixture.hunter, shallow.position(), dev.hardrush.monster.MonsterForm.DROWNED_RIDER),
+                    "where no nautilus fits");
         }
         test.succeed();
     }

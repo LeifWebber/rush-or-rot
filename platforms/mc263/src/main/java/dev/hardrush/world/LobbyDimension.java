@@ -25,7 +25,9 @@ import xyz.nucleoid.fantasy.util.VoidChunkGenerator;
 /**
  * The persistent void dimensions lobbies live in (design 10.1): an installed lobby in {@code hardrush:lobby_<seq>}, each
  * install a new one, and a workshop draft in {@code hardrush:workshop_<draftId>}. Both use the same void configuration;
- * nothing in them is generated. Only {@code LobbyWorld.isLobby} makes one of them a protected level.
+ * nothing in them is generated. Only {@code LobbyWorld.isLobby} makes one of them a protected level. A draft is a
+ * {@link DraftLevel}, with weather, clocks, difficulty and game rules of its own (issue 145); lobbies and temporary
+ * dimensions keep the shared ones as before.
  */
 public final class LobbyDimension {
     public static final String NAMESPACE = "hardrush";
@@ -80,12 +82,17 @@ public final class LobbyDimension {
     /**
      * Opens (creating if needed) a void lobby or workshop dimension. Plains biome, flat sky ({@code setFlat}: low ground would
      * otherwise darken the sky), peaceful, no mob spawning, frozen time and weather, no random ticks (grass under the
-     * camp's posts would decay to dirt) and no nether portals.
+     * camp's posts would decay to dirt) and no nether portals. A workshop draft starts that way and its builders may
+     * change it ({@link DraftLevel}).
      */
     public static RuntimeLevelHandle open(MinecraftServer server, ResourceKey<Level> key) {
         var existing = server.getLevel(key);
         if (existing != null && !(existing instanceof LobbyLevel)) throw new IllegalStateException("大厅／工坊维度已被其他世界占用：" + key.identifier());
-        return Fantasy.get(server).getOrOpenPersistentLevel(key.identifier(), config(server));
+        boolean draft = key.identifier().getNamespace().equals(NAMESPACE) && workshopDraft(key.identifier().getPath()).isPresent();
+        // A draft's wither, dragon or end portal must not sound across the whole server (globalLevelEvent).
+        var config = draft ? config(server).setGameRule(GameRules.ADVANCE_TIME, false).setGameRule(GameRules.GLOBAL_SOUND_EVENTS, false)
+                .setLevelConstructor(DraftLevel::new) : config(server);
+        return Fantasy.get(server).getOrOpenPersistentLevel(key.identifier(), config);
     }
 
     /**
@@ -111,7 +118,8 @@ public final class LobbyDimension {
         if (level instanceof LobbyLevel lobby) lobby.spawn = spawn.immutable();
     }
 
-    private static final class LobbyLevel extends RuntimeLevel {
+    /** A lobby, draft or temporary dimension: where vanilla respawns and joins land. */
+    static class LobbyLevel extends RuntimeLevel {
         private BlockPos spawn;
         LobbyLevel(MinecraftServer server, ResourceKey<Level> key, RuntimeLevelConfig config, Style style) {
             super(server, key, config, style);

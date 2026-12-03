@@ -1,5 +1,6 @@
 package dev.hardrush.admin;
 
+import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.core.admin.AdminText;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.hunt.LateShelter;
@@ -335,11 +336,11 @@ public final class AdminPanel {
     }
 
     private static boolean admin(ServerPlayer player) {
-        return Commands.hasPermission(Commands.LEVEL_ADMINS).test(player.createCommandSourceStack());
+        return HardRushPermissions.isRealOp(player, HardRushPermissions.OP_ADMIN);
     }
 
     private static boolean owner(ServerPlayer player) {
-        return Commands.hasPermission(Commands.LEVEL_OWNERS).test(player.createCommandSourceStack());
+        return HardRushPermissions.isRealOp(player, HardRushPermissions.OP_OWNER);
     }
 
     private static boolean timed(RoundPhase phase) {

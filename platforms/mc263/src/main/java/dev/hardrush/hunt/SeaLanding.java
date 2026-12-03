@@ -16,7 +16,9 @@ import net.minecraft.world.phys.Vec3;
 /**
  * A landing under water near a quarry out at sea, where a zombie rises as a drowned: anywhere around a drifting quarry,
  * or on the course of a cruising one, far enough ahead that the boat is still coming when the drowned rises. Only a
- * zombie: everyone else waits until it lands, and then the land rules put the monster on the shore.
+ * zombie: everyone else waits until it lands, and then the land rules put the monster on the shore. A hunter that would
+ * rise on a mount ({@link Sweep#horseman}: a drowned rider after a quarry under sail) needs the water to hold the mount
+ * and itself on top.
  */
 final class SeaLanding implements LandingStrategy {
     private final ServerLevel level;
@@ -55,7 +57,7 @@ final class SeaLanding implements LandingStrategy {
         int radius = candidate.ahead ? SafeDeployment.AHEAD_RADIUS : SafeDeployment.SEA_RADIUS;
         return SafeDeployment.allowed(level, candidate.point, target, humans, radius + 4,
                 SafeDeployment.MIN_HUMAN_DISTANCE)
-                && SafeDeployment.canSubmergeAt(level, player, candidate.point);
+                && SafeDeployment.canSubmergeAt(level, player, candidate.point, horseman);
     }
 
     /** The {@linkplain AheadColumns columns ahead} of the quarry's cruise. */
@@ -67,7 +69,7 @@ final class SeaLanding implements LandingStrategy {
         });
     }
 
-    /** The shallowest spot in this column where a whole body, and two more blocks above it, sit in water. */
+    /** The shallowest spot in this column where a whole body (on its mount), and two more blocks above it, sit in water. */
     private void water(Sweep sweep, List<Candidate> list, Set<BlockPos> seen, double angle, double radius) {
         water(sweep, list, seen, angle, radius, SafeDeployment.SEA_RADIUS);
     }
@@ -78,12 +80,17 @@ final class SeaLanding implements LandingStrategy {
         int z = Mth.floor(quarry.position().z + Math.sin(angle) * radius);
         if (level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null) return;
         int qy = Mth.floor(quarry.position().y);
+        // Blocks the body takes: two for a player standing, three for a rider on a nautilus. The rider the column makes
+        // is asked once, at the quarry's depth: out at sea it hangs on the quarry, not the spot, and the spot found is
+        // judged again with its own (Sweep#submerges).
+        var rider = sweep.horseman(Vec3.atBottomCenterOf(new BlockPos(x, qy, z)));
+        int body = rider == null ? 2 : Mth.ceil(SafeDeployment.mounted(player, rider, Vec3.ZERO).maxY);
         var cursor = new BlockPos.MutableBlockPos();
-        for (int y = Math.min(qy, level.getMaxY() - SafeDeployment.SEA_COVER - 3); y >= Math.max(qy - 24, level.getMinY() + 1); y--) {
+        for (int y = Math.min(qy, level.getMaxY() - SafeDeployment.SEA_COVER - body - 1); y >= Math.max(qy - 24, level.getMinY() + 1); y--) {
             boolean covered = true;
-            for (int dy = 0; dy < 2 + SafeDeployment.SEA_COVER && covered; dy++) {
+            for (int dy = 0; dy < body + SafeDeployment.SEA_COVER && covered; dy++) {
                 cursor.set(x, y + dy, z);
-                covered = level.getFluidState(cursor).is(FluidTags.WATER) && (dy >= 2 || sweep.empty(cursor));
+                covered = level.getFluidState(cursor).is(FluidTags.WATER) && (dy >= body || sweep.empty(cursor));
             }
             if (covered) { sweep.offer(list, seen, Vec3.atBottomCenterOf(new BlockPos(x, y, z)), false, limit); return; }
         }
@@ -92,7 +99,7 @@ final class SeaLanding implements LandingStrategy {
     private void judge(Sweep sweep, Candidate candidate) {
         // Open water between them: a drowned swims straight, so the line of sight stands in for a path.
         var eye = candidate.point.add(0, player.getEyeHeight(), 0);
-        if (!SafeDeployment.canSubmergeAt(level, player, candidate.point)) return;
+        if (!sweep.submerges(candidate.point)) return;
         sweep.judged();
         if (!sweep.clear(eye, sweep.quarry.eye())) return;
         candidate.landing = SafeDeployment.Landing.SEA;

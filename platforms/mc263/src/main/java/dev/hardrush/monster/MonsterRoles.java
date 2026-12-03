@@ -179,17 +179,17 @@ public final class MonsterRoles {
      * the form the landing site gives ({@link MonsterHabitat}), never first as its base form and then again: each bind
      * swaps the disguise and sends the skin and player info anew.
      * @param submerged the landing is under water ({@code SafeDeployment.Result.submerged()})
-     * @param mounted the quarry rides a live mount on land ({@code SafeDeployment.riding}) and the landing has room for a
-     *        horse ({@code SafeDeployment.Result.mounted()}): the body lands as a horseman
+     * @param travel how the quarry gets away ({@code SafeDeployment.travel}), {@code AFOOT} unless the landing has room
+     *        for a mount ({@code SafeDeployment.Result.mounted()}): on a mount, the body lands as a rider that keeps up
      * @return whether the body landed as a variant rather than its role's base form: a parked variant landing as the
      *         base form again is told nothing of it
      */
-    public static boolean deploy(ServerPlayer player, String requested, boolean submerged, boolean mounted) {
-        var site = player.level() instanceof ServerLevel level ? MonsterHabitat.at(level, player.blockPosition(), submerged, mounted) : null;
+    public static boolean deploy(ServerPlayer player, String requested, boolean submerged, MonsterHabitat.Travel travel) {
+        var site = player.level() instanceof ServerLevel level ? MonsterHabitat.at(level, player.blockPosition(), submerged, travel) : null;
         var selected = select(player, requested, site);
         if (selected.bound()) return selected.turned();
         // Already in the role (nothing was selected): the landing still decides its body.
-        settle(player, submerged, mounted);
+        settle(player, submerged, travel);
         var form = currentForm(player);
         return form != null && !form.base;
     }
@@ -369,21 +369,22 @@ public final class MonsterRoles {
     }
 
     /**
-     * A body that just landed as a horseman (bound already): its mount comes out under it (with its pillion rider, if it
-     * has one), and a zombie-line horseman's own adult eggs turn into its horseman eggs (docs/plan/骑兵形态.md §4, §6).
+     * A body that just landed as a rider (bound already): its mount comes out under it (with its pillion rider, if it
+     * has one), and a zombie-line rider's own adult eggs turn into its squad's eggs (docs/plan/骑兵形态.md §4, §6).
      * Gear is the form's own business ({@link #formGear}).
      */
     private static void mountUp(ServerPlayer player, Role role) {
         if (role.form.mount() == null) return;
         MonsterMounts.summon(player, role.form);
-        if (role.form.egg != null) enlistHorsemen(player, MonsterRoundRuntime.sortieKit(player), role.form);
+        if (role.form.squad() != null) enlistHorsemen(player, role.form, MonsterRoundRuntime.sortieKit(player));
     }
 
     /**
-     * Half the body's own adult eggs, rounded up, turn into {@code horseman}'s eggs; the other half are gone. Bought adult eggs and
-     * every baby egg stay as they are ({@link #ownAdultEggs}). A body with no place for the new stack keeps its eggs.
+     * Half the body's own adult eggs, rounded up, turn into {@code rider}'s squad eggs (horseman eggs); the other half
+     * are gone. Bought adult eggs and every baby egg stay as they are ({@link #ownAdultEggs}). A body with no place for
+     * the new stack keeps its eggs.
      */
-    static void enlistHorsemen(ServerPlayer player, dev.hardrush.core.round.MonsterWallet kit, MonsterForm horseman) {
+    static void enlistHorsemen(ServerPlayer player, MonsterForm rider, dev.hardrush.core.round.MonsterWallet kit) {
         var places = stash(player);
         int held = 0;
         for (var place : places) if (MonsterItems.matches(player, place.get(), MonsterCompanions.ADULT_EGG)) held += place.get().getCount();
@@ -410,7 +411,7 @@ public final class MonsterRoles {
             left -= taken;
             if (taken == stack.getCount()) place.set(ItemStack.EMPTY); else stack.shrink(taken);
         }
-        var horsemen = MonsterCompanions.horsemanEgg(player, horseman).copyWithCount((own + 1) / 2);
+        var horsemen = MonsterCompanions.horsemanEgg(player, rider).copyWithCount((own + 1) / 2);
         if (emptied != null) emptied.set(horsemen); else player.getInventory().setItem(free, horsemen);
     }
 
@@ -780,28 +781,30 @@ public final class MonsterRoles {
      * using, so a form weapon goes straight into its hand. A body that already is the right form keeps it, and
      * one that parked without its gear takes it now; a horseman's live mount comes along.
      * @param submerged the landing is under water ({@code SafeDeployment.Result.submerged()})
-     * @param mounted the quarry rides a live mount on land ({@code SafeDeployment.riding}) and the landing has room for a
-     *        horse ({@code SafeDeployment.Result.mounted()}): only then does a body turn into a horseman
+     * @param travel how the quarry gets away ({@code SafeDeployment.travel}), {@code AFOOT} unless the landing has room
+     *        for a mount ({@code SafeDeployment.Result.mounted()}): only then does a body turn into a rider
      * @return whether the body changed form
      */
-    public static boolean settle(ServerPlayer player, boolean submerged, boolean mounted) { return settle(player, submerged, mounted, false); }
-    /**
-     * {@link #settle(ServerPlayer, boolean, boolean)} for a sortie's landing ({@link MonsterHabitat#sortie}) or, with
-     * {@code retrack}, a retrack's ({@link MonsterHabitat#retrack}). The landing has room for a horse.
-     */
-    public static boolean settle(ServerPlayer player, boolean submerged, boolean mounted, boolean retrack) {
-        return settle(player, submerged, mounted, retrack, true);
+    public static boolean settle(ServerPlayer player, boolean submerged, MonsterHabitat.Travel travel) {
+        return settle(player, submerged, travel, false);
     }
     /**
-     * {@link #settle(ServerPlayer, boolean, boolean, boolean)}; {@code stable}: the landing was chosen with room for the
-     * hunter's horse ({@code SafeDeployment.Result.mounted()}). Without it a horseman landing there leaves its live
-     * horse where it was, still its own, and stays a horseman on foot (docs/plan/骑兵形态.md §4); the next landing
-     * with room brings the horse along again.
+     * {@link #settle(ServerPlayer, boolean, MonsterHabitat.Travel)} for a sortie's landing ({@link MonsterHabitat#sortie})
+     * or, with {@code retrack}, a retrack's ({@link MonsterHabitat#retrack}). The landing has room for a mount.
      */
-    public static boolean settle(ServerPlayer player, boolean submerged, boolean mounted, boolean retrack, boolean stable) {
+    public static boolean settle(ServerPlayer player, boolean submerged, MonsterHabitat.Travel travel, boolean retrack) {
+        return settle(player, submerged, travel, retrack, true);
+    }
+    /**
+     * {@link #settle(ServerPlayer, boolean, MonsterHabitat.Travel, boolean)}; {@code stable}: the landing was chosen with
+     * room for the hunter's mount ({@code SafeDeployment.Result.mounted()}). Without it a rider landing there leaves its
+     * live mount where it was, still its own, and stays a rider on foot (docs/plan/骑兵形态.md §4); the next landing
+     * with room brings the mount along again.
+     */
+    public static boolean settle(ServerPlayer player, boolean submerged, MonsterHabitat.Travel travel, boolean retrack, boolean stable) {
         var role = ROLES.get(player.getUUID());
         if (role == null || !(player.level() instanceof ServerLevel level)) return false;
-        var site = MonsterHabitat.at(level, player.blockPosition(), submerged, mounted);
+        var site = MonsterHabitat.at(level, player.blockPosition(), submerged, travel);
         var form = landing(role.form, site, retrack);
         if (form != role.form) { convert(player, form, true); return true; }
         if (form.gear != null) { formGear(player, form, true); repairLoadout(player); }
@@ -814,10 +817,10 @@ public final class MonsterRoles {
         return retrack ? MonsterHabitat.retrack(current, site) : MonsterHabitat.sortie(current, site);
     }
     /**
-     * The horseman form {@code player} would land as at {@code site} with its {@linkplain MonsterForm#mount mount} (and
+     * The rider form {@code player} would land as at {@code site} with its {@linkplain MonsterForm#mount mount} (and
      * the {@linkplain MonsterForm#pillion rider behind it}) under it, exactly as {@link #deploy} and {@link #settle} will
      * decide it there; null when it would land on foot. A sortie lands as whatever the site makes of the role's base
-     * form; a retrack keeps the form it is, and an existing horseman only brings its horse along while that still lives
+     * form; a retrack keeps the form it is, and an existing rider only brings its mount along while that still lives
      * ({@link MonsterMounts#follow}).
      */
     public static MonsterForm landingHorseman(ServerPlayer player, dev.hardrush.core.round.MonsterRole kind,
@@ -835,25 +838,26 @@ public final class MonsterRoles {
         var role = ROLES.get(player.getUUID());
         if (role == null || role.form.role != form.role || role.form == form) return;
         var turning = role.form.conversion();
-        boolean horseman = role.form.mount() != null;
+        boolean rider = role.form.mount() != null;
         stopActions(player); role.form = form; role.exposure = 0; role.conversion = -1;
         // Out of the saddle for good: the mount leaves with the form (docs/plan/骑兵形态.md §4).
-        if (horseman) MonsterMounts.dismiss(player);
+        if (rider) MonsterMounts.dismiss(player);
         dropForeignGear(player, form);
         float health = player.getHealth();
         bind(player, role, false); player.setHealth(Math.min(health, player.getMaxHealth()));
         if (form.egg != null) {
-            // The eggs follow the species: a drowned hatches drowned. A horseman's eggs are adult eggs again, one for one.
+            // The eggs follow the species: a drowned hatches drowned. A rider's squad eggs are adult eggs again, one for
+            // one, whatever the body turns into: a new rider form enlists its own afresh (mountUp).
             for (var place : stash(player)) {
                 var old = place.get();
                 boolean baby = MonsterItems.matches(player, old, MonsterCompanions.BABY_EGG);
-                boolean enlisted = form.mount() == null && MonsterItems.matches(player, old, MonsterCompanions.HORSEMAN_EGG);
+                boolean enlisted = MonsterItems.matches(player, old, MonsterCompanions.HORSEMAN_EGG);
                 if (baby || enlisted || MonsterItems.matches(player, old, MonsterCompanions.ADULT_EGG))
                     place.set(MonsterCompanions.egg(player, baby, form).copyWithCount(old.getCount()));
             }
         }
         formGear(player, form, risen);
-        // Only a landing makes a horseman: the mount comes out under the body just bound.
+        // Only a landing makes a rider: the mount comes out under the body just bound.
         if (risen) mountUp(player, role);
         if (!risen && turning != null && turning.into() == form) {
             player.level().playSound(null, player.blockPosition(), turning.sound(), SoundSource.HOSTILE, 1, 1);

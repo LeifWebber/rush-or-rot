@@ -81,6 +81,7 @@
       "dev.hardrush.monster.MonsterSeaGameTest",
       "dev.hardrush.monster.MonsterHabitatGameTest",
       "dev.hardrush.monster.MonsterCavalryGameTest",
+      "dev.hardrush.monster.MonsterDrownedRiderGameTest",
       "dev.hardrush.monster.MonsterPiglinGameTest",
       "dev.hardrush.monster.MonsterBellGameTest",
       "dev.hardrush.monster.MonsterGaitGameTest",

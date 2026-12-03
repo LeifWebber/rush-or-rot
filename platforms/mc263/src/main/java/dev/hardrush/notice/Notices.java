@@ -203,13 +203,20 @@ public final class Notices {
         server.getPlayerList().broadcastSystemMessage(format(markup), false);
     }
 
-    /** Diagnostic detail for online gamemasters; players only ever get the generic wording. */
+    /** Diagnostic detail for online real 2-level operators; players only ever get the generic wording. */
     public static void operators(MinecraftServer server, String text) {
+        diagnostic(server, text, player -> dev.hardrush.permission.HardRushPermissions.isRealOp(player,
+                dev.hardrush.permission.HardRushPermissions.OP_GAMEMASTER));
+    }
+
+    /** Workshop and lobby-pack news (installs, failures, unsaved drafts) for online workshop administrators. */
+    public static void workshopAdmins(MinecraftServer server, String text) {
+        diagnostic(server, text, dev.hardrush.permission.HardRushPermissions::isWorkshopAdmin);
+    }
+
+    private static void diagnostic(MinecraftServer server, String text, java.util.function.Predicate<ServerPlayer> to) {
         var message = Component.literal("[HardRush] " + text).withStyle(ChatFormatting.GRAY);
-        for (var player : server.getPlayerList().getPlayers()) {
-            if (online(player) && net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS)
-                    .test(player.createCommandSourceStack())) player.sendSystemMessage(message);
-        }
+        for (var player : server.getPlayerList().getPlayers()) if (online(player) && to.test(player)) player.sendSystemMessage(message);
     }
 
     /** Elapsed time for players: {@code m:ss} under an hour, otherwise {@code h:mm:ss}. */

@@ -27,8 +27,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Installing packs into the running server (design 10.2, 12): the pack library, one install at a time, rolling back to
- * the previous lobby, and the switch, which waits until the round allows it. The {@code /hardrush lobby} menu (level 4)
- * calls these; nothing here checks permissions. Outcomes reach the operators through {@link Notices#operators}, and a
+ * the previous lobby, and the switch, which waits until the round allows it. The {@code /hardrush lobby} menu (workshop administrators)
+ * calls these; nothing here checks permissions. Outcomes reach the workshop administrators through {@link Notices#workshopAdmins}, and a
  * status bar shows them the progress.
  */
 public final class LobbyAdmin {
@@ -150,7 +150,7 @@ public final class LobbyAdmin {
         job.install.cancel();
         finish(server, job);
         var who = requester == null ? "" : requester.getScoreboardName() + " ";
-        Notices.operators(server, who + "取消了大厅包 " + job.label + " 的安装");
+        Notices.workshopAdmins(server, who + "取消了大厅包 " + job.label + " 的安装");
         return Result.accepted("已取消安装 " + job.label);
     }
 
@@ -195,23 +195,23 @@ public final class LobbyAdmin {
         if (outcome.isEmpty()) {
             if (job.install.stage() == LobbyInstall.Stage.READY && !job.announcedReady) {
                 job.announcedReady = true;
-                Notices.operators(server, "大厅包 " + name(job) + " 已准备好，等本轮回到准备阶段后切换");
+                Notices.workshopAdmins(server, "大厅包 " + name(job) + " 已准备好，等本轮回到准备阶段后切换");
             }
             bar(server, job);
             return;
         }
         finish(server, job);
         switch (outcome.get()) {
-            case LobbyInstall.Outcome.Failed failed -> Notices.operators(server, "大厅包安装失败，当前大厅不变：" + failed.reason());
+            case LobbyInstall.Outcome.Failed failed -> Notices.workshopAdmins(server, "大厅包安装失败，当前大厅不变：" + failed.reason());
             case LobbyInstall.Outcome.Installed done -> {
                 LobbyWorld.open(server).switchTo(done, player -> landing(server, player));
                 var pack = done.installation().pack();
-                Notices.operators(server, "已切换到大厅 " + pack.name() + " v" + pack.version());
+                Notices.workshopAdmins(server, "已切换到大厅 " + pack.name() + " v" + pack.version());
                 if (!done.fallbacks().functions().isEmpty())
-                    Notices.operators(server, "大厅包缺少：" + String.join("、", done.fallbacks().functions().stream()
+                    Notices.workshopAdmins(server, "大厅包缺少：" + String.join("、", done.fallbacks().functions().stream()
                             .map(LobbyFunction::displayName).toList()) + "，已在中央落点旁放置临时设施");
                 if (!done.warnings().isEmpty())
-                    Notices.operators(server, "大厅包验收警告：" + String.join("；", done.warnings().stream().map(Problem::message).toList()));
+                    Notices.workshopAdmins(server, "大厅包验收警告：" + String.join("；", done.warnings().stream().map(Problem::message).toList()));
             }
         }
     }
@@ -259,7 +259,7 @@ public final class LobbyAdmin {
         var job = new Job(install, requester == null ? null : requester.getUUID(), label);
         JOBS.put(server, job);
         var who = requester == null ? "控制台" : requester.getScoreboardName();
-        Notices.operators(server, who + " 开始安装大厅包 " + label + "；本轮回到准备阶段时切换，大厅里的人会被传到新大厅");
+        Notices.workshopAdmins(server, who + " 开始安装大厅包 " + label + "；本轮回到准备阶段时切换，大厅里的人会被传到新大厅");
         bar(server, job);
         return Result.accepted("开始安装 " + label);
     }
@@ -273,7 +273,7 @@ public final class LobbyAdmin {
         return job.install.manifest().map(m -> m.name() + " v" + m.version()).orElse(job.label);
     }
 
-    /** Level-4 operators see what the install is doing; a waiting install says what it waits for. */
+    /** Workshop administrators see what the install is doing; a waiting install says what it waits for. */
     private static void bar(MinecraftServer server, Job job) {
         var install = job.install;
         boolean waiting = install.stage() == LobbyInstall.Stage.READY;
@@ -286,7 +286,7 @@ public final class LobbyAdmin {
                 : install.totalTiles() == 0 ? 0f : (float) install.placedTiles() / install.totalTiles();
         job.bar.setProgress(Math.max(0, Math.min(1, progress)));
         for (var player : server.getPlayerList().getPlayers()) {
-            if (net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_OWNERS).test(player.createCommandSourceStack()))
+            if (dev.hardrush.permission.HardRushPermissions.isWorkshopAdmin(player))
                 StatusBars.show(player, StatusBars.Slot.LOBBY_INSTALL, job.bar);
             else StatusBars.hide(player, StatusBars.Slot.LOBBY_INSTALL);
         }

@@ -16,7 +16,6 @@ import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.animal.equine.AbstractHorse;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.Item;
@@ -33,10 +32,15 @@ import net.minecraft.world.item.Items;
 public enum MonsterForm {
     ZOMBIE(MonsterRole.ZOMBIE, EntityTypes.ZOMBIE, "僵尸", true,
             SoundEvents.ZOMBIE_AMBIENT, SoundEvents.ZOMBIE_HURT, SoundEvents.ZOMBIE_DEATH, null, Items.ZOMBIE_SPAWN_EGG, null, 1),
+    // Drowned.finalizeSpawn: a trident-holding drowned spawns riding a zombie nautilus half the time. The body is a
+    // drowned's in every respect, its trident included; only its mount sets it apart (docs/plan/溺尸骑兵.md §2).
+    // Declared ahead of the drowned, so that a landing under sail makes a rider rather than a drowned.
+    DROWNED_RIDER(MonsterRole.ZOMBIE, EntityTypes.DROWNED, "溺尸骑兵", false,
+            SoundEvents.DROWNED_AMBIENT, SoundEvents.DROWNED_HURT, SoundEvents.DROWNED_DEATH, null, Items.DROWNED_SPAWN_EGG,
+            seaTrident(), 1),
     DROWNED(MonsterRole.ZOMBIE, EntityTypes.DROWNED, "溺尸", false,
             SoundEvents.DROWNED_AMBIENT, SoundEvents.DROWNED_HURT, SoundEvents.DROWNED_DEATH, null, Items.DROWNED_SPAWN_EGG,
-            new Gear(MonsterRoles.SEA_TRIDENT, EquipmentSlot.MAINHAND,
-                    () -> ItemText.lore(new ItemStack(Items.TRIDENT), MonsterRoles.TRIDENT_USAGE), MonsterRoles.TRIDENT_USAGE), 1),
+            seaTrident(), 1),
     // ZombifiedPiglin.populateDefaultEquipmentSlots: the golden sword; unbreakable, as a native mob never wears its weapon out.
     ZOMBIFIED_PIGLIN(MonsterRole.ZOMBIE, EntityTypes.ZOMBIFIED_PIGLIN, "僵尸猪灵", false,
             SoundEvents.ZOMBIFIED_PIGLIN_AMBIENT, SoundEvents.ZOMBIFIED_PIGLIN_HURT, SoundEvents.ZOMBIFIED_PIGLIN_DEATH, null,
@@ -84,6 +88,9 @@ public enum MonsterForm {
         // Where vanilla would have spawned the variant instead (natural_mob_spawns and SpawnPlacements). Water comes
         // first: a husk cannot fight under water. A retrack into water keeps the body as it is and lets the water
         // convert it natively (docs/plan/追猎出场与重新循迹.md).
+        // A quarry cruising the sea meets a drowned rider rising ahead of it, on a retrack too: a drowned alone falls
+        // behind a boat at full speed (docs/plan/溺尸骑兵.md §1).
+        DROWNED_RIDER.landing = new Landing(site -> site.submerged() && site.sailing(), true);
         DROWNED.landing = new Landing(MonsterHabitat.Site::submerged, false);
         ZOMBIFIED_PIGLIN.landing = new Landing(MonsterHabitat.Site::nether, true);
         // The land variants spawn on land only: no landing under water makes one. Every landing asks only for what a
@@ -96,11 +103,19 @@ public enum MonsterForm {
         // A zombified piglin belongs to the nether: landing anywhere else, the body is a zombie again (§1).
         ZOMBIFIED_PIGLIN.homeland = MonsterHabitat.Site::nether;
 
-        // The only riders vanilla has: ZombieHorse.finalizeSpawn, SkeletonTrapGoal, and Husk.finalizeSpawn's camel husk
-        // with a parched behind its rider (docs/plan/骑兵形态.md).
-        HUSK_HORSEMAN.cavalry(HUSK, EntityTypes.CAMEL_HUSK, "骆驼尸壳", EntityTypes.PARCHED, 0.7);
-        ZOMBIE_HORSEMAN.cavalry(ZOMBIE, EntityTypes.ZOMBIE_HORSE, "僵尸马", null, 0);
-        SKELETON_HORSEMAN.cavalry(SKELETON, EntityTypes.SKELETON_HORSE, "骷髅马", null, 0);
+        // The only riders vanilla has, each in the body it rides in. On land, ZombieHorse.finalizeSpawn,
+        // SkeletonTrapGoal, and Husk.finalizeSpawn's camel husk with a parched behind its rider (docs/plan/骑兵形态.md);
+        // a zombie line horseman's own adult eggs turn into eggs of the same squad (§6).
+        HUSK_HORSEMAN.cavalry(HUSK, EntityTypes.CAMEL_HUSK, EntityTypes.PARCHED, 0.7,
+                new Squad(Items.CAMEL_HUSK_SPAWN_EGG, "骆驼尸壳驮着手持铁矛的尸壳，后座载着焦骸"));
+        ZOMBIE_HORSEMAN.cavalry(ZOMBIE, EntityTypes.ZOMBIE_HORSE, null, 0,
+                new Squad(Items.ZOMBIE_HORSE_SPAWN_EGG, "僵尸马驮着手持铁矛的僵尸"));
+        SKELETON_HORSEMAN.cavalry(SKELETON, EntityTypes.SKELETON_HORSE, null, 0, null);
+        // Drowned.finalizeSpawn's zombie nautilus, at sea (docs/plan/溺尸骑兵.md).
+        DROWNED_RIDER.rides(EntityTypes.ZOMBIE_NAUTILUS, DROWNED,
+                new Squad(Items.ZOMBIE_NAUTILUS_SPAWN_EGG, "僵尸鹦鹉螺驮着手持三叉戟的溺尸"));
+        // A nautilus crawls on land: a drowned rider a retrack puts down ashore is a drowned again (docs/plan/溺尸骑兵.md §1).
+        DROWNED_RIDER.homeland = MonsterHabitat.Site::submerged;
 
         // Vanilla's own arrow effects (Stray/Bogged/Parched.getArrow), capped for a player's arrows (§3).
         STRAY.arrowEffect = new ArrowEffect(MobEffects.SLOWNESS, 200);
@@ -126,6 +141,11 @@ public enum MonsterForm {
     public record Landing(Predicate<MonsterHabitat.Site> where, boolean onRetrack) {}
     /** The effect the native model puts on its arrows, and the longest a player's arrow carries it. */
     public record ArrowEffect(Holder<MobEffect> effect, int maxTicks) {}
+    /**
+     * What a zombie-line rider's eggs let out (docs/plan/骑兵形态.md §6): a native rider of its kind on its mount, both
+     * companions. {@code egg} is the egg's look, the mount's own spawn egg; {@code description} says what hatches.
+     */
+    public record Squad(Item egg, String description) {}
 
     public final MonsterRole role;
     public final EntityType<? extends Mob> type;
@@ -155,11 +175,11 @@ public enum MonsterForm {
     private Predicate<MonsterHabitat.Site> homeland;
     private ArrowEffect arrowEffect;
     private List<Holder<MobEffect>> ownEffects;
-    private EntityType<? extends AbstractHorse> mount;
-    private String mountLabel;
+    private EntityType<? extends Mob> mount;
     private EntityType<? extends Mob> pillion;
     private double pillionOffset;
     private MonsterForm body = this;
+    private Squad squad;
 
     MonsterForm(MonsterRole role, EntityType<? extends Mob> type, String label, boolean base, SoundEvent ambientSound,
                 SoundEvent hurtSound, SoundEvent deathSound, String bowName, Item egg, Gear gear, double maxHealthScale) {
@@ -181,37 +201,41 @@ public enum MonsterForm {
      */
     public boolean staysAt(MonsterHabitat.Site site) { return homeland == null || homeland.test(site); }
     /**
-     * The horse this form rides into battle on, a horseman's own (docs/plan/骑兵形态.md §4); null for a form on foot.
-     * Its rider keeps this form even once the horse is gone.
+     * The mount this form rides into battle on, a rider's own (docs/plan/骑兵形态.md §4): a horse, or a drowned
+     * rider's zombie nautilus; null for a form on foot. Its rider keeps this form even once the mount is gone.
      */
-    public EntityType<? extends AbstractHorse> mount() { return mount; }
-    /** What players call the {@link #mount()}, e.g. 僵尸马; null for a form on foot. */
-    public String mountLabel() { return mountLabel; }
+    public EntityType<? extends Mob> mount() { return mount; }
     /**
      * The companion that rides behind the rider on a fresh mount, as a parched behind a husk on a camel husk
      * ({@code Husk.finalizeSpawn}); null for a mount with one seat or none.
      */
     public EntityType<? extends Mob> pillion() { return pillion; }
     /**
-     * The form whose body this is, on foot: a horseman rides in its walking form's body (a husk horseman a husk's) and
-     * is that form again once it leaves the saddle for good; every other form is its own.
-     */
-    public MonsterForm body() { return body; }
-    /**
      * How far behind the middle of its {@link #mount()} the {@link #pillion()} sits, in blocks; 0 without one. A camel
      * husk's second seat: {@code Camel.getPassengerAttachmentPoint}, z = -0.7.
      */
     public double pillionOffset() { return pillionOffset; }
+    /**
+     * The form whose body this is: a rider rides in its walking form's body (a husk horseman a husk's, a drowned rider
+     * a drowned's) and is that form again once it leaves the saddle for good; every other form is its own.
+     */
+    public MonsterForm body() { return body; }
+    /** What this rider's eggs let out; null for a form whose eggs are its body's own, or that has none. */
+    public Squad squad() { return squad; }
+    private void rides(EntityType<? extends Mob> mount, MonsterForm body, Squad squad) {
+        if (body.type != type) throw new IllegalStateException(this + " must have " + body + "'s body");
+        this.mount = mount; this.body = body; this.squad = squad;
+    }
 
     /**
-     * Makes this form the horseman of {@code walker}: its body, its sounds and its native conversions are the walker's
-     * (§2, §3); it lands where a mounted quarry is met on dry land outside the nether, ahead of every land variant
-     * (§1), and where a variant walker would land too; under water it is the walker again, its mount sent away.
+     * Makes this form the horseman of {@code walker} on land ({@link #rides}): its sounds and its native conversions
+     * are the walker's (§2, §3); it lands where a mounted quarry is met on dry land outside the nether, ahead of every
+     * land variant (§1), and where a variant walker would land too; under water it is the walker again, its mount sent
+     * away. A {@code pillion} companion of its own rides {@code pillionOffset} behind the middle of the mount.
      */
-    private void cavalry(MonsterForm walker, EntityType<? extends AbstractHorse> mount, String mountLabel,
-                         EntityType<? extends Mob> pillion, double pillionOffset) {
-        if (walker.type != type) throw new IllegalStateException(this + " must have " + walker + "'s body");
-        this.body = walker; this.mount = mount; this.mountLabel = mountLabel;
+    private void cavalry(MonsterForm walker, EntityType<? extends Mob> mount, EntityType<? extends Mob> pillion,
+                         double pillionOffset, Squad squad) {
+        rides(mount, walker, squad);
         this.pillion = pillion; this.pillionOffset = pillionOffset;
         conversion = walker.conversion;
         Predicate<MonsterHabitat.Site> cavalry = site -> site.mounted() && !site.submerged() && !site.nether();
@@ -237,6 +261,11 @@ public enum MonsterForm {
         for (var form : values()) if (form.gear != null && MonsterItems.matches(player, stack, form.gear.purpose())) return form;
         return null;
     }
+    /** A drowned's trident, the drowned rider's too: one purpose, so the two swap bodies without giving it up. */
+    private static Gear seaTrident() {
+        return new Gear(MonsterRoles.SEA_TRIDENT, EquipmentSlot.MAINHAND,
+                () -> ItemText.lore(new ItemStack(Items.TRIDENT), MonsterRoles.TRIDENT_USAGE), MonsterRoles.TRIDENT_USAGE);
+    }
     private static ItemStack piglinSword() {
         var sword = new ItemStack(Items.GOLDEN_SWORD);
         sword.set(DataComponents.UNBREAKABLE, Unit.INSTANCE);
@@ -260,20 +289,19 @@ public enum MonsterForm {
     /** The selectable form of this form's role: a husk's is the zombie. */
     public MonsterForm baseForm() { return base(role); }
 
-    /** The form that is a body of {@code type} of its own ({@link #body()} itself), or null: a parched for {@code PARCHED}. */
-    public static MonsterForm of(EntityType<?> type) {
-        for (var form : values()) if (form.type == type && form.body == form) return form;
-        return null;
-    }
-
     /** The form whose {@link #id()} is {@code id}, or null. */
     public static MonsterForm byId(String id) {
         for (var form : values()) if (form.id().equals(id)) return form;
         return null;
     }
-    /** The form whose companion egg {@code stack} is, or null. */
+    /** The rider whose {@link Squad} egg {@code stack} looks like, or null. */
+    public static MonsterForm enlisting(ItemStack stack) {
+        for (var form : values()) if (form.squad != null && stack.is(form.squad.egg())) return form;
+        return null;
+    }
+    /** The species whose companion egg {@code stack} is, never a rider in its body; or null. */
     public static MonsterForm hatching(ItemStack stack) {
-        for (var form : values()) if (form.egg != null && stack.is(form.egg)) return form;
+        for (var form : values()) if (form.egg != null && form.body == form && stack.is(form.egg)) return form;
         return null;
     }
 }
