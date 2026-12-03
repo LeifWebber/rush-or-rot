@@ -3,7 +3,6 @@ package dev.hardrush.admin;
 import dev.hardrush.core.admin.AdminAction;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.RoundPhase;
-import dev.hardrush.core.round.RoundResult;
 import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.dialog.DialogClicks;
 import dev.hardrush.dialog.DialogStamps;
@@ -37,7 +36,6 @@ import net.minecraft.server.level.ServerPlayer;
  */
 public final class AdminPanel {
     private static final DialogStamps STAMPS = new DialogStamps(AdminPages.ACTIONS);
-    private static final int MAX_RECORDS = 10;
     private static AdminCommands commands;
     private static Function<MinecraftServer, RoundSession> sessions;
 
@@ -91,17 +89,6 @@ public final class AdminPanel {
     private static void withRound(ServerPlayer player, Function<RoundSnapshot, MultiActionDialog> page) {
         var round = snapshot(player);
         if (round == null) clear(player); else send(player, page.apply(round));
-    }
-
-    private static void recordsPage(ServerPlayer player) {
-        var session = session(player);
-        if (session == null || !owner(player)) { clear(player); return; }
-        session.history(50, 0).whenComplete((rows, error) -> {
-            if (!present(player)) return;
-            if (error != null) { player.sendSystemMessage(Component.literal("历史查询失败，请稍后再试。")); main(player); return; }
-            send(player, AdminPages.records(rows.stream().filter(r -> r.result().kind() == RoundResult.Kind.COMPLETED
-                    && r.result().winner() != null && !r.voided() && !r.leaderboardEligible()).limit(MAX_RECORDS).toList()));
-        });
     }
 
     /** {@code scope} is {@code current} or a round id; {@code back} is where the page returns to. */
@@ -191,7 +178,6 @@ public final class AdminPanel {
             case "main" -> main(player);
             case "players" -> playersPage(player);
             case "timer" -> withRound(player, AdminPages::timer);
-            case "records" -> recordsPage(player);
             case "start" -> commands.current(source, AdminAction.START, reason, back);
             case "skip" -> commands.skip(source, reason, back);
             case "pause" -> commands.pause(source, true, reason, back);
@@ -210,7 +196,9 @@ public final class AdminPanel {
             case "audit" -> {
                 var parts = rest.split("/", -1);
                 if (parts.length != 2) { back.run(); return; }
-                auditPage(player, parts[0], (int) Math.max(1, Math.min(10_000, parse(parts[1]))), "main");
+                // A round's audit returns to that round's page in 战绩管理.
+                auditPage(player, parts[0], (int) Math.max(1, Math.min(10_000, parse(parts[1]))),
+                        parts[0].equals("current") ? "main" : "record/" + parts[0]);
             }
             case "recover" -> recover(player, source);
             case "recover-status", "recover-offer" -> recoverStatus(player);
@@ -229,10 +217,8 @@ public final class AdminPanel {
             }, back);
             case "dq-yes" -> uuid(rest).ifPresentOrElse(id -> dev.hardrush.participation.ParticipationControl.administrativeExit(
                     source, id.toString(), reason, ParticipantRole.DISQUALIFIED, () -> playerPage(player, id)), back);
-            case "verify" -> uuid(rest).ifPresentOrElse(id -> commands.revise(source, id.toString(), 0, "none", reason, true,
-                    () -> recordsPage(player)), back);
             case "do" -> perform(player, source, rest, values, reason);
-            default -> clear(player);
+            default -> { if (!AdminRecords.clicked(player, source, commands, verb, rest, values, reason)) clear(player); }
         }
     }
 
@@ -264,19 +250,23 @@ public final class AdminPanel {
 
     // ---- Helpers --------------------------------------------------------------------------------------------------
 
+    /** Back to the main panel, whatever it shows now. */
+    static void reopen(ServerPlayer player) { main(player); }
+
     private static void clear(ServerPlayer player) {
         STAMPS.forget(player);
+        AdminRecords.forget(player);
         player.connection.send(ClientboundClearDialogPacket.INSTANCE);
     }
 
     /** A null page leaves whatever the player sees; the dialogs shown are always stamped. */
-    private static void send(ServerPlayer player, MultiActionDialog dialog) {
+    static void send(ServerPlayer player, MultiActionDialog dialog) {
         if (dialog == null) { main(player); return; }
         player.connection.send(new ClientboundShowDialogPacket(Holder.direct(STAMPS.stamp(player, dialog))));
     }
 
     /** The player still holds the connection a late answer was meant for. */
-    private static boolean present(ServerPlayer player) {
+    static boolean present(ServerPlayer player) {
         return player.connection.isAcceptingMessages()
                 && player.level().getServer().getPlayerList().getPlayer(player.getUUID()) == player;
     }
@@ -314,11 +304,11 @@ public final class AdminPanel {
         try { return Optional.of(UUID.fromString(text)); } catch (IllegalArgumentException invalid) { return Optional.empty(); }
     }
 
-    private static RoundSession session(ServerPlayer player) {
+    static RoundSession session(ServerPlayer player) {
         return sessions == null ? null : sessions.apply(player.level().getServer());
     }
 
-    private static RoundSnapshot snapshot(ServerPlayer player) {
+    static RoundSnapshot snapshot(ServerPlayer player) {
         var session = session(player);
         return session == null ? null : session.snapshot().orElse(null);
     }
@@ -327,7 +317,7 @@ public final class AdminPanel {
         return Commands.hasPermission(Commands.LEVEL_ADMINS).test(player.createCommandSourceStack());
     }
 
-    private static boolean owner(ServerPlayer player) {
+    static boolean owner(ServerPlayer player) {
         return Commands.hasPermission(Commands.LEVEL_OWNERS).test(player.createCommandSourceStack());
     }
 }

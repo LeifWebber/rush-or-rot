@@ -5,7 +5,6 @@ import dev.hardrush.core.book.SafeBookText;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.hunt.LateShelter;
 import dev.hardrush.core.record.AdminAudit;
-import dev.hardrush.core.record.RoundHistory;
 import dev.hardrush.core.round.MonsterCoins;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
@@ -356,19 +355,6 @@ public final class AdminPages {
     public static MultiActionDialog disqualify(Participant p) {
         return dialog("取消资格", List.of("确定取消 " + p.name() + " 本轮的参赛资格吗？", "下轮自动恢复。本轮成绩会标记为有待核实。"),
                 List.of(reasonInput()), List.of(button("确定取消资格", "dq-yes/" + p.id()), button("返回", "player/" + p.id())));
-    }
-
-    /** The records still waiting for an owner's review (一期; 战绩管理 replaces it). */
-    public static MultiActionDialog records(List<RoundHistory> pending) {
-        var buttons = new ArrayList<ActionButton>();
-        for (RoundHistory r : pending) {
-            buttons.add(button("第 " + r.sequence() + " 轮 · 用时 " + Notices.clock(r.challengeMillis())
-                    + (r.trustedWinner() ? "" : " · 冠军待核"), "verify/" + r.roundId()));
-        }
-        buttons.add(button("返回", "main"));
-        return dialog("复核成绩", List.of(pending.isEmpty() ? "最近没有等待复核的通关成绩。"
-                        : "点一下即复核，成绩进入排行榜。", "冠军无法核实的轮次只能用 /hardrush admin correct 修正。"),
-                List.of(reasonInput()), buttons);
     }
 
     // ---- Shared ------------------------------------------------------------------------------------------------
