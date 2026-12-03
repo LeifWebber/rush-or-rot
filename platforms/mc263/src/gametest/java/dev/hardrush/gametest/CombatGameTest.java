@@ -76,7 +76,7 @@ public final class CombatGameTest {
                 })
                 .thenExecute(() -> {
                     bundle[0] = dev.hardrush.world.RoundWorldBundle.open(server, snapshot);
-                    session[0] = new dev.hardrush.round.RoundSession(database, dev.hardrush.core.api.MonotonicClock.system(), server::execute);
+                    session[0] = RuntimeFixtures.session(database, dev.hardrush.core.api.MonotonicClock.system(), server::execute);
                 })
                 .thenWaitUntil(() -> {
                     java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);

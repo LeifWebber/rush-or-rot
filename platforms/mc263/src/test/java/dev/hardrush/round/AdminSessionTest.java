@@ -112,7 +112,7 @@ final class AdminSessionTest {
         var path = directory.resolve("difficulty.sqlite"); var initial = seed(path, RoundPhase.RUNNING, GameMode.NORMAL);
         var tasks = new LinkedBlockingQueue<Runnable>(); var clock = new AtomicLong();
         var server = new AtomicReference<dev.hardrush.core.config.Difficulty>(dev.hardrush.core.config.Difficulty.EASY);
-        try (var session = new RoundSession(path, clock::get, tasks::add, (message, error) -> {}, false, "", server::get)) {
+        try (var session = TestSessions.open(path, clock::get, tasks::add, server::get)) {
             pump(tasks, () -> session.state() == RoundSession.State.OPEN);
             session.adaptersReady(initial.roundId()); pump(tasks, () -> !session.mutationPending());
             assertEquals(dev.hardrush.core.config.Difficulty.HARD, session.snapshot().orElseThrow().rules().difficulty(),
@@ -128,13 +128,12 @@ final class AdminSessionTest {
             assertEquals(GameMode.NORMAL, next.rules().mode(), "Only difficulty is taken from the server");
         }
         var fresh = directory.resolve("difficulty-fresh.sqlite");
-        try (var session = new RoundSession(fresh, clock::get, tasks::add, (message, error) -> {}, false, "",
-                () -> dev.hardrush.core.config.Difficulty.EASY)) {
+        try (var session = TestSessions.open(fresh, clock::get, tasks::add, () -> dev.hardrush.core.config.Difficulty.EASY)) {
             pump(tasks, () -> session.state() == RoundSession.State.OPEN);
             assertEquals(dev.hardrush.core.config.Difficulty.EASY, session.snapshot().orElseThrow().rules().difficulty(), "The first round copies too");
         }
         var peaceful = directory.resolve("difficulty-peaceful.sqlite");
-        try (var session = new RoundSession(peaceful, clock::get, tasks::add, (message, error) -> {}, false, "", () -> null)) {
+        try (var session = TestSessions.open(peaceful, clock::get, tasks::add, () -> null)) {
             pump(tasks, () -> session.state() == RoundSession.State.OPEN);
             assertEquals(dev.hardrush.core.config.Difficulty.HARD, session.snapshot().orElseThrow().rules().difficulty(), "Peaceful keeps the stored rule");
         }
@@ -182,7 +181,7 @@ final class AdminSessionTest {
 
     @Test void worldRetryPersistsIntentBeforeAdapterAndCannotClearFailedSession() throws Exception {
         var path = directory.resolve("retry.sqlite"); var tasks = new LinkedBlockingQueue<Runnable>(); var clock = new AtomicLong();
-        try (var session = new RoundSession(path, clock::get, tasks::add)) {
+        try (var session = TestSessions.open(path, clock::get, tasks::add)) {
             pump(tasks, () -> session.state() == RoundSession.State.OPEN);
             var round = session.snapshot().orElseThrow(); var invoked = new java.util.concurrent.atomic.AtomicBoolean();
             var reply = new AtomicReference<RoundSession.Reply>();
@@ -262,7 +261,7 @@ final class AdminSessionTest {
         return round;
     }
     private static RoundSession opened(Path path, AtomicLong clock, LinkedBlockingQueue<Runnable> tasks, boolean adapters) throws Exception {
-        var session = new RoundSession(path, clock::get, tasks::add); pump(tasks, () -> session.state() == RoundSession.State.OPEN);
+        var session = TestSessions.open(path, clock::get, tasks::add); pump(tasks, () -> session.state() == RoundSession.State.OPEN);
         if (adapters) { session.adaptersReady(session.snapshot().orElseThrow().roundId()); pump(tasks, () -> !session.mutationPending()); }
         return session;
     }

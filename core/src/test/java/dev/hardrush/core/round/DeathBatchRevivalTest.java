@@ -440,7 +440,7 @@ class DeathBatchRevivalTest {
         for (boolean online : List.of(true, false)) {
             var engine = rescue(online);
             clock.seconds(60);
-            assertThrows(IllegalStateException.class, () -> engine.proposeJoin(UUID.randomUUID(), other, "TooLate"));
+            assertThrows(IllegalStateException.class, () -> TestJoins.join(engine, other, "TooLate"));
             assertThrows(IllegalStateException.class, () -> engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 3));
             apply(engine, engine.proposeTick(UUID.randomUUID()));
             assertEquals(RoundPhase.SETTLING, engine.view().phase());
@@ -538,7 +538,7 @@ class DeathBatchRevivalTest {
     @Test void newHumanCancelsRescueAndAnotherWipeStartsANewWindow() {
         var engine = rescue(true);
         clock.seconds(59);
-        apply(engine, engine.proposeAdmissionJoin(UUID.randomUUID(), other, "Rescuer"));
+        apply(engine, TestJoins.admit(engine, other, "Rescuer"));
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
         apply(engine, engine.proposeOnline(UUID.randomUUID(), other, "Rescuer", true));
         clock.seconds(4);

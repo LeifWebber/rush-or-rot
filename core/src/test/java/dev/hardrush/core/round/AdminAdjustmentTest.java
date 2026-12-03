@@ -128,7 +128,7 @@ class AdminAdjustmentTest {
     @Test void countdownTimerAndUntrustedFlagStayClean() {
         var engine = RoundEngine.create(round, 1, 2, RULES, () -> now[0]);
         accept(engine, engine.proposeWorldReady(UUID.randomUUID()));
-        accept(engine, engine.proposeJoin(UUID.randomUUID(), human, "Human"));
+        accept(engine, TestJoins.join(engine, human, "Human"));
         accept(engine, engine.proposeReady(UUID.randomUUID(), human, true));
         accept(engine, engine.proposeAdminPhaseTimer(UUID.randomUUID(), round, 0));
         assertFalse(engine.view().timingUncertain());

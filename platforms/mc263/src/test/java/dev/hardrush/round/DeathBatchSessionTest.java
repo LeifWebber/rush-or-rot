@@ -271,7 +271,7 @@ class DeathBatchSessionTest {
         return path;
     }
     RoundSession open(Path path) throws Exception {
-        var session = new RoundSession(path, clock::get, callbacks::add);
+        var session = TestSessions.open(path, clock::get, callbacks::add);
         pump(() -> session.state() == RoundSession.State.OPEN);
         session.adaptersReady(round);
         pump(() -> !session.mutationPending());

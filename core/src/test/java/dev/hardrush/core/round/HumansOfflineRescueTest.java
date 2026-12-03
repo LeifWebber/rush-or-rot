@@ -95,7 +95,7 @@ class HumansOfflineRescueTest {
 
         var joined = engine(GameMode.HARDCORE, human(a, true));
         apply(joined, online(joined, a, false));
-        apply(joined, joined.proposeJoin(UUID.randomUUID(), b, "Late"));
+        apply(joined, TestJoins.join(joined, b, "Late"));
         assertEquals(RoundPhase.RUNNING, joined.view().phase());
     }
 
@@ -232,7 +232,7 @@ class HumansOfflineRescueTest {
 
         var joined = engine(GameMode.HARDCORE, human(a, true));
         apply(joined, online(joined, a, false));
-        apply(joined, joined.proposeAdmissionJoin(UUID.randomUUID(), b, "Late"));
+        apply(joined, TestJoins.admit(joined, b, "Late"));
         assertEquals(RoundPhase.RUNNING, joined.view().phase());
         apply(joined, online(joined, b, false));
         assertEquals(RoundPhase.RESCUE, joined.view().phase());
@@ -244,7 +244,7 @@ class HumansOfflineRescueTest {
     @Test void soleStarterLeavingBeforeAdmissionDoesNotStrandTheRound() {
         var e = RoundEngine.create(round, 1, 123, RulesConfig.defaults().withMode(GameMode.HARDCORE), clock::get);
         apply(e, e.proposeWorldReady(UUID.randomUUID()));
-        apply(e, e.proposeJoin(UUID.randomUUID(), a, "Solo"));
+        apply(e, TestJoins.join(e, a, "Solo"));
         apply(e, e.proposeReady(UUID.randomUUID(), a, true));
         apply(e, e.proposeAdmissionAdminStart(UUID.randomUUID()));
         assertEquals(RoundPhase.RUNNING, e.view().phase());

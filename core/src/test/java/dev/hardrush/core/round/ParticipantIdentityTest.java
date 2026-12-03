@@ -22,7 +22,7 @@ class ParticipantIdentityTest {
 
     @Test void hardcoreDeathCommitsOneMonsterIdentityWithoutLosingTheHumanLifeHistory() {
         RoundEngine engine = running(GameMode.HARDCORE);
-        accept(engine, engine.proposeJoin(UUID.randomUUID(), LATE, "Survivor"));
+        accept(engine, TestJoins.join(engine, LATE, "Survivor"));
         clock.millis(3_500);
         RoundTransition death = death(engine, 1);
         clock.millis(7_000);
@@ -43,7 +43,7 @@ class ParticipantIdentityTest {
 
     @Test void cleanRestartRenameReconnectAndRepeatedJoinCannotRestoreADeadHardcoreHuman() {
         RoundEngine engine = running(GameMode.HARDCORE);
-        accept(engine, engine.proposeJoin(UUID.randomUUID(), LATE, "Survivor"));
+        accept(engine, TestJoins.join(engine, LATE, "Survivor"));
         clock.millis(2_000);
         accept(engine, death(engine, 1));
         accept(engine, engine.proposeCheckpoint(UUID.randomUUID(), true));
@@ -52,8 +52,8 @@ class ParticipantIdentityTest {
         RoundEngine restored = RoundEngine.restore(persisted, clock);
         assertFalse(restored.view().participants().get(PLAYER).online());
         accept(restored, restored.proposeOnline(UUID.randomUUID(), PLAYER, "Renamed", true));
-        assertThrows(IllegalStateException.class, () -> restored.proposeJoin(UUID.randomUUID(), PLAYER, "Renamed"));
-        assertThrows(IllegalStateException.class, () -> restored.proposeAdmissionJoin(UUID.randomUUID(), PLAYER, "Renamed"));
+        assertThrows(IllegalStateException.class, () -> TestJoins.join(restored, PLAYER, "Renamed"));
+        assertThrows(IllegalStateException.class, () -> TestJoins.admit(restored, PLAYER, "Renamed"));
         clock.millis(10_000);
         Participant monster = restored.view().participants().get(PLAYER);
         assertEquals(ParticipantRole.MONSTER_LOBBY, monster.role());
@@ -76,7 +76,7 @@ class ParticipantIdentityTest {
     @Test void humansAccumulateTimeAndLateJoinStartsFromItsJoinTime() {
         RoundEngine engine = running(GameMode.HARDCORE);
         clock.millis(4_000);
-        accept(engine, engine.proposeJoin(UUID.randomUUID(), LATE, "Late"));
+        accept(engine, TestJoins.join(engine, LATE, "Late"));
         clock.millis(2_000);
         assertEquals(6_000, engine.view().challengeMillis());
         Participant late = engine.view().participants().get(LATE);
@@ -110,7 +110,7 @@ class ParticipantIdentityTest {
     private RoundEngine running(GameMode mode) {
         RoundEngine engine = RoundEngine.create(UUID.randomUUID(), 1, 123, RulesConfig.defaults().withMode(mode), clock);
         accept(engine, engine.proposeWorldReady(UUID.randomUUID()));
-        accept(engine, engine.proposeJoin(UUID.randomUUID(), PLAYER, "Alice"));
+        accept(engine, TestJoins.join(engine, PLAYER, "Alice"));
         accept(engine, engine.proposeReady(UUID.randomUUID(), PLAYER, true));
         clock.millis(30_000);
         accept(engine, engine.proposeTick(UUID.randomUUID()));

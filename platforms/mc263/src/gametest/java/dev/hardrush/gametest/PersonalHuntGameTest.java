@@ -445,7 +445,7 @@ public final class PersonalHuntGameTest {
                     test.assertTrue(f.seatsBefore.contains(f.a.id()),"A is still seated"); });
         for(int i=0;i<Fixture.FIXTURES;i++) {
             final int slot=i;
-            s.thenExecute(() -> { f.reply.set(null); f.session.requestJoin(UUID.randomUUID(),"AwayFixture"+slot,f.reply::set); })
+            s.thenExecute(() -> { f.reply.set(null); RuntimeFixtures.join(f.session,UUID.randomUUID(),"AwayFixture"+slot,f.reply::set); })
                     .thenWaitUntil(() -> f.await(f.reply.get()!=null && f.reply.get().success() && f.idle(),"offline display fixture "+slot));
         }
         s.thenExecute(f::pages)

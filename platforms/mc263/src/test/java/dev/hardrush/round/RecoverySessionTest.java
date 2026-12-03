@@ -233,7 +233,7 @@ final class RecoverySessionTest {
         }
     }
     private RoundSession open(Path database) throws Exception {
-        var session = new RoundSession(database, clock::get, callbacks::add);
+        var session = TestSessions.open(database, clock::get, callbacks::add);
         pump(() -> session.state() == RoundSession.State.OPEN); return session;
     }
     private RoundSession.Reply closeRecovery(RoundSession session) throws Exception {

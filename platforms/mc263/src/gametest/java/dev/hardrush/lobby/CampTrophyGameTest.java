@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import dev.hardrush.HardRushProperties;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.round.*;
+import dev.hardrush.gametest.RuntimeFixtures;
 import dev.hardrush.gametest.TestArenas;
 import dev.hardrush.gametest.TestClient;
 import dev.hardrush.gametest.TestTeardown;
@@ -356,7 +357,7 @@ public final class CampTrophyGameTest {
                     if (store.commit(new SnapshotWrite(id, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE")) != CommitResult.APPLIED)
                         throw new IllegalStateException("Fixture round not stored");
                 }
-                session = new RoundSession(path, () -> 0, callbacks::add);
+                session = RuntimeFixtures.session(path, () -> 0, callbacks::add);
             } catch (Exception error) { throw new IllegalStateException(error); }
             session.onCommitted((before, after) -> {
                 if (session.committedEventType().equals("TROPHY_PICKUP")

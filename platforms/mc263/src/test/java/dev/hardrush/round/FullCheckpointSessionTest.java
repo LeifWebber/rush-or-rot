@@ -24,7 +24,7 @@ class FullCheckpointSessionTest {
         var player = UUID.randomUUID(); var round = running(player, false);
         try (var store = new SqliteRoundStore(database, "test")) { write(store, round); }
         var callbacks = new LinkedBlockingQueue<Runnable>(); var clock = new AtomicLong();
-        try (var session = new RoundSession(database, clock::get, callbacks::add, (message, error) -> {}, true, "自动恢复完整保存点")) {
+        try (var session = TestSessions.open(database, clock::get, callbacks::add, (message, error) -> {}, true, "自动恢复完整保存点")) {
             pump(callbacks, () -> session.state() != RoundSession.State.OPENING);
             assertEquals(RoundPhase.RUNNING, session.snapshot().orElseThrow().phase());
             assertTrue(session.competitionLocked());
@@ -64,7 +64,7 @@ class FullCheckpointSessionTest {
         var database = root.toRealPath().resolve("rounds.sqlite"); var round = running(UUID.randomUUID(), true);
         try (var store = new SqliteRoundStore(database, "test")) { write(store, round); }
         var callbacks = new LinkedBlockingQueue<Runnable>();
-        try (var session = new RoundSession(database, () -> 0, callbacks::add, (message, error) -> {}, false, "保存点文件损坏")) {
+        try (var session = TestSessions.open(database, () -> 0, callbacks::add, (message, error) -> {}, false, "保存点文件损坏")) {
             pump(callbacks, () -> session.state() != RoundSession.State.OPENING);
             assertEquals(RoundPhase.RECOVERY_REQUIRED, session.snapshot().orElseThrow().phase());
             session.adaptersReady(round.roundId());
@@ -77,7 +77,7 @@ class FullCheckpointSessionTest {
         var database = root.toRealPath().resolve("rounds.sqlite"); var round = running(UUID.randomUUID(), false);
         try (var store = new SqliteRoundStore(database, "test")) { write(store, round); }
         var callbacks = new LinkedBlockingQueue<Runnable>();
-        try (var session = new RoundSession(database, () -> 0, callbacks::add)) {
+        try (var session = TestSessions.open(database, () -> 0, callbacks::add)) {
             pump(callbacks, () -> session.state() != RoundSession.State.OPENING);
             assertTrue(session.canRetryRecovery());
             session.suspendForOnlineRecovery();

@@ -6,6 +6,12 @@ import dev.hardrush.combat.CombatRuntime;
 import dev.hardrush.record.ProgressRuntime;
 import dev.hardrush.combat.MonsterCombatRuntime;
 import dev.hardrush.protection.ProtectionRuntime;
+import dev.hardrush.core.api.MonotonicClock;
+import dev.hardrush.core.round.PlayerSkin;
+import dev.hardrush.round.RoundSession;
+import java.nio.file.Path;
+import java.util.UUID;
+import java.util.concurrent.Executor;
 import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.server.MinecraftServer;
@@ -19,7 +25,7 @@ public final class RuntimeFixtures {
             return ()->{if(prior==null)bindings.remove(server);else bindings.put(server,prior);};
         }catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
     }
-    public static CombatRuntime.Scope combat(MinecraftServer server,CombatRuntime.RoundAccess access,Consumer<CombatEvent> events){var restore=restore(CombatRuntime.class,server);CombatRuntime.configure(server,access,events);return restore::run;}
+    public static CombatRuntime.Scope combat(MinecraftServer server,CombatRuntime.RoundAccess access,Consumer<CombatEvent> events){java.util.Objects.requireNonNull(events);var restore=restore(CombatRuntime.class,server);CombatRuntime.configure(server,access,(event,blow)->events.accept(event));return restore::run;}
     /** As {@link #combat}, handing each event the native blow behind it while it lands. */
     public static CombatRuntime.Scope combatBlows(MinecraftServer server,CombatRuntime.RoundAccess access,java.util.function.BiConsumer<CombatEvent,CombatRuntime.Blow> events){var restore=restore(CombatRuntime.class,server);CombatRuntime.configure(server,access,events);return restore::run;}
     public static MonsterCombatRuntime.Scope monsterCombat(MinecraftServer server,MonsterCombatRuntime.Access access){var restore=restore(MonsterCombatRuntime.class,server);MonsterCombatRuntime.configure(server,access);return restore::run;}
@@ -30,4 +36,9 @@ public final class RuntimeFixtures {
         dev.hardrush.pact.DuskPactRuntime.configure(server,access);
         return ()->{dev.hardrush.pact.DuskPactRuntime.close(server);restore.run();};
     }
+    public static final String TEST_MOD_VERSION="test";
+    /** A session with test defaults: silent diagnostics, no restored checkpoint, no server difficulty. */
+    public static RoundSession session(Path database,MonotonicClock clock,Executor callbacks){return new RoundSession(database,clock,callbacks,(message,error)->{},false,"",()->null,TEST_MOD_VERSION);}
+    /** Joins with an unknown skin. */
+    public static void join(RoundSession session,UUID playerId,String name,Consumer<RoundSession.Reply> reply){session.requestJoin(playerId,name,(PlayerSkin)null,reply);}
 }

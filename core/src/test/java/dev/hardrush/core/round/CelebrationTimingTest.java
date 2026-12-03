@@ -79,7 +79,7 @@ class CelebrationTimingTest {
     private static RoundEngine running(RulesConfig rules, Clock clock) {
         var engine = RoundEngine.create(UUID.randomUUID(), 1, 123, rules.withMode(GameMode.NORMAL), clock);
         apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
-        apply(engine, engine.proposeJoin(UUID.randomUUID(), HUMAN, "Human"));
+        apply(engine, TestJoins.join(engine, HUMAN, "Human"));
         apply(engine, engine.proposeReady(UUID.randomUUID(), HUMAN, true));
         clock.millis(rules.startCountdownMillis());
         apply(engine, engine.proposeTick(UUID.randomUUID()));

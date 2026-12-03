@@ -315,7 +315,7 @@ class MonsterCoinTimingSessionTest {
 
     /** Opens the round with every participant online and the hunter deployed as sortie 3. */
     private RoundSession open(Path path) throws Exception {
-        var session = new RoundSession(path, clock::get, callbacks::add);
+        var session = TestSessions.open(path, clock::get, callbacks::add);
         pump(() -> session.state() == RoundSession.State.OPEN);
         session.adaptersReady(round);
         pump(() -> !session.mutationPending());
