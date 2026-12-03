@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory;
  * as they are now. Pages are built by {@link RecordDeskPages}.
  *
  * <p>Each connection has at most one desk request in flight (a query, or a book claim with the card it may reopen);
- * clicks arriving meanwhile are dropped, since the client already waits for that answer. One player therefore holds at
+ * clicks arriving meanwhile are dropped, since that answer replaces the page anyway. One player therefore holds at
  * most one of the session's bounded query slots, however fast their client sends.
  *
  * <p>Click paths under {@code hardrush:records/}: {@code front}, {@code board/<page>}, {@code rounds/<page>},
@@ -155,8 +155,8 @@ public final class RecordDesk {
     private static void career(ServerPlayer player, RoundSession session, UUID subject, Request request) {
         var online = player.level().getServer().getPlayerList().getPlayer(subject);
         String fallback = online == null ? null : online.getGameProfile().name();
-        show(player, request, session.career(subject), career ->
-                RecordDeskPages.career(subject, career, fallback, subject.equals(player.getUUID())));
+        show(player, request, session.seasonCareer(subject), career ->
+                RecordDeskPages.career(subject, career.career(), fallback, subject.equals(player.getUUID()), career.season()));
     }
 
     /**

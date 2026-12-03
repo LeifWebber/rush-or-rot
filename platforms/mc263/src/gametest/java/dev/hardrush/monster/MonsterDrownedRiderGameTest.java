@@ -144,7 +144,16 @@ public final class MonsterDrownedRiderGameTest {
 
             MonsterRoles.clear(p);
             MonsterRoles.select(p, "zombie");
+            // The GameTest world is all desert (WorldPresets.FLAT_ALL_DIMENSIONS), where a zombie after a rider under the
+            // open sky rides as a husk horseman: plains round the actor's own arena, painted back at the end.
+            var level = test.getLevel();
+            var from = p.blockPosition().offset(-8, -8, -8); var to = p.blockPosition().offset(8, 8, 8);
+            var original = level.getBiome(p.blockPosition());
+            TestTeardown.atEnd(test, () -> net.minecraft.server.commands.FillBiomeCommand.fill(level, from, to, original));
+            net.minecraft.server.commands.FillBiomeCommand.fill(level, from, to, level.registryAccess()
+                    .lookupOrThrow(net.minecraft.core.registries.Registries.BIOME).getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS));
             test.assertTrue(MonsterRoles.settle(p, false, Travel.RIDING, true), "A zombie horseman first");
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "on plains");
             test.assertTrue(MonsterRoles.settle(p, true, Travel.SAILING, true), "then out at sea after a quarry under sail");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.DROWNED_RIDER, "it leaves its horse for a nautilus");
             test.assertValueEqual(MonsterMounts.mount(p).getType(), EntityTypes.ZOMBIE_NAUTILUS, "Its mount is a nautilus now");

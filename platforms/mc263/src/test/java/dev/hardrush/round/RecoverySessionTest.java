@@ -65,6 +65,19 @@ final class RecoverySessionTest {
         }
     }
 
+    @Test void theStartupFaultNoteEndsWithTheRoundItBelongedTo() throws Exception {
+        Path database = database("startup-note");
+        var initial = seed(database, false, false);
+        try (var session = TestSessions.open(database, clock::get, callbacks::add, (message, error) -> {}, false, "保存点文件损坏")) {
+            pump(() -> session.state() == RoundSession.State.OPEN);
+            assertTrue(session.problem().contains("保存点文件损坏"), "TAB tells players to call an operator");
+            assertTrue(closeRecovery(session).success());
+            session.rotationReady(initial.roundId());
+            pump(() -> !session.snapshot().orElseThrow().roundId().equals(initial.roundId()));
+            assertEquals("", session.problem(), "The next round starts without the old round's fault note");
+        }
+    }
+
     @Test void closingCommittedCompletionKeepsOriginalTerminalHistoryAndLeaderboardByteForByte() throws Exception {
         Path database = database("terminal"); var initial = seed(database, false, true);
         byte[] terminal; dev.hardrush.core.record.RoundHistory history;

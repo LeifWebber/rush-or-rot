@@ -143,6 +143,15 @@ public final class LobbyRuntime {
                     public java.util.concurrent.CompletionStage<List<dev.hardrush.core.record.RoundListing>> rounds(int limit, int offset) {
                         return session.roundListings(limit, offset);
                     }
+                    public java.util.concurrent.CompletionStage<List<dev.hardrush.core.record.Season>> pastSeasons() {
+                        return session.pastSeasons();
+                    }
+                    public java.util.concurrent.CompletionStage<List<dev.hardrush.core.record.LeaderboardEntry>> fastest(int season, int limit) {
+                        return session.leaderboard(season, limit, 0);
+                    }
+                    public java.util.concurrent.CompletionStage<List<dev.hardrush.core.record.RoundListing>> rounds(int season, int limit, int offset) {
+                        return session.roundListings(season, limit, offset);
+                    }
                 };
             }
         });

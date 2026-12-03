@@ -161,6 +161,19 @@ class ArchiveLineupTest {
         assertFalse(plain.title().sign().stream().anyMatch(line -> line.contains("存疑")));
     }
 
+    @Test void aVoidedRoundCrownsNobodyOnTheStandsAndSaysSoOnItsTitle() {
+        var winner = p(1, "Win", 40, 20L, ParticipantRole.HUMAN_ACTIVE, 0);
+        var standing = round(8, RoundResult.Kind.COMPLETED, id(1), 37 * MINUTE);
+        var voided = new RoundHistory(standing.roundId(), standing.sequence(), standing.seed(), standing.rules(), standing.result(),
+                standing.challengeNanos(), false, true, 2, Set.of(), true, false);
+        var look = new FinisherLook(id(1), Arrays.asList("helmet", null, null, null, "sword", null), "bed");
+        var lineup = ArchiveLineup.round(new ArchiveRound(voided, List.of(winner), Optional.of(look)), 5);
+        assertEquals("第 8 轮", lineup.title().sign().getFirst());
+        assertEquals("成绩已作废", lineup.title().sign().get(1));
+        assertFalse(lineup.figures().getFirst().subtitle().startsWith("胜者"));
+        assertTrue(lineup.figures().getFirst().wear().stream().allMatch(java.util.Objects::isNull), "Nobody is dressed as the winner");
+    }
+
     @Test void theWinnerWearsTheBlowsLookOnlyWhenItIsTheirs() {
         var winner = p(1, "Win", 40, 20L, ParticipantRole.HUMAN_ACTIVE, 0);
         var other = p(2, "Other", 40, null, ParticipantRole.HUMAN_ACTIVE, 0);

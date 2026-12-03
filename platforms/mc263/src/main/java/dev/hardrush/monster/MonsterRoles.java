@@ -369,8 +369,9 @@ public final class MonsterRoles {
     }
 
     /**
-     * A body that just landed as a rider (bound already): its mount comes out under it, and a zombie-line rider's own
-     * adult eggs turn into its squad's eggs (docs/plan/骑兵形态.md §4, §6). Gear is the form's own business ({@link #formGear}).
+     * A body that just landed as a rider (bound already): its mount comes out under it (with its pillion rider, if it
+     * has one), and a zombie-line rider's own adult eggs turn into its squad's eggs (docs/plan/骑兵形态.md §4, §6).
+     * Gear is the form's own business ({@link #formGear}).
      */
     private static void mountUp(ServerPlayer player, Role role) {
         if (role.form.mount() == null) return;
@@ -380,8 +381,8 @@ public final class MonsterRoles {
 
     /**
      * Half the body's own adult eggs, rounded up, turn into {@code rider}'s squad eggs (horseman eggs); the other half
-     * are gone. Bought adult eggs and
-     * every baby egg stay as they are ({@link #ownAdultEggs}). A body with no place for the new stack keeps its eggs.
+     * are gone. Bought adult eggs and every baby egg stay as they are ({@link #ownAdultEggs}). A body with no place for
+     * the new stack keeps its eggs.
      */
     static void enlistHorsemen(ServerPlayer player, MonsterForm rider, dev.hardrush.core.round.MonsterWallet kit) {
         var places = stash(player);
@@ -762,7 +763,7 @@ public final class MonsterRoles {
     public static final String SEA_TRIDENT = "sea_trident";
     /** Purpose of the bound golden sword every zombified piglin holds; it parks and resumes like the drowned's trident. */
     public static final String PIGLIN_SWORD = "piglin_sword";
-    /** Purpose of the bound iron spear every zombie horseman holds (docs/plan/骑兵形态.md §2). */
+    /** Purpose of the bound iron spear every zombie-line horseman holds, a zombie or a husk horseman (docs/plan/骑兵形态.md §2, §7). */
     public static final String HORSEMAN_SPEAR = "horseman_spear";
     /** Purpose of the bound iron helmet a skeleton horseman wears where its head was bare (docs/plan/骑兵形态.md §3). */
     public static final String HORSEMAN_HELMET = "horseman_helmet";
@@ -816,19 +817,20 @@ public final class MonsterRoles {
         return retrack ? MonsterHabitat.retrack(current, site) : MonsterHabitat.sortie(current, site);
     }
     /**
-     * The mount {@code player} would ride on landing at {@code site} as a monster of {@code kind}, exactly as
-     * {@link #deploy} and {@link #settle} will decide it there; null when it would land on foot. A sortie lands as
-     * whatever the site makes of the role's base form; a retrack keeps the form it is, and an existing rider only
-     * brings its mount along while that still lives ({@link MonsterMounts#follow}).
+     * The rider form {@code player} would land as at {@code site} with its {@linkplain MonsterForm#mount mount} (and
+     * the {@linkplain MonsterForm#pillion rider behind it}) under it, exactly as {@link #deploy} and {@link #settle} will
+     * decide it there; null when it would land on foot. A sortie lands as whatever the site makes of the role's base
+     * form; a retrack keeps the form it is, and an existing rider only brings its mount along while that still lives
+     * ({@link MonsterMounts#follow}).
      */
-    public static EntityType<? extends net.minecraft.world.entity.Mob> landingMount(ServerPlayer player,
-            dev.hardrush.core.round.MonsterRole kind, MonsterHabitat.Site site, boolean retrack) {
+    public static MonsterForm landingHorseman(ServerPlayer player, dev.hardrush.core.round.MonsterRole kind,
+                                              MonsterHabitat.Site site, boolean retrack) {
         var current = retrack ? currentForm(player) : MonsterForm.base(kind);
         if (current == null || current.role != kind) return null;
         var form = landing(current, site, retrack);
         if (form.mount() == null) return null;
         if (form == current && MonsterMounts.mount(player) == null) return null;
-        return form.mount();
+        return form;
     }
     /** The environment turns the body: water makes a zombie a drowned, powder snow a skeleton a stray. */
     public static void convert(ServerPlayer player, MonsterForm form) { convert(player, form, false); }
@@ -939,7 +941,8 @@ public final class MonsterRoles {
             }
             ensureBound(player, role);
             MonsterGait.update(player, role.model.getAttribute(Attributes.MOVEMENT_SPEED).getBaseValue());
-            player.setSprinting(false);
+            // A body never sprints on foot nor on a horse; a camel's rider sprints and dashes natively (MonsterMounts.sprints).
+            if (!MonsterMounts.sprints(player)) player.setSprinting(false);
             if (player.gameMode.getGameModeForPlayer() != GameType.ADVENTURE) {
                 MonsterMining.clear(player);
                 player.setGameMode(GameType.ADVENTURE);

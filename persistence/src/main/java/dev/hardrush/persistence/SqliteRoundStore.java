@@ -19,17 +19,18 @@ import dev.hardrush.core.book.HistoryBookComposer;
 import dev.hardrush.core.book.ReportFacts;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 
 /** Durable, Minecraft-independent storage. Calls serialize on one connection and may block for IO. */
 public final class SqliteRoundStore implements AutoCloseable {
-    public static final int SCHEMA_VERSION = 8;
+    public static final int SCHEMA_VERSION = 9;
     /**
      * The oldest schema a read-only inspection accepts as is. A server stopped by the build before this one left schema 6,
      * and the startup checkpoint inspects it before any read-write open migrates it, so rejecting it would turn every clean
-     * upgrade into a recovery. Inspection reads only the round snapshot tables, which schemas 7 and 8 left untouched (7
-     * rebuilt book_deliveries alone, 8 only added crown_ceremonies). Raise this whenever a migration changes a table
-     * inspection reads.
+     * upgrade into a recovery. Inspection reads only the round snapshot tables, which schemas 7 to 9 left untouched (7
+     * rebuilt book_deliveries alone, 8 only added crown_ceremonies, 9 added history flags and seasons). Raise this
+     * whenever a migration changes a table inspection reads.
      */
     static final int OLDEST_INSPECTABLE_SCHEMA = 6;
     public static final int DEFAULT_BUSY_TIMEOUT_MILLIS = 1_000;
@@ -89,6 +90,7 @@ public final class SqliteRoundStore implements AutoCloseable {
                 if (schemaVersion() == 5) { admins.migrateCorrections(); records.migrateHonours(); }
                 if (schemaVersion() == 6) records.migrateBookLedger();
                 if (schemaVersion() == 7) records.migrateCrownCeremonies();
+                if (schemaVersion() == 8) migrateSeasonSchema();
                 // Existing rounds are indexed only once their tables have reached this build's shape.
                 if (firstRecords) indexExistingRounds();
                 return null;
@@ -205,6 +207,70 @@ public final class SqliteRoundStore implements AutoCloseable {
         });
     }
 
+    // ---- Seasons ----------------------------------------------------------------------------------------------------
+
+    /** Every season by number, the first (which needs no row) included. */
+    public synchronized List<Season> seasons() throws SQLException { checkOpenPath(); return records.seasons(); }
+
+    /** The latest season started: the one boards and titles count unless asked for another. */
+    public synchronized Season currentSeason() throws SQLException { checkOpenPath(); return records.seasons().getLast(); }
+
+    /** The season {@code sequence} belongs to: the latest one starting at or before it. */
+    public synchronized Season seasonOf(long sequence) throws SQLException {
+        checkOpenPath(); return SqliteRecordIndex.seasonOf(records.seasons(), sequence);
+    }
+
+    /**
+     * Starts the next season at round {@code firstSequence}, with its audit ({@code NEW_SEASON}), in one transaction.
+     * {@code firstSequence} must be {@link Season#firstRoundStartedDuring} the round in play, so a round never changes
+     * season once it has begun. Refused as well when the season would not start after the current one's first round,
+     * or when a round from {@code firstSequence} on has already settled. Replaying the same operation is a duplicate.
+     */
+    public synchronized CommitResult startSeason(long firstSequence, AdminAudit audit) throws SQLException {
+        Objects.requireNonNull(audit); checkOpenPath();
+        if (firstSequence < 2) throw new IllegalArgumentException("新赛季最早从第 2 轮开始");
+        if (!"NEW_SEASON".equals(audit.action())) throw new IllegalArgumentException("Season starts are audited as NEW_SEASON");
+        byte[] digest = WriteDigest.payload(RecordEncoding.season(firstSequence, audit.operationId()));
+        return transaction(() -> {
+            if (admins.duplicate(audit, digest)) {
+                var started = records.seasonStartedBy(audit.operationId());
+                if (started.isEmpty() || started.orElseThrow().firstSequence() != firstSequence) {
+                    throw new SQLException("Audited season start has no matching season");
+                }
+                return CommitResult.DUPLICATE;
+            }
+            if (duplicate(audit.operationId(), digest)) throw new EventCollisionException(audit.operationId());
+            var current = records.seasons().getLast();
+            if (firstSequence <= current.firstSequence()) {
+                throw new IllegalArgumentException("新赛季的首轮第 " + firstSequence + " 轮不在第 " + current.number()
+                        + " 赛季的首轮第 " + current.firstSequence() + " 轮之后");
+            }
+            var playing = latest().map(data -> RoundSnapshotCodec.decode(data.payload()))
+                    .orElseThrow(() -> new IllegalArgumentException("还没有任何轮次，不能开新赛季"));
+            long expected = Season.firstRoundStartedDuring(playing);
+            if (firstSequence != expected) {
+                throw new IllegalArgumentException("新赛季应从第 " + expected + " 轮开始：已经开局的轮次不换赛季");
+            }
+            if (records.settledFrom(firstSequence)) {
+                throw new IllegalArgumentException("第 " + firstSequence + " 轮或之后的轮次已经结算，不能划入新赛季");
+            }
+            admins.insert(audit, digest);
+            records.insertSeason(new Season(current.number() + 1, firstSequence, audit.occurredAtEpochMillis()), audit.operationId());
+            return CommitResult.APPLIED;
+        });
+    }
+
+    /** The rounds of season {@code season}; refused for a season that has not started. */
+    private SqliteRecordIndex.Span span(int season) throws SQLException {
+        return SqliteRecordIndex.span(records.seasons(), season);
+    }
+    private int current() throws SQLException { return records.seasons().getLast().number(); }
+    /** The rounds of the season {@code sequence} belongs to. */
+    private SqliteRecordIndex.Span spanOf(long sequence) throws SQLException {
+        var seasons = records.seasons();
+        return SqliteRecordIndex.span(seasons, SqliteRecordIndex.seasonOf(seasons, sequence).number());
+    }
+
     public synchronized List<HistoryRevision> historyRevisions(UUID roundId, int limit, int offset) throws SQLException {
         Objects.requireNonNull(roundId); checkOpenPath();
         var history = records.history(roundId); if (history.isPresent()) verifyHistory(history.orElseThrow());
@@ -298,67 +364,100 @@ public final class SqliteRoundStore implements AutoCloseable {
     }
 
     /*
-     * One settled round for the camp's archive, with every participant and the finisher's look, read in one read
-     * transaction so a round settling or a correction landing in between cannot mix two states. Empty when no settled
-     * round answers: the latest, the one at a sequence, or the nearest before or after one (stepping over sequences that
-     * never settled).
+     * One settled round of a season for the camp's archive, with every participant and the finisher's look, read in one
+     * read transaction so a round settling or a correction landing in between cannot mix two states. Empty when no
+     * settled round of the season answers: the latest, the one at a sequence, or the nearest before or after one (stepping
+     * over sequences that never settled); paging stops at the season's edges. Without a season, the current one.
      */
     public synchronized Optional<ArchiveRound> latestArchiveRound() throws SQLException {
-        checkOpenPath(); return readTransaction(() -> archiveRound(records.histories(1, 0).stream().findFirst()));
+        checkOpenPath(); return latestArchiveRound(current());
+    }
+    public synchronized Optional<ArchiveRound> latestArchiveRound(int season) throws SQLException {
+        checkOpenPath(); return readTransaction(() -> archiveRound(records.histories(span(season), 1, 0).stream().findFirst()));
     }
     public synchronized Optional<ArchiveRound> archiveRoundAt(long sequence) throws SQLException {
-        return archiveRound(sequence, SqliteRecordIndex.SequenceMatch.AT);
+        checkOpenPath(); return archiveRoundAt(current(), sequence);
     }
     public synchronized Optional<ArchiveRound> archiveRoundBefore(long sequence) throws SQLException {
-        return archiveRound(sequence, SqliteRecordIndex.SequenceMatch.BEFORE);
+        checkOpenPath(); return archiveRoundBefore(current(), sequence);
     }
     public synchronized Optional<ArchiveRound> archiveRoundAfter(long sequence) throws SQLException {
-        return archiveRound(sequence, SqliteRecordIndex.SequenceMatch.AFTER);
+        checkOpenPath(); return archiveRoundAfter(current(), sequence);
     }
-    private Optional<ArchiveRound> archiveRound(long sequence, SqliteRecordIndex.SequenceMatch match) throws SQLException {
-        checkOpenPath(); return readTransaction(() -> archiveRound(records.bySequence(sequence, match)));
+    public synchronized Optional<ArchiveRound> archiveRoundAt(int season, long sequence) throws SQLException {
+        return archiveRound(season, sequence, SqliteRecordIndex.SequenceMatch.AT);
+    }
+    public synchronized Optional<ArchiveRound> archiveRoundBefore(int season, long sequence) throws SQLException {
+        return archiveRound(season, sequence, SqliteRecordIndex.SequenceMatch.BEFORE);
+    }
+    public synchronized Optional<ArchiveRound> archiveRoundAfter(int season, long sequence) throws SQLException {
+        return archiveRound(season, sequence, SqliteRecordIndex.SequenceMatch.AFTER);
+    }
+    private Optional<ArchiveRound> archiveRound(int season, long sequence, SqliteRecordIndex.SequenceMatch match) throws SQLException {
+        checkOpenPath(); return readTransaction(() -> archiveRound(records.bySequence(sequence, match, span(season))));
     }
     private Optional<ArchiveRound> archiveRound(Optional<RoundHistory> found) throws SQLException {
         if (found.isEmpty()) return Optional.empty();
         var round = found.orElseThrow(); verifyHistory(round);
         return Optional.of(new ArchiveRound(round, records.allParticipants(round.roundId()), records.finisher(round.roundId())));
     }
+    /*
+     * Every query below counts one season: the one given by number, or the current one without it. A season that has not
+     * started is refused.
+     */
+
+    /** A page of a season's settled rounds, the latest first, voided ones included. */
     public synchronized List<RoundHistory> history(int limit, int offset) throws SQLException {
-        checkOpenPath(); var values = records.histories(limit, offset); for (var value : values) verifyHistory(value); return values;
+        checkOpenPath(); return history(current(), limit, offset);
     }
-    /** A page of the server's single fastest-clear board: each player's best eligible clear, fastest first. */
+    public synchronized List<RoundHistory> history(int season, int limit, int offset) throws SQLException {
+        checkOpenPath(); var values = records.histories(span(season), limit, offset); for (var value : values) verifyHistory(value); return values;
+    }
+    /** A page of a season's fastest-clear board: each player's best eligible clear of the season, fastest first. */
     public synchronized List<LeaderboardEntry> leaderboard(int limit, int offset) throws SQLException {
-        checkOpenPath(); var values = records.leaderboard(limit, offset);
+        checkOpenPath(); return leaderboard(current(), limit, offset);
+    }
+    public synchronized List<LeaderboardEntry> leaderboard(int season, int limit, int offset) throws SQLException {
+        checkOpenPath(); var values = records.leaderboard(span(season), limit, offset);
         for (var value : values) verifyHistory(value.round()); return values;
     }
-    /** Players on the fastest-clear board. */
-    public synchronized long leaderboardSize() throws SQLException { checkOpenPath(); return records.leaderboardSize(); }
+    /** Players on a season's fastest-clear board. */
+    public synchronized long leaderboardSize() throws SQLException { checkOpenPath(); return leaderboardSize(current()); }
+    public synchronized long leaderboardSize(int season) throws SQLException { checkOpenPath(); return records.leaderboardSize(span(season)); }
 
-    /** The reigning champion; empty until a round has an established winner. */
-    public synchronized Optional<Champion> champion() throws SQLException {
-        checkOpenPath();
-        var round = records.latestCrowned(); if (round.isEmpty()) return Optional.empty();
+    /**
+     * The reigning champion of a season: the winner of its latest round with an established winner; empty until one has.
+     * Defenses count the season's later rounds.
+     */
+    public synchronized Optional<Champion> champion() throws SQLException { checkOpenPath(); return champion(current()); }
+    public synchronized Optional<Champion> champion(int season) throws SQLException {
+        checkOpenPath(); var span = span(season);
+        var round = records.latestCrowned(span); if (round.isEmpty()) return Optional.empty();
         var value = round.orElseThrow(); verifyHistory(value);
         UUID winner = value.effectiveWinner().orElseThrow();
         var record = records.participant(value.roundId(), winner).orElseThrow(() -> new SQLException("Champion record is missing"));
-        return Optional.of(new Champion(winner, record.playerName(), record.skin(), value, records.settledAfter(value.sequence())));
+        return Optional.of(new Champion(winner, record.playerName(), record.skin(), value, records.settledAfter(span, value.sequence())));
     }
 
     /**
-     * Everyone with standing in the camp, read in one call: past winners with their championship counts, the reigning
-     * champion, and every holder of first place on the fastest-clear board.
+     * Everyone with standing in a season, read in one call: its winners with their championship counts, its reigning
+     * champion, and every holder of first place on its fastest-clear board.
      */
-    public synchronized HonourRoll honourRoll() throws SQLException {
-        checkOpenPath();
-        var crown = records.latestCrowned().flatMap(round -> round.effectiveWinner()
+    public synchronized HonourRoll honourRoll() throws SQLException { checkOpenPath(); return honourRoll(current()); }
+    public synchronized HonourRoll honourRoll(int season) throws SQLException {
+        checkOpenPath(); var span = span(season);
+        var crown = records.latestCrowned(span).flatMap(round -> round.effectiveWinner()
                 .map(winner -> new HonourRoll.Crown(winner, round.roundId())));
-        return new HonourRoll(records.allChampionships(), crown, records.recordHolders());
+        return new HonourRoll(records.allChampionships(span), crown, records.recordHolders(span));
     }
 
-    /** A page of settled rounds, the latest first, each with its established winner's record. */
+    /** A page of a season's settled rounds, the latest first, each with its established winner's record. */
     public synchronized List<RoundListing> roundListings(int limit, int offset) throws SQLException {
+        checkOpenPath(); return roundListings(current(), limit, offset);
+    }
+    public synchronized List<RoundListing> roundListings(int season, int limit, int offset) throws SQLException {
         checkOpenPath(); var result = new ArrayList<RoundListing>();
-        for (var value : records.histories(limit, offset)) {
+        for (var value : records.histories(span(season), limit, offset)) {
             verifyHistory(value);
             Optional<ParticipantRecord> winner = Optional.empty();
             if (value.effectiveWinner().isPresent()) winner = records.participant(value.roundId(), value.effectiveWinner().orElseThrow());
@@ -383,16 +482,19 @@ public final class SqliteRoundStore implements AutoCloseable {
         Objects.requireNonNull(roundId); checkOpenPath(); return records.finisher(roundId);
     }
 
-    /** One player's record over every settled round; empty when they have taken part in none. */
+    /** One player's record over a season's settled rounds; empty when they have taken part in none of them. */
     public synchronized Optional<Career> career(UUID playerId) throws SQLException {
-        Objects.requireNonNull(playerId); checkOpenPath();
-        var played = records.settledRecords(playerId); if (played.isEmpty()) return Optional.empty();
-        var best = records.personalBest(playerId); if (best.isPresent()) verifyHistory(best.orElseThrow());
+        Objects.requireNonNull(playerId); checkOpenPath(); return career(current(), playerId);
+    }
+    public synchronized Optional<Career> career(int season, UUID playerId) throws SQLException {
+        Objects.requireNonNull(playerId); checkOpenPath(); var span = span(season);
+        var played = records.settledRecords(span, playerId); if (played.isEmpty()) return Optional.empty();
+        var best = records.personalBest(span, playerId); if (best.isPresent()) verifyHistory(best.orElseThrow());
         var latest = played.getFirst();
         var skin = played.stream().map(ParticipantRecord::skin).filter(Objects::nonNull).findFirst().orElse(null);
         long kills = 0; for (var record : played) kills = Math.addExact(kills, record.monsterKills());
-        return Optional.of(new Career(playerId, latest.playerName(), skin, played.size(), records.championships(playerId),
-                best, best.isPresent() ? records.rank(playerId) : Optional.empty(),
+        return Optional.of(new Career(playerId, latest.playerName(), skin, played.size(), records.championships(span, playerId),
+                best, best.isPresent() ? records.rank(span, playerId) : Optional.empty(),
                 played.stream().filter(ParticipantRecord::reachedEnd).count(), kills));
     }
     public synchronized List<ParticipantRecord> participantRecords(UUID roundId, int limit, int offset) throws SQLException {
@@ -438,14 +540,23 @@ public final class SqliteRoundStore implements AutoCloseable {
     }
 
     /**
-     * What a settled round's clear did to the server's and its winner's records when it was played; {@link RecordBreak#NONE}
-     * for any round that has not settled or did not stand on the board.
+     * What a settled round's clear did to its season's and its winner's records when it was played, against the earlier
+     * rounds of its own season only; {@link RecordBreak#NONE} for any round that has not settled or did not stand on the
+     * board (a voided one included).
      */
     public synchronized RecordBreak recordBreak(UUID roundId) throws SQLException {
         Objects.requireNonNull(roundId); checkOpenPath();
         var round = records.history(roundId); if (round.isEmpty()) return RecordBreak.NONE;
         verifyHistory(round.orElseThrow());
-        return records.recordBreak(round.orElseThrow());
+        return records.recordBreak(round.orElseThrow(), spanOf(round.orElseThrow().sequence()));
+    }
+
+    /**
+     * The record round {@code sequence} races against: the fastest eligible clear of an earlier round of its own season,
+     * in milliseconds; empty when that season has none yet.
+     */
+    public synchronized OptionalLong recordBefore(long sequence) throws SQLException {
+        checkOpenPath(); return records.fastestBefore(spanOf(sequence), sequence, null);
     }
 
     /** Whether the camp has played {@code player}'s crown ceremony for {@code roundId}. */
@@ -462,14 +573,16 @@ public final class SqliteRoundStore implements AutoCloseable {
 
     /**
      * Everything a settled round's report shows {@code reader}, read in one go: its every record, the head of the board,
-     * whether it set a new record and the reader's career. Empty for a round that has not settled.
+     * whether it set a new record and the reader's career, all of the round's own season. Empty for a round that has not
+     * settled.
      */
     public synchronized Optional<ReportFacts> reportFacts(UUID roundId, UUID reader) throws SQLException {
         Objects.requireNonNull(roundId); Objects.requireNonNull(reader); checkOpenPath();
         var round = records.history(roundId); if (round.isEmpty()) return Optional.empty();
         var value = round.orElseThrow(); verifyHistory(value);
-        return Optional.of(new ReportFacts(value, records.allParticipants(roundId), leaderboard(HistoryBookComposer.BOARD_SIZE, 0),
-                records.recordBreak(value).serverRecord(), reader, career(reader)));
+        int season = seasonOf(value.sequence()).number();
+        return Optional.of(new ReportFacts(value, records.allParticipants(roundId), leaderboard(season, HistoryBookComposer.BOARD_SIZE, 0),
+                records.recordBreak(value, span(season)).serverRecord(), reader, career(season, reader)));
     }
 
     private void verifyHistory(RoundHistory history) throws SQLException {
@@ -489,6 +602,13 @@ public final class SqliteRoundStore implements AutoCloseable {
                 || source.trusted() != (original.result().winner() != null)) {
             throw new SQLException("History original does not match its terminal evidence");
         }
+    }
+
+    /** Schema 9: voided and corrected flags on every history, and the table of seasons after the first. */
+    private void migrateSeasonSchema() throws SQLException {
+        admins.migrateVoids();
+        records.migrateSeasons();
+        try (var statement = connection.createStatement()) { statement.execute("PRAGMA user_version=9"); }
     }
 
     private void migrateRecordSchema() throws SQLException {

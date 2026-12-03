@@ -96,6 +96,8 @@ public final class RecordDeskGameTest {
                 test.assertFalse(hasObject(button.button().label()), "Button labels carry words only: " + button.button().label().getString());
             }
             test.assertTrue(sent.exitAction().flatMap(ActionButton::action).isPresent(), "Closing is a request the server answers");
+            // Vanilla's waiting screen ignores the clear that answers 关闭, leaving a five-second back button.
+            test.assertValueEqual(sent.common().afterAction(), DialogAction.NONE, "Page " + i + " stays until the server answers");
             test.assertValueEqual(sent.common().pause(), false, "The desk never pauses");
         }
 
@@ -143,6 +145,10 @@ public final class RecordDeskGameTest {
         test.assertTrue(DeskScreens.text(RecordDeskPages.career(a, Optional.of(career), null, true)).contains("个人最快 1:02:03.456（第 7 轮）"),
                 "A winner's career shows their best");
         test.assertFalse(DeskScreens.text(RecordDeskPages.career(b, Optional.of(newcomer), "Bea", false)).contains("个人最快"), "No best without a clear");
+        var seasonal = DeskScreens.text(RecordDeskPages.career(a, Optional.of(career), null, true, Optional.of("第 2 赛季")));
+        test.assertTrue(seasonal.startsWith("第 2 赛季 · 我的生涯"), "A second season names itself on the career: " + seasonal);
+        test.assertTrue(DeskScreens.text(RecordDeskPages.career(viewer, Optional.empty(), "Viewer", true, Optional.of("第 2 赛季")))
+                .contains("本赛季还没有打完过一轮"), "A new season's empty career says so");
         test.succeed();
     }
 

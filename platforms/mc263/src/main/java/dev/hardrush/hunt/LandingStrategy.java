@@ -1,7 +1,7 @@
 package dev.hardrush.hunt;
 
 import java.util.List;
-import net.minecraft.world.entity.EntityType;
+import dev.hardrush.monster.MonsterForm;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -19,7 +19,7 @@ interface LandingStrategy {
     Candidate best();
     /**
      * Judge the landing again, against the terrain and the humans as they are now, right before departure, for a hunter
-     * landing on a horse of type {@code mount} as it would now ({@link Sweep#mount}; null on foot).
+     * landing as {@code horseman} on its mount, as the search judged it there ({@link Sweep#horseman}; null on foot).
      */
-    boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, EntityType<?> mount);
+    boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, MonsterForm horseman);
 }

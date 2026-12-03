@@ -38,6 +38,17 @@ public final class MonsterHabitat {
         public boolean mounted() { return travel == Travel.RIDING; }
         /** The quarry cruises the sea aboard something, faster than a drowned swims. */
         public boolean sailing() { return travel == Travel.SAILING; }
+        /**
+         * This site with everything another dry spot nearby might add: the sky open, snow falling, every form's species
+         * native. What the site shares with every spot of its dimension and its quarry (water, the nether, how the
+         * quarry travels) stays. No {@linkplain MonsterForm.Landing landing} asks for what a site lacks, so a form that
+         * lands nowhere here lands on no nearby spot either.
+         */
+        public Site widest() {
+            var all = new HashSet<EntityType<?>>(natives);
+            for (var form : MonsterForm.values()) all.add(form.type);
+            return new Site(submerged, nether, true, true, travel, all);
+        }
     }
 
     /**

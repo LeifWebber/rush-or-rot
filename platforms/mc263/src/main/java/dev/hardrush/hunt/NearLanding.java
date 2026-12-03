@@ -8,7 +8,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -47,7 +46,7 @@ final class NearLanding implements LandingStrategy {
             if (dx * dx + dz * dz > r * r) continue;
             for (BlockPos floor : WalkLanding.floors(sweep, cx + dx, cz + dz, 1, rise, rise)) {
                 var point = Vec3.atBottomCenterOf(floor);
-                if (allowed(point, quarry, sweep.humans()) && SafeDeployment.canDeployAt(level, player, point, sweep.mount))
+                if (allowed(point, quarry, sweep.humans()) && sweep.fits(point))
                     list.add(new Candidate(point, false));
             }
         }
@@ -64,8 +63,8 @@ final class NearLanding implements LandingStrategy {
     public Candidate best() { return best; }
 
     @Override
-    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, EntityType<?> mount) {
-        return allowed(candidate.point, target, humans) && SafeDeployment.canDeployAt(level, player, candidate.point, mount);
+    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, dev.hardrush.monster.MonsterForm horseman) {
+        return allowed(candidate.point, target, humans) && SafeDeployment.canDeployAt(level, player, candidate.point, horseman);
     }
 
     /** As far from the quarry as a walk may be judged again, and never closer than five blocks to any human. */

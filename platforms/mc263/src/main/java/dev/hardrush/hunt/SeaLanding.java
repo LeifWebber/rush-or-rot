@@ -11,14 +11,13 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.phys.Vec3;
 
 /**
  * A landing under water near a quarry out at sea, where a zombie rises as a drowned: anywhere around a drifting quarry,
  * or on the course of a cruising one, far enough ahead that the boat is still coming when the drowned rises. Only a
  * zombie: everyone else waits until it lands, and then the land rules put the monster on the shore. A hunter that would
- * rise on a mount ({@link Sweep#mount}: a drowned rider after a quarry under sail) needs the water to hold the mount
+ * rise on a mount ({@link Sweep#horseman}: a drowned rider after a quarry under sail) needs the water to hold the mount
  * and itself on top.
  */
 final class SeaLanding implements LandingStrategy {
@@ -54,11 +53,11 @@ final class SeaLanding implements LandingStrategy {
     public Candidate best() { return best; }
 
     @Override
-    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, EntityType<?> mount) {
+    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, dev.hardrush.monster.MonsterForm horseman) {
         int radius = candidate.ahead ? SafeDeployment.AHEAD_RADIUS : SafeDeployment.SEA_RADIUS;
         return SafeDeployment.allowed(level, candidate.point, target, humans, radius + 4,
                 SafeDeployment.MIN_HUMAN_DISTANCE)
-                && SafeDeployment.canSubmergeAt(level, player, candidate.point, mount);
+                && SafeDeployment.canSubmergeAt(level, player, candidate.point, horseman);
     }
 
     /** The {@linkplain AheadColumns columns ahead} of the quarry's cruise. */
@@ -81,8 +80,11 @@ final class SeaLanding implements LandingStrategy {
         int z = Mth.floor(quarry.position().z + Math.sin(angle) * radius);
         if (level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null) return;
         int qy = Mth.floor(quarry.position().y);
-        // Blocks the body takes: two for a player standing, three for a rider on a nautilus.
-        int body = sweep.mount == null ? 2 : Mth.ceil(SafeDeployment.mounted(player, sweep.mount, Vec3.ZERO).maxY);
+        // Blocks the body takes: two for a player standing, three for a rider on a nautilus. The rider the column makes
+        // is asked once, at the quarry's depth: out at sea it hangs on the quarry, not the spot, and the spot found is
+        // judged again with its own (Sweep#submerges).
+        var rider = sweep.horseman(Vec3.atBottomCenterOf(new BlockPos(x, qy, z)));
+        int body = rider == null ? 2 : Mth.ceil(SafeDeployment.mounted(player, rider, Vec3.ZERO).maxY);
         var cursor = new BlockPos.MutableBlockPos();
         for (int y = Math.min(qy, level.getMaxY() - SafeDeployment.SEA_COVER - body - 1); y >= Math.max(qy - 24, level.getMinY() + 1); y--) {
             boolean covered = true;
@@ -97,7 +99,7 @@ final class SeaLanding implements LandingStrategy {
     private void judge(Sweep sweep, Candidate candidate) {
         // Open water between them: a drowned swims straight, so the line of sight stands in for a path.
         var eye = candidate.point.add(0, player.getEyeHeight(), 0);
-        if (!SafeDeployment.canSubmergeAt(level, player, candidate.point, sweep.mount)) return;
+        if (!sweep.submerges(candidate.point)) return;
         sweep.judged();
         if (!sweep.clear(eye, sweep.quarry.eye())) return;
         candidate.landing = SafeDeployment.Landing.SEA;

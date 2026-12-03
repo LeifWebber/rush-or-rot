@@ -159,7 +159,7 @@ public final class ArchiveLineup {
      */
     static Title roundTitle(ArchiveRound data) {
         var round = data.round();
-        var result = result(round.result());
+        var result = result(round);
         var time = "用时 " + RecordText.clock(round.challengeMillis());
         var count = "共 " + data.participants().size() + " 人参赛";
         var heading = "第 " + round.sequence() + " 轮";
@@ -170,8 +170,9 @@ public final class ArchiveLineup {
     /** The podium's mark of a time in doubt ({@link ChampionStand#subtitle()}), or nothing. */
     private static String doubt(RoundHistory round) { return round.timingUncertain() ? "（计时存疑）" : ""; }
 
-    /** One word for the result: a won round, a failed one, or one an administrator stopped. */
-    public static String result(RoundResult result) {
-        return switch (result.kind()) { case COMPLETED -> "胜利"; case FAILED -> "失败"; case ABORTED -> "中止"; };
+    /** One word for the result: a won round, a failed one, one an administrator stopped, or one whose result was voided. */
+    public static String result(RoundHistory round) {
+        if (round.voided()) return "成绩已作废";
+        return switch (round.result().kind()) { case COMPLETED -> "胜利"; case FAILED -> "失败"; case ABORTED -> "中止"; };
     }
 }
