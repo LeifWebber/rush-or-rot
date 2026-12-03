@@ -363,7 +363,7 @@ class CreeperUnlockTest {
 
     private static Participant human(UUID id, int kills) {
         return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)
-                .withThreat(new HumanThreat(1, kills, Set.of()));
+                .withThreat(new HumanThreat(1, kills, 0, Set.of()));
     }
 
     private static Bounty.Standing standing(RoundEngine engine, UUID id) {

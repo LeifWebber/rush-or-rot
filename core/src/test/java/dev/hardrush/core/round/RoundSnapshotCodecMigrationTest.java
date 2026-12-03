@@ -356,7 +356,22 @@ class RoundSnapshotCodecMigrationTest {
      * Only for a round where nobody owns a head.
      */
     static byte[] encodeV22(RoundSnapshot snapshot) {
-        return asSchemaTwentyTwo(asSchemaTwentyThree(RoundSnapshotCodec.encode(snapshot)), snapshot.joinOrder().size());
+        return asSchemaTwentyTwo(asSchemaTwentyThree(asSchemaTwentyFour(RoundSnapshotCodec.encode(snapshot))), snapshot.joinOrder().size());
+    }
+
+    /** The v25 human kill score count, written after the v24 counts and before the v21 heads. */
+    static final int HUMAN_KILLS = 4;
+
+    /** {@code v25}, of a round without heads where no life killed another human, without its empty v25 count. */
+    static byte[] asSchemaTwentyFour(byte[] v25) {
+        int at = v25.length - TROPHY_TAIL - HUMAN_KILLS;
+        assertEquals(0, ByteBuffer.wrap(v25).getLong(v25.length - TROPHY_TAIL), "Only a round without heads");
+        assertEquals(0, ByteBuffer.wrap(v25).getInt(at), "Only a round where no life killed another human");
+        byte[] v24 = new byte[v25.length - HUMAN_KILLS];
+        System.arraycopy(v25, 0, v24, 0, at);
+        System.arraycopy(v25, at + HUMAN_KILLS, v24, at, v25.length - at - HUMAN_KILLS);
+        ByteBuffer.wrap(v24).putInt(4, 24);
+        return v24;
     }
 
     /** The v24 skin and monster kill counts, written after the join order and before the v21 heads. */
@@ -684,7 +699,7 @@ class RoundSnapshotCodecMigrationTest {
 
     @Test void threatsForUnknownParticipantsAreRejected() {
         var killer = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false)
-                .withThreat(new HumanThreat(1, 1, java.util.Set.of()));
+                .withThreat(new HumanThreat(1, 1, 0, java.util.Set.of()));
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(KILLER, killer), false, false, null);
         byte[] bytes = encodeV22(snapshot);

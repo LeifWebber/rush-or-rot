@@ -67,7 +67,7 @@ public final class Bounty {
     public static int threat(RulesConfig rules, Participant player) {
         if (!enabled(rules) || player.role() != ParticipantRole.HUMAN_ACTIVE) return 0;
         var life = player.threat().forLife(player.lifeSequence());
-        long points = (long) life.monsterKills() * amount(rules, KILL_POINTS);
+        long points = (long) life.monsterKills() * amount(rules, KILL_POINTS) + life.humanKillPoints();
         for (String milestone : life.milestones()) points += MILESTONES.get(milestone);
         return (int) Math.min(Integer.MAX_VALUE, points);
     }

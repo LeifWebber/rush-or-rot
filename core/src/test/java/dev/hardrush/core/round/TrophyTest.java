@@ -101,7 +101,7 @@ class TrophyTest {
 
     @Test void aMonsterKillByAnyDirectAttackGivesTheHeadWithTheTotemInOneCommit() {
         for (var kind : List.of(AttackKind.MELEE, AttackKind.ARROW, AttackKind.CREEPER, AttackKind.SUMMON)) {
-            var engine = fixture(human(ALICE).withThreat(new HumanThreat(1, 9, java.util.Set.of())), human(BOB), camp(MONSTER, 0));
+            var engine = fixture(human(ALICE).withThreat(new HumanThreat(1, 9, 0, java.util.Set.of())), human(BOB), camp(MONSTER, 0));
             int bounty = MonsterCoins.headBounty(RULES, Bounty.standing(RULES, engine.view().participants(), ALICE).stars());
             assertTrue(bounty > 0);
             var head = head(ALICE);
@@ -269,7 +269,7 @@ class TrophyTest {
         byte[] unread = RoundSnapshotCodec.encode(over, Integer.MAX_VALUE);
         assertTrue(unread.length <= 4 * 1024 * 1024 + RoundSnapshotCodec.MAX_TROPHY_BYTES);
         corrupt(unread);
-        corrupt(schema20(RoundSnapshotCodecMigrationTest.asSchemaTwentyTwo(RoundSnapshotCodecMigrationTest.asSchemaTwentyThree(unread), over.joinOrder().size())));
+        corrupt(schema20(RoundSnapshotCodecMigrationTest.asSchemaTwentyTwo(RoundSnapshotCodecMigrationTest.asSchemaTwentyThree(RoundSnapshotCodecMigrationTest.asSchemaTwentyFour(unread)), over.joinOrder().size())));
         crowd.removeLast();
         var within = snapshot(RULES, crowd.toArray(Participant[]::new));
         assertEquals(within, RoundSnapshotCodec.decode(schema20(RoundSnapshotCodecMigrationTest.encodeV22(within))));

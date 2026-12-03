@@ -208,7 +208,7 @@ class MonsterCoinsTest {
         assertTrue(MonsterCoins.starter(RULES, 5) >= MonsterCoins.creeperUnlockPrice(RULES), "Five stars can unlock the creeper at once");
         // 15 kills score 30 threat: four stars, whatever the other human's stars.
         var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
-        var engine = engine(humanParticipant().withThreat(new HumanThreat(1, 15, Set.of())), other);
+        var engine = engine(humanParticipant().withThreat(new HumanThreat(1, 15, 0, Set.of())), other);
         assertEquals(4, Bounty.standing(RULES, engine.committed().participants(), human).stars());
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
         assertEquals(22, engine.committed().participants().get(human).wallet().coins());

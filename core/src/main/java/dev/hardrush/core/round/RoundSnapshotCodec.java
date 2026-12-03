@@ -16,7 +16,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 24;
+    static final int SCHEMA = 25;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -144,6 +144,11 @@ public final class RoundSnapshotCodec {
                 writeUuid(out, entry.getKey());
                 out.writeInt(entry.getValue().monsterKills().count()); out.writeLong(entry.getValue().monsterKills().lastAtChallengeNanos());
             }
+            // Schema 25: what each life's kills of other humans scored, completing the threat written above.
+            var slayers = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+                    .filter(entry -> entry.getValue().threat().humanKillPoints() > 0).toList();
+            out.writeInt(slayers.size());
+            for (var entry : slayers) { writeUuid(out, entry.getKey()); out.writeInt(entry.getValue().threat().humanKillPoints()); }
             out.flush();
             if (bytes.size() > limit) throw new IllegalArgumentException("Snapshot exceeds size limit");
             // Schema 21: the heads, last and outside that limit, bounded by their number instead.
@@ -280,7 +285,7 @@ public final class RoundSnapshotCodec {
             if (hunters < 0 || hunters > MAX_PARTICIPANTS) throw new IOException("Invalid threat hunter count");
             for (int i = 0; i < hunters; i++) { readUuid(in); in.readLong(); }
         }
-        try { return new HumanThreat(life, kills, milestones); }
+        try { return new HumanThreat(life, kills, 0, milestones); }
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid human threat", invalid); }
     }
 
@@ -480,6 +485,21 @@ public final class RoundSnapshotCodec {
                     var kills = new MonsterKills(in.readInt(), in.readLong());
                     if (kills.equals(MonsterKills.NONE)) throw new IOException("Monster kill tally of a participant that killed none");
                     players.put(playerId, p.withMonsterKills(kills));
+                }
+            }
+            // Schemas 1–24 scored no kills of other humans.
+            if (schema >= 25) {
+                int slayers = in.readInt();
+                if (slayers < 0 || slayers > players.size()) throw new IOException("Invalid human kill score count");
+                var seen = new java.util.HashSet<UUID>();
+                for (int i = 0; i < slayers; i++) {
+                    UUID playerId = readUuid(in);
+                    Participant p = players.get(playerId);
+                    if (p == null || !seen.add(playerId)) throw new IOException("Human kills for an unknown or repeated participant");
+                    int points = in.readInt();
+                    if (points <= 0) throw new IOException("Human kill score of a life that scored none");
+                    var t = p.threat();
+                    players.put(playerId, p.withThreat(new HumanThreat(t.lifeSequence(), t.monsterKills(), points, t.milestones())));
                 }
             }
             // Schemas 1–20 predate trophies: nobody owns a head.
