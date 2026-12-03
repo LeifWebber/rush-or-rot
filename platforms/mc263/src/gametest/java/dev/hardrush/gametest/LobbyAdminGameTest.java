@@ -7,7 +7,6 @@ import dev.hardrush.core.lobby.plan.*;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.LobbyInteractions;
-import dev.hardrush.lobby.LobbyMenus;
 import dev.hardrush.lobby.pack.*;
 import dev.hardrush.lobby.workshop.Workshop;
 import dev.hardrush.player.PlayerProfiles;
@@ -394,7 +393,7 @@ public final class LobbyAdminGameTest {
             teleport(a, Vec3.atBottomCenterOf(old.south(2)));
             a.player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,
                     new BlockHitResult(Vec3.atCenterOf(old), Direction.UP, old, false), 902));
-            test.assertFalse(LobbyMenus.isMenu(a.player), "The unbound lectern does nothing");
+            test.assertFalse(ButtonMenu.isMenu(a.player), "The unbound lectern does nothing");
 
             // The interaction entity tagged for the rules opens the rule book on a right click, not on a left click.
             var b = plan.bounds();

@@ -16,8 +16,6 @@ import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import dev.hardrush.celebration.CelebrationRuntime;
 import dev.hardrush.observe.Observation;
-import dev.hardrush.observe.ObservationMenu;
-import dev.hardrush.observe.Spyglass;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket;
 import net.minecraft.network.chat.LastSeenMessages;
@@ -164,8 +162,8 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = "handleContainerClick", at = @At("HEAD"), cancellable = true)
     private void hardrush$lobbyMenuClick(net.minecraft.network.protocol.game.ServerboundContainerClickPacket packet, CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && CampTransfers.throwsFromInventory(player, packet)) return;
-        if (player.level().getServer().isSameThread() && !dev.hardrush.lobby.LobbyMenus.isMenu(player)
-                && !dev.hardrush.lobby.MonsterShop.isShop(player) && !ObservationMenu.isMenu(player)
+        if (player.level().getServer().isSameThread() && !dev.hardrush.lobby.ButtonMenu.isMenu(player)
+                && !dev.hardrush.lobby.MonsterShop.isShop(player)
                 && (PlayerProfiles.sealed(player) || CombatRuntime.competitionFrozen(player.level()))) {
             // This handler runs before the protection mixin, so a refused totem throw is explained here.
             if (packet.containerInput() == net.minecraft.world.inventory.ContainerInput.THROW && packet.slotNum() >= 0
@@ -179,13 +177,12 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = "handleContainerClose", at = @At("HEAD"), cancellable = true)
     private void hardrush$lobbyMenuClose(CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && PlayerProfiles.sealed(player)
-                && !dev.hardrush.lobby.LobbyMenus.isMenu(player) && !dev.hardrush.lobby.MonsterShop.isShop(player)
-                && !ObservationMenu.isMenu(player)) ci.cancel();
+                && !dev.hardrush.lobby.ButtonMenu.isMenu(player) && !dev.hardrush.lobby.MonsterShop.isShop(player)) ci.cancel();
     }
 
     @Inject(method = "handleSetCreativeModeSlot", at = @At("HEAD"), cancellable = true)
     private void hardrush$immutableMenu(CallbackInfo ci) {
-        if (player.level().getServer().isSameThread() && (dev.hardrush.lobby.LobbyMenus.isMenu(player) || ObservationMenu.isMenu(player))) ci.cancel();
+        if (player.level().getServer().isSameThread() && dev.hardrush.lobby.ButtonMenu.isMenu(player)) ci.cancel();
     }
 
     @Inject(method = {"handleAttack", "handlePunch"}, at = @At("HEAD"))
@@ -255,7 +252,6 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = "handleUseItem", at = @At("HEAD"), cancellable = true)
     private void hardrush$readHistoryBook(ServerboundUseItemPacket packet, CallbackInfo ci) {
         if (!player.level().getServer().isSameThread()) return;
-        if (Spyglass.use(player, packet.hand())) { ci.cancel(); return; }
         // A winner's honour rocket boosts a glider natively, sealed camp body or not.
         if (CampHonours.launches(player, packet.hand())) return;
         boolean locked = PlayerProfiles.sealed(player);

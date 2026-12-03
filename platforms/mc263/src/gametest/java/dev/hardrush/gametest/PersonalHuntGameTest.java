@@ -145,6 +145,13 @@ public final class PersonalHuntGameTest {
                 .thenWaitUntil(() -> f.await(Observation.audience(f.a.player) == 1 && f.a.client.packets().stream()
                         .anyMatch(packet -> packet instanceof ClientboundSoundPacket sound && sound.getSound().value() == net.minecraft.sounds.SoundEvents.SPYGLASS_USE),
                         "the watched human counts one camera and hears a spyglass"))
+                .thenExecute(() -> {
+                    new dev.hardrush.record.TabListRuntime().refresh(f.server, RoundRuntime.snapshot(f.server).orElseThrow(), 0, null,
+                            OptionalLong.empty(), true);
+                    var footer = f.a.client.packets().stream().filter(ClientboundTabListPacket.class::isInstance)
+                            .map(ClientboundTabListPacket.class::cast).reduce((first, last) -> last).orElseThrow().footer().getString();
+                    test.assertTrue(footer.contains("正在被 1 名玩家观看"), "The watched human's TAB shows the audience");
+                })
                 .thenExecute(() -> { f.c.input(new Input(false, false, false, false, true, false, false)); f.d.hunt(f.a); })
                 .thenIdle(5)
                 .thenExecute(() -> test.assertFalse(f.searches().containsKey(f.c.id()), "Jump held under a second never hunts"))

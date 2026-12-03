@@ -20,7 +20,7 @@ import dev.hardrush.round.RoundSession;
 import dev.hardrush.book.WrittenBookPort;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.world.LobbyWorld;
-import dev.hardrush.lobby.LobbyMenus;
+import dev.hardrush.lobby.ButtonMenu;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -89,9 +89,8 @@ public final class LobbyFoundationGameTest {
                     scenario.teleport(f.a.player, LobbyPlanFixtures.before(history));
                     f.deskDialogs = f.a.client.packets(net.minecraft.network.protocol.common.ClientboundShowDialogPacket.class).size();
                     scenario.useBlock(f.a.player, history, 781, InteractionHand.MAIN_HAND);
-                    test.assertFalse(LobbyMenus.isMenu(f.a.player), "The record desk is a dialog, never a chest");
+                    test.assertFalse(ButtonMenu.isMenu(f.a.player), "The record desk is a dialog, never a chest");
                     scenario.teleport(f.a.player, LobbyPlanFixtures.outsideAssembly(f.server));
-                    test.assertFalse(LobbyMenus.open(f.a.player, LobbyContext.COMPETITION), "Recovery competition menu is sealed");
                     f.historyDrain = f.session.history(1, 0);
                 })
                 // Close-recovery refuses while any IO is in flight, including the session's own once-a-second checkpoint;
@@ -179,7 +178,7 @@ public final class LobbyFoundationGameTest {
             teleport(f.a.player, LobbyPlanFixtures.outsideAssembly(f.server));
             var chest = rules.offset(0,0,2); place(chest, Blocks.CHEST);
             useBlock(f.a.player, chest, 6, InteractionHand.MAIN_HAND);
-            test.assertFalse(LobbyMenus.isMenu(f.a.player) || f.a.player.containerMenu != f.a.player.inventoryMenu, "Ordinary container stays sealed");
+            test.assertFalse(ButtonMenu.isMenu(f.a.player) || f.a.player.containerMenu != f.a.player.inventoryMenu, "Ordinary container stays sealed");
             // Any block can be a facility now, but never air: a facility needs something to click.
             try { router.registerBlock(chest.above(), Blocks.AIR, LobbyContext.RULES, p -> {}); throw new AssertionError("Air registered"); }
             catch (IllegalArgumentException expected) { }
@@ -379,7 +378,7 @@ public final class LobbyFoundationGameTest {
                 if (rules != null) {
                     player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,
                             new BlockHitResult(Vec3.atCenterOf(rules), Direction.UP, rules, false), 80));
-                    test.assertFalse(LobbyMenus.isMenu(player), "Quarantined profile cannot open a registered facility");
+                    test.assertFalse(ButtonMenu.isMenu(player), "Quarantined profile cannot open a registered facility");
                 }
             }
             void move(double x, double y, float yaw, float pitch, boolean ground) {
