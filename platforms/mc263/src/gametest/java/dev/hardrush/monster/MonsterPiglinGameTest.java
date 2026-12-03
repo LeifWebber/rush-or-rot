@@ -55,7 +55,7 @@ public final class MonsterPiglinGameTest {
             p.getInventory().setSelectedSlot(2);
             p.teleportTo(overworld.getServer().getLevel(Level.NETHER), .5, 150, .5, Set.of(), 0, 0, true);
             MonsterRoles.tick(overworld.getServer());
-            test.assertTrue(MonsterRoles.settle(p, false, false), "A zombie landing in the nether changes form");
+            test.assertTrue(MonsterRoles.settle(p, false, dev.hardrush.monster.MonsterHabitat.Travel.AFOOT), "A zombie landing in the nether changes form");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIFIED_PIGLIN, "into a zombified piglin");
             var sword = p.getMainHandItem();
             test.assertTrue(sword.is(Items.GOLDEN_SWORD) && MonsterItems.matches(p, sword, MonsterRoles.PIGLIN_SWORD),
@@ -64,13 +64,13 @@ public final class MonsterPiglinGameTest {
             test.assertValueEqual(countPurpose(p, MonsterCompanions.ADULT_EGG), 1, "What it held moves aside, kept");
             test.assertTrue(MonsterRoles.heldHint(p, sword).isEmpty(), "The sword explains itself in its description only");
             assertFireproof(test, p, "Landed in the nether");
-            test.assertTrue(!MonsterRoles.settle(p, false, false), "Landing again changes nothing");
+            test.assertTrue(!MonsterRoles.settle(p, false, dev.hardrush.monster.MonsterHabitat.Travel.AFOOT), "Landing again changes nothing");
             test.assertValueEqual(countPurpose(p, MonsterRoles.PIGLIN_SWORD), 1, "and gives no second sword");
             // A sword left in the crafting grid of an open inventory is still the body's one sword.
             var inGrid = p.getMainHandItem().copy();
             p.getInventory().setItem(p.getInventory().getSelectedSlot(), ItemStack.EMPTY);
             p.inventoryMenu.slots.get(1).set(inGrid);
-            test.assertTrue(!MonsterRoles.settle(p, false, false), "Landing with the sword in the grid changes nothing");
+            test.assertTrue(!MonsterRoles.settle(p, false, dev.hardrush.monster.MonsterHabitat.Travel.AFOOT), "Landing with the sword in the grid changes nothing");
             test.assertValueEqual(countPurpose(p, MonsterRoles.PIGLIN_SWORD), 1, "and gives no second sword beside the grid's");
             p.inventoryMenu.slots.get(1).set(ItemStack.EMPTY);
             p.getInventory().setItem(p.getInventory().getSelectedSlot(), inGrid);

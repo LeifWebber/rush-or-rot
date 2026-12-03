@@ -50,7 +50,7 @@ final class Sweep {
     /** Whether the search's previous land sweep walked somewhere (the first sweep counts as if it had). */
     final boolean walkedBefore;
     /**
-     * The horse the hunter lands on ({@link SafeDeployment.Search#mount}), whose room and its rider's every land
+     * The mount the hunter lands on ({@link SafeDeployment.Search#mount}), whose room and its rider's every
      * landing must have ({@link SafeDeployment#canDeployAt(ServerLevel, ServerPlayer, Vec3, EntityType)}); null on foot.
      */
     final EntityType<?> mount;
@@ -71,10 +71,10 @@ final class Sweep {
 
     /** This sweep as it stands, for a hunter on foot: same quarry, humans, region and explored space. */
     Sweep afoot() { return new Sweep(this); }
-    private Sweep(Sweep horse) {
-        level = horse.level; player = horse.player; kind = horse.kind; quarry = horse.quarry; humans = horse.humans;
-        random = horse.random; clock = horse.clock; walker = horse.walker; judged = horse.judged; walkedBefore = horse.walkedBefore;
-        region = horse.region; goal = horse.goal; lair = horse.lair; space = horse.space;
+    private Sweep(Sweep mounted) {
+        level = mounted.level; player = mounted.player; kind = mounted.kind; quarry = mounted.quarry; humans = mounted.humans;
+        random = mounted.random; clock = mounted.clock; walker = mounted.walker; judged = mounted.judged; walkedBefore = mounted.walkedBefore;
+        region = mounted.region; goal = mounted.goal; lair = mounted.lair; space = mounted.space;
         mount = null;
     }
 

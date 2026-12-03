@@ -187,14 +187,16 @@ public final class MonsterSkin {
     }
 
     /**
-     * The key of the pinned skin {@code kind} wears. A form without one of its own wears its role's base form's: a
-     * horseman its body's, as it is that body (docs/plan/骑兵形态.md §2), and one whose skin waits for a signed upload
-     * (see monster-skins.json) until then rather than failing.
+     * The key of the pinned skin {@code kind} wears. A rider without one of its own wears its body's, as it is that
+     * body (docs/plan/骑兵形态.md §2): a drowned rider a drowned's. A form still without one wears its role's base
+     * form's, as one whose skin waits for a signed upload (see monster-skins.json) does until then rather than failing.
      */
     static String key(String kind) {
         if (SKINS.containsKey(kind)) return kind;
         var form = dev.hardrush.monster.MonsterForm.byId(kind);
-        return form != null && SKINS.containsKey(form.baseForm().id()) ? form.baseForm().id() : kind;
+        if (form == null) return kind;
+        if (SKINS.containsKey(form.body().id())) return form.body().id();
+        return SKINS.containsKey(form.baseForm().id()) ? form.baseForm().id() : kind;
     }
 
     private static Property skin(String kind) {

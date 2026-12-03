@@ -3,6 +3,7 @@ package dev.hardrush.monster;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.hardrush.monster.MonsterHabitat.Site;
+import dev.hardrush.monster.MonsterHabitat.Travel;
 import java.util.Set;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
@@ -24,8 +25,8 @@ class MonsterFormTest {
     // Assigned after the bootstrap: entity types need the registries.
     private static Set<EntityType<?>> DESERT, SWAMP, PLAINS;
 
-    private static Site land(Set<EntityType<?>> natives, boolean openSky) { return new Site(false, false, false, openSky, false, natives); }
-    private static Site mounted(Set<EntityType<?>> natives, boolean openSky) { return new Site(false, false, false, openSky, true, natives); }
+    private static Site land(Set<EntityType<?>> natives, boolean openSky) { return new Site(false, false, false, openSky, Travel.AFOOT, natives); }
+    private static Site mounted(Set<EntityType<?>> natives, boolean openSky) { return new Site(false, false, false, openSky, Travel.RIDING, natives); }
 
     @Test void everyFormCarriesWhatItsRoleNeeds() {
         for (var form : MonsterForm.values()) {
@@ -60,16 +61,16 @@ class MonsterFormTest {
     }
 
     @Test void waterMakesEveryZombieLineBodyADrowned() {
-        var sea = new Site(true, false, false, false, false, Set.of());
+        var sea = new Site(true, false, false, false, Travel.AFOOT, Set.of());
         for (var form : MonsterForm.values()) if (form.zombie())
             assertEquals(MonsterForm.DROWNED, MonsterHabitat.sortie(form, sea), form.name());
-        var netherSea = new Site(true, true, false, true, false, DESERT);
+        var netherSea = new Site(true, true, false, true, Travel.AFOOT, DESERT);
         assertEquals(MonsterForm.DROWNED, MonsterHabitat.sortie(MonsterForm.ZOMBIE, netherSea), "Water outranks the nether");
         assertEquals(MonsterForm.SKELETON, MonsterHabitat.sortie(MonsterForm.SKELETON, sea), "A skeleton under water stays one");
     }
 
     @Test void theNetherGivesZombifiedPiglins() {
-        var nether = new Site(false, true, false, false, false, Set.of(EntityTypes.ZOMBIFIED_PIGLIN));
+        var nether = new Site(false, true, false, false, Travel.AFOOT, Set.of(EntityTypes.ZOMBIFIED_PIGLIN));
         assertEquals(MonsterForm.ZOMBIFIED_PIGLIN, MonsterHabitat.sortie(MonsterForm.ZOMBIE, nether));
         assertEquals(MonsterForm.SKELETON, MonsterHabitat.sortie(MonsterForm.SKELETON, nether));
         assertEquals(MonsterForm.ZOMBIFIED_PIGLIN, MonsterHabitat.sortie(MonsterForm.HUSK, nether), "A sortie judges a variant afresh");
@@ -84,11 +85,11 @@ class MonsterFormTest {
     }
 
     @Test void snowGivesStraysUnderTheSkyOnly() {
-        var snow = new Site(false, false, true, true, false, PLAINS);
+        var snow = new Site(false, false, true, true, Travel.AFOOT, PLAINS);
         assertEquals(MonsterForm.STRAY, MonsterHabitat.sortie(MonsterForm.SKELETON, snow));
-        assertEquals(MonsterForm.SKELETON, MonsterHabitat.sortie(MonsterForm.SKELETON, new Site(false, false, true, false, false, PLAINS)));
+        assertEquals(MonsterForm.SKELETON, MonsterHabitat.sortie(MonsterForm.SKELETON, new Site(false, false, true, false, Travel.AFOOT, PLAINS)));
         assertEquals(MonsterForm.ZOMBIE, MonsterHabitat.sortie(MonsterForm.ZOMBIE, snow), "Snow turns no zombie");
-        assertEquals(MonsterForm.STRAY, MonsterHabitat.sortie(MonsterForm.SKELETON, new Site(false, false, true, true, false, DESERT)),
+        assertEquals(MonsterForm.STRAY, MonsterHabitat.sortie(MonsterForm.SKELETON, new Site(false, false, true, true, Travel.AFOOT, DESERT)),
                 "Snow comes before the desert's parched");
     }
 
@@ -103,7 +104,7 @@ class MonsterFormTest {
         assertEquals(MonsterForm.ZOMBIE, MonsterHabitat.sortie(MonsterForm.DROWNED, land(PLAINS, true)));
         assertEquals(MonsterForm.ZOMBIE, MonsterHabitat.sortie(MonsterForm.HUSK, land(DESERT, false)), "Under cover a parked husk is a zombie");
         assertEquals(MonsterForm.PARCHED, MonsterHabitat.sortie(MonsterForm.STRAY, land(DESERT, true)));
-        assertEquals(MonsterForm.STRAY, MonsterHabitat.sortie(MonsterForm.BOGGED, new Site(false, false, true, true, false, DESERT)));
+        assertEquals(MonsterForm.STRAY, MonsterHabitat.sortie(MonsterForm.BOGGED, new Site(false, false, true, true, Travel.AFOOT, DESERT)));
         assertEquals(MonsterForm.SKELETON, MonsterHabitat.sortie(MonsterForm.STRAY, land(PLAINS, true)));
         assertEquals(MonsterForm.ZOMBIE, MonsterHabitat.sortie(MonsterForm.ZOMBIE, land(PLAINS, true)));
         assertEquals(MonsterForm.SKELETON, MonsterHabitat.sortie(MonsterForm.SKELETON, land(PLAINS, true)));
@@ -111,14 +112,14 @@ class MonsterFormTest {
 
     @Test void aRetrackKeepsAVariantTheSortieAlreadyIs() {
         assertEquals(MonsterForm.STRAY, MonsterHabitat.retrack(MonsterForm.STRAY, land(DESERT, true)));
-        assertEquals(MonsterForm.BOGGED, MonsterHabitat.retrack(MonsterForm.BOGGED, new Site(false, false, true, true, false, DESERT)));
+        assertEquals(MonsterForm.BOGGED, MonsterHabitat.retrack(MonsterForm.BOGGED, new Site(false, false, true, true, Travel.AFOOT, DESERT)));
         assertEquals(MonsterForm.DROWNED, MonsterHabitat.retrack(MonsterForm.DROWNED, land(DESERT, true)), "A drowned ashore stays one");
         assertEquals(MonsterForm.ZOMBIE, MonsterHabitat.retrack(MonsterForm.ZOMBIE, land(PLAINS, true)));
         assertEquals(MonsterForm.PARCHED, MonsterHabitat.retrack(MonsterForm.SKELETON, land(DESERT, true)), "A base form still turns");
     }
 
     @Test void aZombifiedPiglinIsAZombieAgainOnceItLandsOutsideTheNether() {
-        var nether = new Site(false, true, false, false, false, Set.of(EntityTypes.ZOMBIFIED_PIGLIN));
+        var nether = new Site(false, true, false, false, Travel.AFOOT, Set.of(EntityTypes.ZOMBIFIED_PIGLIN));
         assertEquals(MonsterForm.ZOMBIFIED_PIGLIN, MonsterHabitat.sortie(MonsterForm.ZOMBIFIED_PIGLIN, nether), "At home it stays one");
         assertEquals(MonsterForm.ZOMBIE, MonsterHabitat.sortie(MonsterForm.ZOMBIFIED_PIGLIN, land(PLAINS, true)));
         assertEquals(MonsterForm.HUSK, MonsterHabitat.sortie(MonsterForm.ZOMBIFIED_PIGLIN, land(DESERT, true)),
@@ -130,7 +131,7 @@ class MonsterFormTest {
     }
 
     @Test void aRetrackIntoWaterRisesAsNoDrowned() {
-        var sea = new Site(true, false, false, true, false, Set.of());
+        var sea = new Site(true, false, false, true, Travel.AFOOT, Set.of());
         assertEquals(MonsterForm.ZOMBIE, MonsterHabitat.retrack(MonsterForm.ZOMBIE, sea));
         assertEquals(MonsterForm.HUSK, MonsterHabitat.retrack(MonsterForm.HUSK, sea), "The water converts it natively from here");
         assertEquals(MonsterForm.ZOMBIE, MonsterHabitat.retrack(MonsterForm.ZOMBIFIED_PIGLIN, sea), "Out of the nether all the same");
@@ -141,9 +142,9 @@ class MonsterFormTest {
     }
 
     @Test void noLandVariantComesFromUnderWater() {
-        var desertWater = new Site(true, false, false, true, false, DESERT);
-        var snowyWater = new Site(true, false, true, true, false, PLAINS);
-        var swampWater = new Site(true, false, false, true, false, SWAMP);
+        var desertWater = new Site(true, false, false, true, Travel.AFOOT, DESERT);
+        var snowyWater = new Site(true, false, true, true, Travel.AFOOT, PLAINS);
+        var swampWater = new Site(true, false, false, true, Travel.AFOOT, SWAMP);
         for (var site : java.util.List.of(desertWater, snowyWater, swampWater)) {
             assertEquals(MonsterForm.SKELETON, MonsterHabitat.sortie(MonsterForm.SKELETON, site));
             assertEquals(MonsterForm.SKELETON, MonsterHabitat.sortie(MonsterForm.STRAY, site), "A parked variant too");
@@ -162,12 +163,12 @@ class MonsterFormTest {
         assertEquals(MonsterForm.SKELETON_HORSEMAN, MonsterHabitat.sortie(MonsterForm.SKELETON, mounted(DESERT, true)), "Over the parched");
         assertEquals(MonsterForm.SKELETON_HORSEMAN, MonsterHabitat.sortie(MonsterForm.SKELETON, mounted(SWAMP, false)), "Over the bogged");
         assertEquals(MonsterForm.SKELETON_HORSEMAN, MonsterHabitat.sortie(MonsterForm.SKELETON,
-                new Site(false, false, true, true, true, PLAINS)), "Over the stray");
+                new Site(false, false, true, true, Travel.RIDING, PLAINS)), "Over the stray");
         // Behind the sea and the nether.
-        var sea = new Site(true, false, false, true, true, PLAINS);
+        var sea = new Site(true, false, false, true, Travel.RIDING, PLAINS);
         assertEquals(MonsterForm.DROWNED, MonsterHabitat.sortie(MonsterForm.ZOMBIE, sea), "Under water a drowned, not a horseman");
         assertEquals(MonsterForm.SKELETON, MonsterHabitat.sortie(MonsterForm.SKELETON, sea));
-        var nether = new Site(false, true, false, false, true, Set.of(EntityTypes.ZOMBIFIED_PIGLIN));
+        var nether = new Site(false, true, false, false, Travel.RIDING, Set.of(EntityTypes.ZOMBIFIED_PIGLIN));
         assertEquals(MonsterForm.ZOMBIFIED_PIGLIN, MonsterHabitat.sortie(MonsterForm.ZOMBIE, nether), "The nether keeps its piglin");
         assertEquals(MonsterForm.SKELETON, MonsterHabitat.sortie(MonsterForm.SKELETON, nether));
         assertEquals(MonsterForm.ZOMBIE, MonsterHabitat.sortie(MonsterForm.ZOMBIE, land(PLAINS, true)), "A quarry on foot meets a zombie");
@@ -185,24 +186,62 @@ class MonsterFormTest {
                 "A sortie judges afresh: no horseman is kept");
     }
 
-    @Test void aHorsemanIsItsBaseBodyOnAMount() {
+    /** docs/plan/溺尸骑兵.md §1: a quarry under sail meets a drowned rider rising ahead of it. */
+    private static Site underSail(Set<EntityType<?>> natives) { return new Site(true, false, false, true, Travel.SAILING, natives); }
+
+    @Test void aQuarryUnderSailMeetsADrownedRider() {
+        assertEquals(MonsterForm.DROWNED_RIDER, MonsterHabitat.sortie(MonsterForm.ZOMBIE, underSail(PLAINS)));
+        assertEquals(MonsterForm.DROWNED_RIDER, MonsterHabitat.sortie(MonsterForm.ZOMBIE, underSail(DESERT)), "Wherever the sea is");
+        assertEquals(MonsterForm.DROWNED, MonsterHabitat.sortie(MonsterForm.ZOMBIE, new Site(true, false, false, true, Travel.AFOOT, PLAINS)),
+                "A swimmer or a slow boat meets a drowned, as before");
+        assertEquals(MonsterForm.ZOMBIE, MonsterHabitat.sortie(MonsterForm.ZOMBIE, new Site(false, false, false, true, Travel.SAILING, PLAINS)),
+                "Only a landing under water makes one");
+        assertEquals(MonsterForm.SKELETON, MonsterHabitat.sortie(MonsterForm.SKELETON, underSail(PLAINS)));
+        assertEquals(MonsterForm.CREEPER, MonsterHabitat.sortie(MonsterForm.CREEPER, underSail(PLAINS)));
+        assertEquals(MonsterForm.DROWNED, MonsterHabitat.sortie(MonsterForm.DROWNED_RIDER, new Site(true, false, false, true, Travel.AFOOT, PLAINS)),
+                "A sortie judges afresh: no rider is kept");
+    }
+
+    @Test void aRetrackUnderSailMakesADrownedRiderOfAZombieOrADrowned() {
+        assertEquals(MonsterForm.DROWNED_RIDER, MonsterHabitat.retrack(MonsterForm.ZOMBIE, underSail(PLAINS)));
+        assertEquals(MonsterForm.DROWNED_RIDER, MonsterHabitat.retrack(MonsterForm.DROWNED, underSail(PLAINS)), "A drowned mounts up");
+        assertEquals(MonsterForm.DROWNED_RIDER, MonsterHabitat.retrack(MonsterForm.ZOMBIE_HORSEMAN, underSail(PLAINS)),
+                "A horseman out at sea leaves its horse for a nautilus");
+        assertEquals(MonsterForm.HUSK, MonsterHabitat.retrack(MonsterForm.HUSK, underSail(DESERT)), "A husk stays one");
+        // A retrack into water still makes no drowned of a zombie (docs/plan/追猎出场与重新循迹.md).
+        var drifting = new Site(true, false, false, true, Travel.AFOOT, PLAINS);
+        assertEquals(MonsterForm.ZOMBIE, MonsterHabitat.retrack(MonsterForm.ZOMBIE, drifting));
+        assertEquals(MonsterForm.DROWNED_RIDER, MonsterHabitat.retrack(MonsterForm.DROWNED_RIDER, drifting),
+                "A rider stays one when the quarry slowed down");
+        assertEquals(MonsterForm.DROWNED, MonsterHabitat.retrack(MonsterForm.DROWNED_RIDER, land(DESERT, true)),
+                "Ashore a rider is a drowned again, not a husk");
+        assertEquals(MonsterForm.DROWNED, MonsterHabitat.retrack(MonsterForm.DROWNED_RIDER, mounted(PLAINS, true)),
+                "nor a horseman");
+    }
+
+    @Test void aRiderIsItsBodyOnAMount() {
         assertEquals(net.minecraft.world.entity.EntityTypes.ZOMBIE_HORSE, MonsterForm.ZOMBIE_HORSEMAN.mount());
         assertEquals(net.minecraft.world.entity.EntityTypes.SKELETON_HORSE, MonsterForm.SKELETON_HORSEMAN.mount());
+        assertEquals(net.minecraft.world.entity.EntityTypes.ZOMBIE_NAUTILUS, MonsterForm.DROWNED_RIDER.mount());
+        assertEquals(MonsterForm.DROWNED, MonsterForm.DROWNED_RIDER.body());
         for (var form : MonsterForm.values()) {
             if (form.mount() == null) { assertEquals(form, form.body(), form.name()); continue; }
-            assertFalse(form.base, "A horseman only comes from the landing: " + form);
-            assertEquals(form.baseForm(), form.body(), form.name());
-            assertEquals(form.baseForm().type, form.type, "Its body is its base form's: " + form);
-            assertEquals(form.baseForm().conversion(), form.conversion(), "The water and the snow turn it as its body: " + form);
-            assertNotNull(form.gear, "A horseman has gear of its own: " + form);
+            var body = form.body();
+            assertFalse(form.base, "A rider only comes from the landing: " + form);
+            assertTrue(body.mount() == null && body.role == form.role, form.name());
+            assertEquals(body.type, form.type, "Its body is its body form's: " + form);
+            assertEquals(body.conversion(), form.conversion(), "The water and the snow turn it as its body: " + form);
+            assertNotNull(form.gear, "A rider has gear of its own: " + form);
+            assertEquals(form.zombie(), form.squad() != null, "A zombie-line rider, and only it, has squad eggs: " + form);
         }
+        assertEquals(MonsterForm.DROWNED.gear.purpose(), MonsterForm.DROWNED_RIDER.gear.purpose(), "The drowned's own trident");
         assertEquals(net.minecraft.world.entity.EquipmentSlot.MAINHAND, MonsterForm.ZOMBIE_HORSEMAN.gear.slot());
         assertEquals(net.minecraft.world.entity.EquipmentSlot.HEAD, MonsterForm.SKELETON_HORSEMAN.gear.slot());
         assertEquals("骷髅之弓", MonsterForm.SKELETON_HORSEMAN.bowName);
     }
 
     @Test void aCreeperNeverTurns() {
-        for (var site : java.util.List.of(new Site(true, true, true, true, false, DESERT), land(SWAMP, true), land(DESERT, true)))
+        for (var site : java.util.List.of(new Site(true, true, true, true, Travel.AFOOT, DESERT), land(SWAMP, true), land(DESERT, true)))
         {
             assertEquals(MonsterForm.CREEPER, MonsterHabitat.sortie(MonsterForm.CREEPER, site));
             assertEquals(MonsterForm.CREEPER, MonsterHabitat.retrack(MonsterForm.CREEPER, site));
