@@ -187,6 +187,16 @@ public final class AdminCommands {
 
     // ---- Panel ---------------------------------------------------------------------------------------------------
 
+    /** Why this round's worlds could not be prepared, if they could not. */
+    public Optional<String> worldFailure(MinecraftServer server) { return worldFailure.apply(server); }
+
+    /** What needs an operator right now, if anything (docs/plan/管理面板二期.md 2). */
+    public Optional<AdminFaults.Fault> fault(MinecraftServer server) {
+        var session = sessions.apply(server);
+        if (session == null) return Optional.empty();
+        return AdminFaults.of(session, worldFailure.apply(server), dev.hardrush.storage.RecoveryRuntime.busy(server));
+    }
+
     private int panelOrStatus(CommandSourceStack source) {
         var player = source.getPlayer();
         if (player != null && AdminPanel.open(player)) return 1;

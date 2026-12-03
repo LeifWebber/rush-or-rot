@@ -453,17 +453,77 @@ public final class AdminCommandGameTest {
                 players, false, true, null, Map.of(), true, 0);
         var dialogs = new ArrayList<net.minecraft.server.dialog.Dialog>();
         for (var round : java.util.List.of(live, rescue)) {
-            dialogs.add(dev.hardrush.admin.AdminPanel.mainDialog(round, round, true));
-            dialogs.add(dev.hardrush.admin.AdminPanel.timerDialog(round));
-            dialogs.add(dev.hardrush.admin.AdminPanel.playersDialog(round, p -> p.id() != late));
+            dialogs.add(dev.hardrush.admin.AdminPages.main(main(round, Optional.empty(), true)));
+            dialogs.add(dev.hardrush.admin.AdminPages.timer(round));
+            dialogs.add(dev.hardrush.admin.AdminPages.players(round, p -> p.id() != late));
             for (var p : round.participants().values()) {
-                dialogs.add(dev.hardrush.admin.AdminPanel.playerDialog(round, round, p, true, p.id().equals(human)));
+                dialogs.add(dev.hardrush.admin.AdminPages.player(round, round, p, true, p.id().equals(human)));
             }
         }
         var waiting = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.WAITING, PauseReason.NOT_RUNNING, 0, 0,
                 Map.of(human, new Participant(human, "Human", ParticipantRole.LOBBY, true, false, 0, -1, 0, false)), false, false, null);
-        dialogs.add(dev.hardrush.admin.AdminPanel.mainDialog(waiting, waiting, false));
-        dialogs.add(dev.hardrush.admin.AdminPanel.playerDialog(waiting, waiting, waiting.participants().get(human), true, false));
+        dialogs.add(dev.hardrush.admin.AdminPages.main(main(waiting, Optional.empty(), false)));
+        dialogs.add(dev.hardrush.admin.AdminPages.player(waiting, waiting, waiting.participants().get(human), true, false));
+        // 二期: every fault the panel can show, each recovery step, and the new confirmation and record pages.
+        var quarantined = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RECOVERY_REQUIRED, PauseReason.NONE, 5, 0, players, false, true, null);
+        var faults = new java.util.ArrayList<Optional<dev.hardrush.admin.AdminFaults.Fault>>();
+        faults.add(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.FAILED, "管理写入失败：磁盘已满。", live, "", Optional.empty(), false));
+        faults.add(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.OPEN, "", quarantined, "崩溃前尚未形成完整保存点，无法自动续局", Optional.empty(), false));
+        faults.add(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.OPEN, "", waiting, "", Optional.of("区块生成超时"), false));
+        faults.add(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.RECHECKING, "", quarantined, "", Optional.empty(), false));
+        faults.add(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.OPEN, "", quarantined, "", Optional.empty(), true));
+        test.assertTrue(faults.stream().allMatch(Optional::isPresent), "Every fault case is recognised");
+        test.assertTrue(dev.hardrush.admin.AdminFaults.of(dev.hardrush.round.RoundSession.State.OPEN, "", live, "已从完整保存点恢复本轮",
+                Optional.empty(), false).isEmpty(), "A resumed round is not a fault");
+        for (var fault : faults) {
+            for (var recovery : dev.hardrush.admin.AdminPages.Recovery.values()) {
+                for (boolean owner : new boolean[] {true, false}) {
+                    dialogs.add(dev.hardrush.admin.AdminPages.main(new dev.hardrush.admin.AdminPages.Main(quarantined, quarantined, fault, "", recovery, owner)));
+                }
+            }
+        }
+        var ownerFrozen = labels(dev.hardrush.admin.AdminPages.main(new dev.hardrush.admin.AdminPages.Main(live, live, faults.get(0), "",
+                dev.hardrush.admin.AdminPages.Recovery.NONE, true)));
+        test.assertTrue(ownerFrozen.containsAll(java.util.List.of("恢复到存档继续本轮…", "放弃本轮，开始新一轮…", "重新核验存储")),
+                "A frozen round offers recovery, giving up and a storage recheck: " + ownerFrozen);
+        var adminFrozen = labels(dev.hardrush.admin.AdminPages.main(new dev.hardrush.admin.AdminPages.Main(live, live, faults.get(0), "",
+                dev.hardrush.admin.AdminPages.Recovery.NONE, false)));
+        test.assertTrue(!adminFrozen.contains("恢复到存档继续本轮…") && adminFrozen.contains("重新核验存储"),
+                "A level-3 operator can recheck storage but not decide the round: " + adminFrozen);
+        test.assertTrue(labels(dev.hardrush.admin.AdminPages.main(new dev.hardrush.admin.AdminPages.Main(waiting, waiting, faults.get(2), "",
+                dev.hardrush.admin.AdminPages.Recovery.NONE, false))).contains("重试世界准备"), "A world failure offers a retry");
+        long now = System.currentTimeMillis();
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverSearching());
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverOffer(now - 400_000, 1, UUID.randomUUID().toString(), now));
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverUnavailable("没有通过核验的本轮保存点", true));
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverRestoring());
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverRestored(now - 60_000));
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverFailed("世界载入超时", true, true));
+        dialogs.add(dev.hardrush.admin.AdminPages.recoverFailed("世界载入超时", false, true));
+        dialogs.add(dev.hardrush.admin.AdminPages.giveUp(quarantined));
+        dialogs.add(dev.hardrush.admin.AdminPages.abort(live));
+        var won = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.SETTLING, PauseReason.NONE, 5, 0, players, false, true,
+                new dev.hardrush.core.round.RoundResult(dev.hardrush.core.round.RoundResult.Kind.COMPLETED, human, "dragon"));
+        var audits = java.util.List.of(
+                new dev.hardrush.core.record.AdminAudit(UUID.randomUUID(), roundId, "entity:" + human, "REVIVAL_ADJUST", "补发",
+                        "round=" + roundId + ",player=" + human + ",revivalCharges=1", "round=" + roundId + ",player=" + human + ",revivalCharges=3", now),
+                new dev.hardrush.core.record.AdminAudit(UUID.randomUUID(), roundId, "console:Server", "PAUSE", "管理员操作", "", "", now));
+        test.assertTrue(won.timingUncertain() && dev.hardrush.admin.AdminPages.reviewable(won)
+                && labels(dev.hardrush.admin.AdminPages.main(main(won, Optional.empty(), true))).contains("复核本轮成绩…")
+                && !labels(dev.hardrush.admin.AdminPages.main(main(won, Optional.empty(), false))).contains("复核本轮成绩…"),
+                "An owner can confirm a settled clear whose timing is in doubt");
+        dialogs.add(dev.hardrush.admin.AdminPages.main(main(won, Optional.empty(), true)));
+        var review = dev.hardrush.admin.AdminPages.review(won, audits, actor -> actor.startsWith("console:") ? "控制台" : "Human");
+        test.assertTrue(text(review).contains("调整复生图腾（Human 图腾 1→3） · 补发") && text(review).contains("暂停比赛"),
+                "The review lists what the operators did: " + text(review));
+        dialogs.add(review);
+        dialogs.add(dev.hardrush.admin.AdminPages.audit("本轮管理审计", "current", audits, 1, "main", actor -> "Human", live));
+        dialogs.add(dev.hardrush.admin.AdminPages.audit("本轮管理审计", "current", java.util.List.of(), 2, "main", actor -> "Human", live));
+        dialogs.add(dev.hardrush.admin.AdminPages.records(java.util.List.of()));
+        for (var dialog : dialogs) {
+            test.assertValueEqual(((net.minecraft.server.dialog.MultiActionDialog) dialog).common().afterAction(),
+                    net.minecraft.server.dialog.DialogAction.NONE, "The panel stays until the server answers");
+        }
         for (var dialog : dialogs) {
             var buffer = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), server.registryAccess());
             var packet = new net.minecraft.network.protocol.common.ClientboundShowDialogPacket(net.minecraft.core.Holder.direct(dialog));
@@ -472,6 +532,19 @@ public final class AdminCommandGameTest {
             test.assertValueEqual(decoded.dialog().value(), dialog, "The panel dialog round-trips through the packet codec");
         }
         test.succeed();
+    }
+
+    private static dev.hardrush.admin.AdminPages.Main main(RoundSnapshot round, Optional<dev.hardrush.admin.AdminFaults.Fault> fault, boolean owner) {
+        return new dev.hardrush.admin.AdminPages.Main(round, round, fault, "", dev.hardrush.admin.AdminPages.Recovery.NONE, owner);
+    }
+
+    private static java.util.List<String> labels(net.minecraft.server.dialog.MultiActionDialog dialog) {
+        return dialog.actions().stream().map(b -> b.button().label().getString()).toList();
+    }
+
+    private static String text(net.minecraft.server.dialog.MultiActionDialog dialog) {
+        return dialog.common().body().stream().map(b -> ((net.minecraft.server.dialog.body.PlainMessage) b).contents().getString())
+                .reduce("", (a, b) -> a + "\n" + b);
     }
 
     private static Participant monster(UUID id, String name, Map<UUID, Long> locks) {

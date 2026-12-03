@@ -276,6 +276,7 @@ public final class RoundRuntime {
                 catch (RuntimeException error) { LOGGER.error("Camp honours update failed", error); }
                 try { dev.hardrush.lobby.CampCrowning.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Camp crowning failed", error); }
+                dev.hardrush.admin.AdminAlerts.tick(server, ADMIN.fault(server));
                 if (dev.hardrush.storage.RecoveryRuntime.tick(server)) return;
                 if (lobby.failure().isPresent() && session.state() != RoundSession.State.FAILED
                         && session.state() != RoundSession.State.RECHECKING) {
@@ -513,6 +514,7 @@ public final class RoundRuntime {
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             var session = SESSIONS.get(server);
             if (session == null) return;
+            dev.hardrush.admin.AdminAlerts.stop(server);
             try { dev.hardrush.storage.RecoveryRuntime.stop(server); }
             catch (Exception error) { session.adapterFailure("在线恢复停服屏障失败", error); }
             session.prepareStop();
@@ -589,6 +591,9 @@ public final class RoundRuntime {
                         // Players enter only by standing in the assembly circle; operator entries live under /hardrush admin.
                         .then(Commands.literal("status").executes(context -> status(context.getSource())))));
         dev.hardrush.admin.AdminPanel.install(ADMIN, SESSIONS::get);
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            if (SESSIONS.containsKey(server)) dev.hardrush.admin.AdminAlerts.joined(handler.player, ADMIN.fault(server));
+        });
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(ADMIN.attach(Commands.literal("hardrush"))));
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> dispatcher.register(

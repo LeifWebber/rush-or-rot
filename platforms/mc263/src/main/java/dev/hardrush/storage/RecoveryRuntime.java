@@ -22,8 +22,33 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
 
-/** Owner-bound chat confirmation followed by an online, evacuated-world/database replacement barrier. */
+/**
+ * Owner-bound confirmation followed by an online, evacuated-world/database replacement barrier. The requester is told
+ * every step in chat; a requester that came through the admin panel also gets each step as a {@link Progress}, so the
+ * panel can replace itself with the matching page (docs/plan/管理面板二期.md 2).
+ */
 public final class RecoveryRuntime implements AutoCloseable {
+    /** A step of one recovery attempt, reported on the server thread to whoever asked through the panel. */
+    public sealed interface Progress {
+        /** Checking this round's checkpoints, newest first. */
+        record Searching() implements Progress {}
+        /** A verified checkpoint awaits the requester's answer, given with {@code token} within two minutes. */
+        record Offered(long savedAtEpochMillis, long sequence, String token) implements Progress {}
+        /** No usable checkpoint, or the check itself failed. */
+        record Unavailable(String reason) implements Progress {}
+        /** The requester said no; the faulted round is kept. */
+        record Declined() implements Progress {}
+        /** Confirmed: players are held and the round's worlds and database are being replaced. */
+        record Restoring() implements Progress {}
+        /** The round is back from its checkpoint and play resumes. */
+        record Restored(long savedAtEpochMillis) implements Progress {}
+        /** This checkpoint could not be applied; {@code tryingOlder} when an earlier one is checked next. */
+        record Failed(String reason, boolean tryingOlder) implements Progress {}
+    }
+
+    /** The checkpoint currently offered, for a panel reopened while the answer is still awaited. */
+    public record Offer(long savedAtEpochMillis, long sequence, String token) {}
+
     private static final Map<MinecraftServer, RecoveryRuntime> SERVICES = new IdentityHashMap<>();
     private enum Stage { IDLE, SEARCH, OFFER, RELEASE, APPLY, VERIFY }
     private final MinecraftServer server;
@@ -41,6 +66,7 @@ public final class RecoveryRuntime implements AutoCloseable {
     private final Set<UUID> rejected = new HashSet<>();
     private Stage stage = Stage.IDLE;
     private CommandSourceStack requester;
+    private Consumer<Progress> watcher = progress -> {};
     private RoundSnapshot original;
     private RoundSnapshot offeredAgainst;
     private FullCheckpoint.Candidate candidate;
@@ -61,9 +87,29 @@ public final class RecoveryRuntime implements AutoCloseable {
     }
 
     public static int request(CommandSourceStack source) {
+        return request(source, progress -> {});
+    }
+
+    /** Like {@link #request(CommandSourceStack)}, also reporting every step of this attempt to {@code watcher}. */
+    public static int request(CommandSourceStack source, Consumer<Progress> watcher) {
         var service = SERVICES.get(source.getServer());
         if (service == null) return failure(source, "恢复服务尚未启用。");
-        return service.find(source, true);
+        return service.find(source, true, watcher);
+    }
+
+    /** The checkpoint awaiting an answer right now, if any. */
+    public static Optional<Offer> offer(MinecraftServer server) {
+        var service = SERVICES.get(server);
+        if (service == null || service.stage != Stage.OFFER || service.ticket == null || System.nanoTime() - service.expires >= 0) {
+            return Optional.empty();
+        }
+        return Optional.of(new Offer(service.candidate.savedAt(), service.original.sequence(), service.ticket.toString()));
+    }
+
+    /** Checkpoints are being checked for an offer. */
+    public static boolean searching(MinecraftServer server) {
+        var service = SERVICES.get(server);
+        return service != null && service.stage == Stage.SEARCH;
     }
 
     public static int decide(CommandSourceStack source, String answer, String token) {
@@ -120,16 +166,18 @@ public final class RecoveryRuntime implements AutoCloseable {
         if (service != null) service.close();
     }
 
-    private int find(CommandSourceStack source, boolean fresh) {
+    private int find(CommandSourceStack source, boolean fresh, Consumer<Progress> watcher) {
         if (!authorized(source)) return failure(source, "在线恢复需要管理员权限等级 4。");
         if (closed || stage == Stage.SEARCH || busy(server)) return failure(source, "恢复检查或恢复操作正在进行，请稍候。");
         if (FullCheckpointRuntime.publishing(server)) return failure(source, "完整保存点正在后台写入，请几秒后重试。");
         if (!session.canRetryRecovery()) return failure(source, "仅可在故障隔离状态重试；请等待已受理的写入排空。");
         requester = source;
+        this.watcher = watcher;
         if (fresh) { original = session.snapshot().orElseThrow(); rejected.clear(); }
         offeredAgainst = session.snapshot().orElseThrow();
         ticket = null; candidate = null; stage = Stage.SEARCH;
         say(source, "正在从新到旧检查本轮保存点；找到可用点后将请求确认。");
+        report(new Progress.Searching());
         var omitted = Set.copyOf(rejected);
         var current = original;
         search = CompletableFuture.supplyAsync(() -> {
@@ -160,9 +208,10 @@ public final class RecoveryRuntime implements AutoCloseable {
         }
         if (!answer.equals("yes") && !answer.equals("no")) return failure(source, "请选择 yes 或 no。");
         ticket = null;
-        if (answer.equals("no")) { stage = Stage.IDLE; say(source, "已取消恢复，继续保留故障轮。"); return 1; }
+        if (answer.equals("no")) { stage = Stage.IDLE; say(source, "已取消恢复，继续保留故障轮。"); report(new Progress.Declined()); return 1; }
         stage = Stage.RELEASE;
         say(source, "已确认，正在隔离玩家并安全释放本轮世界；恢复期间请等待。");
+        report(new Progress.Restoring());
         try {
             profiles.pauseForOnlineRecovery();
             session.suspendForOnlineRecovery();
@@ -184,11 +233,17 @@ public final class RecoveryRuntime implements AutoCloseable {
         try {
             if (stage == Stage.SEARCH && search.isDone()) {
                 var found = search.join();
-                if (!unchanged() || !currentRequester()) { stage = Stage.IDLE; return false; }
+                if (!unchanged() || !currentRequester()) {
+                    stage = Stage.IDLE;
+                    report(new Progress.Unavailable("检查期间比赛状态或你的权限发生了变化，请重新检查。"));
+                    return false;
+                }
                 if (found.candidates().isEmpty()) {
                     stage = Stage.IDLE;
-                    failure(requester, "无法自动恢复：没有通过核验的本轮保存点。" + (found.failures().isEmpty() ? "" : " 原因：" + found.failures().getFirst())
+                    String reason = found.failures().isEmpty() ? "" : found.failures().getFirst();
+                    failure(requester, "无法自动恢复：没有通过核验的本轮保存点。" + (reason.isEmpty() ? "" : " 原因：" + reason)
                             + "。可修复存储后重试，或执行 /hardrush admin close-recovery 放弃故障轮并开始新轮。");
+                    report(new Progress.Unavailable("没有通过核验的本轮保存点" + (reason.isEmpty() ? "。" : "：" + reason)));
                 } else {
                     candidate = found.candidates().getFirst();
                     ticket = UUID.randomUUID(); expires = System.nanoTime() + TimeUnit.MINUTES.toNanos(2); stage = Stage.OFFER;
@@ -202,6 +257,7 @@ public final class RecoveryRuntime implements AutoCloseable {
                             .append(Component.literal("（2分钟内有效）"));
                     requester.sendSuccess(() -> message, false);
                     if (requester.getEntity() == null) say(requester, "控制台确认：" + prefix + "yes " + ticket + "；取消：" + prefix + "no " + ticket);
+                    report(new Progress.Offered(candidate.savedAt(), original.sequence(), ticket.toString()));
                 }
             } else if (stage == Stage.RELEASE) {
                 var bundle = worlds.get();
@@ -239,6 +295,7 @@ public final class RecoveryRuntime implements AutoCloseable {
                     dev.hardrush.notice.Notices.broadcast(server, "管理员把本轮恢复到了 " + dev.hardrush.notice.Notices.key(savedAt)
                             + " 的存档，所有人将自动回到对局中。本轮成绩需管理员复核");
                     say(requester, "续局恢复成功，服务器已返回正常状态。");
+                    report(new Progress.Restored(candidate.savedAt()));
                 }
             }
         } catch (Exception error) {
@@ -246,6 +303,7 @@ public final class RecoveryRuntime implements AutoCloseable {
                 stage = Stage.IDLE;
                 while (error.getCause() instanceof Exception cause) error = cause;
                 failure(requester, "无法自动恢复：保存点检查失败：" + error.getMessage());
+                report(new Progress.Unavailable("保存点检查失败：" + error.getMessage()));
             } else failed(error, stage == Stage.APPLY || stage == Stage.VERIFY);
         }
         return busy(server);
@@ -256,11 +314,18 @@ public final class RecoveryRuntime implements AutoCloseable {
         session.onlineRecoveryFailed(error);
         stage = Stage.IDLE; ticket = null;
         failure(requester, "本次无法自动恢复：" + error.getMessage());
+        report(new Progress.Failed(String.valueOf(error.getMessage()), tryOlder));
         if (tryOlder) {
             rejected.add(candidate.id());
             say(requester, "正在自动尝试其他较早保存点；如果可用，会再次展示回退时间供确认。");
-            find(requester, false);
+            find(requester, false, watcher);
         }
+    }
+
+    /** Tells the panel; a panel fault never stops the recovery itself. */
+    private void report(Progress progress) {
+        try { watcher.accept(progress); }
+        catch (RuntimeException error) { org.slf4j.LoggerFactory.getLogger("hardrush-recovery").warn("Recovery panel update failed", error); }
     }
 
     private void requireUnloaded() {
