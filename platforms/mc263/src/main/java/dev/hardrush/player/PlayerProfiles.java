@@ -9,7 +9,6 @@ import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.player.mixin.PlayerProfileResetAccessor;
 import dev.hardrush.player.mixin.PlayerCooldownAccessor;
 import dev.hardrush.player.mixin.PlayerAdvancementProfileAccessor;
-import dev.hardrush.player.mixin.PlayerRespawnConnectionAccessor;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -879,12 +878,7 @@ public final class PlayerProfiles implements AutoCloseable {
             if (player.isDeadOrDying()) {
                 MONSTER_RESPAWN.set(this);
                 try {
-                    var replacement = server.getPlayerList().respawn(player, false, net.minecraft.world.entity.Entity.RemovalReason.KILLED);
-                    // PlayerList creates the native replacement; vanilla's packet handler normally
-                    // performs these caller-owned steps after respawn() returns.
-                    replacement.connection.player = replacement;
-                    replacement.connection.resetPosition();
-                    ((PlayerRespawnConnectionAccessor) replacement.connection).hardrush$restartClientLoadTimerAfterRespawn();
+                    var replacement = NativeRespawn.respawn(player);
                     onMonsterRespawn(player, replacement, round);
                 } finally { MONSTER_RESPAWN.remove(); }
             } else onMonsterRespawn(player, player, round);
@@ -909,10 +903,7 @@ public final class PlayerProfiles implements AutoCloseable {
             if (player.isDeadOrDying()) {
                 MONSTER_RESPAWN.set(this);
                 try {
-                    var replacement = server.getPlayerList().respawn(player, false, net.minecraft.world.entity.Entity.RemovalReason.KILLED);
-                    replacement.connection.player = replacement;
-                    replacement.connection.resetPosition();
-                    ((PlayerRespawnConnectionAccessor) replacement.connection).hardrush$restartClientLoadTimerAfterRespawn();
+                    var replacement = NativeRespawn.respawn(player);
                     onExcludedRespawn(player, replacement, round);
                 } finally { MONSTER_RESPAWN.remove(); }
             } else onExcludedRespawn(player, player, round);
@@ -1623,11 +1614,7 @@ public final class PlayerProfiles implements AutoCloseable {
     private ServerPlayer nativeRespawn(ServerPlayer player, net.minecraft.world.level.portal.TeleportTransition destination) {
         CELEBRATION_RESPAWN.set(destination);
         try {
-            var replacement = server.getPlayerList().respawn(player, false, net.minecraft.world.entity.Entity.RemovalReason.KILLED);
-            replacement.connection.player = replacement;
-            replacement.connection.resetPosition();
-            ((PlayerRespawnConnectionAccessor) replacement.connection).hardrush$restartClientLoadTimerAfterRespawn();
-            return replacement;
+            return NativeRespawn.respawn(player);
         } finally { CELEBRATION_RESPAWN.remove(); }
     }
 
