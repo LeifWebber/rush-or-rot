@@ -5,30 +5,42 @@ import static dev.hardrush.gametest.WorkshopGameTest.packet;
 import static dev.hardrush.gametest.WorkshopGameTest.tables;
 import static dev.hardrush.gametest.WorkshopGameTest.workshop;
 
+import dev.hardrush.lobby.ButtonMenu;
+import dev.hardrush.lobby.workshop.Toolkit;
 import dev.hardrush.permission.DraftCommandScope;
 import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.world.DraftEnvironment;
+import dev.hardrush.world.DraftLevel;
 import dev.hardrush.world.LobbyDimension;
 import dev.hardrush.world.LobbyWorld;
 import java.util.List;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.Vec3i;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
+import net.minecraft.network.protocol.game.ClientboundChangeDifficultyPacket;
 import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundSetStructureBlockPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.Permissions;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.CommandBlockEntity;
 import net.minecraft.world.level.block.entity.StructureBlockEntity;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.block.state.properties.StructureMode;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
@@ -36,7 +48,9 @@ import net.minecraft.world.phys.Vec3;
 /**
  * The 2 levels a builder holds in their draft and how far they reach (issue 145): B, a builder who is no operator,
  * builds in draft2 with game-master commands that touch nothing outside it, nor do the command blocks B places; A, a
- * real 2-level operator, is not bound by any of it. Both are builders in camp when these steps start and end.
+ * real 2-level operator, is not bound by any of it. The draft's weather, time, difficulty and allowed game rules are
+ * its own, by command and from the toolbox, and still there once the draft has been unloaded and opened again. Both
+ * are builders in camp when these steps start and end.
  */
 final class WorkshopDraftScopeSteps {
     private WorkshopDraftScopeSteps() {}
@@ -48,9 +62,12 @@ final class WorkshopDraftScopeSteps {
         ServerLevel lobby, draft;
         BlockPos at;
         Vec3 aInCamp;
-        int bPackets, events;
+        int bPackets, aPackets, events;
         double border;
-        boolean thundering;
+        /** The server's (vanilla overworld's and camp's) weather, difficulty and day before B changes the draft's. */
+        boolean raining, thundering;
+        Difficulty serverDifficulty, lobbyDifficulty;
+        long overworldClock, lobbyClock;
     }
 
     static void run(GameTestHelper test, HumanEntryGameTest.Fixture f, GameTestSequence sequence) {
@@ -70,6 +87,16 @@ final class WorkshopDraftScopeSteps {
                     f.b.acknowledge();
                     s.draft = (ServerLevel) f.b.player.level();
                     test.assertTrue(PlayerProfiles.building(f.b.player) && LobbyDimension.isWorkshop(s.draft), "B builds in draft2");
+                    // A new draft's environment: noon, clear, peaceful, day and weather standing still.
+                    var draft = (DraftLevel) s.draft;
+                    test.assertValueEqual(DraftEnvironment.timeOfDay(draft), 6000, "A new draft starts at noon");
+                    test.assertValueEqual(DraftEnvironment.weather(draft), DraftEnvironment.Weather.CLEAR, "…clear");
+                    test.assertValueEqual(draft.getDifficulty(), Difficulty.PEACEFUL, "…peaceful");
+                    test.assertFalse(draft.getGameRules().get(GameRules.ADVANCE_TIME) || draft.getGameRules().get(GameRules.ADVANCE_WEATHER),
+                            "…with day and weather standing still");
+                    test.assertFalse(draft.getGameRules().get(GameRules.SPAWN_MOBS) || draft.getGameRules().get(GameRules.ALLOW_ENTERING_NETHER_USING_PORTALS),
+                            "…and the lobby's other rules");
+                    test.assertFalse(draft.getGameRules().get(GameRules.GLOBAL_SOUND_EVENTS), "…and no sound of the draft reaches the whole server");
                     // Vanilla sees 2 levels, the mod's own checks never do.
                     test.assertTrue(f.b.player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER), "B holds 2 levels in the draft");
                     test.assertFalse(HardRushPermissions.hasReal(f.b.player.createCommandSourceStack(), HardRushPermissions.OP_GAMEMASTER),
@@ -82,8 +109,14 @@ final class WorkshopDraftScopeSteps {
                     s.at = f.b.player.blockPosition().above(3);
                     s.aInCamp = f.a.player.position();
                     s.border = s.draft.getWorldBorder().getSize();
-                    s.thundering = f.server.overworld().isThundering();
+                    s.raining = f.server.getWeatherData().isRaining();
+                    s.thundering = f.server.getWeatherData().isThundering();
+                    s.serverDifficulty = f.server.getWorldData().getDifficulty();
+                    s.lobbyDifficulty = s.lobby.getDifficulty();
+                    s.overworldClock = clock(f.server.overworld());
+                    s.lobbyClock = clock(s.lobby);
                     s.bPackets = f.b.client.packets().size();
+                    s.aPackets = f.a.client.packets().size();
                     // Selectors and names find nobody outside the draft: A stays in camp.
                     packet(f.b.player, "tp @a @s");
                     packet(f.b.player, "tp " + f.a.profile.name() + " " + coords(s.at));
@@ -94,7 +127,13 @@ final class WorkshopDraftScopeSteps {
                     packet(f.b.player, "scoreboard objectives add hardrush_scope dummy");
                     packet(f.b.player, "hardrush admin status");
                     packet(f.b.player, "worldborder set 10");
-                    packet(f.b.player, s.thundering ? "weather clear" : "weather thunder");
+                    // The draft's own environment; game rules only from the allow list.
+                    packet(f.b.player, "weather rain");
+                    packet(f.b.player, "time set night");
+                    packet(f.b.player, "difficulty easy");
+                    packet(f.b.player, "gamerule advance_time true");
+                    packet(f.b.player, "gamerule reduced_debug_info true");
+                    packet(f.b.player, "gamerule send_command_feedback false");
                 })
                 .thenIdle(3)
                 .thenExecute(() -> {
@@ -106,9 +145,21 @@ final class WorkshopDraftScopeSteps {
                     test.assertValueEqual(probes(s.lobby), 0, "execute in another dimension reaches nothing there");
                     test.assertTrue(f.server.getScoreboard().getObjective("hardrush_scope") == null, "/scoreboard is refused");
                     test.assertValueEqual(s.draft.getWorldBorder().getSize(), s.border, "/worldborder is refused");
-                    test.assertValueEqual(f.server.overworld().isThundering(), s.thundering, "/weather is refused");
+                    var draft = (DraftLevel) s.draft;
+                    test.assertValueEqual(DraftEnvironment.weather(draft), DraftEnvironment.Weather.RAIN, "/weather rain rains in the draft");
+                    int time = DraftEnvironment.timeOfDay(draft);
+                    test.assertTrue(time >= 13000 && time < 13100, "/time set night is the draft's: " + time);
+                    test.assertValueEqual(draft.getDifficulty(), Difficulty.EASY, "/difficulty easy is the draft's");
+                    test.assertTrue(DraftEnvironment.dayCycleRunning(draft), "/gamerule advance_time turns the draft's day");
+                    test.assertFalse(draft.getGameRules().get(GameRules.REDUCED_DEBUG_INFO), "/gamerule reduced_debug_info is refused");
+                    test.assertTrue(draft.getGameRules().get(GameRules.SEND_COMMAND_FEEDBACK), "/gamerule send_command_feedback is refused");
+                    test.assertFalse(f.server.getGameRules().get(GameRules.REDUCED_DEBUG_INFO) || !f.server.getGameRules().get(GameRules.SEND_COMMAND_FEEDBACK),
+                            "…on the server too");
+                    test.assertValueEqual(lastDifficulty(f.b, s.bPackets), Difficulty.EASY, "B's client is told the draft's difficulty");
+                    serverUnchanged(test, f, s);
+                    test.assertTrue(lastDifficulty(f.a, s.aPackets) == null, "A in camp is told no difficulty change");
                     var chat = chat(f.b, s.bPackets);
-                    test.assertTrue(chat.stream().filter(DraftCommandScope.REFUSAL::equals).count() >= 3,
+                    test.assertTrue(chat.stream().filter(DraftCommandScope.REFUSAL::equals).count() >= 4,
                             "Refused commands say why: " + chat);
                     test.assertTrue(chat.stream().anyMatch(line -> line.contains("本草稿")), "…and so does the other dimension: " + chat);
 
@@ -158,15 +209,94 @@ final class WorkshopDraftScopeSteps {
                     for (var marker : s.lobby.getEntities(EntityTypes.MARKER, e -> e.entityTags().contains(PROBE_TAG))) marker.discard();
                     s.lobby.setChunkForced(0, 0, false);
                     for (int dy = 0; dy <= 8; dy++) s.draft.setBlockAndUpdate(s.at.above(dy), Blocks.AIR.defaultBlockState());
+                    // The toolbox's environment page works the same calls.
+                    f.b.player.getInventory().setSelectedSlot(Toolkit.TOOLBOX_SLOT);
+                    f.b.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    test.assertTrue(ButtonMenu.isMenu(f.b.player), "B opens the toolbox");
+                    click(test, f.b.player, "环境：时间与天气", ContainerInput.PICKUP);
+                    var draft = (DraftLevel) s.draft;
+                    test.assertTrue(DraftEnvironment.dayCycleRunning(draft) && DraftEnvironment.timeOfDay(draft) < 18000, "Still the night's first hours");
+                    // Night (dusk) → midnight; a sneak click stops the day there; then a thunderstorm.
+                    click(test, f.b.player, "时间：黄昏", ContainerInput.PICKUP);
+                    test.assertValueEqual(DraftEnvironment.timeOfDay(draft), 18000, "The clock moves the draft on to midnight");
+                    click(test, f.b.player, "时间：午夜", ContainerInput.QUICK_MOVE);
+                    test.assertFalse(DraftEnvironment.dayCycleRunning(draft), "A sneak click on the clock stops the draft's day");
+                    test.assertFalse(draft.getGameRules().get(GameRules.ADVANCE_TIME), "…by its own advance_time");
+                    click(test, f.b.player, "雷暴", ContainerInput.PICKUP);
+                    test.assertValueEqual(DraftEnvironment.weather(draft), DraftEnvironment.Weather.THUNDER, "The weather buttons set the draft's");
+                    int slot = WorkshopGameTest.labels(f.b.player).indexOf("雷暴");
+                    var icon = f.b.player.containerMenu.getSlot(slot).getItem();
+                    test.assertTrue(Boolean.TRUE.equals(icon.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)), "…and the current one shimmers");
+                    var clock = WorkshopGameTest.labels(f.b.player).stream().filter(l -> l.startsWith("时间：")).findFirst().orElse("");
+                    test.assertTrue(clock.startsWith("时间：午夜"), "The clock tells the time: " + clock);
+                    serverUnchanged(test, f, s);
+                    f.b.player.closeContainer();
                     // Leaving takes the 2 levels away, on the server and on the client.
                     s.events = f.b.client.packets().size();
                     workshop(f).leave(f.b.player, null);
                     test.assertFalse(PlayerProfiles.building(f.b.player), "B left the draft");
                     test.assertFalse(f.b.player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER), "B holds no game-master level in camp again");
                     test.assertValueEqual(permissionLevelEvent(f.b, s.events), 24, "The client is told B's own level again");
+                    test.assertValueEqual(lastDifficulty(f.b, s.events), s.lobbyDifficulty, "…and the camp's difficulty");
                     workshop(f).leave(f.a.player, null);
                 })
-                .thenWaitUntil(() -> f.await(tables(f.a.player) == 1 && tables(f.b.player) == 1, "Both builders are back in camp"));
+                .thenWaitUntil(() -> f.await(tables(f.a.player) == 1 && tables(f.b.player) == 1, "Both builders are back in camp"))
+                // The environment is saved with the draft: unloaded and opened again, it is as B left it.
+                .thenWaitUntil(() -> f.await(workshop(f).level("draft2").isEmpty() && f.server.getLevel(LobbyDimension.workshopKey("draft2")) == null,
+                        "draft2 unloads once empty"))
+                .thenExecute(() -> {
+                    s.events = f.b.client.packets().size();
+                    var refusal = workshop(f).enter(f.b.player, "draft2");
+                    test.assertTrue(refusal.isEmpty(), "B enters draft2 again: " + refusal.orElse(""));
+                    f.b.acknowledge();
+                    var draft = (DraftLevel) f.b.player.level();
+                    test.assertTrue(draft != s.draft, "draft2 was opened again");
+                    test.assertValueEqual(DraftEnvironment.weather(draft), DraftEnvironment.Weather.THUNDER, "The draft's weather is kept");
+                    test.assertValueEqual(DraftEnvironment.timeOfDay(draft), 18000, "…its time");
+                    test.assertFalse(DraftEnvironment.dayCycleRunning(draft), "…its stopped day");
+                    test.assertValueEqual(draft.getDifficulty(), Difficulty.EASY, "…its difficulty");
+                    test.assertValueEqual(lastDifficulty(f.b, s.events), Difficulty.EASY, "…which B's client is told on the way in");
+                    test.assertFalse(draft.getGameRules().get(GameRules.SPAWN_MOBS), "…and its rules");
+                    workshop(f).leave(f.b.player, null);
+                })
+                .thenWaitUntil(() -> f.await(tables(f.b.player) == 1, "B is back in camp"));
+    }
+
+    /** The vanilla overworld and the camp keep their weather, difficulty and day whatever the draft does. */
+    private static void serverUnchanged(GameTestHelper test, HumanEntryGameTest.Fixture f, State s) {
+        test.assertTrue(f.server.getWeatherData().isRaining() == s.raining && f.server.getWeatherData().isThundering() == s.thundering,
+                "The server's weather is untouched");
+        test.assertValueEqual(f.server.getWorldData().getDifficulty(), s.serverDifficulty, "…its difficulty");
+        test.assertValueEqual(s.lobby.getDifficulty(), s.lobbyDifficulty, "…the camp's difficulty");
+        long overworld = clock(f.server.overworld());
+        test.assertTrue(overworld >= s.overworldClock && overworld - s.overworldClock < 200, "…the overworld's day: " + s.overworldClock + " → " + overworld);
+        test.assertValueEqual(clock(s.lobby), s.lobbyClock, "…the camp's day");
+    }
+
+    /** The day clock's total ticks in {@code level}. */
+    private static long clock(ServerLevel level) {
+        return level.dimensionType().defaultClock().map(c -> level.clockManager().getInstance(c).totalTicks()).orElse(-1L);
+    }
+
+    /** The difficulty the peer's client was last told since packet {@code from}, or null. */
+    private static Difficulty lastDifficulty(HumanEntryGameTest.Fixture.Peer peer, int from) {
+        Difficulty last = null;
+        var packets = peer.client.packets();
+        for (var packet : packets.subList(Math.min(from, packets.size()), packets.size()))
+            if (packet instanceof ClientboundChangeDifficultyPacket change) last = change.difficulty();
+        return last;
+    }
+
+    /** Clicks the first button whose label starts with {@code label} in the peer's open button menu. */
+    private static void click(GameTestHelper test, ServerPlayer player, String label, ContainerInput input) {
+        var labels = WorkshopGameTest.labels(player);
+        int slot = -1;
+        for (int i = 0; i < Math.min(labels.size(), ButtonMenu.PAGE_SIZE); i++) if (labels.get(i).startsWith(label)) { slot = i; break; }
+        test.assertTrue(slot >= 0, "Button " + label + " in " + labels);
+        player.containerMenu.clicked(slot, 0, input, player);
     }
 
     private static String coords(BlockPos pos) { return pos.getX() + " " + pos.getY() + " " + pos.getZ(); }

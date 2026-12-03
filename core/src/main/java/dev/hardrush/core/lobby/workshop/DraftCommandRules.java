@@ -23,14 +23,15 @@ public final class DraftCommandRules {
      * {@code advancement} (announced server wide, rewarded recipes never come back off), {@code recipe} (leaving the
      * workshop does not take recipes back), the server-wide state of {@code scoreboard team bossbar function schedule
      * datapack trigger stopwatch setworldspawn defaultgamemode test reload}, the draft's own frame ({@code worldborder},
-     * {@code forceload}), and for now {@code weather time difficulty gamerule}, which change the whole server until
-     * drafts have an environment of their own.
+     * {@code forceload}). {@code weather time difficulty} change only the draft, which has an environment of its own;
+     * {@code gamerule} only for the rules {@link DraftGameRules} allows.
      */
     public static final Set<String> ROOTS = Set.of(
             "fill", "clone", "setblock", "fillbiome", "place", "summon", "kill", "tp", "teleport", "gamemode", "give",
             "clear", "item", "loot", "effect", "enchant", "attribute", "data", "tag", "damage", "ride", "rotate",
             "spectate", "particle", "playsound", "stopsound", "title", "tellraw", "say", "msg", "tell", "w", "me",
-            "locate", "help", "list", "random", "waypoint", "dialog", "spawnpoint", "execute");
+            "locate", "help", "list", "random", "waypoint", "dialog", "spawnpoint", "execute",
+            "weather", "time", "difficulty", "gamerule");
 
     /** {@code execute store <result|success> <kind>} kinds that write server-wide state. */
     private static final Set<String> SHARED_STORES = Set.of("storage", "score", "bossbar");
@@ -55,6 +56,8 @@ public final class DraftCommandRules {
             // Random sequences are the server's: resetting or drawing from a named one changes everybody's loot.
             case "random" -> !(invocation.size() > 1 && invocation.get(1).equals("reset")) && !invocation.contains(argument("sequence"));
             case "execute" -> executeAllowed(invocation);
+            // Each rule is a literal under gamerule, by its plain and its namespaced id.
+            case "gamerule" -> invocation.size() < 2 || DraftGameRules.allows(invocation.get(1));
             default -> true;
         };
     }

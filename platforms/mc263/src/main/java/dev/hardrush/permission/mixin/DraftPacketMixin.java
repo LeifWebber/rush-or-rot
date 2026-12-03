@@ -17,9 +17,10 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Packets vanilla opens to 2 levels whose effect is not the draft's: the server's difficulty and its lock, game rules
- * (they notify the whole server; drafts get their own environment later), saving structure templates, and running or
- * exporting a test instance. A builder's grant does not open them.
+ * Packets vanilla opens to 2 levels whose effect is not the draft's: the server's difficulty and its lock (the draft's
+ * own difficulty is {@code /difficulty}'s), the game rule screen (it sets any rule, where {@code /gamerule} keeps to
+ * DraftGameRules), saving structure templates, and running or exporting a test instance. A builder's grant does not
+ * open them.
  */
 // TODO: [Refactor] Mirrors which ServerGamePacketListenerImpl handlers check permissions() or canUseGameMasterBlocks()
 // in 26.3. After a Minecraft upgrade go through that list again. The HEAD checks run twice like PlayerIsolationNetworkMixin's

@@ -21,8 +21,10 @@ import org.spongepowered.asm.mixin.injection.At;
 // TODO: [Refactor] Vanilla internals this depends on, to check after every Minecraft upgrade: performCommand is still
 // where chat commands (signed and unsigned), command blocks and minecarts all run (functions never did, which is why
 // function, schedule and execute if function stay refused); execute … run still redirects to the root, so a new root
-// command in the context chain marks a new invocation; and the allow list in DraftCommandRules against new commands
-// and new execute subcommands.
+// command in the context chain marks a new invocation; the allow list in DraftCommandRules against new commands
+// and new execute subcommands; and DraftGameRules against new game rules and changed ones: a rule stays allowed only
+// while MinecraftServer.onGameRuleChanged does nothing for it beyond the draft and every reader takes it from the
+// draft's own level. GameRuleCommand must still register each rule as a literal (plain and namespaced id).
 @Mixin(Commands.class)
 public abstract class DraftCommandGateMixin {
     @WrapOperation(method = "performCommand",

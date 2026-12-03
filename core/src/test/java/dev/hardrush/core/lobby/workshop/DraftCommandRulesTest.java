@@ -21,8 +21,29 @@ class DraftCommandRulesTest {
     void serverWideCommandsAreClosed() {
         for (var root : List.of("scoreboard", "team", "bossbar", "function", "schedule", "datapack", "trigger", "stopwatch",
                 "setworldspawn", "defaultgamemode", "test", "worldborder", "forceload", "reload", "advancement", "recipe",
-                "weather", "time", "difficulty", "gamerule", "xp", "op", "some_future_command"))
+                "xp", "op", "some_future_command"))
             assertFalse(allows(words(root), true), root);
+    }
+
+    @Test
+    void theDraftsOwnEnvironmentIsOpen() {
+        for (var root : List.of("weather", "time", "difficulty", "gamerule"))
+            assertTrue(allows(words(root), false), root);
+        assertTrue(allows(words("weather", "rain", argument("duration")), false));
+        assertTrue(allows(words("time", "set", argument("timemarker")), false));
+        assertTrue(allows(words("difficulty", "easy"), false));
+    }
+
+    @Test
+    void onlyAllowedGameRules() {
+        assertTrue(allows(words("gamerule", "advance_time", argument("value")), false));
+        assertTrue(allows(words("gamerule", "minecraft:advance_time"), false), "the namespaced literal too");
+        assertTrue(allows(words("gamerule", "random_tick_speed"), true), "a query");
+        for (var rule : List.of("reduced_debug_info", "send_command_feedback", "minecraft:log_admin_commands", "command_block_output",
+                "immediate_respawn", "limited_crafting", "locator_bar", "max_command_forks", "max_block_modifications",
+                "allow_entering_nether_using_portals", "show_death_messages", "global_sound_events", "some_future_rule"))
+            assertFalse(allows(words("gamerule", rule, argument("value")), true), rule);
+        assertFalse(allows(words("gamerule", "othermod:advance_time"), true), "only vanilla's namespace");
     }
 
     @Test
