@@ -5,7 +5,6 @@ import static dev.hardrush.admin.AdminPages.dialog;
 import static dev.hardrush.admin.AdminPages.reasonInput;
 import static dev.hardrush.admin.AdminPages.safe;
 
-import dev.hardrush.core.admin.AdminText;
 import dev.hardrush.core.record.AdminAudit;
 import dev.hardrush.core.record.ParticipantRecord;
 import dev.hardrush.core.record.RaceTime;
@@ -151,13 +150,15 @@ public final class RecordPages {
         var buttons = new ArrayList<ActionButton>();
         var id = round.roundId();
         boolean clear = round.result().kind() == RoundResult.Kind.COMPLETED;
-        if (clear && !round.voided() && status == Status.PENDING && round.result().winner() != null) buttons.add(button("复核通过", "rec-verify/" + id));
+        boolean verifiable = clear && !round.voided() && status == Status.PENDING && round.result().winner() != null;
+        if (verifiable) buttons.add(button("复核通过", "rec-verify/" + id));
         if (clear && !round.voided()) buttons.add(button("作废成绩…", "rec-void/" + id));
         if (round.voided()) buttons.add(button("恢复成绩…", "rec-unvoid/" + id));
         if (clear && !round.voided()) buttons.add(button("修正冠军和用时…", "rec-correct/" + id));
         if (audits.size() > AdminPages.AUDIT_PAGE) buttons.add(button("全部管理操作", "audit/" + id + "/1"));
         buttons.add(button("返回列表", back.path()));
-        return dialog("第 " + round.sequence() + " 轮成绩", lines, List.of(reasonInput()), buttons);
+        // The box is for 复核通过 only: voiding, restoring and correcting ask for their reason on their own page.
+        return dialog("第 " + round.sequence() + " 轮成绩", lines, verifiable ? List.of(reasonInput()) : List.of(), buttons);
     }
 
     public static MultiActionDialog voiding(RoundHistory round, List<Season> seasons) {
@@ -178,6 +179,12 @@ public final class RecordPages {
      * from the round's participants (the button sends the typed time along).
      */
     public static MultiActionDialog correcting(RoundHistory round, List<Season> seasons, List<ParticipantRecord> roster) {
+        return correcting(round, seasons, roster, RaceTime.format(round.challengeMillis()), "");
+    }
+
+    /** The correction page again after a refusal, keeping what was typed. */
+    public static MultiActionDialog correcting(RoundHistory round, List<Season> seasons, List<ParticipantRecord> roster,
+            String typedTime, String typedReason) {
         var lines = new ArrayList<String>();
         lines.add("修正 " + Season.roundLabel(seasons, round.sequence()) + " 的冠军和用时。");
         lines.add("现在：冠军 " + Optional.ofNullable(round.result().winner()).map(id -> name(roster, id)).orElse("无")
@@ -185,14 +192,14 @@ public final class RecordPages {
         lines.add("填好用时和原因，再点冠军。修正后的冠军和用时都算已核实，全服会收到一行公告。");
         if (roster.size() > MAX_WINNERS) lines.add("参赛者太多，只列出前 " + MAX_WINNERS + " 位；其他人请用 /hardrush admin correct。");
         var time = new Input("time", new TextInput(AdminPages.WIDTH, Component.literal("用时（h:mm:ss 或 h:mm:ss.SSS）"), true,
-                RaceTime.format(round.challengeMillis()), 16, Optional.empty()));
+                typedTime, 16, Optional.empty()));
         var buttons = new ArrayList<ActionButton>();
         for (var p : roster.stream().limit(MAX_WINNERS).toList()) {
             buttons.add(button("冠军：" + safe(p.playerName()), "rec-correct-yes/" + round.roundId() + "/" + p.playerId()));
         }
         buttons.add(button("不设冠军", "rec-correct-yes/" + round.roundId() + "/none"));
         buttons.add(button("返回", "record/" + round.roundId()));
-        return dialog("修正冠军和用时", lines, List.of(time, reasonInput("原因（必填）")), buttons);
+        return dialog("修正冠军和用时", lines, List.of(time, reasonInput("原因（必填）", typedReason)), buttons);
     }
 
     // ---- A new season ---------------------------------------------------------------------------------------------
@@ -208,8 +215,7 @@ public final class RecordPages {
         var lines = new ArrayList<>(seasonLines(seasons, round));
         lines.add("");
         lines.add("再确认一次：开新赛季不能撤销。");
-        var carried = new Input("reason", new TextInput(AdminPages.WIDTH, Component.literal("原因（必填）"), true,
-                Objects.requireNonNull(reason), AdminText.MAX_REASON_CODE_POINTS, Optional.empty()));
+        var carried = reasonInput("原因（必填）", Objects.requireNonNull(reason));
         String next = "第 " + (seasons.getLast().number() + 1) + " 赛季";
         return dialog("确认开新赛季", lines, List.of(carried), List.of(button("确定开始" + next, "season-yes"), button("返回", "records")));
     }

@@ -598,6 +598,13 @@ public final class AdminCommandGameTest {
         var correcting = dev.hardrush.admin.RecordPages.correcting(pending, seasons, roster);
         test.assertTrue(labels(correcting).containsAll(java.util.List.of("冠军：Human", "不设冠军")), "Correcting picks the champion: " + labels(correcting));
         dialogs.add(correcting);
+        var refused = dev.hardrush.admin.RecordPages.correcting(pending, seasons, roster, "abc", "录像核对");
+        test.assertTrue(refused.common().inputs().stream().map(i -> ((net.minecraft.server.dialog.input.TextInput) i.control()).initial())
+                .toList().equals(java.util.List.of("abc", "录像核对")), "A refused correction keeps what was typed");
+        dialogs.add(refused);
+        test.assertTrue(dev.hardrush.admin.RecordPages.detail(seasons, valid, roster, audits, actor, all).common().inputs().isEmpty()
+                        && !dev.hardrush.admin.RecordPages.detail(seasons, pending, roster, audits, actor, all).common().inputs().isEmpty(),
+                "A round's page asks for a reason only when it offers verification");
         dialogs.add(dev.hardrush.admin.RecordPages.newSeason(seasons, live));
         var confirm = dev.hardrush.admin.RecordPages.confirmSeason(seasons, waiting, "正式开赛");
         test.assertTrue(labels(confirm).contains("确定开始第 3 赛季"), "The second confirmation names the season: " + labels(confirm));

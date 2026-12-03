@@ -376,8 +376,11 @@ public final class AdminPages {
 
     static Input reasonInput() { return reasonInput("原因（可选）"); }
 
-    static Input reasonInput(String label) {
-        return new Input("reason", new TextInput(WIDTH, Component.literal(label), true, "", AdminText.MAX_REASON_CODE_POINTS,
+    static Input reasonInput(String label) { return reasonInput(label, ""); }
+
+    /** A reason box already holding {@code initial}: a reason carried to the next step, or kept when a page is refused. */
+    static Input reasonInput(String label, String initial) {
+        return new Input("reason", new TextInput(WIDTH, Component.literal(label), true, initial, AdminText.MAX_REASON_CODE_POINTS,
                 Optional.empty()));
     }
 

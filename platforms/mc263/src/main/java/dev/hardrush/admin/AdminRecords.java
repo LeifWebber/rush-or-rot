@@ -126,12 +126,14 @@ final class AdminRecords {
         var id = part.length == 2 ? uuid(part[0]).orElse(null) : null;
         var winner = part.length == 2 && (part[1].equals("none") || uuid(part[1]).isPresent()) ? part[1] : null;
         if (id == null || winner == null) { list(player, session, Optional.empty()); return; }
-        var millis = RaceTime.parse(values.getString("time").orElse(""));
+        String typed = values.getString("time").orElse("");
+        var millis = RaceTime.parse(typed);
         String refusal = millis.isEmpty() ? "用时的格式是 h:mm:ss 或 h:mm:ss.SSS，例如 0:42:07.350。"
                 : reason.equals(AdminCommands.DEFAULT_REASON) ? "修正成绩必须填写原因。" : null;
         if (refusal != null) {
             player.sendSystemMessage(Component.literal(refusal));
-            page(player, session, id.toString(), (round, seasons, roster) -> RecordPages.correcting(round, seasons, roster));
+            String kept = reason.equals(AdminCommands.DEFAULT_REASON) ? "" : reason;
+            page(player, session, id.toString(), (round, seasons, roster) -> RecordPages.correcting(round, seasons, roster, typed, kept));
             return;
         }
         commands.revise(source, id.toString(), millis.getAsLong(), winner, reason, false, () -> detail(player, session, id));
