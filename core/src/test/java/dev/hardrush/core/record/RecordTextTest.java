@@ -18,9 +18,18 @@ class RecordTextTest {
         assertEquals("人类 0:00:00 · 没到末地 · 阵亡 0 · 复生 0 · 最终退出本轮", RecordText.rosterStats(stayed));
     }
 
+    private static RoundHistory round(RoundResult result, boolean voided) {
+        return new RoundHistory(UUID.randomUUID(), 4, 1, dev.hardrush.core.config.RulesConfig.defaults(), result, 1_000_000_000L,
+                false, true, voided ? 2 : 1, Set.of(), voided, false);
+    }
+
     @Test void listsOutcomesInOneWord() {
-        assertEquals("成功", RecordText.shortOutcome(new RoundResult(RoundResult.Kind.COMPLETED, null, "X")));
-        assertEquals("失败", RecordText.shortOutcome(new RoundResult(RoundResult.Kind.FAILED, null, "ALL_HUMANS_DEAD")));
-        assertEquals("中止", RecordText.shortOutcome(new RoundResult(RoundResult.Kind.ABORTED, null, "admin")));
+        var won = new RoundResult(RoundResult.Kind.COMPLETED, UUID.randomUUID(), "X");
+        assertEquals("成功", RecordText.shortOutcome(round(won, false)));
+        assertEquals("失败", RecordText.shortOutcome(round(new RoundResult(RoundResult.Kind.FAILED, null, "ALL_HUMANS_DEAD"), false)));
+        assertEquals("中止", RecordText.shortOutcome(round(new RoundResult(RoundResult.Kind.ABORTED, null, "admin"), false)));
+        assertEquals("已作废", RecordText.shortOutcome(round(won, true)));
+        assertEquals("挑战成功", RecordText.outcome(round(won, false)));
+        assertEquals("成绩已作废", RecordText.outcome(round(won, true)));
     }
 }

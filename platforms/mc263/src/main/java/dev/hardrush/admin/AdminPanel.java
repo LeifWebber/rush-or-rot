@@ -100,7 +100,7 @@ public final class AdminPanel {
             if (!present(player)) return;
             if (error != null) { player.sendSystemMessage(Component.literal("历史查询失败，请稍后再试。")); main(player); return; }
             send(player, AdminPages.records(rows.stream().filter(r -> r.result().kind() == RoundResult.Kind.COMPLETED
-                    && r.result().winner() != null && !r.leaderboardEligible()).limit(MAX_RECORDS).toList()));
+                    && r.result().winner() != null && !r.voided() && !r.leaderboardEligible()).limit(MAX_RECORDS).toList()));
         });
     }
 

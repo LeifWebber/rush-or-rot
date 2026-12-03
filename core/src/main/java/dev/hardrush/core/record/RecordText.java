@@ -27,10 +27,17 @@ public final class RecordText {
         return switch (result.kind()) { case COMPLETED -> "挑战成功"; case FAILED -> "挑战失败"; case ABORTED -> "本轮已中止"; };
     }
 
+    /** A round's result as players read it: {@link #outcome(RoundResult)}, unless an administrator voided it. */
+    public static String outcome(RoundHistory round) { return round.voided() ? "成绩已作废" : outcome(round.result()); }
+
     /** The one-word result a list of rounds shows. */
-    public static String shortOutcome(RoundResult result) {
-        return switch (result.kind()) { case COMPLETED -> "成功"; case FAILED -> "失败"; case ABORTED -> "中止"; };
+    public static String shortOutcome(RoundHistory round) {
+        if (round.voided()) return "已作废";
+        return switch (round.result().kind()) { case COMPLETED -> "成功"; case FAILED -> "失败"; case ABORTED -> "中止"; };
     }
+
+    /** What a voided round's records say in place of its winner and time. */
+    public static final String VOIDED = "管理员作废了这一轮的成绩：不计入最快榜和冠军，参赛记录照常保留";
 
     public static String difficulty(Difficulty difficulty) {
         return switch (difficulty) { case EASY -> "简单"; case NORMAL -> "普通"; case HARD -> "困难"; };

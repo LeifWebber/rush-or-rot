@@ -197,6 +197,7 @@ public final class RoundRuntime {
             session.onRecordsChanged(() -> {
                 refreshTab(server, true);
                 dev.hardrush.lobby.LobbyInteractions.recordsChanged(server);
+                dev.hardrush.celebration.CelebrationRuntime.recordsChanged(server);
                 recheckBooks(server);
             });
             ProgressRuntime.configure(server, player -> {

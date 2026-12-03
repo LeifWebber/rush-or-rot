@@ -133,9 +133,11 @@ public final class RecordDeskPages {
         var body = new ArrayList<DialogBody>();
         notice.ifPresent(markup -> body.add(message(List.of(Component.empty().withStyle(ChatFormatting.RED).append(Notices.format(markup))))));
         var result = new ArrayList<Component>();
-        result.add(heading(RecordText.outcome(round.result()) + " · " + RecordText.mode(round.rules().mode()),
-                round.result().kind() == RoundResult.Kind.COMPLETED ? ChatFormatting.GOLD : ChatFormatting.WHITE));
-        switch (round.result().kind()) {
+        result.add(heading(RecordText.outcome(round) + " · " + RecordText.mode(round.rules().mode()),
+                round.result().kind() == RoundResult.Kind.COMPLETED && !round.voided() ? ChatFormatting.GOLD : ChatFormatting.WHITE));
+        if (round.voided()) {
+            result.add(Component.literal(RecordText.VOIDED).withStyle(ChatFormatting.GRAY));
+        } else switch (round.result().kind()) {
             case COMPLETED -> {
                 var time = "用时 " + RaceTime.format(round.challengeMillis());
                 card.winner().ifPresentOrElse(winner -> {
@@ -248,8 +250,8 @@ public final class RecordDeskPages {
     /** A list line: the round, its result, the winner when established, and how long it ran. */
     static MutableComponent listing(RoundListing row) {
         var round = row.round();
-        var line = Component.literal("第 " + round.sequence() + " 轮 · " + RecordText.shortOutcome(round.result()));
-        switch (round.result().kind()) {
+        var line = Component.literal("第 " + round.sequence() + " 轮 · " + RecordText.shortOutcome(round));
+        if (!round.voided()) switch (round.result().kind()) {
             case COMPLETED -> {
                 line.append(" · ");
                 row.winner().ifPresentOrElse(w -> line.append(who(w.playerId(), w.playerName(), w.skin())),

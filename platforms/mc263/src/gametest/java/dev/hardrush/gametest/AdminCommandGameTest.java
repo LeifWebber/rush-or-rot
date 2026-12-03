@@ -70,7 +70,8 @@ public final class AdminCommandGameTest {
             parses(test, dispatcher, owner, command, true);
         }
         for (String command : new String[]{"hardrush admin correct 1 5000 none 测试原因",
-                "hardrush admin validate 1 测试原因", "hardrush admin close-recovery 测试原因",
+                "hardrush admin validate 1 测试原因", "hardrush admin void 1", "hardrush admin void 1 录像有问题",
+                "hardrush admin unvoid 1", "hardrush admin season new 正式赛开始", "hardrush admin close-recovery 测试原因",
                 "hardrush admin close-recovery", "hardrush admin recovery",
                 "hardrush admin recovery yes " + UUID.randomUUID(), "hardrush admin recovery no " + UUID.randomUUID()}) {
             parses(test, dispatcher, player, command, false);
@@ -84,8 +85,8 @@ public final class AdminCommandGameTest {
         for (String command : new String[]{"hardrush admin grant-revival Tester 3 测试补偿",
                 "hardrush retry-world 测试原因", "hardrush config next-mode normal 测试原因",
                 "hardrush admin give Tester totem 0", "hardrush admin give Tester totem all", "hardrush admin timer -1",
-                // Ending a round cannot be undone, so abort alone keeps its reason mandatory.
-                "hardrush admin abort"}) {
+                // Ending a round or a season cannot be undone, so their reasons are mandatory.
+                "hardrush admin abort", "hardrush admin season new"}) {
             parses(test, dispatcher, owner, command, false);
         }
         test.succeed();
@@ -195,6 +196,40 @@ public final class AdminCommandGameTest {
                     "Rejected validation leaves the book edition unchanged");
             test.assertValueEqual(query(test, callbacks, session.audits(null, 20, 0)).size(), 3,
                     "Only the successful rule and correction writes are audited");
+            // A void sets the clear aside: nobody's title, nothing on the board, the round itself kept.
+            parses(test, dispatcher, admin, "hardrush admin void " + historyId + " 越权", false);
+            int beforeVoid = output.messages.size();
+            execute(dispatcher, owner, "hardrush admin void " + historyId);
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeVoid && output.last().contains("已作废") && !session.mutationPending());
+            var voided = query(test, callbacks, session.history(historyId)).orElseThrow();
+            test.assertTrue(voided.voided() && voided.edition() == oldEdition + 3 && voided.effectiveWinner().isEmpty(),
+                    "The void is the next edition and crowns nobody");
+            test.assertTrue(query(test, callbacks, session.leaderboard(10, 0)).isEmpty(), "A voided clear leaves the board");
+            test.assertTrue(query(test, callbacks, session.history(10, 0)).stream().anyMatch(r -> r.roundId().equals(historyId)),
+                    "A voided round stays among the rounds");
+            int beforeTwice = output.messages.size();
+            execute(dispatcher, owner, "hardrush admin void " + historyId + " 再作废一次");
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeTwice && !session.mutationPending());
+            test.assertTrue(output.last().contains("已经作废"), "A voided round cannot be voided again");
+            int beforeUnvoid = output.messages.size();
+            execute(dispatcher, owner, "hardrush admin unvoid " + historyId + " 误操作");
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeUnvoid && output.last().contains("已恢复") && !session.mutationPending());
+            var restored = query(test, callbacks, session.history(historyId)).orElseThrow();
+            test.assertTrue(!restored.voided() && restored.effectiveWinner().equals(Optional.of(historicalPlayer))
+                    && restored.challengeMillis() == 4000L, "Restoring lands on the edition the void set aside");
+            test.assertValueEqual(query(test, callbacks, session.leaderboard(10, 0)).size(), 1, "The restored clear ranks again");
+            var voidAudits = query(test, callbacks, session.audits(historyId, 20, 0)).stream().map(a -> a.action()).toList();
+            test.assertTrue(voidAudits.contains("VOID_RECORD") && voidAudits.contains("UNVOID_RECORD"), "Void and restore are audited");
+            // A new season starts boards and titles afresh without losing a round.
+            long first = dev.hardrush.core.record.Season.firstRoundStartedDuring(session.snapshot().orElseThrow());
+            parses(test, dispatcher, admin, "hardrush admin season new 越权", false);
+            int beforeSeason = output.messages.size();
+            execute(dispatcher, owner, "hardrush admin season new 测试赛季");
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeSeason && output.last().contains("赛季已开始") && !session.mutationPending());
+            var seasons = query(test, callbacks, session.seasons());
+            test.assertTrue(seasons.size() == 2 && seasons.getLast().firstSequence() == first, "The second season starts at the chosen round");
+            test.assertTrue(query(test, callbacks, session.leaderboard(2, 10, 0)).isEmpty(), "The new season's board starts empty");
+            test.assertValueEqual(query(test, callbacks, session.leaderboard(1, 10, 0)).size(), 1, "The old season's board is kept");
             test.assertFalse(output.hasTicketAfter(0), "Rule, correction and validation commands never request confirmation");
         }
         test.succeed();
