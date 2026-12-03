@@ -59,7 +59,9 @@
     "TrackingCompassNeedleMixin",
     "MonsterBellMixin",
     "MonsterInfestedMixin",
-    "MonsterGustMixin"
+    "MonsterGustMixin",
+    "MonsterSleepStatusMixin",
+    "MonsterRestMixin"
   ],
   "injectors": {
     "defaultRequire": 1

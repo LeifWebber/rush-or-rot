@@ -75,6 +75,7 @@
       "dev.hardrush.monster.MonsterSoulcatcherGameTest",
       "dev.hardrush.monster.MonsterVaultGearGameTest",
       "dev.hardrush.monster.MonsterBoxGameTest",
+      "dev.hardrush.monster.MonsterRestGameTest",
       "dev.hardrush.gametest.MonsterCloudGameTest",
       "dev.hardrush.monster.MonsterInventoryFormGameTest",
       "dev.hardrush.monster.MonsterSeaGameTest",
