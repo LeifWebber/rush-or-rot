@@ -381,10 +381,8 @@ public final class RoundEngine {
             }
             var standings = Bounty.standings(before.rules(), before.participants());
             for (RoundDeath death : defeats) {
-                for (UUID human : lockedBy(before, players, victims, death)) {
-                    int stars = standings.getOrDefault(human, Bounty.Standing.NONE).stars();
-                    players.put(death.playerId(), players.get(death.playerId()).withHuntLock(human, HuntPressure.lockNanos(stars)));
-                }
+                lockedBy(before, players, victims, death).ifPresent(human -> players.put(death.playerId(),
+                        players.get(death.playerId()).withHuntLock(human, HuntPressure.lockNanos(lockStars(before, standings, human, death)))));
             }
             if (Bounty.enabled(before.rules())) {
                 for (RoundDeath death : deaths) {
@@ -1111,22 +1109,34 @@ public final class RoundEngine {
     }
 
     /**
-     * The humans a deployed monster's fall locks (docs/plan/悬赏分档与追猎强度.md §4): whatever killed it, the human it
-     * was sent onto from the camp; besides, the human credited with the kill, or the one who lit a creeper's fuse.
-     * A deliberate return never comes here. Only humans still living after the batch are locked.
+     * The human a deployed monster's fall locks: whatever killed it, only the human it was sent onto from the camp. A
+     * human who joined the fight, landed the kill or lit a creeper's fuse is not wary of it. A deliberate return never
+     * comes here. The quarry is locked only if still living after the batch.
      */
-    static java.util.Set<UUID> lockedBy(RoundSnapshot before, Map<UUID, Participant> after,
+    static Optional<UUID> lockedBy(RoundSnapshot before, Map<UUID, Participant> after,
             java.util.Set<UUID> victims, RoundDeath death) {
-        var locked = new java.util.LinkedHashSet<UUID>();
-        before.participants().get(death.playerId()).quarry().ifPresent(locked::add);
-        death.detonation().ifPresentOrElse(blast -> {
-            blast.quarry().ifPresent(locked::add);
-            blast.igniter().ifPresent(locked::add);
-        }, () -> humanKiller(before, after, victims, death).ifPresent(killer -> locked.add(killer.id())));
-        locked.remove(death.playerId());
-        locked.removeIf(human -> victims.contains(human) || after.get(human) == null
-                || after.get(human).role() != ParticipantRole.HUMAN_ACTIVE);
-        return locked;
+        return before.participants().get(death.playerId()).quarry()
+                .filter(human -> !human.equals(death.playerId()) && !victims.contains(human) && after.get(human) != null
+                        && after.get(human).role() == ParticipantRole.HUMAN_ACTIVE);
+    }
+
+    /**
+     * The stars a fall's lock runs by: the starriest of its quarry and every human of this round who took part in the
+     * death, by the kill credit or a recent hit (a lit fuse included). Humans who gang up on a monster thus spare it the
+     * longer respite their weakest member would give; who is wary of it does not change ({@link #lockedBy}).
+     */
+    static int lockStars(RoundSnapshot before, Map<UUID, Bounty.Standing> standings, UUID quarry, RoundDeath death) {
+        var involved = new java.util.LinkedHashSet<UUID>();
+        involved.add(quarry);
+        java.util.stream.Stream.concat(death.killCredit().stream(), death.assailants().stream())
+                .filter(origin -> origin.roundId().equals(before.roundId()) && origin.actor().identity().isActiveHuman())
+                .filter(origin -> {
+                    Participant human = before.participants().get(origin.actor().playerId());
+                    return human != null && human.role() == ParticipantRole.HUMAN_ACTIVE
+                            && human.lifeSequence() == origin.actor().lifeSequence();
+                })
+                .forEach(origin -> involved.add(origin.actor().playerId()));
+        return involved.stream().mapToInt(human -> standings.getOrDefault(human, Bounty.Standing.NONE).stars()).max().orElse(1);
     }
 
     /** A kill pays a revival, never coins; an owner still out hunting is sent back to the altar. */
