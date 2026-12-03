@@ -1626,8 +1626,9 @@ public final class RoundEngine {
 
     /**
      * No human is left in the race. A monster holding a revival opens (or keeps) the rescue, and so does a totem in the
-     * witch's stock that a monster could buy now ({@link TotemTrade#rescueInStock}); with nobody able to return the round
-     * fails for {@code reason}. No caller changes the stock, so {@code before}'s is the one that stands.
+     * witch's stock that a monster could buy now ({@link TotemTrade#rescueInStock}), or one on the ground that a monster
+     * already out there could walk to ({@link LooseTotem#rescueInReach}); with nobody able to return the round fails for
+     * {@code reason}. No caller changes the stock, so {@code before}'s is the one that stands.
      */
     private RoundTransition lastHumanGone(UUID eventId, String type, RoundSnapshot before,
             Map<UUID, Participant> players, String reason, boolean uncertain) {
@@ -1637,7 +1638,8 @@ public final class RoundEngine {
     private RoundTransition lastHumanGone(UUID eventId, String type, RoundSnapshot before,
             Map<UUID, Participant> players, String reason, boolean uncertain, Map<UUID, LooseTotem> looseTotems) {
         if (players.values().stream().noneMatch(p -> p.role().isMonster() && p.revivalEntitled())
-                && !TotemTrade.rescueInStock(before.rules(), before.witchTotemStock(), players.values())) {
+                && !TotemTrade.rescueInStock(before.rules(), before.witchTotemStock(), players.values())
+                && !LooseTotem.rescueInReach(looseTotems, players.values())) {
             return failureProposal(eventId, type, before, players, reason, uncertain);
         }
         long remaining = rescueNanos(before.rules());
@@ -1682,7 +1684,7 @@ public final class RoundEngine {
 
     /** How long a rescue waits for a revival or a mid-round join after the last human died. */
     public static long rescueMillis(RulesConfig rules) {
-        return rules.combatValues().getOrDefault("round.rescueMillis", 60_000.0).longValue();
+        return rules.combatValues().getOrDefault("round.rescueMillis", 90_000.0).longValue();
     }
 
     /** How long a round waits for its absent humans; rounds stored before this value use the default. */

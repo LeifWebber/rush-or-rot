@@ -158,7 +158,7 @@ public record RulesConfig(
                 Map.entry("creeper.explosionStrength", 3.0),
                 Map.entry("monster.deployCooldownMillis", 45_000.0),
                 Map.entry("monster.returnChannelMillis", 4_000.0),
-                Map.entry("round.rescueMillis", 60_000.0)),
+                Map.entry("round.rescueMillis", 90_000.0)),
                 START_COUNTDOWN_MILLIS, 90_000, 30_000).withEconomyDefaults();
     }
 
@@ -362,7 +362,9 @@ public record RulesConfig(
             Map.of("coin.creeperUnlock", Map.entry(35.0, 30.0)),
             // Revision 13 (docs/plan/集结区统一入场.md 第 1 节): the start countdown is a fixed field, not a combat value,
             // so this step is empty and withEconomyDefaults moves it; see START_COUNTDOWN_REVISION.
-            Map.of());
+            Map.of(),
+            // Revision 14 (2026-12-03): a rescue lasts long enough to cross a large camp, or to reach a totem on the ground.
+            Map.of("round.rescueMillis", Map.entry(60_000.0, 90_000.0)));
     private static final int DEFAULTS_REVISION = 1 + RETUNED_DEFAULTS.size();
 
     /** How long the assembly circle counts down once someone is ready (2026-12-01: 30 seconds became 15). */

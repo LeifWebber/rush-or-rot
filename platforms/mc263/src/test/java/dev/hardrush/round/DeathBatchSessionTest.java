@@ -214,8 +214,8 @@ class DeathBatchSessionTest {
             clock.addAndGet(TimeUnit.SECONDS.toNanos(20));
         }
         try (var session = open(path)) {
-            assertEquals(40_000, session.view().orElseThrow().remainingPhaseMillis());
-            clock.addAndGet(TimeUnit.SECONDS.toNanos(39));
+            assertEquals(70_000, session.view().orElseThrow().remainingPhaseMillis());
+            clock.addAndGet(TimeUnit.SECONDS.toNanos(69));
             var selection = new AtomicReference<RoundSession.Reply>();
             session.requestMonsterCoinPickup(round, hunter, 1, 1, 1, selection::set);
             assertTrue(session.mutationPending());
