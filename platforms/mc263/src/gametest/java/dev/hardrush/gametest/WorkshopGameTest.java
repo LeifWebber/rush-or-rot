@@ -193,7 +193,7 @@ public final class WorkshopGameTest {
                     test.assertTrue(draft.getBlockState(lectern).equals(LobbyWorld.open(f.server).holdingLevel().getBlockState(lectern)),
                             "The default camp's blocks are copied to the same coordinates");
                     test.assertValueEqual(markers(LobbyWorld.open(f.server).holdingLevel()), 0, "Installed lobbies carry no markers");
-                    test.assertFalse(f.profiles.readyForFullCheckpoint(f.round()), "No full checkpoint starts while somebody builds");
+                    test.assertTrue(f.profiles.readyForFullCheckpoint(f.round()), "A builder does not hold full checkpoints up");
                     packet(f.a.player, "give @s diamond_block 64");
                     packet(f.a.player, "xp add @s 30 levels");
                     packet(f.a.player, "effect give @s speed 600");
@@ -239,7 +239,7 @@ public final class WorkshopGameTest {
                     test.assertTrue(PlayerProfiles.building(f.a.player), "Still building after the void");
                     workshop(f).leave(f.a.player, null);
                     s.before.assertSame(test, f.a.player, "fresh body");
-                    test.assertTrue(f.profiles.readyForFullCheckpoint(f.round()), "A checkpoint may start again once the builder left");
+                    test.assertTrue(f.profiles.readyForFullCheckpoint(f.round()), "Nor once the builder left");
                     test.assertTrue(workshop(f).level("draft1").map(l -> l.getBlockState(s.placed).is(Blocks.DIAMOND_BLOCK)).orElse(true), "The draft keeps the build");
                     f.place(f.a, Landing.RESTORE_READY);
                 })
@@ -310,7 +310,7 @@ public final class WorkshopGameTest {
                 })
                 .thenWaitUntil(() -> f.await(tables(f.a.player) == 1, "The camp body carries the workshop table again"))
                 .thenExecute(() -> {
-                    // The challenge starting sends builders back; the draft stays.
+                    // The workshop is a world beside the round's: the challenge starting leaves its builders alone.
                     s.before = Body.of(f.a.player);
                     enter(test, f, "draft1");
                     packet(f.a.player, "give @s diamond_block 64");
@@ -322,13 +322,22 @@ public final class WorkshopGameTest {
                     f.clock.addAndGet(TimeUnit.SECONDS.toNanos(30));
                 })
                 .thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.RUNNING && !PlayerProfiles.isLocked(f.b.player)
-                        && !PlayerProfiles.building(f.a.player) && f.idle(), "The challenge starts and the builder goes back"))
+                        && f.idle(), "The challenge starts"))
+                .thenIdle(5)
                 .thenExecute(() -> {
-                    test.assertTrue(LobbyWorld.isLobby((ServerLevel) f.a.player.level()), "Sent back to camp");
+                    test.assertTrue(PlayerProfiles.building(f.a.player), "The challenge starting leaves the builder in the draft");
+                    test.assertValueEqual(f.a.player.getInventory().countItem(Items.DIAMOND_BLOCK), 64, "…with what they hold there");
+                    test.assertTrue(f.profiles.readyForFullCheckpoint(f.round()), "The running challenge may save full checkpoints while somebody builds");
                     test.assertValueEqual(tables(f.b.player), 0, "A builder entering the challenge leaves the workshop table in camp");
-                    s.before.assertSame(test, f.a.player, "body sent back by the challenge");
+                    test.assertValueEqual(workshop(f).enter(f.b.player, "draft1").orElse(""), "你正在挑战中，回到营地后再进工坊",
+                            "Whoever plays in the round's worlds cannot step into a draft");
+                    workshop(f).leave(f.a.player, null);
+                    test.assertTrue(LobbyWorld.isLobby((ServerLevel) f.a.player.level()), "The builder walks back to camp during the challenge");
+                    s.before.assertSame(test, f.a.player, "body back in camp during the challenge");
+                    test.assertTrue(workshop(f).enter(f.a.player, "draft1").isEmpty(), "…and into the draft again while the challenge runs");
+                    test.assertTrue(PlayerProfiles.building(f.a.player), "Building during the challenge");
+                    workshop(f).leave(f.a.player, null);
                     test.assertTrue(workshop(f).draft("draft1").isPresent(), "The draft stays");
-                    test.assertTrue(workshop(f).enter(f.a.player, "draft1").isPresent(), "No building while the challenge runs");
                     // Deleting is for workshop administrators; the draft's directory goes.
                     test.assertValueEqual(workshop(f).delete(f.a.player, "draft2").orElse(""), "需要工坊管理员权限", "Builders cannot delete");
                     op(f, f.a, PermissionLevel.OWNERS);
@@ -337,6 +346,18 @@ public final class WorkshopGameTest {
                 })
                 .thenWaitUntil(() -> f.await(!java.nio.file.Files.exists(f.server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
                         .resolve("hardrush/workshop/draft2")), "Draft files deleted"))
+                // Whoever left the round for good builds like anybody in camp: the exit is reconciled every tick and
+                // must not walk them out of the draft again.
+                .thenExecute(() -> f.server.getCommands().performPrefixedCommand(f.server.createCommandSourceStack(),
+                        "hardrush admin withdraw " + f.b.profile.name() + " 改去建营地"))
+                .thenWaitUntil(() -> f.await(f.round().participants().get(f.b.profile.id()).role() == dev.hardrush.core.round.ParticipantRole.WITHDRAWN
+                        && PlayerProfiles.canMoveInLobby(f.b.player) && f.idle(), "B withdraws and stands in camp"))
+                .thenExecute(() -> test.assertValueEqual(workshop(f).enter(f.b.player, "draft1").orElse(""), "", "A withdrawn builder enters a draft"))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    test.assertTrue(PlayerProfiles.building(f.b.player), "…and stays there");
+                    workshop(f).leave(f.b.player, null);
+                })
                 .thenExecute(() -> { f.a.disconnect(); f.b.disconnect(); })
                 .thenSucceed();
     }

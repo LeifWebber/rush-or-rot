@@ -236,7 +236,9 @@ public final class Workshop {
      */
     public static Optional<String> leaveReason(ServerPlayer player) {
         var server = player.level().getServer();
-        if (dev.hardrush.storage.FullCheckpointRuntime.saving(server)) return Optional.of("正在保存比赛进度");
+        // A checkpoint's own barrier is over within the tick it starts in and never seen here; this is an online
+        // recovery, which reloads every body from the checkpoint.
+        if (dev.hardrush.storage.FullCheckpointRuntime.saving(server)) return Optional.of("正在恢复比赛进度");
         if (!HardRushPermissions.isWorkshopBuilder(player)) return Optional.of("你已没有建造权限");
         var refusal = dev.hardrush.round.RoundRuntime.buildingRefusal(player);
         if (refusal.isPresent()) return refusal;
@@ -324,6 +326,9 @@ public final class Workshop {
         if (profiles.buildingLevel(player).isPresent()) return Optional.of("你已经在工坊里了，先离开当前草稿");
         var refusal = dev.hardrush.round.RoundRuntime.buildingRefusal(player);
         if (refusal.isPresent()) return refusal;
+        // Only on the way in: nothing started in camp can still be pending for somebody who is already in a draft.
+        var busy = dev.hardrush.lobby.LobbyRuntime.leavingCampRefusal(player);
+        if (busy.isPresent()) return busy;
         if (dev.hardrush.storage.FullCheckpointRuntime.saving(server)) return Optional.of("正在保存比赛进度，稍后再试");
         if (!LobbyWorld.open(server).ready() || !PlayerProfiles.verifiedLobbyBody(player)) return Optional.of("回到营地站稳后再进入工坊");
         var level = openLevel(draft);

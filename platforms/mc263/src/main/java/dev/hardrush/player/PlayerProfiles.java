@@ -306,6 +306,18 @@ public final class PlayerProfiles implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Before the round moves or rewrites {@code player}'s body (a sortie, a revival, an entry, an exclusion, the
+     * celebration, a landing in camp): a builder's creative body is no body of the round, so the camp body it left
+     * behind comes back first. The workshop refuses whoever has such a step pending and sends back whoever the round
+     * takes hold of ({@code RoundRuntime.buildingRefusal}); this is for the step that commits in the same tick, ahead
+     * of that check. Without it the teleport out of the draft is refused and the step fails the whole session.
+     */
+    private void leaveDraft(ServerPlayer player) {
+        var entry = players.get(player.getUUID());
+        if (entry != null && entry.player == player && entry.building) endBuilding(entry);
+    }
+
     /** Ends a builder's session: the lobby body it entered with comes back, in the lobby. False when not building. */
     public boolean stopBuilding(ServerPlayer player) {
         requireMainThread();
@@ -927,6 +939,8 @@ public final class PlayerProfiles implements AutoCloseable {
         var entry = players.get(player.getUUID());
         var participant = round.participants().get(player.getUUID());
         if (entry == null || entry.player != player || participant == null || !participant.role().isExcluded()) return;
+        // Called every tick for an excluded player, who may build in a draft: only a body about to be replaced leaves it.
+        if (!entry.exclusionInitialized || entry.exclusionRole != participant.role()) leaveDraft(player);
         if (entry.exclusionInitialized && entry.exclusionRole != participant.role()) {
             entry.exclusionRole = participant.role();
             entry.adminSpectating = false;
@@ -955,6 +969,7 @@ public final class PlayerProfiles implements AutoCloseable {
 
     public void onExcludedRespawn(ServerPlayer previous, ServerPlayer replacement, RoundSnapshot round) {
         requireMainThread();
+        leaveDraft(previous);
         var old = players.get(previous.getUUID());
         if (old != null && old.player == replacement && old.exclusionInitialized) return;
         var p = round.participants().get(replacement.getUUID());
@@ -1008,6 +1023,7 @@ public final class PlayerProfiles implements AutoCloseable {
     /** The body lands facing {@code yaw}, normally toward its quarry. */
     public boolean deployMonster(ServerPlayer player, RoundSnapshot round, ServerLevel level, Vec3 position, float yaw) {
         requireMainThread();
+        leaveDraft(player);
         var entry = players.get(player.getUUID());
         var participant = round.participants().get(player.getUUID());
         if (closed || entry == null || entry.player != player || !entry.monsterLobbyInitialized
@@ -1037,6 +1053,7 @@ public final class PlayerProfiles implements AutoCloseable {
     /** Reapply a committed return before exposing any lobby actions. */
     public void returnMonsterToLobby(ServerPlayer player, RoundSnapshot round) {
         requireMainThread();
+        leaveDraft(player);
         var entry = players.get(player.getUUID());
         if (entry == null || entry.player != player) return;
         entry.monsterLobbyInitialized = false;
@@ -1118,6 +1135,7 @@ public final class PlayerProfiles implements AutoCloseable {
      */
     public boolean revive(ServerPlayer player, RoundSnapshot round, Supplier<dev.hardrush.world.NativeScatter.Arrival> arrival) {
         requireMainThread();
+        leaveDraft(player);
         var entry = players.get(player.getUUID());
         var participant = round.participants().get(player.getUUID());
         if (closed || entry == null || entry.player != player
@@ -1431,8 +1449,9 @@ public final class PlayerProfiles implements AutoCloseable {
 
     /** Every connected body's profile operation must finish before a coherent save can begin. */
     public boolean readyForFullCheckpoint(RoundSnapshot round) {
-        // A builder's creative body must never be written into a checkpoint.
-        return ioFailure == null && !closed && players.values().stream().noneMatch(entry -> entry.building)
+        // A builder does not hold a checkpoint up: its body is no round body, and captureFullCheckpointBodies leaves it
+        // out, so the checkpoint keeps the sealed camp body the builder's files already hold.
+        return ioFailure == null && !closed
                 && server.getPlayerList().getPlayers().stream()
                 .allMatch(player -> isReady(player.getUUID(), round) && !players.get(player.getUUID()).awaitingRespawn
                         && !players.get(player.getUUID()).deathHeld);
@@ -1504,7 +1523,8 @@ public final class PlayerProfiles implements AutoCloseable {
         requireMainThread();
         var snapshots = new LinkedHashMap<UUID, byte[]>();
         for (var entry : players.values()) {
-            if (!entry.connected || !entry.admitted) continue;
+            // Round bodies only. A builder is never admitted; said outright, as its creative body must never get in here.
+            if (!entry.connected || !entry.admitted || entry.building) continue;
             var participant = round.participants().get(entry.player.getUUID());
             if (participant == null || participant.lifeSequence() != ((ProfileTagged) entry.player).hardrush$lifeSequence()) {
                 throw new IOException("保存点玩家生命与数据库不一致，禁止发布");
@@ -1528,6 +1548,7 @@ public final class PlayerProfiles implements AutoCloseable {
     /** Native menus return carried/crafting stacks to this body; only cross-world riding and pearls are dropped. */
     public void moveIntoCelebration(ServerPlayer player, ServerLevel end, Vec3 position, float yaw) {
         requireMainThread();
+        leaveDraft(player);
         player.closeContainer();
         player.stopRiding();
         player.ejectPassengers();
@@ -1710,6 +1731,7 @@ public final class PlayerProfiles implements AutoCloseable {
     private boolean admit(ServerPlayer player, RoundSnapshot round, Supplier<dev.hardrush.world.NativeScatter.Arrival> arrival,
             Predicate<ServerLevel> belongsToRound, boolean celebration) {
         requireMainThread();
+        leaveDraft(player);
         var entry = players.get(player.getUUID());
         var participant = round.participants().get(player.getUUID());
         if (closed || !isReady(player.getUUID(), round)
@@ -1950,6 +1972,7 @@ public final class PlayerProfiles implements AutoCloseable {
     /** Purpose-specific native relocation; ordinary lobby reconciliation never calls this every tick. */
     public void placeInLobby(ServerPlayer player, dev.hardrush.core.lobby.plan.Landing purpose) {
         requireMainThread();
+        leaveDraft(player);
         var camp = dev.hardrush.world.LobbyWorld.open(server);
         if (!camp.ready() || !camp.safeLanding(purpose)) throw new IllegalStateException("大厅落点未就绪：" + purpose);
         var spot = camp.scatteredLanding(purpose); var pos = spot.position();

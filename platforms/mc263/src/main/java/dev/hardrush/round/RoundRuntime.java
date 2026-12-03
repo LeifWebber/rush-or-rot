@@ -889,16 +889,26 @@ public final class RoundRuntime {
 
     /**
      * Why a camp body may not build in a workshop right now, or stay there (design 11.2, 11.3); empty when it may.
-     * Workshops are open only before a challenge, and never to a prepared participant.
+     * The workshop is a world beside the round's: it stays open through a challenge, to whoever stands in camp, a
+     * camp monster between sorties included. It closes only while the round cannot leave a body out of its hands:
+     * a paused or recovering session, and the rotation to the next round, which seals every body anew. Whoever the
+     * round is about to move (ready in the assembly zone, joining, being struck from the roster) or already holds in
+     * its worlds may not go.
      */
     public static Optional<String> buildingRefusal(ServerPlayer player) {
         var session = SESSIONS.get(player.level().getServer());
         var round = session == null ? null : session.snapshot().orElse(null);
-        if (round == null || session.state() != RoundSession.State.OPEN) return Optional.of("比赛暂停中，工坊不开放");
-        if (round.phase() != RoundPhase.PREPARING && round.phase() != RoundPhase.WAITING && round.phase() != RoundPhase.COUNTDOWN)
-            return Optional.of("挑战进行中，工坊暂停开放");
-        if (session.admissionReserved(player.getUUID()) || rosterBound(round, player.getUUID()))
+        if (round == null || session.state() != RoundSession.State.OPEN || round.phase() == RoundPhase.RECOVERY_REQUIRED)
+            return Optional.of("比赛暂停中，工坊不开放");
+        if (round.phase() == RoundPhase.ROTATING) return Optional.of("正在换到下一轮，工坊稍后再开");
+        if (dev.hardrush.participation.ParticipationControl.pending(player)) return Optional.of("你的参赛状态正在变更，稍后再进工坊");
+        var participant = round.participants().get(player.getUUID());
+        if (session.admissionReserved(player.getUUID())
+                || participant != null && participant.role() == ParticipantRole.LOBBY && participant.ready())
             return Optional.of("你已准备参赛，先走出集结区");
+        if (participant != null && !participant.role().isExcluded()
+                && participant.role() != ParticipantRole.LOBBY && participant.role() != ParticipantRole.MONSTER_LOBBY)
+            return Optional.of("你正在挑战中，回到营地后再进工坊");
         return Optional.empty();
     }
 
