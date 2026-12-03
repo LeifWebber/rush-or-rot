@@ -13,12 +13,20 @@ final class Candidate {
     SafeDeployment.Landing landing;
     /** A breach's way in: the cell of the quarry's space beyond its wall or under its floor. */
     BlockPos exit;
-    /** A sea landing on a cruising quarry's course, which may lie farther off than one beside a drifting quarry. */
+    /**
+     * A landing on a fast quarry's course ({@link AheadColumns}): a boat's at sea, a rider's on land. It may lie farther
+     * off than any other of its kind, and the walk back from it may be longer.
+     */
     boolean ahead;
     /** A breach through the exit's ceiling rather than a wall beside it. */
     boolean above;
     /** A breach into a passage one block high, where the quarry lies prone. */
     boolean crawlway;
+    /**
+     * The horse this landing was judged to hold with its rider ({@link Sweep#mount}), and is judged again with; null
+     * for a landing on foot. Set by the search when it takes the landing.
+     */
+    net.minecraft.world.entity.EntityType<?> mount;
     double score;
     /** How far a partial path stopped short of the quarry; only meaningful for the closest walk. */
     double gap;

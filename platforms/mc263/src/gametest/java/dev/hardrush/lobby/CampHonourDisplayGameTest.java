@@ -96,6 +96,8 @@ public final class CampHonourDisplayGameTest {
                 // The champion's outline: every flag byte a camp viewer receives for the champion carries the glow bit.
                 .thenWaitUntil(() -> f.await(f.lastFlags(f.c, f.a.player(), 0).map(bits -> (bits & GLOW_BIT) != 0).orElse(false),
                         "The champion's outline reaches a viewer"))
+                .thenWaitUntil(() -> f.await(f.lastFlags(f.a, f.a.player(), 0).map(bits -> (bits & GLOW_BIT) != 0).orElse(false),
+                        "The champion sees the outline on themselves"))
                 .thenExecute(() -> {
                     refs.data = f.c.client.packets(ClientboundSetEntityDataPacket.class).size();
                     f.a.player().setSprinting(true);
@@ -104,6 +106,8 @@ public final class CampHonourDisplayGameTest {
                         "Sprinting resends the flags"))
                 .thenExecute(() -> {
                     test.assertTrue((f.lastFlags(f.c, f.a.player(), refs.data).orElseThrow() & GLOW_BIT) != 0, "Still outlined while sprinting");
+                    test.assertTrue(f.lastFlags(f.a, f.a.player(), 0).map(bits -> (bits & (GLOW_BIT | SPRINT_BIT)) == (GLOW_BIT | SPRINT_BIT)).orElse(false),
+                            "The champion's own client keeps the outline through its sprint echo");
                     refs.data = f.c.client.packets(ClientboundSetEntityDataPacket.class).size();
                     f.a.player().setSprinting(false);
                     f.a.player().setShiftKeyDown(true);
@@ -194,8 +198,9 @@ public final class CampHonourDisplayGameTest {
                     test.assertFalse(PlayerProfiles.campHumanBody(monster), "A camp monster is no camp human body");
                     var seen = f.team(f.b, f.a);
                     test.assertValueEqual(seen.getPlayerPrefix().getString(), "★2 ", "A camp monster keeps its star in the TAB list");
-                    test.assertValueEqual(seen.getColor(), Optional.<TeamColor>empty(), "But no colour");
-                    test.assertTrue(f.clientFlags(f.b, monster).map(bits -> (bits & GLOW_BIT) == 0).orElse(false), "Nor an outline: " + f.trace(f.b, monster));
+                    test.assertTrue(PlayerProfiles.campHonourBody(monster), "But it is still in camp, where honours show");
+                    test.assertValueEqual(seen.getColor(), Optional.of(TeamColor.GOLD), "And its gold name");
+                    test.assertTrue(f.clientFlags(f.b, monster).map(bits -> (bits & GLOW_BIT) != 0).orElse(false), "And its outline: " + f.trace(f.b, monster));
                     test.assertTrue(f.team(f.a, f.a) != null, "The monster, back in the camp world, sees the stars again");
                 })
                 .thenSucceed();

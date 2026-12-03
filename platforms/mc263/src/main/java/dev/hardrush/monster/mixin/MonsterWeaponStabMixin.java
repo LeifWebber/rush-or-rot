@@ -17,7 +17,10 @@ public abstract class MonsterWeaponStabMixin {
                                  boolean knockback, boolean dismounts, Operation<Boolean> original) {
         var attacker = (LivingEntity) (Object) this;
         if (!MonsterRoles.isNativeBody(attacker)) return original.call(slot, target, damage, dealsDamage, knockback, dismounts);
+        // The model never rides: the horse its player sits on is spared as PiercingWeapon.canHitEntity spares a rider's own.
+        var rider = MonsterRoles.playerForNativeBody(attacker);
         if (!(attacker.level() instanceof ServerLevel level) || attacker.getUUID().equals(target.getUUID())
+                || rider != null && rider.isPassengerOfSameVehicle(target)
                 || !MonsterRoles.legalTarget(attacker.getUUID(), level, target) || MonsterCombatRuntime.reject(attacker, target)) return false;
         try (var ignored = MonsterCombatRuntime.action(attacker)) {
             return original.call(slot, target, damage, dealsDamage, knockback, dismounts);

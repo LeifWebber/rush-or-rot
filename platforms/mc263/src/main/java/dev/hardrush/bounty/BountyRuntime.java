@@ -1,6 +1,7 @@
 package dev.hardrush.bounty;
 
 import dev.hardrush.core.round.Bounty;
+import dev.hardrush.core.round.HumanThreat;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundSnapshot;
@@ -37,11 +38,23 @@ public final class BountyRuntime {
         final int life;
         int stars;
         boolean leader;
-        int kills;
+        int monsterKills;
+        int humanKillPoints;
         int milestones;
         final Set<Integer> lowTiersTold = new HashSet<>();
         final Map<Integer, Long> toldAt = new HashMap<>();
         Seen(int life) { this.life = life; }
+
+        void record(HumanThreat threat) {
+            monsterKills = threat.monsterKills(); humanKillPoints = threat.humanKillPoints(); milestones = threat.milestones().size();
+        }
+
+        /** What the human did since last seen that raised its threat, as the lead of a star notice. */
+        String reason(HumanThreat threat) {
+            if (threat.humanKillPoints() > humanKillPoints) return "击杀了人类 · ";
+            if (threat.monsterKills() > monsterKills) return "击杀了怪物 · ";
+            return threat.milestones().size() > milestones ? "取得新进度 · " : "";
+        }
     }
 
     private static final class Binding {
@@ -118,13 +131,13 @@ public final class BountyRuntime {
                 // A new life, or a restart: the board as it stands is the baseline.
                 seen = new Seen(participant.lifeSequence());
                 seen.stars = standing.stars(); seen.leader = standing.leader();
-                seen.kills = threat.monsterKills(); seen.milestones = threat.milestones().size();
+                seen.record(threat);
                 binding.seen.put(id, seen);
                 return;
             }
             var player = server.getPlayerList().getPlayer(id);
             boolean listening = player != null && participant.online() && !PlayerProfiles.isLocked(player);
-            String reason = threat.monsterKills() > seen.kills ? "击杀了怪物 · " : threat.milestones().size() > seen.milestones ? "取得新进度 · " : "";
+            String reason = seen.reason(threat);
             if (listening) {
                 if (standing.leader() && !seen.leader) {
                     // Becoming the top bounty again within the interval (a rival dropping in and out) stays quiet.
@@ -140,7 +153,7 @@ public final class BountyRuntime {
                 }
             }
             seen.stars = standing.stars(); seen.leader = standing.leader();
-            seen.kills = threat.monsterKills(); seen.milestones = threat.milestones().size();
+            seen.record(threat);
         });
     }
 

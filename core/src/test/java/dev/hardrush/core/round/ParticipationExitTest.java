@@ -76,7 +76,7 @@ class ParticipationExitTest {
         var e = engine(GameMode.HARDCORE, RoundPhase.RUNNING, 0, human(a), monster());
         apply(e, exit(e, a, ParticipantRole.WITHDRAWN));
         assertEquals(RoundPhase.RESCUE, e.view().phase());
-        assertEquals(60_000, e.view().remainingPhaseMillis());
+        assertEquals(RoundEngine.rescueMillis(e.view().rules()), e.view().remainingPhaseMillis());
         clock.addAndGet(7_000_000_000L);
         apply(e, exit(e, m, ParticipantRole.DISQUALIFIED));
         assertEquals(RoundPhase.SETTLING, e.view().phase());

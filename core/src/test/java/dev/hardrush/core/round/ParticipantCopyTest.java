@@ -29,7 +29,7 @@ class ParticipantCopyTest {
             Map.of(HUNTED_1, new MonsterWallet.DamageCredit(1, 2, 3)), "parked-body", CreeperTicket.PLAIN, 99, 21);
     private static final MonsterWallet OTHER_WALLET = new MonsterWallet(11, false,
             Map.of(), Map.of(ShopOffer.SWIFTNESS, 4), Map.of(), List.of(), List.of(), 0, Map.of());
-    private static final HumanThreat THREAT = new HumanThreat(3, 2, Set.of());
+    private static final HumanThreat THREAT = new HumanThreat(3, 2, 0, Set.of());
     private static final WitchRecord WITCH = new WitchRecord(true, 1, Map.of(ShopOffer.IRON_BUCKET, 1), true);
     private static final Trophy HELD = new Trophy(new UUID(7, 1), QUARRY, "Quarry", 3, "nether", 400, "\"held\"", "skin");
     private static final Trophy CARRIED = new Trophy(new UUID(7, 2), OTHER, "Other", 0, "end", 300, "\"carried\"", "");

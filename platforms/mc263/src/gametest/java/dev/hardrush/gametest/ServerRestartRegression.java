@@ -433,14 +433,14 @@ public final class ServerRestartRegression implements ModInitializer {
             });
             waitFor("rescue and award persist together", () -> idle()&&round().phase()==RoundPhase.RESCUE&&round().participants().get(a.profile.id()).revivalEntitled());
             act("preserve ten elapsed rescue seconds", () -> advance(10));
-            waitFor("rescue fifty-second checkpoint", () -> idle()&&session.view().orElseThrow().remainingPhaseMillis()==50000);
+            waitFor("rescue checkpoint ten seconds in", () -> idle()&&session.view().orElseThrow().remainingPhaseMillis()==RoundEngine.rescueMillis(round().rules())-10_000);
             act("stop deployed entitled monster in rescue",this::stop);
         }
         void recoverRescue() {
             waitFor("returned monster profiles verified", () -> idle()&&profiles.isReady(a.profile.id(),round())&&profiles.isReady(b.profile.id(),round())
                     &&LobbyWorld.isLobby(a.player.level())&&round().participants().get(a.profile.id()).role()==ParticipantRole.MONSTER_LOBBY);
             act("saved rescue and qualification", () -> {
-                require(round().phase()==RoundPhase.RESCUE&&session.view().orElseThrow().remainingPhaseMillis()==50000,"downtime preserves fifty seconds of rescue");
+                require(round().phase()==RoundPhase.RESCUE&&session.view().orElseThrow().remainingPhaseMillis()==RoundEngine.rescueMillis(round().rules())-10_000,"downtime preserves the rescue time minus the ten seconds before the stop");
                 require(round().participants().get(a.profile.id()).revivalEntitled()&&!round().participants().get(b.profile.id()).revivalEntitled(),"exactly original owner keeps qualification");
                 // Stand on the rebuilt altar's gold pad; the rite submits once after the portal delay.
                 var lobby=LobbyWorld.open(server);
@@ -450,7 +450,16 @@ public final class ServerRestartRegression implements ModInitializer {
             waitFor("one recovered revival restores challenge", () -> idle()&&round().phase()==RoundPhase.RUNNING
                     &&round().participants().get(a.profile.id()).lifeSequence()==2&&!PlayerProfiles.isLocked(a.player));
             act("no repeated qualification consumption", () -> {
-                require(!round().participants().get(a.profile.id()).revivalEntitled()&&a.player.getInventory().isEmpty(),"one empty new human life");
+                var life=round().participants().get(a.profile.id());
+                require(!life.revivalEntitled(),"the qualification is consumed once");
+                // The revived body carries the head of the last human it hunted, and nothing else.
+                var carried=life.trophies().carriedBy(life.lifeSequence());
+                require(carried.size()==1&&carried.getFirst().victim().equals(b.profile.id()),"the new life carries exactly the hunted human's head: "+carried);
+                var head=dev.hardrush.revival.TrophyHead.item(carried.getFirst(),server.registryAccess());
+                var inventory=a.player.getInventory();var held=new ArrayList<ItemStack>();
+                for(int slot=0;slot<inventory.getContainerSize();slot++)if(!inventory.getItem(slot).isEmpty())held.add(inventory.getItem(slot));
+                require(held.size()==1&&held.getFirst().getCount()==1&&ItemStack.isSameItemSameComponents(held.getFirst(),head),
+                        "the new human life holds only the victim's head: "+held);
                 details.addProperty("rescueRemainderPreserved",true);details.addProperty("singleRevivalAfterRestart",true);stop();
             });
         }
@@ -609,7 +618,7 @@ public final class ServerRestartRegression implements ModInitializer {
                     if (operation.equals("write")) {
                         require(saved.phase() == target, "writer stopped at requested durable phase: " + saved.phase());
                         if (target == RoundPhase.COUNTDOWN) require(saved.remainingPhaseNanos() == TimeUnit.SECONDS.toNanos(8), "writer saves 15 minus 7 countdown seconds");
-                        if (target == RoundPhase.RESCUE) require(saved.remainingPhaseNanos() == TimeUnit.SECONDS.toNanos(50), "writer saves sixty minus ten rescue seconds");
+                        if (target == RoundPhase.RESCUE) require(saved.remainingPhaseNanos() == TimeUnit.MILLISECONDS.toNanos(RoundEngine.rescueMillis(saved.rules()) - 10_000), "writer saves the rescue time minus ten seconds");
                         if (target == RoundPhase.CELEBRATING) require(saved.remainingPhaseNanos() == TimeUnit.SECONDS.toNanos(60), "writer saves 90 minus 30 celebration seconds");
                         if (target == RoundPhase.RUNNING || saved.result() != null) {
                             require(saved.challengeNanos() == TimeUnit.SECONDS.toNanos(13), "writer saves known thirteen active seconds");

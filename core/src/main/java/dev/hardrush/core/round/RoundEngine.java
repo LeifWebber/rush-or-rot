@@ -381,15 +381,17 @@ public final class RoundEngine {
             }
             var standings = Bounty.standings(before.rules(), before.participants());
             for (RoundDeath death : defeats) {
-                for (UUID human : lockedBy(before, players, victims, death)) {
-                    int stars = standings.getOrDefault(human, Bounty.Standing.NONE).stars();
-                    players.put(death.playerId(), players.get(death.playerId()).withHuntLock(human, HuntPressure.lockNanos(stars)));
-                }
+                lockedBy(before, players, victims, death).ifPresent(human -> players.put(death.playerId(),
+                        players.get(death.playerId()).withHuntLock(human, HuntPressure.lockNanos(lockStars(before, standings, human, death)))));
             }
             if (Bounty.enabled(before.rules())) {
                 for (RoundDeath death : deaths) {
                     humanKiller(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
                             killer.withThreat(killer.threat().killedMonster(killer.lifeSequence()))));
+                    // A human felled by another scores the victim's stars before this batch ended its life.
+                    humanSlayer(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
+                            killer.withThreat(killer.threat().killedHuman(killer.lifeSequence(),
+                                    standings.getOrDefault(death.playerId(), Bounty.Standing.NONE).stars()))));
                 }
             }
         }
@@ -1093,9 +1095,24 @@ public final class RoundEngine {
      */
     private static Optional<Participant> humanKiller(RoundSnapshot before, Map<UUID, Participant> after,
             java.util.Set<UUID> victims, RoundDeath death) {
-        if (before.participants().get(death.playerId()).role() != ParticipantRole.MONSTER_DEPLOYED
-                || death.killCredit().isEmpty()) return Optional.empty();
-        var origin = death.killCredit().get();
+        if (before.participants().get(death.playerId()).role() != ParticipantRole.MONSTER_DEPLOYED) return Optional.empty();
+        return death.killCredit().flatMap(origin -> survivingHuman(before, after, victims, origin));
+    }
+
+    /**
+     * The human credited with killing another human in this batch: exactly the kills that drop the victim's totem
+     * ({@link TotemDrop#qualifies}), so a rising bounty and a dropped totem always go together, and only while the
+     * killer is still that same living life after the batch (a dead killer's threat is gone anyway).
+     */
+    private static Optional<Participant> humanSlayer(RoundSnapshot before, Map<UUID, Participant> after,
+            java.util.Set<UUID> victims, RoundDeath death) {
+        if (!TotemDrop.qualifies(before, death.playerId(), death.killCredit())) return Optional.empty();
+        return survivingHuman(before, after, victims, death.killCredit().get());
+    }
+
+    /** The human of this round behind {@code origin}, if still that same living life after the batch. */
+    private static Optional<Participant> survivingHuman(RoundSnapshot before, Map<UUID, Participant> after,
+            java.util.Set<UUID> victims, CombatOrigin origin) {
         if (!origin.roundId().equals(before.roundId()) || !origin.actor().identity().isActiveHuman()
                 || victims.contains(origin.actor().playerId())) return Optional.empty();
         Participant killer = after.get(origin.actor().playerId());
@@ -1105,22 +1122,34 @@ public final class RoundEngine {
     }
 
     /**
-     * The humans a deployed monster's fall locks (docs/plan/悬赏分档与追猎强度.md §4): whatever killed it, the human it
-     * was sent onto from the camp; besides, the human credited with the kill, or the one who lit a creeper's fuse.
-     * A deliberate return never comes here. Only humans still living after the batch are locked.
+     * The human a deployed monster's fall locks: whatever killed it, only the human it was sent onto from the camp. A
+     * human who joined the fight, landed the kill or lit a creeper's fuse is not wary of it. A deliberate return never
+     * comes here. The quarry is locked only if still living after the batch.
      */
-    static java.util.Set<UUID> lockedBy(RoundSnapshot before, Map<UUID, Participant> after,
+    static Optional<UUID> lockedBy(RoundSnapshot before, Map<UUID, Participant> after,
             java.util.Set<UUID> victims, RoundDeath death) {
-        var locked = new java.util.LinkedHashSet<UUID>();
-        before.participants().get(death.playerId()).quarry().ifPresent(locked::add);
-        death.detonation().ifPresentOrElse(blast -> {
-            blast.quarry().ifPresent(locked::add);
-            blast.igniter().ifPresent(locked::add);
-        }, () -> humanKiller(before, after, victims, death).ifPresent(killer -> locked.add(killer.id())));
-        locked.remove(death.playerId());
-        locked.removeIf(human -> victims.contains(human) || after.get(human) == null
-                || after.get(human).role() != ParticipantRole.HUMAN_ACTIVE);
-        return locked;
+        return before.participants().get(death.playerId()).quarry()
+                .filter(human -> !human.equals(death.playerId()) && !victims.contains(human) && after.get(human) != null
+                        && after.get(human).role() == ParticipantRole.HUMAN_ACTIVE);
+    }
+
+    /**
+     * The stars a fall's lock runs by: the starriest of its quarry and every human of this round who took part in the
+     * death, by the kill credit or a recent hit (a lit fuse included). Humans who gang up on a monster thus spare it the
+     * longer respite their weakest member would give; who is wary of it does not change ({@link #lockedBy}).
+     */
+    static int lockStars(RoundSnapshot before, Map<UUID, Bounty.Standing> standings, UUID quarry, RoundDeath death) {
+        var involved = new java.util.LinkedHashSet<UUID>();
+        involved.add(quarry);
+        java.util.stream.Stream.concat(death.killCredit().stream(), death.assailants().stream())
+                .filter(origin -> origin.roundId().equals(before.roundId()) && origin.actor().identity().isActiveHuman())
+                .filter(origin -> {
+                    Participant human = before.participants().get(origin.actor().playerId());
+                    return human != null && human.role() == ParticipantRole.HUMAN_ACTIVE
+                            && human.lifeSequence() == origin.actor().lifeSequence();
+                })
+                .forEach(origin -> involved.add(origin.actor().playerId()));
+        return involved.stream().mapToInt(human -> standings.getOrDefault(human, Bounty.Standing.NONE).stars()).max().orElse(1);
     }
 
     /** A kill pays a revival, never coins; an owner still out hunting is sent back to the altar. */
@@ -1626,8 +1655,9 @@ public final class RoundEngine {
 
     /**
      * No human is left in the race. A monster holding a revival opens (or keeps) the rescue, and so does a totem in the
-     * witch's stock that a monster could buy now ({@link TotemTrade#rescueInStock}); with nobody able to return the round
-     * fails for {@code reason}. No caller changes the stock, so {@code before}'s is the one that stands.
+     * witch's stock that a monster could buy now ({@link TotemTrade#rescueInStock}), or one on the ground that a monster
+     * already out there could walk to ({@link LooseTotem#rescueInReach}); with nobody able to return the round fails for
+     * {@code reason}. No caller changes the stock, so {@code before}'s is the one that stands.
      */
     private RoundTransition lastHumanGone(UUID eventId, String type, RoundSnapshot before,
             Map<UUID, Participant> players, String reason, boolean uncertain) {
@@ -1637,7 +1667,8 @@ public final class RoundEngine {
     private RoundTransition lastHumanGone(UUID eventId, String type, RoundSnapshot before,
             Map<UUID, Participant> players, String reason, boolean uncertain, Map<UUID, LooseTotem> looseTotems) {
         if (players.values().stream().noneMatch(p -> p.role().isMonster() && p.revivalEntitled())
-                && !TotemTrade.rescueInStock(before.rules(), before.witchTotemStock(), players.values())) {
+                && !TotemTrade.rescueInStock(before.rules(), before.witchTotemStock(), players.values())
+                && !LooseTotem.rescueInReach(looseTotems, players.values())) {
             return failureProposal(eventId, type, before, players, reason, uncertain);
         }
         long remaining = rescueNanos(before.rules());
@@ -1682,7 +1713,7 @@ public final class RoundEngine {
 
     /** How long a rescue waits for a revival or a mid-round join after the last human died. */
     public static long rescueMillis(RulesConfig rules) {
-        return rules.combatValues().getOrDefault("round.rescueMillis", 60_000.0).longValue();
+        return rules.combatValues().getOrDefault("round.rescueMillis", 90_000.0).longValue();
     }
 
     /** How long a round waits for its absent humans; rounds stored before this value use the default. */

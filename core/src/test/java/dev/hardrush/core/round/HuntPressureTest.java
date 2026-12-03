@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 class HuntPressureTest {
     private static final RulesConfig RULES = RulesConfig.defaults();
     /** 19 points: three stars. */
-    private static final HumanThreat NETHER = new HumanThreat(1, 0, Set.of("minecraft:story/mine_diamond",
+    private static final HumanThreat NETHER = new HumanThreat(1, 0, 0, Set.of("minecraft:story/mine_diamond",
             "minecraft:story/enter_the_nether", "minecraft:story/smelt_iron", "minecraft:story/obtain_armor",
             "minecraft:story/iron_tools", "minecraft:story/lava_bucket", "minecraft:story/form_obsidian"));
     private final UUID round = UUID.randomUUID();

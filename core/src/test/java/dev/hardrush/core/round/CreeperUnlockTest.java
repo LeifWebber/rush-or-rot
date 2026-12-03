@@ -104,9 +104,7 @@ class CreeperUnlockTest {
 
     @Test void detonationInADeathBatchSpendsTheTicket() {
         var engine = deployed();
-        var detonation = new RoundDeath.Detonation(Optional.of(threeStars), Optional.empty());
-        var death = new RoundDeath(hunter, 1, 1, Optional.empty(), Optional.empty(), false,
-                Optional.empty(), Optional.of(detonation));
+        var death = new RoundDeath(hunter, 1, 1, Optional.empty(), Optional.empty(), false);
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(death), null));
         assertEquals(ParticipantRole.MONSTER_LOBBY, hunter(engine).role());
         assertEquals(MonsterRole.CREEPER, hunter(engine).monsterRole());
@@ -365,7 +363,7 @@ class CreeperUnlockTest {
 
     private static Participant human(UUID id, int kills) {
         return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)
-                .withThreat(new HumanThreat(1, kills, Set.of()));
+                .withThreat(new HumanThreat(1, kills, 0, Set.of()));
     }
 
     private static Bounty.Standing standing(RoundEngine engine, UUID id) {

@@ -131,24 +131,35 @@ public final class MonsterCompanions {
     }
 
     static final String BABY_EGG = "baby_egg", ADULT_EGG = "adult_egg";
+    /** A zombie horseman's egg (docs/plan/骑兵形态.md §6): a zombie horse carrying a zombie with an iron spear. */
+    static final String HORSEMAN_EGG = "horseman_egg";
+    /** A hatched drowned gets a trident one time in this many, besides vanilla's own spawn-equipment roll. */
+    static final int DROWNED_TRIDENT_ONE_IN = 5;
     private static final String EGG_USAGE = "右键方块或水面，放出一只随从";
 
-    /** {@code form} must be a zombie-line form: the egg hatches its species. */
+    /** {@code form} must be a zombie-line form: the egg hatches its species, a horseman's its body's. */
     public static ItemStack egg(ServerPlayer player, boolean baby, MonsterForm form) {
         if (form.egg == null) throw new IllegalArgumentException("No companion egg for " + form);
-        var stack = new ItemStack(form.egg);
+        var body = form.body();
+        var stack = new ItemStack(body.egg);
         var entityData = new CompoundTag();
         entityData.putBoolean("IsBaby", baby);
-        stack.set(DataComponents.ENTITY_DATA, TypedEntityData.of(form.type, entityData));
-        dev.hardrush.notice.ItemText.name(stack, (baby ? "幼年" : "成年") + form.label + "刷怪蛋");
+        stack.set(DataComponents.ENTITY_DATA, TypedEntityData.of(body.type, entityData));
+        dev.hardrush.notice.ItemText.name(stack, (baby ? "幼年" : "成年") + body.label + "刷怪蛋");
         dev.hardrush.notice.ItemText.lore(stack, EGG_USAGE, "随从跟着你作战 · 本次出击结束时消失");
         return MonsterItems.bind(player, stack, baby ? BABY_EGG : ADULT_EGG);
     }
 
+    /** A zombie horseman's egg: it lets out a zombie horse and its spear-armed zombie rider, both companions. */
+    public static ItemStack horsemanEgg(ServerPlayer player) {
+        var stack = dev.hardrush.notice.ItemText.name(new ItemStack(Items.ZOMBIE_HORSE_SPAWN_EGG), "僵尸骑兵");
+        dev.hardrush.notice.ItemText.lore(stack, EGG_USAGE, "僵尸马驮着手持铁矛的僵尸 · 本次出击结束时消失");
+        return MonsterItems.bind(player, stack, HORSEMAN_EGG);
+    }
+
     /** The role's spawn eggs' usage, also the first line of their description. */
     public static java.util.Optional<String> heldHint(ServerPlayer player, ItemStack stack) {
-        return MonsterForm.hatching(stack) != null && ownEgg(player, stack)
-                ? java.util.Optional.of(EGG_USAGE) : java.util.Optional.empty();
+        return ownEgg(player, stack) ? java.util.Optional.of(EGG_USAGE) : java.util.Optional.empty();
     }
 
     /** Still carries one of its own baby spawn eggs, anywhere in the inventory or the off hand. */
@@ -159,8 +170,11 @@ public final class MonsterCompanions {
         return false;
     }
 
-    private static boolean ownEgg(ServerPlayer player, ItemStack stack) {
-        return MonsterItems.matches(player, stack, BABY_EGG) || MonsterItems.matches(player, stack, ADULT_EGG);
+    /** One of the sortie's own companion eggs: a baby or adult egg of its species, or a horseman egg. */
+    static boolean ownEgg(ServerPlayer player, ItemStack stack) {
+        return MonsterItems.matches(player, stack, BABY_EGG) && MonsterForm.hatching(stack) != null
+                || MonsterItems.matches(player, stack, ADULT_EGG) && MonsterForm.hatching(stack) != null
+                || MonsterItems.matches(player, stack, HORSEMAN_EGG);
     }
 
     public static boolean useOn(ServerPlayer player, InteractionHand hand, BlockHitResult hit) {
@@ -237,11 +251,11 @@ public final class MonsterCompanions {
 
     private static boolean usableEgg(ServerPlayer player, ItemStack stack) {
         return player.isAlive() && MonsterRoundRuntime.canAct(player) && !MonsterRoles.binding(player).isEmpty()
-                && MonsterForm.hatching(stack) != null
                 && ownEgg(player, stack);
     }
 
     private static boolean spawn(ServerPlayer player, ItemStack stack, Landing landing) {
+        if (MonsterItems.matches(player, stack, HORSEMAN_EGG)) return spawnHorseman(player, stack, landing);
         var level = player.level();
         var pos = landing.pos();
         boolean baby = MonsterItems.matches(player, stack, BABY_EGG);
@@ -252,7 +266,9 @@ public final class MonsterCompanions {
         // Explicit group data prevents vanilla creating an extra chicken before applying egg NBT.
         zombie.finalizeSpawn(level, difficulty, EntitySpawnReason.SPAWN_ITEM_USE, new Zombie.ZombieGroupData(baby, false));
         zombie.setBaby(baby);
-        if (zombie instanceof Drowned) {
+        // The owner always holds a trident (MonsterRoles); a hatched drowned only sometimes, on top of whatever vanilla
+        // equipment finalizeSpawn already rolled, so one in five of an egg's drowned throws, not every one.
+        if (zombie instanceof Drowned && zombie.getRandom().nextInt(DROWNED_TRIDENT_ONE_IN) == 0) {
             zombie.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.TRIDENT));
             ((CompanionMobAccessor) zombie).hardrush$enchantSpawnedWeapon(level, zombie.getRandom(), difficulty);
         }
@@ -266,6 +282,23 @@ public final class MonsterCompanions {
         stack.shrink(1);
         player.inventoryMenu.broadcastChanges();
         level.gameEvent(player, GameEvent.ENTITY_PLACE, pos);
+        return true;
+    }
+
+    /**
+     * A horseman egg lets out what a monster box's 僵尸骑兵 does ({@link MonsterBox#horseman}), both its owner's
+     * companions; checked like a native egg's zombie, the horse must fit where it lands. No egg folds back from it.
+     */
+    private static boolean spawnHorseman(ServerPlayer player, ItemStack stack, Landing landing) {
+        var level = player.level();
+        if (!landable(player, landing)) return false;
+        var horse = MonsterBox.horseman(player, landing);
+        if (horse == null) return false;
+        if (!safeBox(level, horse, horse.getBoundingBox())) { horse.getSelfAndPassengers().forEach(Entity::discard); return false; }
+        if (MonsterBox.letOut(player, horse) == null) return false;
+        stack.shrink(1);
+        player.inventoryMenu.broadcastChanges();
+        level.gameEvent(player, GameEvent.ENTITY_PLACE, landing.pos());
         return true;
     }
 
@@ -438,6 +471,8 @@ public final class MonsterCompanions {
     }
 
     public static void clearOwner(ServerPlayer player) {
+        // The horseman's own mount by reference: it may sit in a section that tracks no entities yet, outside LOADED.
+        MonsterMounts.dismiss(player);
         for (Mob mob : companions(player.level().getServer())) if (player.getUUID().equals(owner(mob))) dismiss(mob);
     }
     private static List<Mob> companions(MinecraftServer server) {

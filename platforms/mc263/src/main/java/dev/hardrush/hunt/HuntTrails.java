@@ -55,9 +55,11 @@ public final class HuntTrails {
         var track = tracks.computeIfAbsent(player, ignored -> new Track());
         if (track.level != level) { track.level = level; track.trail.clear(); track.motion.clear(); track.mined = null; }
         push(track.motion, player.position(), MOTION_SAMPLES);
-        // Only real footing: never a boat, an elytra glide, a swim or a mid-air jump.
-        if (player.onGround() && !player.isPassenger() && !player.isFallFlying() && !player.isSwimming())
-            push(track.trail, player.position(), TRAIL_SAMPLES);
+        // Only real footing: never a boat, an elytra glide, a swim or a mid-air jump. A live mount's hooves on land are
+        // footing too, where the mount stands.
+        boolean riding = SafeDeployment.riding(player);
+        if (SafeDeployment.grounded(player) && (riding || !player.isPassenger()) && !player.isFallFlying() && !player.isSwimming())
+            push(track.trail, SafeDeployment.footing(player), TRAIL_SAMPLES);
     }
 
     /** A block the player broke by hand; the latest one tells which way it is tunnelling. */

@@ -42,8 +42,8 @@ public final class RuleBookText {
                     + " 秒返回营地，本次物资暂存到下次。");
             pages.add("追迹罗盘\n\n追迹罗盘的指针指向你的目标，发光时右键，边走边引导 " + seconds(RoundEngine.retrackChannelMillis(rules))
                     + " 秒就能循迹到目标附近。\n\n受伤或动手会打断引导；落地后罗盘冷却 " + seconds(RoundEngine.retrackCooldownMillis(rules)) + " 秒。");
-            pages.add("提防与满员\n\n怪物出击中倒下后，这次追的人类和击杀它的人类会提防它一阵：一星 " + seconds(HuntPressure.lockMillis(1))
-                    + " 秒，五星 " + seconds(HuntPressure.lockMillis(5)) + " 秒。返回营地不算。\n\n"
+            pages.add("提防与满员\n\n怪物出击中倒下后，只有这次追的人类会提防它一阵：一星 " + seconds(HuntPressure.lockMillis(1))
+                    + " 秒，五星 " + seconds(HuntPressure.lockMillis(5)) + " 秒，几人合打按最高星算。返回营地不算。\n\n"
                     + "人类有几颗星，最多就有几只怪物同时追他，满员时排队。\n\n人类用打火石或火焰弹右键苦力怕，可以强行点燃它。");
             pages.add("钟声\n\n敲钟时，若 " + BellAlarm.RESONATE_RADIUS + " 格内有怪物玩家，钟会嗡嗡共鸣，随后 "
                     + BellAlarm.REVEAL_RADIUS + " 格内的怪物玩家发光 " + BellAlarm.GLOW_SECONDS + " 秒，随从不发光。女巫、掠夺者等原版袭击者也会引起共鸣。\n\n"
@@ -52,6 +52,8 @@ public final class RuleBookText {
                     + "骷髅潜行拉满弓触发三连射，陷进细雪会化身流浪者。\n\n苦力怕按住引爆器（打火石）引爆，也能用它点燃原版苦力怕。");
             pages.add("化身\n\n出击落在哪里，就化身当地的怪物：僵尸在露天的沙漠是尸壳，下界是僵尸猪灵，水下是溺尸；骷髅在露天的雪地是流浪者，露天的沙漠是焦骸，沼泽是沼骸。\n\n"
                     + "僵尸猪灵不怕火和熔岩，落到下界以外就变回僵尸。它的随从不主动伤人，但人类只要打了任何一只僵尸猪灵，附近的都会围上来。");
+            pages.add("骑兵\n\n追骑着马、骆驼这类坐骑的人类时，僵尸和骷髅化身骑兵：僵尸骑僵尸马、手持铁矛，冲锋命中能把人捅下坐骑；骷髅骑骷髅马。水下和下界除外。\n\n"
+                    + "坐骑只属于这次出击，潜行下马，右键再骑上。僵尸自带的刷怪蛋减半，换成僵尸骑兵蛋；女巫处买的不变。");
             if (MonsterCoins.creeperPaid(rules)) pages.add("苦力怕解锁\n\n苦力怕每次出击要先右键展位里关在笼中的苦力怕，付 "
                     + MonsterCoins.creeperUnlockPrice(rules) + " 怪物币解锁。它只追三星以上的人类。\n\n"
                     + "返回营地不用重新付；自爆或倒下后要重新解锁。");
@@ -61,7 +63,7 @@ public final class RuleBookText {
             if (MonsterCoins.enabled(rules)) pages.add("怪物币\n\n伤害人类、被人类击杀都能获得怪物币；击杀二星以上的人类，或逼他用掉图腾，还有一笔赏金。\n\n"
                     + "怪物币可以在女巫处购买出击增强。药水出击时自己喝，药水盲盒喝下才揭晓；亡灵喝伤害药水会回血。"
                     + "试炼钥匙可以在宝库开出一次性装备。拿到复生图腾后，女巫改卖复生补给。");
-            if (dev.hardrush.core.round.Bounty.enabled(rules)) pages.add("悬赏\n\n速通推进得越远，悬赏星级越高，击杀怪物玩家也会加一点；每条命重新计算。\n\n"
+            if (dev.hardrush.core.round.Bounty.enabled(rules)) pages.add("悬赏\n\n速通推进得越远，悬赏星级越高；击杀怪物玩家加一点，击杀其他人类按对方星级加分；每条命重新计算。\n"
                     + "星级越高，能同时追他的怪物越多，怪物出击带得越好、三连射冷却越短，打他也越赚：★★★★★ 是 ★☆☆☆☆ 的 " + multiplier(rules)
                     + " 倍；阵亡时，女巫给的启动资金也越多。头戴不祥旗帜的是头号悬赏。");
             if (MonsterWorth.spoilsEnabled(rules)) pages.add("身价\n\n出击时的经验等级就是身价：从 " + (long) value(rules, MonsterWorth.BASE_LEVEL, 10)
@@ -89,7 +91,8 @@ public final class RuleBookText {
                     + "人类戴上玩家头颅，别人的定位栏上就看不到他。");
             pages.add("救场\n\n所有人类阵亡后进入 " + seconds(RoundEngine.rescueMillis(rules))
                     + " 秒救场：有图腾的怪物可以复生"
-                    + (MonsterCoins.enabled(rules) ? "（女巫有货时也能找她换）" : "") + "，也可以从集结区加入。");
+                    + (MonsterCoins.enabled(rules) ? "（女巫有货时也能找她换）" : "")
+                    + "，出击中的怪物可以去捡地上的图腾，也可以从集结区加入。");
         }
         pages.add("结局\n\n通关后所有人到末地为胜者庆祝，最长 " + seconds(RoundEngine.successCelebrationMillis(rules))
                 + " 秒，胜者跳进末地传送门即结束。\n\n历届战绩在战绩台查看。");

@@ -25,7 +25,7 @@ public final class SafeDeploymentGameTest {
     /**
      * How far from its quarry a search's outcome depends on the blocks. Every landing it may take lies within 36 blocks
      * of the quarry (walk and near columns within {@link SafeDeployment#FALLBACK_RADIUS}, sea columns within
-     * {@link SafeDeployment#SEA_AHEAD_RADIUS} plus 4, breaches within {@link SafeDeployment#BREACH_FAR}), and judging one
+     * {@link SafeDeployment#AHEAD_RADIUS} plus 4, breaches within {@link SafeDeployment#BREACH_FAR}), and judging one
      * reads the body's cells round it: one block more. Its walks may wander farther, up to
      * {@link SafeDeployment#FALLBACK_PATH} from where they start, but only over ground joined to the fixture's own; an
      * arena's clearance is open air no walk crosses, so another arena's terrain only counts once it lies within this reach.
@@ -104,6 +104,196 @@ public final class SafeDeploymentGameTest {
             test.assertValueEqual(result.status(), SafeDeployment.Status.FOUND, "A runner can be intercepted");
             var away = result.position().subtract(fixture.target).multiply(1, 0, 1).normalize();
             test.assertTrue(away.dot(new Vec3(1, 0, 0)) >= Math.cos(Math.PI / 4) - 1e-6, "The landing lies within 45 degrees ahead: " + away);
+        }
+        test.succeed();
+    }
+
+    /**
+     * Riding east at ten blocks a second, the quarry is met two to three and a half seconds down its road (20 to 32
+     * blocks), by every role; a runner at the same speed keeps the old walk-length ambush; a rider standing still is
+     * landed on by the land rules.
+     */
+    @GameTest(maxTicks=400)
+    public void aRiderIsMetAheadOfItsGallopAndARunnerAsBefore(GameTestHelper test) {
+        var fixture = new Fixture(test, test.getLevel(), 246, FLAT, SEARCH_REACH);
+        try (var ignored = fixture.empty()) {
+            fixture.flat(Blocks.STONE, 34);
+            var gallop = new Vec3(10, 0, 0);
+            double near = 10 * 2.0, far = SafeDeployment.AHEAD_RADIUS;
+            for (var kind : MonsterRole.values()) {
+                var clock = new AtomicLong();
+                var search = fixture.search(kind, SafeDeployment.Quarry.riding(fixture.target, gallop), List.of(fixture.target), clock);
+                var result = complete(search, clock);
+                test.assertValueEqual(result.status(), SafeDeployment.Status.FOUND, kind + " meets a rider");
+                test.assertValueEqual(result.landing(), SafeDeployment.Landing.WALK, kind + " lands on a walk: " + result);
+                var away = result.position().subtract(fixture.target).multiply(1, 0, 1);
+                // A column's floor is its block's centre: up to half a block's diagonal off the exact bearing and distance.
+                test.assertTrue(away.length() >= near - .75 && away.length() <= far + 1e-6,
+                        kind + " lands two to three and a half seconds of the gallop ahead, 20-32 blocks: " + away.length());
+                test.assertTrue(away.normalize().dot(new Vec3(1, 0, 0)) >= Math.cos(Math.PI / 4) - .03,
+                        kind + " lands within 45 degrees of the road ahead: " + away);
+                test.assertTrue(search.revalidate(), kind + "'s landing ahead passes departure revalidation, farther off than a walk's");
+            }
+
+            var runner = new SafeDeployment.Quarry(fixture.target, fixture.target.add(0, 1.62, 0), -90, gallop, List.of());
+            var runClock = new AtomicLong();
+            var run = complete(fixture.search(MonsterRole.ZOMBIE, runner, List.of(fixture.target), runClock), runClock);
+            test.assertValueEqual(run.status(), SafeDeployment.Status.FOUND, "A runner as fast is still intercepted");
+            double ran = run.position().subtract(fixture.target).multiply(1, 0, 1).length();
+            test.assertTrue(ran <= 21 + .75, "A runner keeps the walk's own ambush distances (12-21 ahead), however fast: " + ran);
+
+            var still = SafeDeployment.Quarry.riding(fixture.target, Vec3.ZERO);
+            var stillClock = new AtomicLong();
+            var stand = complete(fixture.search(MonsterRole.ZOMBIE, still, List.of(fixture.target), stillClock), stillClock);
+            test.assertValueEqual(stand.status(), SafeDeployment.Status.FOUND, "A rider standing still is landed on");
+            double distance = stand.position().distanceTo(fixture.target);
+            test.assertTrue(!stand.fallback() && distance >= SafeDeployment.MIN_HUMAN_DISTANCE && distance <= SafeDeployment.MAX_PATH,
+                    "by the land rules, 8-24 blocks away: " + distance);
+        }
+        test.succeed();
+    }
+
+    /**
+     * A hunter that would land as a horseman needs room for the horse and its rider sitting up: a one-block-wide alley
+     * or a two-block-high roof takes a player but no horse. A creeper, and a zombie in the nether, land on foot.
+     */
+    @GameTest(maxTicks=200)
+    public void aHorsemanLandsOnlyWhereItsHorseFits(GameTestHelper test) {
+        var fixture = Fixture.firstLanding(test, 248);
+        var landing = fixture.samples().getFirst();
+        var point = Vec3.atBottomCenterOf(landing);
+        fixture.firstLanding((x, z) -> 0, 12);
+        var horse = net.minecraft.world.entity.EntityTypes.ZOMBIE_HORSE;
+        test.assertTrue(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point, horse), "Open ground takes a horse and its rider");
+        test.assertTrue(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point, net.minecraft.world.entity.EntityTypes.SKELETON_HORSE),
+                "and a skeleton horse");
+        for (int z = -2; z <= 2; z++) for (int y = 0; y < 3; y++) {
+            fixture.level.setBlock(landing.offset(1, y, z), Blocks.STONE.defaultBlockState(), 2);
+            fixture.level.setBlock(landing.offset(-1, y, z), Blocks.STONE.defaultBlockState(), 2);
+        }
+        test.assertTrue(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point), "A one-block alley takes a player");
+        test.assertFalse(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point, horse), "but no horse");
+        fixture.firstLanding((x, z) -> 0, 2);
+        test.assertTrue(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point), "A two-block roof takes a player");
+        test.assertFalse(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point, horse),
+                "but not a rider on a horse, its head some 2.5 blocks up");
+        fixture.firstLanding((x, z) -> 0, 3);
+        test.assertTrue(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point, horse), "A three-block roof takes the rider too");
+
+        // Who lands on a horse is the landing's own rule (MonsterHabitat via MonsterRoles.landingMount).
+        var riding = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, true, java.util.Set.of());
+        var nether = new dev.hardrush.monster.MonsterHabitat.Site(false, true, false, true, true, java.util.Set.of());
+        var onFoot = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, false, java.util.Set.of());
+        test.assertValueEqual(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.ZOMBIE, riding, false), horse,
+                "A zombie set out after a rider lands on a zombie horse");
+        test.assertValueEqual(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.SKELETON, riding, false),
+                net.minecraft.world.entity.EntityTypes.SKELETON_HORSE, "A skeleton on a skeleton horse");
+        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.CREEPER, riding, false) == null,
+                "A creeper lands on foot");
+        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.ZOMBIE, nether, false) == null,
+                "In the nether a zombie lands on foot");
+        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.ZOMBIE, onFoot, false) == null,
+                "After a quarry on foot nobody rides");
+        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.ZOMBIE, riding, true) == null,
+                "A retrack keeps the body it has: a hunter with none is no horseman");
+        test.succeed();
+    }
+
+    /**
+     * Searched for real: a rider standing in a walled one-block alley, the only ground about. A zombie that would land
+     * as a horseman finds no room for its horse and lands on foot, as it would after a quarry on foot; with a wide yard
+     * off the alley it lands there, on its horse.
+     */
+    @GameTest(maxTicks=400)
+    public void aHorsemanWithNoRoomForItsHorseLandsOnFootAndOnItsHorseWhereThereIs(GameTestHelper test) {
+        var rider = (java.util.function.Function<Fixture, SafeDeployment.Quarry>) f -> SafeDeployment.Quarry.riding(f.target, Vec3.ZERO);
+        var narrow = new Fixture(test, test.getLevel(), 250, FLAT, SEARCH_REACH);
+        try (var ignored = narrow.empty()) {
+            narrow.alley();
+            var clock = new AtomicLong();
+            var search = narrow.search(MonsterRole.ZOMBIE, rider.apply(narrow), List.of(narrow.target), clock);
+            var zombie = complete(search, clock);
+            test.assertValueEqual(zombie.status(), SafeDeployment.Status.FOUND, "With no room for a horse the zombie still lands: " + zombie);
+            test.assertFalse(zombie.mounted(), "on foot, so it lands as no horseman");
+            test.assertTrue(clock.get() < SafeDeployment.FALLBACK_AFTER_NANOS, "in the same sweep, without waiting for a fallback");
+            test.assertFalse(SafeDeployment.canDeployAt(narrow.level, narrow.hunter, zombie.position(),
+                    net.minecraft.world.entity.EntityTypes.ZOMBIE_HORSE), "The alley really holds no horse");
+            test.assertTrue(search.revalidate(), "A landing on foot is judged again on foot");
+            var creeperClock = new AtomicLong();
+            var creeper = complete(narrow.search(MonsterRole.CREEPER, rider.apply(narrow), List.of(narrow.target), creeperClock), creeperClock);
+            test.assertTrue(creeper.status() == SafeDeployment.Status.FOUND && !creeper.mounted(), "A creeper lands in the alley on foot");
+        }
+        var yard = new Fixture(test, test.getLevel(), 254, FLAT, SEARCH_REACH);
+        try (var ignored = yard.empty()) {
+            yard.alley();
+            // A wide yard opens off the alley's east half, where the first ring column of the search lies.
+            for (int x = 4; x <= 14; x++) for (int z = -8; z <= 8; z++) {
+                yard.level.setBlock(yard.feet.offset(x, -1, z), Blocks.STONE.defaultBlockState(), 2);
+                for (int y = 0; y < 3; y++) yard.level.setBlock(yard.feet.offset(x, y, z), Blocks.AIR.defaultBlockState(), 2);
+            }
+            var clock = new AtomicLong();
+            var search = yard.search(MonsterRole.ZOMBIE, rider.apply(yard), List.of(yard.target), clock);
+            var zombie = complete(search, clock);
+            test.assertValueEqual(zombie.status(), SafeDeployment.Status.FOUND, "A yard off the alley takes the horseman");
+            test.assertTrue(zombie.mounted(), "on its horse: " + zombie);
+            test.assertTrue(zombie.position().x >= yard.target.x + 3.5, "in the yard, never on foot in the alley: " + zombie.position());
+            test.assertTrue(SafeDeployment.canDeployAt(yard.level, yard.hunter, zombie.position(),
+                    net.minecraft.world.entity.EntityTypes.ZOMBIE_HORSE), "where the horse fits");
+            test.assertTrue(search.revalidate(), "A landing on a horse is judged again with the horse");
+            yard.level.setBlock(BlockPos.containing(zombie.position()).above(2), Blocks.STONE.defaultBlockState(), 2);
+            test.assertFalse(search.revalidate(), "A roof too low for the rider on its horse revokes it, low enough as it is for a player");
+            test.assertTrue(SafeDeployment.canDeployAt(yard.level, yard.hunter, zombie.position()), "(a player would still fit)");
+        }
+        test.succeed();
+    }
+
+    /**
+     * A rider's own onGround stays as it was when it climbed on; its live horse's hooves say whether it is on the
+     * ground, and leave its footprints where the horse stands. A boat leaves none.
+     */
+    @GameTest(maxTicks=200)
+    public void aRiderOnAHorseOnTheGroundIsGroundedAndLeavesFootprints(GameTestHelper test) {
+        var fixture = new Fixture(test, test.getLevel(), 252, 4, SPOT_CLEARANCE);
+        var entities = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
+        TestTeardown.atEnd(test, () -> entities.forEach(net.minecraft.world.entity.Entity::discard));
+        try (var ignored = fixture.empty()) {
+            fixture.platform(4);
+            var human = TestClient.named(test.getLevel().getServer(), "Rider").place(test);
+            if (human.level() != fixture.level) throw new IllegalStateException("The rider stands in another level");
+            var horse = net.minecraft.world.entity.EntityTypes.HORSE.create(fixture.level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            horse.snapTo(fixture.target.x, fixture.target.y, fixture.target.z, 0, 0);
+            horse.setNoAi(true);
+            fixture.level.addFreshEntity(horse); entities.add(horse);
+            human.teleportTo(fixture.target.x, fixture.target.y, fixture.target.z);
+            test.assertTrue(human.startRiding(horse, true, true), "The human climbs on");
+            horse.setOnGround(true);
+            human.setOnGround(false);
+            test.assertTrue(SafeDeployment.riding(human), "It rides a live mount on land");
+            test.assertTrue(SafeDeployment.grounded(human), "On a horse on the ground the rider is on the ground, whatever its own stale flag");
+            test.assertTrue(SafeDeployment.footing(human).equals(horse.position()), "It stands where its horse does");
+            var quarry = SafeDeployment.Quarry.of(human);
+            test.assertTrue(quarry.mounted() && quarry.position().equals(horse.position()), "The search sees a rider at its horse's feet");
+            dev.hardrush.hunt.HuntTrails.record(human);
+            var trail = dev.hardrush.hunt.HuntTrails.trail(human);
+            test.assertTrue(!trail.isEmpty() && trail.getFirst().equals(horse.position()), "A footprint is left where the horse stands: " + trail);
+            horse.setOnGround(false);
+            human.setOnGround(true);
+            test.assertFalse(SafeDeployment.grounded(human), "A horse in the air carries its rider off the ground");
+            dev.hardrush.hunt.HuntTrails.record(human);
+            test.assertValueEqual(dev.hardrush.hunt.HuntTrails.trail(human).size(), trail.size(), "and leaves no footprint");
+
+            human.stopRiding();
+            var boat = net.minecraft.world.entity.EntityTypes.OAK_BOAT.create(fixture.level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            boat.snapTo(fixture.target.add(2, 0, 0));
+            fixture.level.addFreshEntity(boat); entities.add(boat);
+            test.assertTrue(human.startRiding(boat, true, true), "The human boards a boat on land");
+            boat.setOnGround(true);
+            human.setOnGround(true);
+            test.assertFalse(SafeDeployment.riding(human), "A boat is no live mount");
+            int before = dev.hardrush.hunt.HuntTrails.trail(human).size();
+            dev.hardrush.hunt.HuntTrails.record(human);
+            test.assertValueEqual(dev.hardrush.hunt.HuntTrails.trail(human).size(), before, "A boat leaves no footprints, as before");
+            test.assertTrue(SafeDeployment.Quarry.of(human).position().equals(human.position()), "and its passenger stands for itself");
         }
         test.succeed();
     }
@@ -356,6 +546,68 @@ public final class SafeDeploymentGameTest {
         test.succeed();
     }
 
+    /**
+     * Real boats and a real minecart, ticked by the server: a pool, a stone shore, a sheet of ice and a rail. Vanilla
+     * clears a passenger's own {@code onGround} on every tick it rides, so what carries it decides.
+     */
+    @GameTest(maxTicks=300)
+    public void aPassengerIsOnTheGroundOrAtSeaByWhatCarriesIt(GameTestHelper test) {
+        var level = test.getLevel();
+        var arena = TestArenas.claim(test, level, TestArenas.Arena.Spec.box(-6, 6, -3, 3).height(6).floor(244, Blocks.STONE.defaultBlockState())
+                .clearance(SPOT_CLEARANCE));
+        // The ground is the layer at dy = 0: stone, a pool one block deep in the west, ice in the east.
+        arena.floor(0, Blocks.STONE.defaultBlockState());
+        arena.fill(new BlockPos(-5, 0, -2), new BlockPos(-2, 0, 2), Blocks.WATER.defaultBlockState());
+        arena.fill(new BlockPos(2, 0, -2), new BlockPos(5, 0, 2), Blocks.ICE.defaultBlockState());
+        level.setBlock(arena.pos(0, 1, -2), Blocks.RAIL.defaultBlockState(), 3);
+        var entities = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
+        TestTeardown.atEnd(test, () -> entities.forEach(net.minecraft.world.entity.Entity::discard));
+        java.util.function.BiFunction<net.minecraft.world.entity.EntityType<?>, BlockPos, net.minecraft.world.entity.Entity> spawn = (type, at) -> {
+            var entity = type.create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            entity.snapTo(Vec3.atBottomCenterOf(at));
+            level.addFreshEntity(entity); entities.add(entity);
+            return entity;
+        };
+        var afloat = spawn.apply(EntityTypes.OAK_BOAT, arena.pos(-3, 1, 0));
+        var beached = spawn.apply(EntityTypes.OAK_BOAT, arena.pos(0, 1, 2));
+        var onIce = spawn.apply(EntityTypes.OAK_BOAT, arena.pos(4, 1, 0));
+        var cart = (net.minecraft.world.entity.vehicle.minecart.AbstractMinecart) spawn.apply(EntityTypes.MINECART, arena.pos(0, 1, -2));
+        var human = TestClient.named(level.getServer(), "Sailor").place(test);
+        var shore = Vec3.atBottomCenterOf(arena.pos(0, 1, 0));
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(arena.entitiesTicking(), "The arena ticks its boats"))
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    test.assertTrue(!afloat.onGround() && afloat.isInWater(), "Vanilla: a boat afloat is not on the ground");
+                    test.assertTrue(beached.onGround() && onIce.onGround(), "Vanilla: a boat on stone or on ice is on the ground");
+                    test.assertTrue(cart.isOnRails() && !cart.onGround(), "Vanilla: a minecart on rails is not pressed onto the ground");
+                    human.teleportTo(shore.x, shore.y, shore.z);
+                    human.setOnGround(true);
+                    test.assertTrue(SafeDeployment.grounded(human) && !SafeDeployment.atSea(human), "Standing on the shore is on land");
+                    test.assertTrue(human.startRiding(afloat, true, true), "The human steps from the shore into the boat on the water");
+                })
+                // Long enough for anything the server does to a passenger each tick to have happened.
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    test.assertFalse(human.onGround(), "Vanilla: a passenger's own onGround is cleared while it rides, whatever it stood on before");
+                    test.assertFalse(SafeDeployment.grounded(human), "Afloat, it is off the ground");
+                    test.assertTrue(SafeDeployment.atSea(human) && SafeDeployment.Quarry.of(human).atSea(), "Boarding from the shore, it is at sea");
+                    dev.hardrush.hunt.HuntTrails.record(human);
+                    test.assertTrue(dev.hardrush.hunt.HuntTrails.trail(human).stream().noneMatch(print -> print.distanceTo(afloat.position()) < 1.5),
+                            "A boat leaves no footprints");
+                    for (var vehicle : List.of(beached, onIce, cart)) {
+                        human.stopRiding();
+                        test.assertTrue(human.startRiding(vehicle, true, true), "The human boards " + vehicle);
+                        test.assertTrue(SafeDeployment.grounded(human) && !SafeDeployment.atSea(human),
+                                "Beached, on ice or on rails it is on the ground, on land: " + vehicle);
+                        int prints = dev.hardrush.hunt.HuntTrails.trail(human).size();
+                        dev.hardrush.hunt.HuntTrails.record(human);
+                        test.assertValueEqual(dev.hardrush.hunt.HuntTrails.trail(human).size(), prints, "A grounded vehicle leaves no footprints either");
+                    }
+                })
+                .thenSucceed();
+    }
+
     @GameTest(maxTicks=400)
     public void protectionAndUnsupportedVoidCandidatesAreRejected(GameTestHelper test) {
         var fixture = new Fixture(test, test.getLevel(), 228, FLAT, SEARCH_REACH);
@@ -472,6 +724,17 @@ public final class SafeDeploymentGameTest {
                 boolean water = x * x + z * z <= radius * radius;
                 for (int y=1; y<=depth; y++) level.setBlock(point.below(y), (water ? Blocks.WATER : Blocks.STONE).defaultBlockState(), 2);
                 level.setBlock(point.below(depth + 1), Blocks.STONE.defaultBlockState(), 2);
+            }
+        }
+        /**
+         * A one-block alley along x through the quarry's feet, 34 blocks either way: a stone floor between stone walls two
+         * blocks high, crowned with fences nothing stands on top of. Nothing else stands about.
+         */
+        void alley() {
+            for (int x = -34; x <= 34; x++) {
+                level.setBlock(feet.offset(x, -1, 0), Blocks.STONE.defaultBlockState(), 2);
+                for (int y = -1; y < 3; y++) for (int z : new int[] {-1, 1})
+                    level.setBlock(feet.offset(x, y, z), (y < 2 ? Blocks.STONE : Blocks.OAK_FENCE).defaultBlockState(), 2);
             }
         }
         /**

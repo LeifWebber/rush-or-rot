@@ -49,7 +49,7 @@ class RuleBookTextTest {
         assertTrue(page.contains("人类带着图腾时获得幸运，击杀掉落如同抢夺。"), page);
         assertTrue(page.contains("地上的图腾 15 分钟没人捡就回到营地，附近有人时多等一会儿。累计消费满 250 币的怪物可以找女巫换。"), page);
         assertEquals(hardcore.indexOf(page(hardcore, "复生")) + 1, hardcore.indexOf(page), "Right after the revival page");
-        assertTrue(page(hardcore, "救场").contains("有图腾的怪物可以复生（女巫有货时也能找她换），也可以从集结区加入。"));
+        assertTrue(page(hardcore, "救场").contains("有图腾的怪物可以复生（女巫有货时也能找她换），出击中的怪物可以去捡地上的图腾，也可以从集结区加入。"));
 
         var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
         values.put("totem.expireMillis", 30_000.0);
@@ -108,8 +108,9 @@ class RuleBookTextTest {
         var hardcore = pages(GameMode.HARDCORE);
         assertTrue(page(hardcore, "阵亡").contains("被怪物玩家杀死时，身上的东西和经验都不掉落"));
         var wary = page(hardcore, "提防与满员");
-        assertTrue(wary.contains("一星 120 秒，五星 30 秒") && wary.contains("返回营地不算") && wary.contains("满员时排队"), wary);
+        assertTrue(wary.contains("只有这次追的人类会提防它") && wary.contains("一星 120 秒，五星 30 秒") && wary.contains("几人合打按最高星算") && wary.contains("返回营地不算") && wary.contains("满员时排队"), wary);
         assertFalse(page(hardcore, "悬赏").contains("被怪物从营地追猎"), "Being hunted no longer scores");
+        assertTrue(page(hardcore, "悬赏").contains("击杀其他人类按对方星级加分"), "A human's kill of another scores too");
         assertFalse(page(pages(GameMode.NORMAL), "阵亡").contains("怪物玩家"));
     }
 

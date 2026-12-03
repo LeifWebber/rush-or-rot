@@ -13,6 +13,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntitySpawnRequest;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.BlockGetter;
@@ -48,18 +49,33 @@ final class Sweep {
     private final Runnable judged;
     /** Whether the search's previous land sweep walked somewhere (the first sweep counts as if it had). */
     final boolean walkedBefore;
+    /**
+     * The horse the hunter lands on ({@link SafeDeployment.Search#mount}), whose room and its rider's every land
+     * landing must have ({@link SafeDeployment#canDeployAt(ServerLevel, ServerPlayer, Vec3, EntityType)}); null on foot.
+     */
+    final EntityType<?> mount;
     private List<Vec3> humans;
     private QuarrySpace space;
 
     Sweep(ServerLevel level, ServerPlayer player, MonsterRole kind, SafeDeployment.Quarry quarry, List<Vec3> humans,
-          RandomGenerator random, LongSupplier clock, Walker walker, Runnable judged, boolean walkedBefore) {
+          RandomGenerator random, LongSupplier clock, Walker walker, Runnable judged, boolean walkedBefore, EntityType<?> mount) {
         this.level = level; this.player = player; this.kind = kind; this.quarry = quarry; this.humans = humans;
         this.random = random; this.clock = clock; this.walker = walker; this.judged = judged; this.walkedBefore = walkedBefore;
+        this.mount = mount;
         var center = BlockPos.containing(quarry.position());
         int reach = SafeDeployment.FALLBACK_RADIUS + SafeDeployment.FALLBACK_PATH + 8;
         region = new PathNavigationRegion(level, center.offset(-reach, -reach, -reach), center.offset(reach, reach, reach));
         goal = SafeDeployment.ground(region, quarry.position());
         lair = SafeDeployment.lair(level, center);
+    }
+
+    /** This sweep as it stands, for a hunter on foot: same quarry, humans, region and explored space. */
+    Sweep afoot() { return new Sweep(this); }
+    private Sweep(Sweep horse) {
+        level = horse.level; player = horse.player; kind = horse.kind; quarry = horse.quarry; humans = horse.humans;
+        random = horse.random; clock = horse.clock; walker = horse.walker; judged = horse.judged; walkedBefore = horse.walkedBefore;
+        region = horse.region; goal = horse.goal; lair = horse.lair; space = horse.space;
+        mount = null;
     }
 
     /** All active humans in this dimension, as of the current tick. */

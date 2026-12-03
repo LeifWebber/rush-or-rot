@@ -253,6 +253,74 @@ class LooseTotemTest {
         assertTrue(failing.view().looseTotems().isEmpty());
     }
 
+    // ---- A totem on the ground keeps the rescue open (plan 3.3, revised 2026-12-03) ----
+
+    /** One human and one monster out on a sortie; the human then dies with nobody to credit, dropping {@code token}. */
+    private RoundEngine lastHumanFallsNearAHunter(UUID token) {
+        var engine = fixture(GameMode.HARDCORE, human(victim), monster(0));
+        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        apply(engine, batch(engine, death(engine, victim, null, token)));
+        return engine;
+    }
+
+    @Test void theLastHumansDropOpensARescueForAMonsterAlreadyOut() {
+        var token = UUID.randomUUID();
+        var engine = lastHumanFallsNearAHunter(token);
+        assertEquals(RoundPhase.RESCUE, engine.view().phase());
+        assertEquals(RoundEngine.rescueMillis(engine.view().rules()), engine.view().remainingPhaseMillis());
+        assertTrue(engine.view().looseTotems().containsKey(token), "The drop that opened the rescue stays to be taken");
+
+        apply(engine, pickup(engine, token, monster));
+        assertEquals(RoundPhase.RESCUE, engine.view().phase(), "Taking it neither ends nor extends the rescue");
+        var holder = player(engine, monster);
+        assertEquals(ParticipantRole.MONSTER_LOBBY, holder.role(), "A coin round recalls it to the altar");
+        apply(engine, engine.proposeRevival(UUID.randomUUID(), round, monster, holder.lifeSequence(),
+                holder.monsterDeploymentSequence()));
+        assertEquals(RoundPhase.RUNNING, engine.view().phase());
+        assertEquals(1, TotemLedger.total(engine.view()), "The totem became the one human of the round");
+    }
+
+    @Test void anEarlierDropCountsAsMuchAsTheOneOfTheLastDeath() {
+        var engine = fixture(GameMode.HARDCORE, Map.of(UUID.randomUUID(), byHuman(0)), human(victim), monster(0));
+        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        apply(engine, batch(engine, death(engine, victim, null, null)));
+        assertEquals(RoundPhase.RESCUE, engine.view().phase());
+    }
+
+    @Test void aDropNobodyIsOutToFetchStillFailsTheRound() {
+        var inCamp = fixture(GameMode.HARDCORE, human(victim), monster(0));
+        apply(inCamp, batch(inCamp, death(inCamp, victim, null, UUID.randomUUID())));
+        assertEquals(RoundResult.Kind.FAILED, inCamp.view().result().kind(), "A camp monster cannot set out without a human");
+        assertTrue(inCamp.view().looseTotems().isEmpty());
+
+        var offline = fixture(GameMode.HARDCORE, human(victim), monster(0));
+        apply(offline, offline.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        apply(offline, offline.proposeOnline(UUID.randomUUID(), monster, "Monster", false));
+        assertEquals(ParticipantRole.MONSTER_LOBBY, player(offline, monster).role(), "A disconnect ends the sortie");
+        apply(offline, batch(offline, death(offline, victim, null, UUID.randomUUID())));
+        assertEquals(RoundResult.Kind.FAILED, offline.view().result().kind(), "An absent hunter fetches nothing");
+
+        var nothingDropped = fixture(GameMode.HARDCORE, human(victim), monster(0));
+        apply(nothingDropped, nothingDropped.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        apply(nothingDropped, batch(nothingDropped, death(nothingDropped, victim, null, null)));
+        assertEquals(RoundResult.Kind.FAILED, nothingDropped.view().result().kind());
+    }
+
+    @Test void theRescueEndsWithTheLastHunterThatCouldFetchIt() {
+        var engine = lastHumanFallsNearAHunter(UUID.randomUUID());
+        apply(engine, batch(engine, death(engine, monster, null, null)));
+        assertEquals(RoundPhase.SETTLING, engine.view().phase());
+        assertEquals(RoundResult.Kind.FAILED, engine.view().result().kind());
+    }
+
+    @Test void aRescueOverADropRunsOutLikeAnyOther() {
+        var engine = lastHumanFallsNearAHunter(UUID.randomUUID());
+        clock.now += RoundEngine.rescueMillis(engine.view().rules()) * 1_000_000;
+        apply(engine, engine.proposeTick(UUID.randomUUID(), null, java.util.Set.of()));
+        assertEquals(RoundResult.Kind.FAILED, engine.view().result().kind());
+        assertEquals("RESCUE_EXPIRED", engine.view().result().reason());
+    }
+
     @Test void anAlreadyRegisteredTokenIsKeptAndNeverFailsTheBatch() {
         var token = UUID.randomUUID();
         var engine = dropped(token);

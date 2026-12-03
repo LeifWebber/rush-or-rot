@@ -165,18 +165,32 @@ public final class PlayerProfiles implements AutoCloseable {
     }
 
     /**
-     * The one body camp honours live on (the winners' elytra and rockets): a {@link #verifiedLobbyBody} standing in the
-     * camp as a human in adventure mode. Not an observer riding a camera, an administrative spectator, a builder, a
-     * celebration visitor, nor a camp monster (by its committed role or its monster body). Whatever this body carries
-     * of the camp's own is taken back the moment the player stops being it, on every path out.
+     * A {@link #verifiedLobbyBody} standing in the camp on its own feet in adventure mode, whichever side of the round
+     * it is on: a camp human or a camp monster waiting in the courtyard. Not an observer riding a camera, an
+     * administrative spectator, a builder, a celebration visitor, nor a deployed monster's body.
      */
-    public static boolean campHumanBody(ServerPlayer player) {
+    private static boolean campStandingBody(ServerPlayer player) {
         if (!verifiedLobbyBody(player)) return false;
         var service = SERVICES.get(player.level().getServer());
         var entry = service.players.get(player.getUUID());
-        if (entry.observing || entry.building || entry.celebrationGuest
-                || player.isSpectator() || player.gameMode.getGameModeForPlayer() != GameType.ADVENTURE
-                || dev.hardrush.monster.MonsterRoles.isMonster(player)) return false;
+        return !entry.observing && !entry.building && !entry.celebrationGuest
+                && !player.isSpectator() && player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE
+                && !dev.hardrush.monster.MonsterRoles.isMonster(player);
+    }
+
+    /**
+     * The bodies camp honours live on (the winners' elytra, rockets, outline and sparks): whoever stands in the camp on
+     * their own feet, human or camp monster ({@link #campStandingBody}), and a builder inside its workshop draft. A
+     * winner keeps them for as long as they are in camp, not only before joining the round. Whatever such a body
+     * carries of the camp's own is taken back the moment the player stops being one, on every path out.
+     */
+    public static boolean campHonourBody(ServerPlayer player) {
+        return building(player) || campStandingBody(player);
+    }
+
+    /** A {@link #campStandingBody} that is no camp monster by its committed role: the body a round admits as a human. */
+    public static boolean campHumanBody(ServerPlayer player) {
+        if (!campStandingBody(player)) return false;
         var participant = dev.hardrush.round.RoundRuntime.snapshot(player.level().getServer())
                 .map(round -> round.participants().get(player.getUUID())).orElse(null);
         return participant == null || !participant.role().isMonster();

@@ -280,6 +280,7 @@ public final class WorkshopGameTest {
         WorkshopManifestSteps.run(test, f, sequence);
         WorkshopDraftScopeSteps.run(test, f, sequence);
         WorkshopPermissionSteps.run(test, f, sequence);
+        honoursInADraft(test, f, sequence);
         sequence.thenExecute(() -> f.a.disconnect());
         f.a.login(sequence);
         sequence.thenExecute(() -> {
@@ -385,6 +386,62 @@ public final class WorkshopGameTest {
             test.assertFalse(p.getAbilities().mayfly || p.getAbilities().flying || p.getAbilities().instabuild, what + ": no creative abilities");
             test.assertTrue(PlayerProfiles.canMoveInLobby(p) && PlayerProfiles.isLocked(p), what + ": an ordinary camp body again");
         }
+    }
+
+    /**
+     * A winner is still in camp while building: the champion keeps the elytra, the rocket, the gold name and the outline
+     * inside its own draft, and sees the outline on itself. Only the honour roll is scripted.
+     */
+    private static void honoursInADraft(GameTestHelper test, HumanEntryGameTest.Fixture f, net.minecraft.gametest.framework.GameTestSequence sequence) {
+        var honours = dev.hardrush.lobby.LobbyInteractions.get(f.server).orElseThrow().honours();
+        var from = new int[1];
+        sequence.thenExecute(() -> {
+                    if (PlayerProfiles.building(f.a.player)) workshop(f).leave(f.a.player, null);
+                    var id = f.a.profile.id();
+                    var roll = new dev.hardrush.core.record.HonourRoll(java.util.Map.of(id, 1L),
+                            Optional.of(new dev.hardrush.core.record.HonourRoll.Crown(id, java.util.UUID.randomUUID())), Set.of());
+                    honours.useSource(() -> java.util.concurrent.CompletableFuture.completedFuture(roll));
+                })
+                .thenWaitUntil(() -> f.await(dev.hardrush.lobby.CampHonours.isElytra(f.a.player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST)),
+                        "The champion's honours in camp"))
+                .thenExecute(() -> {
+                    from[0] = f.a.client.packets().size();
+                    enter(test, f, "draft1");
+                })
+                .thenWaitUntil(() -> f.await(dev.hardrush.lobby.CampHonours.isElytra(f.a.player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST))
+                        && honourRockets(f.a.player) == 1 && ownGlow(f, from[0]), "A builder keeps the elytra, the rocket and its own outline in the draft: chest="
+                        + f.a.player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST) + ", rockets=" + honourRockets(f.a.player)
+                        + ", glow=" + ownGlow(f, from[0]) + ", honourBody=" + PlayerProfiles.campHonourBody(f.a.player)))
+                .thenExecute(() -> {
+                    test.assertTrue(PlayerProfiles.building(f.a.player) && PlayerProfiles.campHonourBody(f.a.player), "A builder is still in camp");
+                    var teams = f.a.client.packets(net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket.class);
+                    var own = teams.stream().filter(packet -> packet.getName().equals("hardrush_honour_" + f.a.profile.name())
+                            && packet.getParameters().isPresent()).reduce((first, second) -> second).orElseThrow();
+                    test.assertValueEqual(own.getParameters().orElseThrow().color(), Optional.of(net.minecraft.world.scores.TeamColor.GOLD),
+                            "The builder still reads its own name in gold");
+                    workshop(f).leave(f.a.player, null);
+                    honours.useSource(null);
+                })
+                .thenWaitUntil(() -> f.await(honourRockets(f.a.player) == 0
+                        && !dev.hardrush.lobby.CampHonours.is(f.a.player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST)),
+                        "The scripted roll is gone, and its honours with it"));
+    }
+
+    private static int honourRockets(ServerPlayer player) {
+        int found = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) if (dev.hardrush.lobby.CampHonours.isRocket(player.getInventory().getItem(i))) found++;
+        return found;
+    }
+
+    /** Whether the client was sent its own shared flags with the glow bit since packet {@code from}. */
+    private static boolean ownGlow(HumanEntryGameTest.Fixture f, int from) {
+        int flags = dev.hardrush.disguise.mixin.SharedFlagsAccessor.hardrush$sharedFlags().id();
+        var packets = f.a.client.packets();
+        for (var packet : packets.subList(Math.min(from, packets.size()), packets.size())) {
+            if (!(packet instanceof net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket data) || data.id() != f.a.player.getId()) continue;
+            for (var value : data.packedItems()) if (value.id() == flags && value.value() instanceof Byte bits && (bits & 1 << 6) != 0) return true;
+        }
+        return false;
     }
 
     static Workshop workshop(HumanEntryGameTest.Fixture f) { return Workshop.get(f.server).orElseThrow(); }
