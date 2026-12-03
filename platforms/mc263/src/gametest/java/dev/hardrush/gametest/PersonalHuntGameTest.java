@@ -48,7 +48,7 @@ public final class PersonalHuntGameTest {
                 .thenExecute(f::bind);
         for (var p : f.peers) p.login(s);
         s.thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.WAITING && f.idle(), "worlds ready"))
-                .thenExecute(() -> f.peers.forEach(p -> SpatialInputFixtures.handle(p.player, "hardrush ready")))
+                .thenExecute(() -> f.peers.forEach(p -> SpatialInputFixtures.enterAssembly(p.player)))
                 .thenWaitUntil(() -> f.await(f.peers.stream().allMatch(p -> p.participant() != null && p.participant().ready()) && f.idle(), "four spatial ready"))
                 .thenExecute(() -> f.clock.addAndGet(TimeUnit.SECONDS.toNanos(31)))
                 .thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.RUNNING && f.idle()
