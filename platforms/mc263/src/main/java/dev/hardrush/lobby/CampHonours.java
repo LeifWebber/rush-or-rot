@@ -41,9 +41,13 @@ import net.minecraft.world.phys.Vec3;
 /**
  * The winners' honours in camp (issue #130): every past winner wears a real elytra in the chest slot and may glide;
  * the reigning champion and the fastest-clear record holders also hold a firework rocket that never runs out, one
- * colour after another. Both exist only on a {@link PlayerProfiles#campHumanBody camp human body}: they converge to
- * the {@link CampHonourRoll} every tick, and are taken back on every path out of that body ({@link #strip}), so they
- * can never reach a round. Neither is a real possession: no rule reads them, and nothing they do in camp can hurt.
+ * colour after another. Both exist only on a {@link PlayerProfiles#campHonourBody camp honour body} (a camp human, a
+ * camp monster in the courtyard, a builder in its workshop draft): they converge to the {@link CampHonourRoll} every
+ * tick, and are taken back on every path out of that body ({@link #strip}), so they can never reach a round. Neither
+ * is a real possession: no rule reads them, and nothing they do in camp can hurt.
+ *
+ * <p>On a camp monster the elytra takes the chest slot from the vault piece worn there, which waits in the backpack
+ * and is still what the next deployment wears ({@link CampKit} reads the wallet, and lets the elytra stand in).
  *
  * <p>The celebration's elytra and rockets ({@link CelebrationKit}) that a winner brings back to camp are cleared there
  * too; the honours take their place.
@@ -114,10 +118,15 @@ public final class CampHonours {
         return isElytra(stack) ? Optional.of(ELYTRA_USAGE) : isRocket(stack) ? Optional.of(ROCKET_USAGE) : Optional.empty();
     }
 
-    /** A rocket fired from an honour, still flying in camp. */
+    /** Where honours exist: the camp and the workshop drafts. */
+    private static boolean honourLevel(ServerLevel level) {
+        return LobbyWorld.isLobby(level) || dev.hardrush.world.LobbyDimension.isWorkshop(level);
+    }
+
+    /** A rocket fired from an honour, still flying in camp or in a workshop draft. */
     public static boolean campRocket(Entity entity) {
         return entity instanceof FireworkRocketEntity rocket && rocket.level() instanceof ServerLevel level
-                && LobbyWorld.isLobby(level) && isRocket(rocket.getItem());
+                && honourLevel(level) && isRocket(rocket.getItem());
     }
 
     /** Whether the rocket rides a glider (the native boost) rather than flying on its own. */
@@ -140,7 +149,7 @@ public final class CampHonours {
     }
 
     private static Wants wants(ServerPlayer player, HonourRoll roll) {
-        if (!player.isAlive() || !PlayerProfiles.campHumanBody(player)) return Wants.NONE;
+        if (!player.isAlive() || !PlayerProfiles.campHonourBody(player)) return Wants.NONE;
         return roll.honour(player.getUUID()).map(honour -> new Wants(honour.elytra(), honour.rockets())).orElse(Wants.NONE);
     }
 
@@ -165,7 +174,8 @@ public final class CampHonours {
             changed = true;
         }
         changed |= clearOutside(player, camp);
-        if (wants.elytra && !isElytra(player.getItemBySlot(EquipmentSlot.CHEST))) {
+        // A vault piece a camp monster has just put on stays until the wallet records the choice (CampKit).
+        if (wants.elytra && !isElytra(player.getItemBySlot(EquipmentSlot.CHEST)) && !CampKit.choosing(player, EquipmentSlot.CHEST)) {
             // The player's own chest piece moves into the backpack; without room for it, no elytra this tick.
             var worn = player.getItemBySlot(EquipmentSlot.CHEST);
             int free = worn.isEmpty() ? -1 : inventory.getFreeSlot();
@@ -242,8 +252,8 @@ public final class CampHonours {
     }
 
     /**
-     * The safety net: an honour on the ground anywhere, and a rocket flying outside camp or for anyone who is no longer
-     * a camp human body, is removed. The camp every tick, the other worlds once a second.
+     * The safety net: an honour on the ground anywhere, and a rocket flying outside camp and the workshops or for anyone
+     * who is no longer a camp honour body, is removed. The camp every tick, the other worlds once a second.
      */
     private static void sweep(MinecraftServer server) {
         boolean wide = server.getTickCount() % SWEEP_TICKS == 0;
@@ -252,14 +262,14 @@ public final class CampHonours {
             if (!camp && !wide) continue;
             for (var item : level.getEntities(EntityTypeTest.forClass(ItemEntity.class), item -> is(item.getItem()))) item.discard();
             for (var rocket : level.getEntities(EntityTypeTest.forClass(FireworkRocketEntity.class), rocket -> isRocket(rocket.getItem())
-                    && !(camp && rocket.getOwner() instanceof ServerPlayer owner && owner.level() == level
-                        && PlayerProfiles.campHumanBody(owner)))) rocket.discard();
+                    && !(honourLevel(level) && rocket.getOwner() instanceof ServerPlayer owner && owner.level() == level
+                        && PlayerProfiles.campHonourBody(owner)))) rocket.discard();
         }
     }
 
     /**
      * Takes every honour off the body and out of its reach (backpack, armour, off hand, cursor, crafting grid, ender
-     * chest, an open container), and removes the rockets it has flying in camp. Every way out of a camp human body
+     * chest, an open container), and removes the rockets it has flying in camp. Every way out of a camp honour body
      * calls this before the body goes; standing in camp again gives them back on the next tick.
      */
     public static void strip(ServerPlayer player) {
@@ -277,7 +287,7 @@ public final class CampHonours {
     public static void discardRockets(ServerPlayer player) {
         var server = player.level().getServer();
         for (var level : server.getAllLevels()) {
-            if (!LobbyWorld.isLobby(level)) continue;
+            if (!honourLevel(level)) continue;
             for (var rocket : level.getEntities(EntityTypeTest.forClass(FireworkRocketEntity.class), rocket -> isRocket(rocket.getItem())
                     && (rocket.getOwner() == player || rocket.getEntityData().get(FireworkRocketAccessor.hardrush$attachedTarget())
                         .orElse(-1) == player.getId()))) rocket.discard();
@@ -290,7 +300,7 @@ public final class CampHonours {
         return PlayerProfiles.canMoveInLobby(player) && wants(player, CampHonourRoll.of(player.level().getServer())).rocket;
     }
 
-    /** A camp human body wearing its honour elytra may start gliding; nothing else about the camp's sealing changes. */
+    /** A sealed camp body wearing its honour elytra may start gliding; nothing else about the camp's sealing changes. */
     public static boolean mayGlide(ServerPlayer player) {
         return isElytra(player.getItemBySlot(EquipmentSlot.CHEST)) && PlayerProfiles.canMoveInLobby(player)
                 && wants(player, CampHonourRoll.of(player.level().getServer())).elytra;
@@ -307,7 +317,7 @@ public final class CampHonours {
      * most a few rockets a tick however many packets it sends.
      */
     public static void used(ServerPlayer player) {
-        if (!PlayerProfiles.campHumanBody(player)) return;
+        if (!PlayerProfiles.campHonourBody(player)) return;
         int now = player.level().getServer().getTickCount();
         if (Integer.valueOf(now).equals(REFILLED.put(player.getUUID(), now))) return;
         converge(player, CampHonourRoll.of(player.level().getServer()));
@@ -323,6 +333,8 @@ public final class CampHonours {
         var hand = packet.hand();
         var stack = player.getItemInHand(hand);
         if (!isRocket(stack)) return false;
+        // A builder is no sealed body: its click goes on to vanilla, which launches the rocket natively.
+        if (PlayerProfiles.building(player)) return false;
         if (CLICKS.get(player) == packet) return true;
         CLICKS.put(player, packet);
         var hit = packet.hitResult();

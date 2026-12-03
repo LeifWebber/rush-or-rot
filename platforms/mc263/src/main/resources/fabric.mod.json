@@ -24,13 +24,15 @@
     "hardrush.locator.mixins.json",
     "hardrush.revival.mixins.json",
     "hardrush.death.mixins.json",
-    "hardrush.dialog.mixins.json"
+    "hardrush.dialog.mixins.json",
+    "hardrush.permission.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.19.5",
     "minecraft": "26.3",
     "java": ">=25",
     "fabric-api": "*",
-    "fantasy": "0.8.4+26.3"
+    "fantasy": "0.8.4+26.3",
+    "fabric-permissions-api-v0": "*"
   }
 }

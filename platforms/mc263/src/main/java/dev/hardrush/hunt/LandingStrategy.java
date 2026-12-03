@@ -1,6 +1,7 @@
 package dev.hardrush.hunt;
 
 import java.util.List;
+import dev.hardrush.monster.MonsterForm;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -16,6 +17,9 @@ interface LandingStrategy {
     boolean step(Sweep sweep, long tickStartedNanos);
     /** This sweep's best landing, or {@code null}. */
     Candidate best();
-    /** Judge the landing again, against the terrain and the humans as they are now, right before departure. */
-    boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans);
+    /**
+     * Judge the landing again, against the terrain and the humans as they are now, right before departure, for a hunter
+     * landing as {@code horseman} on its mount, as the search judged it there ({@link Sweep#horseman}; null on foot).
+     */
+    boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, MonsterForm horseman);
 }

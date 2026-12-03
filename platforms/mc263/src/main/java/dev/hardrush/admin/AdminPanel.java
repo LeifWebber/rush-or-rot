@@ -1,6 +1,7 @@
 package dev.hardrush.admin;
 
 import dev.hardrush.core.admin.AdminAction;
+import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundSnapshot;
@@ -12,7 +13,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.Commands;
 import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NumericTag;
@@ -314,10 +314,10 @@ public final class AdminPanel {
     }
 
     private static boolean admin(ServerPlayer player) {
-        return Commands.hasPermission(Commands.LEVEL_ADMINS).test(player.createCommandSourceStack());
+        return HardRushPermissions.isRealOp(player, HardRushPermissions.OP_ADMIN);
     }
 
     static boolean owner(ServerPlayer player) {
-        return Commands.hasPermission(Commands.LEVEL_OWNERS).test(player.createCommandSourceStack());
+        return HardRushPermissions.isRealOp(player, HardRushPermissions.OP_OWNER);
     }
 }

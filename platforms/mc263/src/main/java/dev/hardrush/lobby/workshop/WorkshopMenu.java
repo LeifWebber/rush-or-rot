@@ -1,10 +1,12 @@
 package dev.hardrush.lobby.workshop;
 
+import dev.hardrush.core.lobby.workshop.WorkshopRoster;
 import dev.hardrush.lobby.AnvilPrompt;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.LobbyAdmin;
 import dev.hardrush.notice.Notices;
+import dev.hardrush.permission.HardRushPermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -17,7 +19,8 @@ import net.minecraft.world.item.Items;
  * list, a draft's page (enter, rename, publish, delete), its publish page and the new-draft page. Renaming happens in
  * an {@link AnvilPrompt}, which comes back to the draft's page. Buttons a player may not
  * use are greyed out with the reason in their lore.
- * The pack library, install and roll-back live in {@link LobbyAdminMenu}.
+ * The pack library, install and roll-back live in {@link LobbyAdminMenu}; the builder and administrator lists in
+ * {@link RosterMenu}. Builders open it; what only workshop administrators may do is checked again on every click.
  */
 final class WorkshopMenu {
     private enum Page { LIST, DRAFT, CONFIRM_DELETE, NEW, PUBLISH }
@@ -43,7 +46,7 @@ final class WorkshopMenu {
     private static boolean open(Workshop workshop, ServerPlayer player, View view) {
         return ButtonMenu.open(player, Component.literal("大厅工坊"), workshop.throttle, new ButtonMenu.Spec() {
             @Override public boolean valid(ServerPlayer owner) {
-                return Workshop.get(owner.level().getServer()).orElse(null) == workshop && Workshop.gamemaster(owner);
+                return Workshop.get(owner.level().getServer()).orElse(null) == workshop && HardRushPermissions.isWorkshopBuilder(owner);
             }
             @Override public List<Button> buttons(ServerPlayer owner) { return WorkshopMenu.buttons(workshop, owner, view); }
             @Override public void act(ServerPlayer owner, Button button) { WorkshopMenu.act(workshop, owner, view, button); }
@@ -55,6 +58,8 @@ final class WorkshopMenu {
             return List.of(new Button(Items.CLOCK, workshop.failure().orElse("工坊正在读取…"), "info", ""));
         var selected = view.selected == null ? null : workshop.draft(view.selected).orElse(null);
         if (selected == null && view.page != Page.LIST && view.page != Page.NEW) view.page = Page.LIST;
+        // A page only administrators reach falls back when the role is gone.
+        if ((view.page == Page.PUBLISH || view.page == Page.CONFIRM_DELETE) && !HardRushPermissions.isWorkshopAdmin(player)) view.page = Page.DRAFT;
         var out = new ArrayList<Button>();
         switch (view.page) {
             case LIST -> {
@@ -63,8 +68,15 @@ final class WorkshopMenu {
                 out.add(workshop.drafts().size() >= Workshop.MAX_DRAFTS
                         ? Button.disabled("新建草稿", "草稿已满 " + Workshop.MAX_DRAFTS + " 个，先删除一个")
                         : new Button(Items.WRITABLE_BOOK, "新建草稿", "new", ""));
-                out.add(Workshop.owner(player) ? new Button(Items.BOOKSHELF, "大厅包库与安装", "admin", "")
-                        : Button.disabled("大厅包库与安装", "需要 4 级管理员权限"));
+                boolean admin = HardRushPermissions.isWorkshopAdmin(player);
+                out.add(admin ? new Button(Items.BOOKSHELF, "大厅包库与安装", "admin", "")
+                        : Button.disabled("大厅包库与安装", Workshop.NEEDS_ADMIN));
+                if (admin) {
+                    out.add(new Button(Items.PLAYER_HEAD, "建设者名单", "roster", "builder",
+                            List.of("授予或撤销建设者：进入草稿、搭建、贴入建筑", "点开后点玩家头颅切换")));
+                    out.add(new Button(Items.WITHER_SKELETON_SKULL, "管理员名单", "roster", "admin",
+                            List.of("授予或撤销工坊管理员：另可发布、删除、", "安装大厅包和管理名单")));
+                }
                 if (workshop.buildingIn(player).isPresent()) out.add(new Button(Items.OAK_DOOR, "离开工坊，回到营地", "leave", ""));
             }
             case DRAFT -> {
@@ -75,14 +87,15 @@ final class WorkshopMenu {
                 out.add(new Button(Items.NAME_TAG, "重命名", "rename", selected.id(),
                         List.of("在铁砧界面输入新名字，不耗经验", "发布时它就是大厅包的名字")));
                 var job = workshop.publishJob(selected.id()).orElse(null);
-                if (!Workshop.owner(player)) out.add(Button.disabled("发布", "需要 4 级管理员权限"));
+                boolean admin = HardRushPermissions.isWorkshopAdmin(player);
+                if (!admin) out.add(Button.disabled("发布", Workshop.NEEDS_ADMIN));
                 else if (job != null) out.add(new Button(Items.WRITTEN_BOOK, "发布：" + job.progress(), "publish-page", selected.id()));
                 else if (selected.state() != Draft.State.READY) out.add(Button.disabled("发布", "草稿还在导入"));
                 else out.add(new Button(Items.WRITTEN_BOOK, "发布", "publish", selected.id(),
                         List.of("检查整个范围、打包成 " + selected.id() + "-v" + (selected.publishedVersion() + 1) + ".hrlobby",
                                 "写入前会让你确认作者")));
-                out.add(Workshop.owner(player) ? new Button(Items.LAVA_BUCKET, "删除草稿", "delete", selected.id())
-                        : Button.disabled("删除草稿", "需要 4 级管理员权限"));
+                out.add(admin ? new Button(Items.LAVA_BUCKET, "删除草稿", "delete", selected.id())
+                        : Button.disabled("删除草稿", Workshop.NEEDS_ADMIN));
                 out.add(new Button(Items.ARROW, "返回", "back", ""));
             }
             case PUBLISH -> publishPage(workshop, player, selected, out);
@@ -97,15 +110,15 @@ final class WorkshopMenu {
                 out.add(new Button(Items.STONE, "空白", "create", "blank", List.of("只有中央一块 5×5 石台")));
                 for (var pack : workshop.libraryPacks())
                     out.add(new Button(Items.BOOKSHELF, "包库：" + pack, "create-pack", pack, List.of("复制这个大厅包的建筑和标记")));
-                boolean owner = Workshop.owner(player);
+                boolean admin = HardRushPermissions.isWorkshopAdmin(player);
                 for (var entry : workshop.importEntries()) {
                     var label = (entry.kind() == ImportFolder.Kind.SAVE ? "存档：" : "建筑文件：") + entry.name();
                     var lore = entry.kind() == ImportFolder.Kind.SAVE
                             ? List.of("复制这个存档主世界的区块，坐标不变", "不清洗；发布后安装时才清洗")
                             : entry.hasManifest() ? List.of("水平居中放在 (0, 64, 0)，底面在 Y 64", "只导入方块和方块实体", "带建筑清单")
                             : List.of("水平居中放在 (0, 64, 0)，底面在 Y 64", "只导入方块和方块实体");
-                    out.add(owner ? new Button(entry.kind() == ImportFolder.Kind.SAVE ? Items.GRASS_BLOCK : Items.STRUCTURE_BLOCK,
-                            label, "create-import", entry.name(), lore) : Button.disabled(label, "需要 4 级管理员权限"));
+                    out.add(admin ? new Button(entry.kind() == ImportFolder.Kind.SAVE ? Items.GRASS_BLOCK : Items.STRUCTURE_BLOCK,
+                            label, "create-import", entry.name(), lore) : Button.disabled(label, Workshop.NEEDS_ADMIN));
                 }
                 out.add(new Button(Items.ARROW, "返回", "back", ""));
             }
@@ -175,7 +188,7 @@ final class WorkshopMenu {
         if (draft == null) return;
         AnvilPrompt.open(player, Component.literal("重命名草稿"), draft.name(), "点击确认改名", new AnvilPrompt.Spec() {
             @Override public boolean valid(ServerPlayer owner) {
-                return Workshop.get(owner.level().getServer()).orElse(null) == workshop && Workshop.gamemaster(owner)
+                return Workshop.get(owner.level().getServer()).orElse(null) == workshop && HardRushPermissions.isWorkshopBuilder(owner)
                         && workshop.draft(id).isPresent();
             }
             @Override public void submit(ServerPlayer owner, String text) {
@@ -190,7 +203,11 @@ final class WorkshopMenu {
             case "draft" -> { view.selected = button.value(); view.page = Page.DRAFT; }
             case "new" -> view.page = Page.NEW;
             case "back" -> view.page = view.page == Page.CONFIRM_DELETE || view.page == Page.PUBLISH ? Page.DRAFT : Page.LIST;
-            case "admin" -> { if (Workshop.owner(player)) LobbyAdminMenu.open(workshop, player); }
+            case "admin" -> { if (HardRushPermissions.isWorkshopAdmin(player)) LobbyAdminMenu.open(workshop, player); }
+            case "roster" -> {
+                if (HardRushPermissions.isWorkshopAdmin(player))
+                    RosterMenu.open(workshop, player, button.value().equals("admin") ? WorkshopRoster.Role.ADMIN : WorkshopRoster.Role.BUILDER);
+            }
             case "leave" -> { player.closeContainer(); workshop.leave(player, null); }
             case "enter" -> {
                 var refusal = workshop.enter(player, button.value());
@@ -213,7 +230,7 @@ final class WorkshopMenu {
             case "publish-dismiss" -> { workshop.dismissPublish(button.value()); view.page = Page.DRAFT; }
             case "install" -> {
                 var job = workshop.publishJob(button.value()).orElse(null);
-                if (job == null || job.written() == null || !Workshop.owner(player)) return;
+                if (job == null || job.written() == null || !HardRushPermissions.isWorkshopAdmin(player)) return;
                 var result = LobbyAdmin.install(player.level().getServer(), job.written(), player);
                 if (result.accepted()) Notices.hint(player, result.message()); else Notices.refuse(player, result.message());
             }

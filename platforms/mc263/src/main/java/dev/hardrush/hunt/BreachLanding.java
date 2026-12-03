@@ -63,9 +63,14 @@ public final class BreachLanding implements LandingStrategy {
 
     BreachLanding(ServerLevel level, ServerPlayer player) { this.level = level; this.player = player; }
 
-    /** Only where the game rule lets mobs grief, and never in a protected level: {@link #fits} assumes both. */
+    /**
+     * Only where the game rule lets mobs grief, and never in a protected level: {@link #fits} assumes both. Never for a
+     * hunter landing on a horse ({@link Sweep#mounted}): a horse neither digs nor fits through the hole its rider would.
+     */
     @Override
-    public boolean applies(Sweep sweep) { return HuntBurrows.allowed(sweep.level) && !ProtectionRuntime.protectedLevel(sweep.level); }
+    public boolean applies(Sweep sweep) {
+        return !sweep.mounted() && HuntBurrows.allowed(sweep.level) && !ProtectionRuntime.protectedLevel(sweep.level);
+    }
 
     /** The whole scan of the quarry's space: its own tick, like any stage after the first. */
     @Override
@@ -97,8 +102,8 @@ public final class BreachLanding implements LandingStrategy {
     public Candidate best() { return best; }
 
     @Override
-    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans) {
-        return canBreachAt(level, player, Spot.of(candidate), target, humans);
+    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, dev.hardrush.monster.MonsterForm horseman) {
+        return horseman == null && canBreachAt(level, player, Spot.of(candidate), target, humans);
     }
 
     /**

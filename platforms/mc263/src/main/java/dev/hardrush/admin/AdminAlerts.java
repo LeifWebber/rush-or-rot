@@ -1,10 +1,10 @@
 package dev.hardrush.admin;
 
+import dev.hardrush.permission.HardRushPermissions;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Optional;
 import net.minecraft.ChatFormatting;
-import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
@@ -48,6 +48,6 @@ public final class AdminAlerts {
     }
 
     private static boolean admin(ServerPlayer player) {
-        return Commands.hasPermission(Commands.LEVEL_ADMINS).test(player.createCommandSourceStack());
+        return HardRushPermissions.isRealOp(player, HardRushPermissions.OP_ADMIN);
     }
 }

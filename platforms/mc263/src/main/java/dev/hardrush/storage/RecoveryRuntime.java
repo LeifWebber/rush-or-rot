@@ -1,5 +1,6 @@
 package dev.hardrush.storage;
 
+import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.core.api.OperationTag;
 import dev.hardrush.core.api.ReplayPort;
 import dev.hardrush.core.round.RoundSnapshot;
@@ -16,7 +17,6 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -121,7 +121,7 @@ public final class RecoveryRuntime implements AutoCloseable {
     public static int closeRecovery(CommandSourceStack source, RoundSession target, String reason) {
         var service = SERVICES.get(source.getServer());
         if (service == null || service.session != target) {
-            if (!Commands.hasPermission(Commands.LEVEL_OWNERS).test(source)) return failure(source, "结束故障轮需要管理员权限等级 4。");
+            if (!HardRushPermissions.hasReal(source, HardRushPermissions.OP_OWNER)) return failure(source, "结束故障轮需要管理员权限等级 4。");
             target.closeRecovery(owner(source), reason, result -> {
                 if (result.success()) say(source, result.message()); else failure(source, result.message());
             });
@@ -342,8 +342,9 @@ public final class RecoveryRuntime implements AutoCloseable {
                 || server.getPlayerList().getPlayer(requester.getEntity().getUUID()) == requester.getEntity());
     }
     private static boolean authorized(CommandSourceStack source) {
-        var current = source.getEntity() instanceof net.minecraft.server.level.ServerPlayer player ? player.createCommandSourceStack() : source;
-        return Commands.hasPermission(Commands.LEVEL_OWNERS).test(current);
+        // A player is judged by their operator level now, not the one the request was made with.
+        return source.getEntity() instanceof net.minecraft.server.level.ServerPlayer player
+                ? HardRushPermissions.isRealOp(player, HardRushPermissions.OP_OWNER) : HardRushPermissions.hasReal(source, HardRushPermissions.OP_OWNER);
     }
     private static String owner(CommandSourceStack source) { return source.getEntity() == null ? "console:" + source.getTextName() : "entity:" + source.getEntity().getUUID(); }
     private static Component button(String label, String command, ChatFormatting color) {

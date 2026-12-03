@@ -65,10 +65,11 @@ public final class MonsterDisguise {
         SELECTED.put(player.getUUID(), selection);
         bind(player, selection);
         if (previous == null || !previous.skin().equals(selection.skin())) MonsterSkin.showToOthers(player, selection.skin());
-        // Each form has its own owner skin, so a conversion refreshes it too. The
-        // refresh waits for this tick's end: a zombie rising from the sea is bound
-        // and converted in one tick and must reset the owner's client only once.
-        selection.skinRefreshPending = previous == null || previous.skinRefreshPending || !previous.kind.equals(kind);
+        // A conversion to a form with a skin of its own refreshes the owner's too; a horseman wears its body's skin,
+        // so becoming one refreshes nothing. The refresh waits for this tick's end: a zombie rising from the sea is
+        // bound and converted in one tick and must reset the owner's client only once.
+        selection.skinRefreshPending = previous == null || previous.skinRefreshPending
+            || !previous.kind.equals(kind) && !previous.skin().equals(selection.skin());
         return "已设置旁人怪物外观，本人使用原版玩家模型／" + kind + " 主题皮肤。" + status(player);
     }
 
@@ -140,6 +141,15 @@ public final class MonsterDisguise {
                 }
             }
         }
+    }
+
+    /**
+     * Whether the owner's own skin still waits for its refresh, which a rider would fall off by: a landing horseman
+     * climbs on its mount only after it ({@code MonsterMounts.tick}).
+     */
+    public static boolean skinRefreshPending(ServerPlayer player) {
+        Selection selection = SELECTED.get(player.getUUID());
+        return selection != null && selection.skinRefreshPending;
     }
 
     /** Whether observers see this player as a monster rather than a player (read-only; any thread). */
@@ -318,8 +328,8 @@ public final class MonsterDisguise {
         boolean skinRefreshPending;
         /** Only a creeper is ever charged; see {@link #setCreeperState}. */
         boolean charged;
-        /** Key of the form's skin in {@code monster-skins.json}. */
-        String skin() { return charged ? kind + "_charged" : kind; }
+        /** Key of the form's skin in {@code monster-skins.json}: a horseman's is its body's ({@link MonsterSkin#key}). */
+        String skin() { return MonsterSkin.key(charged ? kind + "_charged" : kind); }
         Selection(String kind, EntityType<? extends Mob> type) { this.kind = kind; this.type = type; }
     }
 

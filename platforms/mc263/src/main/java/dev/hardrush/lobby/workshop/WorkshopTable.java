@@ -16,7 +16,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 
 /**
- * The camp's way into the workshop for 2-level operators: a bound cartography table projected into the camp body;
+ * The camp's way into the workshop for builders: a bound cartography table projected into the camp body;
  * right-clicking it opens the workshop chest instead of typing {@code /hardrush lobby}. It is never a real possession: every other body loses it on the next tick, and a body
  * entering a round is stripped of it first ({@link #strip}).
  */
@@ -34,7 +34,7 @@ public final class WorkshopTable {
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
         stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         ItemText.name(stack, "大厅工坊");
-        ItemText.lore(stack, USAGE, "只有 2 级管理员在营地时持有", "离开营地或进入挑战时自动收回");
+        ItemText.lore(stack, USAGE, "只有建设者在营地时持有", "离开营地或进入挑战时自动收回");
         return stack;
     }
 
@@ -47,9 +47,9 @@ public final class WorkshopTable {
         return is(stack) ? Optional.of(USAGE) : Optional.empty();
     }
 
-    /** Who carries the table: a 2-level operator standing in camp with a verified lobby body. */
+    /** Who carries the table: a builder standing in camp with a verified lobby body. */
     static boolean wanted(ServerPlayer player) {
-        return player.isAlive() && PlayerProfiles.verifiedLobbyBody(player) && Workshop.gamemaster(player);
+        return player.isAlive() && PlayerProfiles.verifiedLobbyBody(player) && dev.hardrush.permission.HardRushPermissions.isWorkshopBuilder(player);
     }
 
     /** Exactly one table for every body that may carry it, none for any other. Server thread, every tick. */

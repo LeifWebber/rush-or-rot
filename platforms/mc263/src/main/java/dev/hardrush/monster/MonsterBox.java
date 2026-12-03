@@ -122,8 +122,15 @@ public final class MonsterBox {
      * when the level refuses the creature (e.g. a hostile in peaceful), in which case nothing is left behind.
      */
     static Mob letOut(ServerPlayer player, MonsterCompanions.Landing landing, Result result) {
+        return letOut(player, build(player, landing, result));
+    }
+
+    /**
+     * Lets {@code root}, built but not yet in the level, out with everything riding it as the owner's companions. Null
+     * when there is nothing to let out or the level refuses it, in which case nothing is left behind.
+     */
+    static Mob letOut(ServerPlayer player, Mob root) {
         var level = player.level();
-        Mob root = build(player, landing, result);
         if (root == null) return null;
         var bodies = root.getSelfAndPassengers().toList();
         for (Entity body : bodies) {
@@ -141,14 +148,7 @@ public final class MonsterBox {
         return switch (result) {
             case ZOMBIE, HUSK, DROWNED, ZOMBIE_VILLAGER -> zombie(player, landing, zombieType(result), false);
             case BABY_ZOMBIE -> zombie(player, landing, EntityTypes.ZOMBIE, true);
-            case ZOMBIE_HORSEMAN -> {
-                // Native zombie horses only bring their spear-armed rider when they spawn naturally (ZombieHorse.finalizeSpawn).
-                var horse = placed(player, landing, EntityTypes.ZOMBIE_HORSE, EntitySpawnReason.SPAWN_ITEM_USE, null);
-                if (horse == null) yield null;
-                var rider = rider(level, horse, EntityTypes.ZOMBIE, new Zombie.ZombieGroupData(false, false));
-                if (rider != null) rider.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SPEAR));
-                yield horse;
-            }
+            case ZOMBIE_HORSEMAN -> squad(player, landing, MonsterForm.ZOMBIE_HORSEMAN);
             case CHICKEN_JOCKEY -> {
                 // As Zombie.finalizeSpawn makes one: a jockey chicken carrying a baby zombie.
                 var chicken = placed(player, landing, EntityTypes.CHICKEN, EntitySpawnReason.JOCKEY, null);
@@ -179,6 +179,31 @@ public final class MonsterBox {
                  EVOKER, BREEZE, PIGLIN_BRUTE, RAVAGER, CHICKEN, PIG, VILLAGER ->
                     placed(player, landing, simpleType(result), EntitySpawnReason.SPAWN_ITEM_USE, null);
         };
+    }
+
+    /**
+     * The native rider of {@code form}'s kind on its mount, placed at the landing but not yet in the level, as vanilla
+     * only makes them where they spawn naturally: a zombie horse carrying a grown zombie with an iron spear
+     * (ZombieHorse.finalizeSpawn), a camel husk carrying a grown husk with an iron spear and a parched behind
+     * (Husk.finalizeSpawn), or a zombie nautilus carrying a grown drowned with a trident (Drowned.finalizeSpawn).
+     * The box's 僵尸骑兵 and a squad egg's ({@link MonsterCompanions}) alike. No mount is tamed nor saddled: the
+     * rider in front steers it as a native one does.
+     */
+    static Mob squad(ServerPlayer player, MonsterCompanions.Landing landing, MonsterForm form) {
+        if (form.squad() == null) throw new IllegalArgumentException("No squad for " + form);
+        // Always grown, never a foal too small to carry its rider. A lone spawn's group data already rolls no foal
+        // (AgeableMob.finalizeSpawn skips the first of a group); asking for no baby and setting the age keep that explicit.
+        var mount = placed(player, landing, form.mount(), EntitySpawnReason.SPAWN_ITEM_USE,
+                new net.minecraft.world.entity.AgeableMob.AgeableMobGroupData(false));
+        if (mount == null) return null;
+        if (mount instanceof net.minecraft.world.entity.AgeableMob ageable) ageable.setAge(0);
+        // Explicit group data: a grown rider, and no chicken (Zombie) or camel (Husk: not a natural spawn) of its own.
+        var rider = rider(player.level(), mount, form.type, new Zombie.ZombieGroupData(false, false));
+        var weapon = form.gear != null && !form.gear.worn() ? form.gear.item().get().getItem() : null;
+        if (rider != null && weapon != null) rider.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(weapon));
+        // Seated after the rider, so the rider in front steers (Mob.getControllingPassenger, CamelHusk.isMobControlled).
+        if (form.pillion() != null) rider(player.level(), mount, form.pillion(), null);
+        return mount;
     }
 
     private static Mob zombie(ServerPlayer player, MonsterCompanions.Landing landing, EntityType<? extends Zombie> type, boolean baby) {

@@ -56,6 +56,9 @@ public final class ProtectionRuntime {
         if (victim instanceof ServerPlayer && victim.level() instanceof ServerLevel level
                 && dev.hardrush.world.LobbyDimension.isWorkshop(level)) return true;
         Entity direct = source.getDirectEntity();
+        // A winner's honour rocket hurts nothing wherever it may fly: a workshop draft is no protected level, and a
+        // builder's burst must not break the draft's stands and markers.
+        if (dev.hardrush.lobby.CampHonours.campRocket(direct)) return true;
         if (protectedEntity(victim) || protectedEntity(direct)) return true;
         if (direct instanceof ProtectionOriginHolder holder && holder.hardrush$protectedOrigin()) return true;
         // A projectile retains launch-time permission even if its owner later returns to a protected area.
@@ -77,10 +80,13 @@ public final class ProtectionRuntime {
     public static void projectileCreated(Projectile projectile, Entity owner) {
         if (projectile instanceof ProtectionOriginHolder holder && protectedEntity(owner)) holder.hardrush$protectedOrigin(true);
     }
-    /** All movements, including passengers and teleport targets, use the administrative spectator and builder boundaries. */
+    /**
+     * All movements, including passengers and teleport targets, use the administrative spectator and builder boundaries,
+     * and the workshop drafts' door: only their builders and real operators come in from elsewhere.
+     */
     public static boolean rejectMove(Entity entity, ServerLevel destination) {
         if (entity instanceof ServerPlayer player && (PlayerProfiles.rejectAdministrativeSpectatorMove(player, destination)
-                || PlayerProfiles.rejectBuilderMove(player, destination))) return true;
+                || PlayerProfiles.rejectBuilderMove(player, destination) || PlayerProfiles.rejectDraftEntry(player, destination))) return true;
         for (var passenger : entity.getPassengers()) if (rejectMove(passenger, destination)) return true;
         return false;
     }

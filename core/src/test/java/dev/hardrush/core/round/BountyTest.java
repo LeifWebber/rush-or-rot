@@ -26,7 +26,7 @@ class BountyTest {
     private final UUID monster = UUID.randomUUID();
 
     private static HumanThreat milestones(int life, String... ids) {
-        return new HumanThreat(life, 0, Set.of(ids));
+        return new HumanThreat(life, 0, 0, Set.of(ids));
     }
 
     private static Participant human(UUID id, boolean online, HumanThreat threat) {
@@ -46,6 +46,9 @@ class BountyTest {
         assertEquals(Set.of("minecraft:story/mine_stone", "minecraft:story/mine_diamond"), threat.milestones());
         assertEquals(5, Bounty.threat(RULES, human(strong, true, threat)));
         assertEquals(5 + 2, Bounty.threat(RULES, human(strong, true, threat.killedMonster(1))), "A kill scores 2, well below milestones");
+        assertEquals(5 + 3 + 1, Bounty.threat(RULES, human(strong, true, threat.killedHuman(1, 3).killedHuman(1, 1))),
+                "A human's kill scores the victim's stars");
+        assertThrows(IllegalArgumentException.class, () -> threat.killedHuman(1, 0));
     }
 
     @Test void anotherLifesRecordReadsAsEmpty() {
@@ -187,6 +190,42 @@ class BountyTest {
         assertEquals(0, engine.committed().participants().get(strong).threat().monsterKills());
     }
 
+    @Test void killingAnotherHumanScoresTheVictimsStars() {
+        // 4 + 5 + 6 + 6 = 21: three stars.
+        var nether = milestones(1, "minecraft:story/mine_diamond", "minecraft:story/enter_the_nether",
+                "minecraft:story/shiny_gear", "minecraft:nether/obtain_blaze_rod");
+        var engine = engine(human(strong, true, nether), human(weak, true, HumanThreat.NONE));
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
+                List.of(new RoundDeath(strong, 1, 0, Optional.of(lethal(strong, attack(weak, 1, AttackKind.MELEE))), true)), null));
+        var killer = engine.committed().participants().get(weak);
+        assertEquals(3, killer.threat().humanKillPoints());
+        assertEquals(0, killer.threat().monsterKills(), "A human is not a monster kill");
+        assertEquals(3, Bounty.threat(RULES, killer));
+    }
+
+    @Test void aWeakVictimStillScoresOneStar() {
+        var engine = engine(human(strong, true, HumanThreat.NONE), human(weak, true, HumanThreat.NONE));
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
+                List.of(new RoundDeath(weak, 1, 0, Optional.of(lethal(weak, attack(strong, 1, AttackKind.ARROW))), true)), null));
+        assertEquals(1, Bounty.threat(RULES, engine.committed().participants().get(strong)));
+    }
+
+    @Test void humanKillsThatDropNoTotemOrLeaveNoLivingKillerScoreNothing() {
+        var third = UUID.randomUUID();
+        var engine = engine(human(strong, true, HumanThreat.NONE), human(weak, true, HumanThreat.NONE), human(third, true, HumanThreat.NONE));
+        // A credit naming another life of the killer than the one it is living.
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
+                List.of(new RoundDeath(weak, 1, 0, Optional.of(lethal(weak, attack(strong, 2, AttackKind.ARROW))), true)), null));
+        assertEquals(HumanThreat.NONE, engine.committed().participants().get(strong).threat());
+        // Felled together by the killer's own TNT: its life ended in the same batch, and its own death is no kill.
+        var blast = attack(strong, 1, AttackKind.TNT);
+        var batch = UUID.randomUUID();
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(
+                new RoundDeath(third, 1, 0, Optional.of(lethal(third, blast, batch)), true),
+                new RoundDeath(strong, 1, 0, Optional.of(lethal(strong, blast, batch)), true)), null));
+        assertTrue(engine.committed().participants().values().stream().allMatch(p -> p.threat().humanKillPoints() == 0));
+    }
+
     @Test void milestonesFollowTheLifeTheyWereReachedIn() {
         var engine = engine(human(strong, true, HumanThreat.NONE));
         accept(engine, engine.proposeThreatMilestone(UUID.randomUUID(), round, strong, 1, "minecraft:story/mine_diamond"));
@@ -207,10 +246,16 @@ class BountyTest {
     }
 
     @Test void snapshotsRoundTripTheThreat() {
-        var threat = new HumanThreat(1, 2, Set.of("minecraft:story/mine_diamond", "minecraft:story/enter_the_nether"));
+        var threat = new HumanThreat(1, 2, 4, Set.of("minecraft:story/mine_diamond", "minecraft:story/enter_the_nether"));
         var snapshot = new RoundSnapshot(round, 1, 2, 3, RULES, RoundPhase.RUNNING, PauseReason.NONE, 0, 0,
                 Map.of(strong, human(strong, true, threat)), false, false, null);
-        assertEquals(snapshot, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(snapshot)));
+        byte[] bytes = RoundSnapshotCodec.encode(snapshot);
+        assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
+        // The v25 score sits just before the heads' two empty counts; a life listed there scored something.
+        int pointsAt = bytes.length - 4 - 4 - 4;
+        assertEquals(4, java.nio.ByteBuffer.wrap(bytes).getInt(pointsAt));
+        java.nio.ByteBuffer.wrap(bytes).putInt(pointsAt, 0);
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(bytes));
     }
 
     private Participant camp() {
@@ -225,9 +270,17 @@ class BountyTest {
         return engine;
     }
 
-    private CombatEvent lethal(UUID victim, CombatOrigin origin) {
+    private CombatOrigin attack(UUID human, int life, AttackKind kind) {
+        boolean projectile = kind == AttackKind.ARROW || kind == AttackKind.TNT || kind == AttackKind.END_CRYSTAL;
+        return new CombatOrigin(round, UUID.randomUUID(), new CombatActor(human, ParticipantRole.HUMAN_ACTIVE, life, 0),
+                kind, projectile ? Optional.of(UUID.randomUUID()) : Optional.empty(), List.of());
+    }
+
+    private CombatEvent lethal(UUID victim, CombatOrigin origin) { return lethal(victim, origin, UUID.randomUUID()); }
+
+    private CombatEvent lethal(UUID victim, CombatOrigin origin, UUID batch) {
         var source = Optional.of(origin);
-        return new CombatEvent(round, UUID.randomUUID(), UUID.randomUUID(), 1, victim, source,
+        return new CombatEvent(round, UUID.randomUUID(), batch, 1, victim, source,
                 CombatEvent.classify(round, source), "test:lethal", Optional.empty(), Optional.empty(), 20, true, 0);
     }
 

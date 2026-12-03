@@ -169,9 +169,13 @@ public final class DeathNarration {
         var server = naming.server;
         if (entity instanceof ServerPlayer player) {
             var form = MonsterRoles.currentForm(player);
-            return form == null ? null : monster(form.type, player.getUUID(), player.getName().getString());
+            return form == null ? null : monster(form, player.getUUID(), player.getName().getString());
         }
-        if (MonsterRoles.isNativeBody(entity)) return monster(entity.getType(), entity.getUUID(), name(server, entity.getUUID()));
+        if (MonsterRoles.isNativeBody(entity)) {
+            var form = MonsterRoles.form(entity.getUUID());
+            return form != null && form.type == entity.getType() ? monster(form, entity.getUUID(), name(server, entity.getUUID()))
+                    : monster(entity.getType().getDescription(), entity.getType(), entity.getUUID(), name(server, entity.getUUID()));
+        }
         // A bag creature that follows its releaser is a companion too; the bag is what it came from.
         var releaser = MonsterSoulcatcher.releaser(entity);
         if (releaser.isPresent()) return owned(server, releaser.get(), "收编的", entity);
@@ -224,15 +228,20 @@ public final class DeathNarration {
             // A companion, a bag creature or a lingering cloud finished it: the avenger as it stands now.
             MonsterForm form = MonsterRoles.form(avenger);
             name = form == null ? Component.literal(name(server, avenger))
-                    : monster(form.type, avenger, name(server, avenger));
+                    : monster(form, avenger, name(server, avenger));
         }
         return Component.empty().append(name).append("终于杀死了").append(victim.getDisplayName())
                 .append("：“这次我要夺回失去的一切！”");
     }
 
-    private static MutableComponent monster(EntityType<?> type, UUID playerId, String playerName) {
+    /** "化身僵尸的Bob": a species by its native name, a horseman by its own (docs/plan/骑兵形态.md §2), "化身僵尸骑兵的Bob". */
+    private static MutableComponent monster(MonsterForm form, UUID playerId, String playerName) {
+        return monster(form.body() == form ? form.type.getDescription() : Component.literal(form.label), form.type, playerId, playerName);
+    }
+
+    private static MutableComponent monster(Component species, EntityType<?> type, UUID playerId, String playerName) {
         var shown = Component.literal(playerName);
-        return Component.literal("化身").append(type.getDescription()).append("的").append(shown)
+        return Component.literal("化身").append(species).append("的").append(shown)
                 .withStyle(style -> style.withHoverEvent(new HoverEvent.ShowEntity(
                         new HoverEvent.EntityTooltipInfo(type, playerId, shown))).withInsertion(playerName));
     }

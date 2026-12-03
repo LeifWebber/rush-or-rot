@@ -19,6 +19,9 @@
     "SummonedZombieMixin",
     "MonsterArrowMixin",
     "SummonTargetMixin",
+    "MonsterMountInventoryMixin",
+    "MonsterMountDaylightMixin",
+    "MonsterMountReinsMixin",
     "ai.NearestSpeciesTargetMixin",
     "ai.SpeciesAttackerReferenceMixin",
     "ai.SpeciesAvoidanceMixin",
@@ -59,7 +62,9 @@
     "TrackingCompassNeedleMixin",
     "MonsterBellMixin",
     "MonsterInfestedMixin",
-    "MonsterGustMixin"
+    "MonsterGustMixin",
+    "MonsterSleepStatusMixin",
+    "MonsterRestMixin"
   ],
   "injectors": {
     "defaultRequire": 1

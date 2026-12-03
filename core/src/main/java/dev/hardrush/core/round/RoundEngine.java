@@ -388,6 +388,10 @@ public final class RoundEngine {
                 for (RoundDeath death : deaths) {
                     humanKiller(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
                             killer.withThreat(killer.threat().killedMonster(killer.lifeSequence()))));
+                    // A human felled by another scores the victim's stars before this batch ended its life.
+                    humanSlayer(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
+                            killer.withThreat(killer.threat().killedHuman(killer.lifeSequence(),
+                                    standings.getOrDefault(death.playerId(), Bounty.Standing.NONE).stars()))));
                 }
             }
         }
@@ -1091,9 +1095,24 @@ public final class RoundEngine {
      */
     private static Optional<Participant> humanKiller(RoundSnapshot before, Map<UUID, Participant> after,
             java.util.Set<UUID> victims, RoundDeath death) {
-        if (before.participants().get(death.playerId()).role() != ParticipantRole.MONSTER_DEPLOYED
-                || death.killCredit().isEmpty()) return Optional.empty();
-        var origin = death.killCredit().get();
+        if (before.participants().get(death.playerId()).role() != ParticipantRole.MONSTER_DEPLOYED) return Optional.empty();
+        return death.killCredit().flatMap(origin -> survivingHuman(before, after, victims, origin));
+    }
+
+    /**
+     * The human credited with killing another human in this batch: exactly the kills that drop the victim's totem
+     * ({@link TotemDrop#qualifies}), so a rising bounty and a dropped totem always go together, and only while the
+     * killer is still that same living life after the batch (a dead killer's threat is gone anyway).
+     */
+    private static Optional<Participant> humanSlayer(RoundSnapshot before, Map<UUID, Participant> after,
+            java.util.Set<UUID> victims, RoundDeath death) {
+        if (!TotemDrop.qualifies(before, death.playerId(), death.killCredit())) return Optional.empty();
+        return survivingHuman(before, after, victims, death.killCredit().get());
+    }
+
+    /** The human of this round behind {@code origin}, if still that same living life after the batch. */
+    private static Optional<Participant> survivingHuman(RoundSnapshot before, Map<UUID, Participant> after,
+            java.util.Set<UUID> victims, CombatOrigin origin) {
         if (!origin.roundId().equals(before.roundId()) || !origin.actor().identity().isActiveHuman()
                 || victims.contains(origin.actor().playerId())) return Optional.empty();
         Participant killer = after.get(origin.actor().playerId());

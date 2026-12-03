@@ -18,7 +18,7 @@ import net.minecraft.world.item.ItemStack;
  * slots, a drowned's trident among them. Spent starting goods are never replenished. World items are never parked;
  * they settle where the monster left. The variant the environment turned it into (drowned, stray) stays behind: the
  * resumed sortie lands as whatever its landing site gives ({@link MonsterHabitat#sortie}), and takes back a form
- * weapon that is no longer its own.
+ * weapon that is no longer its own. A horseman's eggs park as the adult eggs they were.
  */
 public final class MonsterParking {
     /**
@@ -41,6 +41,10 @@ public final class MonsterParking {
         for (int slot = -1; slot < inventory.getContainerSize(); slot++) {
             var stack = slot < 0 ? player.containerMenu.getCarried() : inventory.getItem(slot);
             if (stack.isEmpty() || !MonsterItems.owned(player, stack)) continue;
+            // A horseman egg belongs to the horseman form, which never parks: it waits as the adult egg it came from, one
+            // for one (docs/plan/骑兵形态.md §6).
+            if (MonsterItems.matches(player, stack, MonsterCompanions.HORSEMAN_EGG))
+                stack = MonsterCompanions.egg(player, false, form).copyWithCount(stack.getCount());
             var entry = new JsonObject();
             entry.addProperty("slot", slot);
             entry.addProperty("item", MonsterGacha.encode(registries, stack));

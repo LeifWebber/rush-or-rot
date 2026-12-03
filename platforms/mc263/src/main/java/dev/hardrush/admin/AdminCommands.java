@@ -1,5 +1,6 @@
 package dev.hardrush.admin;
 
+import dev.hardrush.permission.HardRushPermissions;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -66,44 +67,44 @@ public final class AdminCommands {
     private interface Reasoned { int run(CommandContext<CommandSourceStack> context, String reason) throws CommandSyntaxException; }
 
     public LiteralArgumentBuilder<CommandSourceStack> attach(LiteralArgumentBuilder<CommandSourceStack> root) {
-        return root.then(Commands.literal("admin").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+        return root.then(Commands.literal("admin").requires(HardRushPermissions.require(HardRushPermissions.OP_GAMEMASTER))
             .executes(c -> panelOrStatus(c.getSource()))
             .then(Commands.literal("status").executes(c -> inspect(c.getSource(), false)))
             .then(Commands.literal("rules").executes(c -> inspect(c.getSource(), true)))
-            .then(reasoned(Commands.literal("start").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)), (c, r) -> current(c.getSource(), AdminAction.START, r)))
+            .then(reasoned(Commands.literal("start").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN)), (c, r) -> current(c.getSource(), AdminAction.START, r)))
             // Ending a round cannot be undone: unlike every other operation, abort keeps its reason mandatory.
-            .then(Commands.literal("abort").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+            .then(Commands.literal("abort").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN))
                 .then(Commands.argument("reason", StringArgumentType.greedyString())
                     .executes(c -> current(c.getSource(), AdminAction.ABORT, StringArgumentType.getString(c, "reason")))))
-            .then(reasoned(Commands.literal("retry-world").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)), (c, r) -> current(c.getSource(), AdminAction.RETRY, r)))
-            .then(reasoned(Commands.literal("recheck-storage").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)),
+            .then(reasoned(Commands.literal("retry-world").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN)), (c, r) -> current(c.getSource(), AdminAction.RETRY, r)))
+            .then(reasoned(Commands.literal("recheck-storage").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN)),
                 (c, r) -> current(c.getSource(), AdminAction.RECHECK_STORAGE, r)))
-            .then(reasoned(Commands.literal("skip").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)), (c, r) -> skip(c.getSource(), r, null)))
-            .then(Commands.literal("timer").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+            .then(reasoned(Commands.literal("skip").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN)), (c, r) -> skip(c.getSource(), r, null)))
+            .then(Commands.literal("timer").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN))
                 .then(reasoned(Commands.argument("seconds", IntegerArgumentType.integer(0, 3600)),
                     (c, r) -> timer(c.getSource(), IntegerArgumentType.getInteger(c, "seconds"), r, null))))
-            .then(reasoned(Commands.literal("pause").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)), (c, r) -> pause(c.getSource(), true, r, null)))
-            .then(reasoned(Commands.literal("resume").requires(Commands.hasPermission(Commands.LEVEL_ADMINS)), (c, r) -> pause(c.getSource(), false, r, null)))
+            .then(reasoned(Commands.literal("pause").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN)), (c, r) -> pause(c.getSource(), true, r, null)))
+            .then(reasoned(Commands.literal("resume").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN)), (c, r) -> pause(c.getSource(), false, r, null)))
             .then(adjustment("give", 1)).then(adjustment("take", -1))
-            .then(Commands.literal("cooldown").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+            .then(Commands.literal("cooldown").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN))
                 .then(Commands.argument("target", StringArgumentType.word()).suggests(targets(p -> p.role().isMonster()))
                     .then(reasoned(Commands.literal("clear"),
                         (c, r) -> cooldown(c.getSource(), StringArgumentType.getString(c, "target"), 0, r, null)))
                     .then(reasoned(Commands.argument("seconds", IntegerArgumentType.integer(0, 3600)),
                         (c, r) -> cooldown(c.getSource(), StringArgumentType.getString(c, "target"),
                             IntegerArgumentType.getInteger(c, "seconds"), r, null)))))
-            .then(Commands.literal("unlock").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+            .then(Commands.literal("unlock").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN))
                 .then(Commands.argument("target", StringArgumentType.word()).suggests(targets(p -> p.role().isMonster()))
                     .then(reasoned(Commands.literal("all"),
                         (c, r) -> unlock(c.getSource(), StringArgumentType.getString(c, "target"), null, r, null)))
                     .then(reasoned(Commands.argument("human", StringArgumentType.word()).suggests(players(p -> p.role().isActiveHuman())),
                         (c, r) -> unlock(c.getSource(), StringArgumentType.getString(c, "target"),
                             StringArgumentType.getString(c, "human"), r, null)))))
-            .then(Commands.literal("shelter").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+            .then(Commands.literal("shelter").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN))
                 .then(Commands.argument("target", StringArgumentType.word()).suggests(targets(p -> p.role().isActiveHuman()))
                     .then(reasoned(Commands.literal("end"),
                         (c, r) -> shelter(c.getSource(), StringArgumentType.getString(c, "target"), r, null)))))
-            .then(Commands.literal("pull").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+            .then(Commands.literal("pull").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN))
                 .then(Commands.argument("player", StringArgumentType.word())
                     .suggests((c, b) -> {
                         c.getSource().getServer().getPlayerList().getPlayers().stream().map(p -> p.getScoreboardName())
@@ -111,21 +112,21 @@ public final class AdminCommands {
                         return b.buildFuture();
                     })
                     .executes(c -> pull(c.getSource(), StringArgumentType.getString(c, "player")))))
-            .then(Commands.literal("recovery").requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+            .then(Commands.literal("recovery").requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
                 .executes(c -> dev.hardrush.storage.RecoveryRuntime.request(c.getSource()))
                 .then(Commands.literal("yes").then(Commands.argument("token", StringArgumentType.word())
                     .executes(c -> dev.hardrush.storage.RecoveryRuntime.decide(c.getSource(), "yes", StringArgumentType.getString(c, "token")))))
                 .then(Commands.literal("no").then(Commands.argument("token", StringArgumentType.word())
                     .executes(c -> dev.hardrush.storage.RecoveryRuntime.decide(c.getSource(), "no", StringArgumentType.getString(c, "token"))))))
-            .then(Commands.literal("close-recovery").requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+            .then(Commands.literal("close-recovery").requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
                 .executes(c -> current(c.getSource(), AdminAction.CLOSE_RECOVERY, "管理员放弃故障轮并开始新轮"))
                 .then(Commands.argument("reason", StringArgumentType.greedyString())
                     .executes(c -> current(c.getSource(), AdminAction.CLOSE_RECOVERY, StringArgumentType.getString(c, "reason")))))
-            .then(Commands.literal("next-mode").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+            .then(Commands.literal("next-mode").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN))
                 .then(reasoned(Commands.argument("mode", StringArgumentType.word())
                         .suggests((c, b) -> b.suggest("normal").suggest("hardcore").buildFuture()),
                     (c, r) -> nextMode(c.getSource(), StringArgumentType.getString(c, "mode"), r))))
-            .then(Commands.literal("correct").requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+            .then(Commands.literal("correct").requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
                 .then(Commands.argument("round", StringArgumentType.word())
                     .then(Commands.argument("millis", LongArgumentType.longArg(0, Long.MAX_VALUE / 1_000_000))
                         .then(Commands.argument("winner", StringArgumentType.word())
@@ -133,16 +134,16 @@ public final class AdminCommands {
                                 .executes(c -> revise(c.getSource(), StringArgumentType.getString(c, "round"),
                                     LongArgumentType.getLong(c, "millis"), StringArgumentType.getString(c, "winner"),
                                     StringArgumentType.getString(c, "reason"), false, null)))))))
-            .then(Commands.literal("void").requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+            .then(Commands.literal("void").requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
                 .then(reasoned(Commands.argument("round", StringArgumentType.word()),
                     (c, r) -> setVoided(c.getSource(), StringArgumentType.getString(c, "round"), true, r, null))))
-            .then(Commands.literal("unvoid").requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+            .then(Commands.literal("unvoid").requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
                 .then(reasoned(Commands.argument("round", StringArgumentType.word()),
                     (c, r) -> setVoided(c.getSource(), StringArgumentType.getString(c, "round"), false, r, null))))
-            .then(Commands.literal("season").requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+            .then(Commands.literal("season").requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
                 .then(Commands.literal("new").then(Commands.argument("reason", StringArgumentType.greedyString())
                     .executes(c -> newSeason(c.getSource(), StringArgumentType.getString(c, "reason"), null)))))
-            .then(Commands.literal("validate").requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+            .then(Commands.literal("validate").requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
                 .then(reasoned(Commands.argument("round", StringArgumentType.word()),
                     (c, r) -> revise(c.getSource(), StringArgumentType.getString(c, "round"), 0, "none", r, true, null))))
             .then(Commands.literal("audit")
@@ -166,7 +167,7 @@ public final class AdminCommands {
                     (c, r) -> takeAll(c.getSource(), StringArgumentType.getString(c, "target"), item, r, null)));
             target.then(kind);
         }
-        return Commands.literal(name).requires(Commands.hasPermission(Commands.LEVEL_ADMINS)).then(target);
+        return Commands.literal(name).requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN)).then(target);
     }
 
     /** Runs with {@link #DEFAULT_REASON}, or with a trailing free-text reason. */
@@ -299,7 +300,7 @@ public final class AdminCommands {
     }
 
     public int pull(CommandSourceStack source, String name) {
-        if (!Commands.hasPermission(Commands.LEVEL_ADMINS).test(source)) return failure(source, "当前权限不足，管理操作未受理。", null);
+        if (!HardRushPermissions.hasReal(source, HardRushPermissions.OP_ADMIN)) return failure(source, "当前权限不足，管理操作未受理。", null);
         var player = source.getServer().getPlayerList().getPlayerByName(name);
         if (player == null) return failure(source, "玩家不在线。", null);
         var refusal = dev.hardrush.lobby.HumanEntry.pull(player);
@@ -606,7 +607,7 @@ public final class AdminCommands {
 
     /** The committed round, once the operator may act on it at all; reports and returns null otherwise. */
     private RoundSnapshot liveSession(CommandSourceStack source, Runnable after) {
-        if (!Commands.hasPermission(Commands.LEVEL_ADMINS).test(source)) { failure(source, "当前权限不足，管理操作未受理。", after); return null; }
+        if (!HardRushPermissions.hasReal(source, HardRushPermissions.OP_ADMIN)) { failure(source, "当前权限不足，管理操作未受理。", after); return null; }
         var session = session(source);
         if (session == null || session.snapshot().isEmpty()) { done(after, 0); return null; }
         return session.snapshot().orElseThrow();
@@ -719,10 +720,10 @@ public final class AdminCommands {
     }
 
     private static boolean permitted(CommandSourceStack source, AdminAction action) {
-        return Commands.hasPermission(action == AdminAction.VERIFY_RECORD || action == AdminAction.CORRECT_RECORD || action == AdminAction.CLOSE_RECOVERY
-                ? Commands.LEVEL_OWNERS : Commands.LEVEL_ADMINS).test(source);
+        return HardRushPermissions.hasReal(source, action == AdminAction.VERIFY_RECORD || action == AdminAction.CORRECT_RECORD
+                || action == AdminAction.CLOSE_RECOVERY ? HardRushPermissions.OP_OWNER : HardRushPermissions.OP_ADMIN);
     }
-    private static boolean owner(CommandSourceStack source) { return Commands.hasPermission(Commands.LEVEL_OWNERS).test(source); }
+    private static boolean owner(CommandSourceStack source) { return HardRushPermissions.hasReal(source, HardRushPermissions.OP_OWNER); }
     private RoundSession session(CommandSourceStack source) {
         var session = sessions.apply(source.getServer());
         if (session == null) failure(source, "比赛模式尚未启用。", null);

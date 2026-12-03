@@ -1,5 +1,6 @@
 package dev.hardrush.participation;
 
+import dev.hardrush.permission.HardRushPermissions;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
@@ -32,9 +33,9 @@ public final class ParticipationControl {
 
     public static void registerCommands() {
         CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) -> {
-            var admin = Commands.literal("admin").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS));
+            var admin = Commands.literal("admin").requires(HardRushPermissions.require(HardRushPermissions.OP_GAMEMASTER));
             for (var action : List.of("disqualify", "withdraw")) {
-                admin.then(Commands.literal(action).requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+                admin.then(Commands.literal(action).requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN))
                         .then(Commands.argument("player", StringArgumentType.word())
                                 .suggests((c, builder) -> {
                                     var b = BINDINGS.get(c.getSource().getServer());
@@ -61,7 +62,7 @@ public final class ParticipationControl {
     /** Shared by the commands and the operator panel; {@code after} runs once the outcome was told, may be null. */
     public static int administrativeExit(CommandSourceStack source, String input, String reason, ParticipantRole destination,
             Runnable after) {
-        if (!Commands.hasPermission(Commands.LEVEL_ADMINS).test(source)) return done(after, 0);
+        if (!HardRushPermissions.hasReal(source, HardRushPermissions.OP_ADMIN)) return done(after, 0);
         var b = BINDINGS.get(source.getServer());
         var round = b == null ? null : b.session.snapshot().orElse(null);
         if (round == null) { source.sendFailure(Component.literal("正式轮次尚未就绪。")); return done(after, 0); }

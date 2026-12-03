@@ -3,11 +3,14 @@ package dev.hardrush.lobby.workshop;
 import dev.hardrush.core.lobby.plan.Binding;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
+import dev.hardrush.core.lobby.workshop.DraftDayCycle;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.world.DraftEnvironment;
+import dev.hardrush.world.DraftLevel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -19,7 +22,8 @@ import net.minecraft.world.level.GameType;
 
 /**
  * The toolbox chest (design 4.4 item 1, 11.4, 19.1, 19.2): marker items by category, the light check's list, walking
- * preview, the build range and the import helpers, pasting a building file, and leaving.
+ * preview, the draft's time and weather (issue 145), the build range and the import helpers, pasting a building file,
+ * and leaving.
  */
 final class ToolboxMenu {
     /** Marker item categories, by binding. */
@@ -48,7 +52,12 @@ final class ToolboxMenu {
         }
     }
 
-    private enum Page { MAIN, CATEGORY, CHECKLIST, PASTE, PASTE_CONFIRM }
+    private enum Page { MAIN, CATEGORY, CHECKLIST, ENVIRONMENT, PASTE, PASTE_CONFIRM }
+
+    /** Weather buttons: vanilla items that read as the weather. */
+    private static net.minecraft.world.item.Item icon(DraftEnvironment.Weather weather) {
+        return switch (weather) { case CLEAR -> Items.SUNFLOWER; case RAIN -> Items.WATER_BUCKET; case THUNDER -> Items.TRIDENT; };
+    }
 
     private static final class View {
         Page page = Page.MAIN;
@@ -83,6 +92,7 @@ final class ToolboxMenu {
                 boolean walking = player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE;
                 out.add(new Button(walking ? Items.LEATHER_BOOTS : Items.FEATHER, walking ? "步行预览：开（点击回到创造）" : "步行预览：关（点击开始）",
                         "preview", "", List.of("冒险模式、不能飞，检查走位、跳跃和门", "设施不会响应；装进正式大厅后再试玩")));
+                out.add(new Button(Items.CLOCK, "环境：时间与天气", "environment", "", List.of("本草稿的时间、昼夜流转和天气", "只影响这份草稿")));
                 out.add(new Button(Items.RECOVERY_COMPASS, "把范围中心设到我这里", "center", "",
                         List.of("现在：中心 " + draft.borderCenterX() + " " + draft.borderCenterZ() + "，直径 " + draft.borderDiameter())));
                 out.add(new Button(Items.REDSTONE, "缩小范围（直径 −16）", "resize", "-16", List.of("范围外的东西不会被发布")));
@@ -104,8 +114,23 @@ final class ToolboxMenu {
             case CHECKLIST -> {
                 var result = workshop.checks().result(draft.id()).orElse(null);
                 if (result == null) out.add(new Button(Items.CLOCK, "正在检查…", "info", ""));
-                else if (result.problems().isEmpty()) out.add(new Button(Items.EMERALD, "附近没有发现问题", "info", "", List.of("可以去草稿页发布（4 级管理员）")));
+                else if (result.problems().isEmpty()) out.add(new Button(Items.EMERALD, "附近没有发现问题", "info", "", List.of("工坊管理员可以去草稿页发布")));
                 else for (int i = 0; i < result.problems().size(); i++) out.add(problem(result.problems().get(i), i));
+                out.add(new Button(Items.ARROW, "返回", "back", ""));
+            }
+            case ENVIRONMENT -> {
+                if (player.level() instanceof DraftLevel level) {
+                    int time = DraftEnvironment.timeOfDay(level);
+                    boolean running = DraftEnvironment.dayCycleRunning(level);
+                    var next = DraftDayCycle.next(time);
+                    out.add(new Button(Items.CLOCK, "时间：" + DraftDayCycle.current(time).label + "（" + DraftDayCycle.clockFace(time) + "）",
+                            "time", next.name(), List.of("昼夜流转：" + (running ? "开" : "关"), "点击：切到" + next.label,
+                                    "潜行点击：" + (running ? "暂停" : "恢复") + "昼夜流转")).onShift("day-cycle"));
+                    var weather = DraftEnvironment.weather(level);
+                    for (var w : DraftEnvironment.Weather.values())
+                        out.add(new Button(icon(w), w.label, "weather", w.name(),
+                                List.of(w == weather ? "当前天气" : "点击换成" + w.label)).glowing(w == weather));
+                }
                 out.add(new Button(Items.ARROW, "返回", "back", ""));
             }
             case PASTE -> {
@@ -145,6 +170,25 @@ final class ToolboxMenu {
         switch (button.action()) {
             case "category" -> { view.category = Category.valueOf(button.value()); view.page = Page.CATEGORY; }
             case "checklist" -> view.page = Page.CHECKLIST;
+            case "environment" -> view.page = Page.ENVIRONMENT;
+            case "time" -> {
+                if (!(player.level() instanceof DraftLevel level)) return;
+                var marker = DraftDayCycle.Marker.valueOf(button.value());
+                DraftEnvironment.setTime(level, marker);
+                Notices.hint(player, "本草稿的时间已切到" + marker.label);
+            }
+            case "day-cycle" -> {
+                if (!(player.level() instanceof DraftLevel level)) return;
+                boolean running = !DraftEnvironment.dayCycleRunning(level);
+                DraftEnvironment.setDayCycle(level, running);
+                Notices.hint(player, running ? "本草稿的昼夜开始流转" : "本草稿的昼夜已暂停");
+            }
+            case "weather" -> {
+                if (!(player.level() instanceof DraftLevel level)) return;
+                var weather = DraftEnvironment.Weather.valueOf(button.value());
+                DraftEnvironment.setWeather(level, weather);
+                Notices.hint(player, "本草稿的天气已换成" + weather.label);
+            }
             case "back" -> view.page = view.page == Page.PASTE_CONFIRM ? Page.PASTE : Page.MAIN;
             case "marker" -> Toolkit.markerItem(button.value()).ifPresent(item -> {
                 if (!player.getInventory().add(item)) Notices.refuse(player, "背包满了");

@@ -31,7 +31,8 @@ final class NearLanding implements LandingStrategy {
     /**
      * The floor nearest the quarry's height in every column within {@link SafeDeployment#NEAR_RADIUS} blocks, when it
      * is on the quarry's own level ({@link SafeDeployment#NEAR_RISE} up or down), at least
-     * {@link SafeDeployment#NEAR_HUMAN_DISTANCE} from every human and fit for the hunter's body; of those, the farthest
+     * {@link SafeDeployment#NEAR_HUMAN_DISTANCE} from every human and fit for the hunter's body (on its horse, when it
+     * lands on one); of those, the farthest
      * {@link SafeDeployment#NEAR_CANDIDATES} go on to pathfinding. Filtering first keeps unreachable ground far above
      * or below (the top of a rock the quarry is sealed in) from crowding out the spots it can actually walk to.
      */
@@ -45,7 +46,7 @@ final class NearLanding implements LandingStrategy {
             if (dx * dx + dz * dz > r * r) continue;
             for (BlockPos floor : WalkLanding.floors(sweep, cx + dx, cz + dz, 1, rise, rise)) {
                 var point = Vec3.atBottomCenterOf(floor);
-                if (allowed(point, quarry, sweep.humans()) && SafeDeployment.canDeployAt(level, player, point))
+                if (allowed(point, quarry, sweep.humans()) && sweep.fits(point))
                     list.add(new Candidate(point, false));
             }
         }
@@ -62,8 +63,8 @@ final class NearLanding implements LandingStrategy {
     public Candidate best() { return best; }
 
     @Override
-    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans) {
-        return allowed(candidate.point, target, humans) && SafeDeployment.canDeployAt(level, player, candidate.point);
+    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, dev.hardrush.monster.MonsterForm horseman) {
+        return allowed(candidate.point, target, humans) && SafeDeployment.canDeployAt(level, player, candidate.point, horseman);
     }
 
     /** As far from the quarry as a walk may be judged again, and never closer than five blocks to any human. */

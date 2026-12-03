@@ -87,16 +87,17 @@ public final class LobbyAdminGameTest {
                 })
                 .thenWaitUntil(() -> f.await(Workshop.get(f.server).filter(Workshop::loaded).isPresent(), "Workshop listing read"))
                 .thenExecute(() -> {
-                    // A 2-level operator sees the entry greyed out and cannot use it.
-                    f.op(f.a, PermissionLevel.GAMEMASTERS);
-                    test.assertTrue(Workshop.get(f.server).orElseThrow().openMenu(f.a.player), "The workshop chest opens for level 2");
+                    // A builder sees the entry greyed out and cannot use it.
+                    dev.hardrush.permission.WorkshopRosters.set(f.server, dev.hardrush.core.lobby.workshop.WorkshopRoster.Role.BUILDER,
+                            new NameAndId(f.a.profile), true, "gametest");
+                    test.assertTrue(Workshop.get(f.server).orElseThrow().openMenu(f.a.player), "The workshop chest opens for a builder");
                     int slot = f.slot("大厅包库与安装");
-                    test.assertTrue(slot >= 0 && !f.item(slot).is(Items.BOOKSHELF), "The library entry is greyed out for level 2");
+                    test.assertTrue(slot >= 0 && !f.item(slot).is(Items.BOOKSHELF), "The library entry is greyed out for a builder");
                     f.click("大厅包库与安装");
                     test.assertTrue(f.slot("当前大厅：", true) < 0, "A greyed entry opens nothing");
                     f.a.player.closeContainer();
                     f.op(f.a, PermissionLevel.OWNERS);
-                    test.assertTrue(Workshop.get(f.server).orElseThrow().openMenu(f.a.player), "The workshop chest opens for level 4");
+                    test.assertTrue(Workshop.get(f.server).orElseThrow().openMenu(f.a.player), "The workshop chest opens for level 4, a workshop administrator");
                     test.assertTrue(f.item(f.slot("大厅包库与安装")).is(Items.BOOKSHELF), "Level 4 gets a working entry");
                     f.click("大厅包库与安装");
                 })

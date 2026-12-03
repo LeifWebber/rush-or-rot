@@ -59,7 +59,7 @@ public final class LobbyRuntime {
         int sortie;
         ServerLevel level;
         SafeDeployment.Search search;
-        boolean cancelled, seaTipShown, highTipShown;
+        boolean cancelled, seaTipShown, highTipShown, cavalryTipShown;
         /** 0 while it holds one of the quarry's hunt slots; otherwise its place in that quarry's queue. */
         int queued;
         /** When the 60-second search window counts from: the click, or later when a long queue left too little of it. */
@@ -521,7 +521,7 @@ public final class LobbyRuntime {
             if (result.status() == SafeDeployment.Status.FAILED) {
                 searchFailed(b, d, NO_DEPLOYMENT); continue;
             }
-            if (!d.search.revalidate(target.position(), humans(b, d.level))) { restartSearch(b, d); continue; }
+            if (!d.search.revalidate(target, humans(b, d.level))) { restartSearch(b, d); continue; }
             if (b.session.mutationPending()) continue;
             b.searches.remove(d.player.getUUID()); b.committing.add(d.player.getUUID()); b.pending.put(d.player.getUUID(), d);
             b.session.requestPersonalHunt(d.identity, d.sortie, reply -> completeDeployment(b, d, reply));
@@ -539,7 +539,7 @@ public final class LobbyRuntime {
         boolean hunter = requestHunter(b, d, ParticipantRole.MONSTER_DEPLOYED, d.sortie + 1);
         boolean target = requestTarget(b, d);
         boolean safe = hunter && target && d.targetPlayer.level() == d.level
-                && d.search.revalidate(d.targetPlayer.position(), humans(b, d.level));
+                && d.search.revalidate(d.targetPlayer, humans(b, d.level));
         if (safe) {
             try {
                 var committed = b.session.snapshot().orElseThrow();
@@ -549,12 +549,14 @@ public final class LobbyRuntime {
                 // Hollowed first so the hunter never lands inside stone for a frame. A departure that fails after this
                 // leaves a sealed, empty pocket behind; like every dug block, it is deliberately never refilled.
                 if (burrowed) dev.hardrush.hunt.HuntBurrows.carve(d.level, landing, d.player);
-                if (b.profiles.deployMonster(d.player, committed, d.level, landing, d.search.yaw(d.targetPlayer.position()))) {
+                if (b.profiles.deployMonster(d.player, committed, d.level, landing, d.search.yaw(SafeDeployment.footing(d.targetPlayer)))) {
                     // Until this commits, a disconnect cancels the sortie instead of spending it.
                     b.session.monsterLanded(d.identity.round(), id, d.identity.hunterLife(), d.sortie + 1);
                     boolean submerged = result.submerged();
-                    // The landing site decides the species the body binds as (MonsterHabitat).
-                    boolean turned = MonsterRoles.deploy(d.player, d.identity.kind().name().toLowerCase(Locale.ROOT), submerged);
+                    // The landing site decides the species the body binds as (MonsterHabitat); a quarry on horseback or
+                    // under sail, a rider, when the landing was chosen with room for its mount.
+                    boolean turned = MonsterRoles.deploy(d.player, d.identity.kind().name().toLowerCase(Locale.ROOT), submerged,
+                            pursuit(d.targetPlayer, result));
                     if (!MonsterRoles.isMonster(d.player) || MonsterRoles.nativeModel(d.player) == null)
                         throw new IllegalStateException("已提交出场未能应用原生怪物角色");
                     boolean risen = submerged && d.identity.kind() == MonsterRole.ZOMBIE;
@@ -781,7 +783,7 @@ public final class LobbyRuntime {
         var kind = b.session.snapshot().map(s -> s.participants().get(r.player.getUUID()))
                 .map(dev.hardrush.core.round.Participant::monsterRole).orElse(MonsterRole.ZOMBIE);
         r.search = new SafeDeployment.Search(level, r.player, kind, SafeDeployment.Quarry.of(r.targetPlayer), humans(b, level),
-                b.searchRandom, b.searchClock, r.started, SafeDeployment.RETRACK_WAIT_NANOS);
+                b.searchRandom, b.searchClock, r.started, SafeDeployment.RETRACK_WAIT_NANOS, true);
     }
     private static void tickRetrack(Binding b, RoundSnapshot round, Retrack r) {
         var p = round.participants().get(r.player.getUUID());
@@ -803,23 +805,24 @@ public final class LobbyRuntime {
         if (result.status() == SafeDeployment.Status.PENDING) return;
         b.retracks.remove(r.player.getUUID());
         LobbyInteractions.get(r.player.level().getServer()).ifPresent(router -> router.hints(r.player).clear("return"));
-        if (result.status() == SafeDeployment.Status.FAILED || !r.search.revalidate(target.position(), humans(b, level))) {
+        if (result.status() == SafeDeployment.Status.FAILED || !r.search.revalidate(target, humans(b, level))) {
             Notices.hint(r.player, SafeDeployment.atSea(target) ? Notices.key(target.getScoreboardName()) + " 在海上，没有落脚点，罗盘不进入冷却"
                     : "暂没找到能循迹过去的位置"); sound(r.player, false); return;
         }
         var landing = result.position();
         var from = r.player.position(); var fromLevel = (ServerLevel) r.player.level();
         // Already digging beside the quarry: a landing no closer would only take it away from its wall.
-        if (!r.search.improves(fromLevel, from, target.position())) {
+        if (!r.search.improves(fromLevel, from, SafeDeployment.footing(target))) {
             Notices.hint(r.player, "你已经在离 " + Notices.key(target.getScoreboardName()) + " 最近的位置"); sound(r.player, false); return;
         }
         if (result.burrowed()) dev.hardrush.hunt.HuntBurrows.carve(level, landing, r.player);
-        if (!r.player.teleportTo(level, landing.x, landing.y, landing.z, java.util.Set.of(), r.search.yaw(target.position()), 0, true)) {
+        if (!r.player.teleportTo(level, landing.x, landing.y, landing.z, java.util.Set.of(), r.search.yaw(SafeDeployment.footing(target)), 0, true)) {
             Notices.hint(r.player, "落点失效，循迹取消"); sound(r.player, false); return;
         }
         // A retrack into water does not rise as a drowned (docs/plan/追猎出场与重新循迹.md): the water converts it natively
         // from here on. Every other landing still decides the species as a sortie's does.
-        boolean turned = MonsterRoles.settle(r.player, result.submerged(), true);
+        // Only a landing chosen with room for a mount makes a rider or brings one's mount along.
+        boolean turned = MonsterRoles.settle(r.player, result.submerged(), pursuit(target, result), true, result.mounted());
         HuntRetracks.retracked(r.player, target, result.burrowed());
         // Followers stay where they are while it hides: there is no room around a burrow but the quarry's tunnel.
         if (!result.burrowed()) MonsterCompanions.regroup(r.player);
@@ -828,6 +831,13 @@ public final class LobbyRuntime {
         if (result.burrowed() || result.breached()) { breached(r.player, target, result, turned); return; }
         var hint = landed(r.player, false, turned, false, result.fallback(), target);
         if (hint != null) Notices.hint(r.player, hint);
+    }
+    /**
+     * How {@code quarry} gets away, as the landing just found may answer it: only one chosen with room for a mount
+     * ({@code SafeDeployment.Result.mounted()}) lets the hunter ride after it.
+     */
+    private static dev.hardrush.monster.MonsterHabitat.Travel pursuit(ServerPlayer quarry, SafeDeployment.Result result) {
+        return result.mounted() ? SafeDeployment.travel(quarry) : dev.hardrush.monster.MonsterHabitat.Travel.AFOOT;
     }
     /**
      * What a monster just put down beside its quarry is told: the body it landed as, when the site changed it, and
@@ -840,8 +850,11 @@ public final class LobbyRuntime {
     private static String landed(ServerPlayer hunter, boolean sortie, boolean turned, boolean risen, boolean fallback, ServerPlayer quarry) {
         String cut = "去 " + Notices.key(quarry.getScoreboardName()) + " 的路被切断，这是能到的最近处";
         if (turned) {
-            String form = "已化身" + MonsterRoles.currentForm(hunter).label;
-            return (!sortie ? form : risen ? form + "，从水下出击" : form + "出击") + (fallback ? " · " + cut : "");
+            var body = MonsterRoles.currentForm(hunter);
+            String form = "已化身" + body.label;
+            // A nautilus cruises a little slower than a boat: only its dash catches up (docs/plan/溺尸骑兵.md §3).
+            String dash = body == dev.hardrush.monster.MonsterForm.DROWNED_RIDER ? " · 长按跳跃键蓄力冲刺" : "";
+            return (!sortie ? form : risen ? form + "，从水下出击" : form + "出击") + dash + (fallback ? " · " + cut : "");
         }
         if (!sortie) return fallback ? cut : null;
         return risen ? "已从水下出击" : fallback ? "已出击：" + cut : "已出击，" + Notices.key(quarry.getScoreboardName()) + " 就在附近";
@@ -1288,9 +1301,15 @@ public final class LobbyRuntime {
                             } else state = SafeDeployment.Quarry.drifting(quarry) ? name + " 在海上，正在寻找水下出击位置"
                                     : name + " 在海上，正在寻找航线前方的水下出击位置";
                         } else {
-                            state = quarry.onGround()
+                            // A passenger's own onGround is always off; what carries it tells (SafeDeployment.grounded).
+                            state = SafeDeployment.grounded(quarry)
                                     ? "正在寻找 " + name + " 附近的最佳出击位置 · " + Notices.key(waited) + " 秒" + cancel
                                     : name + " 不在地面，等落地后出击" + cancel;
+                            // Only zombies and skeletons have a horse to ride after a rider (docs/plan/骑兵形态.md §5).
+                            if (attempt.identity.kind() == MonsterRole.CREEPER && SafeDeployment.riding(quarry) && !attempt.cavalryTipShown) {
+                                attempt.cavalryTipShown = true;
+                                Notices.hint(observer, "换成僵尸或骷髅可以化身骑兵追击");
+                            }
                             // Up on a pillar or a sky box, only a skeleton's arrows reach it from the ground below.
                             if (attempt.identity.kind() != MonsterRole.SKELETON && !attempt.highTipShown && attempt.search.elevated()) {
                                 attempt.highTipShown = true;

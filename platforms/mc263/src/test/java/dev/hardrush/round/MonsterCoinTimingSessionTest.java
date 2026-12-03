@@ -229,7 +229,7 @@ class MonsterCoinTimingSessionTest {
 
     @Test void theBountyWeightIsFixedWhenTheHitLandsEvenIfTheVictimThenDies() throws Exception {
         // 43 points: on its way through the End, five stars.
-        var strong = new HumanThreat(1, 0, Set.of("minecraft:story/enter_the_end", "minecraft:story/follow_ender_eye",
+        var strong = new HumanThreat(1, 0, 0, Set.of("minecraft:story/enter_the_end", "minecraft:story/follow_ender_eye",
                 "minecraft:story/shiny_gear", "minecraft:nether/obtain_blaze_rod", "minecraft:story/enter_the_nether",
                 "minecraft:story/mine_diamond", "minecraft:nether/find_fortress"));
         try (var session = open(seed(strong))) {
@@ -249,7 +249,7 @@ class MonsterCoinTimingSessionTest {
 
     @Test void theCapCountsHitsInTheOrderTheyLandedAcrossChangingStars() throws Exception {
         // 31 points: blaze rods and diamond gear, four stars.
-        var strong = new HumanThreat(1, 0, Set.of("minecraft:story/enter_the_nether", "minecraft:story/mine_diamond",
+        var strong = new HumanThreat(1, 0, 0, Set.of("minecraft:story/enter_the_nether", "minecraft:story/mine_diamond",
                 "minecraft:nether/find_fortress", "minecraft:nether/obtain_blaze_rod", "minecraft:story/shiny_gear",
                 "minecraft:story/smelt_iron", "minecraft:story/obtain_armor", "minecraft:story/iron_tools"));
         try (var session = open(seed(strong))) {
