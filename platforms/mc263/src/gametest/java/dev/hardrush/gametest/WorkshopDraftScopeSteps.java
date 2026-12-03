@@ -10,7 +10,8 @@ import dev.hardrush.lobby.workshop.Toolkit;
 import dev.hardrush.permission.DraftCommandScope;
 import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.player.PlayerProfiles;
-import dev.hardrush.world.DraftEnvironment;
+import dev.hardrush.world.LobbyEnvironment;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.world.DraftLevel;
 import dev.hardrush.world.LobbyDimension;
 import dev.hardrush.world.LobbyWorld;
@@ -92,8 +93,8 @@ final class WorkshopDraftScopeSteps {
                     test.assertTrue(PlayerProfiles.building(f.b.player) && LobbyDimension.isWorkshop(s.draft), "B builds in draft2");
                     // A new draft's environment: noon, clear, peaceful, day and weather standing still.
                     var draft = (DraftLevel) s.draft;
-                    test.assertValueEqual(DraftEnvironment.timeOfDay(draft), 6000, "A new draft starts at noon");
-                    test.assertValueEqual(DraftEnvironment.weather(draft), DraftEnvironment.Weather.CLEAR, "…clear");
+                    test.assertValueEqual(LobbyEnvironment.timeOfDay(draft), 6000, "A new draft starts at noon");
+                    test.assertValueEqual(LobbyEnvironment.weather(draft), PackEnvironment.Weather.CLEAR, "…clear");
                     test.assertValueEqual(draft.getDifficulty(), Difficulty.PEACEFUL, "…peaceful");
                     test.assertFalse(draft.getGameRules().get(GameRules.ADVANCE_TIME) || draft.getGameRules().get(GameRules.ADVANCE_WEATHER),
                             "…with day and weather standing still");
@@ -186,11 +187,11 @@ final class WorkshopDraftScopeSteps {
                     test.assertTrue(f.server.getScoreboard().getObjective("hardrush_scope") == null, "/scoreboard is refused");
                     test.assertValueEqual(s.draft.getWorldBorder().getSize(), s.border, "/worldborder is refused");
                     var draft = (DraftLevel) s.draft;
-                    test.assertValueEqual(DraftEnvironment.weather(draft), DraftEnvironment.Weather.RAIN, "/weather rain rains in the draft");
-                    int time = DraftEnvironment.timeOfDay(draft);
+                    test.assertValueEqual(LobbyEnvironment.weather(draft), PackEnvironment.Weather.RAIN, "/weather rain rains in the draft");
+                    int time = LobbyEnvironment.timeOfDay(draft);
                     test.assertTrue(time >= 13000 && time < 13100, "/time set night is the draft's: " + time);
                     test.assertValueEqual(draft.getDifficulty(), Difficulty.EASY, "/difficulty easy is the draft's");
-                    test.assertTrue(DraftEnvironment.dayCycleRunning(draft), "/gamerule advance_time turns the draft's day");
+                    test.assertTrue(LobbyEnvironment.dayCycleRunning(draft), "/gamerule advance_time turns the draft's day");
                     test.assertFalse(draft.getGameRules().get(GameRules.REDUCED_DEBUG_INFO), "/gamerule reduced_debug_info is refused");
                     test.assertTrue(draft.getGameRules().get(GameRules.SEND_COMMAND_FEEDBACK), "/gamerule send_command_feedback is refused");
                     test.assertFalse(f.server.getGameRules().get(GameRules.REDUCED_DEBUG_INFO) || !f.server.getGameRules().get(GameRules.SEND_COMMAND_FEEDBACK),
@@ -251,6 +252,23 @@ final class WorkshopDraftScopeSteps {
                     for (int dy = 0; dy <= 8; dy++) s.draft.setBlockAndUpdate(s.at.above(dy), Blocks.AIR.defaultBlockState());
                     // The toolbox's environment page works the same calls.
                     f.b.player.getInventory().setSelectedSlot(Toolkit.TOOLBOX_SLOT);
+                    // Maps (issue 148): a map id means the draft's own map or none, so a round's map cannot be read or
+                    // marked from a draft, nor framed into the camp by a pack; ids stay the server's, never shared.
+                    var overworld = f.server.overworld();
+                    var draft = s.draft;
+                    var roundMap = net.minecraft.world.item.MapItem.create(overworld, 0, 0, (byte) 0, true, false);
+                    var roundId = roundMap.get(DataComponents.MAP_ID);
+                    test.assertTrue(overworld.getMapData(roundId) != null, "A map drawn outside the lobby dimensions is the server's");
+                    test.assertTrue(draft.getMapData(roundId) == null, "A draft does not see the server's maps");
+                    test.assertTrue(s.lobby.getMapData(roundId) == null, "…nor does the camp");
+                    test.assertTrue(net.minecraft.world.item.MapItem.getSavedData(roundMap, draft) == null, "A filled_map with that id is blank in a draft");
+                    var draftMap = net.minecraft.world.item.MapItem.create(draft, 0, 0, (byte) 0, true, false);
+                    var draftId = draftMap.get(DataComponents.MAP_ID);
+                    test.assertTrue(draftId.id() > roundId.id(), "A draft's map takes a server id of its own: " + draftId.id());
+                    test.assertTrue(draft.getMapData(draftId) != null, "The draft keeps its map");
+                    test.assertTrue(overworld.getMapData(draftId) == null, "…out of the server's storage");
+                    test.assertTrue(java.nio.file.Files.notExists(f.server.getWorldPath(LevelResource.ROOT).resolve("data/minecraft/maps/" + draftId.id() + ".dat")),
+                            "…and out of the server's data folder");
                     f.b.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
                 })
                 .thenIdle(2)
@@ -258,15 +276,15 @@ final class WorkshopDraftScopeSteps {
                     test.assertTrue(ButtonMenu.isMenu(f.b.player), "B opens the toolbox");
                     click(test, f.b.player, "环境：时间与天气", ContainerInput.PICKUP);
                     var draft = (DraftLevel) s.draft;
-                    test.assertTrue(DraftEnvironment.dayCycleRunning(draft) && DraftEnvironment.timeOfDay(draft) < 18000, "Still the night's first hours");
+                    test.assertTrue(LobbyEnvironment.dayCycleRunning(draft) && LobbyEnvironment.timeOfDay(draft) < 18000, "Still the night's first hours");
                     // Night (dusk) → midnight; a sneak click stops the day there; then a thunderstorm.
                     click(test, f.b.player, "时间：黄昏", ContainerInput.PICKUP);
-                    test.assertValueEqual(DraftEnvironment.timeOfDay(draft), 18000, "The clock moves the draft on to midnight");
+                    test.assertValueEqual(LobbyEnvironment.timeOfDay(draft), 18000, "The clock moves the draft on to midnight");
                     click(test, f.b.player, "时间：午夜", ContainerInput.QUICK_MOVE);
-                    test.assertFalse(DraftEnvironment.dayCycleRunning(draft), "A sneak click on the clock stops the draft's day");
+                    test.assertFalse(LobbyEnvironment.dayCycleRunning(draft), "A sneak click on the clock stops the draft's day");
                     test.assertFalse(draft.getGameRules().get(GameRules.ADVANCE_TIME), "…by its own advance_time");
                     click(test, f.b.player, "雷暴", ContainerInput.PICKUP);
-                    test.assertValueEqual(DraftEnvironment.weather(draft), DraftEnvironment.Weather.THUNDER, "The weather buttons set the draft's");
+                    test.assertValueEqual(LobbyEnvironment.weather(draft), PackEnvironment.Weather.THUNDER, "The weather buttons set the draft's");
                     int slot = WorkshopGameTest.labels(f.b.player).indexOf("雷暴");
                     var icon = f.b.player.containerMenu.getSlot(slot).getItem();
                     test.assertTrue(Boolean.TRUE.equals(icon.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)), "…and the current one shimmers");
@@ -290,16 +308,16 @@ final class WorkshopDraftScopeSteps {
                 .thenExecute(() -> {
                     // Each environment file stands on its own: without the rules file the draft's safe rules come back,
                     // while the difficulty and the clocks stay as saved.
-                    deleteDraftFile(test, f, "workshop_game_rules.dat");
+                    deleteDraftFile(test, f, "lobby_game_rules.dat");
                     s.events = f.b.client.packets().size();
                     var refusal = workshop(f).enter(f.b.player, "draft2");
                     test.assertTrue(refusal.isEmpty(), "B enters draft2 again: " + refusal.orElse(""));
                     f.b.acknowledge();
                     var draft = (DraftLevel) f.b.player.level();
                     test.assertTrue(draft != s.draft, "draft2 was opened again");
-                    test.assertValueEqual(DraftEnvironment.weather(draft), DraftEnvironment.Weather.THUNDER, "The draft's weather is kept");
-                    test.assertValueEqual(DraftEnvironment.timeOfDay(draft), 18000, "…its time");
-                    test.assertFalse(DraftEnvironment.dayCycleRunning(draft), "…its stopped day");
+                    test.assertValueEqual(LobbyEnvironment.weather(draft), PackEnvironment.Weather.THUNDER, "The draft's weather is kept");
+                    test.assertValueEqual(LobbyEnvironment.timeOfDay(draft), 18000, "…its time");
+                    test.assertFalse(LobbyEnvironment.dayCycleRunning(draft), "…its stopped day");
                     test.assertValueEqual(draft.getDifficulty(), Difficulty.EASY, "…its difficulty");
                     test.assertValueEqual(lastDifficulty(f.b, s.events), Difficulty.EASY, "…which B's client is told on the way in");
                     test.assertFalse(draft.getGameRules().get(GameRules.SPAWN_MOBS) || draft.getGameRules().get(GameRules.ALLOW_ENTERING_NETHER_USING_PORTALS)
@@ -316,14 +334,14 @@ final class WorkshopDraftScopeSteps {
                         && f.server.getLevel(LobbyDimension.workshopKey("draft2")) == null, "draft2 unloads again"))
                 .thenExecute(() -> {
                     // Without the difficulty file only the difficulty starts over: the rules and the clocks are kept.
-                    deleteDraftFile(test, f, "workshop_environment.dat");
+                    deleteDraftFile(test, f, "lobby_environment.dat");
                     var refusal = workshop(f).enter(f.b.player, "draft2");
                     test.assertTrue(refusal.isEmpty(), "B enters draft2 a third time: " + refusal.orElse(""));
                     f.b.acknowledge();
                     var draft = (DraftLevel) f.b.player.level();
                     test.assertValueEqual(draft.getDifficulty(), Difficulty.PEACEFUL, "A lost difficulty file starts peaceful");
                     test.assertFalse(draft.getGameRules().get(GameRules.MOB_GRIEFING), "…but keeps the saved rules");
-                    test.assertValueEqual(DraftEnvironment.timeOfDay(draft), 18000, "…and the saved time, not noon");
+                    test.assertValueEqual(LobbyEnvironment.timeOfDay(draft), 18000, "…and the saved time, not noon");
                     workshop(f).leave(f.b.player, null);
                 })
                 .thenWaitUntil(() -> f.await(tables(f.b.player) == 1, "B is back in camp"));

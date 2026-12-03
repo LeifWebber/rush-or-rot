@@ -983,6 +983,22 @@ public final class LobbyRuntime {
         UUID id = player.getUUID();
         return b != null && (b.committing.contains(id) || b.pending.containsKey(id) || b.resumptions.containsKey(id));
     }
+    /**
+     * Why a camp body may not step out to a workshop draft this moment, or empty: something it started in camp is
+     * still on its way to the round (a hunt looking for its landing or being committed, a role or a revival being
+     * committed, coins or a head being set down, a vault opening). Each of those ends by moving or rewriting the camp
+     * body, which must then be standing in camp.
+     */
+    public static Optional<String> leavingCampRefusal(ServerPlayer player) {
+        var b = BINDINGS.get(player.level().getServer());
+        UUID id = player.getUUID();
+        if (b == null) return Optional.empty();
+        if (b.searches.containsKey(id)) return Optional.of("正在寻找追猎落点 · 走出庭院取消后再进工坊");
+        if (submitting(player) || b.channels.containsKey(id) || b.returning.contains(id) || b.retracks.containsKey(id)
+                || CampTransfers.settingDown(player) || MonsterVaults.opening(player))
+            return Optional.of("营地里的操作还没完成，稍后再进工坊");
+        return Optional.empty();
+    }
     /** Whom this camp monster is currently waiting to hunt, if anyone. */
     public static Optional<UUID> huntTarget(ServerPlayer player) {
         var b = BINDINGS.get(player.level().getServer());

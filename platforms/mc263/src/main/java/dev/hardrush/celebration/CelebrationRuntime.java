@@ -235,6 +235,8 @@ public final class CelebrationRuntime {
     private void gather(RoundSnapshot round, ServerLevel end, ServerPlayer player) {
         var id = player.getUUID();
         if (profiles.failure(id).isPresent() || !profiles.isReady(id, round)) return;
+        // Whoever is building in a workshop draft stays there; they are gathered once they come back to camp.
+        if (profiles.buildingLevel(player).isPresent()) return;
         boolean isWinner = id.equals(winner);
         if (gathered.get(id) == player) {
             if (!player.isDeadOrDying()) return;

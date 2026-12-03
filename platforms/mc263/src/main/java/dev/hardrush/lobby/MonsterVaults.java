@@ -188,6 +188,12 @@ public final class MonsterVaults {
     }
 
 
+    /** This camp monster's vault is opening: its draw is being committed or its reward is on the way to the body. */
+    static boolean opening(ServerPlayer player) {
+        var vaults = INSTANCES.get(player.level().getServer());
+        return vaults != null && vaults.openings.containsKey(player.getUUID());
+    }
+
     public static void disconnected(ServerPlayer player) {
         var vaults = INSTANCES.get(player.level().getServer());
         if (vaults == null) return;

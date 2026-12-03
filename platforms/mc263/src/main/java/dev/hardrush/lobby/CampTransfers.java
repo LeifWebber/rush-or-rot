@@ -84,6 +84,9 @@ public final class CampTransfers {
         return ids;
     }
 
+    /** Coins or a head have left this body's projection and are not on the ground yet. */
+    static boolean settingDown(ServerPlayer player) { return !pendingDrops(player).isEmpty(); }
+
     private static List<Payload> pendingDrops(ServerPlayer player) {
         var transfers = INSTANCES.get(player.level().getServer());
         return transfers == null ? List.of() : transfers.pendingDrops.getOrDefault(player.getUUID(), List.of());

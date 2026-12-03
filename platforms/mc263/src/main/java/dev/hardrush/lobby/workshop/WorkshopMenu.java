@@ -1,5 +1,6 @@
 package dev.hardrush.lobby.workshop;
 
+import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.workshop.WorkshopRoster;
 import dev.hardrush.lobby.AnvilPrompt;
 import dev.hardrush.lobby.ButtonMenu;
@@ -92,7 +93,8 @@ final class WorkshopMenu {
                 else if (job != null) out.add(new Button(Items.WRITTEN_BOOK, "发布：" + job.progress(), "publish-page", selected.id()));
                 else if (selected.state() != Draft.State.READY) out.add(Button.disabled("发布", "草稿还在导入"));
                 else out.add(new Button(Items.WRITTEN_BOOK, "发布", "publish", selected.id(),
-                        List.of("检查整个范围、打包成 " + selected.id() + "-v" + (selected.publishedVersion() + 1) + ".hrlobby",
+                        List.of(selected.packId() == null ? "检查整个范围、打包成新的大厅包"
+                                        : "检查整个范围、打包成 " + selected.packId() + "-v" + (selected.publishedVersion() + 1) + PackManifest.EXTENSION,
                                 "写入前会让你确认作者")));
                 out.add(admin ? new Button(Items.LAVA_BUCKET, "删除草稿", "delete", selected.id())
                         : Button.disabled("删除草稿", Workshop.NEEDS_ADMIN));
@@ -141,6 +143,7 @@ final class WorkshopMenu {
                     out.add(new Button(in ? Items.PLAYER_HEAD : Items.SKELETON_SKULL, (in ? "作者：" : "不署名：") + p.name(), "author",
                             p.id().toString(), List.of(in ? "点击从作者里去掉" : "点击加回作者")));
                 }
+                out.add(packButton(job, draft));
                 if (!job.warnings().isEmpty()) out.add(new Button(Items.GLOWSTONE_DUST,
                         "提醒 " + job.warnings().size() + " 条（不影响发布）", "info", "", wrap(PublishJob.shown(job.warnings()))));
                 out.add(new Button(Items.WRITABLE_BOOK, "确认发布", "publish-confirm", draft.id()));
@@ -160,6 +163,17 @@ final class WorkshopMenu {
         }
     }
 
+    /** What the confirmed publish will write; for a draft that continues a pack, also the switch to a new lobby. */
+    private static Button packButton(PublishJob job, Draft draft) {
+        var file = job.expectedFileName();
+        if (!job.continuesPack()) return new Button(Items.NAME_TAG, "将发布为 " + file, "info", "", List.of("首次发布，按草稿名生成包 id"));
+        return job.asNew()
+                ? new Button(Items.NAME_TAG, "作为新大厅发布：" + file, "publish-as-new", draft.id(),
+                        List.of("新的包 id，从 v1 开始", "点击改回沿用 " + draft.packId()))
+                : new Button(Items.FILLED_MAP, "沿用：发布为 " + file, "publish-as-new", draft.id(),
+                        List.of("接着 " + draft.packId() + " 的版本往下发布", "点击改为作为新大厅发布（新 id，从 v1 开始）"));
+    }
+
     private static List<String> wrap(List<String> lines) {
         var out = new ArrayList<String>();
         for (var line : lines) for (int i = 0; i < line.length(); i += 28) out.add((i == 0 ? "· " : "  ") + line.substring(i, Math.min(line.length(), i + 28)));
@@ -172,7 +186,8 @@ final class WorkshopMenu {
         lines.add(draft.state() == Draft.State.READY ? "状态：可以进入"
                 : "状态：导入中 · " + workshop.importProgress(draft.id()).orElse("…"));
         lines.add("在线建设者：" + workshop.builders(draft.id()).size() + " 人");
-        if (draft.publishedVersion() > 0) lines.add("已发布：v" + draft.publishedVersion());
+        lines.add(draft.packId() == null ? "尚未发布 · 首次发布时生成包 id"
+                : "包 id：" + draft.packId() + " · 已发布到 v" + draft.publishedVersion());
         return lines;
     }
 
@@ -226,6 +241,7 @@ final class WorkshopMenu {
             }
             case "publish-page" -> view.page = Page.PUBLISH;
             case "author" -> workshop.toggleAuthor(player, view.selected, UUID.fromString(button.value()));
+            case "publish-as-new" -> workshop.togglePublishAsNew(player, button.value());
             case "publish-confirm" -> workshop.confirmPublish(player, button.value()).ifPresent(reason -> Notices.refuse(player, reason));
             case "publish-dismiss" -> { workshop.dismissPublish(button.value()); view.page = Page.DRAFT; }
             case "install" -> {

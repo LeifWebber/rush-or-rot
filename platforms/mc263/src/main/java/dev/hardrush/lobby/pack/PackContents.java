@@ -1,6 +1,8 @@
 package dev.hardrush.lobby.pack;
 
 import dev.hardrush.core.lobby.plan.LobbyPlan;
+import dev.hardrush.core.lobby.plan.PackBiomes;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -9,9 +11,10 @@ import net.minecraft.nbt.CompoundTag;
 
 /**
  * A pack as read from disk: neither upgraded nor sanitized. Tiles are structure template NBT with block positions
- * relative to the tile origin, iterated in {@link TileKey#ORDER}.
+ * relative to the tile origin, iterated in {@link TileKey#ORDER}. {@code environment} is never null (a pack without
+ * one has the default); {@code biomes} is null when the pack carries none, which means the default biome everywhere.
  */
-public record PackContents(PackManifest manifest, LobbyPlan plan, Map<TileKey, CompoundTag> tiles) {
+public record PackContents(PackManifest manifest, LobbyPlan plan, PackEnvironment environment, PackBiomes biomes, Map<TileKey, CompoundTag> tiles) {
     public PackContents {
         var sorted = new LinkedHashMap<TileKey, CompoundTag>();
         for (var k : tiles.keySet().stream().sorted(TileKey.ORDER).toList()) sorted.put(k, tiles.get(k));

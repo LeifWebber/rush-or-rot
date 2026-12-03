@@ -2,10 +2,14 @@ package dev.hardrush.lobby.pack;
 
 import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.LobbyPlan;
+import dev.hardrush.core.lobby.plan.PackBiomes;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.ProblemKind;
 import dev.hardrush.core.lobby.plan.Severity;
+import dev.hardrush.world.LobbyEnvironment;
+import dev.hardrush.world.LobbyLevel;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -20,7 +24,8 @@ import net.minecraft.server.level.ServerLevel;
 /**
  * A world range turned into a pack's content (design 11.5 steps 1–4), spread over ticks and knowing nothing of drafts
  * or players: load every chunk of the range with its entities, scan its blocks a few milliseconds per tick, resolve
- * the markers into a plan and check it, capture one tile per tick, then list what installing would strip. Once
+ * the markers into a plan and check it, capture one tile per tick, then list what installing would strip and take the
+ * range's time, weather and biomes ({@link LobbyEnvironment#capture}, {@link PackBiomeIO#capture}). Once
  * {@link Stage#CAPTURED}, {@link #captured} writes the file. Workshop publishing and the headless pack build
  * (“建筑清单与大厅包构建” 2.3) both run this; timeouts, authors and where the file goes are theirs.
  */
@@ -43,6 +48,8 @@ public final class PackBuild implements AutoCloseable {
     private int capturedTiles;
     private final List<Problem> problems = new ArrayList<>();
     private String limit;
+    private PackEnvironment environment;
+    private PackBiomes biomes;
 
     /** {@code bottomY}: blocks below it are left out (imported saves, design 19.1). Starts loading the range's chunks. */
     public PackBuild(ServerLevel level, Box range, OptionalInt bottomY, int maxSize) {
@@ -93,7 +100,6 @@ public final class PackBuild implements AutoCloseable {
                     PackCapture.capture(level, key, scan.contentBounds(), bottomY).ifPresent(tile -> tiles.put(key, tile));
                     return;
                 }
-                chunks.close();
                 // Installing sanitizes; packing does not, but says what installing will take out (design 8).
                 var report = SanitizeReport.EMPTY;
                 for (var tile : tiles.values()) report = report.plus(TileSanitizer.sanitize(tile.copy(), SanitizeMode.INSTALL));
@@ -102,6 +108,10 @@ public final class PackBuild implements AutoCloseable {
                 if (report.strippedTexts() > 0) sanitized("安装时将去掉 " + report.strippedTexts() + " 处文字里的点击命令或选择器");
                 try { TileSanitizer.checkTotals(tiles.values()); }
                 catch (PackException e) { limit = e.getMessage(); fail(); return; }
+                // The lobby as its builders see it now (issue 146). The range's chunks are still loaded this tick.
+                environment = level instanceof LobbyLevel lobby ? LobbyEnvironment.capture(lobby) : PackEnvironment.DEFAULT;
+                biomes = PackBiomeIO.capture(level, scan.contentBounds());
+                chunks.close();
                 next(Stage.CAPTURED);
             }
             case CAPTURED, FAILED -> { }
@@ -111,11 +121,11 @@ public final class PackBuild implements AutoCloseable {
     /** What {@link Stage#CAPTURED} holds, detached from this build so it can be written on another thread. */
     public Captured captured() {
         if (stage != Stage.CAPTURED) throw new IllegalStateException("pack not captured");
-        return new Captured(scan.plan(), scan.contentBounds(), new LinkedHashMap<>(tiles));
+        return new Captured(scan.plan(), scan.contentBounds(), environment, biomes, new LinkedHashMap<>(tiles));
     }
 
-    /** A pack's content, ready to be written under any header. */
-    public record Captured(LobbyPlan plan, Box bounds, Map<TileKey, CompoundTag> tiles) {
+    /** A pack's content, ready to be written under any header. {@code biomes} is null when all is the default biome. */
+    public record Captured(LobbyPlan plan, Box bounds, PackEnvironment environment, PackBiomes biomes, Map<TileKey, CompoundTag> tiles) {
         /** The header for this content; {@code created} is an ISO-8601 instant. */
         public PackManifest manifest(String id, String name, List<String> authors, int version, String created) {
             return new PackManifest(PackManifest.FORMAT, id, name, authors, version, created, dev.hardrush.ModVersion.current(), PackTiles.currentDataVersion(), bounds);
@@ -123,7 +133,7 @@ public final class PackBuild implements AutoCloseable {
 
         /** Writes {@code target} atomically, replacing it if present ({@link PackFile#write}); IO thread. */
         public void write(Path target, PackManifest manifest) throws IOException {
-            PackFile.write(target, manifest, plan, tiles);
+            PackFile.write(target, manifest, plan, environment, biomes, tiles);
         }
     }
 

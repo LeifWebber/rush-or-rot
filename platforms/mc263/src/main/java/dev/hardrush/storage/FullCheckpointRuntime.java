@@ -37,7 +37,7 @@ public final class FullCheckpointRuntime {
     /**
      * The round's next point: it may take its barrier from {@code dueNanos} on. {@code settling} marks that it has been
      * due and writable since {@code settlingSinceNanos}; the settle limit counts only that time, so a point that was
-     * due while nobody could be saved (a death screen, a building body) never fires at the instant that ends.
+     * due while nobody could be saved (a death screen) never fires at the instant that ends.
      */
     record Schedule(UUID round, long dueNanos, boolean settling, long settlingSinceNanos) {
         static Schedule due(UUID round, long dueNanos) { return new Schedule(round, dueNanos, false, 0); }

@@ -2,6 +2,8 @@ package dev.hardrush.lobby.pack;
 
 import dev.hardrush.core.lobby.plan.*;
 import dev.hardrush.world.LobbyDimension;
+import dev.hardrush.world.LobbyEnvironment;
+import dev.hardrush.world.LobbyLevel;
 import dev.hardrush.world.RoundWorldPaths;
 import java.io.IOException;
 import java.io.InputStream;
@@ -171,6 +173,7 @@ public final class LobbyInstall {
                     // Placed entities join loaded sections at once; checked anyway, as the scan in verify reads them.
                     if (!chunks.tick()) return Optional.empty();
                     verify();
+                    applyEnvironment();
                     readySince = System.nanoTime();
                     stage = Stage.READY;
                 }
@@ -229,6 +232,21 @@ public final class LobbyInstall {
         problems.stream().filter(p -> p.severity() == Severity.WARNING).forEach(found::add);
         warnings = List.copyOf(found);
         if (!warnings.isEmpty()) LOGGER.warn("大厅包 {} 验收警告：{}", source.name(), warnings.stream().map(Problem::message).toList());
+    }
+    /**
+     * The new lobby's time, weather and biomes become the pack's (issue 146), before anyone is moved in. A pack
+     * without them gets the defaults a fresh dimension already has.
+     */
+    private void applyEnvironment() {
+        var level = handle.asLevel();
+        if (level instanceof LobbyLevel lobby) LobbyEnvironment.apply(lobby, prepared.environment());
+        if (prepared.biomes() == null) return;
+        var unknown = PackBiomeIO.apply(level, prepared.biomes());
+        if (unknown.isEmpty()) return;
+        var found = new ArrayList<>(warnings);
+        found.add(Problem.warning(ProblemKind.SANITIZED, null, null, "本服务端没有这些群系，已换成平原：" + String.join("、", unknown)));
+        warnings = List.copyOf(found);
+        LOGGER.warn("大厅包 {} 的群系 {} 不存在，已换成平原", source.name(), unknown);
     }
     private List<Problem> check(LobbyPlan plan) {
         var problems = new ArrayList<Problem>(LobbyPlanValidator.validate(plan, maxSize));
