@@ -544,10 +544,10 @@ public final class LobbyRuntime {
                     // Until this commits, a disconnect cancels the sortie instead of spending it.
                     b.session.monsterLanded(d.identity.round(), id, d.identity.hunterLife(), d.sortie + 1);
                     boolean submerged = result.submerged();
-                    // The landing site decides the species the body binds as (MonsterHabitat); a quarry on horseback, a
-                    // horseman, when the landing was chosen with room for its horse.
+                    // The landing site decides the species the body binds as (MonsterHabitat); a quarry on horseback or
+                    // under sail, a rider, when the landing was chosen with room for its mount.
                     boolean turned = MonsterRoles.deploy(d.player, d.identity.kind().name().toLowerCase(Locale.ROOT), submerged,
-                            SafeDeployment.riding(d.targetPlayer) && result.mounted());
+                            pursuit(d.targetPlayer, result));
                     if (!MonsterRoles.isMonster(d.player) || MonsterRoles.nativeModel(d.player) == null)
                         throw new IllegalStateException("已提交出场未能应用原生怪物角色");
                     boolean risen = submerged && d.identity.kind() == MonsterRole.ZOMBIE;
@@ -812,9 +812,8 @@ public final class LobbyRuntime {
         }
         // A retrack into water does not rise as a drowned (docs/plan/追猎出场与重新循迹.md): the water converts it natively
         // from here on. Every other landing still decides the species as a sortie's does.
-        // Only a landing chosen with room for a horse makes a horseman or brings one's horse along.
-        boolean turned = MonsterRoles.settle(r.player, result.submerged(), SafeDeployment.riding(target) && result.mounted(), true,
-                result.mounted());
+        // Only a landing chosen with room for a mount makes a rider or brings one's mount along.
+        boolean turned = MonsterRoles.settle(r.player, result.submerged(), pursuit(target, result), true, result.mounted());
         HuntRetracks.retracked(r.player, target, result.burrowed());
         // Followers stay where they are while it hides: there is no room around a burrow but the quarry's tunnel.
         if (!result.burrowed()) MonsterCompanions.regroup(r.player);
@@ -823,6 +822,13 @@ public final class LobbyRuntime {
         if (result.burrowed() || result.breached()) { breached(r.player, target, result, turned); return; }
         var hint = landed(r.player, false, turned, false, result.fallback(), target);
         if (hint != null) Notices.hint(r.player, hint);
+    }
+    /**
+     * How {@code quarry} gets away, as the landing just found may answer it: only one chosen with room for a mount
+     * ({@code SafeDeployment.Result.mounted()}) lets the hunter ride after it.
+     */
+    private static dev.hardrush.monster.MonsterHabitat.Travel pursuit(ServerPlayer quarry, SafeDeployment.Result result) {
+        return result.mounted() ? SafeDeployment.travel(quarry) : dev.hardrush.monster.MonsterHabitat.Travel.AFOOT;
     }
     /**
      * What a monster just put down beside its quarry is told: the body it landed as, when the site changed it, and
@@ -835,8 +841,11 @@ public final class LobbyRuntime {
     private static String landed(ServerPlayer hunter, boolean sortie, boolean turned, boolean risen, boolean fallback, ServerPlayer quarry) {
         String cut = "去 " + Notices.key(quarry.getScoreboardName()) + " 的路被切断，这是能到的最近处";
         if (turned) {
-            String form = "已化身" + MonsterRoles.currentForm(hunter).label;
-            return (!sortie ? form : risen ? form + "，从水下出击" : form + "出击") + (fallback ? " · " + cut : "");
+            var body = MonsterRoles.currentForm(hunter);
+            String form = "已化身" + body.label;
+            // A nautilus cruises a little slower than a boat: only its dash catches up (docs/plan/溺尸骑兵.md §3).
+            String dash = body == dev.hardrush.monster.MonsterForm.DROWNED_RIDER ? " · 长按跳跃键蓄力冲刺" : "";
+            return (!sortie ? form : risen ? form + "，从水下出击" : form + "出击") + dash + (fallback ? " · " + cut : "");
         }
         if (!sortie) return fallback ? cut : null;
         return risen ? "已从水下出击" : fallback ? "已出击：" + cut : "已出击，" + Notices.key(quarry.getScoreboardName()) + " 就在附近";

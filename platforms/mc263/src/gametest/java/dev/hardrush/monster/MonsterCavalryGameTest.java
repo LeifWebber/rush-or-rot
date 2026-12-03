@@ -53,7 +53,7 @@ public final class MonsterCavalryGameTest {
         test.startSequence().thenExecute(() -> {
             steed.add(ride(human, human.position()));
             test.assertTrue(SafeDeployment.riding(human), "A quarry on a live horse on land rides");
-            test.assertTrue(MonsterRoles.deploy(zombie, "zombie", false, SafeDeployment.riding(human)), "The zombie lands turned");
+            test.assertTrue(MonsterRoles.deploy(zombie, "zombie", false, SafeDeployment.travel(human)), "The zombie lands turned");
             test.assertValueEqual(MonsterRoles.currentForm(zombie), MonsterForm.ZOMBIE_HORSEMAN, "as a zombie horseman");
             test.assertValueEqual(MonsterRoles.nativeModel(zombie).getType(), EntityTypes.ZOMBIE, "Its body is a zombie's");
             var spear = zombie.getMainHandItem();
@@ -63,7 +63,7 @@ public final class MonsterCavalryGameTest {
             assertMount(test, zombie, EntityTypes.ZOMBIE_HORSE, 25);
 
             long boltsBefore = bolts(skeleton).size();
-            test.assertTrue(MonsterRoles.deploy(skeleton, "skeleton", false, true), "The skeleton lands turned");
+            test.assertTrue(MonsterRoles.deploy(skeleton, "skeleton", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING), "The skeleton lands turned");
             test.assertValueEqual(MonsterRoles.currentForm(skeleton), MonsterForm.SKELETON_HORSEMAN, "as a skeleton horseman");
             test.assertValueEqual(MonsterRoles.nativeModel(skeleton).getType(), EntityTypes.SKELETON, "Its body is a skeleton's");
             var helmet = skeleton.getItemBySlot(EquipmentSlot.HEAD);
@@ -101,7 +101,7 @@ public final class MonsterCavalryGameTest {
         var overworld = p.level(); var position = p.position();
         test.startSequence().thenExecute(() -> {
             test.assertFalse(SafeDeployment.riding(human), "A quarry on foot rides nothing");
-            MonsterRoles.deploy(p, "zombie", false, SafeDeployment.riding(human));
+            MonsterRoles.deploy(p, "zombie", false, SafeDeployment.travel(human));
             test.assertTrue(MonsterRoles.currentForm(p).mount() == null && MonsterMounts.mount(p) == null, "On foot: no horseman");
 
             var boat = EntityTypes.OAK_BOAT.create(human.level(), EntitySpawnReason.COMMAND);
@@ -110,12 +110,12 @@ public final class MonsterCavalryGameTest {
             test.assertTrue(human.getVehicle() == boat && !SafeDeployment.riding(human), "A boat is no live mount");
 
             MonsterRoles.clear(p);
-            MonsterRoles.deploy(p, "zombie", true, true);
+            MonsterRoles.deploy(p, "zombie", true, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.DROWNED, "Under water a drowned rises, not a horseman");
             test.assertTrue(MonsterMounts.mount(p) == null, "and no horse comes out");
 
             MonsterRoles.clear(p);
-            MonsterRoles.deploy(p, "creeper", false, true);
+            MonsterRoles.deploy(p, "creeper", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.CREEPER, "A creeper has no mount");
             test.assertTrue(MonsterMounts.mount(p) == null, "and gets none");
 
@@ -123,10 +123,10 @@ public final class MonsterCavalryGameTest {
             MonsterRoles.select(p, "zombie");
             p.teleportTo(overworld.getServer().getLevel(Level.NETHER), .5, 150, .5, Set.of(), 0, 0, true);
             MonsterRoles.tick(overworld.getServer());
-            test.assertTrue(MonsterRoles.settle(p, false, true), "A zombie landing in the nether turns");
+            test.assertTrue(MonsterRoles.settle(p, false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING), "A zombie landing in the nether turns");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIFIED_PIGLIN, "into a zombified piglin on foot, quarry mounted or not");
             MonsterRoles.select(p, "skeleton");
-            test.assertFalse(MonsterRoles.settle(p, false, true), "A skeleton landing in the nether stays one");
+            test.assertFalse(MonsterRoles.settle(p, false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING), "A skeleton landing in the nether stays one");
             test.assertTrue(MonsterMounts.mount(p) == null, "No horse in the nether");
             p.teleportTo(overworld, position.x, position.y, position.z, Set.of(), 0, 0, true);
             MonsterRoles.tick(overworld.getServer());
@@ -146,15 +146,15 @@ public final class MonsterCavalryGameTest {
         TestTeardown.atEnd(test, () -> { FillBiomeCommand.fill(level, from, to, original); remove(p); });
         test.startSequence().thenExecute(() -> {
             paint.accept(Biomes.DESERT);
-            var site = MonsterHabitat.at(level, feet, false, false);
+            var site = MonsterHabitat.at(level, feet, false, MonsterHabitat.Travel.AFOOT);
             test.assertTrue(site.hosts(EntityTypes.HUSK) && site.openSky(), "An open desert: " + site);
-            MonsterRoles.deploy(p, "zombie", false, false);
+            MonsterRoles.deploy(p, "zombie", false, dev.hardrush.monster.MonsterHabitat.Travel.AFOOT);
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK, "On foot the desert gives a husk");
             MonsterRoles.clear(p);
-            MonsterRoles.deploy(p, "zombie", false, true);
+            MonsterRoles.deploy(p, "zombie", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "Mounted, a horseman before the husk");
             MonsterRoles.clear(p);
-            MonsterRoles.deploy(p, "skeleton", false, true);
+            MonsterRoles.deploy(p, "skeleton", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.SKELETON_HORSEMAN, "and before the parched");
         }).thenSucceed();
     }
@@ -167,13 +167,13 @@ public final class MonsterCavalryGameTest {
         var first = new UUID[1];
         test.startSequence().thenExecute(() -> {
             MonsterRoles.select(p, "zombie");
-            test.assertTrue(MonsterRoles.settle(p, false, true, true), "A zombie retracked onto a mounted quarry turns");
+            test.assertTrue(MonsterRoles.settle(p, false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, true), "A zombie retracked onto a mounted quarry turns");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "into a zombie horseman");
             first[0] = MonsterMounts.mount(p).getUUID();
 
             MonsterRoles.select(husk, "zombie");
             MonsterRoles.convert(husk, MonsterForm.HUSK);
-            test.assertFalse(MonsterRoles.settle(husk, false, true, true), "A husk retracked onto a mounted quarry stays");
+            test.assertFalse(MonsterRoles.settle(husk, false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, true), "A husk retracked onto a mounted quarry stays");
             test.assertValueEqual(MonsterRoles.currentForm(husk), MonsterForm.HUSK, "a husk");
             test.assertTrue(MonsterMounts.mount(husk) == null, "and gets no horse");
         }).thenWaitUntil(() -> assertSeated(test, p, "The new horseman sits on its mount"))
@@ -181,7 +181,7 @@ public final class MonsterCavalryGameTest {
             var away = p.position().add(0, 0, 6);
             p.teleportTo(p.level(), away.x, away.y, away.z, Set.of(), 0, 0, true);
             test.assertFalse(p.isPassenger(), "A retrack's teleport throws the rider off");
-            test.assertFalse(MonsterRoles.settle(p, false, false, true), "A horseman retracked onto a quarry on foot stays one");
+            test.assertFalse(MonsterRoles.settle(p, false, dev.hardrush.monster.MonsterHabitat.Travel.AFOOT, true), "A horseman retracked onto a quarry on foot stays one");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "a horseman");
             var mount = MonsterMounts.mount(p);
             test.assertTrue(mount != null && mount.getUUID().equals(first[0]), "Its own mount, not a second one");
@@ -204,7 +204,7 @@ public final class MonsterCavalryGameTest {
         test.startSequence().thenIdle(80).thenExecute(() -> {
             combat[0] = formalCombat(p, human);
             p.setYRot(0); p.setXRot(0);
-            MonsterRoles.deploy(p, "zombie", false, true);
+            MonsterRoles.deploy(p, "zombie", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "A zombie horseman");
             // Out of reach while the spear winds up: KineticWeapon.damageEntities remembers every entity its first
             // scan past the delay finds (rememberStabbedEntity) before testing any condition, and the server's own
@@ -240,18 +240,18 @@ public final class MonsterCavalryGameTest {
         var skeleton = MonsterRoleGameTest.actor(test);
         TestTeardown.atEnd(test, () -> remove(zombie, skeleton));
         test.startSequence().thenExecute(() -> {
-            MonsterRoles.deploy(zombie, "zombie", false, true);
-            MonsterRoles.deploy(skeleton, "skeleton", false, true);
+            MonsterRoles.deploy(zombie, "zombie", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
+            MonsterRoles.deploy(skeleton, "skeleton", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
         }).thenWaitUntil(() -> {
             assertSeated(test, zombie, "The zombie horseman rides");
             assertSeated(test, skeleton, "The skeleton horseman rides");
         }).thenExecute(() -> {
             var horse = MonsterMounts.mount(zombie);
             var inventory = zombie.getInventory();
-            inventory.setItem(10, MonsterCompanions.horsemanEgg(zombie).copyWithCount(2));
+            inventory.setItem(10, MonsterCompanions.horsemanEgg(zombie, MonsterForm.ZOMBIE_HORSEMAN).copyWithCount(2));
             inventory.setItem(11, MonsterCompanions.egg(zombie, false, MonsterForm.ZOMBIE_HORSEMAN).copyWithCount(3));
-            zombie.inventoryMenu.slots.get(1).set(MonsterCompanions.horsemanEgg(zombie));
-            zombie.containerMenu.setCarried(MonsterCompanions.horsemanEgg(zombie));
+            zombie.inventoryMenu.slots.get(1).set(MonsterCompanions.horsemanEgg(zombie, MonsterForm.ZOMBIE_HORSEMAN));
+            zombie.containerMenu.setCarried(MonsterCompanions.horsemanEgg(zombie, MonsterForm.ZOMBIE_HORSEMAN));
             MonsterRoles.convert(zombie, MonsterForm.DROWNED);
             test.assertValueEqual(MonsterRoles.currentForm(zombie), MonsterForm.DROWNED, "Soaked, the horseman turns drowned");
             test.assertTrue(horse.isRemoved() && MonsterMounts.mount(zombie) == null, "Its mount is gone at once");
@@ -281,10 +281,10 @@ public final class MonsterCavalryGameTest {
         var other = MonsterRoleGameTest.actor(test);
         TestTeardown.atEnd(test, () -> remove(p, human, other));
         test.startSequence().thenExecute(() -> {
-            MonsterRoles.deploy(p, "zombie", false, true);
+            MonsterRoles.deploy(p, "zombie", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
             MonsterRoles.select(other, "zombie");
         }).thenWaitUntil(() -> assertSeated(test, p, "in the saddle")).thenExecute(() -> {
-            var mount = MonsterMounts.mount(p);
+            var mount = (AbstractHorse) MonsterMounts.mount(p);
             test.assertTrue(mount.isTamed() && mount.isSaddled(), "Tamed and saddled");
             human.teleportTo(mount.getX() + 1.5, mount.getY(), mount.getZ());
             other.teleportTo(mount.getX() - 1.5, mount.getY(), mount.getZ());
@@ -312,7 +312,7 @@ public final class MonsterCavalryGameTest {
         var p = MonsterRoleGameTest.actor(test);
         var human = MonsterRoleGameTest.actor(test);
         TestTeardown.atEnd(test, () -> remove(p, human));
-        test.startSequence().thenExecute(() -> MonsterRoles.deploy(p, "zombie", false, true))
+        test.startSequence().thenExecute(() -> MonsterRoles.deploy(p, "zombie", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING))
         .thenWaitUntil(() -> assertSeated(test, p, "in the saddle")).thenExecute(() -> {
             var mount = MonsterMounts.mount(p);
             human.teleportTo(mount.getX() + 1.5, mount.getY(), mount.getZ());
@@ -322,7 +322,7 @@ public final class MonsterCavalryGameTest {
                 test.assertFalse(item.getItem().is(Items.SADDLE), "Its saddle is no prize");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "On foot it is still a horseman");
             test.assertValueEqual(count(p, MonsterRoles.HORSEMAN_SPEAR), 1, "with its spear");
-            test.assertFalse(MonsterRoles.settle(p, false, true, true), "A retrack keeps the horseman");
+            test.assertFalse(MonsterRoles.settle(p, false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, true), "A retrack keeps the horseman");
             test.assertTrue(MonsterMounts.mount(p) == null, "but a dead mount is never replaced");
         }).thenSucceed();
     }
@@ -331,7 +331,7 @@ public final class MonsterCavalryGameTest {
     public void theMountLeavesWithItsSortie(GameTestHelper test) {
         var p = MonsterRoleGameTest.actor(test);
         TestTeardown.atEnd(test, () -> remove(p));
-        var mounts = new ArrayList<AbstractHorse>();
+        var mounts = new ArrayList<net.minecraft.world.entity.Mob>();
         Runnable landed = () -> {
             var mount = MonsterMounts.mount(p);
             // On the test's first tick the arena may not track entities yet; the mount must be found all the same.
@@ -339,15 +339,15 @@ public final class MonsterCavalryGameTest {
             mounts.add(mount);
         };
         test.startSequence().thenExecute(() -> {
-            MonsterRoles.deploy(p, "zombie", false, true);
+            MonsterRoles.deploy(p, "zombie", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
             landed.run();
             MonsterRoles.clear(p);
             test.assertFalse(mounts.getLast().isAlive() || MonsterMounts.mount(p) != null, "The end of the sortie takes the mount");
-            MonsterRoles.deploy(p, "skeleton", false, true);
+            MonsterRoles.deploy(p, "skeleton", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
             landed.run();
             MonsterRoles.suspend(p);
             test.assertFalse(mounts.getLast().isAlive() || MonsterMounts.mount(p) != null, "So does a return");
-            MonsterRoles.deploy(p, "zombie", false, true);
+            MonsterRoles.deploy(p, "zombie", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
             landed.run();
         }).thenWaitUntil(() -> test.assertTrue(p.getVehicle() == mounts.getLast(), "in the saddle")).thenExecute(() -> {
             p.hurtServer(p.level(), p.damageSources().genericKill(), Float.MAX_VALUE);
@@ -372,7 +372,7 @@ public final class MonsterCavalryGameTest {
         // The actor's barrier would shade the mount, which lands where its rider stands.
         level.setBlockAndUpdate(p.blockPosition().above(3), Blocks.AIR.defaultBlockState());
         MonsterRoleGameTest.whenArenaTicking(test, p, () -> {
-            MonsterRoles.deploy(p, "zombie", false, true);
+            MonsterRoles.deploy(p, "zombie", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING);
             var mount = MonsterMounts.mount(p);
             test.assertTrue(mount != null && mount.getType() == EntityTypes.ZOMBIE_HORSE, "A zombie horseman's zombie horse");
             var other = EntityTypes.ZOMBIE_HORSE.create(level, EntitySpawnReason.TRIGGERED);
@@ -416,7 +416,7 @@ public final class MonsterCavalryGameTest {
     public void theSoulcatcherNeverTakesAMount(GameTestHelper test) {
         var p = MonsterRoleGameTest.actor(test);
         TestTeardown.atEnd(test, () -> remove(p));
-        test.startSequence().thenExecute(() -> MonsterRoles.deploy(p, "zombie", false, true))
+        test.startSequence().thenExecute(() -> MonsterRoles.deploy(p, "zombie", false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING))
         .thenWaitUntil(() -> assertSeated(test, p, "in the saddle")).thenExecute(() -> {
             var mount = MonsterMounts.mount(p);
             p.getInventory().setItem(3, MonsterSoulcatcher.bag(p));
@@ -438,7 +438,7 @@ public final class MonsterCavalryGameTest {
                 MonsterRoles.clear(p);
                 MonsterRoles.select(p, "zombie");
                 eggs(p, own, 2);
-                test.assertTrue(MonsterRoles.settle(p, false, true, true), "A retrack onto a mounted quarry makes a horseman");
+                test.assertTrue(MonsterRoles.settle(p, false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, true), "A retrack onto a mounted quarry makes a horseman");
                 test.assertValueEqual(count(p, MonsterCompanions.HORSEMAN_EGG), (own + 1) / 2, own + " own adult eggs make half as many, rounded up");
                 test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 0, "The rest of its own are gone: " + own);
                 test.assertValueEqual(count(p, MonsterCompanions.BABY_EGG), 2, "Baby eggs stay as they are: " + own);
@@ -452,7 +452,7 @@ public final class MonsterCavalryGameTest {
             MonsterRoles.clear(p);
             MonsterRoles.select(p, "zombie");
             eggs(p, 5, 1);
-            MonsterRoles.enlistHorsemen(p, kit(2, 2));
+            MonsterRoles.enlistHorsemen(p, MonsterForm.ZOMBIE_HORSEMAN, kit(2, 2));
             test.assertValueEqual(count(p, MonsterCompanions.HORSEMAN_EGG), 2, "Three own adult eggs make two horseman eggs");
             test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 2, "The two bought ones stay adult eggs");
             test.assertValueEqual(count(p, MonsterCompanions.BABY_EGG), 1, "The baby egg stays");
@@ -470,7 +470,7 @@ public final class MonsterCavalryGameTest {
         test.startSequence().thenExecute(() -> {
             MonsterRoles.select(p, "zombie");
             p.getInventory().setSelectedSlot(8);
-            p.getInventory().setItem(8, MonsterCompanions.horsemanEgg(p).copyWithCount(2));
+            p.getInventory().setItem(8, MonsterCompanions.horsemanEgg(p, MonsterForm.ZOMBIE_HORSEMAN).copyWithCount(2));
             p.setYRot(0); p.setXRot(60);
             var floor = p.blockPosition().below().offset(0, 0, 2);
             test.assertFalse(p.level().getBlockState(floor).getCollisionShape(p.level(), floor).isEmpty(), "The arena has a floor");
@@ -503,9 +503,9 @@ public final class MonsterCavalryGameTest {
         test.startSequence().thenExecute(() -> {
             MonsterRoles.select(p, "zombie");
             eggs(p, 0, 0);
-            MonsterRoles.settle(p, false, true, true);
+            MonsterRoles.settle(p, false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, true);
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "A horseman");
-            p.getInventory().setItem(10, MonsterCompanions.horsemanEgg(p).copyWithCount(3));
+            p.getInventory().setItem(10, MonsterCompanions.horsemanEgg(p, MonsterForm.ZOMBIE_HORSEMAN).copyWithCount(3));
             p.getInventory().setItem(11, MonsterCompanions.egg(p, false, MonsterForm.ZOMBIE_HORSEMAN));
             var body = MonsterParking.decode(p, MonsterParking.capture(p), MonsterRole.ZOMBIE).orElseThrow();
             int adult = 0;
@@ -537,14 +537,14 @@ public final class MonsterCavalryGameTest {
             test.assertTrue(SafeDeployment.riding(human), "The quarry rides");
             boolean roomForHorse = false;
             // The arena's own biome may still turn it (a husk in a desert): only the horseman is ruled out.
-            MonsterRoles.deploy(walker, "zombie", false, SafeDeployment.riding(human) && roomForHorse);
+            MonsterRoles.deploy(walker, "zombie", false, roomForHorse ? SafeDeployment.travel(human) : dev.hardrush.monster.MonsterHabitat.Travel.AFOOT);
             test.assertTrue(MonsterRoles.currentForm(walker).mount() == null, "A sortie landing with no room for its horse is no horseman");
             test.assertTrue(MonsterMounts.mount(walker) == null, "with no horse");
             for (int i = 0; i < walker.getInventory().getContainerSize(); i++)
                 test.assertFalse(MonsterItems.matches(walker, walker.getInventory().getItem(i), MonsterRoles.HORSEMAN_SPEAR), "and no spear");
 
             MonsterRoles.select(p, "zombie");
-            MonsterRoles.settle(p, false, true, true);
+            MonsterRoles.settle(p, false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, true);
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "A horseman");
             first[0] = MonsterMounts.mount(p).getUUID();
         }).thenWaitUntil(() -> assertSeated(test, p, "sits on its mount"))
@@ -553,7 +553,7 @@ public final class MonsterCavalryGameTest {
             var away = p.position().add(0, 0, 6);
             p.teleportTo(p.level(), away.x, away.y, away.z, Set.of(), 0, 0, true);
             boolean roomForHorse = false;
-            test.assertFalse(MonsterRoles.settle(p, false, SafeDeployment.riding(human) && roomForHorse, true, roomForHorse),
+            test.assertFalse(MonsterRoles.settle(p, false, roomForHorse ? SafeDeployment.travel(human) : dev.hardrush.monster.MonsterHabitat.Travel.AFOOT, true, roomForHorse),
                     "A horseman retracked where its horse has no room stays as it is");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "a horseman, on foot");
             test.assertTrue(MonsterItems.matches(p, p.getMainHandItem(), MonsterRoles.HORSEMAN_SPEAR)
@@ -579,7 +579,7 @@ public final class MonsterCavalryGameTest {
             for (boolean vault : List.of(true, false)) {
                 MonsterRoles.select(skeleton, "skeleton");
                 skeleton.setItemSlot(EquipmentSlot.HEAD, ItemStack.EMPTY);
-                MonsterRoles.settle(skeleton, false, true, true);
+                MonsterRoles.settle(skeleton, false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, true);
                 test.assertTrue(MonsterItems.matches(skeleton, skeleton.getItemBySlot(EquipmentSlot.HEAD), MonsterRoles.HORSEMAN_HELMET),
                         "The skeleton horseman wears its helmet");
                 var body = MonsterParking.decode(skeleton, MonsterParking.capture(skeleton), MonsterRole.SKELETON).orElseThrow();
@@ -593,7 +593,7 @@ public final class MonsterCavalryGameTest {
                 MonsterRoles.clear(skeleton);
 
                 MonsterRoles.select(zombie, "zombie");
-                MonsterRoles.settle(zombie, false, true, true);
+                MonsterRoles.settle(zombie, false, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, true);
                 test.assertTrue(hasSpear(zombie), "The zombie horseman holds its spear");
                 var parked = MonsterParking.decode(zombie, MonsterParking.capture(zombie), MonsterRole.ZOMBIE).orElseThrow();
                 MonsterRoles.convert(zombie, MonsterForm.ZOMBIE);
@@ -618,7 +618,7 @@ public final class MonsterCavalryGameTest {
     }
 
     private static AbstractHorse assertMount(GameTestHelper test, ServerPlayer p, net.minecraft.world.entity.EntityType<?> type, float health) {
-        var mount = MonsterMounts.mount(p);
+        var mount = MonsterMounts.mount(p) instanceof AbstractHorse horse ? horse : null;
         test.assertTrue(mount != null && mount.getType() == type, "Its own " + type + " comes out under it");
         test.assertTrue(mount.isTamed() && mount.isSaddled() && !mount.isBaby(), "grown, tamed and saddled");
         test.assertTrue(p.getUUID().equals(MonsterCompanions.owner(mount)) && MonsterMounts.isMount(mount), "and the sortie's own");

@@ -131,7 +131,10 @@ public final class MonsterCompanions {
     }
 
     static final String BABY_EGG = "baby_egg", ADULT_EGG = "adult_egg";
-    /** A zombie horseman's egg (docs/plan/骑兵形态.md §6): a zombie horse carrying a zombie with an iron spear. */
+    /**
+     * A zombie-line rider's squad egg (docs/plan/骑兵形态.md §6, docs/plan/溺尸骑兵.md §4): a zombie horse carrying a
+     * zombie with an iron spear, or a zombie nautilus carrying a drowned with a trident ({@link MonsterForm#squad}).
+     */
     static final String HORSEMAN_EGG = "horseman_egg";
     /** A hatched drowned gets a trident one time in this many, besides vanilla's own spawn-equipment roll. */
     static final int DROWNED_TRIDENT_ONE_IN = 5;
@@ -150,10 +153,12 @@ public final class MonsterCompanions {
         return MonsterItems.bind(player, stack, baby ? BABY_EGG : ADULT_EGG);
     }
 
-    /** A zombie horseman's egg: it lets out a zombie horse and its spear-armed zombie rider, both companions. */
-    public static ItemStack horsemanEgg(ServerPlayer player) {
-        var stack = dev.hardrush.notice.ItemText.name(new ItemStack(Items.ZOMBIE_HORSE_SPAWN_EGG), "僵尸骑兵");
-        dev.hardrush.notice.ItemText.lore(stack, EGG_USAGE, "僵尸马驮着手持铁矛的僵尸 · 本次出击结束时消失");
+    /** {@code form}'s squad egg: it lets out a native rider of its kind on its mount, both companions. */
+    public static ItemStack horsemanEgg(ServerPlayer player, MonsterForm form) {
+        var squad = form.squad();
+        if (squad == null) throw new IllegalArgumentException("No squad egg for " + form);
+        var stack = dev.hardrush.notice.ItemText.name(new ItemStack(squad.egg()), form.label);
+        dev.hardrush.notice.ItemText.lore(stack, EGG_USAGE, squad.description() + " · 本次出击结束时消失");
         return MonsterItems.bind(player, stack, HORSEMAN_EGG);
     }
 
@@ -286,13 +291,15 @@ public final class MonsterCompanions {
     }
 
     /**
-     * A horseman egg lets out what a monster box's 僵尸骑兵 does ({@link MonsterBox#horseman}), both its owner's
-     * companions; checked like a native egg's zombie, the horse must fit where it lands. No egg folds back from it.
+     * A squad egg lets out its rider form's native rider on its mount ({@link MonsterBox#squad}), as a monster box's
+     * 僵尸骑兵 does, both its owner's companions; checked like a native egg's zombie, the mount must fit where it
+     * lands. No egg folds back from it.
      */
     private static boolean spawnHorseman(ServerPlayer player, ItemStack stack, Landing landing) {
         var level = player.level();
-        if (!landable(player, landing)) return false;
-        var horse = MonsterBox.horseman(player, landing);
+        var form = MonsterForm.enlisting(stack);
+        if (form == null || !landable(player, landing)) return false;
+        var horse = MonsterBox.squad(player, landing, form);
         if (horse == null) return false;
         if (!safeBox(level, horse, horse.getBoundingBox())) { horse.getSelfAndPassengers().forEach(Entity::discard); return false; }
         if (MonsterBox.letOut(player, horse) == null) return false;

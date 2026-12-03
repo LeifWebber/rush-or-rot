@@ -25,28 +25,39 @@ public final class MonsterHabitat {
      * @param nether the round's nether, whatever the level is called
      * @param snowing snow, not rain, falls at the feet
      * @param openSky the feet see the sky
-     * @param mounted the quarry rides a live mount on land ({@code SafeDeployment.riding}): the body lands as a
-     *        horseman (docs/plan/骑兵形态.md §1)
+     * @param travel how the quarry gets away ({@code SafeDeployment.travel}): on a mount, the body may land as a rider
+     *        that keeps up (docs/plan/骑兵形态.md §1, docs/plan/溺尸骑兵.md §1)
      * @param natives the monsters the biome's own spawn table lists there
      */
-    public record Site(boolean submerged, boolean nether, boolean snowing, boolean openSky, boolean mounted,
+    public record Site(boolean submerged, boolean nether, boolean snowing, boolean openSky, Travel travel,
                        Set<EntityType<?>> natives) {
-        public Site { natives = Set.copyOf(natives); }
+        public Site { java.util.Objects.requireNonNull(travel); natives = Set.copyOf(natives); }
         /** Whether the biome spawns {@code type} as a monster. */
         public boolean hosts(EntityType<?> type) { return natives.contains(type); }
+        /** The quarry rides a live mount on land. */
+        public boolean mounted() { return travel == Travel.RIDING; }
+        /** The quarry cruises the sea aboard something, faster than a drowned swims. */
+        public boolean sailing() { return travel == Travel.SAILING; }
     }
 
     /**
-     * The site at {@code feet} in {@code level}; {@code submerged} comes from the deployment search, {@code mounted} from
-     * the quarry ({@code SafeDeployment.riding}).
+     * How the quarry gets away, as far as which rider meets it goes. {@code RIDING}: on a live mount on land (a horse, a
+     * camel, a pig). {@code SAILING}: out at sea aboard something, a boat or a creature, at full speed (faster than
+     * {@code SafeDeployment.DRIFTING_SPEED}). {@code AFOOT}: everything else, a slow boat and a swimmer included.
      */
-    public static Site at(ServerLevel level, BlockPos feet, boolean submerged, boolean mounted) {
+    public enum Travel { AFOOT, RIDING, SAILING }
+
+    /**
+     * The site at {@code feet} in {@code level}; {@code submerged} comes from the deployment search, {@code travel} from
+     * the quarry ({@code SafeDeployment.travel}).
+     */
+    public static Site at(ServerLevel level, BlockPos feet, boolean submerged, Travel travel) {
         boolean nether = Level.NETHER.equals(RoundWorldRouting.semanticDimension(level));
         boolean snowing = level.getBiome(feet).value().getPrecipitationAt(feet, level.getSeaLevel()) == Biome.Precipitation.SNOW;
         var natives = new HashSet<EntityType<?>>();
         for (var spawner : level.environmentAttributes().getValue(EnvironmentAttributes.NATURAL_MOB_SPAWNS, feet)
                 .getMobsToSpawn(MobCategory.MONSTER).unwrap()) natives.add(spawner.value().type());
-        return new Site(submerged, nether, snowing, level.canSeeSky(feet), mounted, natives);
+        return new Site(submerged, nether, snowing, level.canSeeSky(feet), travel, natives);
     }
 
     /**
@@ -60,10 +71,20 @@ public final class MonsterHabitat {
      * The form a body that is {@code current} lands as at {@code site} on a retrack. A variant keeps itself for the
      * rest of the sortie unless it may not {@linkplain MonsterForm#staysAt stay} there, as a zombified piglin outside
      * the nether; then, like a base form, it takes the first landing {@linkplain MonsterForm.Landing#onRetrack made
-     * for a retrack} that suits the site.
+     * for a retrack} that suits the site. Two exceptions, both about a rider: a variant that a rider rides in the
+     * body of mounts up where that rider lands (a drowned after a quarry under sail turns drowned rider), and a rider
+     * that may not stay falls back to the variant it rides in the body of where that one may stay (a drowned rider
+     * put down ashore is a drowned again), as a horseman falls back to its base form.
      */
     public static MonsterForm retrack(MonsterForm current, Site site) {
+        for (var form : MonsterForm.values()) {
+            var landing = form.landing();
+            if (form != current && form.body() == current && !current.base && landing != null && landing.onRetrack()
+                    && landing.where().test(site)) return form;
+        }
         if (!current.base && current.staysAt(site)) return current;
+        var body = current.body();
+        if (body != current && !body.base && body.staysAt(site)) return body;
         return landing(current.baseForm(), site, true);
     }
 

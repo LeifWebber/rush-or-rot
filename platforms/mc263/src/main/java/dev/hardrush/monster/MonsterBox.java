@@ -148,7 +148,7 @@ public final class MonsterBox {
         return switch (result) {
             case ZOMBIE, HUSK, DROWNED, ZOMBIE_VILLAGER -> zombie(player, landing, zombieType(result), false);
             case BABY_ZOMBIE -> zombie(player, landing, EntityTypes.ZOMBIE, true);
-            case ZOMBIE_HORSEMAN -> horseman(player, landing);
+            case ZOMBIE_HORSEMAN -> squad(player, landing, MonsterForm.ZOMBIE_HORSEMAN);
             case CHICKEN_JOCKEY -> {
                 // As Zombie.finalizeSpawn makes one: a jockey chicken carrying a baby zombie.
                 var chicken = placed(player, landing, EntityTypes.CHICKEN, EntitySpawnReason.JOCKEY, null);
@@ -182,20 +182,24 @@ public final class MonsterBox {
     }
 
     /**
-     * A zombie horse carrying a grown zombie with an iron spear, placed at the landing but not yet in the level: native
-     * zombie horses only bring their spear-armed rider when they spawn naturally (ZombieHorse.finalizeSpawn). The box's
-     * 僵尸骑兵 and a horseman egg's ({@link MonsterCompanions}) alike.
+     * The native rider of {@code form}'s kind on its mount, placed at the landing but not yet in the level, as vanilla
+     * only makes them where they spawn naturally: a zombie horse carrying a grown zombie with an iron spear
+     * (ZombieHorse.finalizeSpawn), or a zombie nautilus carrying a grown drowned with a trident (Drowned.finalizeSpawn).
+     * The box's 僵尸骑兵 and a squad egg's ({@link MonsterCompanions}) alike. Neither mount is tamed nor saddled: the
+     * rider steers it as a native one does.
      */
-    static Mob horseman(ServerPlayer player, MonsterCompanions.Landing landing) {
+    static Mob squad(ServerPlayer player, MonsterCompanions.Landing landing, MonsterForm form) {
+        if (form.squad() == null) throw new IllegalArgumentException("No squad for " + form);
         // Always grown, never a foal too small to carry its rider. A lone spawn's group data already rolls no foal
         // (AgeableMob.finalizeSpawn skips the first of a group); asking for no baby and setting the age keep that explicit.
-        var horse = placed(player, landing, EntityTypes.ZOMBIE_HORSE, EntitySpawnReason.SPAWN_ITEM_USE,
+        var mount = placed(player, landing, form.mount(), EntitySpawnReason.SPAWN_ITEM_USE,
                 new net.minecraft.world.entity.AgeableMob.AgeableMobGroupData(false));
-        if (horse == null) return null;
-        ((net.minecraft.world.entity.AgeableMob) horse).setAge(0);
-        var rider = rider(player.level(), horse, EntityTypes.ZOMBIE, new Zombie.ZombieGroupData(false, false));
-        if (rider != null) rider.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SPEAR));
-        return horse;
+        if (mount == null) return null;
+        if (mount instanceof net.minecraft.world.entity.AgeableMob ageable) ageable.setAge(0);
+        var rider = rider(player.level(), mount, form.type, new Zombie.ZombieGroupData(false, false));
+        var weapon = form.gear != null && !form.gear.worn() ? form.gear.item().get().getItem() : null;
+        if (rider != null && weapon != null) rider.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(weapon));
+        return mount;
     }
 
     private static Mob zombie(ServerPlayer player, MonsterCompanions.Landing landing, EntityType<? extends Zombie> type, boolean baby) {

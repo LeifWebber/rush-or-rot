@@ -181,9 +181,9 @@ public final class SafeDeploymentGameTest {
         test.assertTrue(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point, horse), "A three-block roof takes the rider too");
 
         // Who lands on a horse is the landing's own rule (MonsterHabitat via MonsterRoles.landingMount).
-        var riding = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, true, java.util.Set.of());
-        var nether = new dev.hardrush.monster.MonsterHabitat.Site(false, true, false, true, true, java.util.Set.of());
-        var onFoot = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, false, java.util.Set.of());
+        var riding = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, java.util.Set.of());
+        var nether = new dev.hardrush.monster.MonsterHabitat.Site(false, true, false, true, dev.hardrush.monster.MonsterHabitat.Travel.RIDING, java.util.Set.of());
+        var onFoot = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, dev.hardrush.monster.MonsterHabitat.Travel.AFOOT, java.util.Set.of());
         test.assertValueEqual(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.ZOMBIE, riding, false), horse,
                 "A zombie set out after a rider lands on a zombie horse");
         test.assertValueEqual(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.SKELETON, riding, false),
@@ -542,6 +542,46 @@ public final class SafeDeploymentGameTest {
                 test.assertValueEqual(waiting.status(), SafeDeployment.Status.FAILED, kind + " waits for the quarry to land instead of the shore");
                 test.assertValueEqual(waiting.candidates(), 0, kind + " inspects nothing at sea");
             }
+        }
+        test.succeed();
+    }
+
+    /**
+     * docs/plan/溺尸骑兵.md §1: a zombie after a quarry under sail rises ahead of it with room for its nautilus and itself
+     * on top, three blocks of body under two of water; shallower water lets it rise on foot instead, as a drowned.
+     */
+    @GameTest(maxTicks=400)
+    public void underSailAZombieRisesAheadWithRoomForItsNautilusOrElseOnFoot(GameTestHelper test) {
+        var fixture = new Fixture(test, test.getLevel(), 238, SEA, SEARCH_REACH);
+        try (var ignored = fixture.empty()) {
+            fixture.sea(36, 12, 40);
+            var sailor = SafeDeployment.Quarry.afloat(fixture.target, new Vec3(8, 0, 0), true);
+            var clock = new AtomicLong();
+            var search = fixture.search(MonsterRole.ZOMBIE, sailor, List.of(fixture.target), clock);
+            var rider = complete(search, clock);
+            test.assertValueEqual(rider.status(), SafeDeployment.Status.FOUND, "A quarry under sail is met ahead");
+            test.assertTrue(rider.submerged() && rider.mounted(), "under water, with room for the nautilus: " + rider);
+            var ahead = rider.position().subtract(fixture.target).multiply(1, 0, 1);
+            test.assertTrue(ahead.length() >= 15 && ahead.length() <= 29 && ahead.normalize().dot(new Vec3(1, 0, 0)) >= .65,
+                    "On its course, sixteen to twenty-eight blocks ahead: " + ahead);
+            test.assertTrue(SafeDeployment.canSubmergeAt(fixture.level, fixture.hunter, rider.position(), EntityTypes.ZOMBIE_NAUTILUS),
+                    "The nautilus, its rider and two blocks above are water");
+            test.assertTrue(search.revalidate(), "Unchanged water passes departure revalidation");
+            for (var kind : List.of(MonsterRole.SKELETON, MonsterRole.CREEPER)) {
+                var waitClock = new AtomicLong();
+                test.assertValueEqual(complete(fixture.search(kind, sailor, List.of(fixture.target), waitClock), waitClock).status(),
+                        SafeDeployment.Status.FAILED, kind + " still waits for the quarry to land");
+            }
+
+            // Four blocks of water hold a drowned under two of cover, but not a rider on its nautilus.
+            fixture.sea(36, 4, 40);
+            var shallowClock = new AtomicLong();
+            var shallow = complete(fixture.search(MonsterRole.ZOMBIE, sailor, List.of(fixture.target), shallowClock), shallowClock);
+            test.assertValueEqual(shallow.status(), SafeDeployment.Status.FOUND, "Shallow water still lets a zombie rise");
+            test.assertTrue(shallow.submerged() && !shallow.mounted(), "on foot, as a drowned: " + shallow);
+            test.assertTrue(SafeDeployment.canSubmergeAt(fixture.level, fixture.hunter, shallow.position()), "The body and its cover are water");
+            test.assertFalse(SafeDeployment.canSubmergeAt(fixture.level, fixture.hunter, shallow.position(), EntityTypes.ZOMBIE_NAUTILUS),
+                    "where no nautilus fits");
         }
         test.succeed();
     }
