@@ -1,0 +1,196 @@
+package dev.hardrush.gametest;
+
+import static dev.hardrush.gametest.WorkshopGameTest.enter;
+import static dev.hardrush.gametest.WorkshopGameTest.packet;
+import static dev.hardrush.gametest.WorkshopGameTest.tables;
+import static dev.hardrush.gametest.WorkshopGameTest.workshop;
+
+import dev.hardrush.permission.DraftCommandScope;
+import dev.hardrush.permission.HardRushPermissions;
+import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.world.LobbyDimension;
+import dev.hardrush.world.LobbyWorld;
+import java.util.List;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
+import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
+import net.minecraft.network.protocol.game.ServerboundSetStructureBlockPacket;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.permissions.Permissions;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.entity.CommandBlockEntity;
+import net.minecraft.world.level.block.entity.StructureBlockEntity;
+import net.minecraft.world.level.block.state.properties.StructureMode;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * The 2 levels a builder holds in their draft and how far they reach (issue 145): B, a builder who is no operator,
+ * builds in draft2 with game-master commands that touch nothing outside it, nor do the command blocks B places; A, a
+ * real 2-level operator, is not bound by any of it. Both are builders in camp when these steps start and end.
+ */
+final class WorkshopDraftScopeSteps {
+    private WorkshopDraftScopeSteps() {}
+
+    private static final String PROBE_TAG = "hardrush_scope_probe";
+    private static final Identifier TEMPLATE = Identifier.fromNamespaceAndPath("hardrush", "draft_scope_probe");
+
+    private static final class State {
+        ServerLevel lobby, draft;
+        BlockPos at;
+        Vec3 aInCamp;
+        int bPackets, events;
+        double border;
+        boolean thundering;
+    }
+
+    static void run(GameTestHelper test, HumanEntryGameTest.Fixture f, GameTestSequence sequence) {
+        var s = new State();
+        sequence.thenWaitUntil(() -> f.await(tables(f.b.player) == 1 && !PlayerProfiles.building(f.a.player) && !PlayerProfiles.building(f.b.player),
+                        "Both builders are in camp"))
+                .thenExecute(() -> {
+                    s.lobby = LobbyWorld.open(f.server).holdingLevel();
+                    // Lobbies refuse every block write; a marker the probe commands summon shows whether a command got there.
+                    s.lobby.setChunkForced(0, 0, true);
+                    test.assertValueEqual(probes(s.lobby), 0, "No probe in camp yet");
+                    test.assertFalse(HardRushPermissions.isRealOp(f.b.player, HardRushPermissions.OP_GAMEMASTER), "B is no operator");
+                    test.assertFalse(f.b.player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER), "B has no game-master level in camp");
+                    s.events = f.b.client.packets().size();
+                    var refusal = workshop(f).enter(f.b.player, "draft2");
+                    test.assertTrue(refusal.isEmpty(), "B enters draft2: " + refusal.orElse(""));
+                    f.b.acknowledge();
+                    s.draft = (ServerLevel) f.b.player.level();
+                    test.assertTrue(PlayerProfiles.building(f.b.player) && LobbyDimension.isWorkshop(s.draft), "B builds in draft2");
+                    // Vanilla sees 2 levels, the mod's own checks never do.
+                    test.assertTrue(f.b.player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER), "B holds 2 levels in the draft");
+                    test.assertFalse(HardRushPermissions.hasReal(f.b.player.createCommandSourceStack(), HardRushPermissions.OP_GAMEMASTER),
+                            "…which no HardRush check counts");
+                    test.assertTrue(Commands.getParseException(f.server.getCommands().getDispatcher().parse("hardrush admin status",
+                            f.b.player.createCommandSourceStack())) != null, "/hardrush admin stays closed to B");
+                    test.assertValueEqual(permissionLevelEvent(f.b, s.events), 26, "The client is told 2 levels once B stands in the draft");
+                    test.assertTrue(f.b.player.canUseGameMasterBlocks(), "Creative B may use command blocks in the draft");
+
+                    s.at = f.b.player.blockPosition().above(3);
+                    s.aInCamp = f.a.player.position();
+                    s.border = s.draft.getWorldBorder().getSize();
+                    s.thundering = f.server.overworld().isThundering();
+                    s.bPackets = f.b.client.packets().size();
+                    // Selectors and names find nobody outside the draft: A stays in camp.
+                    packet(f.b.player, "tp @a @s");
+                    packet(f.b.player, "tp " + f.a.profile.name() + " " + coords(s.at));
+                    packet(f.b.player, "gamemode spectator");
+                    packet(f.b.player, "fill " + coords(s.at) + " " + coords(s.at.above()) + " minecraft:gold_block");
+                    // Other dimensions, server-wide state and the mod's own administration stay out of reach.
+                    packet(f.b.player, "execute in " + s.lobby.dimension().identifier() + " run " + probe(s.lobby));
+                    packet(f.b.player, "scoreboard objectives add hardrush_scope dummy");
+                    packet(f.b.player, "hardrush admin status");
+                    packet(f.b.player, "worldborder set 10");
+                    packet(f.b.player, s.thundering ? "weather clear" : "weather thunder");
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    test.assertTrue(LobbyWorld.isLobby((ServerLevel) f.a.player.level()) && f.a.player.position().distanceToSqr(s.aInCamp) < 1e-6,
+                            "/tp @a and /tp <name> do not reach A in camp");
+                    test.assertValueEqual(f.b.player.gameMode.getGameModeForPlayer(), GameType.SPECTATOR, "B switches to spectator by command");
+                    test.assertTrue(s.draft.getBlockState(s.at).is(Blocks.GOLD_BLOCK) && s.draft.getBlockState(s.at.above()).is(Blocks.GOLD_BLOCK),
+                            "B fills in the draft");
+                    test.assertValueEqual(probes(s.lobby), 0, "execute in another dimension reaches nothing there");
+                    test.assertTrue(f.server.getScoreboard().getObjective("hardrush_scope") == null, "/scoreboard is refused");
+                    test.assertValueEqual(s.draft.getWorldBorder().getSize(), s.border, "/worldborder is refused");
+                    test.assertValueEqual(f.server.overworld().isThundering(), s.thundering, "/weather is refused");
+                    var chat = chat(f.b, s.bPackets);
+                    test.assertTrue(chat.stream().filter(DraftCommandScope.REFUSAL::equals).count() >= 3,
+                            "Refused commands say why: " + chat);
+                    test.assertTrue(chat.stream().anyMatch(line -> line.contains("本草稿")), "…and so does the other dimension: " + chat);
+
+                    packet(f.b.player, "gamemode creative");
+                    // A joins the same draft: other builders there are in reach.
+                    enter(test, f, "draft2");
+                    f.a.player.teleportTo(s.draft, f.b.player.getX() + 3, f.b.player.getY(), f.b.player.getZ() + 3, java.util.Set.of(), 0, 0, true);
+                    f.a.acknowledge();
+                    test.assertTrue(f.a.player.position().distanceToSqr(f.b.player.position()) > 1, "A stands apart from B");
+                    packet(f.b.player, "tp @a @s");
+                    // Command blocks B places run with 2 levels of their own and are bound to the draft all the same.
+                    var block = s.at.above(3);
+                    packet(f.b.player, "setblock " + coords(block) + " minecraft:command_block{Command:'execute in "
+                            + s.lobby.dimension().identifier() + " run " + probe(s.lobby) + "'}");
+                    packet(f.b.player, "setblock " + coords(block.above()) + " minecraft:command_block{Command:'setblock "
+                            + coords(block.above(3)) + " minecraft:gold_block'}");
+                    packet(f.b.player, "setblock " + coords(block.above(5)) + " minecraft:structure_block[mode=save]");
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    test.assertTrue(f.a.player.level() == s.draft && f.a.player.position().distanceToSqr(f.b.player.position()) < 1e-3,
+                            "/tp @a @s brings the other builder in the same draft");
+                    var block = s.at.above(3);
+                    var escape = (CommandBlockEntity) s.draft.getBlockEntity(block);
+                    var local = (CommandBlockEntity) s.draft.getBlockEntity(block.above());
+                    test.assertTrue(escape != null && escape.getCommandBlock().getCommand().startsWith("execute in"), "B placed the escaping command block");
+                    test.assertTrue(local != null, "B placed the local command block");
+                    escape.getCommandBlock().performCommand(s.draft);
+                    local.getCommandBlock().performCommand(s.draft);
+                    test.assertTrue(s.draft.getBlockState(block.above(3)).is(Blocks.GOLD_BLOCK), "A command block works in the draft");
+                    test.assertValueEqual(probes(s.lobby), 0, "…but cannot reach another dimension");
+                    // A structure block saves no template for a builder.
+                    var structure = block.above(5);
+                    test.assertTrue(s.draft.getBlockEntity(structure) instanceof StructureBlockEntity, "B placed a structure block");
+                    f.b.player.connection.handleSetStructureBlock(new ServerboundSetStructureBlockPacket(structure, StructureBlockEntity.UpdateType.SAVE_AREA,
+                            StructureMode.SAVE, TEMPLATE.toString(), new BlockPos(0, -5, 0), new Vec3i(2, 2, 2), Mirror.NONE, Rotation.NONE, "",
+                            false, false, false, true, 1f, 0L));
+                    test.assertTrue(f.server.getStructureTemplateManager().get(TEMPLATE).isEmpty(), "No template saved from the draft");
+                    test.assertFalse(java.nio.file.Files.exists(f.server.getWorldPath(LevelResource.GENERATED_DIR)
+                            .resolve(TEMPLATE.getNamespace()).resolve("structure").resolve(TEMPLATE.getPath() + ".nbt")), "…nor written out");
+                    // A real 2-level operator in the same draft is not bound by any of it.
+                    packet(f.a.player, "execute in " + s.lobby.dimension().identifier() + " run " + probe(s.lobby));
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    test.assertValueEqual(probes(s.lobby), 1, "A real operator's command reaches the lobby from a draft");
+                    for (var marker : s.lobby.getEntities(EntityTypes.MARKER, e -> e.entityTags().contains(PROBE_TAG))) marker.discard();
+                    s.lobby.setChunkForced(0, 0, false);
+                    for (int dy = 0; dy <= 8; dy++) s.draft.setBlockAndUpdate(s.at.above(dy), Blocks.AIR.defaultBlockState());
+                    // Leaving takes the 2 levels away, on the server and on the client.
+                    s.events = f.b.client.packets().size();
+                    workshop(f).leave(f.b.player, null);
+                    test.assertFalse(PlayerProfiles.building(f.b.player), "B left the draft");
+                    test.assertFalse(f.b.player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER), "B holds no game-master level in camp again");
+                    test.assertValueEqual(permissionLevelEvent(f.b, s.events), 24, "The client is told B's own level again");
+                    workshop(f).leave(f.a.player, null);
+                })
+                .thenWaitUntil(() -> f.await(tables(f.a.player) == 1 && tables(f.b.player) == 1, "Both builders are back in camp"));
+    }
+
+    private static String coords(BlockPos pos) { return pos.getX() + " " + pos.getY() + " " + pos.getZ(); }
+    /** Summons a tagged marker above the lobby's centre: lobbies refuse block writes, so an entity shows what got there. */
+    private static String probe(ServerLevel lobby) {
+        return "summon minecraft:marker 0.5 " + (lobby.getMinY() + lobby.getMaxY()) / 2 + " 0.5 {Tags:[\"" + PROBE_TAG + "\"]}";
+    }
+    private static int probes(ServerLevel lobby) {
+        return lobby.getEntities(EntityTypes.MARKER, e -> e.entityTags().contains(PROBE_TAG)).size();
+    }
+
+    /** The last operator level (entity events 24–28) the peer's client was told since packet {@code from}, or -1. */
+    private static int permissionLevelEvent(HumanEntryGameTest.Fixture.Peer peer, int from) {
+        int level = -1;
+        var packets = peer.client.packets();
+        for (var packet : packets.subList(Math.min(from, packets.size()), packets.size()))
+            if (packet instanceof ClientboundEntityEventPacket event && event.getEventId() >= 24 && event.getEventId() <= 28
+                    && event.getEntity(peer.player.level()) == peer.player) level = event.getEventId();
+        return level;
+    }
+
+    private static List<String> chat(HumanEntryGameTest.Fixture.Peer peer, int from) {
+        var packets = peer.client.packets();
+        return packets.subList(Math.min(from, packets.size()), packets.size()).stream()
+                .filter(ClientboundSystemChatPacket.class::isInstance).map(p -> ((ClientboundSystemChatPacket) p).content().getString()).toList();
+    }
+}

@@ -19,9 +19,9 @@ import net.minecraft.server.players.NameAndId;
 /**
  * The one place the mod asks who may do what (issue 145). Every check of the mod's own features goes through here and
  * looks only at <em>real</em> permissions: the operator list, the workshop roster ({@link WorkshopRosters}) and a
- * permission plugin's nodes through fabric-permissions-api. Whatever vanilla sees through {@code permissions()} may one
- * day carry a temporary grant (a builder's 2 levels inside their draft); that grant is for vanilla commands only and must
- * never open a HardRush feature.
+ * permission plugin's nodes through fabric-permissions-api. Whatever vanilla sees through {@code permissions()} may
+ * carry a temporary grant (a builder's 2 levels inside their draft, {@link WorkshopGrant}); that grant is for vanilla
+ * commands only and must never open a HardRush feature.
  * <p>
  * Workshop roles are a union: a workshop administrator is a real 4-level operator, a roster administrator or a holder of
  * {@link #WORKSHOP_ADMIN_NODE}; a builder is an administrator, a roster builder or a holder of
@@ -44,7 +44,10 @@ public final class HardRushPermissions {
 
     // ---- Real operator levels -----------------------------------------------------------------------------------
 
-    /** The player's operator permissions as the server's operator list grants them, never a temporary grant. */
+    /**
+     * The player's operator permissions as the server's operator list grants them, never a temporary grant: vanilla's
+     * {@code getProfilePermissions} is left alone, {@code ServerPlayer.permissions()} is what carries the grant.
+     */
     public static PermissionSet realPermissions(ServerPlayer player) {
         return player.level().getServer().getProfilePermissions(player.nameAndId());
     }
@@ -53,11 +56,11 @@ public final class HardRushPermissions {
 
     /**
      * Whether a command source really holds {@code level}. Consoles, RCON, command blocks and functions carry their own
-     * fixed levels; a player's source carries the player's.
+     * fixed levels; a player's source carries the player's, without the 2 levels a builder holds in their draft
+     * ({@link WorkshopGrant}), so no command of the mod ever counts those.
      */
     public static boolean hasReal(CommandSourceStack source, PermissionCheck level) {
-        // Task 2 of issue 145 strips the workshop's temporary 2 levels here, so every command of the mod ignores them.
-        return level.check(source.permissions());
+        return level.check(WorkshopGrant.real(source.permissions()));
     }
 
     /** {@link #hasReal} as a brigadier requirement. */

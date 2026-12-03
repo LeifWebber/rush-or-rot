@@ -273,6 +273,8 @@ public final class PlayerProfiles implements AutoCloseable {
         player.getAbilities().flying = true;
         player.onUpdateAbilities();
         player.inventoryMenu.sendAllDataToRemote();
+        // The draft's 2 levels (WorkshopGrant) follow building(): the client hears of them here.
+        dev.hardrush.permission.DraftCommandScope.resync(player);
         return true;
     }
 
@@ -308,6 +310,8 @@ public final class PlayerProfiles implements AutoCloseable {
         ((ProfileTagged) player).hardrush$generation(entry.target);
         ((ProfileTagged) player).hardrush$isolated(true);
         ((ProfileTagged) player).hardrush$respawnPermitted(false);
+        // Every way out of a draft ends here; the client goes back to the player's real level and command tree.
+        dev.hardrush.permission.DraftCommandScope.resync(player);
     }
 
     private static void clearPossessions(ServerPlayer player) {

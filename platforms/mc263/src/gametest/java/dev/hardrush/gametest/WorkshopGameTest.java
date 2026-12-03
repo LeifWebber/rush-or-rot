@@ -278,6 +278,7 @@ public final class WorkshopGameTest {
                 });
         WorkshopToolSteps.run(test, f, sequence);
         WorkshopManifestSteps.run(test, f, sequence);
+        WorkshopDraftScopeSteps.run(test, f, sequence);
         WorkshopPermissionSteps.run(test, f, sequence);
         sequence.thenExecute(() -> f.a.disconnect());
         f.a.login(sequence);
