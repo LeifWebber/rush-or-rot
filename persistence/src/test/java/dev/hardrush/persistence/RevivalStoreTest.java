@@ -50,7 +50,8 @@ class RevivalStoreTest {
 
             UUID newcomer = UUID.randomUUID();
             UUID secondDrop = UUID.randomUUID();
-            fixture.commit(TestJoins.join(fixture.engine, newcomer, "Newcomer"));
+            fixture.commit(TestJoins.admit(fixture.engine, newcomer, "Newcomer"));
+            fixture.commit(TestJoins.landed(fixture.engine, newcomer, "Newcomer"));
             fixture.commit(fixture.engine.proposeDeathBatch(UUID.randomUUID(), fixture.round(),
                     List.of(death(fixture.player(newcomer), Optional.of(lethal(fixture.round(),
                             fixture.player(ALICE), newcomer, AttackKind.ARROW))).withDrop(drop(secondDrop))), null));
@@ -193,7 +194,8 @@ class RevivalStoreTest {
             fixture.commit(fixture.engine.proposeDeathBatch(UUID.randomUUID(), fixture.round(),
                     List.of(death(fixture.player(BOB), Optional.empty())), null));
             UUID newcomer = UUID.randomUUID();
-            fixture.commit(TestJoins.join(fixture.engine, newcomer, "Newcomer"));
+            fixture.commit(TestJoins.admit(fixture.engine, newcomer, "Newcomer"));
+            fixture.commit(TestJoins.landed(fixture.engine, newcomer, "Newcomer"));
             fixture.clock.millis(45_000);
             fixture.commit(fixture.engine.proposeTick(UUID.randomUUID()));
             var bob = fixture.player(BOB);
@@ -279,10 +281,8 @@ class RevivalStoreTest {
         Participant player(UUID id) { return engine.committed().participants().get(id); }
         void start() throws Exception {
             commit(engine.proposeWorldReady(UUID.randomUUID()));
-            commit(TestJoins.join(engine, ALICE, "Alice"));
-            commit(TestJoins.join(engine, BOB, "Bob"));
-            commit(engine.proposeReady(UUID.randomUUID(), ALICE, true));
-            commit(engine.proposeReady(UUID.randomUUID(), BOB, true));
+            commit(TestJoins.ready(engine, ALICE, "Alice"));
+            commit(TestJoins.ready(engine, BOB, "Bob"));
             clock.millis(30_000);
             commit(engine.proposeTick(UUID.randomUUID()));
         }

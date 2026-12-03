@@ -33,10 +33,8 @@ final class StorageFaultFixture {
             require(store.commit(new SnapshotWrite(ROUND, -1, 0, RoundSnapshotCodec.encode(engine.committed()),
                     id("created"), "ROUND_CREATED")) == CommitResult.APPLIED, "initial snapshot");
             accept(store, engine, engine.proposeWorldReady(UUID.randomUUID()));
-            accept(store, engine, TestJoins.join(engine, ALICE, "Alice"));
-            accept(store, engine, TestJoins.join(engine, BOB, "Bob"));
-            accept(store, engine, engine.proposeReady(UUID.randomUUID(), ALICE, true));
-            accept(store, engine, engine.proposeReady(UUID.randomUUID(), BOB, true));
+            accept(store, engine, TestJoins.ready(engine, ALICE, "Alice"));
+            accept(store, engine, TestJoins.ready(engine, BOB, "Bob"));
             clock.millis(30_000);
             accept(store, engine, engine.proposeTick(UUID.randomUUID()));
 

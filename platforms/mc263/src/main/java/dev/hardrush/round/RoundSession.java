@@ -1225,14 +1225,12 @@ public final class RoundSession implements AutoCloseable {
         }, safe ? "恢复上次准备，离区取消。" : "原集结落点不安全，已取消准备并放到圈外。");
     }
 
-    /** {@code skin} is the player's skin as it joins, recorded with the round; {@code null} when unknown. */
+    /**
+     * A mid-round entry; timing starts once the landing is confirmed online. {@code skin} is the player's skin as it joins,
+     * recorded with the round; {@code null} when unknown.
+     */
     public void requestJoin(UUID playerId, String name, PlayerSkin skin, Consumer<Reply> reply) {
         requestAction(() -> engine.proposeAdmissionJoin(UUID.randomUUID(), playerId, name, skin), reply, "已加入本轮。");
-    }
-
-    public void requestReady(UUID playerId, boolean ready, Consumer<Reply> reply) {
-        requestAction(() -> engine.proposeReady(UUID.randomUUID(), playerId, ready), reply,
-                ready ? "已就绪；首位就绪玩家触发本轮开局倒计时。" : "已取消就绪。");
     }
 
     public void requestRevival(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,

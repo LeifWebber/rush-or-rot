@@ -85,12 +85,10 @@ public final class RestartProcessFixture {
             if (phase != RoundPhase.PREPARING) {
                 readyAdapters(session);
                 session.onOnline(PLAYER, NEW_NAME, true);
-                TestSessions.join(session, PLAYER, NEW_NAME, reply -> check(reply.success(), reply.message()));
-                idle(session);
-            }
-            if (phase == RoundPhase.COUNTDOWN || phase == RoundPhase.RUNNING || phase == RoundPhase.SETTLING
-                    || phase == RoundPhase.CELEBRATING || phase == RoundPhase.ROTATING) {
-                session.requestReady(PLAYER, true, reply -> check(reply.success(), reply.message()));
+                // A WAITING stop keeps the player registered but unready; every later phase assembles ready.
+                boolean ready = phase != RoundPhase.WAITING;
+                TestSessions.assemble(session, snapshot(session).roundId(), PLAYER, NEW_NAME, ready,
+                        reply -> check(reply.success(), reply.message()));
                 idle(session);
             }
             if (phase == RoundPhase.RUNNING || phase == RoundPhase.SETTLING
@@ -184,7 +182,8 @@ public final class RestartProcessFixture {
                 case PREPARING -> equal(RoundPhase.WAITING, snapshot(session).phase(), "Recovered worlds become waiting only after verification");
                 case WAITING -> {
                     unlock(session, NEW_NAME);
-                    session.requestReady(PLAYER, true, reply -> check(reply.success(), reply.message()));
+                    TestSessions.assemble(session, snapshot(session).roundId(), PLAYER, NEW_NAME, true,
+                            reply -> check(reply.success(), reply.message()));
                     idle(session);
                     equal(RoundPhase.COUNTDOWN, snapshot(session).phase(), "Recovered waiting remains playable");
                     equal(nanos(2), snapshot(session).remainingPhaseNanos(), "A new ready action receives full configured countdown");
@@ -321,9 +320,7 @@ public final class RestartProcessFixture {
     private void enterRunning(RoundSession session, String name) throws Exception {
         session.onOnline(PLAYER, name, true);
         if (session.recoveringCountdown()) session.restoreReady(snapshot(session).roundId(), PLAYER, name, true, reply -> check(reply.success(), reply.message()));
-        TestSessions.join(session, PLAYER, name, reply -> check(reply.success(), reply.message()));
-        idle(session);
-        session.requestReady(PLAYER, true, reply -> check(reply.success(), reply.message()));
+        TestSessions.assemble(session, snapshot(session).roundId(), PLAYER, name, true, reply -> check(reply.success(), reply.message()));
         idle(session);
         clock.addAndGet(nanos(2));
         tick(session);

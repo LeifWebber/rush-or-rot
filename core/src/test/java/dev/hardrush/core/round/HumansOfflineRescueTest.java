@@ -95,7 +95,7 @@ class HumansOfflineRescueTest {
 
         var joined = engine(GameMode.HARDCORE, human(a, true));
         apply(joined, online(joined, a, false));
-        apply(joined, TestJoins.join(joined, b, "Late"));
+        apply(joined, TestJoins.admit(joined, b, "Late"));
         assertEquals(RoundPhase.RUNNING, joined.view().phase());
     }
 
@@ -244,8 +244,7 @@ class HumansOfflineRescueTest {
     @Test void soleStarterLeavingBeforeAdmissionDoesNotStrandTheRound() {
         var e = RoundEngine.create(round, 1, 123, RulesConfig.defaults().withMode(GameMode.HARDCORE), clock::get);
         apply(e, e.proposeWorldReady(UUID.randomUUID()));
-        apply(e, TestJoins.join(e, a, "Solo"));
-        apply(e, e.proposeReady(UUID.randomUUID(), a, true));
+        apply(e, TestJoins.ready(e, a, "Solo"));
         apply(e, e.proposeAdmissionAdminStart(UUID.randomUUID()));
         assertEquals(RoundPhase.RUNNING, e.view().phase());
         apply(e, online(e, a, false));

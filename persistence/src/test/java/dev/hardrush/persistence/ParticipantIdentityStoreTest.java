@@ -34,11 +34,12 @@ class ParticipantIdentityStoreTest {
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, -1, 0,
                     RoundSnapshotCodec.encode(engine.committed()), UUID.randomUUID(), "ROUND_CREATED")));
             commit(store, engine, engine.proposeWorldReady(UUID.randomUUID()));
-            commit(store, engine, TestJoins.join(engine, PLAYER, "Alice"));
-            commit(store, engine, engine.proposeReady(UUID.randomUUID(), PLAYER, true));
+            commit(store, engine, TestJoins.ready(engine, PLAYER, "Alice"));
             clock.millis(30_000);
             commit(store, engine, engine.proposeTick(UUID.randomUUID()));
-            commit(store, engine, TestJoins.join(engine, UUID.randomUUID(), "Survivor"));
+            UUID survivor = UUID.randomUUID();
+            commit(store, engine, TestJoins.admit(engine, survivor, "Survivor"));
+            commit(store, engine, TestJoins.landed(engine, survivor, "Survivor"));
             clock.millis(2_000);
             assertEquals(CommitResult.APPLIED, store.recordProgress(new ProgressWrite(round, UUID.randomUUID(),
                     PLAYER, "Alice", Set.of("minecraft:story/mine_stone"), "a".repeat(64), true, 2_000_000_000L)));
@@ -55,7 +56,7 @@ class ParticipantIdentityStoreTest {
             RoundEngine restored = RoundEngine.restore(RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload()), clock);
             commit(store, restored, restored.proposeOnline(UUID.randomUUID(), PLAYER, "Renamed", true));
             assertEquals(CommitResult.DUPLICATE, store.commit(deathWrite));
-            assertThrows(IllegalStateException.class, () -> TestJoins.join(restored, PLAYER, "Renamed"));
+            assertThrows(IllegalStateException.class, () -> TestJoins.admit(restored, PLAYER, "Renamed"));
             Participant monster = restored.view().participants().get(PLAYER);
             assertEquals(ParticipantRole.MONSTER_LOBBY, monster.role());
             assertEquals(1, monster.lifeSequence());

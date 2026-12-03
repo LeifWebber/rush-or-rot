@@ -206,19 +206,14 @@ public final class RoundEngine {
         return proposal(eventId, "WORLD_READY", before, RoundPhase.WAITING, 0, before.participants(), before.result(), false);
     }
 
-    /** {@code skin} is the player's skin as it entered, {@code null} when unknown (an offline server). */
-    public RoundTransition proposeJoin(UUID eventId, UUID playerId, String name, PlayerSkin skin) {
-        return joinProposal(eventId, playerId, name, skin, false);
-    }
-
-    /** Platform admission is durable before play opens; online timing begins at the later unlock event. */
+    /**
+     * A mid-round entry: the new human life is durable before play opens, and online timing begins only when the platform
+     * confirms the player has safely landed ({@link #proposeOnline}). {@code skin} is the player's skin as it entered,
+     * {@code null} when unknown (an offline server). Lobby entry is {@link #proposeAssembly}.
+     */
     public RoundTransition proposeAdmissionJoin(UUID eventId, UUID playerId, String name, PlayerSkin skin) {
-        return joinProposal(eventId, playerId, name, skin, true);
-    }
-
-    private RoundTransition joinProposal(UUID eventId, UUID playerId, String name, PlayerSkin skin, boolean admissionPending) {
         RoundSnapshot before = capture();
-        requirePhase(before, RoundPhase.WAITING, RoundPhase.COUNTDOWN, RoundPhase.RUNNING, RoundPhase.RESCUE);
+        requirePhase(before, RoundPhase.RUNNING, RoundPhase.RESCUE);
         requireOpenRescue(before);
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         Participant existing = players.get(playerId);
@@ -228,16 +223,8 @@ public final class RoundEngine {
         Participant player = (existing == null
                 ? new Participant(playerId, name, ParticipantRole.LOBBY, true, false, 0, -1, 0, false)
                 : existing.withSession(name, true)).withSkinSeen(skin);
-        RoundPhase phase = before.phase();
-        long remaining = before.remainingPhaseNanos();
-        if (phase == RoundPhase.RUNNING || phase == RoundPhase.RESCUE) {
-            player = player.start(before.challengeNanos());
-            if (admissionPending) player = player.awaitingAdmission();
-            phase = RoundPhase.RUNNING;
-            remaining = 0;
-        }
-        players.put(playerId, player);
-        return proposal(eventId, "JOIN", before, phase, remaining, players, before.result(), false);
+        players.put(playerId, player.start(before.challengeNanos()).awaitingAdmission());
+        return proposal(eventId, "JOIN", before, RoundPhase.RUNNING, 0, players, before.result(), false);
     }
 
     /**
@@ -294,26 +281,6 @@ public final class RoundEngine {
             players.replaceAll((id, p) -> p.withReady(false));
         }
         return proposal(eventId, online ? "ONLINE" : "OFFLINE", before, phase, remaining, players, before.result(), false);
-    }
-
-    public RoundTransition proposeReady(UUID eventId, UUID playerId, boolean ready) {
-        RoundSnapshot before = capture();
-        requirePhase(before, RoundPhase.WAITING, RoundPhase.COUNTDOWN);
-        Participant player = requirePlayer(before, playerId);
-        if (!player.online() || player.role() != ParticipantRole.LOBBY) throw new IllegalStateException("Not an online lobby participant");
-        Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
-        players.put(playerId, player.withReady(ready));
-        RoundPhase phase = before.phase();
-        long remaining = before.remainingPhaseNanos();
-        if (phase == RoundPhase.WAITING && readyOnline(players) > 0) {
-            phase = RoundPhase.COUNTDOWN;
-            remaining = millisToNanos(before.rules().startCountdownMillis());
-        } else if (phase == RoundPhase.COUNTDOWN && readyOnline(players) == 0) {
-            phase = RoundPhase.WAITING;
-            remaining = 0;
-            players.replaceAll((id, p) -> p.withReady(false));
-        }
-        return proposal(eventId, ready ? "READY" : "UNREADY", before, phase, remaining, players, before.result(), false);
     }
 
     public RoundTransition proposeAdmissionRespawn(UUID eventId, UUID playerId, int expectedLifeSequence) {

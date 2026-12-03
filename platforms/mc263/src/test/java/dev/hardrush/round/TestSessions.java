@@ -29,7 +29,10 @@ public final class TestSessions {
         return new RoundSession(database, clock, callbacks, (message, error) -> {}, false, "", serverDifficulty, TEST_MOD_VERSION);
     }
 
-    /** Joins with an unknown skin. */
+    /**
+     * A mid-round entry (RUNNING/RESCUE only) with an unknown skin. The new life stays entering until the landing is
+     * confirmed with {@link RoundSession#onOnline}; lobby entry is {@link #assemble}.
+     */
     public static void join(RoundSession session, UUID playerId, String name, Consumer<RoundSession.Reply> reply) {
         session.requestJoin(playerId, name, (PlayerSkin) null, reply);
     }
