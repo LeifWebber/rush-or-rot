@@ -36,7 +36,8 @@ class ParticipantIdentityStoreTest {
             commit(store, engine, engine.proposeWorldReady(UUID.randomUUID()));
             commit(store, engine, TestJoins.ready(engine, PLAYER, "Alice"));
             clock.millis(30_000);
-            commit(store, engine, engine.proposeTick(UUID.randomUUID()));
+            commit(store, engine, engine.proposeTick(UUID.randomUUID(), null, Set.of()));
+            commit(store, engine, TestJoins.landed(engine, PLAYER, "Alice"));
             UUID survivor = UUID.randomUUID();
             commit(store, engine, TestJoins.admit(engine, survivor, "Survivor"));
             commit(store, engine, TestJoins.landed(engine, survivor, "Survivor"));

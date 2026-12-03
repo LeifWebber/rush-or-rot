@@ -1171,14 +1171,6 @@ public final class RoundEngine {
                 withoutEntitlements(before.participants()), result, false);
     }
 
-    /**
-     * A tick without the platform's guards: no assembly circle and nobody reported near a loose totem. Only the tests
-     * drive it; the platform's tick is {@link #proposeAdmissionTick}.
-     */
-    public RoundTransition proposeTick(UUID eventId) {
-        return proposeTick(eventId, false, null, java.util.Set.of());
-    }
-
     /** The world adapter has verified every currently connected player is durably back in the lobby. */
     public RoundTransition proposeCelebrationComplete(UUID eventId) {
         RoundSnapshot before = capture();
@@ -1193,21 +1185,17 @@ public final class RoundEngine {
     /**
      * Starts the already verified waiting round without its remaining countdown. Admission,
      * integration, and mode gates remain the session adapter's responsibility, as for normal ticks.
-     * An administrator cannot turn an unready or offline lobby participant into a racing human.
+     * An administrator cannot turn an unready or offline lobby participant into a racing human. Like a countdown that
+     * runs out, the start leaves its entrants entering until the platform confirms each landed ({@link #proposeOnline}).
      */
-    public RoundTransition proposeAdminStart(UUID eventId) { return proposeAdminStart(eventId, false); }
-
-    /** The platform must durably isolate admitted profiles before unlocking their online sessions. */
-    public RoundTransition proposeAdmissionAdminStart(UUID eventId) { return proposeAdminStart(eventId, true); }
-
-    private RoundTransition proposeAdminStart(UUID eventId, boolean admissionPending) {
+    public RoundTransition proposeAdminStart(UUID eventId) {
         RoundSnapshot before = capture();
         requirePhase(before, RoundPhase.WAITING, RoundPhase.COUNTDOWN);
         if (readyOnline(before.participants()) == 0) {
             throw new IllegalStateException("At least one online ready lobby participant is required");
         }
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
-        startReady(players, admissionPending);
+        startReady(players);
         // Skipping the wait before anyone races changes no race time, so the record stays as trusted as before.
         return proposal(eventId, "ADMIN_START", before, RoundPhase.RUNNING, 0,
                 players, null, false);
@@ -1414,23 +1402,20 @@ public final class RoundEngine {
     }
 
     /**
-     * The platform's once-a-second tick in full. {@code eligible}, when the server guards the assembly circle, holds the
-     * participants verified inside it; {@code null} without such a guard. {@code attendedTotems} holds the drop tokens of
-     * loose totems the platform found someone near ({@link TotemExpiry#attendRadius}); unregistered tokens are ignored.
-     */
-    public RoundTransition proposeAdmissionTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems) {
-        return proposeTick(eventId, true, eligible, Objects.requireNonNull(attendedTotems));
-    }
-
-
-    /**
      * Event type of a tick on which at least one loose totem returned to the witch; the returned tokens are those
      * registered before and not after, and the stock grew by as many.
      */
     public static final String TOTEM_RETURN = "TOTEM_RETURN";
 
-    private RoundTransition proposeTick(UUID eventId, boolean admissionPending, java.util.Set<UUID> eligible,
-            java.util.Set<UUID> attendedTotems) {
+    /**
+     * The platform's once-a-second tick in full. {@code eligible}, when the server guards the assembly circle, holds the
+     * participants verified inside it; {@code null} without such a guard. {@code attendedTotems} holds the drop tokens of
+     * loose totems the platform found someone near ({@link TotemExpiry#attendRadius}); unregistered tokens are ignored.
+     * A countdown that runs out here leaves its entrants entering until the platform confirms each landed
+     * ({@link #proposeOnline}), so the time spent finding a spot and teleporting does not count.
+     */
+    public RoundTransition proposeTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems) {
+        Objects.requireNonNull(attendedTotems);
         RoundSnapshot before = capture();
         RoundPhase phase = before.phase();
         long remaining = before.remainingPhaseNanos();
@@ -1446,7 +1431,7 @@ public final class RoundEngine {
                 players.replaceAll((id, p) -> p.withReady(false));
             } else if (remaining == 0) {
                 phase = RoundPhase.RUNNING;
-                startReady(players, admissionPending);
+                startReady(players);
             }
         } else if (phase == RoundPhase.RESCUE && remaining == 0) {
             return failureProposal(eventId, "TICK", before, players, hasHuman(players) ? "HUMANS_OFFLINE" : "RESCUE_EXPIRED");
@@ -1743,9 +1728,9 @@ public final class RoundEngine {
         }
     }
 
-    private static void startReady(Map<UUID, Participant> players, boolean admissionPending) {
+    private static void startReady(Map<UUID, Participant> players) {
         players.replaceAll((id, p) -> p.ready() && p.online() && p.role() == ParticipantRole.LOBBY
-                ? admissionPending ? p.start(0).awaitingAdmission() : p.start(0)
+                ? p.start(0).awaitingAdmission()
                 : p.withReady(false));
     }
 

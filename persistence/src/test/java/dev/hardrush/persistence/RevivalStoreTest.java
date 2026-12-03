@@ -103,7 +103,7 @@ class RevivalStoreTest {
             UUID human = ALICE, monster = BOB;
             for (int cycle = 0; cycle < 20; cycle++) {
                 fixture.clock.millis(45_000);
-                fixture.commit(fixture.engine.proposeTick(UUID.randomUUID()));
+                fixture.commit(fixture.engine.proposeTick(UUID.randomUUID(), null, Set.of()));
                 Participant attacker = fixture.player(monster);
                 if (attacker.monsterRole() != MonsterRole.SKELETON) {
                     fixture.commit(fixture.engine.proposeMonsterRole(UUID.randomUUID(), fixture.round(), monster,
@@ -197,7 +197,7 @@ class RevivalStoreTest {
             fixture.commit(TestJoins.admit(fixture.engine, newcomer, "Newcomer"));
             fixture.commit(TestJoins.landed(fixture.engine, newcomer, "Newcomer"));
             fixture.clock.millis(45_000);
-            fixture.commit(fixture.engine.proposeTick(UUID.randomUUID()));
+            fixture.commit(fixture.engine.proposeTick(UUID.randomUUID(), null, Set.of()));
             var bob = fixture.player(BOB);
             fixture.commit(fixture.engine.proposeMonsterDeploy(UUID.randomUUID(), fixture.round(), BOB,
                     bob.lifeSequence(), bob.monsterDeploymentSequence()));
@@ -284,7 +284,9 @@ class RevivalStoreTest {
             commit(TestJoins.ready(engine, ALICE, "Alice"));
             commit(TestJoins.ready(engine, BOB, "Bob"));
             clock.millis(30_000);
-            commit(engine.proposeTick(UUID.randomUUID()));
+            commit(engine.proposeTick(UUID.randomUUID(), null, Set.of()));
+            commit(TestJoins.landed(engine, ALICE, "Alice"));
+            commit(TestJoins.landed(engine, BOB, "Bob"));
         }
         void commit(RoundTransition transition) throws Exception {
             assertEquals(CommitResult.APPLIED, store.commit(write(transition)));

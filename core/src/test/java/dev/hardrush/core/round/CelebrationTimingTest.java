@@ -30,7 +30,7 @@ class CelebrationTimingTest {
                 assertEquals(rules, engine.view().rules());
                 assertEquals(rules.fingerprint(), engine.view().rules().fingerprint());
                 clock.millis(duration[1]);
-                apply(engine, engine.proposeTick(UUID.randomUUID()));
+                apply(engine, TestTicks.tick(engine));
                 assertEquals(RoundPhase.ROTATING, engine.view().phase());
             }
         }
@@ -46,10 +46,10 @@ class CelebrationTimingTest {
             // No intervening ticks: elapsed real time still consumes the timer even with no online humans.
             clock.millis(89_999);
             assertEquals(1, engine.view().remainingPhaseMillis());
-            apply(engine, engine.proposeTick(UUID.randomUUID()));
+            apply(engine, TestTicks.tick(engine));
             assertEquals(RoundPhase.CELEBRATING, engine.view().phase());
             clock.millis(1);
-            apply(engine, engine.proposeTick(UUID.randomUUID()));
+            apply(engine, TestTicks.tick(engine));
             assertEquals(RoundPhase.ROTATING, engine.view().phase());
             assertEquals(7_654, engine.view().challengeMillis());
             assertEquals(COMPLETED, engine.view().result());
@@ -65,7 +65,7 @@ class CelebrationTimingTest {
         apply(engine, terminal);
         assertEquals(78_000, engine.view().remainingPhaseMillis());
         clock.millis(78_000);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.ROTATING, engine.view().phase());
         assertEquals(7_654, engine.view().challengeMillis());
     }
@@ -81,7 +81,8 @@ class CelebrationTimingTest {
         apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
         apply(engine, TestJoins.ready(engine, HUMAN, "Human"));
         clock.millis(rules.startCountdownMillis());
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
+        TestJoins.landAll(engine, t -> apply(engine, t));
         return engine;
     }
 

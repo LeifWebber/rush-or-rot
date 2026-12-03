@@ -117,11 +117,11 @@ class AdminAdjustmentTest {
         assertEquals(5_000, rescue.view().remainingPhaseMillis());
         assertTrue(rescue.view().timingUncertain());
         accept(rescue, rescue.proposeAdminPhaseTimer(UUID.randomUUID(), round, 0));
-        accept(rescue, rescue.proposeTick(UUID.randomUUID()));
+        accept(rescue, TestTicks.tick(rescue));
         assertEquals(RoundPhase.SETTLING, rescue.view().phase());
         // The result display can be cut short too.
         accept(rescue, rescue.proposeAdminPhaseTimer(UUID.randomUUID(), round, 0));
-        accept(rescue, rescue.proposeTick(UUID.randomUUID()));
+        accept(rescue, TestTicks.tick(rescue));
         assertEquals(RoundPhase.ROTATING, rescue.view().phase());
     }
 
@@ -131,7 +131,7 @@ class AdminAdjustmentTest {
         accept(engine, TestJoins.ready(engine, human, "Human"));
         accept(engine, engine.proposeAdminPhaseTimer(UUID.randomUUID(), round, 0));
         assertFalse(engine.view().timingUncertain());
-        accept(engine, engine.proposeTick(UUID.randomUUID()));
+        accept(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
     }
 
