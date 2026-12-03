@@ -17,7 +17,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityAttachment;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
@@ -121,13 +120,15 @@ public final class SafeDeployment {
     /**
      * {@code landing} is {@code null} until something is found. {@code position} is the landing's feet (a burrow's
      * floor). For a burrow or breach, {@code above}: through the quarry's ceiling rather than a wall beside it;
-     * {@code crawlway}: into a passage one block high. Both are {@code false} for every other landing. {@code mounted}:
-     * the landing was chosen to hold the hunter's mount and its rider ({@link Search#mount}); only then may the hunter
-     * land as a rider, or bring its mount along. A hunter that would ride but finds no room for the mount lands on
-     * foot, and this is {@code false}.
+     * {@code crawlway}: into a passage one block high. Both are {@code false} for every other landing. {@code horseman}:
+     * the rider form the landing was chosen to hold, its mount and its riders ({@link Search#cavalry}), as the spot's
+     * own site decides it; only then may the hunter land as a rider, or bring its mount along. A hunter that would
+     * ride but finds no room for the mount lands on foot, and this is {@code null}.
      */
     public record Result(Status status, Vec3 position, int candidates, Landing landing, boolean above, boolean crawlway,
-                         boolean mounted) {
+                         dev.hardrush.monster.MonsterForm horseman) {
+        /** Whether the landing holds the hunter's horse: see {@code horseman}. */
+        public boolean mounted() { return horseman != null; }
         public boolean fallback() { return landing == Landing.FALLBACK; }
         public boolean submerged() { return landing == Landing.SEA; }
         /** A pocket to hollow out at departure, announced by silverfish, where companions do not follow. */
@@ -261,11 +262,11 @@ public final class SafeDeployment {
      * sea, breach or near landing is taken the moment its strategy completes; only the far fallback waits until the
      * search is five seconds old.
      * <p>
-     * A hunter that would land on a mount ({@link #mount}) first looks only for room for the mount and its rider, with
-     * the walk and near landings (no breach: a horse digs nowhere), or under water. When that finds nothing, the same
-     * sweep goes on, in a tick of its own, with every strategy for a hunter on foot, which then lands as no rider. A
-     * landing that holds the mount always wins over one on foot: the foot stages only run once the mount's found none,
-     * and at five seconds the horse's closest walkable spot answers before the foot's.
+     * A hunter that would land on a mount ({@link #cavalry}) first looks only for room for the mount and its riders,
+     * with the walk and near landings (no breach: a horse digs nowhere), or under water. When that finds nothing, the
+     * same sweep goes on, in a tick of its own, with every strategy for a hunter on foot, which then lands as no rider.
+     * A landing that holds the mount always wins over one on foot: the foot stages only run once the mount's found
+     * none, and at five seconds the horse's closest walkable spot answers before the foot's.
      */
     public static final class Search {
         private final ServerLevel level;
@@ -318,7 +319,7 @@ public final class SafeDeployment {
         }
         /**
          * {@code retrack}: the landing is a retrack's, so the body it lands as, and with it whether a horse must fit
-         * there too ({@link #mount}), follows {@link MonsterHabitat#retrack} rather than a sortie's rule.
+         * there too ({@link #cavalry}), follows {@link MonsterHabitat#retrack} rather than a sortie's rule.
          */
         public Search(ServerLevel level, ServerPlayer player, MonsterRole kind, Quarry quarry, List<Vec3> humans,
                       RandomGenerator random, LongSupplier clock, long startedNanos, long waitNanos, boolean retrack) {
@@ -340,8 +341,8 @@ public final class SafeDeployment {
             near = new NearLanding(level, player);
         }
         public Result result() {
-            return found == null ? new Result(status, null, candidates, null, false, false, false)
-                    : new Result(status, found.point, candidates, found.landing, found.above, found.crawlway, found.mount != null);
+            return found == null ? new Result(status, null, candidates, null, false, false, null)
+                    : new Result(status, found.point, candidates, found.landing, found.above, found.crawlway, found.horseman);
         }
         public long started() { return started; }
         /**
@@ -363,7 +364,7 @@ public final class SafeDeployment {
             if (tickStarted - started >= wait) { status = Status.FAILED; return result(); }
             // The previous sweep's closest spot answers at exactly five seconds, without another full sweep.
             if (tickStarted - started >= FALLBACK_AFTER_NANOS && lastClosest != null && !quarry.atSea()) {
-                if (walk.revalidate(lastClosest, quarry.position(), humans, lastClosest.mount)) return found(lastClosest, walk);
+                if (walk.revalidate(lastClosest, quarry.position(), humans, lastClosest.horseman)) return found(lastClosest, walk);
                 lastClosest = null;
             }
             if (sweep == null) {
@@ -386,7 +387,7 @@ public final class SafeDeployment {
          */
         public boolean revalidate(Vec3 currentTarget, List<Vec3> currentHumans) {
             if (status != Status.FOUND) return false;
-            return foundBy.revalidate(found, currentTarget, currentHumans, found.mount);
+            return foundBy.revalidate(found, currentTarget, currentHumans, found.horseman);
         }
         public boolean revalidate() { return revalidate(quarry.position(), humans); }
         /** {@link #revalidate(Vec3, List)} against the live quarry as it is now: where it stands, and whether it rides. */
@@ -396,16 +397,27 @@ public final class SafeDeployment {
         }
 
         /**
-         * The mount the hunter would land on beside {@code quarry}, so the landing must hold it and its rider; null when it
-         * lands on foot. The very rule its landing applies ({@link MonsterRoles#landingMount}), asked of a landing at the
-         * quarry's feet, under water out at sea and dry elsewhere: whether a rider comes out depends on the quarry, the
-         * role, the form and the dimension only, never on the biome or the sky of the exact spot. Around a quarry whose
-         * own chunk is not loaded nothing is judged at all, and the site is not read there either.
+         * The rider form the hunter would land as at each spot beside {@code quarry}, so a landing there must hold its
+         * mount and riders; null at a spot where it lands on foot. The very rule its landing applies
+         * ({@link MonsterRoles#landingHorseman}), asked of the spot's own site, under water out at sea and dry elsewhere:
+         * which rider comes out may hang on the spot's biome and sky (a husk horseman's camel husk in the open desert, a
+         * zombie horseman's zombie horse elsewhere), so the room a landing is judged for is always the one it lands with.
+         * Null as a whole when no spot around the quarry can make a rider ({@link MonsterHabitat.Site#widest}): the sweep
+         * is on foot from the start. Around a quarry whose own chunk is not loaded nothing is judged at all, and no spot
+         * in a chunk not loaded is read either. Each spot is judged once per sweep.
          */
-        EntityType<?> mount(Quarry quarry) {
+        java.util.function.Function<Vec3, dev.hardrush.monster.MonsterForm> cavalry(Quarry quarry) {
             var feet = BlockPos.containing(quarry.position());
             if (level.getChunkSource().getChunkNow(feet.getX() >> 4, feet.getZ() >> 4) == null) return null;
-            return MonsterRoles.landingMount(player, kind, MonsterHabitat.at(level, feet, quarry.atSea(), quarry.travel()), retrack);
+            boolean submerged = quarry.atSea();
+            var travel = quarry.travel();
+            if (MonsterRoles.landingHorseman(player, kind, MonsterHabitat.at(level, feet, submerged, travel).widest(), retrack) == null)
+                return null;
+            var judged = new java.util.HashMap<BlockPos, java.util.Optional<dev.hardrush.monster.MonsterForm>>();
+            return point -> judged.computeIfAbsent(BlockPos.containing(point), spot ->
+                    level.getChunkSource().getChunkNow(spot.getX() >> 4, spot.getZ() >> 4) == null ? java.util.Optional.empty()
+                            : java.util.Optional.ofNullable(MonsterRoles.landingHorseman(player, kind,
+                                    MonsterHabitat.at(level, spot, submerged, travel), retrack))).orElse(null);
         }
 
         /**
@@ -446,25 +458,25 @@ public final class SafeDeployment {
         private void begin(long now) {
             sweepStarted = now; best = null; bestBy = null; closest = null; afoot = false;
             sweep = new Sweep(level, player, kind, quarry, humans, random, clock, walker, () -> candidates++, walkedLastSweep,
-                    mount(quarry));
+                    cavalry(quarry));
             stages = sweep.quarry.atSea() ? List.of(sea) : List.of(walk, breach, near);
             stage = 0; begun = false;
         }
 
         /** The current stage judged its last candidate: take its landing, or move on to the next stage that applies. */
         private Result completed(LandingStrategy strategy) {
-            // Each landing remembers the mount it was judged to hold, if any: that is how it is judged again.
-            if (strategy.best() != null) { best = strategy.best(); best.mount = sweep.mount; bestBy = strategy; }
+            // Each landing remembers the rider it was judged to hold, if any: that is how it is judged again.
+            if (strategy.best() != null) { best = strategy.best(); best.horseman = sweep.horseman(best.point); bestBy = strategy; }
             // The horse's closest spot, when it has one, stays ahead of the foot's.
             if (strategy == walk && closest == null) {
                 closest = walk.closest();
-                if (closest != null) closest.mount = sweep.mount;
+                if (closest != null) closest.horseman = sweep.horseman(closest.point);
             }
             if (best == null) {
                 while (++stage < stages.size()) {
                     if (stages.get(stage).applies(sweep)) { begun = false; return result(); }
                 }
-                if (sweep.mount != null) {
+                if (sweep.mounted()) {
                     // No room for the mount anywhere: the same sweep, on foot, in a tick of its own.
                     sweep = sweep.afoot();
                     afoot = true; stage = 0; begun = false;
@@ -534,20 +546,25 @@ public final class SafeDeployment {
 
     /** Terrain admission only: vanilla ground semantics, relaxed to other physically supported floors.
      * Uses the real player's current body, never the visual monster's larger spawn box. */
-    public static boolean canDeployAt(ServerLevel level, ServerPlayer player, Vec3 point) { return canDeployAt(level, player, point, null); }
+    public static boolean canDeployAt(ServerLevel level, ServerPlayer player, Vec3 point) {
+        // The actual body, but never shorter than standing: a crouching hunter must be able to stand up there.
+        var actual = player.getBoundingBox().move(point.subtract(player.position()));
+        double standing = player.getDimensions(net.minecraft.world.entity.Pose.STANDING).height();
+        return canDeployAt(level, player, point, actual.setMaxY(Math.max(actual.maxY, actual.minY + standing)));
+    }
 
     /**
-     * {@link #canDeployAt(ServerLevel, ServerPlayer, Vec3)} for a hunter that lands on a horse of type {@code mount}
-     * (null: on foot): the room the horse takes, and above it its rider, standing up in the saddle.
+     * {@link #canDeployAt(ServerLevel, ServerPlayer, Vec3)} for a hunter that lands as {@code horseman} (null: on foot):
+     * the room its mount takes, and above it its rider, standing up in the saddle, and its pillion rider, if any.
      */
-    public static boolean canDeployAt(ServerLevel level, ServerPlayer player, Vec3 point, EntityType<?> mount) {
-        AABB body;
-        if (mount == null) {
-            // The actual body, but never shorter than standing: a crouching hunter must be able to stand up there.
-            var actual = player.getBoundingBox().move(point.subtract(player.position()));
-            double standing = player.getDimensions(net.minecraft.world.entity.Pose.STANDING).height();
-            body = actual.setMaxY(Math.max(actual.maxY, actual.minY + standing)).deflate(EPSILON);
-        } else body = mounted(player, mount, point).deflate(EPSILON);
+    public static boolean canDeployAt(ServerLevel level, ServerPlayer player, Vec3 point, dev.hardrush.monster.MonsterForm horseman) {
+        if (horseman == null) return canDeployAt(level, player, point);
+        return canDeployAt(level, player, point, mounted(player, horseman, point));
+    }
+
+    /** The terrain admission of {@link #canDeployAt(ServerLevel, ServerPlayer, Vec3)} for {@code room}, standing at {@code point}. */
+    private static boolean canDeployAt(ServerLevel level, ServerPlayer player, Vec3 point, AABB room) {
+        var body = room.deflate(EPSILON);
         var support = body.expandTowards(0, -1, 0);
         // Guard every column the body/support queries can read; never load a missing chunk.
         if (!loaded(level, support) || !level.getWorldBorder().isWithinBounds(BlockPos.containing(point))
@@ -573,30 +590,45 @@ public final class SafeDeployment {
     }
 
     /**
-     * A horse of type {@code mount} standing at {@code point} with the player in its saddle: the horse's own box, as
-     * wide as the horse, up to the top of the rider. The rider sits where vanilla puts a passenger
-     * ({@code Entity.positionRider}): the horse's passenger point less the player's vehicle point, a standing player's
-     * height above that.
+     * {@code horseman}'s {@linkplain dev.hardrush.monster.MonsterForm#mount mount} standing at {@code point} with the
+     * player in its saddle and its {@linkplain dev.hardrush.monster.MonsterForm#pillion pillion rider}, if any, behind:
+     * the horse's own box, as wide as the horse, up to the top of the higher rider. A rider sits where vanilla puts a
+     * passenger ({@code Entity.positionRider}): the horse's passenger point less the rider's vehicle point, the rider's
+     * standing height above that. The pillion sits {@linkplain dev.hardrush.monster.MonsterForm#pillionOffset its
+     * offset} behind the middle; which way the mount faces is only known once it lands, so the box reaches that far out
+     * on every side.
      */
-    static AABB mounted(ServerPlayer player, EntityType<?> mount, Vec3 point) {
-        var horse = mount.getDimensions();
-        var rider = player.getDimensions(Pose.STANDING);
-        double seat = horse.attachments().get(EntityAttachment.PASSENGER, 0, 0).y
-                - rider.attachments().get(EntityAttachment.VEHICLE, 0, 0).y;
-        return horse.makeBoundingBox(point).setMaxY(point.y + Math.max(horse.height(), seat + rider.height()));
+    static AABB mounted(ServerPlayer player, dev.hardrush.monster.MonsterForm horseman, Vec3 point) {
+        var horse = horseman.mount().getDimensions();
+        var pillion = horseman.pillion();
+        double seat = horse.attachments().get(EntityAttachment.PASSENGER, 0, 0).y;
+        double top = Math.max(horse.height(), seat + riding(player.getDimensions(Pose.STANDING)));
+        var box = horse.makeBoundingBox(point);
+        if (pillion != null) {
+            var behind = pillion.getDimensions();
+            top = Math.max(top, seat + riding(behind));
+            double beyond = horseman.pillionOffset() + behind.width() / 2 - horse.width() / 2;
+            if (beyond > 0) box = box.inflate(beyond, 0, beyond);
+        }
+        return box.setMaxY(point.y + top);
+    }
+
+    /** How far a seated rider of these dimensions reaches above the seat: its height over its own vehicle point. */
+    private static double riding(net.minecraft.world.entity.EntityDimensions rider) {
+        return rider.height() - rider.attachments().get(EntityAttachment.VEHICLE, 0, 0).y;
     }
 
     /** A standing body wholly under water with {@link #SEA_COVER} more blocks of water overhead; no solid or entity in the way. */
     public static boolean canSubmergeAt(ServerLevel level, ServerPlayer player, Vec3 point) { return canSubmergeAt(level, player, point, null); }
 
     /**
-     * {@link #canSubmergeAt(ServerLevel, ServerPlayer, Vec3)} for a hunter that lands on a mount of type {@code mount}
-     * (null: on foot): the mount's room and its rider's above it ({@link #mounted}), all of it under water.
+     * {@link #canSubmergeAt(ServerLevel, ServerPlayer, Vec3)} for a hunter that lands as {@code rider} (null: on foot):
+     * the mount's room and its rider's above it ({@link #mounted}), all of it under water.
      */
-    public static boolean canSubmergeAt(ServerLevel level, ServerPlayer player, Vec3 point, EntityType<?> mount) {
+    public static boolean canSubmergeAt(ServerLevel level, ServerPlayer player, Vec3 point, dev.hardrush.monster.MonsterForm rider) {
         double standing = player.getDimensions(net.minecraft.world.entity.Pose.STANDING).height();
-        var body = (mount == null ? new AABB(point.x - .3, point.y, point.z - .3, point.x + .3, point.y + standing, point.z + .3)
-                : mounted(player, mount, point)).deflate(EPSILON);
+        var body = (rider == null ? new AABB(point.x - .3, point.y, point.z - .3, point.x + .3, point.y + standing, point.z + .3)
+                : mounted(player, rider, point)).deflate(EPSILON);
         var covered = body.setMaxY(Math.floor(body.maxY) + SEA_COVER + .5);
         if (!loaded(level, covered) || !level.getWorldBorder().isWithinBounds(BlockPos.containing(point))
                 || !level.noBlockCollision(player, body) || !level.noEntityCollision(player, body)) return false;

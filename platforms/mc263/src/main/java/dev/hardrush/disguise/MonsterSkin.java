@@ -188,8 +188,9 @@ public final class MonsterSkin {
 
     /**
      * The key of the pinned skin {@code kind} wears. A rider without one of its own wears its body's, as it is that
-     * body (docs/plan/骑兵形态.md §2): a drowned rider a drowned's. A form still without one wears its role's base
-     * form's, as one whose skin waits for a signed upload (see monster-skins.json) does until then rather than failing.
+     * body (docs/plan/骑兵形态.md §2): a husk horseman a husk's, a drowned rider a drowned's. A form still without one
+     * wears its role's base form's, as one whose skin waits for a signed upload (see monster-skins.json) does until then
+     * rather than failing.
      */
     static String key(String kind) {
         if (SKINS.containsKey(kind)) return kind;

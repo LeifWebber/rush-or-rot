@@ -23,10 +23,10 @@ final class Candidate {
     /** A breach into a passage one block high, where the quarry lies prone. */
     boolean crawlway;
     /**
-     * The mount this landing was judged to hold with its rider ({@link Sweep#mount}), and is judged again with; null
-     * for a landing on foot. Set by the search when it takes the landing.
+     * The horseman the hunter lands as here ({@link Sweep#horseman}), whose mount and riders this landing was judged to
+     * hold and is judged again with; null for a landing on foot. Set by the search when it takes the landing.
      */
-    net.minecraft.world.entity.EntityType<?> mount;
+    dev.hardrush.monster.MonsterForm horseman;
     double score;
     /** How far a partial path stopped short of the quarry; only meaningful for the closest walk. */
     double gap;

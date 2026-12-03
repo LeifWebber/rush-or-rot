@@ -184,9 +184,10 @@ public final class MonsterBox {
     /**
      * The native rider of {@code form}'s kind on its mount, placed at the landing but not yet in the level, as vanilla
      * only makes them where they spawn naturally: a zombie horse carrying a grown zombie with an iron spear
-     * (ZombieHorse.finalizeSpawn), or a zombie nautilus carrying a grown drowned with a trident (Drowned.finalizeSpawn).
-     * The box's 僵尸骑兵 and a squad egg's ({@link MonsterCompanions}) alike. Neither mount is tamed nor saddled: the
-     * rider steers it as a native one does.
+     * (ZombieHorse.finalizeSpawn), a camel husk carrying a grown husk with an iron spear and a parched behind
+     * (Husk.finalizeSpawn), or a zombie nautilus carrying a grown drowned with a trident (Drowned.finalizeSpawn).
+     * The box's 僵尸骑兵 and a squad egg's ({@link MonsterCompanions}) alike. No mount is tamed nor saddled: the
+     * rider in front steers it as a native one does.
      */
     static Mob squad(ServerPlayer player, MonsterCompanions.Landing landing, MonsterForm form) {
         if (form.squad() == null) throw new IllegalArgumentException("No squad for " + form);
@@ -196,9 +197,12 @@ public final class MonsterBox {
                 new net.minecraft.world.entity.AgeableMob.AgeableMobGroupData(false));
         if (mount == null) return null;
         if (mount instanceof net.minecraft.world.entity.AgeableMob ageable) ageable.setAge(0);
+        // Explicit group data: a grown rider, and no chicken (Zombie) or camel (Husk: not a natural spawn) of its own.
         var rider = rider(player.level(), mount, form.type, new Zombie.ZombieGroupData(false, false));
         var weapon = form.gear != null && !form.gear.worn() ? form.gear.item().get().getItem() : null;
         if (rider != null && weapon != null) rider.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(weapon));
+        // Seated after the rider, so the rider in front steers (Mob.getControllingPassenger, CamelHusk.isMobControlled).
+        if (form.pillion() != null) rider(player.level(), mount, form.pillion(), null);
         return mount;
     }
 

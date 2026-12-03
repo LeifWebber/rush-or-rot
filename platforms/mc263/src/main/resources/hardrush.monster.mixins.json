@@ -21,6 +21,7 @@
     "SummonTargetMixin",
     "MonsterMountInventoryMixin",
     "MonsterMountDaylightMixin",
+    "MonsterMountReinsMixin",
     "ai.NearestSpeciesTargetMixin",
     "ai.SpeciesAttackerReferenceMixin",
     "ai.SpeciesAvoidanceMixin",

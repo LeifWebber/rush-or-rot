@@ -132,8 +132,9 @@ public final class MonsterCompanions {
 
     static final String BABY_EGG = "baby_egg", ADULT_EGG = "adult_egg";
     /**
-     * A zombie-line rider's squad egg (docs/plan/骑兵形态.md §6, docs/plan/溺尸骑兵.md §4): a zombie horse carrying a
-     * zombie with an iron spear, or a zombie nautilus carrying a drowned with a trident ({@link MonsterForm#squad}).
+     * A zombie-line rider's squad egg (docs/plan/骑兵形态.md §6, §7, docs/plan/溺尸骑兵.md §4): a zombie horse carrying a
+     * zombie with an iron spear, a camel husk carrying a husk with an iron spear and a parched behind, or a zombie
+     * nautilus carrying a drowned with a trident ({@link MonsterForm#squad}).
      */
     static final String HORSEMAN_EGG = "horseman_egg";
     /** A hatched drowned gets a trident one time in this many, besides vanilla's own spawn-equipment roll. */
@@ -478,8 +479,7 @@ public final class MonsterCompanions {
     }
 
     public static void clearOwner(ServerPlayer player) {
-        // The horseman's own mount by reference: it may sit in a section that tracks no entities yet, outside LOADED.
-        MonsterMounts.dismiss(player);
+        MonsterMounts.disband(player);
         for (Mob mob : companions(player.level().getServer())) if (player.getUUID().equals(owner(mob))) dismiss(mob);
     }
     private static List<Mob> companions(MinecraftServer server) {
@@ -498,7 +498,7 @@ public final class MonsterCompanions {
             else if (canTravel(mob) && farBehind(mob, owner) && !((ServerLevel) mob.level()).isPositionEntityTicking(mob.blockPosition())) catchUp(mob, owner);
         }
     }
-    private static void dismiss(Mob mob) {
+    static void dismiss(Mob mob) {
         mob.entityTags().add(DISMISSING);
         mob.setTarget(null); mob.getNavigation().stop(); mob.setNoAi(true);
         if (!mob.isDeadOrDying()) {
