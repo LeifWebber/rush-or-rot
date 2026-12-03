@@ -85,7 +85,7 @@ public final class TotemSaveGameTest {
         if (!Boolean.getBoolean(TestProperties.TOTEM_SAVE)) { test.succeed(); return; }
         var f = new Fixture(test);
         TestTeardown.atEnd(test, f::close);
-        var h = new Harness(f);
+        var h = new Harness(test, f);
         harness = h;
         TestTeardown.atEnd(test, () -> {
             harness = null;
@@ -364,6 +364,7 @@ public final class TotemSaveGameTest {
 
     /** A real session on its own SQLite file, wired to the totem, projection and combat runtimes as production does. */
     private static final class Harness {
+        final GameTestHelper test;
         final Fixture f;
         final UUID round = UUID.randomUUID();
         final RulesConfig rules = RulesConfig.defaults();
@@ -379,8 +380,9 @@ public final class TotemSaveGameTest {
         java.nio.file.Path directory;
         RoundSession session;
         Difficulty difficulty;
+        dev.hardrush.combat.MonsterCombatRuntime.Scope monsterCombat;
 
-        Harness(Fixture f) { this.f = f; }
+        Harness(GameTestHelper test, Fixture f) { this.test = test; this.f = f; }
 
         void open(Map<UUID, Participant> players) {
             try {
@@ -449,12 +451,13 @@ public final class TotemSaveGameTest {
                 }
             });
             // The deployed monster's model may only hit within its own running round.
-            dev.hardrush.combat.MonsterCombatRuntime.configure(server, new dev.hardrush.combat.MonsterCombatRuntime.Access() {
+            monsterCombat = dev.hardrush.gametest.RuntimeFixtures.monsterCombat(server, new dev.hardrush.combat.MonsterCombatRuntime.Access() {
                 @Override public Optional<RoundSnapshot> snapshot() { return session.snapshot(); }
                 @Override public boolean competitionLocked() { return session.competitionLocked(); }
                 @Override public boolean formalLevel(ServerLevel level) { return level == f.level; }
             });
-            CombatRuntime.configure(server, new CombatRuntime.RoundAccess() {
+            // Held across the sequence's steps; the test's end restores the binding it replaced.
+            RuntimeFixtures.hold(test, RuntimeFixtures.combatBlows(server, new CombatRuntime.RoundAccess() {
                 @Override public Optional<UUID> roundOf(ServerLevel level) { return level == f.level ? Optional.of(round) : Optional.empty(); }
                 @Override public Optional<CombatActor> actor(UUID roundId, UUID playerId) {
                     return session.snapshot().filter(r -> r.roundId().equals(roundId)).map(r -> r.participants().get(playerId))
@@ -465,7 +468,7 @@ public final class TotemSaveGameTest {
                 @Override public void playerDamaged(ServerLevel level, ServerPlayer victim, CombatOrigin origin, float actualDamage) {
                     coins.add(actualDamage);
                 }
-            }, (event, blow) -> session.captureLethalEvidence(event));
+            }, (event, blow) -> session.captureLethalEvidence(event)));
         }
 
         /** {@code RoundRuntime}'s capture of a human's death, minus the profile hold; nothing is captured while locked. */
@@ -482,8 +485,7 @@ public final class TotemSaveGameTest {
             TotemSave.unconfigure(f.server);
             TotemDrops.unconfigure(f.server);
             RevivalTotems.unconfigure(f.server);
-            CombatRuntime.unconfigure(f.server);
-            dev.hardrush.combat.MonsterCombatRuntime.unconfigure(f.server);
+            if (monsterCombat != null) monsterCombat.close();
             if (difficulty != null) f.server.setDifficulty(difficulty, true);
             try { if (session != null) session.close(); }
             catch (Exception error) { throw new IllegalStateException(error); }

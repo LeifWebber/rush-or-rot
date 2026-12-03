@@ -24,12 +24,49 @@ public final class MonsterCombatRuntime {
         boolean formalLevel(ServerLevel level);
     }
     public interface Scope extends AutoCloseable { @Override void close(); }
+    /** A bound round as one query sees it: the access that answers for it and the snapshot read from it. */
+    private record Bound(Access access, RoundSnapshot round) {}
+    /** The server's own round, as {@link #configure} binds it. */
     private static final Map<MinecraftServer, Access> BINDINGS = new IdentityHashMap<>();
+    /** Further rounds {@link #bind}s hold beside the server's own, newest first. */
+    private static final Map<MinecraftServer, Deque<Access>> BESIDE = new IdentityHashMap<>();
     private static final ThreadLocal<Deque<Entity>> SOURCES = ThreadLocal.withInitial(ArrayDeque::new);
     private MonsterCombatRuntime() {}
 
     public static void configure(MinecraftServer server, Access access) { BINDINGS.put(server, Objects.requireNonNull(access)); }
     public static void unconfigure(MinecraftServer server) { BINDINGS.remove(server); }
+    /**
+     * Binds a further round beside the server's own until the scope closes. Every query is asked of the round it
+     * concerns (the one listing the acting player, or the one a frozen source was stamped in), never of "the" round,
+     * so isolated rounds held side by side, such as GameTests running together on one server, cannot see or replace
+     * each other. A server's own round is always bound with {@link #configure}; this is for isolated fixtures.
+     */
+    public static Scope bind(MinecraftServer server, Access access) {
+        Objects.requireNonNull(access);
+        BESIDE.computeIfAbsent(server, ignored -> new ArrayDeque<>()).push(access);
+        return () -> {
+            var beside = BESIDE.get(server);
+            if (beside == null || !beside.removeFirstOccurrence(access)) return;
+            if (beside.isEmpty()) BESIDE.remove(server);
+        };
+    }
+    /** Bound rounds, the ones held beside the server's own first. */
+    private static List<Bound> rounds(MinecraftServer server) {
+        var bound = new ArrayList<Bound>();
+        var beside = BESIDE.get(server);
+        if (beside != null) for (var access : beside) access.snapshot().ifPresent(round -> bound.add(new Bound(access, round)));
+        var own = BINDINGS.get(server);
+        if (own != null) own.snapshot().ifPresent(round -> bound.add(new Bound(own, round)));
+        return bound;
+    }
+    /** The bound round {@code roundId}. */
+    private static Optional<Bound> round(MinecraftServer server, UUID roundId) {
+        return rounds(server).stream().filter(bound -> bound.round().roundId().equals(roundId)).findFirst();
+    }
+    /** The bound round that lists {@code playerId}. */
+    private static Optional<Bound> roundOf(MinecraftServer server, UUID playerId) {
+        return rounds(server).stream().filter(bound -> bound.round().participants().containsKey(playerId)).findFirst();
+    }
 
     public static Optional<FrozenMonsterSource> source(Entity entity) {
         var stamped = entity instanceof MonsterSourceHolder holder ? holder.hardrush$monsterSource()
@@ -45,15 +82,12 @@ public final class MonsterCombatRuntime {
     }
     /** {@code playerId} as the bound round records it now, if that round is still {@code roundId}. */
     public static Optional<dev.hardrush.core.round.Participant> participant(net.minecraft.server.MinecraftServer server, UUID roundId, UUID playerId) {
-        var access = BINDINGS.get(server);
-        return (access == null ? Optional.<RoundSnapshot>empty() : access.snapshot())
-                .filter(round -> round.roundId().equals(roundId)).map(round -> round.participants().get(playerId));
+        return round(server, roundId).map(bound -> bound.round().participants().get(playerId));
     }
     /** Called on the native model, each child and each arrow before it enters the world. */
     public static void stampSource(Entity entity, ServerPlayer owner) {
         if (!(entity instanceof MonsterSourceHolder holder)) return;
-        var access = BINDINGS.get(owner.level().getServer());
-        var round = access == null ? null : access.snapshot().orElse(null);
+        var round = roundOf(owner.level().getServer(), owner.getUUID()).map(Bound::round).orElse(null);
         var actor = round == null ? null : round.participants().get(owner.getUUID());
         if (actor == null || !actor.role().isMonster()) return; // Isolated development fixtures retain their own scope.
         // A celebration body may still fight, but never seals a combat origin: nothing it does is attributed.
@@ -77,9 +111,10 @@ public final class MonsterCombatRuntime {
      * out of the race for good: whether a hit lands is judged again at the hit ({@link #rejectMonster}).
      */
     public static Optional<CombatOrigin> formalOrigin(Entity entity, ServerPlayer owner, AttackKind kind) {
-        var access = BINDINGS.get(owner.level().getServer());
-        var round = access == null ? null : access.snapshot().orElse(null);
-        var actor = round == null ? null : round.participants().get(owner.getUUID());
+        var bound = roundOf(owner.level().getServer(), owner.getUUID()).orElse(null);
+        if (bound == null) return Optional.empty();
+        var access = bound.access(); var round = bound.round();
+        var actor = round.participants().get(owner.getUUID());
         if (actor == null || actor.role() != ParticipantRole.MONSTER_DEPLOYED || actor.monsterDeploymentSequence() <= 0
                 || !actor.online() || !owner.isAlive()
                 || !live(round) || access.competitionLocked() || !access.formalLevel(owner.level())
@@ -135,8 +170,7 @@ public final class MonsterCombatRuntime {
     /** Ordinary native Player.attack must never bypass the monster model's range, cooldown and attributes. */
     public static boolean formalMonsterPlayer(Entity entity) {
         if (!(entity instanceof ServerPlayer player)) return false;
-        var access = BINDINGS.get(player.level().getServer());
-        return access != null && access.snapshot().map(r -> r.participants().get(player.getUUID()))
+        return roundOf(player.level().getServer(), player.getUUID()).map(bound -> bound.round().participants().get(player.getUUID()))
                 .filter(p -> p.role().isMonster()).isPresent();
     }
     public static boolean reject(Entity entity, Entity target) { return reject(entity, target, false); }
@@ -165,10 +199,10 @@ public final class MonsterCombatRuntime {
                 && !dev.hardrush.monster.MonsterCompanions.allowedTarget(entity, target)) return true;
         if (frozen == null) return formalMonsterPlayer(entity); // Only the stamped native model may attack.
         if (!(target.level() instanceof ServerLevel level) || entity.level() != level) return true;
-        var access = BINDINGS.get(level.getServer());
-        var round = access == null ? null : access.snapshot().orElse(null);
-        if (!frozen.admitted() || round == null || !round.roundId().equals(frozen.roundId())
-                || !live(round) || access.competitionLocked() || !access.formalLevel(level)) return true;
+        var bound = round(level.getServer(), frozen.roundId()).orElse(null);
+        if (!frozen.admitted() || bound == null) return true;
+        var access = bound.access(); var round = bound.round();
+        if (!live(round) || access.competitionLocked() || !access.formalLevel(level)) return true;
         if (target instanceof net.minecraft.world.entity.Mob mob) {
             return mob instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon
                     || dev.hardrush.monster.MonsterRoles.isNativeBody(mob)

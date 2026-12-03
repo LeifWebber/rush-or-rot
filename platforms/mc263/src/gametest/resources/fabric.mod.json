@@ -107,7 +107,8 @@
       "dev.hardrush.lobby.workshop.LobbyPackBuildGameTest",
       "dev.hardrush.lobby.workshop.DefaultLobbyEditGameTest",
       "dev.hardrush.gametest.TestClientsGameTest",
-      "dev.hardrush.gametest.GameTestHarnessGameTest"
+      "dev.hardrush.gametest.GameTestHarnessGameTest",
+      "dev.hardrush.gametest.RuntimeFixturesGameTest"
     ],
     "fabric-client-gametest": [
       "dev.hardrush.gametest.HardRushClientGameTest"

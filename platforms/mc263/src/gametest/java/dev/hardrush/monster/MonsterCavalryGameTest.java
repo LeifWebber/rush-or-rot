@@ -1029,32 +1029,19 @@ public final class MonsterCavalryGameTest {
         return count;
     }
 
-    /** The one formal round this class's fixtures fight in, while any of them does; see {@link #formalCombat}. */
-    private static final UUID FORMAL_ROUND = UUID.randomUUID();
-    private static final Map<UUID, Participant> FORMAL_PARTICIPANTS = new HashMap<>();
-    private static MonsterCombatRuntime.Scope formalBinding;
-
-    /**
-     * Enters {@code monster} and {@code human} into a running formal round until the scope closes. MonsterCombatRuntime
-     * binds one round per server, and tests of this class run side by side: each opening its own round would replace
-     * the other's, and a companion would then find its human outside the round. So they share one, and the binding is
-     * lifted with the last of them.
-     */
+    /** Enters {@code monster} and {@code human} into a running formal round of their own until the scope closes. */
     private static MonsterCombatRuntime.Scope formalCombat(ServerPlayer monster, ServerPlayer human) {
-        var level = monster.level();
-        for (var player : List.of(monster, human)) FORMAL_PARTICIPANTS.put(player.getUUID(), new Participant(player.getUUID(),
+        var level = monster.level(); var round = UUID.randomUUID();
+        var participants = new HashMap<UUID, Participant>();
+        for (var player : List.of(monster, human)) participants.put(player.getUUID(), new Participant(player.getUUID(),
                 player.getGameProfile().name(), player == monster ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
                 true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 1));
-        if (formalBinding == null) formalBinding = RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
-            public Optional<RoundSnapshot> snapshot() { return Optional.of(new RoundSnapshot(FORMAL_ROUND, 1, 42, 0, RulesConfig.defaults(),
-                    RoundPhase.RUNNING, PauseReason.NONE, 0, 0, Map.copyOf(FORMAL_PARTICIPANTS), false, false, null)); }
+        return RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
+            public Optional<RoundSnapshot> snapshot() { return Optional.of(new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(),
+                    RoundPhase.RUNNING, PauseReason.NONE, 0, 0, participants, false, false, null)); }
             public boolean competitionLocked() { return false; }
             public boolean formalLevel(ServerLevel candidate) { return candidate == level; }
         });
-        return () -> {
-            FORMAL_PARTICIPANTS.remove(monster.getUUID()); FORMAL_PARTICIPANTS.remove(human.getUUID());
-            if (FORMAL_PARTICIPANTS.isEmpty() && formalBinding != null) { formalBinding.close(); formalBinding = null; }
-        };
     }
 
     private static boolean hasSpear(ServerPlayer p) {

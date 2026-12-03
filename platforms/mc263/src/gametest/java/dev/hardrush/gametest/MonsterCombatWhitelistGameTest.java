@@ -37,6 +37,29 @@ import net.minecraft.world.phys.Vec3;
 /** Monster combat native server hooks; no client, screenshots or computer use. */
 public final class MonsterCombatWhitelistGameTest {
     @GameTest(maxTicks=200)
+    public void roundsHeldSideBySideAnswerOnlyForTheirOwnAndCloseInAnyOrder(GameTestHelper test) {
+        // Tests running together on one server each hold a formal round across ticks; none may replace another's.
+        // Closing early inside is safe: a round closes once, and the resources only make sure nothing outlives the test.
+        try (var a = new Fixture(test); var b = new Fixture(test); var first = a.formal(); var second = b.formal()) {
+            var modelA = a.model(); var modelB = b.model();
+            test.assertTrue(MonsterCombatRuntime.source(modelA).orElseThrow().roundId().equals(a.round)
+                    && MonsterCombatRuntime.source(modelB).orElseThrow().roundId().equals(b.round), "Each body is stamped in its own round");
+            test.assertFalse(MonsterCombatRuntime.reject(modelA, a.human), "The earlier round still fights after a later one opens");
+            test.assertFalse(MonsterCombatRuntime.reject(modelB, b.human), "The later round fights");
+            test.assertTrue(MonsterCombatRuntime.reject(modelA, b.human), "A body never reaches a human of another round");
+            test.assertTrue(MonsterCombatRuntime.formalMonsterPlayer(a.owner), "An open round lists its monsters");
+            first.close();
+            test.assertTrue(MonsterCombatRuntime.reject(modelA, a.human), "A closed round no longer admits its bodies");
+            test.assertFalse(MonsterCombatRuntime.formalMonsterPlayer(a.owner), "A closed round no longer lists its monsters");
+            test.assertFalse(MonsterCombatRuntime.reject(modelB, b.human), "Closing the earlier round leaves the later one bound");
+            second.close();
+            test.assertTrue(MonsterCombatRuntime.reject(modelB, b.human), "Nothing is left bound once both close");
+            modelA.discard(); modelB.discard();
+        }
+        test.succeed();
+    }
+
+    @GameTest(maxTicks=200)
     public void aBodyStampedInTheRescueFightsThereAndOnceTheRaceRunsAgain(GameTestHelper test) {
         try (var f = new Fixture(test); var ignored = f.install()) {
             // A model rebound (a conversion, a portal) or a companion hatched in the rescue is stamped then, once.
@@ -269,12 +292,16 @@ public final class MonsterCombatWhitelistGameTest {
             return new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(), phase,
                     rescue ? PauseReason.RESCUE : PauseReason.NONE, 0, rescue ? 30_000_000_000L : 0, participants, false, false, null);
         }
-        MonsterCombatRuntime.Scope install() {
-            var combat = dev.hardrush.gametest.RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
+        /** This fixture's formal round alone, without protection or combat evidence. */
+        MonsterCombatRuntime.Scope formal() {
+            return dev.hardrush.gametest.RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
                 public Optional<RoundSnapshot> snapshot() { return Optional.of(Fixture.this.snapshot()); }
                 public boolean competitionLocked() { return locked; }
                 public boolean formalLevel(ServerLevel candidate) { return candidate == level; }
             });
+        }
+        MonsterCombatRuntime.Scope install() {
+            var combat = formal();
             var protection = dev.hardrush.gametest.RuntimeFixtures.protection(level.getServer(), candidate -> candidate == level && protectedTarget);
             var evidence = dev.hardrush.gametest.RuntimeFixtures.combat(level.getServer(), new CombatRuntime.RoundAccess() {
                 public Optional<UUID> roundOf(ServerLevel candidate) { return candidate == level ? Optional.of(round) : Optional.empty(); }
