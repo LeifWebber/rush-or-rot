@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "dev.hardrush.permission.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "CommandSourceStackAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

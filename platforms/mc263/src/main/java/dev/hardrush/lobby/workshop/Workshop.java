@@ -6,6 +6,7 @@ import dev.hardrush.lobby.pack.LobbyInstall;
 import dev.hardrush.lobby.pack.LobbyStorage;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.notice.StatusBars;
+import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.world.LobbyDimension;
 import dev.hardrush.world.LobbyWorld;
@@ -55,6 +56,8 @@ public final class Workshop {
     public static final Vec3 DEFAULT_ENTRY = new Vec3(0.5, 65, 0.5);
     /** The smallest build range the toolbox shrinks to. */
     public static final int MIN_DIAMETER = 16;
+    /** Why a greyed button or a refused action is not for this player. */
+    static final String NEEDS_BUILDER = "需要建设者权限", NEEDS_ADMIN = "需要工坊管理员权限";
 
     /** How a new draft starts (design 11.1, 19). */
     public sealed interface Seed {
@@ -62,7 +65,7 @@ public final class Workshop {
         record Blank() implements Seed {}
         /** A {@code .hrlobby} in the pack library, by file name. */
         record Pack(String fileName) implements Seed {}
-        /** An entry of {@code hardrush/workshop/import}, by name: a save or a building file (4-level operators). */
+        /** An entry of {@code hardrush/workshop/import}, by name: a save or a building file (workshop administrators). */
         record Import(String name) implements Seed {}
     }
 
@@ -138,13 +141,13 @@ public final class Workshop {
     public static Optional<Workshop> get(MinecraftServer server) { return Optional.ofNullable(SERVICES.get(server)); }
 
     /**
-     * {@code /hardrush lobby} for 2-level operators: the workshop menu, in the lobby or inside a draft. Players reach the
+     * {@code /hardrush lobby} for builders: the workshop menu, in the lobby or inside a draft. Players reach the
      * same menu through the camp's {@link WorkshopTable}; the command stays for consoles and scripts.
      */
     public static void registerCommands() {
         net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(Commands.literal("hardrush").then(Commands.literal("lobby")
-                        .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                        .requires(HardRushPermissions.requireWorkshopBuilder())
                         .executes(context -> {
                             var player = context.getSource().getPlayerOrException();
                             var workshop = SERVICES.get(context.getSource().getServer());
@@ -161,13 +164,6 @@ public final class Workshop {
     }
 
     // ---- Queries -------------------------------------------------------------------------------------------------
-
-    public static boolean gamemaster(ServerPlayer player) {
-        return Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(player.createCommandSourceStack());
-    }
-    public static boolean owner(ServerPlayer player) {
-        return Commands.hasPermission(Commands.LEVEL_OWNERS).test(player.createCommandSourceStack());
-    }
 
     /** Drafts by id; empty until the startup listing is read. */
     public Collection<Draft> drafts() { return List.copyOf(drafts.values()); }
@@ -237,7 +233,7 @@ public final class Workshop {
     public static Optional<String> leaveReason(ServerPlayer player) {
         var server = player.level().getServer();
         if (dev.hardrush.storage.FullCheckpointRuntime.saving(server)) return Optional.of("正在保存比赛进度");
-        if (!gamemaster(player)) return Optional.of("你已没有建造权限");
+        if (!HardRushPermissions.isWorkshopBuilder(player)) return Optional.of("你已没有建造权限");
         var refusal = dev.hardrush.round.RoundRuntime.buildingRefusal(player);
         if (refusal.isPresent()) return refusal;
         var workshop = SERVICES.get(server);
@@ -251,13 +247,13 @@ public final class Workshop {
 
     public boolean openMenu(ServerPlayer player) {
         // The first look at an empty workshop starts the default draft from the lobby everybody knows (design 11.1).
-        if (loaded() && drafts.isEmpty() && gamemaster(player)) create(player, new Seed.CurrentLobby());
+        if (loaded() && drafts.isEmpty() && HardRushPermissions.isWorkshopBuilder(player)) create(player, new Seed.CurrentLobby());
         return WorkshopMenu.open(this, player);
     }
 
     /** Starts a new draft; returns why it cannot. */
     public Optional<String> create(ServerPlayer actor, Seed seed) {
-        if (!gamemaster(actor)) return Optional.of("需要 2 级管理员权限");
+        if (!HardRushPermissions.isWorkshopBuilder(actor)) return Optional.of(NEEDS_BUILDER);
         if (!loaded()) return Optional.of(failure != null ? "工坊读取出错，请查看日志" : "工坊正在读取，稍等片刻");
         if (drafts.size() >= MAX_DRAFTS) return Optional.of("草稿已满 " + MAX_DRAFTS + " 个，先删除一个");
         var id = nextId();
@@ -287,8 +283,8 @@ public final class Workshop {
                 loader = DraftImport.pack(LobbyInstall.Source.file(file), HardRushProperties.lobbyMaxSize());
             }
             case Seed.Import imported -> {
-                // Reading arbitrary files the owner put on disk is 4-level (design 19).
-                if (!owner(actor)) return Optional.of("从存档或建筑文件新建需要 4 级管理员权限");
+                // Reading arbitrary files the owner put on disk is for workshop administrators (design 19).
+                if (!HardRushPermissions.isWorkshopAdmin(actor)) return Optional.of("从存档或建筑文件新建" + NEEDS_ADMIN);
                 var entry = importFolder.find(imported.name()).orElse(null);
                 if (entry == null) return Optional.of("import 目录里没有 " + imported.name());
                 name = displayName(entry.name());
@@ -312,7 +308,7 @@ public final class Workshop {
         var draft = drafts.get(id);
         if (draft == null) return Optional.of("草稿不存在了");
         if (draft.state() != Draft.State.READY) return Optional.of("草稿还在导入，稍等片刻");
-        if (!gamemaster(player)) return Optional.of("需要 2 级管理员权限");
+        if (!HardRushPermissions.isWorkshopBuilder(player)) return Optional.of(NEEDS_BUILDER);
         if (profiles.buildingLevel(player).isPresent()) return Optional.of("你已经在工坊里了，先离开当前草稿");
         var refusal = dev.hardrush.round.RoundRuntime.buildingRefusal(player);
         if (refusal.isPresent()) return refusal;
@@ -335,9 +331,9 @@ public final class Workshop {
         if (reason != null) Notices.personal(player, reason);
     }
 
-    /** Deletes a draft (4-level operators); its builders go back first. Returns why it cannot. */
+    /** Deletes a draft (workshop administrators); its builders go back first. Returns why it cannot. */
     public Optional<String> delete(ServerPlayer actor, String id) {
-        if (!owner(actor)) return Optional.of("需要 4 级管理员权限");
+        if (!HardRushPermissions.isWorkshopAdmin(actor)) return Optional.of(NEEDS_ADMIN);
         var draft = drafts.get(id);
         if (draft == null) return Optional.of("草稿不存在了");
         for (var builder : builders(id)) leave(builder, "草稿 " + Notices.key(draft.name()) + " 已被删除 · 已回到营地");
@@ -347,11 +343,11 @@ public final class Workshop {
     }
 
     /**
-     * Renames a draft (2-level operators); its next publish carries the new name as the pack name. A blank name keeps
+     * Renames a draft (builders); its next publish carries the new name as the pack name. A blank name keeps
      * the old one. Returns why it cannot.
      */
     public Optional<String> rename(ServerPlayer actor, String id, String name) {
-        if (!gamemaster(actor)) return Optional.of("需要 2 级管理员权限");
+        if (!HardRushPermissions.isWorkshopBuilder(actor)) return Optional.of(NEEDS_BUILDER);
         var draft = drafts.get(id);
         if (draft == null) return Optional.of("草稿不存在了");
         var stripped = name.strip();
@@ -433,12 +429,12 @@ public final class Workshop {
 
     /**
      * Pastes a building file from the import folder into the builder's draft (design 19.2): centred horizontally on
-     * them, bottom face at their feet, air never overwriting anything. 2-level; no undo, the menu asks first.
+     * them, bottom face at their feet, air never overwriting anything. Builders; no undo, the menu asks first.
      */
     public Optional<String> paste(ServerPlayer player, String name) {
         var draft = buildingIn(player).orElse(null);
         if (draft == null || !PlayerProfiles.building(player)) return Optional.of("只能在工坊里贴入");
-        if (!gamemaster(player)) return Optional.of("需要 2 级管理员权限");
+        if (!HardRushPermissions.isWorkshopBuilder(player)) return Optional.of(NEEDS_BUILDER);
         if (pastes.containsKey(draft.id())) return Optional.of("这个草稿正在贴入另一个建筑");
         if (publishing(draft.id())) return Optional.of(PUBLISHING);
         var entry = importFolder.find(name).filter(e -> e.kind() == ImportFolder.Kind.STRUCTURE).orElse(null);
@@ -467,9 +463,9 @@ public final class Workshop {
         return job != null && job.stage() != PublishJob.Stage.DONE && job.stage() != PublishJob.Stage.FAILED;
     }
 
-    /** Starts publishing a draft (4-level operators); returns why it cannot. */
+    /** Starts publishing a draft (workshop administrators); returns why it cannot. */
     public Optional<String> publish(ServerPlayer actor, String id) {
-        if (!owner(actor)) return Optional.of("需要 4 级管理员权限");
+        if (!HardRushPermissions.isWorkshopAdmin(actor)) return Optional.of(NEEDS_ADMIN);
         var draft = drafts.get(id);
         if (draft == null) return Optional.of("草稿不存在了");
         if (draft.state() != Draft.State.READY) return Optional.of("草稿还在导入，稍等片刻");
@@ -487,13 +483,13 @@ public final class Workshop {
     /** The publisher strikes a participant from the authors, or puts them back. */
     public void toggleAuthor(ServerPlayer actor, String id, UUID participant) {
         var job = publishes.get(id);
-        if (job == null || job.stage() != PublishJob.Stage.CONFIRM || !owner(actor)) return;
+        if (job == null || job.stage() != PublishJob.Stage.CONFIRM || !HardRushPermissions.isWorkshopAdmin(actor)) return;
         if (!job.excluded.remove(participant)) job.excluded.add(participant);
     }
 
     /** Writes the pack once the publisher confirmed the authors. */
     public Optional<String> confirmPublish(ServerPlayer actor, String id) {
-        if (!owner(actor)) return Optional.of("需要 4 级管理员权限");
+        if (!HardRushPermissions.isWorkshopAdmin(actor)) return Optional.of(NEEDS_ADMIN);
         var job = publishes.get(id);
         var draft = drafts.get(id);
         if (job == null || draft == null || job.stage() != PublishJob.Stage.CONFIRM) return Optional.of("没有等待确认的发布");
@@ -770,7 +766,7 @@ public final class Workshop {
             try { storage.write(draft); }
             catch (IOException e) {
                 LOGGER.error("保存草稿 {} 失败", draft.id(), e);
-                server.execute(() -> Notices.operators(server, "保存草稿 " + draft.id() + " 失败：" + e.getMessage()));
+                server.execute(() -> Notices.workshopAdmins(server, "保存草稿 " + draft.id() + " 失败：" + e.getMessage()));
             }
         });
     }

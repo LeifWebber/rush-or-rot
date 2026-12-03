@@ -1,5 +1,6 @@
 package dev.hardrush.development;
 
+import dev.hardrush.permission.HardRushPermissions;
 import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.hardrush.disguise.MonsterDisguise;
@@ -40,7 +41,7 @@ public final class HardRushDevelopment implements ModInitializer {
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(Commands.literal("hardrushdev")
-                        .requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+                        .requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
                         .executes(context -> reply(context.getSource(),
                                 "HardRush 开发工具：角色行为与世界诊断。命令：status、world create <seed>、world enter <player> <overworld|nether|end>、disguise <player> <zombie|skeleton|creeper>、skill <player>、clear <player>。disguise 进入真实角色；appearance 仅供外观诊断，不改变玩法身份。"))
                         .then(Commands.literal("status").executes(context ->

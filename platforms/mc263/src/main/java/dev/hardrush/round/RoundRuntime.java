@@ -114,6 +114,8 @@ public final class RoundRuntime {
         initialized = true;
         dev.hardrush.participation.ParticipationControl.registerCommands();
         dev.hardrush.lobby.workshop.Workshop.registerCommands();
+        dev.hardrush.permission.WorkshopRosters.initialize();
+        dev.hardrush.permission.WorkshopRosterCommands.register();
         dev.hardrush.world.RoundWorldRouting.registerFormalOverworld(RoundRuntime::formalOverworld);
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             if (!HardRushProperties.competitionEnabled()) return;
@@ -124,6 +126,7 @@ public final class RoundRuntime {
                     lobby::holdingLevel, () -> lobby.ready() ? lobby.scatteredLanding(dev.hardrush.core.lobby.plan.Landing.CENTRAL).position() : lobby.holdingSpawn());
             PlayerProfiles.install(server, profiles);
             PROFILES.put(server, profiles);
+            dev.hardrush.permission.WorkshopRosters.configure(server);
             dev.hardrush.lobby.workshop.Workshop.configure(server, profiles);
             ADMITTED.put(server, new java.util.HashMap<>());
             LATE_ENTRANTS.put(server, new java.util.HashMap<>());
@@ -521,6 +524,7 @@ public final class RoundRuntime {
             catch (Exception error) { session.adapterFailure("在线恢复停服屏障失败", error); }
             session.prepareStop();
             dev.hardrush.lobby.workshop.Workshop.stop(server);
+            dev.hardrush.permission.WorkshopRosters.stop(server);
             CelebrationRuntime.prepareStop(server);
             LobbyRuntime.prepareStop(server);
             var profiles = PROFILES.get(server);

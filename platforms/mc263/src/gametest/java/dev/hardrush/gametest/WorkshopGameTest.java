@@ -1,6 +1,8 @@
 package dev.hardrush.gametest;
 
 import dev.hardrush.core.lobby.plan.Landing;
+import dev.hardrush.core.lobby.workshop.WorkshopRoster;
+import dev.hardrush.permission.WorkshopRosters;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerTags;
 import dev.hardrush.core.round.RoundPhase;
@@ -70,9 +72,21 @@ public final class WorkshopGameTest {
                     test.assertTrue(workshop(f).drafts().isEmpty(), "A fresh world has no drafts");
                     test.assertTrue(workshop(f).enter(f.b.player, "draft1").isPresent(), "Nothing to enter yet");
                     test.assertValueEqual(tables(f.a.player), 0, "No workshop table without the permission");
+                    // A keeps 2 levels for vanilla commands in the draft; the workshop itself needs the builder role.
                     op(f, f.a, PermissionLevel.GAMEMASTERS);
                 })
-                .thenWaitUntil(() -> f.await(tables(f.a.player) == 1, "A 2-level operator in camp is handed the workshop table"))
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    test.assertValueEqual(tables(f.a.player), 0, "A 2-level operator alone is no builder and carries no workshop table");
+                    packet(f.a.player, "hardrush lobby");
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    test.assertFalse(ButtonMenu.isMenu(f.a.player), "A 2-level operator alone cannot open the workshop");
+                    test.assertTrue(workshop(f).drafts().isEmpty(), "…nor start the first draft");
+                    grant(f, f.a, WorkshopRoster.Role.BUILDER);
+                })
+                .thenWaitUntil(() -> f.await(tables(f.a.player) == 1, "A builder in camp is handed the workshop table"))
                 .thenExecute(() -> {
                     test.assertValueEqual(tables(f.b.player), 0, "Others carry no workshop table");
                     var inventory = f.a.player.getInventory();
@@ -84,7 +98,7 @@ public final class WorkshopGameTest {
                 })
                 .thenIdle(2)
                 .thenExecute(() -> {
-                    test.assertTrue(ButtonMenu.isMenu(f.a.player), "Right-clicking the workshop table opens the workshop chest for a 2-level operator in camp");
+                    test.assertTrue(ButtonMenu.isMenu(f.a.player), "Right-clicking the workshop table opens the workshop chest for a builder in camp");
                     test.assertValueEqual(tables(f.a.player), 1, "…and the table stays");
                     test.assertValueEqual(workshop(f).drafts().size(), 1, "The first look at an empty workshop starts a draft from the current lobby");
                     f.a.player.closeContainer();
@@ -92,13 +106,13 @@ public final class WorkshopGameTest {
                 })
                 .thenIdle(2)
                 .thenExecute(() -> {
-                    test.assertFalse(ButtonMenu.isMenu(f.b.player), "Non-operators cannot open the workshop");
+                    test.assertFalse(ButtonMenu.isMenu(f.b.player), "Players who are no builders cannot open the workshop");
                     test.assertValueEqual(workshop(f).enter(f.b.player, "draft1").orElse(""), "草稿还在导入，稍等片刻", "An importing draft cannot be entered");
                 })
                 .thenWaitUntil(() -> f.await(ready(f, "draft1"), "Draft from the current lobby imported"))
                 .thenExecute(() -> {
                     // Renaming goes through the real packets of a sealed camp body: the anvil must pass the network gates.
-                    test.assertTrue(PlayerProfiles.sealed(f.a.player), "An operator in camp is a sealed body");
+                    test.assertTrue(PlayerProfiles.sealed(f.a.player), "A builder in camp is a sealed body");
                     s.name = workshop(f).draft("draft1").orElseThrow().name();
                     s.tags = f.a.player.getInventory().countItem(Items.NAME_TAG);
                     packet(f.a.player, "hardrush lobby");
@@ -150,17 +164,17 @@ public final class WorkshopGameTest {
                 .thenWaitUntil(() -> f.await(ready(f, "draft2"), "Blank draft built"))
                 .thenExecute(() -> {
                     test.assertTrue(workshop(f).level("draft2").orElseThrow().getBlockState(new BlockPos(0, 64, 0)).is(Blocks.STONE), "Blank drafts have a stone pad");
-                    // Non-operators and prepared participants stay out (design 11.2).
-                    test.assertValueEqual(workshop(f).enter(f.b.player, "draft1").orElse(""), "需要 2 级管理员权限", "Non-operators cannot build");
-                    op(f, f.b, PermissionLevel.GAMEMASTERS);
+                    // Players who are no builders and prepared participants stay out (design 11.2).
+                    test.assertValueEqual(workshop(f).enter(f.b.player, "draft1").orElse(""), "需要建设者权限", "Players who are no builders cannot build");
+                    grant(f, f.b, WorkshopRoster.Role.BUILDER);
                     f.place(f.b, Landing.RESTORE_READY);
                 })
-                .thenWaitUntil(() -> f.await(f.ready(f.b) && f.idle(), "Operator B prepares"))
+                .thenWaitUntil(() -> f.await(f.ready(f.b) && f.idle(), "Builder B prepares"))
                 .thenExecute(() -> {
                     test.assertValueEqual(workshop(f).enter(f.b.player, "draft1").orElse(""), "你已准备参赛，先走出集结区", "A prepared participant cannot build");
                     f.place(f.b, Landing.CENTRAL);
                 })
-                .thenWaitUntil(() -> f.await(!f.ready(f.b) && f.idle(), "Operator B steps out"))
+                .thenWaitUntil(() -> f.await(!f.ready(f.b) && f.idle(), "Builder B steps out"))
                 .thenExecute(() -> {
                     // A camp-acquired item and a wounded, hungry, experienced body: none of it is in the sealed suspension.
                     f.a.player.getInventory().setItem(3, new ItemStack(Items.PAPER, 5));
@@ -264,6 +278,7 @@ public final class WorkshopGameTest {
                 });
         WorkshopToolSteps.run(test, f, sequence);
         WorkshopManifestSteps.run(test, f, sequence);
+        WorkshopPermissionSteps.run(test, f, sequence);
         sequence.thenExecute(() -> f.a.disconnect());
         f.a.login(sequence);
         sequence.thenExecute(() -> {
@@ -308,14 +323,14 @@ public final class WorkshopGameTest {
                         && !PlayerProfiles.building(f.a.player) && f.idle(), "The challenge starts and the builder goes back"))
                 .thenExecute(() -> {
                     test.assertTrue(LobbyWorld.isLobby((ServerLevel) f.a.player.level()), "Sent back to camp");
-                    test.assertValueEqual(tables(f.b.player), 0, "A 2-level operator entering the challenge leaves the workshop table in camp");
+                    test.assertValueEqual(tables(f.b.player), 0, "A builder entering the challenge leaves the workshop table in camp");
                     s.before.assertSame(test, f.a.player, "body sent back by the challenge");
                     test.assertTrue(workshop(f).draft("draft1").isPresent(), "The draft stays");
                     test.assertTrue(workshop(f).enter(f.a.player, "draft1").isPresent(), "No building while the challenge runs");
-                    // Deleting is 4-level only; the draft's directory goes.
-                    test.assertValueEqual(workshop(f).delete(f.a.player, "draft2").orElse(""), "需要 4 级管理员权限", "2-level operators cannot delete");
+                    // Deleting is for workshop administrators; the draft's directory goes.
+                    test.assertValueEqual(workshop(f).delete(f.a.player, "draft2").orElse(""), "需要工坊管理员权限", "Builders cannot delete");
                     op(f, f.a, PermissionLevel.OWNERS);
-                    test.assertTrue(workshop(f).delete(f.a.player, "draft2").isEmpty(), "4-level operators delete drafts");
+                    test.assertTrue(workshop(f).delete(f.a.player, "draft2").isEmpty(), "4-level operators are workshop administrators and delete drafts");
                     test.assertTrue(workshop(f).draft("draft2").isEmpty(), "Deleted");
                 })
                 .thenWaitUntil(() -> f.await(!java.nio.file.Files.exists(f.server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
@@ -337,7 +352,11 @@ public final class WorkshopGameTest {
                         List<String> advancements, String dimension, int effects) {
         static Body of(ServerPlayer p) {
             var inventory = new ArrayList<ItemStack>();
-            for (int i = 0; i < p.getInventory().getContainerSize(); i++) inventory.add(p.getInventory().getItem(i).copy());
+            // The camp's workshop table is projected for builders, never a possession: a body that lost the role lacks it.
+            for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+                var stack = p.getInventory().getItem(i);
+                inventory.add(dev.hardrush.lobby.workshop.WorkshopTable.is(stack) ? ItemStack.EMPTY : stack.copy());
+            }
             var ender = new ArrayList<ItemStack>();
             for (int i = 0; i < p.getEnderChestInventory().getContainerSize(); i++) ender.add(p.getEnderChestInventory().getItem(i).copy());
             var done = new ArrayList<String>();
@@ -396,8 +415,15 @@ public final class WorkshopGameTest {
     static void op(HumanEntryGameTest.Fixture f, HumanEntryGameTest.Fixture.Peer peer, PermissionLevel level) {
         f.server.getPlayerList().op(new NameAndId(peer.profile), Optional.of(LevelBasedPermissionSet.forLevel(level)), Optional.empty());
     }
+    static void deop(HumanEntryGameTest.Fixture f, HumanEntryGameTest.Fixture.Peer peer) {
+        f.server.getPlayerList().deop(new NameAndId(peer.profile));
+    }
+    /** Puts {@code peer} on the workshop roster as an administrator would. */
+    static void grant(HumanEntryGameTest.Fixture f, HumanEntryGameTest.Fixture.Peer peer, WorkshopRoster.Role role) {
+        WorkshopRosters.set(f.server, role, new NameAndId(peer.profile), true, "gametest");
+    }
     /** A left click on a slot of the open menu, as the native client sends it. */
-    private static void click(ServerPlayer player, int slot) {
+    static void click(ServerPlayer player, int slot) {
         var menu = player.containerMenu;
         player.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(), (short) slot, (byte) 0,
                 ContainerInput.PICKUP, new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));

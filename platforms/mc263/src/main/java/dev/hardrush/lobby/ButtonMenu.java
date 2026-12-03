@@ -21,6 +21,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.component.ResolvableProfile;
 
 /**
  * A vanilla six-row chest of server-owned buttons: a button list, a click callback and a validity check. Every action
@@ -31,14 +32,22 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
     public static final int PAGE_SIZE = 45;
     public static final long BUTTON_COOLDOWN_NANOS = 250_000_000L;
 
-    /** One button; {@code lore} lines appear under the label (a disabled button says why there). */
-    public record Button(Item item, String label, String action, String value, List<String> lore) {
+    /**
+     * One button; {@code lore} lines appear under the label (a disabled button says why there). {@code head}, when not
+     * null, is the profile a {@link Items#PLAYER_HEAD} shows, skin included.
+     */
+    public record Button(Item item, String label, String action, String value, List<String> lore, ResolvableProfile head) {
         public Button {
             Objects.requireNonNull(item); Objects.requireNonNull(label);
             Objects.requireNonNull(action); Objects.requireNonNull(value);
             lore = List.copyOf(lore);
         }
+        public Button(Item item, String label, String action, String value, List<String> lore) { this(item, label, action, value, lore, null); }
         public Button(Item item, String label, String action, String value) { this(item, label, action, value, List.of()); }
+        /** A player's head with their skin. */
+        public static Button head(ResolvableProfile profile, String label, String action, String value, List<String> lore) {
+            return new Button(Items.PLAYER_HEAD, label, action, value, lore, Objects.requireNonNull(profile));
+        }
         /** A greyed-out button that does nothing; {@code reason} tells why. */
         public static Button disabled(String label, String reason) {
             return new Button(Items.STAINED_GLASS_PANE.pick(net.minecraft.world.item.DyeColor.GRAY), label, "info", "", List.of(reason));
@@ -190,7 +199,9 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
             Button button = buttons.get(index);
             int slot = index - start;
             actions.put(slot, button);
-            getContainer().setItem(slot, icon(button.item(), button.label(), button.lore()));
+            var icon = icon(button.item(), button.label(), button.lore());
+            if (button.head() != null) icon.set(DataComponents.PROFILE, button.head());
+            getContainer().setItem(slot, icon);
         }
         if (page > 0) getContainer().setItem(45, icon(Items.ARROW, "上一页", List.of()));
         getContainer().setItem(49, icon(Items.COMPASS, "刷新", List.of()));

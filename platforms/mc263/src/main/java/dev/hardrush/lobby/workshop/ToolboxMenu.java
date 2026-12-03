@@ -104,7 +104,7 @@ final class ToolboxMenu {
             case CHECKLIST -> {
                 var result = workshop.checks().result(draft.id()).orElse(null);
                 if (result == null) out.add(new Button(Items.CLOCK, "正在检查…", "info", ""));
-                else if (result.problems().isEmpty()) out.add(new Button(Items.EMERALD, "附近没有发现问题", "info", "", List.of("可以去草稿页发布（4 级管理员）")));
+                else if (result.problems().isEmpty()) out.add(new Button(Items.EMERALD, "附近没有发现问题", "info", "", List.of("工坊管理员可以去草稿页发布")));
                 else for (int i = 0; i < result.problems().size(); i++) out.add(problem(result.problems().get(i), i));
                 out.add(new Button(Items.ARROW, "返回", "back", ""));
             }
