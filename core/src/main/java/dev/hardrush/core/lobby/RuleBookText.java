@@ -61,7 +61,7 @@ public final class RuleBookText {
             if (MonsterCoins.enabled(rules)) pages.add("怪物币\n\n伤害人类、被人类击杀都能获得怪物币；击杀二星以上的人类，或逼他用掉图腾，还有一笔赏金。\n\n"
                     + "怪物币可以在女巫处购买出击增强。药水出击时自己喝，药水盲盒喝下才揭晓；亡灵喝伤害药水会回血。"
                     + "试炼钥匙可以在宝库开出一次性装备。拿到复生图腾后，女巫改卖复生补给。");
-            if (dev.hardrush.core.round.Bounty.enabled(rules)) pages.add("悬赏\n\n速通推进得越远，悬赏星级越高，击杀怪物玩家也会加一点；每条命重新计算。\n\n"
+            if (dev.hardrush.core.round.Bounty.enabled(rules)) pages.add("悬赏\n\n速通推进得越远，悬赏星级越高；击杀怪物玩家加一点，击杀其他人类按对方星级加分；每条命重新计算。\n"
                     + "星级越高，能同时追他的怪物越多，怪物出击带得越好、三连射冷却越短，打他也越赚：★★★★★ 是 ★☆☆☆☆ 的 " + multiplier(rules)
                     + " 倍；阵亡时，女巫给的启动资金也越多。头戴不祥旗帜的是头号悬赏。");
             if (MonsterWorth.spoilsEnabled(rules)) pages.add("身价\n\n出击时的经验等级就是身价：从 " + (long) value(rules, MonsterWorth.BASE_LEVEL, 10)
