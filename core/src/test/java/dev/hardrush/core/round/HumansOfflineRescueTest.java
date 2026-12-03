@@ -207,7 +207,7 @@ class HumansOfflineRescueTest {
         apply(e, e.proposeParticipationExit(UUID.randomUUID(), round, a, ParticipantRole.HUMAN_ACTIVE, 1, 0, ParticipantRole.DISQUALIFIED));
         assertEquals(RoundPhase.RESCUE, e.view().phase());
         assertFalse(e.view().awaitingReconnect());
-        assertEquals(60_000, e.view().remainingPhaseMillis(), "Capped at the rescue length");
+        assertEquals(RoundEngine.rescueMillis(e.view().rules()), e.view().remainingPhaseMillis(), "Capped at the rescue length");
 
         var late = engine(GameMode.HARDCORE, human(a, true), monster(true, true));
         apply(late, online(late, a, false));

@@ -1682,7 +1682,7 @@ public final class RoundEngine {
 
     /** How long a rescue waits for a revival or a mid-round join after the last human died. */
     public static long rescueMillis(RulesConfig rules) {
-        return rules.combatValues().getOrDefault("round.rescueMillis", 60_000.0).longValue();
+        return rules.combatValues().getOrDefault("round.rescueMillis", 90_000.0).longValue();
     }
 
     /** How long a round waits for its absent humans; rounds stored before this value use the default. */
