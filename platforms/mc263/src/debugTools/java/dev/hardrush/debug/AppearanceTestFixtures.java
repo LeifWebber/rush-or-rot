@@ -1,5 +1,6 @@
 package dev.hardrush.debug;
 
+import dev.hardrush.permission.HardRushPermissions;
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.hardrush.disguise.MonsterDisguise;
@@ -33,7 +34,7 @@ public final class AppearanceTestFixtures implements ModInitializer {
     @Override public void onInitialize() {
         CommandRegistrationCallback.EVENT.register((dispatcher, registry, environment) ->
             dispatcher.register(Commands.literal("hardrushdebug")
-                .requires(Commands.hasPermission(Commands.LEVEL_OWNERS))
+                .requires(HardRushPermissions.require(HardRushPermissions.OP_OWNER))
                 .then(Commands.literal("snapshot")
                     .then(Commands.argument("player", EntityArgument.player())
                         .executes(context -> {

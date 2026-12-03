@@ -16,8 +16,8 @@ import net.minecraft.world.item.Items;
 
 /**
  * The lobby administration chest (design 12), opened from the workshop list: which lobby is live, the pack library,
- * installing a pack, rolling back and cancelling. Level 4 only, checked again on every click. Outcomes reach the
- * operators through {@link Notices} from {@link LobbyAdmin}; the menu only refuses what was not taken.
+ * installing a pack, rolling back and cancelling. Workshop administrators only, checked again on every click. Outcomes
+ * reach them through {@link Notices} from {@link LobbyAdmin}; the menu only refuses what was not taken.
  */
 final class LobbyAdminMenu {
     private enum Page { TOP, LIBRARY, PACK, CONFIRM_INSTALL, CONFIRM_ROLLBACK }
@@ -36,7 +36,7 @@ final class LobbyAdminMenu {
         var view = new View();
         return ButtonMenu.open(player, Component.literal("大厅包库"), workshop.throttle, new ButtonMenu.Spec() {
             @Override public boolean valid(ServerPlayer owner) {
-                return Workshop.get(owner.level().getServer()).orElse(null) == workshop && Workshop.owner(owner);
+                return Workshop.get(owner.level().getServer()).orElse(null) == workshop && dev.hardrush.permission.HardRushPermissions.isWorkshopAdmin(owner);
             }
             @Override public List<Button> buttons(ServerPlayer owner) { return LobbyAdminMenu.buttons(workshop, owner, view); }
             @Override public void act(ServerPlayer owner, Button button) { LobbyAdminMenu.act(workshop, owner, view, button); }
@@ -180,7 +180,7 @@ final class LobbyAdminMenu {
     }
 
     private static void act(Workshop workshop, ServerPlayer player, View view, Button button) {
-        if (!Workshop.owner(player)) { player.closeContainer(); return; }
+        if (!dev.hardrush.permission.HardRushPermissions.isWorkshopAdmin(player)) { player.closeContainer(); return; }
         var server = player.level().getServer();
         switch (button.action()) {
             case "library" -> view.page = Page.LIBRARY;
@@ -208,7 +208,7 @@ final class LobbyAdminMenu {
         }
     }
 
-    /** {@link LobbyAdmin} tells the operators what it took; a refusal only reaches the one who asked. */
+    /** {@link LobbyAdmin} tells the workshop administrators what it took; a refusal only reaches the one who asked. */
     private static void report(ServerPlayer player, LobbyAdmin.Result result) {
         if (!result.accepted()) Notices.refuse(player, result.message());
     }

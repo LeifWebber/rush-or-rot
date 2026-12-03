@@ -21,6 +21,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.component.ResolvableProfile;
 
 /**
  * A vanilla six-row chest of server-owned buttons: a button list, a click callback and a validity check. Every action
@@ -31,18 +32,37 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
     public static final int PAGE_SIZE = 45;
     public static final long BUTTON_COOLDOWN_NANOS = 250_000_000L;
 
-    /** One button; {@code lore} lines appear under the label (a disabled button says why there). */
-    public record Button(Item item, String label, String action, String value, List<String> lore) {
+    /**
+     * One button; {@code lore} lines appear under the label (a disabled button says why there). {@code head}, when not
+     * null, is the profile a {@link Items#PLAYER_HEAD} shows, skin included. {@code glint} gives the icon the enchanted
+     * shimmer, to mark the current choice. {@code shiftAction}, when not null, is what a shift-click (sneak click) on it
+     * does, with the same value; on any other button a shift-click does nothing, as before.
+     */
+    public record Button(Item item, String label, String action, String value, List<String> lore, ResolvableProfile head,
+            boolean glint, String shiftAction) {
         public Button {
             Objects.requireNonNull(item); Objects.requireNonNull(label);
             Objects.requireNonNull(action); Objects.requireNonNull(value);
             lore = List.copyOf(lore);
         }
+        public Button(Item item, String label, String action, String value, List<String> lore) { this(item, label, action, value, lore, null, false, null); }
         public Button(Item item, String label, String action, String value) { this(item, label, action, value, List.of()); }
+        /** A player's head with their skin. */
+        public static Button head(ResolvableProfile profile, String label, String action, String value, List<String> lore) {
+            return new Button(Items.PLAYER_HEAD, label, action, value, lore, Objects.requireNonNull(profile), false, null);
+        }
         /** A greyed-out button that does nothing; {@code reason} tells why. */
         public static Button disabled(String label, String reason) {
             return new Button(Items.STAINED_GLASS_PANE.pick(net.minecraft.world.item.DyeColor.GRAY), label, "info", "", List.of(reason));
         }
+        /** The same button, shimmering when {@code on}. */
+        public Button glowing(boolean on) { return new Button(item, label, action, value, lore, head, on, shiftAction); }
+        /** The same button, doing {@code action} (with the same value) on a shift-click. */
+        public Button onShift(String action) {
+            return new Button(item, label, this.action, value, lore, head, glint, Objects.requireNonNull(action));
+        }
+        /** What {@link Spec#act} is handed for a shift-click: this button with its shift action. */
+        private Button shifted() { return new Button(item, label, shiftAction, value, lore, head, glint, null); }
     }
 
     /** What a menu shows and does. Called on the server thread only. */
@@ -131,17 +151,24 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
             if (owner.containerMenu == this) owner.closeContainer();
             return;
         }
-        if (input != ContainerInput.PICKUP || button < 0 || button > 1 || slot < 0 || slot >= 54) {
+        // A shift-click (QUICK_MOVE) only reaches a button that has a shift action; navigation ignores it.
+        boolean shift = input == ContainerInput.QUICK_MOVE;
+        if (input != ContainerInput.PICKUP && !shift || button < 0 || button > 1 || slot < 0 || slot >= 54) {
             sendAllDataToRemote();
             return;
         }
         Button selected = actions.get(slot);
+        if (shift && (selected == null || selected.shiftAction() == null)) {
+            sendAllDataToRemote();
+            return;
+        }
         if (selected != null) {
+            var chosen = shift ? selected.shifted() : selected;
             // A state/permission change can remove a displayed action before the next periodic rebuild.
             if (!List.copyOf(spec.buttons(owner)).contains(selected)) {
                 rebuild();
-            } else if (throttle.accept(playerId, selected.action() + "\0" + selected.value())) {
-                spec.act(owner, selected);
+            } else if (throttle.accept(playerId, chosen.action() + "\0" + chosen.value())) {
+                spec.act(owner, chosen);
                 if (owner.containerMenu == this && stillValid(owner)) rebuild();
             }
         } else if (slot == 51) {
@@ -190,7 +217,10 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
             Button button = buttons.get(index);
             int slot = index - start;
             actions.put(slot, button);
-            getContainer().setItem(slot, icon(button.item(), button.label(), button.lore()));
+            var icon = icon(button.item(), button.label(), button.lore());
+            if (button.head() != null) icon.set(DataComponents.PROFILE, button.head());
+            if (button.glint()) icon.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+            getContainer().setItem(slot, icon);
         }
         if (page > 0) getContainer().setItem(45, icon(Items.ARROW, "上一页", List.of()));
         getContainer().setItem(49, icon(Items.COMPASS, "刷新", List.of()));

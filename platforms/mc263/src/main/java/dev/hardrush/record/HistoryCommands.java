@@ -1,5 +1,6 @@
 package dev.hardrush.record;
 
+import dev.hardrush.permission.HardRushPermissions;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -38,7 +39,7 @@ public final class HistoryCommands {
                         .then(Commands.argument("page", IntegerArgumentType.integer(1, 10_000))
                                 .executes(context -> participants(context.getSource(), sessions,
                                         StringArgumentType.getString(context, "round"), IntegerArgumentType.getInteger(context, "page"))))))
-            .then(Commands.literal("verify").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+            .then(Commands.literal("verify").requires(HardRushPermissions.require(HardRushPermissions.OP_GAMEMASTER))
                 .then(Commands.argument("round", StringArgumentType.word())
                         .executes(context -> detail(context.getSource(), sessions, StringArgumentType.getString(context, "round"), true))))
             .then(Commands.literal("book")

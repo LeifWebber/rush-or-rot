@@ -29,7 +29,6 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.Commands;
 import net.minecraft.advancements.AdvancementProgress;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
@@ -256,6 +255,20 @@ public final class PlayerProfiles implements AutoCloseable {
     }
 
     /**
+     * Nobody arrives in a workshop draft from another level except the builder {@link #startBuilding} is moving there
+     * (its state is set before that teleport) and real operators of level 2 or more. Anything else that would carry a
+     * player in (an ender pearl summoned with their UUID as owner, a vehicle, a command) is refused, so a draft's
+     * commands never reach a player who is not building there.
+     */
+    public static boolean rejectDraftEntry(ServerPlayer player, ServerLevel destination) {
+        if (!dev.hardrush.world.LobbyDimension.isWorkshop(destination) || player.level() == destination) return false;
+        var service = SERVICES.get(player.level().getServer());
+        var entry = service == null ? null : service.players.get(player.getUUID());
+        if (entry != null && entry.player == player && entry.building && destination.dimension().equals(entry.buildingLevel)) return false;
+        return !dev.hardrush.permission.HardRushPermissions.isRealOp(player, dev.hardrush.permission.HardRushPermissions.OP_GAMEMASTER);
+    }
+
+    /**
      * Turns a verified lobby body into a builder in {@code draft} (design 11.2): the lobby body is kept aside exactly as
      * it is, the player arrives empty-handed in creative flight. False when the body may not build now.
      */
@@ -264,7 +277,7 @@ public final class PlayerProfiles implements AutoCloseable {
         var entry = players.get(player.getUUID());
         if (closed || recoveryPaused || !administrativeBody(this, entry, player) || !verifiedLobbyBody(player)
                 || entry.observing || entry.adminSpectating || entry.building || entry.resume == null
-                || !Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(player.createCommandSourceStack())) return false;
+                || !dev.hardrush.permission.HardRushPermissions.isWorkshopBuilder(player)) return false;
         closeSuspendedContainer(player);
         player.stopUsingItem();
         player.stopRiding();
@@ -288,6 +301,8 @@ public final class PlayerProfiles implements AutoCloseable {
         player.getAbilities().flying = true;
         player.onUpdateAbilities();
         player.inventoryMenu.sendAllDataToRemote();
+        // The draft's 2 levels (WorkshopGrant) follow building(): the client hears of them here.
+        dev.hardrush.permission.DraftCommandScope.resync(player);
         return true;
     }
 
@@ -323,6 +338,8 @@ public final class PlayerProfiles implements AutoCloseable {
         ((ProfileTagged) player).hardrush$generation(entry.target);
         ((ProfileTagged) player).hardrush$isolated(true);
         ((ProfileTagged) player).hardrush$respawnPermitted(false);
+        // Every way out of a draft ends here; the client goes back to the player's real level and command tree.
+        dev.hardrush.permission.DraftCommandScope.resync(player);
     }
 
     private static void clearPossessions(ServerPlayer player) {
@@ -334,7 +351,11 @@ public final class PlayerProfiles implements AutoCloseable {
     /** Loads a sealed lobby body into the entity and stands it in the lobby. */
     private void reloadSuspendedBody(Entry entry, CompoundTag snapshot) {
         var player = entry.player;
+        // load() only adds the snapshot's recipes to the book; forget the live ones first (a builder's creative unlocks),
+        // then tell the client the whole book again, as resetting a profile does.
+        player.resetRecipes(server.getRecipeManager().getRecipes());
         player.load(TagValueInput.create(ProblemReporter.DISCARDING, server.registryAccess(), snapshot.copy()));
+        player.getRecipeBook().sendInitialRecipeBook(player);
         ((ProfileTagged) player).hardrush$clearLoadedProfile();
         restoreAdvancements(player, snapshot);
         moveToLobby(player);
@@ -418,7 +439,7 @@ public final class PlayerProfiles implements AutoCloseable {
     }
 
     public static boolean administrativeCommandAllowed(ServerPlayer player, String command) {
-        if (!Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(player.createCommandSourceStack())
+        if (!dev.hardrush.permission.HardRushPermissions.isRealOp(player, dev.hardrush.permission.HardRushPermissions.OP_GAMEMASTER)
                 || dev.hardrush.storage.FullCheckpointRuntime.saving(player.level().getServer())) return false;
         var service = SERVICES.get(player.level().getServer());
         var entry = service == null ? null : service.players.get(player.getUUID());
@@ -438,7 +459,7 @@ public final class PlayerProfiles implements AutoCloseable {
         // A builder's /gamemode is vanilla's; leaving restores the lobby mode.
         if (entry == null || entry.player != player || entry.building
                 || mode != GameType.SPECTATOR && !entry.adminSpectating) return Optional.empty();
-        if (!Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(source)
+        if (!dev.hardrush.permission.HardRushPermissions.hasReal(source, dev.hardrush.permission.HardRushPermissions.OP_GAMEMASTER)
                 || dev.hardrush.storage.FullCheckpointRuntime.saving(player.level().getServer())) {
             source.sendFailure(Component.literal("当前权限或保存状态不允许切换管理旁观。"));
             return Optional.of(false);
@@ -450,7 +471,7 @@ public final class PlayerProfiles implements AutoCloseable {
                 return Optional.of(false);
             }
             if (dev.hardrush.participation.ParticipationControl.disabled(player.level().getServer(), player.getUUID())
-                    && !Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(player.createCommandSourceStack())) {
+                    && !dev.hardrush.permission.HardRushPermissions.isRealOp(player, dev.hardrush.permission.HardRushPermissions.OP_GAMEMASTER)) {
                 source.sendFailure(Component.literal("已退出或被取消资格的玩家本轮不能观战，下一轮恢复。"));
                 return Optional.of(false);
             }
