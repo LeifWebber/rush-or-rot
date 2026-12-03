@@ -315,6 +315,7 @@ class CreeperUnlockTest {
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
         accept(engine, engine.proposeRevival(UUID.randomUUID(), round, hunter, 1, 0));
         assertEquals(MonsterWallet.EMPTY, hunter(engine).wallet());
+        accept(engine, TestJoins.landed(engine, hunter, "Hunter"));
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
                 List.of(new RoundDeath(hunter, 2, 0, Optional.empty())), null));
         assertEquals(ParticipantRole.MONSTER_LOBBY, hunter(engine).role());

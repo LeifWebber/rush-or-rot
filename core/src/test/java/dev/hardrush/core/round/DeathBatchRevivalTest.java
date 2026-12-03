@@ -227,7 +227,7 @@ class DeathBatchRevivalTest {
 
     @Test void aHumanArrowDropsWhateverLifeItsOwnerIsOnNowAndPaysNoOne() {
         // Only the identity at the shot counts (plan 1.1): the owner's current life or sortie is irrelevant.
-        var owner = human(human, true).addRevivalCharges(1).revive(false);
+        var owner = human(human, true).addRevivalCharges(1).revive().withSession("Human", true);
         for (var actor : List.of(new CombatActor(human, ParticipantRole.HUMAN_ACTIVE, 1, 0),
                 new CombatActor(human, ParticipantRole.HUMAN_ACTIVE, 3, 0),
                 new CombatActor(human, ParticipantRole.HUMAN_ACTIVE, 2, 1))) {
@@ -417,10 +417,10 @@ class DeathBatchRevivalTest {
         assertEquals(RoundEngine.REVIVAL_FIRST, assertThrows(IllegalStateException.class,
                 () -> engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3)).getMessage());
         assertThrows(IllegalStateException.class, () -> engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 4));
-        var pending = engine.proposeAdmissionRevival(UUID.randomUUID(), round, monster, 1, 3);
+        var pending = engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 3);
         assertEquals(ParticipantRole.MONSTER_LOBBY, engine.view().participants().get(monster).role());
         assertTrue(engine.view().participants().get(monster).revivalEntitled());
-        assertThrows(IllegalStateException.class, () -> engine.proposeAdmissionRevival(UUID.randomUUID(), round, monster, 1, 3));
+        assertThrows(IllegalStateException.class, () -> engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 3));
         clock.seconds(75);
         assertThrows(IllegalStateException.class, () -> TestTicks.tick(engine));
         apply(engine, pending);
@@ -475,7 +475,7 @@ class DeathBatchRevivalTest {
     @Test void beforeDeadlineAcceptedRevivalWinsAndLaterTickCannotRaceThePendingWrite() {
         var engine = rescue(true);
         clock.seconds(59);
-        var revival = engine.proposeAdmissionRevival(UUID.randomUUID(), round, monster, 1, 3);
+        var revival = engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 3);
         clock.seconds(5);
         assertThrows(IllegalStateException.class, () -> TestTicks.tick(engine));
         apply(engine, revival);
@@ -507,7 +507,7 @@ class DeathBatchRevivalTest {
     @Test void acceptedRevivalCancelsLiveRescueDeadlineThroughoutItsPendingWrite() {
         var engine = rescue(true);
         clock.seconds(59);
-        var revival = engine.proposeAdmissionRevival(UUID.randomUUID(), round, monster, 1, 3);
+        var revival = engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 3);
         clock.seconds(5);
         assertEquals(RoundPhase.RESCUE, engine.view().phase(), "The public pending view still shows the prior identity");
         assertFalse(engine.rescueExpiredAt(clock.now), "Already accepted revival takes priority over later expiry");
@@ -605,7 +605,7 @@ class DeathBatchRevivalTest {
 
     @Test void failedRevivalWriteRetainsQualificationAndRequiresRecovery() {
         var engine = rescue(true);
-        var revival = engine.proposeAdmissionRevival(UUID.randomUUID(), round, monster, 1, 3);
+        var revival = engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 3);
         assertTrue(engine.reject(revival, "injected SQLite failure"));
         assertEquals(RoundPhase.RECOVERY_REQUIRED, engine.view().phase());
         assertTrue(engine.committed().participants().get(monster).revivalEntitled());

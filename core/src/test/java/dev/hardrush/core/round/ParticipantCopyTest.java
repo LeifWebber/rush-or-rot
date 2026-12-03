@@ -177,28 +177,21 @@ class ParticipantCopyTest {
 
     @Test void reviveStartsANewLifeThatForgetsTheMonsterAndTheShelterWaiver() {
         var supplied = new WitchRecord(true, 3, Map.of(ShopOffer.BONUS_CHEST, 2), false);
-        // Online and admitted at once.
+        // Online: offline and entering until the platform confirms the landing.
         var base = camp();
-        assertChanged(base, base.revive(false), "role", ParticipantRole.HUMAN_ACTIVE, "lifeSequence", 3,
-                "revivalCharges", 1, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
-                "huntLocks", Map.of(), "witch", new WitchRecord(true, 3, Map.of(ShopOffer.BONUS_CHEST, 2), false),
-                "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 3, List.of(HELD)));
-        // Online but waiting for the profile adapter.
-        assertChanged(base, base.revive(true), "role", ParticipantRole.HUMAN_ACTIVE, "online", false, "lifeSequence", 3,
+        assertChanged(base, base.revive(), "role", ParticipantRole.HUMAN_ACTIVE, "online", false, "lifeSequence", 3,
                 "revivalCharges", 1, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
                 "entering", true, "huntLocks", Map.of(), "witch", supplied, "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 3, List.of(HELD)));
-        // Offline (still entering) stays offline and not entering, whether or not admission is pending.
+        // Offline (still entering) stays offline and not entering.
         var away = deployed();
-        for (boolean pending : new boolean[] {false, true}) {
-            assertChanged(away, away.revive(pending), "role", ParticipantRole.HUMAN_ACTIVE, "lifeSequence", 4,
-                    "revivalCharges", 3, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
-                    "entering", false, "huntLocks", Map.of(),
-                    "witch", new WitchRecord(true, 4, Map.of(ShopOffer.BONUS_CHEST, 2), false),
-                    "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 4, List.of(HELD)));
-        }
+        assertChanged(away, away.revive(), "role", ParticipantRole.HUMAN_ACTIVE, "lifeSequence", 4,
+                "revivalCharges", 3, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
+                "entering", false, "huntLocks", Map.of(),
+                "witch", new WitchRecord(true, 4, Map.of(ShopOffer.BONUS_CHEST, 2), false),
+                "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 4, List.of(HELD)));
         // Nothing revival-related on order: the witch's record stays as it was.
         var plain = deployed().withWallet(OTHER_WALLET);
-        assertChanged(plain, plain.revive(false), "role", ParticipantRole.HUMAN_ACTIVE, "lifeSequence", 4,
+        assertChanged(plain, plain.revive(), "role", ParticipantRole.HUMAN_ACTIVE, "lifeSequence", 4,
                 "revivalCharges", 3, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
                 "entering", false, "huntLocks", Map.of(), "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 4, List.of(HELD)));
     }

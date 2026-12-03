@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 
 /** The heads of hunted humans (docs/plan/猎杀成功与阵亡播报.md 2.2 and 2.4). */
@@ -282,39 +281,38 @@ class TrophyTest {
      */
     private static byte[] schema20(byte[] headless) { return RoundSnapshotCodecMigrationTest.asOlderSchema(headless, 20); }
 
-    @Test void bothRevivalPathsCarryEverythingHeldIntoTheNewLifeOnce() {
-        List<BiFunction<RoundEngine, Participant, RoundTransition>> paths = List.of(
-                (engine, p) -> engine.proposeRevival(UUID.randomUUID(), round, p.id(), p.lifeSequence(), p.monsterDeploymentSequence()),
-                (engine, p) -> engine.proposeAdmissionRevival(UUID.randomUUID(), round, p.id(), p.lifeSequence(), p.monsterDeploymentSequence()));
-        for (var path : paths) {
-            var first = head(ALICE);
-            var second = head(BOB);
-            var engine = fixture(human(CAROL), holding(camp(MONSTER, 1), first, second));
-            apply(engine, path.apply(engine, player(engine, MONSTER)));
-            var revived = player(engine, MONSTER).trophies();
-            assertEquals(new Trophies(List.of(), 2, List.of(first, second)), revived);
-            assertEquals(List.of(first, second), revived.carriedBy(2));
-            assertEquals(List.of(), revived.carriedBy(1));
-            assertEquals(List.of(), revived.carriedBy(3));
+    @Test void aRevivalCarriesEverythingHeldIntoTheNewLifeOnce() {
+        var first = head(ALICE);
+        var second = head(BOB);
+        var engine = fixture(human(CAROL), holding(camp(MONSTER, 1), first, second));
+        apply(engine, revive(engine, player(engine, MONSTER)));
+        var revived = player(engine, MONSTER).trophies();
+        assertEquals(new Trophies(List.of(), 2, List.of(first, second)), revived);
+        assertEquals(List.of(first, second), revived.carriedBy(2));
+        assertEquals(List.of(), revived.carriedBy(1));
+        assertEquals(List.of(), revived.carriedBy(3));
 
-            // The body has them now: dying and reviving again brings nothing back.
-            apply(engine, engine.proposeOnline(UUID.randomUUID(), MONSTER, "Monster", true));
-            commit(engine, death(engine, MONSTER, null));
-            assertEquals(Trophies.NONE, player(engine, MONSTER).trophies());
-            apply(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, MONSTER, 2, 0, 1));
-            apply(engine, path.apply(engine, player(engine, MONSTER)));
-            assertEquals(Trophies.NONE, player(engine, MONSTER).trophies());
-        }
+        // The body has them now: dying and reviving again brings nothing back.
+        apply(engine, TestJoins.landed(engine, MONSTER, "Monster"));
+        commit(engine, death(engine, MONSTER, null));
+        assertEquals(Trophies.NONE, player(engine, MONSTER).trophies());
+        apply(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, MONSTER, 2, 0, 1));
+        apply(engine, revive(engine, player(engine, MONSTER)));
+        assertEquals(Trophies.NONE, player(engine, MONSTER).trophies());
+    }
+
+    private RoundTransition revive(RoundEngine engine, Participant p) {
+        return engine.proposeRevival(UUID.randomUUID(), round, p.id(), p.lifeSequence(), p.monsterDeploymentSequence());
     }
 
     @Test void revivingForgetsWhatAnEarlierLifeCarried() {
         var old = head(ALICE);
         var fresh = head(BOB);
         var carrier = camp(MONSTER, 1).withTrophies(new Trophies(List.of(), 1, List.of(old)));
-        assertEquals(Trophies.NONE, carrier.revive(false).trophies());
+        assertEquals(Trophies.NONE, carrier.revive().trophies());
         assertEquals(new Trophies(List.of(), 2, List.of(fresh)),
-                carrier.withTrophies(new Trophies(List.of(fresh), 1, List.of(old))).revive(true).trophies());
-        assertEquals(Trophies.NONE, camp(MONSTER, 1).revive(false).trophies());
+                carrier.withTrophies(new Trophies(List.of(fresh), 1, List.of(old))).revive().trophies());
+        assertEquals(Trophies.NONE, camp(MONSTER, 1).revive().trophies());
     }
 
     @Test void aDeadHumanKeepsNoHeadsAndAMonsterKeepsItsOwnThroughSortiesAndDefeats() {

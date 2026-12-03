@@ -14,7 +14,8 @@ import java.util.function.Consumer;
  *   <li>After the start a player joins mid-round: {@link #admit} commits the new life while it is still entering, and
  *       {@link #landed} is the platform's later confirmation that it landed safely, from which its time counts.</li>
  * </ul>
- * The round start leaves the ready players it lets in entering in the same way, until {@link #landAll} confirms them.
+ * The round start leaves the ready players it lets in entering in the same way, until {@link #landAll} confirms them, and
+ * so does a revival ({@link RoundEngine#proposeRevival}) until {@link #landed} confirms the revived human.
  */
 public final class TestJoins {
     private TestJoins() {}
@@ -38,7 +39,7 @@ public final class TestJoins {
         return engine.proposeAdmissionJoin(UUID.randomUUID(), playerId, name, (PlayerSkin) null);
     }
 
-    /** The platform confirms an admitted player has safely landed and unlocks its session. */
+    /** The platform confirms an admitted or revived player has safely landed and unlocks its session. */
     public static RoundTransition landed(RoundEngine engine, UUID playerId, String name) {
         return engine.proposeOnline(UUID.randomUUID(), playerId, name, true);
     }

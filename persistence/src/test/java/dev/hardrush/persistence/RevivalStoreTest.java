@@ -72,6 +72,7 @@ class RevivalStoreTest {
                 assertEquals(remaining + 1, alice.revivalCharges());
                 fixture.commit(fixture.engine.proposeRevival(UUID.randomUUID(), fixture.round(), ALICE,
                         alice.lifeSequence(), alice.monsterDeploymentSequence()));
+                fixture.commit(TestJoins.landed(fixture.engine, ALICE, "Alice"));
                 fixture.reopen();
                 assertEquals(remaining, fixture.player(ALICE).revivalCharges());
                 assertEquals(ParticipantRole.HUMAN_ACTIVE, fixture.player(ALICE).role());
@@ -151,7 +152,7 @@ class RevivalStoreTest {
 
                 attacker = fixture.player(monster);
                 int oldLife = attacker.lifeSequence(), oldDeployment = attacker.monsterDeploymentSequence();
-                fixture.commit(fixture.engine.proposeAdmissionRevival(UUID.randomUUID(), fixture.round(), monster,
+                fixture.commit(fixture.engine.proposeRevival(UUID.randomUUID(), fixture.round(), monster,
                         oldLife, oldDeployment));
                 Participant revived = fixture.player(monster);
                 assertEquals(RoundPhase.RUNNING, fixture.engine.committed().phase());
@@ -161,7 +162,7 @@ class RevivalStoreTest {
                 assertFalse(revived.revivalEntitled());
                 assertEquals(skillDeadlines.get(monster), revived.monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
                 final UUID consumedBy = monster;
-                assertThrows(IllegalStateException.class, () -> fixture.engine.proposeAdmissionRevival(UUID.randomUUID(),
+                assertThrows(IllegalStateException.class, () -> fixture.engine.proposeRevival(UUID.randomUUID(),
                         fixture.round(), consumedBy, oldLife, oldDeployment));
                 fixture.commit(fixture.engine.proposeOnline(UUID.randomUUID(), monster, revived.name(), true));
                 assertEquals(CommitResult.DUPLICATE, fixture.store.commit(deathWrite), "Late death replay cannot undo a consumed life");

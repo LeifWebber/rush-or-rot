@@ -90,7 +90,7 @@ class TotemTradeTest {
 
     @Test void aRevivalEmptiesTheProgress() {
         var monster = camp(buyer, 1, spent(10, 300));
-        var revived = monster.revive(false);
+        var revived = monster.revive();
         assertEquals(0, revived.wallet().netSpent());
     }
 
