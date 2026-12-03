@@ -8,7 +8,6 @@ import dev.hardrush.gametest.RuntimeFixtures;
 import dev.hardrush.gametest.TestTeardown;
 import dev.hardrush.hunt.SafeDeployment;
 import java.util.*;
-import java.util.function.Consumer;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -16,7 +15,6 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.commands.FillBiomeCommand;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -27,15 +25,20 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LightningBolt;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.equine.AbstractHorse;
+import net.minecraft.world.entity.animal.camel.CamelHusk;
 import net.minecraft.world.entity.animal.equine.ZombieHorse;
+import net.minecraft.world.entity.monster.skeleton.Parched;
+import net.minecraft.world.entity.monster.zombie.Husk;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
@@ -51,6 +54,7 @@ public final class MonsterCavalryGameTest {
         var steed = new ArrayList<Entity>();
         TestTeardown.atEnd(test, () -> { steed.forEach(Entity::discard); remove(zombie, skeleton, human); });
         test.startSequence().thenExecute(() -> {
+            plains(test, zombie);
             steed.add(ride(human, human.position()));
             test.assertTrue(SafeDeployment.riding(human), "A quarry on a live horse on land rides");
             test.assertTrue(MonsterRoles.deploy(zombie, "zombie", false, SafeDeployment.riding(human)), "The zombie lands turned");
@@ -133,29 +137,21 @@ public final class MonsterCavalryGameTest {
         }).thenSucceed();
     }
 
-    /** The biome is repainted only around this actor's own arena and painted back at the end, as MonsterHabitatGameTest does. */
+    /** The biome is repainted only around this actor's own arena and painted back at the end ({@link #desert}). */
     @GameTest(maxTicks = 200)
-    public void aHorsemanOutranksTheDesertsHuskAndParched(GameTestHelper test) {
+    public void theOpenDesertMakesAHuskHorsemanAndStillASkeletonHorseman(GameTestHelper test) {
         var p = MonsterRoleGameTest.actor(test);
-        var level = test.getLevel();
-        var feet = p.blockPosition();
-        var from = feet.offset(-8, -8, -8); var to = feet.offset(8, 8, 8);
-        var original = level.getBiome(feet);
-        var biomes = level.registryAccess().lookupOrThrow(Registries.BIOME);
-        Consumer<ResourceKey<Biome>> paint = biome -> FillBiomeCommand.fill(level, from, to, biomes.getOrThrow(biome));
-        TestTeardown.atEnd(test, () -> { FillBiomeCommand.fill(level, from, to, original); remove(p); });
+        TestTeardown.atEnd(test, () -> remove(p));
         test.startSequence().thenExecute(() -> {
-            paint.accept(Biomes.DESERT);
-            var site = MonsterHabitat.at(level, feet, false, false);
-            test.assertTrue(site.hosts(EntityTypes.HUSK) && site.openSky(), "An open desert: " + site);
+            desert(test, p);
             MonsterRoles.deploy(p, "zombie", false, false);
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK, "On foot the desert gives a husk");
             MonsterRoles.clear(p);
             MonsterRoles.deploy(p, "zombie", false, true);
-            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "Mounted, a horseman before the husk");
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK_HORSEMAN, "Mounted, a husk horseman before the husk");
             MonsterRoles.clear(p);
             MonsterRoles.deploy(p, "skeleton", false, true);
-            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.SKELETON_HORSEMAN, "and before the parched");
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.SKELETON_HORSEMAN, "A skeleton horseman before the parched");
         }).thenSucceed();
     }
 
@@ -166,6 +162,7 @@ public final class MonsterCavalryGameTest {
         TestTeardown.atEnd(test, () -> remove(p, husk));
         var first = new UUID[1];
         test.startSequence().thenExecute(() -> {
+            plains(test, p); plains(test, husk);
             MonsterRoles.select(p, "zombie");
             test.assertTrue(MonsterRoles.settle(p, false, true, true), "A zombie retracked onto a mounted quarry turns");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "into a zombie horseman");
@@ -202,6 +199,7 @@ public final class MonsterCavalryGameTest {
         });
         // Past the actors' spawn invulnerability, as MonsterNativeWeaponsGameTest waits.
         test.startSequence().thenIdle(80).thenExecute(() -> {
+            plains(test, p);
             combat[0] = formalCombat(p, human);
             p.setYRot(0); p.setXRot(0);
             MonsterRoles.deploy(p, "zombie", false, true);
@@ -248,10 +246,10 @@ public final class MonsterCavalryGameTest {
         }).thenExecute(() -> {
             var horse = MonsterMounts.mount(zombie);
             var inventory = zombie.getInventory();
-            inventory.setItem(10, MonsterCompanions.horsemanEgg(zombie).copyWithCount(2));
+            inventory.setItem(10, MonsterCompanions.horsemanEgg(zombie, MonsterForm.ZOMBIE_HORSEMAN).copyWithCount(2));
             inventory.setItem(11, MonsterCompanions.egg(zombie, false, MonsterForm.ZOMBIE_HORSEMAN).copyWithCount(3));
-            zombie.inventoryMenu.slots.get(1).set(MonsterCompanions.horsemanEgg(zombie));
-            zombie.containerMenu.setCarried(MonsterCompanions.horsemanEgg(zombie));
+            zombie.inventoryMenu.slots.get(1).set(MonsterCompanions.horsemanEgg(zombie, MonsterForm.ZOMBIE_HORSEMAN));
+            zombie.containerMenu.setCarried(MonsterCompanions.horsemanEgg(zombie, MonsterForm.ZOMBIE_HORSEMAN));
             MonsterRoles.convert(zombie, MonsterForm.DROWNED);
             test.assertValueEqual(MonsterRoles.currentForm(zombie), MonsterForm.DROWNED, "Soaked, the horseman turns drowned");
             test.assertTrue(horse.isRemoved() && MonsterMounts.mount(zombie) == null, "Its mount is gone at once");
@@ -281,6 +279,7 @@ public final class MonsterCavalryGameTest {
         var other = MonsterRoleGameTest.actor(test);
         TestTeardown.atEnd(test, () -> remove(p, human, other));
         test.startSequence().thenExecute(() -> {
+            plains(test, p);
             MonsterRoles.deploy(p, "zombie", false, true);
             MonsterRoles.select(other, "zombie");
         }).thenWaitUntil(() -> assertSeated(test, p, "in the saddle")).thenExecute(() -> {
@@ -312,7 +311,7 @@ public final class MonsterCavalryGameTest {
         var p = MonsterRoleGameTest.actor(test);
         var human = MonsterRoleGameTest.actor(test);
         TestTeardown.atEnd(test, () -> remove(p, human));
-        test.startSequence().thenExecute(() -> MonsterRoles.deploy(p, "zombie", false, true))
+        test.startSequence().thenExecute(() -> { plains(test, p); MonsterRoles.deploy(p, "zombie", false, true); })
         .thenWaitUntil(() -> assertSeated(test, p, "in the saddle")).thenExecute(() -> {
             var mount = MonsterMounts.mount(p);
             human.teleportTo(mount.getX() + 1.5, mount.getY(), mount.getZ());
@@ -372,6 +371,7 @@ public final class MonsterCavalryGameTest {
         // The actor's barrier would shade the mount, which lands where its rider stands.
         level.setBlockAndUpdate(p.blockPosition().above(3), Blocks.AIR.defaultBlockState());
         MonsterRoleGameTest.whenArenaTicking(test, p, () -> {
+            plains(test, p);
             MonsterRoles.deploy(p, "zombie", false, true);
             var mount = MonsterMounts.mount(p);
             test.assertTrue(mount != null && mount.getType() == EntityTypes.ZOMBIE_HORSE, "A zombie horseman's zombie horse");
@@ -389,8 +389,12 @@ public final class MonsterCavalryGameTest {
             var weather = level.getWeatherData();
             boolean raining = weather.isRaining(), thundering = weather.isThundering();
             int clearTime = weather.getClearWeatherTime(), rainTime = weather.getRainTime(), thunderTime = weather.getThunderTime();
+            float rainLevel = level.getRainLevel(1), thunderLevel = level.getThunderLevel(1);
             try {
                 weather.setClearWeatherTime(6000); weather.setRaining(false); weather.setThundering(false);
+                // Rain fades out over many ticks (Level.rainLevel), and on the plains a rain still falling would keep the
+                // control from burning (Entity.isInWaterOrRain): the shower stops at once for this tick.
+                level.setRainLevel(0); level.setThunderLevel(0);
                 level.clockManager().setTotalTicks(clock, 6000);
                 level.updateSkyBrightness(); // the darkness of the sky is only read once a tick, and the run may be at night
                 test.assertTrue(level.canSeeSky(BlockPos.containing(mount.getEyePosition())), "The mount stands under open sky");
@@ -406,6 +410,7 @@ public final class MonsterCavalryGameTest {
                 level.updateSkyBrightness();
                 weather.setClearWeatherTime(clearTime); weather.setRainTime(rainTime); weather.setThunderTime(thunderTime);
                 weather.setRaining(raining); weather.setThundering(thundering);
+                level.setRainLevel(rainLevel); level.setThunderLevel(thunderLevel);
             }
             test.succeed();
             });
@@ -434,6 +439,7 @@ public final class MonsterCavalryGameTest {
         var p = MonsterRoleGameTest.actor(test);
         TestTeardown.atEnd(test, () -> remove(p));
         test.startSequence().thenExecute(() -> {
+            plains(test, p);
             for (int own = 1; own <= 4; own++) {
                 MonsterRoles.clear(p);
                 MonsterRoles.select(p, "zombie");
@@ -452,7 +458,7 @@ public final class MonsterCavalryGameTest {
             MonsterRoles.clear(p);
             MonsterRoles.select(p, "zombie");
             eggs(p, 5, 1);
-            MonsterRoles.enlistHorsemen(p, kit(2, 2));
+            MonsterRoles.enlistHorsemen(p, kit(2, 2), MonsterForm.ZOMBIE_HORSEMAN);
             test.assertValueEqual(count(p, MonsterCompanions.HORSEMAN_EGG), 2, "Three own adult eggs make two horseman eggs");
             test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 2, "The two bought ones stay adult eggs");
             test.assertValueEqual(count(p, MonsterCompanions.BABY_EGG), 1, "The baby egg stays");
@@ -470,7 +476,7 @@ public final class MonsterCavalryGameTest {
         test.startSequence().thenExecute(() -> {
             MonsterRoles.select(p, "zombie");
             p.getInventory().setSelectedSlot(8);
-            p.getInventory().setItem(8, MonsterCompanions.horsemanEgg(p).copyWithCount(2));
+            p.getInventory().setItem(8, MonsterCompanions.horsemanEgg(p, MonsterForm.ZOMBIE_HORSEMAN).copyWithCount(2));
             p.setYRot(0); p.setXRot(60);
             var floor = p.blockPosition().below().offset(0, 0, 2);
             test.assertFalse(p.level().getBlockState(floor).getCollisionShape(p.level(), floor).isEmpty(), "The arena has a floor");
@@ -501,11 +507,12 @@ public final class MonsterCavalryGameTest {
         var p = MonsterRoleGameTest.actor(test);
         TestTeardown.atEnd(test, () -> remove(p));
         test.startSequence().thenExecute(() -> {
+            plains(test, p);
             MonsterRoles.select(p, "zombie");
             eggs(p, 0, 0);
             MonsterRoles.settle(p, false, true, true);
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "A horseman");
-            p.getInventory().setItem(10, MonsterCompanions.horsemanEgg(p).copyWithCount(3));
+            p.getInventory().setItem(10, MonsterCompanions.horsemanEgg(p, MonsterForm.ZOMBIE_HORSEMAN).copyWithCount(3));
             p.getInventory().setItem(11, MonsterCompanions.egg(p, false, MonsterForm.ZOMBIE_HORSEMAN));
             var body = MonsterParking.decode(p, MonsterParking.capture(p), MonsterRole.ZOMBIE).orElseThrow();
             int adult = 0;
@@ -533,6 +540,7 @@ public final class MonsterCavalryGameTest {
         TestTeardown.atEnd(test, () -> { steed.forEach(Entity::discard); remove(walker, p, human); });
         var first = new UUID[1];
         test.startSequence().thenExecute(() -> {
+            plains(test, p);
             steed.add(ride(human, human.position()));
             test.assertTrue(SafeDeployment.riding(human), "The quarry rides");
             boolean roomForHorse = false;
@@ -604,7 +612,360 @@ public final class MonsterCavalryGameTest {
         }).thenSucceed();
     }
 
+    // --- husk horsemen (docs/plan/骑兵形态.md, 尸壳骑兵) ---
+
+    @GameTest(maxTicks = 200)
+    public void aHuskHorsemanRidesASaddledCamelHuskWithItsParchedBehind(GameTestHelper test) {
+        var p = MonsterRoleGameTest.actor(test);
+        TestTeardown.atEnd(test, () -> remove(p));
+        var mount = new AbstractHorse[1];
+        var parched = new Parched[1];
+        test.startSequence().thenExecute(() -> {
+            desert(test, p);
+            test.assertTrue(MonsterRoles.deploy(p, "zombie", false, true), "The zombie lands turned");
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK_HORSEMAN, "as a husk horseman");
+            test.assertValueEqual(MonsterRoles.nativeModel(p).getType(), EntityTypes.HUSK, "Its body is a husk's");
+            var spear = p.getMainHandItem();
+            test.assertTrue(spear.is(Items.IRON_SPEAR) && MonsterItems.matches(p, spear, MonsterRoles.HORSEMAN_SPEAR)
+                    && !spear.isDamageableItem(), "It holds its bound, unbreakable iron spear: " + spear);
+            // Camel.createAttributes, which DefaultAttributes gives the camel husk too; nothing rolls it.
+            mount[0] = assertMount(test, p, EntityTypes.CAMEL_HUSK, (float) net.minecraft.world.entity.ai.attributes.DefaultAttributes
+                    .getSupplier(EntityTypes.CAMEL_HUSK).getBaseValue(Attributes.MAX_HEALTH));
+            test.assertTrue(MonsterMounts.pillion(p) instanceof Parched, "A parched comes out with the camel husk");
+            parched[0] = (Parched) MonsterMounts.pillion(p);
+            test.assertTrue(p.getUUID().equals(MonsterCompanions.owner(parched[0])), "the owner's companion");
+            test.assertFalse(MonsterMounts.isMount(parched[0]), "not a mount");
+            test.assertTrue(parched[0].getMainHandItem().is(Items.BOW), "holding its native bow");
+            test.assertTrue(parched[0].getVehicle() == mount[0], "seated on the camel husk");
+        }).thenWaitUntil(() -> assertSeated(test, p, "The husk horseman sits on its camel husk"))
+        .thenExecute(() -> {
+            test.assertTrue(mount[0].getPassengers().equals(List.of(p, parched[0])), "The rider in front, the parched behind: "
+                    + mount[0].getPassengers());
+            test.assertTrue(mount[0].getControllingPassenger() == p, "The rider steers");
+            MonsterRoles.clear(p);
+            test.assertFalse(mount[0].isAlive() || parched[0].isAlive(), "The end of the sortie takes the camel husk and its parched");
+            for (var item : p.level().getEntitiesOfClass(ItemEntity.class, p.getBoundingBox().inflate(6)))
+                test.assertFalse(item.getItem().is(Items.SADDLE) || item.getItem().is(Items.BOW), "They drop nothing: " + item.getItem());
+        }).thenSucceed();
+    }
+
+    @GameTest(maxTicks = 600)
+    public void aHuskHorsemansParchedShootsAtAHumanFromTheBackSeat(GameTestHelper test) {
+        var p = MonsterRoleGameTest.actor(test);
+        var human = MonsterRoleGameTest.actor(test);
+        var combat = new MonsterCombatRuntime.Scope[1];
+        TestTeardown.atEnd(test, () -> { if (combat[0] != null) combat[0].close(); remove(p, human); });
+        // Past the actors' spawn invulnerability, as the spear test waits.
+        test.startSequence().thenIdle(80).thenExecute(() -> {
+            combat[0] = formalCombat(p, human);
+            desert(test, p);
+            MonsterRoles.deploy(p, "zombie", false, true);
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK_HORSEMAN, "A husk horseman");
+            human.teleportTo(p.getX() + 5, p.getY(), p.getZ());
+        }).thenWaitUntil(() -> assertSeated(test, p, "in the saddle"))
+        .thenWaitUntil(() -> {
+            var parched = MonsterMounts.pillion(p);
+            test.assertTrue(parched != null, "The parched is about");
+            boolean loosed = parched.getTarget() == human && !p.level().getEntitiesOfClass(AbstractArrow.class,
+                    p.getBoundingBox().inflate(16), arrow -> arrow.getOwner() == parched).isEmpty();
+            test.assertTrue(loosed || human.getEffect(MobEffects.WEAKNESS) != null,
+                    "The parched takes aim at the human and shoots from the back seat: target " + parched.getTarget());
+        }).thenExecute(() -> {
+            var parched = MonsterMounts.pillion(p);
+            test.assertTrue(parched.getVehicle() == MonsterMounts.mount(p), "still seated");
+            var weakness = human.getEffect(MobEffects.WEAKNESS);
+            // A parched companion's arrows are vanilla's: no cap of a player's 10 seconds (MonsterForm.ArrowEffect).
+            if (weakness != null) test.assertTrue(weakness.getDuration() > 200, "Its weakness lasts natively: " + weakness);
+        }).thenSucceed();
+    }
+
+    @GameTest(maxTicks = 200)
+    public void aDismountedHuskHorsemansParchedNeverSteersTheCamelHusk(GameTestHelper test) {
+        var p = MonsterRoleGameTest.actor(test);
+        TestTeardown.atEnd(test, () -> remove(p));
+        test.startSequence().thenExecute(() -> {
+            desert(test, p);
+            MonsterRoles.deploy(p, "zombie", false, true);
+        }).thenWaitUntil(() -> assertSeated(test, p, "in the saddle")).thenExecute(() -> {
+            var mount = MonsterMounts.mount(p);
+            var parched = MonsterMounts.pillion(p);
+            p.stopRiding();
+            test.assertTrue(mount.getPassengers().equals(List.of(parched)), "Off its back, the parched stays seated: " + mount.getPassengers());
+            test.assertTrue(mount.getControllingPassenger() == null, "but it does not steer the camel husk: " + mount.getControllingPassenger());
+            // Camel.openCustomInventoryScreen overrides the horse's: guarded all the same, so the saddle stays on.
+            mount.openCustomInventoryScreen(p);
+            test.assertTrue(p.containerMenu == p.inventoryMenu && mount.isSaddled(), "Its inventory never opens, not even to its rider");
+        }).thenIdle(20).thenExecute(() -> {
+            var mount = MonsterMounts.mount(p);
+            var parched = MonsterMounts.pillion(p);
+            test.assertTrue(mount.getControllingPassenger() == null && parched.getVehicle() == mount, "Still nobody steers, the parched aboard");
+            test.assertValueEqual(use(p, mount), InteractionResult.SUCCESS, "Its rider climbs back on");
+            test.assertTrue(mount.getPassengers().equals(List.of(p, parched)), "in front again, the parched behind: " + mount.getPassengers());
+            test.assertTrue(mount.getControllingPassenger() == p, "and steers it");
+        }).thenSucceed();
+    }
+
+    @GameTest(maxTicks = 200)
+    public void aSlainCamelHuskLeavesItsParchedAFollowerOnFoot(GameTestHelper test) {
+        var p = MonsterRoleGameTest.actor(test);
+        var human = MonsterRoleGameTest.actor(test);
+        TestTeardown.atEnd(test, () -> remove(p, human));
+        var parched = new Mob[1];
+        test.startSequence().thenExecute(() -> {
+            desert(test, p);
+            MonsterRoles.deploy(p, "zombie", false, true);
+        }).thenWaitUntil(() -> assertSeated(test, p, "in the saddle")).thenExecute(() -> {
+            var mount = MonsterMounts.mount(p);
+            parched[0] = MonsterMounts.pillion(p);
+            human.teleportTo(mount.getX() + 1.5, mount.getY(), mount.getZ());
+            mount.hurtServer((ServerLevel) mount.level(), human.damageSources().playerAttack(human), 1000);
+            test.assertFalse(mount.isAlive(), "The camel husk is struck down");
+        }).thenWaitUntil(() -> test.assertFalse(parched[0].isPassenger(), "Its parched comes down"))
+        .thenExecute(() -> {
+            test.assertTrue(parched[0].isAlive() && p.getUUID().equals(MonsterCompanions.owner(parched[0])), "alive, still the owner's companion");
+            test.assertTrue(((dev.hardrush.monster.mixin.MonsterMobAccessor) parched[0]).hardrush$goalSelector().getAvailableGoals().stream()
+                    .anyMatch(goal -> goal.getGoal().getClass().getSimpleName().equals("CompanionFollowGoal")), "which walks after its owner");
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK_HORSEMAN, "On foot it is still a husk horseman");
+            test.assertFalse(MonsterRoles.settle(p, false, true, true), "A retrack keeps the horseman");
+            test.assertTrue(MonsterMounts.mount(p) == null, "but brings no new camel husk");
+            test.assertTrue(MonsterMounts.pillion(p) == parched[0] && !parched[0].isPassenger(), "nor a new parched");
+            MonsterRoles.clear(p);
+            test.assertFalse(parched[0].isAlive(), "The end of the sortie takes the parched");
+        }).thenSucceed();
+    }
+
+    @GameTest(maxTicks = 200)
+    public void aHuskHorsemanSprintsOnItsCamelHuskButNeverOnFootNorOnAHorse(GameTestHelper test) {
+        var p = MonsterRoleGameTest.actor(test);
+        var zombie = MonsterRoleGameTest.actor(test);
+        TestTeardown.atEnd(test, () -> remove(p, zombie));
+        test.startSequence().thenExecute(() -> {
+            plains(test, zombie);
+            desert(test, p);
+            MonsterRoles.deploy(p, "zombie", false, true);
+            MonsterRoles.deploy(zombie, "zombie", false, true);
+            test.assertValueEqual(MonsterRoles.currentForm(zombie), MonsterForm.ZOMBIE_HORSEMAN, "The control rides a zombie horse");
+        }).thenWaitUntil(() -> {
+            assertSeated(test, p, "The husk horseman sits on its camel husk");
+            assertSeated(test, zombie, "The zombie horseman on its zombie horse");
+        }).thenExecute(() -> {
+            var server = p.level().getServer();
+            p.setSprinting(true); zombie.setSprinting(true);
+            MonsterRoles.tick(server);
+            test.assertTrue(p.isSprinting(), "On its camel husk the rider sprints natively");
+            test.assertFalse(zombie.isSprinting(), "On a horse no rider sprints");
+            p.stopRiding();
+            p.setSprinting(true);
+            MonsterRoles.tick(server);
+            test.assertFalse(p.isSprinting(), "On foot no body sprints");
+        }).thenSucceed();
+    }
+
+    @GameTest(maxTicks = 400)
+    public void aRetrackMountsAHuskAndBringsItsCamelHuskAndParchedAlong(GameTestHelper test) {
+        var p = MonsterRoleGameTest.actor(test);
+        TestTeardown.atEnd(test, () -> remove(p));
+        var first = new UUID[2];
+        test.startSequence().thenExecute(() -> {
+            desert(test, p);
+            MonsterRoles.select(p, "zombie");
+            MonsterRoles.convert(p, MonsterForm.HUSK);
+            eggs(p, 3, 0);
+            test.assertTrue(MonsterRoles.settle(p, false, true, true), "A husk retracked onto a rider in the open desert turns");
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK_HORSEMAN, "into a husk horseman");
+            first[0] = MonsterMounts.mount(p).getUUID();
+            first[1] = MonsterMounts.pillion(p).getUUID();
+        }).thenWaitUntil(() -> assertSeated(test, p, "on its camel husk"))
+        .thenExecute(() -> {
+            var away = p.position().add(0, 0, 4);
+            p.teleportTo(p.level(), away.x, away.y, away.z, Set.of(), 0, 0, true);
+            test.assertFalse(MonsterRoles.settle(p, false, false, true), "A husk horseman retracked onto a quarry on foot stays one");
+            var mount = MonsterMounts.mount(p);
+            var parched = MonsterMounts.pillion(p);
+            test.assertTrue(mount != null && mount.getUUID().equals(first[0]) && mount.distanceTo(p) < 1, "Its own camel husk came along");
+            test.assertTrue(parched != null && parched.getUUID().equals(first[1]), "and its own parched, no second one");
+            test.assertTrue(parched.getVehicle() == mount, "back in the back seat");
+        }).thenWaitUntil(() -> {
+            var mount = MonsterMounts.mount(p);
+            test.assertTrue(mount.getPassengers().equals(List.of(p, MonsterMounts.pillion(p))), "The rider in front, the parched behind");
+        }).thenExecute(() -> {
+            var mount = MonsterMounts.mount(p);
+            var parched = MonsterMounts.pillion(p);
+            test.assertTrue(MonsterRoles.settle(p, true, false, true), "Retracked under water");
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK, "it is a husk on foot again, not a zombie");
+            test.assertTrue(mount.isRemoved() && MonsterMounts.mount(p) == null, "Its camel husk is sent away");
+            test.assertValueEqual(count(p, MonsterRoles.HORSEMAN_SPEAR), 0, "its spear taken back");
+            test.assertValueEqual(count(p, MonsterCompanions.HORSEMAN_EGG), 0, "its husk horseman eggs");
+            test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 2, "turned back into adult eggs one for one");
+            test.assertTrue(parched.isAlive() && !parched.isPassenger() && p.getUUID().equals(MonsterCompanions.owner(parched)),
+                    "Its parched walks on as a companion");
+            test.assertTrue(MonsterMounts.pillion(p) == parched, "still remembered as its pillion rider");
+            // Off wandering on its own when the husk mounts up again.
+            parched.teleportTo(p.getX() + 4, p.getY(), p.getZ() - 3);
+            test.assertTrue(MonsterRoles.settle(p, false, true, true), "Retracked onto a rider in the open desert again");
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK_HORSEMAN, "it is a husk horseman again");
+            var again = MonsterMounts.mount(p);
+            test.assertTrue(again != null && !again.getUUID().equals(first[0]), "on a fresh camel husk, the old one gone for good");
+            test.assertTrue(MonsterMounts.pillion(p) == parched && parched.getVehicle() == again,
+                    "its own parched brought back to the back seat, no second one");
+            assertOneParched(test, p);
+        }).thenWaitUntil(() -> {
+            var mount = MonsterMounts.mount(p);
+            test.assertTrue(mount.getPassengers().equals(List.of(p, MonsterMounts.pillion(p))), "Back in the saddle, the parched behind");
+        }).thenSucceed();
+    }
+
+    @GameTest(maxTicks = 300)
+    public void aHuskHorsemanMountedAgainSeatsItsOwnParchedAndOnlyADeadOneIsReplaced(GameTestHelper test) {
+        var p = MonsterRoleGameTest.actor(test);
+        TestTeardown.atEnd(test, () -> remove(p));
+        var first = new Mob[1];
+        test.startSequence().thenExecute(() -> {
+            desert(test, p);
+            MonsterRoles.deploy(p, "zombie", false, true);
+        }).thenWaitUntil(() -> assertSeated(test, p, "in the saddle")).thenExecute(() -> {
+            first[0] = MonsterMounts.pillion(p);
+            for (int round = 1; round <= 3; round++) {
+                // Soaked into a zombie, then retracked back onto a rider in the open desert: a husk horseman each time.
+                MonsterRoles.convert(p, MonsterForm.ZOMBIE);
+                test.assertTrue(first[0].isAlive() && !first[0].isPassenger(), "On foot, its parched walks: " + round);
+                test.assertTrue(MonsterRoles.settle(p, false, true, true), "and mounts up again: " + round);
+                test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK_HORSEMAN, "a husk horseman again: " + round);
+                test.assertTrue(MonsterMounts.pillion(p) == first[0] && first[0].getVehicle() == MonsterMounts.mount(p),
+                        "The same parched sits behind on the new camel husk: " + round);
+                assertOneParched(test, p);
+            }
+            MonsterRoles.convert(p, MonsterForm.ZOMBIE);
+            first[0].kill((ServerLevel) first[0].level());
+            test.assertTrue(MonsterRoles.settle(p, false, true, true), "With its parched dead, it mounts up");
+            var fresh = MonsterMounts.pillion(p);
+            test.assertTrue(fresh != null && fresh != first[0] && fresh.getVehicle() == MonsterMounts.mount(p),
+                    "and a new parched comes out in the back seat");
+            assertOneParched(test, p);
+        }).thenSucceed();
+    }
+
+    /** {@code p} owns exactly one live parched anywhere near. */
+    private static void assertOneParched(GameTestHelper test, ServerPlayer p) {
+        var owned = p.level().getEntitiesOfClass(Parched.class, p.getBoundingBox().inflate(48),
+                parched -> parched.isAlive() && p.getUUID().equals(MonsterCompanions.owner(parched)));
+        test.assertValueEqual(owned.size(), 1, "One live parched for its owner, never more: " + owned);
+    }
+
+    @GameTest(maxTicks = 200)
+    public void aSoakedHuskHorsemanTurnsZombieLeavingItsParchedOnFoot(GameTestHelper test) {
+        var p = MonsterRoleGameTest.actor(test);
+        TestTeardown.atEnd(test, () -> remove(p));
+        test.startSequence().thenExecute(() -> {
+            desert(test, p);
+            MonsterRoles.deploy(p, "zombie", false, true);
+        }).thenWaitUntil(() -> assertSeated(test, p, "in the saddle")).thenExecute(() -> {
+            var mount = MonsterMounts.mount(p);
+            var parched = MonsterMounts.pillion(p);
+            var soaked = MonsterForm.HUSK_HORSEMAN.conversion();
+            test.assertValueEqual(soaked.into(), MonsterForm.ZOMBIE, "Water turns a husk horseman as it turns a husk");
+            MonsterRoles.convert(p, soaked.into());
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE, "Soaked, it is a zombie");
+            test.assertTrue(mount.isRemoved() && MonsterMounts.mount(p) == null, "Its camel husk is gone at once");
+            test.assertFalse(p.isPassenger(), "and the zombie stands on its own feet");
+            test.assertValueEqual(count(p, MonsterRoles.HORSEMAN_SPEAR), 0, "The spear stays with the horseman");
+            test.assertTrue(parched.isAlive() && !parched.isPassenger(), "Its parched comes down alive");
+            test.assertTrue(p.getUUID().equals(MonsterCompanions.owner(parched)), "and walks on as the owner's companion");
+        }).thenSucceed();
+    }
+
+    @GameTest(maxTicks = 200)
+    public void aHuskHorsemanEggLetsOutACamelHuskWithASpearArmedHuskAndAParched(GameTestHelper test) {
+        var p = MonsterRoleGameTest.actor(test);
+        var human = MonsterRoleGameTest.actor(test);
+        TestTeardown.atEnd(test, () -> remove(p, human));
+        test.startSequence().thenExecute(() -> {
+            desert(test, p);
+            MonsterRoles.select(p, "zombie");
+            eggs(p, 3, 1);
+            test.assertTrue(MonsterRoles.settle(p, false, true, true), "A retrack onto a rider in the open desert");
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK_HORSEMAN, "makes a husk horseman");
+            test.assertValueEqual(count(p, MonsterCompanions.HORSEMAN_EGG), 2, "Three own adult eggs make two husk horseman eggs");
+            test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 0, "The rest of its own are gone");
+            test.assertValueEqual(count(p, MonsterCompanions.BABY_EGG), 1, "The baby egg stays");
+            int slot = -1;
+            for (int i = 0; i < p.getInventory().getContainerSize(); i++)
+                if (MonsterItems.matches(p, p.getInventory().getItem(i), MonsterCompanions.HORSEMAN_EGG)) slot = i;
+            var egg = p.getInventory().getItem(slot);
+            test.assertTrue(egg.is(Items.CAMEL_HUSK_SPAWN_EGG), "A husk horseman egg looks like a camel husk's: " + egg);
+            test.assertValueEqual(egg.getHoverName().getString(), "尸壳骑兵", "and is called 尸壳骑兵");
+
+            p.getInventory().setItem(8, egg.copy());
+            p.getInventory().setItem(slot, ItemStack.EMPTY);
+            p.getInventory().setSelectedSlot(8);
+            p.setYRot(0); p.setXRot(60);
+            var floor = p.blockPosition().below().offset(0, 0, 3);
+            var hit = new BlockHitResult(Vec3.atCenterOf(floor).add(0, .5, 0), Direction.UP, floor, false);
+            test.assertTrue(MonsterCompanions.useOn(p, InteractionHand.MAIN_HAND, hit), "The husk horseman egg hatches");
+            test.assertValueEqual(p.getMainHandItem().getCount(), 1, "One egg is spent");
+            var camels = p.level().getEntitiesOfClass(CamelHusk.class, p.getBoundingBox().inflate(8),
+                    camel -> p.getUUID().equals(MonsterCompanions.owner(camel)) && camel != MonsterMounts.mount(p));
+            test.assertValueEqual(camels.size(), 1, "A camel husk comes out, the owner's companion");
+            var camel = camels.getFirst();
+            test.assertFalse(MonsterMounts.isMount(camel) || camel.isSaddled(), "a companion, unsaddled, not the monster's own mount");
+            var riders = camel.getPassengers();
+            test.assertTrue(riders.size() == 2 && riders.get(0) instanceof Husk && riders.get(1) instanceof Parched,
+                    "carrying a husk in front and a parched behind: " + riders);
+            var husk = (Husk) riders.get(0);
+            test.assertTrue(!husk.isBaby() && husk.getMainHandItem().is(Items.IRON_SPEAR), "a grown husk with an iron spear");
+            test.assertTrue(camel.getControllingPassenger() == husk, "who steers it");
+            for (var companion : List.of(camel, husk, (Mob) riders.get(1)))
+                test.assertTrue(p.getUUID().equals(MonsterCompanions.owner(companion)), "every one the owner's companion: " + companion);
+            human.teleportTo(camel.getX() + 2, camel.getY(), camel.getZ());
+            test.assertValueEqual(use(human, camel), InteractionResult.FAIL, "A human cannot touch a monster's camel husk");
+
+            MonsterRoles.convert(p, MonsterForm.ZOMBIE);
+            test.assertValueEqual(count(p, MonsterCompanions.HORSEMAN_EGG), 0, "Off the camel husk no horseman egg is left");
+            test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 1, "The one left is an adult egg again");
+            for (var stack : stacks(p)) if (MonsterItems.matches(p, stack, MonsterCompanions.ADULT_EGG))
+                test.assertTrue(stack.is(Items.ZOMBIE_SPAWN_EGG), "of the new body's species: " + stack);
+            MonsterRoles.clear(p);
+            test.assertFalse(camel.isAlive() || husk.isAlive() || riders.get(1).isAlive(), "All three leave with the sortie");
+        }).thenSucceed();
+    }
+
     // --- fixtures ---
+
+    /**
+     * Paints the open desert round {@code p}'s own arena (BiomeManager fuzzes a lookup into a neighbouring quart, so the
+     * paint reaches well past the feet), painted back once the test ends; and clears the barrier over its head, which a
+     * rider on a camel husk would sit in.
+     */
+    private static void desert(GameTestHelper test, ServerPlayer p) {
+        test.getLevel().setBlockAndUpdate(p.blockPosition().above(3), Blocks.AIR.defaultBlockState());
+        paint(test, p, Biomes.DESERT);
+        var site = MonsterHabitat.at(test.getLevel(), p.blockPosition(), false, true);
+        test.assertTrue(site.hosts(EntityTypes.HUSK) && site.openSky(), "An open desert: " + site);
+    }
+
+    /**
+     * Paints plains round {@code p}'s own arena, painted back once the test ends: the GameTest world is all desert
+     * ({@code WorldPresets.FLAT_ALL_DIMENSIONS}), and under its open sky a zombie after a rider lands as a husk horseman.
+     */
+    private static void plains(GameTestHelper test, ServerPlayer p) {
+        paint(test, p, Biomes.PLAINS);
+        test.assertFalse(MonsterHabitat.at(test.getLevel(), p.blockPosition(), false, true).hosts(EntityTypes.HUSK),
+                "No husk spawns on the plains");
+    }
+
+    /**
+     * Paints {@code biome} over {@code p}'s own arena only, painted back once the test ends. Neighbouring arenas stand
+     * about 25 blocks apart (TestArenas.Arena.Spec.DEFAULT_CLEARANCE) and FillBiomeCommand rounds out to whole quarts:
+     * a wider paint, or its restoring, would land on a neighbour running its own desert or plains at the same time.
+     */
+    private static void paint(GameTestHelper test, ServerPlayer p, net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome> biome) {
+        var level = test.getLevel();
+        var feet = p.blockPosition();
+        var from = feet.offset(-8, -8, -8); var to = feet.offset(8, 8, 8);
+        var original = level.getBiome(feet);
+        TestTeardown.atEnd(test, () -> FillBiomeCommand.fill(level, from, to, original));
+        FillBiomeCommand.fill(level, from, to, level.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(biome));
+    }
 
     /** {@code human} riding a fresh, unsaddled horse at {@code at}; returns the horse. */
     private static Entity ride(ServerPlayer human, Vec3 at) {
@@ -668,18 +1029,32 @@ public final class MonsterCavalryGameTest {
         return count;
     }
 
+    /** The one formal round this class's fixtures fight in, while any of them does; see {@link #formalCombat}. */
+    private static final UUID FORMAL_ROUND = UUID.randomUUID();
+    private static final Map<UUID, Participant> FORMAL_PARTICIPANTS = new HashMap<>();
+    private static MonsterCombatRuntime.Scope formalBinding;
+
+    /**
+     * Enters {@code monster} and {@code human} into a running formal round until the scope closes. MonsterCombatRuntime
+     * binds one round per server, and tests of this class run side by side: each opening its own round would replace
+     * the other's, and a companion would then find its human outside the round. So they share one, and the binding is
+     * lifted with the last of them.
+     */
     private static MonsterCombatRuntime.Scope formalCombat(ServerPlayer monster, ServerPlayer human) {
-        var level = monster.level(); var round = UUID.randomUUID();
-        var participants = new HashMap<UUID, Participant>();
-        for (var player : List.of(monster, human)) participants.put(player.getUUID(), new Participant(player.getUUID(),
+        var level = monster.level();
+        for (var player : List.of(monster, human)) FORMAL_PARTICIPANTS.put(player.getUUID(), new Participant(player.getUUID(),
                 player.getGameProfile().name(), player == monster ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
                 true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 1));
-        return RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
-            public Optional<RoundSnapshot> snapshot() { return Optional.of(new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(),
-                    RoundPhase.RUNNING, PauseReason.NONE, 0, 0, participants, false, false, null)); }
+        if (formalBinding == null) formalBinding = RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
+            public Optional<RoundSnapshot> snapshot() { return Optional.of(new RoundSnapshot(FORMAL_ROUND, 1, 42, 0, RulesConfig.defaults(),
+                    RoundPhase.RUNNING, PauseReason.NONE, 0, 0, Map.copyOf(FORMAL_PARTICIPANTS), false, false, null)); }
             public boolean competitionLocked() { return false; }
             public boolean formalLevel(ServerLevel candidate) { return candidate == level; }
         });
+        return () -> {
+            FORMAL_PARTICIPANTS.remove(monster.getUUID()); FORMAL_PARTICIPANTS.remove(human.getUUID());
+            if (FORMAL_PARTICIPANTS.isEmpty() && formalBinding != null) { formalBinding.close(); formalBinding = null; }
+        };
     }
 
     private static boolean hasSpear(ServerPlayer p) {

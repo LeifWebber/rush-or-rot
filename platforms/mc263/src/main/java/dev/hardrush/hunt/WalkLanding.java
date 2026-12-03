@@ -13,7 +13,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 
@@ -94,11 +93,11 @@ final class WalkLanding implements LandingStrategy {
     Candidate closest() { return closest; }
 
     @Override
-    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, EntityType<?> mount) {
+    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, dev.hardrush.monster.MonsterForm horseman) {
         double radius = candidate.ahead ? SafeDeployment.AHEAD_RADIUS + 4
                 : candidate.landing == SafeDeployment.Landing.WALK ? SafeDeployment.MAX_PATH + 4 : SafeDeployment.FALLBACK_RADIUS;
         return SafeDeployment.allowed(level, candidate.point, target, humans, radius, SafeDeployment.MIN_HUMAN_DISTANCE)
-                && SafeDeployment.canDeployAt(level, player, candidate.point, mount);
+                && SafeDeployment.canDeployAt(level, player, candidate.point, horseman);
     }
 
     /** The two floors in this column nearest the quarry's height. */
@@ -147,7 +146,7 @@ final class WalkLanding implements LandingStrategy {
     }
 
     private void judge(Sweep sweep, Candidate candidate) {
-        if (!SafeDeployment.canDeployAt(level, player, candidate.point, sweep.mount)) return;
+        if (!sweep.fits(candidate.point)) return;
         sweep.judged();
         admitted++;
         if (candidate.point.y > sweep.quarry.position().y - SafeDeployment.ELEVATED_DROP + EPSILON) allBelow = false;

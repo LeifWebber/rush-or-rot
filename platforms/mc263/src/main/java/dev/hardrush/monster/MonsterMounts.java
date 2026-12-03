@@ -17,6 +17,8 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.animal.equine.AbstractHorse;
@@ -35,6 +37,13 @@ import net.minecraft.world.phys.Vec3;
  * round, a disconnect. Leaving the horseman form sends it away at once. A dead mount is never replaced.
  * <p>
  * Nobody but its rider climbs on, feeds, unsaddles, leashes or opens a monster's horse; anyone may strike it.
+ * <p>
+ * A mount with a {@linkplain MonsterForm#pillion back seat} (a husk horseman's camel husk) comes out with its pillion
+ * rider aboard, an ordinary companion of the owner's: it stays in its seat while the rider is off, never steering, and
+ * travels along with the mount. Off a mount that dies or is sent away, it walks after its owner like any companion. An
+ * owner has one pillion rider at most: a fresh mount takes the live one back into its back seat, wherever it walks, and
+ * only a dead one is replaced, as a horseman form taken again hands out its mount afresh. The sortie's end takes it
+ * with the mount ({@link #disband}).
  */
 public final class MonsterMounts {
     /** The rider a horse belongs to, beside the companion tags that tie it to the sortie. */
@@ -46,6 +55,8 @@ public final class MonsterMounts {
      * a tick or two before its chunks do) is missing from {@code Level.getEntity(UUID)} although it exists.
      */
     private static final Map<UUID, AbstractHorse> MOUNTS = new HashMap<>();
+    /** Each rider's pillion companion, held by reference for the same reason as its mount. */
+    private static final Map<UUID, Mob> PILLIONS = new HashMap<>();
     /** Riders whose horse waits under them for their own skin to be shown first (see {@link #tick}). */
     private static final Set<UUID> BOARDING = new HashSet<>();
     private static boolean initialized;
@@ -57,7 +68,7 @@ public final class MonsterMounts {
         if (initialized) return;
         initialized = true;
         UseEntityCallback.EVENT.register(MonsterMounts::interact);
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> { MOUNTS.clear(); BOARDING.clear(); });
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> { MOUNTS.clear(); PILLIONS.clear(); BOARDING.clear(); });
     }
 
     /**
@@ -93,6 +104,52 @@ public final class MonsterMounts {
                 return live;
             }
         return null;
+    }
+
+    /**
+     * The live pillion companion that came out with {@code player}'s mount, wherever it is, seated or walking; null once
+     * it is gone. Like the mount, it is found again across a dimension change or a reload by its UUID.
+     */
+    public static Mob pillion(ServerPlayer player) {
+        var rider = PILLIONS.get(player.getUUID());
+        if (rider == null) return null;
+        var reason = rider.getRemovalReason();
+        if (reason == null) {
+            if (companionOf(rider, player)) return rider;
+            PILLIONS.remove(player.getUUID());
+            return null;
+        }
+        if (reason.shouldDestroy()) { PILLIONS.remove(player.getUUID()); return null; }
+        for (ServerLevel level : player.level().getServer().getAllLevels())
+            if (level.getEntity(rider.getUUID()) instanceof Mob live && companionOf(live, player)) {
+                PILLIONS.put(player.getUUID(), live);
+                return live;
+            }
+        return null;
+    }
+
+    private static boolean companionOf(Entity mob, ServerPlayer player) {
+        return mob.isAlive() && !mob.isRemoved() && !MonsterCompanions.isDismissing(mob) && player.getUUID().equals(MonsterCompanions.owner(mob));
+    }
+
+    /**
+     * A monster's own mount answers its rider's reins only: with the rider off, whoever sits in front now (its pillion
+     * companion) does not steer it, as {@code Mob.getControllingPassenger} would have it (and {@code
+     * CamelHusk.isMobControlled}). Its own native idling ({@code CamelAi}: wandering, sitting down) goes on as usual,
+     * and its pillion shoots from its back.
+     */
+    public static boolean reinsWithheld(AbstractHorse horse) {
+        return !(horse.getFirstPassenger() instanceof Player) && horse.getFirstPassenger() != null && isMount(horse);
+    }
+
+    /**
+     * Whether {@code player} may sprint now: only in the saddle of its own mount, when that is one whose rider sprints
+     * natively ({@code Entity.canSprint}: a camel, which also dashes on the jump key). A body on foot, or on a horse,
+     * never sprints.
+     */
+    public static boolean sprints(ServerPlayer player) {
+        var vehicle = player.getVehicle();
+        return vehicle instanceof AbstractHorse horse && vehicle.canSprint() && mount(player) == horse;
     }
 
     private static boolean mountOf(Entity horse, ServerPlayer player) {
@@ -143,6 +200,42 @@ public final class MonsterMounts {
         MOUNTS.put(player.getUUID(), horse);
         BOARDING.add(player.getUUID());
         if (type == EntityTypes.SKELETON_HORSE) herald(level, horse.position());
+        if (form.pillion() != null) seatPillion(player, horse, form.pillion());
+    }
+
+    /**
+     * The pillion rider of a fresh mount takes its seat at once; the rider, seated later ({@link #tick}), goes in front
+     * of it ({@code Entity.addPassenger} puts a player first). A live one of {@code type} the owner already has (off an
+     * earlier mount, walking now) is brought back to it, across dimensions too; only without one does a new one come out.
+     */
+    private static void seatPillion(ServerPlayer player, AbstractHorse horse, EntityType<? extends Mob> type) {
+        var walking = pillion(player);
+        if (walking != null && walking.getType() == type) { reseat(player, walking, horse); return; }
+        newPillion(player, horse, type);
+    }
+
+    /** {@code pillion} put down at its owner's feet and seated behind on {@code horse}. */
+    private static void reseat(ServerPlayer player, Mob pillion, AbstractHorse horse) {
+        pillion.stopRiding();
+        if (!(bring(pillion, player) instanceof Mob moved)) return;
+        PILLIONS.put(player.getUUID(), moved);
+        moved.startRiding(horse, true, false);
+    }
+
+    /**
+     * A new pillion companion, finalized as {@code Husk.finalizeSpawn} makes the parched behind a camel husk's rider:
+     * native equipment, no change to its aim, its arrows or its temper.
+     */
+    private static void newPillion(ServerPlayer player, AbstractHorse horse, EntityType<? extends Mob> type) {
+        var level = player.level();
+        var rider = type.create(level, EntitySpawnReason.JOCKEY);
+        if (rider == null) return;
+        rider.snapTo(horse.getX(), horse.getY(), horse.getZ(), horse.getYRot(), 0);
+        rider.finalizeSpawn(level, level.getCurrentDifficultyAt(horse.blockPosition()), EntitySpawnReason.JOCKEY, null);
+        rider.setPersistenceRequired();
+        MonsterCompanions.adopt(player, rider);
+        if (!rider.startRiding(horse, true, false) || !level.addFreshEntity(rider)) { rider.discard(); return; }
+        PILLIONS.put(player.getUUID(), rider);
     }
 
     /** {@code SkeletonTrapGoal.tick}'s bolt: {@code setVisualOnly} strikes nothing, converts nothing and lights no fire. */
@@ -161,23 +254,30 @@ public final class MonsterMounts {
     static void follow(ServerPlayer player) {
         var horse = mount(player);
         if (horse == null || player.getVehicle() == horse) return;
+        var pillion = pillion(player);
         horse.ejectPassengers();
-        if (horse.level() != player.level()) {
-            if (!(horse.teleport(new TeleportTransition(player.level(), player.position(), Vec3.ZERO, player.getYRot(), 0,
-                    TeleportTransition.DO_NOTHING)) instanceof AbstractHorse moved)) return;
-            MOUNTS.put(player.getUUID(), moved);
-        } else {
-            horse.getNavigation().stop();
-            horse.snapTo(player.getX(), player.getY(), player.getZ(), player.getYRot(), 0);
-            horse.setDeltaMovement(Vec3.ZERO);
-            horse.resetFallDistance();
-        }
+        if (!(bring(horse, player) instanceof AbstractHorse moved)) return;
+        MOUNTS.put(player.getUUID(), moved);
         BOARDING.add(player.getUUID());
+        // Its pillion rider comes along with it, seated behind again (walking, it would only follow on foot).
+        if (pillion != null) reseat(player, pillion, moved);
+    }
+
+    /** {@code mob} put down where {@code player} stands, across dimensions too: the same entity, or its copy there; null if it failed. */
+    private static Entity bring(Mob mob, ServerPlayer player) {
+        if (mob.level() != player.level())
+            return mob.teleport(new TeleportTransition(player.level(), player.position(), Vec3.ZERO, player.getYRot(), 0,
+                    TeleportTransition.DO_NOTHING));
+        mob.getNavigation().stop();
+        mob.snapTo(player.getX(), player.getY(), player.getZ(), player.getYRot(), 0);
+        mob.setDeltaMovement(Vec3.ZERO);
+        mob.resetFallDistance();
+        return mob;
     }
 
     /**
-     * Leaving the horseman form, or the sortie's companions leaving ({@link MonsterCompanions#clearOwner}): the mount
-     * is gone at once, dropping nothing and playing no death.
+     * Leaving the horseman form: the mount is gone at once, dropping nothing and playing no death. Its pillion rider
+     * stays the owner's companion, on foot now, and remembered: a horseman form taken again seats it on the new mount.
      */
     static void dismiss(ServerPlayer player) {
         BOARDING.remove(player.getUUID());
@@ -186,6 +286,18 @@ public final class MonsterMounts {
         if (horse == null) return;
         horse.ejectPassengers();
         horse.discard();
+    }
+
+    /**
+     * The sortie's companions leaving ({@link MonsterCompanions#clearOwner}): the mount is gone as on {@link #dismiss},
+     * and its pillion rider, seated or walking, is dismissed like any companion. Both by reference: they may sit in a
+     * section that tracks no entities yet, outside the companions' own index.
+     */
+    static void disband(ServerPlayer player) {
+        var pillion = pillion(player);
+        PILLIONS.remove(player.getUUID());
+        dismiss(player);
+        if (pillion != null) MonsterCompanions.dismiss(pillion);
     }
 
     /**

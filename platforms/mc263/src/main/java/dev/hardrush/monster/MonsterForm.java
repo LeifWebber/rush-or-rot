@@ -41,11 +41,16 @@ public enum MonsterForm {
     ZOMBIFIED_PIGLIN(MonsterRole.ZOMBIE, EntityTypes.ZOMBIFIED_PIGLIN, "僵尸猪灵", false,
             SoundEvents.ZOMBIFIED_PIGLIN_AMBIENT, SoundEvents.ZOMBIFIED_PIGLIN_HURT, SoundEvents.ZOMBIFIED_PIGLIN_DEATH, null,
             Items.ZOMBIFIED_PIGLIN_SPAWN_EGG, new Gear(MonsterRoles.PIGLIN_SWORD, EquipmentSlot.MAINHAND, MonsterForm::piglinSword, null), 1),
+    // Husk.finalizeSpawn: a husk spawning naturally where a camel husk fits rides one now and then, holding an iron spear,
+    // a parched in the back seat. Declared ahead of the zombie horseman: where both would land, the desert's own wins.
+    HUSK_HORSEMAN(MonsterRole.ZOMBIE, EntityTypes.HUSK, "尸壳骑兵", false,
+            SoundEvents.HUSK_AMBIENT, SoundEvents.HUSK_HURT, SoundEvents.HUSK_DEATH, null, Items.HUSK_SPAWN_EGG,
+            new Gear(MonsterRoles.HORSEMAN_SPEAR, EquipmentSlot.MAINHAND, () -> horsemanSpear("尸壳骑兵"), null), 1),
     // ZombieHorse.finalizeSpawn: a zombie horse spawning naturally carries a zombie holding an iron spear. The body is a
     // zombie's in every respect; only its mount and its spear set it apart (docs/plan/骑兵形态.md §2).
     ZOMBIE_HORSEMAN(MonsterRole.ZOMBIE, EntityTypes.ZOMBIE, "僵尸骑兵", false,
             SoundEvents.ZOMBIE_AMBIENT, SoundEvents.ZOMBIE_HURT, SoundEvents.ZOMBIE_DEATH, null, Items.ZOMBIE_SPAWN_EGG,
-            new Gear(MonsterRoles.HORSEMAN_SPEAR, EquipmentSlot.MAINHAND, MonsterForm::horsemanSpear, null), 1),
+            new Gear(MonsterRoles.HORSEMAN_SPEAR, EquipmentSlot.MAINHAND, () -> horsemanSpear("僵尸骑兵"), null), 1),
     HUSK(MonsterRole.ZOMBIE, EntityTypes.HUSK, "尸壳", false,
             SoundEvents.HUSK_AMBIENT, SoundEvents.HUSK_HURT, SoundEvents.HUSK_DEATH, null, Items.HUSK_SPAWN_EGG, null, 1),
     SKELETON(MonsterRole.SKELETON, EntityTypes.SKELETON, "骷髅", true,
@@ -75,25 +80,14 @@ public enum MonsterForm {
         HUSK.conversion = new Conversion(soaked, ZOMBIE, SoundEvents.HUSK_CONVERTED_TO_ZOMBIE, "泡在水里会慢慢变回僵尸");
         SKELETON.conversion = new Conversion(player -> player.isInPowderSnow, STRAY,
                 SoundEvents.SKELETON_CONVERTED_TO_STRAY, "陷在细雪里会慢慢化身流浪者");
-        // A horseman's body is a zombie's or a skeleton's: the water and the snow turn it the same way (§2, §3).
-        ZOMBIE_HORSEMAN.conversion = ZOMBIE.conversion;
-        SKELETON_HORSEMAN.conversion = SKELETON.conversion;
-
-        // The only riders vanilla has (ZombieHorse.finalizeSpawn, SkeletonTrapGoal).
-        ZOMBIE_HORSEMAN.mount = EntityTypes.ZOMBIE_HORSE;
-        SKELETON_HORSEMAN.mount = EntityTypes.SKELETON_HORSE;
 
         // Where vanilla would have spawned the variant instead (natural_mob_spawns and SpawnPlacements). Water comes
         // first: a husk cannot fight under water. A retrack into water keeps the body as it is and lets the water
         // convert it natively (docs/plan/追猎出场与重新循迹.md).
         DROWNED.landing = new Landing(MonsterHabitat.Site::submerged, false);
         ZOMBIFIED_PIGLIN.landing = new Landing(MonsterHabitat.Site::nether, true);
-        // A quarry riding a live mount on land meets a horseman, ahead of every land variant: only the sea and the nether
-        // keep theirs (docs/plan/骑兵形态.md §1). Declared ahead of the husk and the stray, so it wins over them.
-        Predicate<MonsterHabitat.Site> cavalry = site -> site.mounted() && !site.submerged() && !site.nether();
-        ZOMBIE_HORSEMAN.landing = new Landing(cavalry, true);
-        SKELETON_HORSEMAN.landing = new Landing(cavalry, true);
-        // The land variants spawn on land only: no landing under water makes one.
+        // The land variants spawn on land only: no landing under water makes one. Every landing asks only for what a
+        // site has (the sky, snow, a native), never for what it lacks (MonsterHabitat.Site#widest relies on it).
         HUSK.landing = new Landing(site -> !site.submerged() && site.openSky() && site.hosts(EntityTypes.HUSK), true);
         STRAY.landing = new Landing(site -> !site.submerged() && site.snowing() && site.openSky(), true);
         PARCHED.landing = new Landing(site -> !site.submerged() && site.openSky() && site.hosts(EntityTypes.PARCHED), true);
@@ -101,10 +95,12 @@ public enum MonsterForm {
         BOGGED.landing = new Landing(site -> !site.submerged() && site.hosts(EntityTypes.BOGGED), true);
         // A zombified piglin belongs to the nether: landing anywhere else, the body is a zombie again (§1).
         ZOMBIFIED_PIGLIN.homeland = MonsterHabitat.Site::nether;
-        // A horse is no mount under water: a horseman a retrack puts down in the sea is on foot in its base body again,
-        // its mount sent away (docs/plan/骑兵形态.md §1).
-        ZOMBIE_HORSEMAN.homeland = site -> !site.submerged();
-        SKELETON_HORSEMAN.homeland = site -> !site.submerged();
+
+        // The only riders vanilla has: ZombieHorse.finalizeSpawn, SkeletonTrapGoal, and Husk.finalizeSpawn's camel husk
+        // with a parched behind its rider (docs/plan/骑兵形态.md).
+        HUSK_HORSEMAN.cavalry(HUSK, EntityTypes.CAMEL_HUSK, "骆驼尸壳", EntityTypes.PARCHED, 0.7);
+        ZOMBIE_HORSEMAN.cavalry(ZOMBIE, EntityTypes.ZOMBIE_HORSE, "僵尸马", null, 0);
+        SKELETON_HORSEMAN.cavalry(SKELETON, EntityTypes.SKELETON_HORSE, "骷髅马", null, 0);
 
         // Vanilla's own arrow effects (Stray/Bogged/Parched.getArrow), capped for a player's arrows (§3).
         STRAY.arrowEffect = new ArrowEffect(MobEffects.SLOWNESS, 200);
@@ -160,6 +156,10 @@ public enum MonsterForm {
     private ArrowEffect arrowEffect;
     private List<Holder<MobEffect>> ownEffects;
     private EntityType<? extends AbstractHorse> mount;
+    private String mountLabel;
+    private EntityType<? extends Mob> pillion;
+    private double pillionOffset;
+    private MonsterForm body = this;
 
     MonsterForm(MonsterRole role, EntityType<? extends Mob> type, String label, boolean base, SoundEvent ambientSound,
                 SoundEvent hurtSound, SoundEvent deathSound, String bowName, Item egg, Gear gear, double maxHealthScale) {
@@ -185,8 +185,39 @@ public enum MonsterForm {
      * Its rider keeps this form even once the horse is gone.
      */
     public EntityType<? extends AbstractHorse> mount() { return mount; }
-    /** The form whose body this is: a horseman rides in its base form's body, every other form is its own. */
-    public MonsterForm body() { return mount == null ? this : baseForm(); }
+    /** What players call the {@link #mount()}, e.g. 僵尸马; null for a form on foot. */
+    public String mountLabel() { return mountLabel; }
+    /**
+     * The companion that rides behind the rider on a fresh mount, as a parched behind a husk on a camel husk
+     * ({@code Husk.finalizeSpawn}); null for a mount with one seat or none.
+     */
+    public EntityType<? extends Mob> pillion() { return pillion; }
+    /**
+     * The form whose body this is, on foot: a horseman rides in its walking form's body (a husk horseman a husk's) and
+     * is that form again once it leaves the saddle for good; every other form is its own.
+     */
+    public MonsterForm body() { return body; }
+    /**
+     * How far behind the middle of its {@link #mount()} the {@link #pillion()} sits, in blocks; 0 without one. A camel
+     * husk's second seat: {@code Camel.getPassengerAttachmentPoint}, z = -0.7.
+     */
+    public double pillionOffset() { return pillionOffset; }
+
+    /**
+     * Makes this form the horseman of {@code walker}: its body, its sounds and its native conversions are the walker's
+     * (§2, §3); it lands where a mounted quarry is met on dry land outside the nether, ahead of every land variant
+     * (§1), and where a variant walker would land too; under water it is the walker again, its mount sent away.
+     */
+    private void cavalry(MonsterForm walker, EntityType<? extends AbstractHorse> mount, String mountLabel,
+                         EntityType<? extends Mob> pillion, double pillionOffset) {
+        if (walker.type != type) throw new IllegalStateException(this + " must have " + walker + "'s body");
+        this.body = walker; this.mount = mount; this.mountLabel = mountLabel;
+        this.pillion = pillion; this.pillionOffset = pillionOffset;
+        conversion = walker.conversion;
+        Predicate<MonsterHabitat.Site> cavalry = site -> site.mounted() && !site.submerged() && !site.nether();
+        landing = new Landing(walker.landing == null ? cavalry : cavalry.and(walker.landing.where()), true);
+        homeland = site -> !site.submerged();
+    }
     /** Null when the form's arrows carry nothing of their own. */
     public ArrowEffect arrowEffect() { return arrowEffect; }
     /**
@@ -211,10 +242,10 @@ public enum MonsterForm {
         sword.set(DataComponents.UNBREAKABLE, Unit.INSTANCE);
         return ItemText.lore(sword, "僵尸猪灵的金剑 · 不会损坏");
     }
-    private static ItemStack horsemanSpear() {
+    private static ItemStack horsemanSpear(String horseman) {
         var spear = new ItemStack(Items.IRON_SPEAR);
         spear.set(DataComponents.UNBREAKABLE, Unit.INSTANCE);
-        return ItemText.lore(spear, "僵尸骑兵的铁矛 · 不会损坏");
+        return ItemText.lore(spear, horseman + "的铁矛 · 不会损坏");
     }
     private static ItemStack horsemanHelmet() {
         var helmet = new ItemStack(Items.IRON_HELMET);
@@ -228,6 +259,12 @@ public enum MonsterForm {
     }
     /** The selectable form of this form's role: a husk's is the zombie. */
     public MonsterForm baseForm() { return base(role); }
+
+    /** The form that is a body of {@code type} of its own ({@link #body()} itself), or null: a parched for {@code PARCHED}. */
+    public static MonsterForm of(EntityType<?> type) {
+        for (var form : values()) if (form.type == type && form.body == form) return form;
+        return null;
+    }
 
     /** The form whose {@link #id()} is {@code id}, or null. */
     public static MonsterForm byId(String id) {

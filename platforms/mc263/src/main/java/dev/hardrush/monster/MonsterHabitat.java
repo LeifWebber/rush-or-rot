@@ -34,6 +34,17 @@ public final class MonsterHabitat {
         public Site { natives = Set.copyOf(natives); }
         /** Whether the biome spawns {@code type} as a monster. */
         public boolean hosts(EntityType<?> type) { return natives.contains(type); }
+        /**
+         * This site with everything another dry spot nearby might add: the sky open, snow falling, every form's species
+         * native. What the site shares with every spot of its dimension and its quarry (water, the nether, the mount)
+         * stays. No {@linkplain MonsterForm.Landing landing} asks for what a site lacks, so a form that lands nowhere
+         * here lands on no nearby spot either.
+         */
+        public Site widest() {
+            var all = new HashSet<EntityType<?>>(natives);
+            for (var form : MonsterForm.values()) all.add(form.type);
+            return new Site(submerged, nether, true, true, mounted, all);
+        }
     }
 
     /**
@@ -60,11 +71,16 @@ public final class MonsterHabitat {
      * The form a body that is {@code current} lands as at {@code site} on a retrack. A variant keeps itself for the
      * rest of the sortie unless it may not {@linkplain MonsterForm#staysAt stay} there, as a zombified piglin outside
      * the nether; then, like a base form, it takes the first landing {@linkplain MonsterForm.Landing#onRetrack made
-     * for a retrack} that suits the site.
+     * for a retrack} that suits the site. A horseman that may not stay is on foot again in its {@linkplain
+     * MonsterForm#body body}, which the site then judges as a retrack does. A variant the site would make the base form
+     * a horseman of, its own body's, mounts up (a husk in the open desert, as a husk horseman): it stays itself, only on
+     * a mount (docs/plan/骑兵形态.md §1).
      */
     public static MonsterForm retrack(MonsterForm current, Site site) {
-        if (!current.base && current.staysAt(site)) return current;
-        return landing(current.baseForm(), site, true);
+        if (current.body() != current && !current.staysAt(site)) return retrack(current.body(), site);
+        if (current.base || !current.staysAt(site)) return landing(current.baseForm(), site, true);
+        var landing = landing(current.baseForm(), site, true);
+        return landing != current && landing.body() == current ? landing : current;
     }
 
     /** The first variant of {@code base}'s role, in {@link MonsterForm} declaration order, whose landing suits {@code site}; else {@code base}. */

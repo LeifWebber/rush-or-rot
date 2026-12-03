@@ -11,7 +11,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -52,7 +51,7 @@ final class SeaLanding implements LandingStrategy {
     public Candidate best() { return best; }
 
     @Override
-    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, EntityType<?> mount) {
+    public boolean revalidate(Candidate candidate, Vec3 target, List<Vec3> humans, dev.hardrush.monster.MonsterForm horseman) {
         int radius = candidate.ahead ? SafeDeployment.AHEAD_RADIUS : SafeDeployment.SEA_RADIUS;
         return SafeDeployment.allowed(level, candidate.point, target, humans, radius + 4,
                 SafeDeployment.MIN_HUMAN_DISTANCE)

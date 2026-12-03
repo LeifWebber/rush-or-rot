@@ -131,7 +131,10 @@ public final class MonsterCompanions {
     }
 
     static final String BABY_EGG = "baby_egg", ADULT_EGG = "adult_egg";
-    /** A zombie horseman's egg (docs/plan/骑兵形态.md §6): a zombie horse carrying a zombie with an iron spear. */
+    /**
+     * A zombie-line horseman's egg (docs/plan/骑兵形态.md §6): its mount's spawn egg, carrying its body with an iron spear
+     * (and its pillion rider behind); which horseman it lets out, its item tells ({@link #enlisting}).
+     */
     static final String HORSEMAN_EGG = "horseman_egg";
     /** A hatched drowned gets a trident one time in this many, besides vanilla's own spawn-equipment roll. */
     static final int DROWNED_TRIDENT_ONE_IN = 5;
@@ -150,11 +153,25 @@ public final class MonsterCompanions {
         return MonsterItems.bind(player, stack, baby ? BABY_EGG : ADULT_EGG);
     }
 
-    /** A zombie horseman's egg: it lets out a zombie horse and its spear-armed zombie rider, both companions. */
-    public static ItemStack horsemanEgg(ServerPlayer player) {
-        var stack = dev.hardrush.notice.ItemText.name(new ItemStack(Items.ZOMBIE_HORSE_SPAWN_EGG), "僵尸骑兵");
-        dev.hardrush.notice.ItemText.lore(stack, EGG_USAGE, "僵尸马驮着手持铁矛的僵尸 · 本次出击结束时消失");
+    /**
+     * {@code horseman}'s egg, a zombie-line horseman form: it lets out its mount carrying its spear-armed body (and its
+     * pillion rider), every one a companion. It looks like the mount's own spawn egg and is called after the horseman.
+     */
+    public static ItemStack horsemanEgg(ServerPlayer player, MonsterForm horseman) {
+        if (horseman.mount() == null || horseman.egg == null) throw new IllegalArgumentException("No horseman egg for " + horseman);
+        var item = net.minecraft.world.item.SpawnEggItem.byId(horseman.mount()).orElseThrow().value();
+        var stack = dev.hardrush.notice.ItemText.name(new ItemStack(item), horseman.label);
+        var pillion = horseman.pillion() == null ? null : MonsterForm.of(horseman.pillion());
+        var carried = horseman.mountLabel() + "驮着手持铁矛的" + horseman.body().label + (pillion == null ? "" : "，后座坐着" + pillion.label);
+        dev.hardrush.notice.ItemText.lore(stack, EGG_USAGE, carried + " · 本次出击结束时消失");
         return MonsterItems.bind(player, stack, HORSEMAN_EGG);
+    }
+
+    /** The horseman whose egg {@code stack} looks like ({@link #horsemanEgg}), or null. */
+    static MonsterForm enlisting(ItemStack stack) {
+        for (var form : MonsterForm.values())
+            if (form.mount() != null && form.egg != null && net.minecraft.world.item.SpawnEggItem.spawnsEntity(stack, form.mount())) return form;
+        return null;
     }
 
     /** The role's spawn eggs' usage, also the first line of their description. */
@@ -286,13 +303,14 @@ public final class MonsterCompanions {
     }
 
     /**
-     * A horseman egg lets out what a monster box's 僵尸骑兵 does ({@link MonsterBox#horseman}), both its owner's
-     * companions; checked like a native egg's zombie, the horse must fit where it lands. No egg folds back from it.
+     * A horseman egg lets out what a monster box's 僵尸骑兵 does ({@link MonsterBox#horseman}), every one its owner's
+     * companion; checked like a native egg's zombie, the mount must fit where it lands. No egg folds back from it.
      */
     private static boolean spawnHorseman(ServerPlayer player, ItemStack stack, Landing landing) {
         var level = player.level();
-        if (!landable(player, landing)) return false;
-        var horse = MonsterBox.horseman(player, landing);
+        var horseman = enlisting(stack);
+        if (horseman == null || !landable(player, landing)) return false;
+        var horse = MonsterBox.horseman(player, landing, horseman);
         if (horse == null) return false;
         if (!safeBox(level, horse, horse.getBoundingBox())) { horse.getSelfAndPassengers().forEach(Entity::discard); return false; }
         if (MonsterBox.letOut(player, horse) == null) return false;
@@ -471,8 +489,7 @@ public final class MonsterCompanions {
     }
 
     public static void clearOwner(ServerPlayer player) {
-        // The horseman's own mount by reference: it may sit in a section that tracks no entities yet, outside LOADED.
-        MonsterMounts.dismiss(player);
+        MonsterMounts.disband(player);
         for (Mob mob : companions(player.level().getServer())) if (player.getUUID().equals(owner(mob))) dismiss(mob);
     }
     private static List<Mob> companions(MinecraftServer server) {
@@ -491,7 +508,7 @@ public final class MonsterCompanions {
             else if (canTravel(mob) && farBehind(mob, owner) && !((ServerLevel) mob.level()).isPositionEntityTicking(mob.blockPosition())) catchUp(mob, owner);
         }
     }
-    private static void dismiss(Mob mob) {
+    static void dismiss(Mob mob) {
         mob.entityTags().add(DISMISSING);
         mob.setTarget(null); mob.getNavigation().stop(); mob.setNoAi(true);
         if (!mob.isDeadOrDying()) {

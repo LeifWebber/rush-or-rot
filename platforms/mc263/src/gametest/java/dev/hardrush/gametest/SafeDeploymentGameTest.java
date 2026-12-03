@@ -163,9 +163,9 @@ public final class SafeDeploymentGameTest {
         var landing = fixture.samples().getFirst();
         var point = Vec3.atBottomCenterOf(landing);
         fixture.firstLanding((x, z) -> 0, 12);
-        var horse = net.minecraft.world.entity.EntityTypes.ZOMBIE_HORSE;
+        var horse = dev.hardrush.monster.MonsterForm.ZOMBIE_HORSEMAN;
         test.assertTrue(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point, horse), "Open ground takes a horse and its rider");
-        test.assertTrue(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point, net.minecraft.world.entity.EntityTypes.SKELETON_HORSE),
+        test.assertTrue(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point, dev.hardrush.monster.MonsterForm.SKELETON_HORSEMAN),
                 "and a skeleton horse");
         for (int z = -2; z <= 2; z++) for (int y = 0; y < 3; y++) {
             fixture.level.setBlock(landing.offset(1, y, z), Blocks.STONE.defaultBlockState(), 2);
@@ -180,21 +180,21 @@ public final class SafeDeploymentGameTest {
         fixture.firstLanding((x, z) -> 0, 3);
         test.assertTrue(SafeDeployment.canDeployAt(fixture.level, fixture.hunter, point, horse), "A three-block roof takes the rider too");
 
-        // Who lands on a horse is the landing's own rule (MonsterHabitat via MonsterRoles.landingMount).
+        // Who lands on a horse is the landing's own rule (MonsterHabitat via MonsterRoles.landingHorseman).
         var riding = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, true, java.util.Set.of());
         var nether = new dev.hardrush.monster.MonsterHabitat.Site(false, true, false, true, true, java.util.Set.of());
         var onFoot = new dev.hardrush.monster.MonsterHabitat.Site(false, false, false, true, false, java.util.Set.of());
-        test.assertValueEqual(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.ZOMBIE, riding, false), horse,
+        test.assertValueEqual(dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE, riding, false), horse,
                 "A zombie set out after a rider lands on a zombie horse");
-        test.assertValueEqual(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.SKELETON, riding, false),
-                net.minecraft.world.entity.EntityTypes.SKELETON_HORSE, "A skeleton on a skeleton horse");
-        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.CREEPER, riding, false) == null,
+        test.assertValueEqual(dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.SKELETON, riding, false),
+                dev.hardrush.monster.MonsterForm.SKELETON_HORSEMAN, "A skeleton on a skeleton horse");
+        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.CREEPER, riding, false) == null,
                 "A creeper lands on foot");
-        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.ZOMBIE, nether, false) == null,
+        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE, nether, false) == null,
                 "In the nether a zombie lands on foot");
-        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.ZOMBIE, onFoot, false) == null,
+        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE, onFoot, false) == null,
                 "After a quarry on foot nobody rides");
-        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingMount(fixture.hunter, MonsterRole.ZOMBIE, riding, true) == null,
+        test.assertTrue(dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE, riding, true) == null,
                 "A retrack keeps the body it has: a hunter with none is no horseman");
         test.succeed();
     }
@@ -217,7 +217,7 @@ public final class SafeDeploymentGameTest {
             test.assertFalse(zombie.mounted(), "on foot, so it lands as no horseman");
             test.assertTrue(clock.get() < SafeDeployment.FALLBACK_AFTER_NANOS, "in the same sweep, without waiting for a fallback");
             test.assertFalse(SafeDeployment.canDeployAt(narrow.level, narrow.hunter, zombie.position(),
-                    net.minecraft.world.entity.EntityTypes.ZOMBIE_HORSE), "The alley really holds no horse");
+                    dev.hardrush.monster.MonsterForm.ZOMBIE_HORSEMAN), "The alley really holds no horse");
             test.assertTrue(search.revalidate(), "A landing on foot is judged again on foot");
             var creeperClock = new AtomicLong();
             var creeper = complete(narrow.search(MonsterRole.CREEPER, rider.apply(narrow), List.of(narrow.target), creeperClock), creeperClock);
@@ -238,13 +238,125 @@ public final class SafeDeploymentGameTest {
             test.assertTrue(zombie.mounted(), "on its horse: " + zombie);
             test.assertTrue(zombie.position().x >= yard.target.x + 3.5, "in the yard, never on foot in the alley: " + zombie.position());
             test.assertTrue(SafeDeployment.canDeployAt(yard.level, yard.hunter, zombie.position(),
-                    net.minecraft.world.entity.EntityTypes.ZOMBIE_HORSE), "where the horse fits");
+                    dev.hardrush.monster.MonsterForm.ZOMBIE_HORSEMAN), "where the horse fits");
             test.assertTrue(search.revalidate(), "A landing on a horse is judged again with the horse");
             yard.level.setBlock(BlockPos.containing(zombie.position()).above(2), Blocks.STONE.defaultBlockState(), 2);
             test.assertFalse(search.revalidate(), "A roof too low for the rider on its horse revokes it, low enough as it is for a player");
             test.assertTrue(SafeDeployment.canDeployAt(yard.level, yard.hunter, zombie.position()), "(a player would still fit)");
         }
         test.succeed();
+    }
+
+    /**
+     * In the open desert a zombie after a rider lands as a husk horseman, so its landing needs room for a camel husk
+     * with a parched in its back seat, not for a zombie horse. A one-block alley between iron bars, open to the sky,
+     * holds a zombie horse (1.4 wide) but no camel husk with its pillion rider (reaching 1 block out on every side):
+     * painted plains, the zombie lands there on its zombie horse; in the desert, it lands on foot (as a husk), never on a
+     * zombie horse where the site makes it a husk horseman.
+     */
+    @GameTest(maxTicks=400)
+    public void aHuskHorsemanLandsOnFootWhereOnlyAZombieHorseWouldFit(GameTestHelper test) {
+        var fixture = new Fixture(test, test.getLevel(), 256, FLAT, SEARCH_REACH);
+        var level = fixture.level;
+        var from = fixture.feet.offset(-36, -4, -4); var to = fixture.feet.offset(36, 8, 4);
+        var original = level.getBiome(fixture.feet);
+        TestTeardown.atEnd(test, () -> net.minecraft.server.commands.FillBiomeCommand.fill(level, from, to, original));
+        try (var ignored = fixture.empty()) {
+            for (int x = -34; x <= 34; x++) {
+                level.setBlock(fixture.feet.offset(x, -1, 0), Blocks.STONE.defaultBlockState(), 2);
+                for (int y = -1; y < 6; y++) for (int z : new int[] {-1, 1})
+                    level.setBlock(fixture.feet.offset(x, y, z), (y < 0 ? Blocks.STONE : Blocks.IRON_BARS).defaultBlockState(), 2);
+            }
+            // The GameTest world is all desert (WorldPresets.FLAT_ALL_DIMENSIONS): plains first, for the control.
+            net.minecraft.server.commands.FillBiomeCommand.fill(level, from, to, level.registryAccess()
+                    .lookupOrThrow(net.minecraft.core.registries.Registries.BIOME).getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS));
+            var rider = SafeDeployment.Quarry.riding(fixture.target, Vec3.ZERO);
+            var clock = new AtomicLong();
+            var plains = complete(fixture.search(MonsterRole.ZOMBIE, rider, List.of(fixture.target), clock), clock);
+            test.assertTrue(plains.status() == SafeDeployment.Status.FOUND && plains.mounted(),
+                    "Off the desert the alley takes a zombie horseman on its zombie horse: " + plains);
+            test.assertTrue(SafeDeployment.canDeployAt(level, fixture.hunter, plains.position(), dev.hardrush.monster.MonsterForm.ZOMBIE_HORSEMAN), "where it fits");
+
+            net.minecraft.server.commands.FillBiomeCommand.fill(level, from, to, level.registryAccess()
+                    .lookupOrThrow(net.minecraft.core.registries.Registries.BIOME).getOrThrow(net.minecraft.world.level.biome.Biomes.DESERT));
+            var site = dev.hardrush.monster.MonsterHabitat.at(level, BlockPos.containing(plains.position()), false, true);
+            test.assertValueEqual(dev.hardrush.monster.MonsterHabitat.sortie(dev.hardrush.monster.MonsterForm.ZOMBIE, site),
+                    dev.hardrush.monster.MonsterForm.HUSK_HORSEMAN, "Painted, the alley is open desert, where a husk horseman lands");
+            test.assertFalse(SafeDeployment.canDeployAt(level, fixture.hunter, plains.position(), dev.hardrush.monster.MonsterForm.HUSK_HORSEMAN),
+                    "but its camel husk and parched have no room");
+            clock.set(0);
+            var desert = complete(fixture.search(MonsterRole.ZOMBIE, rider, List.of(fixture.target), clock), clock);
+            test.assertValueEqual(desert.status(), SafeDeployment.Status.FOUND, "The zombie still lands: " + desert);
+            test.assertFalse(desert.mounted(), "on foot, never on a zombie horse the site would not give it");
+            test.assertTrue(clock.get() < SafeDeployment.FALLBACK_AFTER_NANOS, "in the same sweep, without waiting for a fallback");
+        }
+        test.succeed();
+    }
+
+    /**
+     * One search, two horsemen: the open desert alley of {@link #aHuskHorsemanLandsOnFootWhereOnlyAZombieHorseWouldFit}
+     * makes a husk horseman whose camel husk and parched it cannot hold, while a yard roofed over three blocks up off its
+     * east half is no open sky, so a zombie lands there as a zombie horseman, whose zombie horse it holds. Each spot is
+     * judged for the horseman its own site makes: the zombie rides into the yard on its zombie horse, never on foot in
+     * the alley.
+     */
+    @GameTest(maxTicks=400)
+    public void aZombieAfterARiderInTheDesertRidesIntoTheShadeWhereOnlyAZombieHorseFits(GameTestHelper test) {
+        var fixture = new Fixture(test, test.getLevel(), 258, FLAT, SEARCH_REACH);
+        var level = fixture.level;
+        var from = fixture.feet.offset(-36, -4, -10); var to = fixture.feet.offset(36, 8, 10);
+        var original = level.getBiome(fixture.feet);
+        TestTeardown.atEnd(test, () -> net.minecraft.server.commands.FillBiomeCommand.fill(level, from, to, original));
+        var zombieHorseman = dev.hardrush.monster.MonsterForm.ZOMBIE_HORSEMAN;
+        var huskHorseman = dev.hardrush.monster.MonsterForm.HUSK_HORSEMAN;
+        var alley = Vec3.atBottomCenterOf(fixture.feet.offset(-10, 0, 0));
+        var shade = Vec3.atBottomCenterOf(fixture.feet.offset(9, 0, -5));
+        test.startSequence().thenExecute(() -> {
+            for (int x = -34; x <= 34; x++) {
+                level.setBlock(fixture.feet.offset(x, -1, 0), Blocks.STONE.defaultBlockState(), 2);
+                for (int y = -1; y < 6; y++) for (int z : new int[] {-1, 1})
+                    level.setBlock(fixture.feet.offset(x, y, z), (y < 0 ? Blocks.STONE : Blocks.IRON_BARS).defaultBlockState(), 2);
+            }
+            // The roofed yard, where the first ring column of the search lies.
+            for (int x = 4; x <= 14; x++) for (int z = -8; z <= 8; z++) {
+                level.setBlock(fixture.feet.offset(x, -1, z), Blocks.STONE.defaultBlockState(), 2);
+                for (int y = 0; y < 6; y++)
+                    level.setBlock(fixture.feet.offset(x, y, z), (y == 3 ? Blocks.STONE : Blocks.AIR).defaultBlockState(), 2);
+            }
+            net.minecraft.server.commands.FillBiomeCommand.fill(level, from, to, level.registryAccess()
+                    .lookupOrThrow(net.minecraft.core.registries.Registries.BIOME).getOrThrow(net.minecraft.world.level.biome.Biomes.DESERT));
+        // Level.canSeeSky reads the sky light (BlockAndLightGetter.canSeeSky), which the light engine settles in its own time.
+        }).thenWaitUntil(() -> test.assertFalse(level.canSeeSky(BlockPos.containing(shade)), "The yard's roof shades it"))
+        .thenExecute(() -> {
+            try (var ignored = fixture.empty()) {
+                var inAlley = dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE,
+                        dev.hardrush.monster.MonsterHabitat.at(level, BlockPos.containing(alley), false, true), false);
+                test.assertTrue(inAlley == huskHorseman, "In the open alley a zombie after a rider would land as a husk horseman: " + inAlley);
+                test.assertFalse(SafeDeployment.canDeployAt(level, fixture.hunter, alley, huskHorseman), "with no room for its camel husk and parched");
+                test.assertTrue(SafeDeployment.canDeployAt(level, fixture.hunter, alley, zombieHorseman),
+                        "where a zombie horse would fit, which the site does not give it");
+                var inShade = dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE,
+                        dev.hardrush.monster.MonsterHabitat.at(level, BlockPos.containing(shade), false, true), false);
+                test.assertTrue(inShade == zombieHorseman, "In the shade it would land as a zombie horseman: " + inShade);
+                test.assertTrue(SafeDeployment.canDeployAt(level, fixture.hunter, shade, zombieHorseman), "whose zombie horse the yard holds");
+
+                var rider = SafeDeployment.Quarry.riding(fixture.target, Vec3.ZERO);
+                var clock = new AtomicLong();
+                var search = fixture.search(MonsterRole.ZOMBIE, rider, List.of(fixture.target), clock);
+                var found = complete(search, clock);
+                test.assertValueEqual(found.status(), SafeDeployment.Status.FOUND, "The zombie lands: " + found);
+                test.assertTrue(found.horseman() == zombieHorseman, "as a zombie horseman, on its zombie horse: " + found);
+                var spot = BlockPos.containing(found.position());
+                test.assertTrue(found.position().x >= fixture.target.x + 3.5 && !level.canSeeSky(spot),
+                        "in the shade of the yard, never in the open alley: " + found.position());
+                var atSpot = dev.hardrush.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE,
+                        dev.hardrush.monster.MonsterHabitat.at(level, spot, false, true), false);
+                test.assertTrue(atSpot == zombieHorseman, "the very horseman that spot's own site makes: " + atSpot);
+                test.assertTrue(SafeDeployment.canDeployAt(level, fixture.hunter, found.position(), zombieHorseman), "and holds");
+                test.assertTrue(clock.get() < SafeDeployment.FALLBACK_AFTER_NANOS, "in the first sweep, without waiting for a fallback");
+                test.assertTrue(search.revalidate(), "Judged again with the zombie horse, the landing holds");
+            }
+        }).thenSucceed();
     }
 
     /**

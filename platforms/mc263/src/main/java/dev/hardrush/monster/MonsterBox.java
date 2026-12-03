@@ -148,7 +148,7 @@ public final class MonsterBox {
         return switch (result) {
             case ZOMBIE, HUSK, DROWNED, ZOMBIE_VILLAGER -> zombie(player, landing, zombieType(result), false);
             case BABY_ZOMBIE -> zombie(player, landing, EntityTypes.ZOMBIE, true);
-            case ZOMBIE_HORSEMAN -> horseman(player, landing);
+            case ZOMBIE_HORSEMAN -> horseman(player, landing, MonsterForm.ZOMBIE_HORSEMAN);
             case CHICKEN_JOCKEY -> {
                 // As Zombie.finalizeSpawn makes one: a jockey chicken carrying a baby zombie.
                 var chicken = placed(player, landing, EntityTypes.CHICKEN, EntitySpawnReason.JOCKEY, null);
@@ -182,19 +182,24 @@ public final class MonsterBox {
     }
 
     /**
-     * A zombie horse carrying a grown zombie with an iron spear, placed at the landing but not yet in the level: native
-     * zombie horses only bring their spear-armed rider when they spawn naturally (ZombieHorse.finalizeSpawn). The box's
-     * 僵尸骑兵 and a horseman egg's ({@link MonsterCompanions}) alike.
+     * {@code horseman}'s mount carrying a grown rider of its body with an iron spear, and its pillion rider behind, placed
+     * at the landing but not yet in the level: a zombie horse with a zombie, as native zombie horses only bring their
+     * spear-armed rider when they spawn naturally (ZombieHorse.finalizeSpawn); a camel husk with a husk and a parched, as
+     * Husk.finalizeSpawn makes them. The mount carries no saddle: its rider steers it natively. The box's 僵尸骑兵 and a
+     * horseman egg's ({@link MonsterCompanions}) alike.
      */
-    static Mob horseman(ServerPlayer player, MonsterCompanions.Landing landing) {
+    static Mob horseman(ServerPlayer player, MonsterCompanions.Landing landing, MonsterForm horseman) {
         // Always grown, never a foal too small to carry its rider. A lone spawn's group data already rolls no foal
         // (AgeableMob.finalizeSpawn skips the first of a group); asking for no baby and setting the age keep that explicit.
-        var horse = placed(player, landing, EntityTypes.ZOMBIE_HORSE, EntitySpawnReason.SPAWN_ITEM_USE,
+        var horse = placed(player, landing, horseman.mount(), EntitySpawnReason.SPAWN_ITEM_USE,
                 new net.minecraft.world.entity.AgeableMob.AgeableMobGroupData(false));
         if (horse == null) return null;
         ((net.minecraft.world.entity.AgeableMob) horse).setAge(0);
-        var rider = rider(player.level(), horse, EntityTypes.ZOMBIE, new Zombie.ZombieGroupData(false, false));
+        // Explicit group data: a grown rider, and no chicken (Zombie) or camel (Husk: not a natural spawn) of its own.
+        var rider = rider(player.level(), horse, horseman.body().type, new Zombie.ZombieGroupData(false, false));
         if (rider != null) rider.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SPEAR));
+        // Seated after the rider, so the rider in front steers (Mob.getControllingPassenger, CamelHusk.isMobControlled).
+        if (horseman.pillion() != null) rider(player.level(), horse, horseman.pillion(), null);
         return horse;
     }
 

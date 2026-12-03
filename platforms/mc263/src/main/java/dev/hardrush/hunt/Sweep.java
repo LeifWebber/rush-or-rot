@@ -13,7 +13,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntitySpawnRequest;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.BlockGetter;
@@ -50,18 +49,19 @@ final class Sweep {
     /** Whether the search's previous land sweep walked somewhere (the first sweep counts as if it had). */
     final boolean walkedBefore;
     /**
-     * The horse the hunter lands on ({@link SafeDeployment.Search#mount}), whose room and its rider's every land
-     * landing must have ({@link SafeDeployment#canDeployAt(ServerLevel, ServerPlayer, Vec3, EntityType)}); null on foot.
+     * The horseman the hunter lands as at a spot, judged spot by spot as its landing will judge it
+     * ({@link SafeDeployment.Search#cavalry}); null on foot, wherever it lands.
      */
-    final EntityType<?> mount;
+    private final java.util.function.Function<Vec3, dev.hardrush.monster.MonsterForm> cavalry;
     private List<Vec3> humans;
     private QuarrySpace space;
 
     Sweep(ServerLevel level, ServerPlayer player, MonsterRole kind, SafeDeployment.Quarry quarry, List<Vec3> humans,
-          RandomGenerator random, LongSupplier clock, Walker walker, Runnable judged, boolean walkedBefore, EntityType<?> mount) {
+          RandomGenerator random, LongSupplier clock, Walker walker, Runnable judged, boolean walkedBefore,
+          java.util.function.Function<Vec3, dev.hardrush.monster.MonsterForm> cavalry) {
         this.level = level; this.player = player; this.kind = kind; this.quarry = quarry; this.humans = humans;
         this.random = random; this.clock = clock; this.walker = walker; this.judged = judged; this.walkedBefore = walkedBefore;
-        this.mount = mount;
+        this.cavalry = cavalry;
         var center = BlockPos.containing(quarry.position());
         int reach = SafeDeployment.FALLBACK_RADIUS + SafeDeployment.FALLBACK_PATH + 8;
         region = new PathNavigationRegion(level, center.offset(-reach, -reach, -reach), center.offset(reach, reach, reach));
@@ -75,7 +75,22 @@ final class Sweep {
         level = horse.level; player = horse.player; kind = horse.kind; quarry = horse.quarry; humans = horse.humans;
         random = horse.random; clock = horse.clock; walker = horse.walker; judged = horse.judged; walkedBefore = horse.walkedBefore;
         region = horse.region; goal = horse.goal; lair = horse.lair; space = horse.space;
-        mount = null;
+        cavalry = null;
+    }
+
+    /** Whether this sweep looks only for landings on a mount. */
+    boolean mounted() { return cavalry != null; }
+    /** The horseman the hunter lands as at {@code point}, with room for its mount or not; null on foot. */
+    dev.hardrush.monster.MonsterForm horseman(Vec3 point) { return cavalry == null ? null : cavalry.apply(point); }
+    /**
+     * Whether the hunter fits at {@code point} as it lands there: a sweep on foot asks for its body only; a mounted one
+     * takes only spots where it lands as a horseman, with room for that horseman's mount and riders
+     * ({@link SafeDeployment#canDeployAt(ServerLevel, ServerPlayer, Vec3, dev.hardrush.monster.MonsterForm)}).
+     */
+    boolean fits(Vec3 point) {
+        if (cavalry == null) return SafeDeployment.canDeployAt(level, player, point);
+        var horseman = cavalry.apply(point);
+        return horseman != null && SafeDeployment.canDeployAt(level, player, point, horseman);
     }
 
     /** All active humans in this dimension, as of the current tick. */
