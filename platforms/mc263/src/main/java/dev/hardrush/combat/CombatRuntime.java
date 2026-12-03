@@ -346,6 +346,15 @@ public final class CombatRuntime {
                 memory.died(victim.getUUID(), lethalCredit(level, source), level.getServer().getTickCount()));
     }
     /**
+     * Everyone who hurt {@code victim} within {@link KillCreditMemory#WINDOW_TICKS}, each by its latest hit, forgetting
+     * nothing: read it before {@link #killCredit(ServerLevel, ServerPlayer, DamageSource)}, which forgets the victim.
+     */
+    public static List<CombatOrigin> assailants(ServerLevel level, ServerPlayer victim) {
+        var memory = CREDITS.get(level.getServer());
+        if (memory == null || round(level).isEmpty()) return List.of();
+        return memory.assailants(victim.getUUID(), level.getServer().getTickCount());
+    }
+    /**
      * The credit {@link #killCredit(ServerLevel, ServerPlayer, DamageSource)} would resolve for this lethal hit right now,
      * by the same rule, but forgetting nothing: an in-place revival is not a death, and the body keeps its memory.
      */

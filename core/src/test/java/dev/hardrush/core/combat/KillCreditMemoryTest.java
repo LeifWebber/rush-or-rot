@@ -69,4 +69,20 @@ class KillCreditMemoryTest {
         assertEquals(Optional.of(hit), memory.died(victim, Optional.empty(), 20), "A later death still sees the remembered hit");
         assertEquals(Optional.empty(), memory.peek(victim, Optional.empty(), 21));
     }
+
+    @Test void everyRecentAttackerIsAnAssailantByItsLatestHitUntilTheDeathForgetsThem() {
+        var memory = new KillCreditMemory();
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), stale = UUID.randomUUID();
+        memory.hurt(victim, origin(stale), 0);
+        var firstA = origin(a);
+        memory.hurt(victim, firstA, 50);
+        var hitB = origin(b);
+        memory.hurt(victim, hitB, 60);
+        var laterA = origin(a);
+        memory.hurt(victim, laterA, 70);
+        long tick = 50 + KillCreditMemory.WINDOW_TICKS;
+        assertEquals(List.of(hitB, laterA), memory.assailants(victim, tick), "One entry each, the stale one gone");
+        assertEquals(Optional.of(laterA), memory.died(victim, Optional.empty(), tick), "The credit is still the last hit");
+        assertEquals(List.of(), memory.assailants(victim, tick), "A death forgets its assailants");
+    }
 }

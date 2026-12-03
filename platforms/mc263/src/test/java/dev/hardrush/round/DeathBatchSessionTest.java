@@ -121,7 +121,7 @@ class DeathBatchSessionTest {
         try (var session = open(path)) {
             UUID batch = UUID.randomUUID();
             assertTrue(session.captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false, Optional.empty(),
-                    Optional.empty(), Optional.of(head)));
+                    Optional.of(head)));
             session.captureLethalEvidence(lethal(batch));
             session.finishDamageBatch(round, batch);
             pump(() -> !session.mutationPending());
