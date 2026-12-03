@@ -152,7 +152,7 @@ public final class FullFlowGameTest {
                     }
                     f.await(f.round().phase()==RoundPhase.RESCUE&&f.monster.participant().revivalEntitled()&&!f.session.mutationPending(),"Death batch grants entitlement then starts rescue");})
                 .thenExecute(()->{
-                    test.assertValueEqual(f.session.view().orElseThrow().remainingPhaseMillis(),60000L,"Rescue starts at sixty seconds under controlled clock");
+                    test.assertValueEqual(f.session.view().orElseThrow().remainingPhaseMillis(),RoundEngine.rescueMillis(f.round().rules()),"Rescue starts at the full rescue time under controlled clock");
                     test.assertValueEqual(f.monster.participant().role(),dev.hardrush.core.round.ParticipantRole.MONSTER_LOBBY,"The kill's revival sends the hunter straight back to the camp");
                 })
                 .thenWaitUntil(()->f.await(f.monsterReady(false),"Recalled hunter is in the camp with a deployment cooldown"));
