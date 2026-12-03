@@ -44,7 +44,7 @@
       "dev.hardrush.gametest.CombatDepartureGameTest",
       "dev.hardrush.gametest.ProtectionGameTest",
       "dev.hardrush.gametest.SafeDeploymentGameTest",
-      "dev.hardrush.gametest.LobbyMenuGameTest",
+      "dev.hardrush.gametest.ButtonMenuGameTest",
       "dev.hardrush.gametest.LobbyRuntimeGameTest",
       "dev.hardrush.gametest.MonsterCombatWhitelistGameTest",
       "dev.hardrush.monster.MonsterSkillsGameTest",

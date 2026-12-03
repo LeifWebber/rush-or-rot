@@ -13,7 +13,6 @@
     "PlayerIsolationNetworkMixin",
     "PlayerDisconnectMixin",
     "ServerKickMixin",
-    "ParticipationExitNetworkMixin",
     "PlayerAdvancementProfileAccessor",
     "PlayerAdvancementIsolationMixin",
     "PlayerProgressDimensionMixin",

@@ -396,10 +396,7 @@ public final class RoundRuntime {
                 try { dev.hardrush.locator.TotemWaypoints.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Revival totem waypoint update failed", error); }
                 // Observers follow the same committed phase; their hints also feed the action bar.
-                try {
-                    dev.hardrush.observe.Observation.tick(server);
-                    dev.hardrush.observe.Spyglass.tick(server, session.snapshot().orElse(null));
-                } catch (RuntimeException error) { LOGGER.error("Observation update failed", error); }
+                try { dev.hardrush.observe.Observation.tick(server); } catch (RuntimeException error) { LOGGER.error("Observation update failed", error); }
                 // Before feedback renders: the compass's own hint shares the action bar.
                 try { dev.hardrush.revival.FallenCompass.tick(server, session.snapshot().orElse(null)); }
                 catch (RuntimeException error) { LOGGER.error("Fallen compass update failed", error); }
@@ -720,8 +717,8 @@ public final class RoundRuntime {
             var player = server.getPlayerList().getPlayer(p.id());
             if (player != null && p.role().isExcluded() && (previous == null || previous.role() != p.role()))
                 dev.hardrush.notice.Notices.personal(player, p.role() == ParticipantRole.DISQUALIFIED
-                        ? "你已被取消本轮参赛资格，可以用望远镜观战。下一轮恢复参赛资格"
-                        : "你已退出本轮，可以用望远镜观战。下一轮恢复参赛资格");
+                        ? "你已被取消本轮参赛资格，下一轮恢复"
+                        : "你已被管理员移出本轮，下一轮恢复参赛资格");
         }
         refreshTab(server, true);
         dev.hardrush.pact.DuskPactRuntime.tick(server);

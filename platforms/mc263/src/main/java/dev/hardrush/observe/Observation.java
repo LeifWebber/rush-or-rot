@@ -2,8 +2,6 @@ package dev.hardrush.observe;
 
 import dev.hardrush.core.lobby.LobbyHints;
 import dev.hardrush.core.lobby.plan.Landing;
-import dev.hardrush.core.round.MonsterRole;
-import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundSnapshot;
@@ -33,15 +31,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Camp monsters and excluded players watch the match by riding a round player's camera, never by free flight.
+ * Camp monsters watch the match's humans by riding their camera, never by free flight. Excluded players do not watch:
+ * with no stake left in the round, they could only relay what they saw.
  * The body stays a sealed lobby body ({@link PlayerProfiles#observing}); this runtime owns the target, the
  * vanilla keys that steer it (A/D, sneak, held jump) and the audience counts shown to the watched.
  */
 public final class Observation {
-    public enum Group { MONSTER, EXCLUDED }
-    /** One menu/target row: humans show their current life, monsters their native form. */
-    public record Candidate(ServerPlayer player, boolean human, MonsterRole role, long lifeNanos) {}
-
     private static final Logger LOGGER = LoggerFactory.getLogger("hardrush-observation");
     private static final int LOST_GRACE_TICKS = 60, HOLD_TICKS = 20, ALERT_COOLDOWN_TICKS = 200;
     /** The target must be tracked by the client before a camera packet can bind; repeat while it arrives. */
@@ -50,7 +45,6 @@ public final class Observation {
     private static final class Session {
         final ServerPlayer player;
         final ServerGamePacketListenerImpl connection;
-        final Group group;
         /** Where the body stood in the camp when it started watching; sneaking stands it back there. */
         final ServerLevel homeLevel;
         final Vec3 home;
@@ -63,8 +57,8 @@ public final class Observation {
         boolean jumpFired;
         Input input;
         String shownTitle = "";
-        Session(ServerPlayer player, Group group) {
-            this.player = player; connection = player.connection; this.group = group;
+        Session(ServerPlayer player) {
+            this.player = player; connection = player.connection;
             homeLevel = player.level(); home = player.position(); homeYaw = player.getYRot(); homePitch = player.getXRot();
             input = player.getLastClientInput();
         }
@@ -100,12 +94,10 @@ public final class Observation {
         if (s != null && s.player == player) drop(b, s);
     }
 
-    /** Which observers this body belongs to, from its committed identity alone. */
-    public static Optional<Group> group(RoundSnapshot round, ServerPlayer player) {
+    /** Only a monster waiting in the camp may watch, judged from its committed identity alone. */
+    private static boolean observer(RoundSnapshot round, ServerPlayer player) {
         var p = round.participants().get(player.getUUID());
-        if (p == null) return Optional.empty();
-        if (p.role() == ParticipantRole.MONSTER_LOBBY) return Optional.of(Group.MONSTER);
-        return p.role().isExcluded() ? Optional.of(Group.EXCLUDED) : Optional.empty();
+        return p != null && p.role() == ParticipantRole.MONSTER_LOBBY;
     }
 
     public static boolean observing(ServerPlayer player) {
@@ -130,35 +122,20 @@ public final class Observation {
         var b = BINDINGS.get(player.level().getServer());
         var r = b == null ? null : b.session.snapshot().orElse(null);
         if (r == null || !open(b, r) || b.session.competitionLocked()) return "挑战进行中才能观战";
-        var group = group(r, player).orElse(null);
-        if (group == null) return "阵亡、退出或被取消资格后才能观战";
+        if (!observer(r, player)) return "阵亡化身怪物后才能观战";
         if (!LobbyWorld.isLobby(player.level()) || !PlayerProfiles.verifiedLobbyBody(player)) return "回到营地才能观战";
-        if (group == Group.MONSTER && LobbyRuntime.submitting(player)) return "正在出击，稍等片刻";
+        if (LobbyRuntime.submitting(player)) return "正在出击，稍等片刻";
         return null;
     }
 
-    /** Courtyard order, humans first; excluded players may also watch deployed monsters. */
-    public static List<Candidate> candidates(ServerPlayer observer) {
-        var b = BINDINGS.get(observer.level().getServer());
-        var r = b == null ? null : b.session.snapshot().orElse(null);
-        var group = r == null ? null : group(r, observer).orElse(null);
-        return group == null ? List.of() : candidates(b, r, group);
-    }
-
-    private static List<Candidate> candidates(Binding b, RoundSnapshot r, Group group) {
+    /** Watchable humans in courtyard order. */
+    private static List<ServerPlayer> candidates(Binding b, RoundSnapshot r) {
         var server = b.server;
-        var live = b.session.view().orElse(r);
-        var humans = new ArrayList<Candidate>();
-        var monsters = new ArrayList<Candidate>();
+        var humans = new ArrayList<ServerPlayer>();
         for (var id : order(server, r)) {
             var target = server.getPlayerList().getPlayer(id);
-            if (!valid(r, group, target)) continue;
-            var p = r.participants().get(id);
-            var lived = Optional.ofNullable(live.participants().get(id)).map(Participant::lifeHumanNanos).orElse(p.lifeHumanNanos());
-            if (p.role() == ParticipantRole.HUMAN_ACTIVE) humans.add(new Candidate(target, true, p.monsterRole(), lived));
-            else monsters.add(new Candidate(target, false, p.monsterRole(), 0));
+            if (valid(r, target)) humans.add(target);
         }
-        humans.addAll(monsters);
         return humans;
     }
 
@@ -173,12 +150,11 @@ public final class Observation {
         return b.session.state() == RoundSession.State.OPEN && (r.phase() == RoundPhase.RUNNING || r.phase() == RoundPhase.RESCUE);
     }
 
-    private static boolean valid(RoundSnapshot r, Group group, ServerPlayer target) {
+    private static boolean valid(RoundSnapshot r, ServerPlayer target) {
         if (target == null || !target.isAlive() || target.isRemoved() || target.isSpectator() || PlayerProfiles.isLocked(target)
                 || !RoundWorldBundle.owns(target.level())) return false;
         var p = r.participants().get(target.getUUID());
-        return p != null && p.online() && (p.role() == ParticipantRole.HUMAN_ACTIVE
-                || group == Group.EXCLUDED && p.role() == ParticipantRole.MONSTER_DEPLOYED);
+        return p != null && p.online() && p.role() == ParticipantRole.HUMAN_ACTIVE;
     }
 
     /** Start riding {@code targetId}'s camera from the camp; refusals are spoken on the action bar. */
@@ -188,13 +164,13 @@ public final class Observation {
         String refusal = refusal(player);
         if (refusal != null) { hint(player, refusal); return false; }
         var r = b.session.snapshot().orElseThrow();
-        var group = group(r, player).orElseThrow();
         var target = server.getPlayerList().getPlayer(targetId);
-        if (!valid(r, group, target)) {
-            hint(player, group == Group.MONSTER ? "只能观察挑战中的人类" : "只能观察挑战中的人类或出击中的怪物");
+        if (!valid(r, target)) {
+            hint(player, "只能观察挑战中的人类");
             return false;
         }
-        var s = new Session(player, group);        if (!PlayerProfiles.beginObservation(player)) { hint(player, "正在整理行囊，稍等片刻……"); return false; }
+        var s = new Session(player);
+        if (!PlayerProfiles.beginObservation(player)) { hint(player, "正在整理行囊，稍等片刻……"); return false; }
         b.sessions.put(player.getUUID(), s);
         dev.hardrush.notice.StatusBars.show(player, dev.hardrush.notice.StatusBars.Slot.OBSERVE, s.bar);
         attach(server, s, target);
@@ -217,7 +193,7 @@ public final class Observation {
     private static void end(MinecraftServer server, Binding b, Session s, String message) {
         drop(b, s);
         try {
-            b.profiles.endObservation(s.player, s.homeLevel, s.home, s.homeYaw, s.homePitch, s.group == Group.MONSTER ? Landing.MONSTER : Landing.CENTRAL);
+            b.profiles.endObservation(s.player, s.homeLevel, s.home, s.homeYaw, s.homePitch, Landing.MONSTER);
         } catch (RuntimeException failure) {
             LOGGER.error("Observer {} could not return to the camp", s.player.getUUID(), failure);
             b.profiles.returnToLobby(s.player);
@@ -240,9 +216,9 @@ public final class Observation {
             var player = s.player;
             if (server.getPlayerList().getPlayer(player.getUUID()) != player || player.connection != s.connection
                     || !PlayerProfiles.observing(player)) { drop(b, s); continue; }
-            if (r == null || !open(b, r) || group(r, player).orElse(null) != s.group) { end(server, b, s, null); continue; }
+            if (r == null || !open(b, r) || !observer(r, player)) { end(server, b, s, null); continue; }
             var target = server.getPlayerList().getPlayer(s.target);
-            if (valid(r, s.group, target)) {
+            if (valid(r, target)) {
                 s.lostAt = -1;
                 if (player.getCamera() != target || player.level() != target.level()) attach(server, s, target);
                 else if (CAMERA_RESEND.contains((int) Math.min(Integer.MAX_VALUE, tick - s.attachedAt)) || (tick - s.attachedAt) % 20 == 0)
@@ -256,7 +232,7 @@ public final class Observation {
                     target = next;
                 }
             }
-            if (s.group == Group.MONSTER && s.jumpSince >= 0 && !s.jumpFired && s.lostAt < 0 && tick - s.jumpSince >= HOLD_TICKS) {
+            if (s.jumpSince >= 0 && !s.jumpFired && s.lostAt < 0 && tick - s.jumpSince >= HOLD_TICKS) {
                 s.jumpFired = true;
                 LobbyRuntime.huntObserved(player, s.target);
             }
@@ -267,16 +243,16 @@ public final class Observation {
 
     private static void bar(Session s, ServerPlayer target, long tick) {
         boolean lost = s.lostAt >= 0;
-        var hunting = s.group == Group.MONSTER ? LobbyRuntime.huntTarget(s.player) : Optional.<UUID>empty();
+        var hunting = LobbyRuntime.huntTarget(s.player);
         boolean huntingThis = hunting.filter(s.target::equals).isPresent();
         // A late entrant's first minutes can be watched but not hunted; the bar says until when instead of offering it.
         // A paid creeper without a ticket, or watching a human below three stars, is not offered a hunt it would be refused;
         // that comes before any wait, since waiting would not make the hunt possible.
-        var creeper = s.group == Group.MONSTER && !huntingThis && !lost
+        var creeper = !huntingThis && !lost
                 ? LobbyRuntime.creeperRefusal(s.player, s.target) : Optional.<String>empty();
-        var shelter = s.group == Group.MONSTER && !huntingThis && !lost && target != null && creeper.isEmpty()
+        var shelter = !huntingThis && !lost && target != null && creeper.isEmpty()
                 ? LobbyRuntime.shelterClock(target) : Optional.<String>empty();
-        boolean holding = s.group == Group.MONSTER && s.jumpSince >= 0 && !s.jumpFired && !lost && shelter.isEmpty() && creeper.isEmpty();
+        boolean holding = s.jumpSince >= 0 && !s.jumpFired && !lost && shelter.isEmpty() && creeper.isEmpty();
         // The bar says whom and what; the keys live on the action bar below it, at the lowest priority.
         String title;
         if (lost) title = s.targetName + " 已无法观察，即将切换";
@@ -285,28 +261,20 @@ public final class Observation {
         else if (holding) title = (huntingThis ? "按住空格取消追猎 " : hunting.isPresent() ? "按住空格改追 " : "按住空格追猎 ") + s.targetName + "……";
         else title = (huntingThis ? "正在追猎 " : "正在观察 ") + s.targetName;
         if (!title.equals(s.shownTitle)) { s.bar.setName(dev.hardrush.notice.Notices.bar(title)); s.shownTitle = title; }
-        String keys = s.group == Group.EXCLUDED || shelter.isPresent() || creeper.isPresent() ? "A/D 切换 · 潜行退出"
+        String keys = shelter.isPresent() || creeper.isPresent() ? "A/D 切换 · 潜行退出"
                 : "A/D 切换 · " + (huntingThis ? "长按空格取消追猎" : hunting.isPresent() ? "长按空格改追此人" : "长按空格追猎") + " · 潜行退出";
         LobbyInteractions.get(s.player.level().getServer()).ifPresent(router -> router.hints(s.player).offer("observe-help",
                 LobbyHints.Priority.GUIDANCE, keys, System.nanoTime() / 1_000_000 + 500));
         float progress = holding ? Math.min(1, (tick - s.jumpSince) / (float) HOLD_TICKS)
                 : lost || target == null ? 0 : Math.max(0, Math.min(1, target.getHealth() / Math.max(1, target.getMaxHealth())));
         s.bar.setProgress(progress);
-        var color = holding ? BossEvent.BossBarColor.YELLOW : lost ? BossEvent.BossBarColor.WHITE
-                : target != null && isHuman(target) ? BossEvent.BossBarColor.RED : BossEvent.BossBarColor.PURPLE;
-        s.bar.setColor(color);
-    }
-
-    private static boolean isHuman(ServerPlayer target) {
-        var b = BINDINGS.get(target.level().getServer());
-        return b != null && b.session.snapshot().map(r -> r.participants().get(target.getUUID()))
-                .filter(p -> p.role() == ParticipantRole.HUMAN_ACTIVE).isPresent();
+        s.bar.setColor(holding ? BossEvent.BossBarColor.YELLOW : lost ? BossEvent.BossBarColor.WHITE : BossEvent.BossBarColor.RED);
     }
 
     /** Next/previous watchable player; when the current one vanished, continue from its courtyard place. */
     private static ServerPlayer step(Binding b, RoundSnapshot r, Session s, int direction) {
         var server = s.player.level().getServer();
-        var list = candidates(b, r, s.group).stream().map(Candidate::player).toList();
+        var list = candidates(b, r);
         if (list.isEmpty()) return null;
         for (int i = 0; i < list.size(); i++) {
             if (list.get(i).getUUID().equals(s.target)) return list.get(Math.floorMod(i + direction, list.size()));
@@ -349,7 +317,7 @@ public final class Observation {
         if (s == null || s.player != player) return false;
         var r = b.session.snapshot().orElse(null);
         packet.spectateEntityId().ifPresent(id -> {
-            if (r != null && player.level().getEntity(id) instanceof ServerPlayer target && valid(r, s.group, target)
+            if (r != null && player.level().getEntity(id) instanceof ServerPlayer target && valid(r, target)
                     && !target.getUUID().equals(s.target)) attach(player.level().getServer(), s, target);
         });
         return true;
@@ -364,8 +332,8 @@ public final class Observation {
         for (var level : player.level().getServer().getAllLevels()) {
             var entity = packet.getEntity(level);
             if (entity == null) continue;
-            if (r != null && entity instanceof ServerPlayer target && valid(r, s.group, target)) attach(player.level().getServer(), s, target);
-            else hint(player, s.group == Group.MONSTER ? "只能观察挑战中的人类" : "只能观察挑战中的人类或出击中的怪物");
+            if (r != null && entity instanceof ServerPlayer target && valid(r, target)) attach(player.level().getServer(), s, target);
+            else hint(player, "只能观察挑战中的人类");
             break;
         }
         return true;
@@ -383,11 +351,11 @@ public final class Observation {
             Long last = b.alerted.get(entry.getKey());
             if (target == null || last != null && tick - last < ALERT_COOLDOWN_TICKS) continue;
             b.alerted.put(entry.getKey(), tick);
-            // The spyglass sound is the alert; the words only explain it the first time in a round.
+            // A spyglass sound is the alert; the words only explain it the first time in a round.
             var round = b.session.snapshot().orElse(null);
             if (round != null && dev.hardrush.notice.Notices.firstInRound(target, round.roundId(), "watched"))
                 LobbyInteractions.get(server).ifPresent(router -> router.hints(target).offer("watched", LobbyHints.Priority.GUIDANCE,
-                        "有人正在用望远镜观察你", System.nanoTime() / 1_000_000 + 2500));
+                        "有人正在观察你", System.nanoTime() / 1_000_000 + 2500));
             target.connection.send(new ClientboundSoundPacket(net.minecraft.core.Holder.direct(SoundEvents.SPYGLASS_USE), SoundSource.PLAYERS,
                     target.getX(), target.getY(), target.getZ(), .4f, 1f, 0));
         }

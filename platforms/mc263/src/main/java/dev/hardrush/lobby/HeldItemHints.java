@@ -33,7 +33,6 @@ public final class HeldItemHints {
             CampKit::heldHint,
             dev.hardrush.revival.RevivalTotems::heldHint,
             dev.hardrush.revival.FallenCompass::heldHint,
-            dev.hardrush.observe.Spyglass::heldHint,
             dev.hardrush.lobby.workshop.WorkshopTable::heldHint,
             CampHonours::heldHint);
     /**

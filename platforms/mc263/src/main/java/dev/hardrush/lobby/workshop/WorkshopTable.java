@@ -16,9 +16,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 
 /**
- * The camp's way into the workshop for 2-level operators: a bound cartography table, projected into the camp body
- * like the excluded player's spyglass, that opens the workshop chest when right-clicked instead of typing
- * {@code /hardrush lobby}. It is never a real possession: every other body loses it on the next tick, and a body
+ * The camp's way into the workshop for 2-level operators: a bound cartography table projected into the camp body;
+ * right-clicking it opens the workshop chest instead of typing {@code /hardrush lobby}. It is never a real possession: every other body loses it on the next tick, and a body
  * entering a round is stripped of it first ({@link #strip}).
  */
 public final class WorkshopTable {
