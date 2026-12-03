@@ -3,6 +3,7 @@ package dev.hardrush.gametest;
 import dev.hardrush.combat.CombatRuntime;
 import dev.hardrush.core.combat.CombatActor;
 import dev.hardrush.protection.ProtectionRuntime;
+import dev.hardrush.record.ProgressRuntime;
 import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.Optional;
@@ -95,25 +96,26 @@ public final class RuntimeFixturesGameTest {
     @GameTest
     public void twoTestsHoldingOneRuntimeAreReportedAndTheSecondIsClosed(GameTestHelper test) {
         var server = test.getLevel().getServer();
-        var bindings = map(CombatRuntime.class, "BINDINGS");
+        var bindings = map(ProgressRuntime.class, "BINDINGS");
         var prior = bindings.get(server);
         var ends = new ArrayDeque<Runnable>();
         var first = new RuntimeFixtures.Holder(new Object(), "first test");
+        // Progress, which no real test holds: a runtime one does (combat) would make this case depend on batch timing.
         try {
-            RuntimeFixtures.hold(first, RuntimeFixtures.combat(server, access(), event -> {}), ends::push);
+            RuntimeFixtures.hold(first, RuntimeFixtures.progress(server, player -> Optional.empty(), write -> {}), ends::push);
             var held = bindings.get(server);
-            test.assertTrue(RuntimeFixtures.holds(server, CombatRuntime.class), "The first test holds combat");
-            var second = RuntimeFixtures.combat(server, access(), event -> {});
+            test.assertTrue(RuntimeFixtures.holds(server, ProgressRuntime.class), "The first test holds progress");
+            var second = RuntimeFixtures.progress(server, player -> Optional.empty(), write -> {});
             var thrown = thrown(() -> RuntimeFixtures.hold(new RuntimeFixtures.Holder(new Object(), "second test"), second, ends::push));
             test.assertTrue(thrown instanceof IllegalStateException && thrown.getMessage().contains("first test")
                     && thrown.getMessage().contains("second test"), "A second test holding the same runtime fails, naming both: " + thrown);
             test.assertTrue(((RuntimeFixtures.Binding) second).closed && bindings.get(server) == held,
                     "Its fixture is closed at once, leaving the first test's in force");
             // The same test may hold another on top of its own.
-            RuntimeFixtures.hold(first, RuntimeFixtures.combat(server, access(), event -> {}), ends::push);
+            RuntimeFixtures.hold(first, RuntimeFixtures.progress(server, player -> Optional.empty(), write -> {}), ends::push);
             test.assertValueEqual(ends.size(), 2, "Each held fixture closes when its test ends");
         } finally { while (!ends.isEmpty()) ends.pop().run(); }
-        test.assertFalse(RuntimeFixtures.holds(server, CombatRuntime.class), "Nothing is held once the test has ended");
+        test.assertFalse(RuntimeFixtures.holds(server, ProgressRuntime.class), "Nothing is held once the test has ended");
         test.assertTrue(bindings.get(server) == prior, "and the binding before them is back");
         test.succeed();
     }

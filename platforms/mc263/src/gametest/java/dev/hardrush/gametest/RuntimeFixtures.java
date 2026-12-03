@@ -30,14 +30,14 @@ import net.minecraft.server.MinecraftServer;
  * <p>A dimension-wide fixture ({@link #combat}, {@link #combatBlows}, {@link #protection}, {@link #progress},
  * {@link #duskPact}) replaces the server's one production binding of its runtime, and every test of the batch shares
  * that server and its thread. It is synchronous: opened and closed within one callback, innermost first. Closing one
- * out of order throws, and one still open at the start of the next server tick ends the run instead of leaking into
- * other tests. A test that must keep one across ticks {@link #hold holds} it, which closes it when the test ends.
+ * out of order throws, and one still open at the start of the next server tick ends the run there, so a leak
+ * reaches no further than the rest of the tick it happened in. A test that must keep one across ticks {@link #hold holds} it, which closes it when the test ends.
  */
 public final class RuntimeFixtures {
     public interface Scope extends AutoCloseable {@Override void close();}
     private RuntimeFixtures(){}
 
-    /** Who holds a scope across ticks: a running test, or whatever a regression of these rules stands in for one. */
+    /** Who holds a scope across ticks: a running test, or a stand-in owner in {@link RuntimeFixturesGameTest}. */
     record Holder(Object owner, String name) {}
 
     /** One open dimension-wide binding; closing it restores what it replaced, once, if nothing opened later is open. */
