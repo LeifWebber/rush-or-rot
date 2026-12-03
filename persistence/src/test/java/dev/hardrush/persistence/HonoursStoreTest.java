@@ -234,7 +234,7 @@ class HonoursStoreTest {
         }
         LegacySchema.downgradeToSeven(db);
         try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(8, rows.getInt(1)); }
+            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1)); }
             assertFalse(store.crownCeremonyPlayed(round, A), "The champion of before plays once on the next return");
             assertTrue(store.recordCrownCeremony(round, A));
         }
@@ -614,6 +614,285 @@ class HonoursStoreTest {
             assertEquals(A, store.champion().orElseThrow().playerId());
             assertEquals(3, store.roundHistory(named).orElseThrow().edition());
         }
+    }
+
+    // ---- Voided results ---------------------------------------------------------------------------------------------
+
+    @Test void aVoidedRoundCountsAsUnclearedUntilItsUndoingRestoresItExactly() throws Exception {
+        UUID first, record, later; RoundHistory before;
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B));
+            win(store, first, A, 20_000_000_000L);
+            record = start(store, RulesConfig.defaults(), false, human(B, "Bob", SKIN_B), human(A, "Alice", SKIN_A));
+            progress(store, record, B, "Bob", 5_000_000_000L);
+            win(store, record, B, 10_000_000_000L);
+            before = store.roundHistory(record).orElseThrow();
+            assertEquals(B, store.champion().orElseThrow().playerId());
+
+            revise(store, revision(store, record, HistoryRevision.Action.VOID));
+            var voided = store.roundHistory(record).orElseThrow();
+            assertTrue(voided.voided()); assertFalse(voided.corrected()); assertEquals(2, voided.edition());
+            assertEquals(before.result(), voided.result(), "The result stays on record");
+            assertEquals(before.challengeNanos(), voided.challengeNanos()); assertTrue(voided.effectiveWinner().isEmpty());
+            try (var rows = sql.executeQuery("SELECT eligible,winner_id,trusted_winner FROM history_rounds WHERE round_id='" + record + "'")) {
+                rows.next(); assertFalse(rows.getBoolean(1)); assertNull(rows.getString(2)); assertTrue(rows.getBoolean(3), "Trust is kept for the undoing");
+            }
+            assertEquals(List.of(A), store.leaderboard(10, 0).stream().map(LeaderboardEntry::playerId).toList());
+            assertEquals(1, store.leaderboardSize());
+            var champion = store.champion().orElseThrow();
+            assertEquals(A, champion.playerId()); assertEquals(first, champion.round().roundId(), "The podium falls back to the last champion");
+            var roll = store.honourRoll();
+            assertEquals(Map.of(A, 1L), roll.championships()); assertEquals(Optional.of(new HonourRoll.Crown(A, first)), roll.crown());
+            assertEquals(Set.of(A), roll.recordHolders());
+            var bob = store.career(B).orElseThrow();
+            assertEquals(2, bob.roundsPlayed(), "Taking part still counts"); assertEquals(1, bob.endRounds());
+            assertEquals(0, bob.championships()); assertTrue(bob.personalBest().isEmpty()); assertTrue(bob.rank().isEmpty());
+            assertEquals(RecordBreak.NONE, store.recordBreak(record));
+            var listing = store.roundListings(10, 0).getFirst();
+            assertEquals(record, listing.round().roundId()); assertTrue(listing.round().voided()); assertTrue(listing.winner().isEmpty());
+            assertTrue(store.archiveRoundAt(2).orElseThrow().round().voided());
+            assertTrue(store.roundCard(record).orElseThrow().winner().isEmpty());
+            assertEquals(OptionalLong.of(20_000), store.recordBefore(3), "A voided clear is no record to race against");
+
+            later = start(store, RulesConfig.defaults(), false, human(C, "Carol", null));
+            win(store, later, C, 15_000_000_000L);
+            var carol = store.recordBreak(later);
+            assertEquals(RecordBreak.Kind.NEW_RECORD, carol.kind()); assertEquals(OptionalLong.of(5_000), carol.fasterByMillis());
+
+            revise(store, revision(store, record, HistoryRevision.Action.UNVOID));
+            var restored = store.roundHistory(record).orElseThrow();
+            assertEquals(new RoundHistory(before.roundId(), before.sequence(), before.seed(), before.rules(), before.result(),
+                    before.challengeNanos(), before.timingUncertain(), before.trustedWinner(), 3, before.advancementSetFingerprints()), restored);
+            assertEquals(List.of(B, C, A), store.leaderboard(10, 0).stream().map(LeaderboardEntry::playerId).toList());
+            assertEquals(Optional.of(new HonourRoll.Crown(C, later)), store.honourRoll().crown());
+            assertEquals(1, store.career(B).orElseThrow().championships());
+            assertEquals(RecordBreak.Kind.NEW_RECORD, store.recordBreak(record).kind());
+            assertEquals(RecordBreak.Kind.PERSONAL_BEST, store.recordBreak(later).kind(), "Restored, the record stands before the later clear");
+            assertEquals(List.of(HistoryRevision.Action.UNVOID, HistoryRevision.Action.VOID),
+                    store.historyRevisions(record, 10, 0).stream().map(HistoryRevision::action).toList());
+        }
+        try (var store = open()) {
+            assertEquals(3, store.roundHistory(record).orElseThrow().edition(), "The chain replays after a restart");
+            assertFalse(store.roundHistory(record).orElseThrow().voided());
+        }
+    }
+
+    @Test void onlyACompletedRoundIsVoidedOnceAndAVoidedRoundTakesNoOtherRevision() throws Exception {
+        try (var store = open()) {
+            UUID failed = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+            end(store, failed, RoundResult.Kind.FAILED);
+            var fail = revision(store, failed, HistoryRevision.Action.VOID);
+            assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(fail, audit(fail)));
+            UUID aborted = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+            end(store, aborted, RoundResult.Kind.ABORTED);
+            var abort = revision(store, aborted, HistoryRevision.Action.VOID);
+            assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(abort, audit(abort)));
+
+            UUID pending = start(store, RulesConfig.defaults(), false, human(B, "Bob", null));
+            winUnattributed(store, pending);
+            var unvoid = revision(store, pending, HistoryRevision.Action.UNVOID);
+            assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(unvoid, audit(unvoid)), "Nothing to restore");
+            revise(store, revision(store, pending, HistoryRevision.Action.VOID));
+            assertTrue(store.roundHistory(pending).orElseThrow().voided(), "A clear awaiting its winner can be voided too");
+            var again = revision(store, pending, HistoryRevision.Action.VOID);
+            assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(again, audit(again)));
+            var correct = correction(pending, 2, B, 5_000_000_000L);
+            assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(correct, audit(correct)), "Restore before correcting");
+
+            UUID clear = start(store, RulesConfig.defaults(), false, human(C, "Carol", null));
+            win(store, clear, C, 9_000_000_000L);
+            revise(store, revision(store, clear, HistoryRevision.Action.VOID));
+            var verify = new HistoryRevision(UUID.randomUUID(), clear, 2, new RoundResult(RoundResult.Kind.COMPLETED, C, "checked"),
+                    9_000_000_000L, false, HistoryRevision.Action.VERIFY);
+            assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(verify, audit(verify)), "Restore before verifying");
+            var current = store.roundHistory(clear).orElseThrow();
+            for (var changed : List.of(
+                    new HistoryRevision(UUID.randomUUID(), clear, 2, current.result(), 1_000_000_000L, false, HistoryRevision.Action.UNVOID),
+                    new HistoryRevision(UUID.randomUUID(), clear, 2, current.result(), current.challengeNanos(), true, HistoryRevision.Action.UNVOID),
+                    new HistoryRevision(UUID.randomUUID(), clear, 2, new RoundResult(RoundResult.Kind.COMPLETED, A, "other"),
+                            current.challengeNanos(), false, HistoryRevision.Action.UNVOID))) {
+                assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(changed, audit(changed)), "An undoing changes nothing else");
+            }
+            var stale = new HistoryRevision(UUID.randomUUID(), clear, 1, current.result(), current.challengeNanos(), false, HistoryRevision.Action.UNVOID);
+            assertEquals(CommitResult.STALE, store.reviseHistory(stale, audit(stale)));
+            assertEquals(1, store.audits(clear, 10, 0).size(), "Refusals leave no audit");
+            assertTrue(store.audits(failed, 10, 0).isEmpty());
+            var restore = revision(store, clear, HistoryRevision.Action.UNVOID);
+            revise(store, restore);
+            assertEquals(CommitResult.DUPLICATE, store.reviseHistory(restore, audit(restore)));
+            var twice = revision(store, clear, HistoryRevision.Action.UNVOID);
+            assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(twice, audit(twice)));
+            revise(store, new HistoryRevision(UUID.randomUUID(), clear, 3, verify.result(), verify.challengeNanos(), false,
+                    HistoryRevision.Action.VERIFY));
+            assertTrue(store.roundHistory(clear).orElseThrow().leaderboardEligible(), "Restored, the round verifies as usual");
+        }
+    }
+
+    @Test void theCorrectedAndVoidedFlagsReplayFromTheRevisionsAndTamperingIsCaught() throws Exception {
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", null), human(B, "Bob", null));
+            win(store, round, A, 9_000_000_000L);
+            assertFalse(store.roundHistory(round).orElseThrow().corrected());
+            revise(store, correction(round, 1, B, 8_000_000_000L));
+            assertTrue(store.roundHistory(round).orElseThrow().corrected());
+            revise(store, revision(store, round, HistoryRevision.Action.VOID));
+            var voided = store.roundHistory(round).orElseThrow();
+            assertTrue(voided.corrected()); assertTrue(voided.voided());
+            sql.execute("UPDATE history_rounds SET corrected=0");
+            assertThrows(SQLException.class, () -> store.roundHistory(round));
+            sql.execute("UPDATE history_rounds SET corrected=1");
+            sql.execute("UPDATE history_rounds SET voided=0");
+            assertThrows(SQLException.class, () -> store.roundHistory(round), "The digest covers the voided flag");
+            sql.execute("UPDATE history_rounds SET voided=1");
+            assertTrue(store.roundHistory(round).orElseThrow().voided());
+            revise(store, revision(store, round, HistoryRevision.Action.UNVOID));
+            assertTrue(store.roundHistory(round).orElseThrow().corrected(), "Restored, the round is still the corrected one");
+            assertEquals(B, store.champion().orElseThrow().playerId());
+        }
+    }
+
+    @Test void schemaEightGainsTheHistoryFlagsAndTheSeasonTableAndRepeatsSafely() throws Exception {
+        UUID corrected, plain;
+        try (var store = open()) {
+            corrected = start(store, RulesConfig.defaults(), false, human(A, "Alice", null), human(B, "Bob", null));
+            win(store, corrected, A, 9_000_000_000L);
+            revise(store, correction(corrected, 1, B, 8_000_000_000L));
+            plain = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+            win(store, plain, A, 7_000_000_000L);
+        }
+        LegacySchema.downgradeToEight(db);
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1)); }
+            assertTrue(store.roundHistory(corrected).orElseThrow().corrected(), "An earlier correction is found again");
+            assertFalse(store.roundHistory(plain).orElseThrow().corrected());
+            assertFalse(store.roundHistory(plain).orElseThrow().voided());
+            assertEquals(List.of(Season.FIRST), store.seasons());
+            assertEquals(2, store.leaderboard(10, 0).size());
+            // A migration interrupted after its DDL but before the version bump runs again over its own result.
+            sql.execute("PRAGMA user_version=8");
+        }
+        try (var store = open()) {
+            assertTrue(store.roundHistory(corrected).orElseThrow().corrected());
+            revise(store, revision(store, plain, HistoryRevision.Action.VOID));
+            assertEquals(1, store.leaderboard(10, 0).size());
+        }
+    }
+
+    // ---- Seasons ----------------------------------------------------------------------------------------------------
+
+    @Test void aSeasonStartsAfterTheCurrentOneAndNeverTakesASettledRound() throws Exception {
+        try (var store = open()) {
+            assertEquals(List.of(Season.FIRST), store.seasons());
+            assertEquals(Season.FIRST, store.currentSeason()); assertEquals(Season.FIRST, store.seasonOf(7));
+            UUID first = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+            win(store, first, A, 9_000_000_000L);
+            UUID running = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+            assertThrows(IllegalArgumentException.class, () -> store.startSeason(1, seasonAudit()), "Not after the first season's first round");
+            assertThrows(IllegalArgumentException.class, () -> store.startSeason(0, seasonAudit()));
+
+            var audit = seasonAudit();
+            assertEquals(CommitResult.APPLIED, store.startSeason(2, audit), "A round still running may open the new season");
+            assertEquals(CommitResult.DUPLICATE, store.startSeason(2, audit));
+            assertThrows(EventCollisionException.class, () -> store.startSeason(3, audit));
+            var second = new Season(2, 2, audit.occurredAtEpochMillis());
+            assertEquals(List.of(Season.FIRST, second), store.seasons());
+            assertEquals(second, store.currentSeason());
+            assertEquals(Season.FIRST, store.seasonOf(1)); assertEquals(second, store.seasonOf(2)); assertEquals(second, store.seasonOf(99));
+            assertEquals(List.of(audit), store.audits(null, 10, 0));
+            assertThrows(IllegalArgumentException.class, () -> store.startSeason(2, seasonAudit()), "Not after the current season's first");
+
+            win(store, running, A, 8_000_000_000L);
+            UUID third = start(store, RulesConfig.defaults(), false, human(B, "Bob", null));
+            end(store, third, RoundResult.Kind.FAILED);
+            assertThrows(IllegalArgumentException.class, () -> store.startSeason(3, seasonAudit()), "Round 3 has settled");
+            assertEquals(1, store.audits(null, 10, 0).size(), "A refused season leaves no audit");
+            assertEquals(CommitResult.APPLIED, store.startSeason(4, seasonAudit()));
+            assertEquals(3, store.currentSeason().number());
+            assertThrows(IllegalArgumentException.class, () -> store.leaderboard(4, 10, 0), "A season that has not started");
+        }
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            assertEquals(3, store.seasons().size(), "Seasons survive a restart");
+            sql.execute("UPDATE seasons SET first_sequence=3 WHERE number=2");
+            assertThrows(SQLException.class, store::seasons, "A season must match its audit");
+        }
+    }
+
+    @Test void everyBoardTitleCareerAndArchivePageCountsOneSeason() throws Exception {
+        try (var store = open()) {
+            UUID one = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
+            win(store, one, A, 20_000_000_000L);
+            UUID two = start(store, RulesConfig.defaults(), false, human(B, "Bob", null), human(A, "Alice", SKIN_A));
+            win(store, two, B, 10_000_000_000L);
+            assertEquals(CommitResult.APPLIED, store.startSeason(3, seasonAudit()));
+
+            // A new season starts empty: the podium stands vacant and nobody has a title or a career yet.
+            assertTrue(store.leaderboard(10, 0).isEmpty()); assertEquals(0, store.leaderboardSize());
+            assertTrue(store.champion().isEmpty()); assertEquals(HonourRoll.EMPTY, store.honourRoll());
+            assertTrue(store.career(A).isEmpty()); assertTrue(store.latestArchiveRound().isEmpty());
+            assertTrue(store.roundListings(10, 0).isEmpty()); assertTrue(store.history(10, 0).isEmpty());
+            assertEquals(OptionalLong.empty(), store.recordBefore(3), "The first round of a season races no record");
+            assertEquals(two, store.latestHistoryBefore(3).orElseThrow().roundId(), "The last report still reaches across");
+
+            // The first season keeps everything, to page through as a past season.
+            assertEquals(List.of(B, A), store.leaderboard(1, 10, 0).stream().map(LeaderboardEntry::playerId).toList());
+            assertEquals(2, store.leaderboardSize(1));
+            assertEquals(B, store.champion(1).orElseThrow().playerId());
+            assertEquals(Map.of(A, 1L, B, 1L), store.honourRoll(1).championships());
+            assertEquals(2, store.career(1, A).orElseThrow().roundsPlayed());
+            assertEquals(List.of(two, one), store.roundListings(1, 10, 0).stream().map(listing -> listing.round().roundId()).toList());
+            assertEquals(2, store.history(1, 10, 0).size());
+            assertEquals(two, store.latestArchiveRound(1).orElseThrow().round().roundId());
+            assertTrue(store.archiveRoundAfter(1, 2).isEmpty(), "Paging stops at the season's end");
+            assertEquals(OptionalLong.of(20_000), store.recordBefore(2));
+
+            UUID three = start(store, RulesConfig.defaults(), false, human(A, "Alicia", null), human(C, "Carol", null));
+            win(store, three, A, 30_000_000_000L);
+            assertEquals(RecordBreak.Kind.FIRST_RECORD, store.recordBreak(three).kind(), "A season's first clear is its first record");
+            assertEquals(List.of(A), store.leaderboard(10, 0).stream().map(LeaderboardEntry::playerId).toList());
+            var champion = store.champion().orElseThrow();
+            assertEquals(A, champion.playerId()); assertEquals(0, champion.defenses());
+            assertEquals(Map.of(A, 1L), store.honourRoll().championships());
+            var career = store.career(A).orElseThrow();
+            assertEquals("Alicia", career.latestName()); assertEquals(1, career.roundsPlayed()); assertEquals(1, career.championships());
+            assertEquals(three, career.personalBest().orElseThrow().roundId()); assertEquals(Optional.of(1), career.rank());
+            assertNull(career.latestSkin(), "Only the season's own rounds are read");
+            assertTrue(store.career(B).isEmpty());
+            assertEquals(three, store.latestArchiveRound().orElseThrow().round().roundId());
+            assertTrue(store.archiveRoundBefore(3).isEmpty(), "Paging stops at the season's start");
+            assertTrue(store.archiveRoundAt(2).isEmpty());
+            assertEquals(two, store.archiveRoundAt(1, 2).orElseThrow().round().roundId());
+            assertEquals(OptionalLong.of(30_000), store.recordBefore(4));
+            assertEquals(RecordBreak.Kind.NEW_RECORD, store.recordBreak(two).kind(), "The first season's rounds keep what they did");
+            assertEquals(B, store.champion(1).orElseThrow().playerId());
+            assertEquals(2, store.leaderboardSize(1));
+            var report = store.reportFacts(two, A).orElseThrow();
+            assertEquals(2, report.fastest().size(), "A report reads its own round's season");
+        }
+    }
+
+    @Test void aRoundAlreadyUnderWayWhenTheNextSeasonIsStartedStaysInTheSeasonItBeganIn() throws Exception {
+        try (var store = open()) {
+            UUID one = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+            win(store, one, A, 20_000_000_000L);
+            UUID running = start(store, RulesConfig.defaults(), false, human(B, "Bob", null));
+            assertEquals(CommitResult.APPLIED, store.startSeason(3, seasonAudit()));
+            assertEquals(OptionalLong.of(20_000), store.recordBefore(2), "The running round still races its own season's record");
+            win(store, running, B, 15_000_000_000L);
+            assertEquals(1, store.seasonOf(2).number());
+            assertEquals(RecordBreak.Kind.NEW_RECORD, store.recordBreak(running).kind());
+            assertTrue(store.leaderboard(10, 0).isEmpty());
+            assertEquals(List.of(B, A), store.leaderboard(1, 10, 0).stream().map(LeaderboardEntry::playerId).toList());
+        }
+    }
+
+    private static HistoryRevision revision(SqliteRoundStore store, UUID round, HistoryRevision.Action action) throws Exception {
+        var current = store.roundHistory(round).orElseThrow();
+        return new HistoryRevision(UUID.randomUUID(), round, current.edition(), current.result(), current.challengeNanos(),
+                current.timingUncertain(), action);
+    }
+
+    private static AdminAudit seasonAudit() {
+        return new AdminAudit(UUID.randomUUID(), null, "owner", "NEW_SEASON", "新赛季开始", "第 1 赛季", "第 2 赛季", 5_000);
     }
 
     private static List<List<Object>> revisionRows(java.sql.Statement sql, UUID round) throws SQLException {

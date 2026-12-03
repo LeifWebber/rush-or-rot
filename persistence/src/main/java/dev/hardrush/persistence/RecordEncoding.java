@@ -113,6 +113,18 @@ final class RecordEncoding {
             out.writeUTF("HR_HISTORY_2"); out.writeLong(edition); out.writeBoolean(trusted); out.write(snapshot);
         }));
     }
+    /** A voided projection digests apart from the one it set aside; one that is not voided digests as before schema 9. */
+    static byte[] historyDigest(byte[] snapshot, boolean trusted, long edition, boolean voided) {
+        if (!voided) return historyDigest(snapshot, trusted, edition);
+        if (edition < 2) throw new IllegalArgumentException("Only a revision voids a history");
+        return WriteDigest.payload(encode(out -> {
+            out.writeUTF("HR_HISTORY_VOID_1"); out.writeLong(edition); out.writeBoolean(trusted); out.write(snapshot);
+        }));
+    }
+    /** A request to start a season at {@code firstSequence}, the owning write of its audit. */
+    static byte[] season(long firstSequence, UUID operationId) {
+        return encode(out -> { out.writeUTF("HR_SEASON_1"); out.writeLong(firstSequence); uuid(out, operationId); });
+    }
     static byte[] audit(AdminAudit value) {
         return encode(out -> {
             out.writeUTF("HR_ADMIN_AUDIT_1"); uuid(out, value.operationId());
