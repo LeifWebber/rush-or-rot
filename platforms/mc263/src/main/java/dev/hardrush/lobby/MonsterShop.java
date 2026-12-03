@@ -358,7 +358,7 @@ public final class MonsterShop {
     }
 
     /** Only native offer selection and a click on the result slot reach the trade. */
-    public static final class ShopMenu extends MerchantMenu {
+    public static final class ShopMenu extends MerchantMenu implements GuardedMenu {
         private final Trader trader;
         private boolean buying;
         /** The last refusal told under this screen, withdrawn if a retry succeeds before the player sees it. */
