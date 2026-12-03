@@ -207,6 +207,11 @@ public final class RecordDeskPages {
      * {@code self} whether the viewer is looking at their own.
      */
     public static MultiActionDialog career(UUID subject, Optional<Career> career, String fallbackName, boolean self) {
+        return career(subject, career, fallbackName, self, Optional.empty());
+    }
+
+    /** {@link #career(UUID, Optional, String, boolean)} counting {@code season} alone, named in the title when given. */
+    public static MultiActionDialog career(UUID subject, Optional<Career> career, String fallbackName, boolean self, Optional<String> season) {
         var lines = new ArrayList<Component>();
         String name = career.map(Career::latestName).orElse(fallbackName);
         lines.add(who(subject, name == null ? "这位玩家" : name, career.map(Career::latestSkin).orElse(null)).withStyle(ChatFormatting.BOLD));
@@ -217,9 +222,12 @@ public final class RecordDeskPages {
             c.rank().ifPresent(rank -> lines.add(Component.literal("最快通关榜第 " + rank + " 名")));
             lines.add(Component.literal("进入末地 " + c.endRounds() + " 轮"));
             lines.add(Component.literal("以怪物身份击杀人类 " + c.monsterKills() + " 次"));
-        }, () -> lines.add(Component.literal(self ? "你还没有打完过一轮，战绩会在第一轮结束后出现" : "还没有打完过一轮的记录")
+        }, () -> lines.add(Component.literal(season.isPresent()
+                        ? (self ? "你在本赛季还没有打完过一轮，战绩会在你本赛季的第一轮结束后出现" : "本赛季还没有打完过一轮的记录")
+                        : (self ? "你还没有打完过一轮，战绩会在第一轮结束后出现" : "还没有打完过一轮的记录"))
                 .withStyle(ChatFormatting.GRAY)));
-        String title = self ? "我的生涯" : SafeBookText.literal(name == null ? "这位玩家" : name, NAME_LENGTH) + " 的生涯";
+        String title = season.map(s -> s + " · ").orElse("")
+                + (self ? "我的生涯" : SafeBookText.literal(name == null ? "这位玩家" : name, NAME_LENGTH) + " 的生涯");
         return dialog(title, List.of(message(lines)), List.of(button("返回首屏", "front", BUTTON)), 1);
     }
 
@@ -238,7 +246,7 @@ public final class RecordDeskPages {
     // ---- Pieces ---------------------------------------------------------------------------------------------------
 
     /** A board line: rank, head, name and time; the record holders (every rank one) are marked. */
-    private static MutableComponent leader(LeaderboardEntry entry, boolean withRound) {
+    static MutableComponent leader(LeaderboardEntry entry, boolean withRound) {
         boolean holder = entry.rank() == 1;
         var line = Component.literal(entry.rank() + ". ").append(who(entry.playerId(), entry.playerName(), entry.skin()))
                 .append("  " + RaceTime.format(entry.challengeMillis()));

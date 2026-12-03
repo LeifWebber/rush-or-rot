@@ -155,8 +155,8 @@ public final class RecordDesk {
     private static void career(ServerPlayer player, RoundSession session, UUID subject, Request request) {
         var online = player.level().getServer().getPlayerList().getPlayer(subject);
         String fallback = online == null ? null : online.getGameProfile().name();
-        show(player, request, session.career(subject), career ->
-                RecordDeskPages.career(subject, career, fallback, subject.equals(player.getUUID())));
+        show(player, request, session.seasonCareer(subject), career ->
+                RecordDeskPages.career(subject, career.career(), fallback, subject.equals(player.getUUID()), career.season()));
     }
 
     /**

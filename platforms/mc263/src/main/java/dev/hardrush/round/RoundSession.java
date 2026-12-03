@@ -819,6 +819,22 @@ public final class RoundSession implements AutoCloseable {
         long playing = playingSequence();
         return query(() -> store.career(seasonInPlay(playing), playerId));
     }
+    /**
+     * One player's record over the season in play, with that season's name when there has been more than one season
+     * (empty while there has only been the first, which needs no name).
+     */
+    public record SeasonCareer(Optional<String> season, Optional<Career> career) {
+        public SeasonCareer { Objects.requireNonNull(season); Objects.requireNonNull(career); }
+    }
+    public CompletableFuture<SeasonCareer> seasonCareer(UUID playerId) {
+        long playing = playingSequence();
+        return query(() -> {
+            var seasons = store.seasons();
+            var season = dev.hardrush.core.record.Season.of(seasons, playing);
+            return new SeasonCareer(seasons.size() > 1 ? Optional.of(season.title()) : Optional.empty(),
+                    store.career(season.number(), playerId));
+        });
+    }
     /** One player's record over {@code season}; empty when they did not take part in it. */
     public CompletableFuture<Optional<Career>> career(int season, UUID playerId) {
         return query(() -> store.career(season, playerId));
@@ -839,6 +855,14 @@ public final class RoundSession implements AutoCloseable {
     public CompletableFuture<dev.hardrush.core.record.Season> seasonInPlay() {
         long playing = playingSequence();
         return query(() -> store.seasonOf(playing));
+    }
+    /** The seasons before the season in play, latest first: the ones that have ended. */
+    public CompletableFuture<List<dev.hardrush.core.record.Season>> pastSeasons() {
+        long playing = playingSequence();
+        return query(() -> {
+            int now = seasonInPlay(playing);
+            return store.seasons().stream().filter(season -> season.number() < now).toList().reversed();
+        });
     }
     /** The sequence of the round in play; with none, a sequence every season starts before, so the latest season. */
     private long playingSequence() { return engine == null ? Long.MAX_VALUE : engine.committed().sequence(); }

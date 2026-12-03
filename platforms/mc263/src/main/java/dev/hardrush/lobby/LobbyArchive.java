@@ -9,7 +9,9 @@ import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.record.ArchiveRound;
 import dev.hardrush.core.record.LeaderboardEntry;
+import net.minecraft.server.dialog.MultiActionDialog;
 import dev.hardrush.core.record.RoundListing;
+import dev.hardrush.core.record.Season;
 import dev.hardrush.dialog.DialogClicks;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.player.ClientLevelLoad;
@@ -57,7 +59,8 @@ import org.slf4j.LoggerFactory;
  * <p>Right-clicking a statue opens that player's career at the record desk; a left click is swallowed.
  *
  * <p>Round list click paths under {@code hardrush:archive/}: {@code index/<page>}, {@code show/<sequence>},
- * {@code board}, {@code roster/<round>} and {@code close}. Every click is checked again.
+ * {@code board}, {@code roster/<round>}, {@code seasons}, {@code season/<number>/<page>} and {@code close}. Every click
+ * is checked again.
  */
 public final class LobbyArchive {
     private static final Logger LOGGER = LoggerFactory.getLogger("hardrush-lobby");
@@ -80,6 +83,12 @@ public final class LobbyArchive {
         CompletionStage<Optional<ArchiveRound>> round(ArchivePages.Seek seek);
         /** A page of settled rounds, the latest first. */
         CompletionStage<List<RoundListing>> rounds(int limit, int offset);
+        /** The seasons before the one in play, latest first. */
+        CompletionStage<List<Season>> pastSeasons();
+        /** The head of {@code season}'s fastest-clear board, at most {@code limit} places. */
+        CompletionStage<List<LeaderboardEntry>> fastest(int season, int limit);
+        /** A page of {@code season}'s settled rounds, the latest first. */
+        CompletionStage<List<RoundListing>> rounds(int season, int limit, int offset);
     }
 
     /** One figure, decoded once per page and copied for every viewer. */
@@ -448,14 +457,42 @@ public final class LobbyArchive {
         var onShow = shown;
         Optional<ArchiveIndexPages.Current> current = onShow != null && onShow.lineup.page() instanceof ArchivePages.Round r && onShow.round.isPresent()
                 ? Optional.of(new ArchiveIndexPages.Current(r.sequence(), onShow.round.get())) : Optional.empty();
-        attempt(() -> source.rounds(ArchiveIndexPages.PAGE + 1, (number - 1) * ArchiveIndexPages.PAGE)).whenComplete((rows, error) -> {
+        answer(player, attempt(() -> source.rounds(ArchiveIndexPages.PAGE + 1, (number - 1) * ArchiveIndexPages.PAGE)
+                .thenCombine(source.pastSeasons(), (rows, past) -> ArchiveIndexPages.index(rows, number, current, !past.isEmpty()))));
+    }
+
+    /** The seasons before the one in play. */
+    private void seasons(ServerPlayer player) {
+        if (listing.get(player.getUUID()) == player.connection) return;
+        listing.put(player.getUUID(), player.connection);
+        pacing.use(player.level().getServer().getTickCount());
+        answer(player, attempt(() -> source.pastSeasons().thenApply(ArchiveIndexPages::seasons)));
+    }
+
+    /** One past season's final board and a page of its rounds; a season that has not ended answers as unreadable. */
+    private void season(ServerPlayer player, int number, int page) {
+        if (listing.get(player.getUUID()) == player.connection) return;
+        listing.put(player.getUUID(), player.connection);
+        pacing.use(player.level().getServer().getTickCount());
+        answer(player, attempt(() -> source.pastSeasons().thenCompose(past -> {
+            var season = past.stream().filter(s -> s.number() == number).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Not a past season: " + number));
+            return source.fastest(number, ArchiveIndexPages.SEASON_BOARD)
+                    .thenCombine(source.rounds(number, ArchiveIndexPages.PAGE + 1, (page - 1) * ArchiveIndexPages.PAGE),
+                            (board, rows) -> ArchiveIndexPages.season(season, board, rows, page));
+        })));
+    }
+
+    /** Shows {@code read}'s dialog to {@code player} when it arrives, or that the records cannot be read now. */
+    private void answer(ServerPlayer player, CompletionStage<MultiActionDialog> read) {
+        read.whenComplete((ready, error) -> {
             var server = player.level().getServer();
             Runnable answer = () -> {
                 if (closed) return;
                 if (listing.get(player.getUUID()) == player.connection) listing.remove(player.getUUID());
                 if (!player.connection.isAcceptingMessages() || server.getPlayerList().getPlayer(player.getUUID()) != player) return;
                 if (!usable(player)) { clearDialog(player); return; }
-                var dialog = error != null ? ArchiveIndexPages.unavailable() : ArchiveIndexPages.index(rows, number, current);
+                var dialog = error != null ? ArchiveIndexPages.unavailable() : ready;
                 if (error != null) LOGGER.debug("The archive's round list could not be read", error);
                 player.connection.send(new ClientboundShowDialogPacket(Holder.direct(dialog)));
             };
@@ -483,6 +520,13 @@ public final class LobbyArchive {
                     archive.jump(player, sequence);
                 }
                 case "board" -> { expect(part, 1); clearDialog(player); archive.jumpToBoard(player); }
+                case "seasons" -> { expect(part, 1); archive.seasons(player); }
+                case "season" -> {
+                    expect(part, 3);
+                    int number = Integer.parseInt(part[1]);
+                    if (number < 1) throw new IllegalArgumentException("Season out of range");
+                    archive.season(player, number, page(part[2]));
+                }
                 case "roster" -> {
                     expect(part, 2);
                     var round = UUID.fromString(part[1]);
