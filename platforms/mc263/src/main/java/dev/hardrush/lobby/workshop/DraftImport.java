@@ -4,6 +4,7 @@ import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.BuildManifest;
 import dev.hardrush.core.lobby.plan.Cell;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
+import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.lobby.pack.ChunkWarmup;
 import dev.hardrush.lobby.pack.LobbyInstall;
@@ -56,6 +57,8 @@ final class DraftImport {
         default Point entry() { return null; }
         /** The build range's new centre (x, z), if the content is not around the origin. */
         default Cell center() { return null; }
+        /** The manifest of the pack the content was read from; null for anything but a pack. */
+        default PackManifest manifest() { return null; }
         /** What the operator should know about the conversion, other than {@link #issues}. */
         default List<String> remarks() { return List.of(); }
         /**
@@ -92,7 +95,7 @@ final class DraftImport {
             var central = pack.plan().points(LobbyFunction.LANDING_CENTRAL);
             var bounds = pack.manifest().bounds();
             // Packs keep absolute coordinates, so the range follows the lobby rather than the origin.
-            return tiles(new ArrayList<>(pack.tiles().entrySet()), bounds, central.isEmpty() ? null : central.getFirst(), horizontalCenter(bounds), List.of(), List.of());
+            return tiles(new ArrayList<>(pack.tiles().entrySet()), bounds, central.isEmpty() ? null : central.getFirst(), horizontalCenter(bounds), List.of(), List.of(), pack.manifest());
         };
     }
 
@@ -120,7 +123,7 @@ final class DraftImport {
             for (var tile : tiles) TileSanitizer.sanitize(tile.getValue(), SanitizeMode.DRAFT);
             TileSanitizer.checkTotals(tiles.stream().map(Map.Entry::getValue).toList());
             var bounds = new Box(at, at.offset(structure.sizeX() - 1, structure.sizeY() - 1, structure.sizeZ() - 1));
-            var blocks = tiles(tiles, bounds, null, null, structure.notes(), unknown);
+            var blocks = tiles(tiles, bounds, null, null, structure.notes(), unknown, null);
             return manifest == null ? blocks : manifested(blocks, tiles, manifest, at, mistake);
         };
     }
@@ -190,7 +193,8 @@ final class DraftImport {
                 (int) Math.floorDiv((long) bounds.min().z() + bounds.max().z() + 1, 2));
     }
 
-    private static Content tiles(List<Map.Entry<TileKey, CompoundTag>> tiles, Box bounds, Point entry, Cell center, List<String> remarks, List<ImportIssue> issues) {
+    private static Content tiles(List<Map.Entry<TileKey, CompoundTag>> tiles, Box bounds, Point entry, Cell center, List<String> remarks, List<ImportIssue> issues,
+                                 PackManifest manifest) {
         return new Content() {
             public Box bounds() { return bounds; }
             public int steps() { return tiles.size(); }
@@ -202,6 +206,7 @@ final class DraftImport {
             public Cell center() { return center; }
             public List<String> remarks() { return remarks; }
             public List<ImportIssue> issues() { return issues; }
+            public PackManifest manifest() { return manifest; }
         };
     }
 

@@ -1,5 +1,6 @@
 package dev.hardrush.lobby.workshop;
 
+import dev.hardrush.core.lobby.plan.PackIds;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
@@ -26,7 +27,9 @@ import net.minecraft.world.BossEvent;
 /**
  * Publishing a draft (design 11.5), spread over ticks: {@link PackBuild} loads, scans, checks and captures the draft's
  * build range; then the job waits for the publisher to confirm the authors and writes
- * {@code hardrush/lobby/packs/<id>-v<version>.hrlobby} on the IO thread.
+ * {@code hardrush/lobby/packs/<id>-v<version>.hrlobby} on the IO thread. The id is the draft's {@link Draft#packId}
+ * at its next version, or, for a draft without one or when the publisher chose "publish as a new lobby", an id made
+ * up once per job from the draft's name at version 1.
  * Any failure, or the draft being deleted, ends the job and drops its chunk tickets.
  */
 final class PublishJob {
@@ -35,6 +38,9 @@ final class PublishJob {
     static final long CONFIRM_TIMEOUT_NANOS = TimeUnit.MINUTES.toNanos(10);
     /** Problems listed at most, then "还有 N 条". */
     static final int SHOWN_PROBLEMS = 10;
+
+    /** What the write produced: the file, and the id and version in its manifest. */
+    record Published(Path file, String packId, int version) {}
 
     final String draftId;
     final UUID publisher;
@@ -47,12 +53,24 @@ final class PublishJob {
     private final List<String> failures = new ArrayList<>();
     /** Participants the publisher struck from the authors. */
     final Set<UUID> excluded = new HashSet<>();
-    private CompletableFuture<Path> writing;
-    private Path written;
+    private CompletableFuture<Published> writing;
+    private Published written;
+    /** The draft's pack id and its last version; null when the draft has none yet. */
+    private final String inheritedId;
+    private final int lastVersion;
+    /** Made up once, so toggling "publish as a new lobby" back and forth keeps showing the same id. */
+    private final String freshId;
+    private boolean asNew;
+    /** The pack library, where the ids and versions already taken are read from. */
+    private final Path packs;
 
-    PublishJob(Draft draft, UUID publisher, ServerLevel level, int maxSize) {
+    PublishJob(Draft draft, UUID publisher, ServerLevel level, int maxSize, Path packs) {
+        this.packs = packs;
         this.draftId = draft.id();
         this.publisher = publisher;
+        this.inheritedId = draft.packId();
+        this.lastVersion = draft.publishedVersion();
+        this.freshId = freshId(draft.name(), packs);
         var range = draft.range(level.getMinY(), level.getMinY() + level.getHeight() - 1);
         var bottomY = draft.bottomY() == null ? OptionalInt.empty() : OptionalInt.of(draft.bottomY());
         this.build = new PackBuild(level, range, bottomY, maxSize);
@@ -69,7 +87,52 @@ final class PublishJob {
         errors.addAll(failures);
         return List.copyOf(errors);
     }
-    Path written() { return written; }
+    /** The pack file once written, else null. */
+    Path written() { return written == null ? null : written.file(); }
+    Published published() { return written; }
+
+    /** The draft has a pack id, so the publisher may choose to continue it or start a new lobby. */
+    boolean continuesPack() { return inheritedId != null; }
+    /** The publisher chose to publish as a new lobby, with a new id from version 1. */
+    boolean asNew() { return asNew; }
+    void toggleAsNew() {
+        if (stage == Stage.CONFIRM && continuesPack()) asNew = !asNew;
+    }
+    /** The pack id this job writes. */
+    String packId() { return continuesPack() && !asNew ? inheritedId : freshId; }
+    /**
+     * The version this job writes: the draft's next, or the first after it the library does not hold yet (another
+     * draft of the same pack got there first). A file appearing between this and the write moves it on once more.
+     */
+    int version() {
+        int version = continuesPack() && !asNew ? lastVersion + 1 : 1;
+        while (version <= PackManifest.MAX_VERSION && Files.exists(packs.resolve(fileName(packId(), version)))) version++;
+        return version;
+    }
+    private static String fileName(String packId, int version) { return packId + "-v" + version + PackManifest.EXTENSION; }
+
+    /**
+     * A new id no pack in the library has in any version: a Chinese name spells as {@code lobby-xxxx}, few enough
+     * that two lobbies of one server could meet, and the second would be written as the first one's next version.
+     */
+    private static String freshId(String name, Path packs) {
+        var taken = new HashSet<String>();
+        try (var files = Files.list(packs)) {
+            files.map(file -> file.getFileName().toString()).filter(file -> file.endsWith(PackManifest.EXTENSION)).forEach(file -> {
+                int version = file.lastIndexOf("-v");
+                if (version > 0) taken.add(file.substring(0, version));
+            });
+        } catch (java.io.IOException | java.io.UncheckedIOException e) {
+            // No library yet, or unreadable: the write reports what is wrong with it.
+        }
+        var random = java.util.concurrent.ThreadLocalRandom.current();
+        for (int attempt = 0; ; attempt++) {
+            var id = PackIds.fresh(name, random);
+            if (!taken.contains(id) || attempt >= 64) return id;
+        }
+    }
+    /** The file name this job expects to write. */
+    String expectedFileName() { return fileName(packId(), version()); }
     MarkerScan.ScanResult scan() { return build.scan(); }
 
     /** Advances one step. */
@@ -105,23 +168,25 @@ final class PublishJob {
     }
 
     /** Writes the pack with the participants not {@link #excluded} as authors. */
-    void confirm(Draft draft, Path packs, Executor io) {
+    void confirm(Draft draft, Executor io) {
         if (stage != Stage.CONFIRM) throw new IllegalStateException("not waiting for confirmation");
         var authors = draft.participants().stream().filter(p -> !excluded.contains(p.id())).map(Draft.Participant::name)
                 .limit(PackManifest.MAX_AUTHORS).toList();
         var captured = build.captured();
-        int firstVersion = draft.publishedVersion() + 1;
+        var packId = packId();
+        int firstVersion = version();
         var created = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
         next(Stage.WRITING);
         writing = CompletableFuture.supplyAsync(() -> {
             try {
-                // A pack of this id may be in the library from an earlier draft with the same id; never overwrite it.
+                // The library may already hold this version (another draft of the same pack); never overwrite it.
                 for (int version = firstVersion; ; version++) {
-                    var manifest = captured.manifest(draft.id(), draft.name(), authors, version, created);
+                    if (version > PackManifest.MAX_VERSION) throw new java.io.IOException("版本号已到上限 " + PackManifest.MAX_VERSION + "，请改为“作为新大厅发布”");
+                    var manifest = captured.manifest(packId, draft.name(), authors, version, created);
                     var file = packs.resolve(manifest.fileName());
                     if (Files.exists(file)) continue;
                     captured.write(file, manifest);
-                    return file;
+                    return new Published(file, packId, version);
                 }
             } catch (java.io.IOException e) {
                 throw new java.io.UncheckedIOException(e);

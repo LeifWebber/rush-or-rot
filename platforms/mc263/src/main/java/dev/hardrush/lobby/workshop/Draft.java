@@ -19,13 +19,15 @@ import java.util.UUID;
  *                        {@link PackManifest#MAX_NAME} characters
  * @param source          where the draft came from, for people ("当前大厅 默认大厅 v1", "空白")
  * @param participants    builders who entered at least once, in order of first entry
- * @param publishedVersion the last published version, 0 before the first publish
+ * @param publishedVersion the last version of {@code packId} published or inherited, 0 when there is none yet
+ * @param packId          the pack id the next publish continues: inherited from the pack a draft was made from,
+ *                        else null until the first publish makes one up (design 11.5)
  * @param bottomY         blocks below it are left out when publishing (imported saves); null when unset
  * @param entry           where builders arrive: the first central landing marker the light check saw, else the
  *                        import's guess; null for {@link Workshop#DEFAULT_ENTRY}
  */
 public record Draft(String id, String name, String source, List<Participant> participants, int publishedVersion,
-                    int borderCenterX, int borderCenterZ, int borderDiameter, Integer bottomY, Point entry, State state) {
+                    String packId, int borderCenterX, int borderCenterZ, int borderDiameter, Integer bottomY, Point entry, State state) {
     /** {@code IMPORTING} until the draft's world is complete; such a draft cannot be entered. */
     public enum State { IMPORTING, READY }
     public record Participant(UUID id, String name) {
@@ -40,16 +42,24 @@ public record Draft(String id, String name, String source, List<Participant> par
         if (name.codePointCount(0, name.length()) > PackManifest.MAX_NAME) throw new IllegalArgumentException("草稿名最多 " + PackManifest.MAX_NAME + " 个字");
         participants = List.copyOf(participants);
         if (publishedVersion < 0) throw new IllegalArgumentException("发布版本不能为负");
+        if (packId != null && !PackManifest.ID.matcher(packId).matches()) throw new IllegalArgumentException("包 id 不合法：" + packId);
         if (borderDiameter < 1) throw new IllegalArgumentException("建造范围直径至少为 1");
     }
 
     public static Draft create(String id, String name, String source, int diameter) {
-        return new Draft(id, name, source, List.of(), 0, 0, 0, diameter, null, null, State.IMPORTING);
+        return new Draft(id, name, source, List.of(), 0, null, 0, 0, diameter, null, null, State.IMPORTING);
     }
 
     /** {@code name} becomes the pack name on the next publish. */
     public Draft withName(String name) {
-        return new Draft(id, name, source, participants, publishedVersion, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state);
+        return new Draft(id, name, source, participants, publishedVersion, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state);
+    }
+    /**
+     * The pack this draft continues and its last version: what it was made from, or what it was just published as.
+     * The next publish defaults to {@code packId-v(version + 1)}.
+     */
+    public Draft withPack(String packId, int version) {
+        return new Draft(id, name, source, participants, version, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state);
     }
     public Draft ready() { return with(participants, publishedVersion, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, State.READY); }
     public Draft withBorder(int centerX, int centerZ, int diameter) {
@@ -57,7 +67,6 @@ public record Draft(String id, String name, String source, List<Participant> par
     }
     public Draft withBottomY(Integer y) { return with(participants, publishedVersion, borderCenterX, borderCenterZ, borderDiameter, y, entry, state); }
     public Draft withEntry(Point at) { return with(participants, publishedVersion, borderCenterX, borderCenterZ, borderDiameter, bottomY, at, state); }
-    public Draft published(int version) { return with(participants, version, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state); }
 
     /** Records a builder's first entry; a later entry under another name updates the name. */
     public Draft withParticipant(UUID player, String playerName) {
@@ -83,6 +92,6 @@ public record Draft(String id, String name, String source, List<Participant> par
 
     private Draft with(List<Participant> participants, int publishedVersion, int centerX, int centerZ, int diameter,
                        Integer bottomY, Point entry, State state) {
-        return new Draft(id, name, source, participants, publishedVersion, centerX, centerZ, diameter, bottomY, entry, state);
+        return new Draft(id, name, source, participants, publishedVersion, packId, centerX, centerZ, diameter, bottomY, entry, state);
     }
 }

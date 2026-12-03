@@ -124,6 +124,7 @@ public final class WorkshopStorage {
         }
         json.add("participants", participants);
         json.addProperty("published_version", draft.publishedVersion());
+        if (draft.packId() == null) json.add("pack_id", JsonNull.INSTANCE); else json.addProperty("pack_id", draft.packId());
         var center = new JsonArray();
         center.add(draft.borderCenterX());
         center.add(draft.borderCenterZ());
@@ -151,6 +152,7 @@ public final class WorkshopStorage {
             if (center.size() != 2) throw new IllegalArgumentException("border_center 需要两个数");
             JsonElement bottom = json.get("bottom_y");
             JsonElement entryJson = json.get("entry");
+            JsonElement packId = json.get("pack_id");
             dev.hardrush.core.lobby.plan.Point entry = null;
             if (entryJson != null && !entryJson.isJsonNull()) {
                 var a = entryJson.getAsJsonArray();
@@ -159,7 +161,8 @@ public final class WorkshopStorage {
                 if (!Double.isFinite(entry.x() + entry.y() + entry.z())) throw new IllegalArgumentException("entry 不是有限数");
             }
             return new Draft(json.get("id").getAsString(), json.get("name").getAsString(), json.get("source").getAsString(),
-                    participants, json.get("published_version").getAsInt(), center.get(0).getAsInt(), center.get(1).getAsInt(),
+                    participants, json.get("published_version").getAsInt(),
+                    packId == null || packId.isJsonNull() ? null : packId.getAsString(), center.get(0).getAsInt(), center.get(1).getAsInt(),
                     json.get("border_diameter").getAsInt(), bottom == null || bottom.isJsonNull() ? null : bottom.getAsInt(), entry,
                     Draft.State.valueOf(json.get("state").getAsString()));
         } catch (RuntimeException malformed) {

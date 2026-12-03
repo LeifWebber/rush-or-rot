@@ -215,6 +215,10 @@ public final class Workshop {
         return Optional.ofNullable(publishes.get(id)).map(job -> job.stage().name() + (job.written() == null ? "" : " " + job.written())
                 + (job.errors().isEmpty() ? "" : " " + job.errors()));
     }
+    /** Test seam: the pack file the draft's publish job wrote, once it has. */
+    public Optional<java.nio.file.Path> publishedFile(String id) { return Optional.ofNullable(publishes.get(id)).map(PublishJob::written); }
+    /** Test seam: the file name the draft's publish job expects to write, as its confirm page shows it. */
+    public Optional<String> publishTarget(String id) { return Optional.ofNullable(publishes.get(id)).map(PublishJob::expectedFileName); }
     /** The draft's dimension while it is loaded. */
     public Optional<ServerLevel> level(String id) {
         var o = open.get(id);
@@ -259,6 +263,9 @@ public final class Workshop {
         var id = nextId();
         String name, source;
         DraftImport.Loader loader;
+        // The pack the draft continues; a library pack's is read with it, in tickImports.
+        String packId = null;
+        int packVersion = 0;
         switch (seed) {
             case Seed.CurrentLobby ignored -> {
                 var lobby = LobbyWorld.open(server);
@@ -267,6 +274,10 @@ public final class Workshop {
                 var copy = LobbyStorage.forWorld(server.getWorldPath(LevelResource.ROOT)).installed(installed.seq());
                 name = installed.pack().name();
                 source = "当前大厅 " + installed.pack().name() + " v" + installed.pack().version();
+                if (!dev.hardrush.lobby.pack.BundledPacks.ships(installed.pack().id())) {
+                    packId = installed.pack().id();
+                    packVersion = installed.pack().version();
+                }
                 loader = DraftImport.pack(LobbyInstall.Source.file(copy), HardRushProperties.lobbyMaxSize());
             }
             case Seed.Blank ignored -> {
@@ -295,6 +306,7 @@ public final class Workshop {
             }
         }
         var draft = Draft.create(id, name, source, HardRushProperties.lobbyMaxSize());
+        if (packId != null) draft = draft.withPack(packId, packVersion);
         drafts.put(id, draft);
         importers.put(id, actor.getUUID());
         persist(draft);
@@ -475,7 +487,8 @@ public final class Workshop {
         var level = openLevel(draft);
         if (level == null) return Optional.of("草稿正在保存，稍后再试");
         if (running != null) StatusBars.hideEverywhere(server, running.bar);
-        publishes.put(id, new PublishJob(draft, actor.getUUID(), level, HardRushProperties.lobbyMaxSize()));
+        publishes.put(id, new PublishJob(draft, actor.getUUID(), level, HardRushProperties.lobbyMaxSize(),
+                LobbyStorage.forWorld(server.getWorldPath(LevelResource.ROOT)).packs()));
         LOGGER.info("{} 开始发布草稿 {}", actor.getScoreboardName(), id);
         return Optional.empty();
     }
@@ -487,13 +500,20 @@ public final class Workshop {
         if (!job.excluded.remove(participant)) job.excluded.add(participant);
     }
 
+    /** The publisher switches between continuing the draft's pack and publishing it as a new lobby. */
+    public void togglePublishAsNew(ServerPlayer actor, String id) {
+        var job = publishes.get(id);
+        if (job == null || !HardRushPermissions.isWorkshopAdmin(actor)) return;
+        job.toggleAsNew();
+    }
+
     /** Writes the pack once the publisher confirmed the authors. */
     public Optional<String> confirmPublish(ServerPlayer actor, String id) {
         if (!HardRushPermissions.isWorkshopAdmin(actor)) return Optional.of(NEEDS_ADMIN);
         var job = publishes.get(id);
         var draft = drafts.get(id);
         if (job == null || draft == null || job.stage() != PublishJob.Stage.CONFIRM) return Optional.of("没有等待确认的发布");
-        job.confirm(draft, LobbyStorage.forWorld(server.getWorldPath(LevelResource.ROOT)).packs(), io);
+        job.confirm(draft, io);
         return Optional.empty();
     }
 
@@ -603,10 +623,11 @@ public final class Workshop {
                             + (job.warnings().isEmpty() ? "" : "\n提醒：\n· " + String.join("\n· ", PublishJob.shown(job.warnings()))));
                 }
                 case DONE -> {
-                    var file = job.written().getFileName().toString();
-                    var version = file.substring(file.lastIndexOf("-v") + 2, file.length() - dev.hardrush.core.lobby.plan.PackManifest.EXTENSION.length());
+                    var published = job.published();
+                    var file = published.file().getFileName().toString();
+                    // The draft continues what it was just published as, a new lobby's id included.
                     draft(id).ifPresent(d -> {
-                        var updated = d.published(Integer.parseInt(version));
+                        var updated = d.withPack(published.packId(), published.version());
                         drafts.put(id, updated);
                         persist(updated);
                     });
@@ -648,6 +669,11 @@ public final class Workshop {
                 }
             }
             if (content.entry() != null) ready = ready.withEntry(content.entry());
+            // A draft from a pack continues it: the next publish is that pack's next version. A pack the mod ships
+            // keeps its id to the mod; a draft from it starts a lobby of its own.
+            var pack = content.manifest();
+            if (pack != null && ready.packId() == null && !dev.hardrush.lobby.pack.BundledPacks.ships(pack.id()))
+                ready = ready.withPack(pack.id(), pack.version());
             drafts.put(id, ready);
             persist(ready);
             var importer = importers.remove(id);

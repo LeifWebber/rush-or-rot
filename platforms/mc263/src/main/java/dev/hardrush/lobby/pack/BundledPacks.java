@@ -49,6 +49,25 @@ public final class BundledPacks {
         return out;
     }
 
+    private static volatile java.util.Set<String> ids;
+
+    /**
+     * Whether {@code packId} is the id of a pack this mod ships. Those ids are the mod's: a draft made from one
+     * publishes under an id of its own (issue 147), or every owner's first lobby would be called {@code default-v2}
+     * and meet the mod's own next version of it.
+     */
+    public static boolean ships(String packId) {
+        var known = ids;
+        if (known == null) {
+            var read = new java.util.HashSet<String>();
+            try {
+                for (var entry : index()) read.add(entry.fileName().substring(0, entry.fileName().lastIndexOf("-v")));
+            } catch (IOException e) { LOGGER.error("读取自带大厅包清单失败", e); }
+            ids = known = java.util.Set.copyOf(read);
+        }
+        return known.contains(packId);
+    }
+
     /**
      * Copies every shipped pack that the library does not have yet; returns the names it added. IO only. A pack that
      * cannot be copied is logged and skipped: the lobby must still start.
