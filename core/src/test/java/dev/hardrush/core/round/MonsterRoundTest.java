@@ -27,7 +27,8 @@ class MonsterRoundTest {
         apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
         apply(engine, TestJoins.ready(engine, player, "Monster"));
         clock.seconds(30);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
+        TestJoins.landAll(engine, t -> apply(engine, t));
         apply(engine, TestJoins.admit(engine, survivor, "Survivor"));
         apply(engine, TestJoins.landed(engine, survivor, "Survivor"));
         clock.seconds(4);

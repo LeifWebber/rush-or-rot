@@ -41,6 +41,7 @@ class RoundAdminTest {
         assertEquals(RoundPhase.COUNTDOWN, engine.view().phase());
         accept(engine, start);
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
+        TestJoins.landAll(engine, t -> accept(engine, t));
         assertEquals(0, engine.view().remainingPhaseNanos());
         assertEquals(ParticipantRole.HUMAN_ACTIVE, engine.view().participants().get(A).role());
         assertEquals(ParticipantRole.LOBBY, engine.view().participants().get(B).role());
@@ -54,9 +55,9 @@ class RoundAdminTest {
         assertFalse(RoundEngine.restore(engine.committed(), clock).view().timingUncertain());
     }
 
-    @Test void admissionAdminStartKeepsTimeStoppedUntilProfileUnlockIsDurable() {
+    @Test void adminStartKeepsTimeStoppedUntilTheEntrantLands() {
         RoundEngine engine = countdown();
-        accept(engine, engine.proposeAdmissionAdminStart(UUID.randomUUID()));
+        accept(engine, engine.proposeAdminStart(UUID.randomUUID()));
         assertEquals(ParticipantRole.HUMAN_ACTIVE, engine.view().participants().get(A).role());
         assertFalse(engine.view().participants().get(A).online());
         clock.millis(8_000);
@@ -85,7 +86,8 @@ class RoundAdminTest {
     @Test void abortStopsAtItsCapturedBoundaryAndImmediatelyEntersSafeRotation() {
         RoundEngine engine = countdown();
         clock.millis(30_000);
-        accept(engine, engine.proposeTick(UUID.randomUUID()));
+        accept(engine, TestTicks.tick(engine));
+        TestJoins.landAll(engine, t -> accept(engine, t));
         assertFalse(engine.view().timingUncertain());
         clock.millis(5_123);
         RoundTransition abort = engine.proposeAbort(UUID.randomUUID(), "活动提前结束");
@@ -130,13 +132,14 @@ class RoundAdminTest {
     @Test void settledRoundAndRecoveryNeverAllowReplacingTheTerminalResult() {
         RoundEngine engine = countdown();
         clock.millis(30_000);
-        accept(engine, engine.proposeTick(UUID.randomUUID()));
+        accept(engine, TestTicks.tick(engine));
+        TestJoins.landAll(engine, t -> accept(engine, t));
         accept(engine, engine.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.COMPLETED, A, "真实致死事件")));
         assertThrows(IllegalStateException.class, () -> engine.proposeAbort(UUID.randomUUID(), "不能覆盖通关"));
-        accept(engine, engine.proposeTick(UUID.randomUUID()));
+        accept(engine, TestTicks.tick(engine));
         assertThrows(IllegalStateException.class, () -> engine.proposeAbort(UUID.randomUUID(), "不能覆盖通关"));
         clock.millis(600_000);
-        accept(engine, engine.proposeTick(UUID.randomUUID()));
+        accept(engine, TestTicks.tick(engine));
         assertThrows(IllegalStateException.class, () -> engine.proposeAbort(UUID.randomUUID(), "不能覆盖通关"));
         assertEquals(A, engine.view().result().winner());
         RoundEngine recovery = RoundEngine.restore(create().committed(), clock);

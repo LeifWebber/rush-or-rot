@@ -38,7 +38,8 @@ class JoinOrderTest {
         apply(engine, TestJoins.ready(engine, A, "Ada"));
         assertEquals(List.of(), engine.view().joinOrder(), "Nobody has entered play in the lobby");
         clock.millis(30_000);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
+        TestJoins.landAll(engine, t -> apply(engine, t));
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
         assertEquals(List.of(A, C), engine.view().joinOrder(), "An unready lobby player has not entered");
 

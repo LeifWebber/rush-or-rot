@@ -446,7 +446,7 @@ class TrophyTest {
         assertEquals(RoundPhase.RESCUE, expired.view().phase());
         assertEquals(1, held(expired, MONSTER).size());
         clock.now += RoundEngine.rescueMillis(RULES) * 1_000_000;
-        apply(expired, expired.proposeTick(UUID.randomUUID()));
+        apply(expired, TestTicks.tick(expired));
         assertEquals("RESCUE_EXPIRED", expired.view().result().reason());
         assertNoHeads(expired);
 

@@ -278,7 +278,7 @@ class LooseTotemTest {
                 PauseReason.SERVER_STOPPED, 100, 0, players, true, false, null, Map.of(token, byHuman(100))), clock);
         for (var p : players.values()) apply(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
         clock.seconds(3 * 3_600);
-        var tick = engine.proposeTick(UUID.randomUUID());
+        var tick = TestTicks.tick(engine);
         assertEquals("TICK", tick.eventType());
         apply(engine, tick);
         assertTrue(engine.view().looseTotem(token).isPresent(), "Still lying there hours later");
@@ -613,7 +613,7 @@ class LooseTotemTest {
         apply(settled, settled.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.FAILED, null, "test")));
         assertVoid(settled, round, killer, 1, Optional.empty());
         clock.seconds(3_600);
-        apply(settled, settled.proposeTick(UUID.randomUUID()));
+        apply(settled, TestTicks.tick(settled));
         assertEquals(RoundPhase.ROTATING, settled.view().phase());
         assertVoid(settled, round, killer, 1, Optional.empty());
 

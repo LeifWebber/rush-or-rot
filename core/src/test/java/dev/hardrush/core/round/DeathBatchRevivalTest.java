@@ -332,7 +332,7 @@ class DeathBatchRevivalTest {
         assertEquals(4, engine.view().participants().get(monster).revivalCharges());
         clock.seconds(39);
         assertThrows(IllegalStateException.class, () -> engine.proposeAdminGrantRevival(UUID.randomUUID(), round, monster, 1, 4, 1));
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(0, engine.view().participants().get(monster).revivalCharges());
         assertThrows(IllegalStateException.class, () -> engine.proposeAdminGrantRevival(UUID.randomUUID(), round, monster, 1, 0, 1));
     }
@@ -366,7 +366,7 @@ class DeathBatchRevivalTest {
         assertTrue(engine.view().awaitingReconnect());
         assertEquals(180_000, engine.view().remainingPhaseMillis());
         clock.seconds(180);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.SETTLING, engine.view().phase());
         assertEquals("HUMANS_OFFLINE", engine.view().result().reason());
         assertFalse(engine.view().participants().get(monster).revivalEntitled());
@@ -422,7 +422,7 @@ class DeathBatchRevivalTest {
         assertTrue(engine.view().participants().get(monster).revivalEntitled());
         assertThrows(IllegalStateException.class, () -> engine.proposeAdmissionRevival(UUID.randomUUID(), round, monster, 1, 3));
         clock.seconds(75);
-        assertThrows(IllegalStateException.class, () -> engine.proposeTick(UUID.randomUUID()));
+        assertThrows(IllegalStateException.class, () -> TestTicks.tick(engine));
         apply(engine, pending);
         var revived = engine.view().participants().get(monster);
         assertEquals(ParticipantRole.HUMAN_ACTIVE, revived.role());
@@ -442,7 +442,7 @@ class DeathBatchRevivalTest {
             clock.seconds(60);
             assertThrows(IllegalStateException.class, () -> TestJoins.admit(engine, other, "TooLate"));
             assertThrows(IllegalStateException.class, () -> engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 3));
-            apply(engine, engine.proposeTick(UUID.randomUUID()));
+            apply(engine, TestTicks.tick(engine));
             assertEquals(RoundPhase.SETTLING, engine.view().phase());
             assertEquals("RESCUE_EXPIRED", engine.view().result().reason());
             assertFalse(engine.view().participants().get(monster).revivalEntitled());
@@ -455,18 +455,18 @@ class DeathBatchRevivalTest {
         var result = engine.view().result();
         assertEquals(RoundResult.Kind.FAILED, result.kind());
         long challenge = engine.view().challengeNanos();
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.SETTLING, engine.view().phase());
         assertEquals(30_000, engine.view().remainingPhaseMillis());
         clock.seconds(29);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.SETTLING, engine.view().phase());
         assertEquals(1_000, engine.view().remainingPhaseMillis());
         var tab = dev.hardrush.core.record.RoundTab.from(engine.view(), 0, null);
         assertTrue(tab.header().contains("挑战失败"));
         assertFalse(tab.header().contains("庆祝"));
         clock.seconds(1);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.ROTATING, engine.view().phase());
         assertEquals(result, engine.view().result());
         assertEquals(challenge, engine.view().challengeNanos());
@@ -477,9 +477,9 @@ class DeathBatchRevivalTest {
         clock.seconds(59);
         var revival = engine.proposeAdmissionRevival(UUID.randomUUID(), round, monster, 1, 3);
         clock.seconds(5);
-        assertThrows(IllegalStateException.class, () -> engine.proposeTick(UUID.randomUUID()));
+        assertThrows(IllegalStateException.class, () -> TestTicks.tick(engine));
         apply(engine, revival);
-        apply(engine, engine.proposeTick(UUID.randomUUID()));
+        apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
         assertNull(engine.view().result());
         assertEquals(PauseReason.NO_ONLINE_HUMANS, engine.view().pauseReason());
@@ -498,7 +498,7 @@ class DeathBatchRevivalTest {
         assertTrue(engine.rescueExpiredAt(clock.now));
         apply(engine, checkpoint);
         assertTrue(engine.rescueExpiredAt(clock.now));
-        var expiry = engine.proposeTick(UUID.randomUUID());
+        var expiry = TestTicks.tick(engine);
         assertTrue(engine.rescueExpiredAt(clock.now), "The pending expiry write must keep late damage sealed");
         apply(engine, expiry);
         assertEquals(RoundPhase.SETTLING, engine.view().phase());
@@ -530,7 +530,7 @@ class DeathBatchRevivalTest {
         assertTrue(late.rescueExpiredAt(clock.now));
         assertThrows(IllegalStateException.class, () -> late.proposeDeathBatch(UUID.randomUUID(), round, List.of(), completed));
         assertFalse(late.pending());
-        apply(late, late.proposeTick(UUID.randomUUID()));
+        apply(late, TestTicks.tick(late));
         assertEquals(RoundResult.Kind.FAILED, late.view().result().kind());
         assertEquals("RESCUE_EXPIRED", late.view().result().reason());
     }
