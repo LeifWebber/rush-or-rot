@@ -19,7 +19,9 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
+import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.game.ClientboundPlayerCombatKillPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
@@ -130,6 +132,67 @@ public final class DeathNarrationGameTest {
             }
             test.succeed();
         });
+    }
+
+    /**
+     * A human of the round dying in its world is told in the T5 tones (docs/plan/死亡消息.md): the sentence gray, players
+     * bold white, forms and creatures white; vanilla's keys and the tooltip stay. A monster's own death stays vanilla's.
+     */
+    @GameTest(maxTicks = 200)
+    public void aHumanOfTheRoundDiesInTheTonesOfTheMatch(GameTestHelper test) {
+        var f = new Fixture(test, MonsterRole.SKELETON, 4);
+        TestTeardown.atEnd(test, f::close);
+        test.runAfterDelay(80, () -> {
+            var server = f.level.getServer();
+            try (var ignored = f.installCombat()) {
+                DeathNarration.configure(server, new DeathNarration.Access() {
+                    public Optional<RoundSnapshot> snapshot() { return Optional.of(f.snapshot()); }
+                    public boolean formalLevel(ServerLevel level) { return level == f.level; }
+                });
+                MonsterRoles.select(f.owner, "skeleton");
+                var model = MonsterRoles.nativeModel(f.owner);
+
+                f.players.get(1).hurtServer(f.level, f.level.damageSources().mobAttack(model), 1000);
+                var message = f.death(1);
+                test.assertValueEqual(key(message), "death.attack.mob", "The vanilla sentence is kept");
+                test.assertTrue(tone(message, ChatFormatting.GRAY, false), "The sentence is gray");
+                test.assertTrue(tone(arg(message, 0), ChatFormatting.WHITE, true), "The victim is bold white");
+                var killer = arg(message, 1);
+                test.assertValueEqual(killer.getString(), monster(EntityTypes.SKELETON, f.owner), "The killer reads as before");
+                test.assertTrue(killer.getStyle().getColor() == null, "化身 and 的 take the sentence's gray");
+                test.assertTrue(tone(killer.getSiblings().get(0), ChatFormatting.WHITE, false), "The form is white");
+                test.assertTrue(tone(killer.getSiblings().get(2), ChatFormatting.WHITE, true), "The player behind it is bold white");
+                test.assertTrue(killer.getStyle().getHoverEvent() instanceof HoverEvent.ShowEntity, "The tooltip stays");
+
+                var zombie = EntityTypes.ZOMBIE.create(f.level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                f.players.get(2).hurtServer(f.level, f.level.damageSources().mobAttack(zombie), 1000);
+                message = f.death(2);
+                test.assertTrue(tone(arg(message, 1), ChatFormatting.WHITE, false), "A wild creature is white, not bold");
+
+                var human = f.players.get(3);
+                zombie.entityTags().add("hardrush.summon-owner=" + f.owner.getUUID());
+                DeathNarration.savedInPlace(human, f.level.damageSources().mobAttack(zombie), Optional.empty());
+                var saved = f.chatComponents(3).getLast();
+                test.assertTrue(tone(saved, ChatFormatting.GRAY, false), "A narrow escape is told in the same gray");
+                test.assertTrue(tone(saved.getSiblings().get(0), ChatFormatting.WHITE, true), "with the saved human bold white");
+                var summon = saved.getSiblings().get(2);
+                test.assertTrue(tone(summon.getSiblings().get(0), ChatFormatting.WHITE, true), "the summoner bold white");
+                test.assertTrue(tone(summon.getSiblings().get(2), ChatFormatting.WHITE, false), "and the summon white");
+                test.assertTrue(saved.toFlatList().stream().anyMatch(part -> part.getString().equals(dev.hardrush.notice.Notices.TOTEM)
+                        && part.getStyle().getColor().equals(TextColor.fromLegacyFormat(ChatFormatting.GOLD))), "The totem keeps its gold");
+                zombie.discard();
+
+                f.owner.hurtServer(f.level, f.level.damageSources().playerAttack(human), 1000);
+                message = f.death(0);
+                test.assertTrue(message.getStyle().getColor() == null && !arg(message, 1).getStyle().isBold(),
+                        "A monster's own death keeps vanilla's plain white");
+            } finally { DeathNarration.unconfigure(server); }
+            test.succeed();
+        });
+    }
+
+    private static boolean tone(Component text, ChatFormatting colour, boolean bold) {
+        return TextColor.fromLegacyFormat(colour).equals(text.getStyle().getColor()) && text.getStyle().isBold() == bold;
     }
 
     @GameTest(maxTicks = 200)
@@ -426,6 +489,11 @@ public final class DeathNarrationGameTest {
             var deaths = clients.get(index).packets(ClientboundPlayerCombatKillPacket.class);
             if (deaths.isEmpty()) throw new IllegalStateException("No death message for player " + index);
             return deaths.getLast().message();
+        }
+
+        List<Component> chatComponents(int index) {
+            return clients.get(index).packets(ClientboundSystemChatPacket.class).stream()
+                    .filter(packet -> !packet.overlay()).map(ClientboundSystemChatPacket::content).toList();
         }
 
         List<String> chat(int index) {

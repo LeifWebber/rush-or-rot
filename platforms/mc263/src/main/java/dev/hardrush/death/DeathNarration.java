@@ -30,6 +30,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,7 +39,8 @@ import org.slf4j.LoggerFactory;
  * translation key; while it builds one, the names of monster bodies, their companions and bag creatures are rewritten
  * ({@link #displayName}), so "被骷髅射杀" reads "被化身骷髅的Bob射杀" and the assisted-fall and ".player" variants follow
  * the same credit the revival totems and records use. Three sentences are replaced whole: a creeper body's own
- * detonation, a departure mid-fight, and a revenge.
+ * detonation, a departure mid-fight, and a revenge. A human of the round dying in its world is told in the tones of the
+ * other match events ({@link #styled}): the sentence gray, players' names bold white, creatures and forms white.
  *
  * <p>Main thread only. Revenge debts live in memory and are lost on a restart: they are flavour, never fairness.</p>
  *
@@ -56,8 +58,11 @@ public final class DeathNarration {
         default boolean formalLevel(ServerLevel level) { return RoundWorldBundle.owns(level); }
     }
 
-    /** A death message being built: names are rewritten, and {@code victim}'s vanilla kill credit is {@code credited}. */
-    private record Naming(MinecraftServer server, LivingEntity victim, LivingEntity credited) {}
+    /**
+     * A death message being built: names are rewritten, {@code victim}'s vanilla kill credit is {@code credited}, and
+     * with {@code styled} every name wears its T5 tone.
+     */
+    private record Naming(MinecraftServer server, LivingEntity victim, LivingEntity credited, boolean styled) {}
     /** What a death settled before vanilla decided whether to show it. */
     private record Dying(Optional<CombatOrigin> credit, Optional<UUID> avenger) {}
 
@@ -119,14 +124,23 @@ public final class DeathNarration {
         var server = victim.level().getServer();
         var dying = DYING.get(victim);
         var credit = dying == null ? CombatRuntime.peekKillCredit(victim.level(), victim, source) : dying.credit();
-        return naming(server, victim, credit, () -> {
+        boolean styled = humanOfRound(victim) != null;
+        return styled(naming(server, victim, credit, styled, () -> {
             // The igniter's own blast is the creeper's end, as vanilla words a creeper that blew up.
             if (MonsterCreeper.detonating(victim)) return Component.translatable("death.attack.explosion", victim.getDisplayName());
             // Before a revenge: leaving is what the others need to hear about, and what explains the death.
             if (CombatDepartures.departing(victim)) return departed(server, victim, credit);
-            if (dying != null && dying.avenger().isPresent()) return revenge(server, dying.avenger().get(), victim, source);
+            if (dying != null && dying.avenger().isPresent()) return revenge(server, dying.avenger().get(), victim, source, styled);
             return vanilla.get();
-        });
+        }), styled);
+    }
+
+    /**
+     * {@code line} in the gray of a T5 broadcast when {@code styled}: vanilla's sentence and keys stay, its root takes
+     * the colour, and the names in it already wear theirs ({@link #displayName}).
+     */
+    private static Component styled(Component line, boolean styled) {
+        return styled ? line.copy().withStyle(dev.hardrush.notice.Notices.BODY) : line;
     }
 
     /**
@@ -135,7 +149,8 @@ public final class DeathNarration {
      */
     public static void savedInPlace(ServerPlayer player, DamageSource source, Optional<CombatOrigin> credit) {
         var server = player.level().getServer();
-        var line = naming(server, player, credit, () -> {
+        boolean styled = humanOfRound(player) != null;
+        var line = naming(server, player, credit, styled, () -> {
             Entity killer = source.getEntity() != null ? source.getEntity()
                     : source.getDirectEntity() != null ? source.getDirectEntity() : player.getKillCredit();
             if (killer == player) killer = null;
@@ -145,7 +160,7 @@ public final class DeathNarration {
                     : Component.empty().append(player.getDisplayName()).append("险些被").append(killer.getDisplayName())
                             .append(dev.hardrush.notice.Notices.styled("杀死，靠" + dev.hardrush.notice.Notices.TOTEM + "挺了过来", net.minecraft.network.chat.Style.EMPTY));
         });
-        server.getPlayerList().broadcastSystemMessage(line, false);
+        server.getPlayerList().broadcastSystemMessage(styled(line, styled), false);
     }
 
     /**
@@ -161,38 +176,55 @@ public final class DeathNarration {
     /**
      * The name {@code entity} goes by in a death message being built right now, or null for vanilla's own: a monster
      * body is "化身{形态}的{玩家}", a bag creature "{主人}收编的{生物}", a companion "{主人}召唤的{生物}", and what a monster's
-     * potions left behind "{主人}留下的史莱姆" or "{主人}身上钻出的蠹虫".
+     * potions left behind "{主人}留下的史莱姆" or "{主人}身上钻出的蠹虫". In a {@link Naming#styled} message every
+     * name answers: the others keep vanilla's name, a player's bold white and a creature's white.
      */
     public static Component displayName(Entity entity) {
         var naming = NAMING.get();
         if (naming == null || entity == null) return null;
+        var name = rewritten(naming, entity);
+        if (name != null || !naming.styled) return name;
+        return vanillaName(naming, entity).copy()
+                .withStyle(entity instanceof Player ? dev.hardrush.notice.Notices.NAME : dev.hardrush.notice.Notices.KEY);
+    }
+
+    private static Component rewritten(Naming naming, Entity entity) {
         var server = naming.server;
+        boolean styled = naming.styled;
         if (entity instanceof ServerPlayer player) {
             var form = MonsterRoles.currentForm(player);
-            return form == null ? null : monster(form, player.getUUID(), player.getName().getString());
+            return form == null ? null : monster(form, player.getUUID(), player.getName().getString(), styled);
         }
         if (MonsterRoles.isNativeBody(entity)) {
             var form = MonsterRoles.form(entity.getUUID());
-            return form != null && form.type == entity.getType() ? monster(form, entity.getUUID(), name(server, entity.getUUID()))
-                    : monster(entity.getType().getDescription(), entity.getType(), entity.getUUID(), name(server, entity.getUUID()));
+            return form != null && form.type == entity.getType() ? monster(form, entity.getUUID(), name(server, entity.getUUID()), styled)
+                    : monster(entity.getType().getDescription(), entity.getType(), entity.getUUID(), name(server, entity.getUUID()), styled);
         }
         // A bag creature that follows its releaser is a companion too; the bag is what it came from.
         var releaser = MonsterSoulcatcher.releaser(entity);
-        if (releaser.isPresent()) return owned(server, releaser.get(), "收编的", entity);
+        if (releaser.isPresent()) return owned(server, releaser.get(), "收编的", entity, styled);
         // What a monster's potions left behind: the slimes of oozing, the silverfish of infested.
         // Once its owner has moved on it is a plain creature again, and vanilla names it.
         var left = dev.hardrush.monster.MonsterLegacy.standingOwner(entity);
         var kind = dev.hardrush.monster.MonsterLegacy.kind(entity);
-        if (left != null && kind != null) return owned(server, left, kind.relation(), entity);
+        if (left != null && kind != null) return owned(server, left, kind.relation(), entity, styled);
         var summoner = MonsterCompanions.owner(entity);
-        return summoner == null ? null : owned(server, summoner, "召唤的", entity);
+        return summoner == null ? null : owned(server, summoner, "召唤的", entity, styled);
     }
 
-    private static <T> T naming(MinecraftServer server, LivingEntity victim, Optional<CombatOrigin> credit, Supplier<T> body) {
+    /** {@code entity}'s own vanilla display name (team, hover, insertion), asked outside the naming scope. */
+    private static Component vanillaName(Naming naming, Entity entity) {
+        NAMING.remove();
+        try { return entity.getDisplayName(); }
+        finally { NAMING.set(naming); }
+    }
+
+    private static <T> T naming(MinecraftServer server, LivingEntity victim, Optional<CombatOrigin> credit, boolean styled,
+            Supplier<T> body) {
         // An offline credited player has no entity to name; vanilla's own credit stands in.
         var credited = credit.map(origin -> (LivingEntity) server.getPlayerList().getPlayer(origin.actor().playerId())).orElse(null);
         var outer = NAMING.get();
-        NAMING.set(new Naming(server, victim, credited));
+        NAMING.set(new Naming(server, victim, credited, styled));
         try { return body.get(); }
         finally { if (outer == null) NAMING.remove(); else NAMING.set(outer); }
     }
@@ -201,25 +233,40 @@ public final class DeathNarration {
     private static Component departed(MinecraftServer server, ServerPlayer victim, Optional<CombatOrigin> credit) {
         LivingEntity killer = victim.getKillCredit();
         Component name = killer != null && killer != victim ? killer.getDisplayName()
-                : credit.map(origin -> (Component) Component.literal(name(server, origin.actor().playerId()))).orElse(null);
+                : credit.map(origin -> (Component) player(name(server, origin.actor().playerId()), styledNow())).orElse(null);
         var line = Component.empty().append(victim.getDisplayName());
         return name == null ? line.append("在交战中断线，按阵亡处理")
                 : line.append("在与").append(name).append("交战时断线，按阵亡处理");
     }
 
+    /** Whether the message being built is {@link Naming#styled}. */
+    private static boolean styledNow() {
+        var naming = NAMING.get();
+        return naming != null && naming.styled;
+    }
+
+    /**
+     * The round {@code player} is an active human of, dying in its world, celebration included; null otherwise. Their
+     * deaths and narrow escapes are the round's events and told as such.
+     */
+    private static RoundSnapshot humanOfRound(ServerPlayer player) {
+        var access = INSTANCES.get(player.level().getServer());
+        var round = access == null ? null : access.snapshot().orElse(null);
+        if (round == null || !access.formalLevel(player.level())) return null;
+        var participant = round.participants().get(player.getUUID());
+        return participant != null && participant.role() == ParticipantRole.HUMAN_ACTIVE ? round : null;
+    }
+
     /** Books {@code victim}'s competitive human death in the {@link RevengeLedger}; the avenger, if this death settles a debt. */
     private static Optional<UUID> settle(ServerPlayer victim, Optional<CombatOrigin> credit) {
-        var server = victim.level().getServer();
-        var access = INSTANCES.get(server);
-        var round = access == null ? null : access.snapshot().orElse(null);
-        if (round == null || CelebrationRuntime.successful(round) || !access.formalLevel(victim.level())) return Optional.empty();
-        var participant = round.participants().get(victim.getUUID());
-        if (participant == null || participant.role() != ParticipantRole.HUMAN_ACTIVE) return Optional.empty();
-        return LEDGERS.computeIfAbsent(server, ignored -> new RevengeLedger()).humanDied(round.roundId(), victim.getUUID(), credit);
+        var round = humanOfRound(victim);
+        if (round == null || CelebrationRuntime.successful(round)) return Optional.empty();
+        return LEDGERS.computeIfAbsent(victim.level().getServer(), ignored -> new RevengeLedger())
+                .humanDied(round.roundId(), victim.getUUID(), credit);
     }
 
     /** "化身骷髅的Bob终于杀死了Alice：“这次我要夺回失去的一切！”", in place of this death's vanilla sentence. */
-    private static Component revenge(MinecraftServer server, UUID avenger, ServerPlayer victim, DamageSource source) {
+    private static Component revenge(MinecraftServer server, UUID avenger, ServerPlayer victim, DamageSource source, boolean styled) {
         Entity body = MonsterRoles.isNativeBody(source.getEntity()) && avenger.equals(source.getEntity().getUUID())
                 ? source.getEntity() : null;
         Component name;
@@ -227,29 +274,43 @@ public final class DeathNarration {
         else {
             // A companion, a bag creature or a lingering cloud finished it: the avenger as it stands now.
             MonsterForm form = MonsterRoles.form(avenger);
-            name = form == null ? Component.literal(name(server, avenger))
-                    : monster(form, avenger, name(server, avenger));
+            name = form == null ? player(name(server, avenger), styled)
+                    : monster(form, avenger, name(server, avenger), styled);
         }
         return Component.empty().append(name).append("终于杀死了").append(victim.getDisplayName())
                 .append("：“这次我要夺回失去的一切！”");
     }
 
     /** "化身僵尸的Bob": a species by its native name, a horseman by its own (docs/plan/骑兵形态.md §2), "化身僵尸骑兵的Bob". */
-    private static MutableComponent monster(MonsterForm form, UUID playerId, String playerName) {
-        return monster(form.body() == form ? form.type.getDescription() : Component.literal(form.label), form.type, playerId, playerName);
+    private static MutableComponent monster(MonsterForm form, UUID playerId, String playerName, boolean styled) {
+        return monster(form.body() == form ? form.type.getDescription() : Component.literal(form.label), form.type, playerId,
+                playerName, styled);
     }
 
-    private static MutableComponent monster(Component species, EntityType<?> type, UUID playerId, String playerName) {
+    /** Styled: "化身" and "的" in the sentence's gray, the form white, the player bold white. The tooltip stays plain. */
+    private static MutableComponent monster(Component species, EntityType<?> type, UUID playerId, String playerName, boolean styled) {
         var shown = Component.literal(playerName);
-        return Component.literal("化身").append(species).append("的").append(shown)
+        return Component.literal("化身").append(styled ? species.copy().withStyle(dev.hardrush.notice.Notices.KEY) : species)
+                .append("的").append(styled ? player(playerName, true) : shown)
                 .withStyle(style -> style.withHoverEvent(new HoverEvent.ShowEntity(
                         new HoverEvent.EntityTooltipInfo(type, playerId, shown))).withInsertion(playerName));
     }
 
-    private static MutableComponent owned(MinecraftServer server, UUID owner, String relation, Entity entity) {
+    /** Styled: the owner bold white, the relation gray, the creature white. */
+    private static MutableComponent owned(MinecraftServer server, UUID owner, String relation, Entity entity, boolean styled) {
+        if (styled) return Component.empty().append(player(name(server, owner), true)).append(relation)
+                .append(entity.getName().copy().withStyle(dev.hardrush.notice.Notices.KEY))
+                .withStyle(style -> style.withHoverEvent(new HoverEvent.ShowEntity(
+                        new HoverEvent.EntityTooltipInfo(entity.getType(), entity.getUUID(), entity.getName()))));
         return Component.literal(name(server, owner) + relation).append(entity.getName())
                 .withStyle(style -> style.withHoverEvent(new HoverEvent.ShowEntity(
                         new HoverEvent.EntityTooltipInfo(entity.getType(), entity.getUUID(), entity.getName()))));
+    }
+
+    /** A player's name as plain text, or bold white in a styled message. */
+    private static MutableComponent player(String name, boolean styled) {
+        var text = Component.literal(name);
+        return styled ? text.withStyle(dev.hardrush.notice.Notices.NAME) : text;
     }
 
     /** A player's name, online or not: the round remembers every participant's. */

@@ -31,9 +31,10 @@ import net.minecraft.sounds.SoundSource;
 public final class Notices {
     /** How long a one-shot action-bar notice outranks ongoing progress hints. */
     private static final long HINT_MILLIS = 3_000;
-    private static final Style BODY = Style.EMPTY.withColor(ChatFormatting.GRAY).withItalic(false);
-    private static final Style KEY = Style.EMPTY.withColor(ChatFormatting.WHITE).withItalic(false);
-    private static final Style NAME = KEY.withBold(true);
+    /** The markup's three tones, for player-facing text whose parts are built as components (death messages). */
+    public static final Style BODY = Style.EMPTY.withColor(ChatFormatting.GRAY).withItalic(false);
+    public static final Style KEY = Style.EMPTY.withColor(ChatFormatting.WHITE).withItalic(false);
+    public static final Style NAME = KEY.withBold(true);
     private static final Style SEPARATOR = Style.EMPTY.withColor(ChatFormatting.DARK_GRAY).withItalic(false);
     private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
     /** The coin currency's name in the colour of its item. */
