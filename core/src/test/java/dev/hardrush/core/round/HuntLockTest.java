@@ -45,7 +45,7 @@ class HuntLockTest {
         assertEquals(Optional.empty(), p.quarry());
         assertEquals(0, p.monsterCooldownNanos(), "A defeat no longer benches the monster");
         assertEquals(Map.of(quarry, LOCK), p.huntLocks(), "The killer was not this sortie's quarry");
-        assertEquals(8, p.wallet().coins(), "A one-star killer pays eight coins");
+        assertEquals(12, p.wallet().coins(), "A one-star killer pays twelve coins");
     }
 
     @Test void theLockFollowsTheQuarrysStarsAndTheCoinsTheKillers() {
@@ -54,7 +54,7 @@ class HuntLockTest {
                 List.of(death(Optional.of(sword(killer)))), null));
         var p = engine.committed().participants().get(monster);
         assertEquals(Map.of(quarry, 60_000_000_000L), p.huntLocks(), "Three stars lock for a minute");
-        assertEquals(8, p.wallet().coins(), "A one-star killer pays eight");
+        assertEquals(12, p.wallet().coins(), "A one-star killer pays twelve");
     }
 
     @Test void theQuarrysOwnKillLocksItOnce() {
@@ -86,7 +86,7 @@ class HuntLockTest {
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(death(Optional.of(sword(killer)))), null));
         var p = engine.committed().participants().get(monster);
         assertEquals(Map.of(quarry, 60_000_000_000L), p.huntLocks());
-        assertEquals(13, p.wallet().coins(), "A three-star killer pays thirteen");
+        assertEquals(20, p.wallet().coins(), "A three-star killer pays twenty");
     }
 
     @Test void aStaleLifeOrAMonsterAmongTheAssailantsDoesNotCount() {
@@ -223,7 +223,7 @@ class HuntLockTest {
         assertEquals(4_000.0, pending.combatValues().get("monster.returnChannelMillis"));
         assertEquals(5_000.0, pending.combatValues().get("monster.retrackChannelMillis"));
         assertNull(pending.combatValues().get("coin.killedByHuman"), "Stars decide what a slain monster earns now");
-        assertEquals(20.0, pending.combatValues().get("coin.killedByHuman.star5"));
+        assertEquals(30.0, pending.combatValues().get("coin.killedByHuman.star5"));
         // Once migrated, the revision is stored: an operator may choose the earlier default again and keep it.
         var chosen = new java.util.TreeMap<>(pending.combatValues());
         chosen.put("monster.deployCooldownMillis", 30_000.0);

@@ -178,9 +178,9 @@ public record RulesConfig(
             Map.entry("coin.creeperUnlock", 30.0),
             Map.entry("coin.creeperCharge", 40.0),
             // Coins for a monster a human killed, by the killer's stars; bought back as sortie upgrades.
-            Map.entry("coin.killedByHuman.star1", 8.0), Map.entry("coin.killedByHuman.star2", 10.0),
-            Map.entry("coin.killedByHuman.star3", 13.0), Map.entry("coin.killedByHuman.star4", 16.0),
-            Map.entry("coin.killedByHuman.star5", 20.0),
+            Map.entry("coin.killedByHuman.star1", 12.0), Map.entry("coin.killedByHuman.star2", 15.0),
+            Map.entry("coin.killedByHuman.star3", 20.0), Map.entry("coin.killedByHuman.star4", 24.0),
+            Map.entry("coin.killedByHuman.star5", 30.0),
             // A human's head, by its stars, for the monster that killed it or forced its totem. That monster
             // holds a revival totem next, so the witch only sells it revival supplies: priced against those.
             Map.entry("coin.headBounty.star2", 40.0), Map.entry("coin.headBounty.star3", 80.0),
@@ -364,7 +364,13 @@ public record RulesConfig(
             // so this step is empty and withEconomyDefaults moves it; see START_COUNTDOWN_REVISION.
             Map.of(),
             // Revision 14 (2026-12-03): a rescue lasts long enough to cross a large camp, or to reach a totem on the ground.
-            Map.of("round.rescueMillis", Map.entry(60_000.0, 90_000.0)));
+            Map.of("round.rescueMillis", Map.entry(60_000.0, 90_000.0)),
+            // Revision 15 (2026-12-04, docs/plan/悬赏分档与追猎强度.md 第 6.3 节): a slain monster earns about half as much again.
+            Map.of("coin.killedByHuman.star1", Map.entry(8.0, 12.0),
+                    "coin.killedByHuman.star2", Map.entry(10.0, 15.0),
+                    "coin.killedByHuman.star3", Map.entry(13.0, 20.0),
+                    "coin.killedByHuman.star4", Map.entry(16.0, 24.0),
+                    "coin.killedByHuman.star5", Map.entry(20.0, 30.0)));
     private static final int DEFAULTS_REVISION = 1 + RETUNED_DEFAULTS.size();
 
     /** How long the assembly circle counts down once someone is ready (2026-12-01: 30 seconds became 15). */

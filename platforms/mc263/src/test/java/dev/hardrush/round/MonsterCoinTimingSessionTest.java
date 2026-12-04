@@ -179,15 +179,15 @@ class MonsterCoinTimingSessionTest {
             session.finishDamageBatch(round, batch);
             settle(session);
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
-            assertEquals(8, coins(session), "Later evidence must preserve the native memory captured at death");
+            assertEquals(12, coins(session), "Later evidence must preserve the native memory captured at death");
             session.captureDeath(round, monster, 1, 3, UUID.randomUUID(), Optional.empty(), true);
             session.finishDamageBatch(round, batch);
             settle(session);
-            assertEquals(8, coins(session), "Repeated callbacks cannot award the death twice");
+            assertEquals(12, coins(session), "Repeated callbacks cannot award the death twice");
         }
         try (var store = new SqliteRoundStore(path, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants().get(monster);
-            assertEquals(8, saved.wallet().coins(), "The environmental death reward is durable");
+            assertEquals(12, saved.wallet().coins(), "The environmental death reward is durable");
         }
     }
 
@@ -196,7 +196,7 @@ class MonsterCoinTimingSessionTest {
             session.captureDeath(round, monster, 1, 3, null, Optional.empty(), true);
             settle(session);
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
-            assertEquals(8, coins(session));
+            assertEquals(12, coins(session));
         }
     }
 

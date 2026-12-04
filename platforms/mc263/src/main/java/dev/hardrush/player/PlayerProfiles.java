@@ -232,9 +232,23 @@ public final class PlayerProfiles implements AutoCloseable {
      */
     public static boolean building(ServerPlayer player) {
         var service = SERVICES.get(player.level().getServer());
-        var entry = service == null ? null : service.players.get(player.getUUID());
-        return administrativeBody(service, entry, player) && entry.building
+        return service != null && service.buildingInDraft(service.players.get(player.getUUID()), player);
+    }
+
+    private boolean buildingInDraft(Entry entry, ServerPlayer player) {
+        return administrativeBody(this, entry, player) && entry.building
                 && player.level().dimension().equals(entry.buildingLevel);
+    }
+
+    /**
+     * Whether the round may go on, end and give way to the next one without waiting for this player: its profile is
+     * verified in {@code round}'s generation, or it is {@link #building} in a draft. A builder's camp body stays sealed
+     * in the generation it entered from, and its draft is no world of the round, so nothing of it has to be brought
+     * back or written before the generation changes; it takes that step once it leaves (see {@link #tick}).
+     */
+    public boolean settled(UUID playerId, RoundSnapshot round) {
+        var entry = players.get(playerId);
+        return entry != null && (buildingInDraft(entry, entry.player) || isReady(playerId, round));
     }
 
     /** What the isolation gates block: every locked body except a builder's. */
@@ -1399,8 +1413,11 @@ public final class PlayerProfiles implements AutoCloseable {
         for (var entry : java.util.List.copyOf(players.values())) {
             if (!entry.connected) continue;
             // Before anything reads the body: a generation change would otherwise capture the creative body as an archive.
+            // A builder stays through it. Its camp body, kept aside, belongs to the generation it entered from, exactly
+            // like the body of a player who was offline while rounds changed; once it is back on the entity (whenever
+            // the builder leaves) the step below archives it from its sealed suspension and resets it, as for a login.
             if (entry.building) {
-                if (target.equals(entry.target) && building(entry.player)
+                if (buildingInDraft(entry, entry.player)
                         && dev.hardrush.lobby.workshop.Workshop.leaveReason(entry.player).isEmpty()) continue;
                 endBuilding(entry);
             }
@@ -1449,12 +1466,15 @@ public final class PlayerProfiles implements AutoCloseable {
 
     /** Every connected body's profile operation must finish before a coherent save can begin. */
     public boolean readyForFullCheckpoint(RoundSnapshot round) {
-        // A builder does not hold a checkpoint up: its body is no round body, and captureFullCheckpointBodies leaves it
-        // out, so the checkpoint keeps the sealed camp body the builder's files already hold.
+        // A builder does not hold a checkpoint up, whichever generation it entered its draft in: its body is no round
+        // body, and captureFullCheckpointBodies leaves it out, so the checkpoint keeps the sealed camp body (and the
+        // journal of that generation) the builder's files already hold, as it does for a player who is offline.
         return ioFailure == null && !closed
-                && server.getPlayerList().getPlayers().stream()
-                .allMatch(player -> isReady(player.getUUID(), round) && !players.get(player.getUUID()).awaitingRespawn
-                        && !players.get(player.getUUID()).deathHeld);
+                && server.getPlayerList().getPlayers().stream().allMatch(player -> {
+                    var entry = players.get(player.getUUID());
+                    return entry != null && (buildingInDraft(entry, player)
+                            || isReady(player.getUUID(), round) && !entry.awaitingRespawn && !entry.deathHeld);
+                });
     }
 
     public void flushForFullCheckpoint() throws Exception {
@@ -1799,7 +1819,22 @@ public final class PlayerProfiles implements AutoCloseable {
         } catch (RuntimeException error) { fail(entry, error); moveToLobby(player); return false; }
     }
 
-    /** A completed participant remains suspended in the lobby until another durable entry permits restoration. */
+    /**
+     * A round that ends (unfinished, or rotating to the next) takes every body it holds back to camp. It holds none of
+     * a builder: the camp body is sealed already and the draft is no world of the round, so the builder goes on
+     * building. Everything that must really have the body in camp (a failed or recovering session, a stop) uses
+     * {@link #returnToLobby}.
+     */
+    public void returnFromRound(ServerPlayer player) {
+        var entry = players.get(player.getUUID());
+        if (!recoveryPaused && entry != null && entry.player == player && buildingInDraft(entry, player)) return;
+        returnToLobby(player);
+    }
+
+    /**
+     * A completed participant remains suspended in the lobby until another durable entry permits restoration. A
+     * builder's session ends first: the camp body it entered with comes back.
+     */
     public void returnToLobby(ServerPlayer player) {
         // A deployed monster cannot act in the lobby; carry the body there as a player, never as a monster template.
         dev.hardrush.monster.MonsterRoles.suspend(player);

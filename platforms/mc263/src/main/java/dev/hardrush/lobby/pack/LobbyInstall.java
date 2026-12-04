@@ -24,7 +24,8 @@ import xyz.nucleoid.fantasy.RuntimeLevelHandle;
 
 /**
  * Installs a lobby pack into a fresh void dimension (design 10.2), driven one step per {@link #tick}: read, upgrade
- * and sanitize on an IO thread; open the dimension and load the pack's chunks; place one tile per tick; wait for the
+ * and sanitize on an IO thread; open the dimension and load the pack's chunks; give the pack's map pictures ids of
+ * this server ({@link PackMapIO#place}); place one tile per tick; wait for the
  * entity sections; check the recorded plan against the placed world and place stand-ins for missing functions
  * ({@link FallbackFacilities}); wait until the caller may switch; copy the pack to {@code installed/} and write
  * {@code current.json}. Switching the live lobby over is the caller's ({@code LobbyWorld}), right after the outcome:
@@ -91,6 +92,7 @@ public final class LobbyInstall {
     private ChunkWarmup chunks;
     private Iterator<Map.Entry<TileKey, CompoundTag>> placing;
     private int placed;
+    private int maps;
     private List<Problem> warnings = List.of();
     /** The pack's plan plus its stand-ins: what is recorded and switched to. */
     private LobbyPlan effective;
@@ -159,6 +161,9 @@ public final class LobbyInstall {
                 }
                 case LOADING -> {
                     if (!chunks.tick()) return Optional.empty();
+                    // Before any frame is placed. The maps are the new dimension's own: a failed or rolled-back
+                    // install takes them along, and only the ids are spent.
+                    maps = PackMapIO.place(handle.asLevel(), prepared.maps(), prepared.tiles().values());
                     placing = prepared.tiles().entrySet().iterator();
                     stage = Stage.PLACING;
                 }
@@ -197,8 +202,8 @@ public final class LobbyInstall {
                     if (!committing.isDone()) return Optional.empty();
                     var installation = committing.join();
                     stage = Stage.DONE;
-                    LOGGER.info("大厅包 {}（{} v{}）已安装到 {}：{} 块瓦片，清洗 {}", source.name(), installation.pack().name(),
-                            installation.pack().version(), key.identifier(), placed, prepared.report());
+                    LOGGER.info("大厅包 {}（{} v{}）已安装到 {}：{} 块瓦片，{} 张地图，清洗 {}", source.name(), installation.pack().name(),
+                            installation.pack().version(), key.identifier(), placed, maps, prepared.report());
                     return Optional.of(new Outcome.Installed(installation, handle, chunks, warnings, prepared.report(), fallbacks));
                 }
                 case DONE -> throw new IllegalStateException();

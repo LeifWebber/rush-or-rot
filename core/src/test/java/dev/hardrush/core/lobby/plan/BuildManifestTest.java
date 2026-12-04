@@ -2,6 +2,7 @@ package dev.hardrush.core.lobby.plan;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.hardrush.core.lobby.workshop.DraftDayCycle;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -13,7 +14,7 @@ class BuildManifestTest {
         return new BuildManifest.Marker(MarkerSpec.simple(LobbyFunction.LANDING_CENTRAL, Binding.POINT), new Cell(x, y, z), 180);
     }
     static BuildManifest manifest(Cell origin, List<BuildManifest.Marker> markers, List<BuildManifest.Sign> signs) {
-        return new BuildManifest(origin, false, markers, signs);
+        return new BuildManifest(origin, false, markers, signs, null);
     }
 
     @Test void manifestCellsMoveWithTheBuildingsMinimumCorner() {
@@ -79,5 +80,15 @@ class BuildManifestTest {
         assertEquals("camp.hardrush.json", BuildManifest.fileNameFor("camp.schem"));
         assertEquals("my.camp.hardrush.json", BuildManifest.fileNameFor("my.camp.litematic"));
         assertEquals("camp.hardrush.json", BuildManifest.fileNameFor("camp"));
+    }
+
+    @Test void theEnvironmentsBiomeIsAnId() {
+        var settings = PackEnvironment.DEFAULT;
+        assertNull(new BuildManifest.Environment(settings, null).biome(), "No biome leaves the biomes alone");
+        assertEquals("minecraft:cherry_grove", new BuildManifest.Environment(settings, "minecraft:cherry_grove").biome());
+        assertThrows(IllegalArgumentException.class, () -> new BuildManifest.Environment(settings, "Cherry Grove"));
+        assertThrows(NullPointerException.class, () -> new BuildManifest.Environment(null, null));
+        assertEquals(java.util.Optional.of(DraftDayCycle.Marker.MIDNIGHT), DraftDayCycle.Marker.byId("midnight"));
+        assertTrue(DraftDayCycle.Marker.byId("dusk").isEmpty());
     }
 }

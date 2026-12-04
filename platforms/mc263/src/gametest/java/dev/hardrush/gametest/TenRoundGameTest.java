@@ -121,8 +121,28 @@ public final class TenRoundGameTest {
                                     && !dev.hardrush.lobby.CampHonours.is(stack)), "No kit crosses into next round: " + chest);
                     test.assertFalse(f.offline.player.isSpectator(), "Spectators return as lobby bodies");
                 });
+        // Somebody builds in a workshop draft through the whole second round, its celebration and the rotation (#150).
+        f.login(sequence, f.visitor);
+        sequence.thenWaitUntil(() -> f.await(PlayerProfiles.canMoveInLobby(f.visitor.player) && f.workshop().loaded(), "The visitor stands in camp"))
+                .thenExecute(() -> {
+                    dev.hardrush.permission.WorkshopRosters.set(f.server, dev.hardrush.core.lobby.workshop.WorkshopRoster.Role.BUILDER,
+                            new net.minecraft.server.players.NameAndId(f.visitor.profile), true, "gametest");
+                    var refusal = f.workshop().create(f.visitor.player, new dev.hardrush.lobby.workshop.Workshop.Seed.Blank());
+                    test.assertTrue(refusal.isEmpty(), "A blank draft starts: " + refusal.orElse(""));
+                })
+                .thenWaitUntil(() -> f.await(f.workshop().draft("draft1")
+                        .filter(d -> d.state() == dev.hardrush.lobby.workshop.Draft.State.READY).isPresent(), "Blank draft built"))
+                .thenExecute(() -> {
+                    var refusal = f.workshop().enter(f.visitor.player, "draft1");
+                    test.assertTrue(refusal.isEmpty(), "The visitor enters the draft: " + refusal.orElse(""));
+                    f.visitor.player.getInventory().setItem(8, new ItemStack(Items.GOLD_BLOCK, 9));
+                });
         f.celebrationRound(sequence, true);
-        sequence.thenExecute(() -> f.advance(89))
+        sequence.thenExecute(() -> {
+                    test.assertTrue(PlayerProfiles.building(f.visitor.player) && !dev.hardrush.celebration.CelebrationRuntime.arena(f.visitor.player),
+                            "The celebration gathers no builder");
+                    f.advance(89);
+                })
                 .thenWaitUntil(() -> f.await(f.session.view().orElseThrow().remainingPhaseMillis() == 1_000 && !f.session.mutationPending(), "89 seconds leaves one second"))
                 .thenExecute(() -> {
                     test.assertTrue(dev.hardrush.celebration.CelebrationRuntime.arena(f.first.player), "Celebration remains open before deadline");
@@ -133,6 +153,16 @@ public final class TenRoundGameTest {
                 .thenExecute(() -> {
                     test.assertTrue(LobbyWorld.isLobby(f.first.player.level()) && LobbyWorld.isLobby(f.offline.player.level()), "Timeout returns everyone to the lobby");
                     test.assertValueEqual(f.worlds.state(), RoundWorldBundle.State.CLOSED, "Timeout closes old native IO");
+                    test.assertTrue(PlayerProfiles.building(f.visitor.player) && f.visitor.player.getInventory().countItem(Items.GOLD_BLOCK) == 9
+                            && f.visitor.player.gameMode.getGameModeForPlayer() == net.minecraft.world.level.GameType.CREATIVE,
+                            "The evacuation and the rotation leave the builder in its draft, creative inventory untouched");
+                    f.workshop().leave(f.visitor.player, null);
+                })
+                .thenWaitUntil(() -> f.await(PlayerProfiles.canMoveInLobby(f.visitor.player) && f.profiles.isReady(f.visitor.profile.id(), f.round()),
+                        "The builder back in camp is reset for round 3"))
+                .thenExecute(() -> {
+                    test.assertValueEqual(f.visitor.player.getInventory().countItem(Items.GOLD_BLOCK), 0, "Nothing from the draft comes along");
+                    f.disconnect(f.visitor);
                 });
         f.celebrationRound(sequence, true);
         sequence.thenExecute(() -> f.first.player.kill(f.first.player.level()))
@@ -213,6 +243,8 @@ public final class TenRoundGameTest {
             offline = new Actor(server, "TenRoundB");
             visitor = new Actor(server, "TenRoundC");
         }
+
+        dev.hardrush.lobby.workshop.Workshop workshop() { return dev.hardrush.lobby.workshop.Workshop.get(server).orElseThrow(); }
 
         void installClock() {
             session = service("SESSIONS", RoundSession.class);

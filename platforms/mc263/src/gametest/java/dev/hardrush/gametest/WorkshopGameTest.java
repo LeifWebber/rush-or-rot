@@ -357,8 +357,9 @@ public final class WorkshopGameTest {
                 .thenExecute(() -> {
                     test.assertTrue(PlayerProfiles.building(f.b.player), "…and stays there");
                     workshop(f).leave(f.b.player, null);
-                })
-                .thenExecute(() -> { f.a.disconnect(); f.b.disconnect(); })
+                });
+        WorkshopRotationSteps.run(test, f, sequence);
+        sequence.thenExecute(() -> { f.a.disconnect(); f.b.disconnect(); })
                 .thenSucceed();
     }
 
