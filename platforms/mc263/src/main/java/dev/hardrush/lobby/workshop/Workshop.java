@@ -458,7 +458,7 @@ public final class Workshop {
         if (entry == null) return Optional.of("import 目录里没有建筑文件 " + name);
         var level = (ServerLevel) player.level();
         int x = player.getBlockX(), y = player.getBlockY(), z = player.getBlockZ();
-        var loader = DraftImport.structure(entry.path(), HardRushProperties.lobbyMaxSize(),
+        var loader = DraftImport.pasted(entry.path(), HardRushProperties.lobbyMaxSize(),
                 s -> new dev.hardrush.core.lobby.plan.Cell(x - s.sizeX() / 2, y, z - s.sizeZ() / 2));
         pastes.put(draft.id(), new DraftImport(null, loader, () -> level(draft.id()).orElse(null)));
         pasters.put(draft.id(), player.getUUID());

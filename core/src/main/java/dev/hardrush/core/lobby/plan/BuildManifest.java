@@ -10,8 +10,11 @@ import java.util.Optional;
  * the building file's minimum corner sits in that frame, so a manifest cell {@code p} lands on the world cell
  * {@code placedMin + (p - origin)}. Parsing lives in the platform (the core has no JSON library); this record holds the
  * limits that do not depend on the format.
+ *
+ * @param environment the time, weather and biome the lobby is to have (issue 152); null when the manifest declares
+ *                    none, and then the building is placed into whatever the dimension already shows
  */
-public record BuildManifest(Cell origin, boolean updateShapes, List<Marker> markers, List<Sign> signs) {
+public record BuildManifest(Cell origin, boolean updateShapes, List<Marker> markers, List<Sign> signs, Environment environment) {
     public static final int FORMAT = 1;
     public static final int MAX_MARKERS = 512, MAX_SIGNS = 256;
     /** Lines per sign side, as vanilla signs have. */
@@ -47,6 +50,18 @@ public record BuildManifest(Cell origin, boolean updateShapes, List<Marker> mark
                     throw new IllegalArgumentException(side + " 第 " + (i + 1) + " 行超过 " + MAX_LINE_LENGTH + " 个字符");
             }
             return List.copyOf(lines);
+        }
+    }
+
+    /**
+     * What the manifest's {@code environment} declares: the same time and weather a pack carries, and one biome for
+     * the whole lobby, as if {@code /fillbiome} had painted every chunk under the building. Fields left out of the
+     * manifest are {@link PackEnvironment#DEFAULT}'s; a null {@code biome} leaves the biomes alone.
+     */
+    public record Environment(PackEnvironment settings, String biome) {
+        public Environment {
+            Objects.requireNonNull(settings, "settings");
+            if (biome != null && !PackBiomes.validId(biome)) throw new IllegalArgumentException("biome 不是群系 id：" + biome);
         }
     }
 

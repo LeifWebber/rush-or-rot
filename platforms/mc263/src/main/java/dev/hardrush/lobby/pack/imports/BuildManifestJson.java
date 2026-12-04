@@ -10,7 +10,10 @@ import dev.hardrush.core.lobby.plan.Cell;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
+import dev.hardrush.core.lobby.plan.PackBiomes;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.ZoneShape;
+import dev.hardrush.core.lobby.workshop.DraftDayCycle;
 import dev.hardrush.lobby.pack.PackException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -97,19 +100,61 @@ public final class BuildManifestJson {
         int format = integer(json.get("format"), "format");
         if (format != BuildManifest.FORMAT) throw new Malformed("不认识的 format " + format + "，本服务端只认 " + BuildManifest.FORMAT);
         var origin = json.has("origin") ? cell(json.get("origin"), "origin") : new Cell(0, 0, 0);
-        boolean updateShapes = false;
-        if (json.has("update_shapes")) {
-            var e = json.get("update_shapes");
-            if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isBoolean()) throw new Malformed("update_shapes 应当是 true 或 false");
-            updateShapes = e.getAsBoolean();
-        }
+        boolean updateShapes = bool(json, null, "update_shapes", false);
         var markers = new ArrayList<BuildManifest.Marker>();
         var markerList = list(json, "markers", BuildManifest.MAX_MARKERS);
         for (int i = 0; i < markerList.size(); i++) markers.add(marker(markerList.get(i), i));
         var signs = new ArrayList<BuildManifest.Sign>();
         var signList = list(json, "signs", BuildManifest.MAX_SIGNS);
         for (int i = 0; i < signList.size(); i++) signs.add(sign(signList.get(i), i));
-        return new BuildManifest(origin, updateShapes, markers, signs);
+        return new BuildManifest(origin, updateShapes, markers, signs, json.has("environment") ? environment(json.get("environment")) : null);
+    }
+
+    /**
+     * The manifest's {@code environment} (issue 152): {@code pack.json}'s own fields, each optional and then
+     * {@link PackEnvironment#DEFAULT}'s, with the time also by the name {@code /time set} gives it, and one biome for
+     * the whole lobby. Whether the biome exists is the placing server's to check ({@link BuildManifestPlacer#biomeProblem}).
+     */
+    private static BuildManifest.Environment environment(JsonElement element) throws Malformed {
+        if (!element.isJsonObject()) throw new Malformed("environment 应当是 JSON 对象");
+        var o = element.getAsJsonObject();
+        var standard = PackEnvironment.DEFAULT;
+        int time = standard.time();
+        if (o.has("time")) {
+            var e = o.get("time");
+            var names = String.join("、", Arrays.stream(DraftDayCycle.Marker.values()).map(m -> m.id).toList());
+            var expected = "environment.time 应当是 " + names + " 之一，或 0–" + (PackEnvironment.TIME_PERIOD - 1) + " 的整数";
+            if (e.isJsonPrimitive() && e.getAsJsonPrimitive().isString()) {
+                var named = DraftDayCycle.Marker.byId(string(e, "environment.time")).orElse(null);
+                if (named == null) throw new Malformed(expected + "：" + e.getAsString());
+                time = named.ticks;
+            } else {
+                if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber()) throw new Malformed(expected);
+                time = integer(e, "environment.time");
+                if (time < 0 || time >= PackEnvironment.TIME_PERIOD) throw new Malformed(expected + "：" + time);
+            }
+        }
+        var weather = standard.weather();
+        if (o.has("weather")) {
+            var id = string(o.get("weather"), "environment.weather");
+            weather = PackEnvironment.Weather.byId(id).orElseThrow(() -> new Malformed("environment.weather 应当是 "
+                    + String.join("、", Arrays.stream(PackEnvironment.Weather.values()).map(w -> w.id).toList()) + " 之一：" + id));
+        }
+        String biome = null;
+        if (o.has("biome")) {
+            biome = string(o.get("biome"), "environment.biome");
+            if (!PackBiomes.validId(biome)) throw new Malformed("environment.biome 的 " + biome + " 不是群系 id，应形如 minecraft:snowy_plains");
+        }
+        return new BuildManifest.Environment(new PackEnvironment(time, bool(o, "environment", "day_cycle", standard.dayCycle()), weather,
+                bool(o, "environment", "weather_cycle", standard.weatherCycle())), biome);
+    }
+
+    /** {@code o}'s boolean {@code key}, or {@code otherwise} when it is left out; {@code in} names {@code o} in messages. */
+    private static boolean bool(JsonObject o, String in, String key, boolean otherwise) throws Malformed {
+        if (!o.has(key)) return otherwise;
+        var e = o.get(key);
+        if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isBoolean()) throw new Malformed((in == null ? "" : in + ".") + key + " 应当是 true 或 false");
+        return e.getAsBoolean();
     }
 
     private static BuildManifest.Marker marker(JsonElement element, int index) throws Malformed {

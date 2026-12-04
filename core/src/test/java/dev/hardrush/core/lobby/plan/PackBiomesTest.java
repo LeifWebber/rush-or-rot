@@ -25,6 +25,20 @@ final class PackBiomesTest {
         assertEquals(List.of(), biomes.problems(BOUNDS));
     }
 
+    @Test void oneBiomeOverABuildingCoversTheChunksAPackOfItCaptures() {
+        // Blocks -19..40 by -3..17: chunks -2..2 by -1..1, in an overworld-type dimension (Y -64..319).
+        var bounds = new Box(new Cell(-19, 64, -3), new Cell(40, 90, 17));
+        var biomes = PackBiomes.covering(bounds, -64, 384, "minecraft:snowy_plains");
+        assertEquals(new PackBiomes(-8, -16, -4, 20, 96, 12, List.of("minecraft:snowy_plains"), new int[]{20 * 96 * 12, 0}), biomes);
+        assertEquals(List.of(), biomes.problems(bounds));
+        assertEquals("minecraft:snowy_plains", biomes.uniform().orElseThrow());
+        // What capturing those chunks cell by cell packs to.
+        var ids = new String[20 * 96 * 12];
+        Arrays.fill(ids, "minecraft:snowy_plains");
+        assertEquals(PackBiomes.of(-8, -16, -4, 20, 96, 12, ids), biomes);
+        assertTrue(PackBiomes.validId("terralith:cave/frostfire_caves") && !PackBiomes.validId("snowy_plains") && !PackBiomes.validId(null));
+    }
+
     @Test void cellsComeBackWhereTheyWere() {
         var ids = filled("minecraft:plains");
         ids[0] = "minecraft:cherry_grove";

@@ -11,6 +11,7 @@ import dev.hardrush.lobby.pack.PackBiomeIO;
 import dev.hardrush.world.LobbyEnvironment;
 import dev.hardrush.world.LobbyLevel;
 import dev.hardrush.core.lobby.plan.Point;
+import dev.hardrush.core.lobby.workshop.DraftDayCycle;
 import dev.hardrush.lobby.pack.ChunkWarmup;
 import dev.hardrush.lobby.pack.LobbyInstall;
 import dev.hardrush.lobby.pack.LobbyStorage;
@@ -101,16 +102,26 @@ final class DraftImport {
             var bounds = pack.manifest().bounds();
             // Packs keep absolute coordinates, so the range follows the lobby rather than the origin.
             var blocks = tiles(new ArrayList<>(pack.tiles().entrySet()), bounds, central.isEmpty() ? null : central.getFirst(), horizontalCenter(bounds), List.of(), List.of(), pack.manifest());
-            return withEnvironment(blocks, pack.environment(), pack.biomes());
+            return withEnvironment(blocks, pack.environment(), level -> pack.biomes());
         };
     }
 
     /**
      * A building file (design 19.2): converted, upgraded from its own data version and sanitized like a pack.
      * {@code origin} picks where the building's minimum corner goes, knowing its size. A building manifest beside the
-     * file (design “建筑清单与大厅包构建” 1) adds its steps after the tiles; without one nothing changes.
+     * file (design “建筑清单与大厅包构建” 1) adds its steps after the tiles; without one nothing changes. This is a
+     * building that becomes the dimension's lobby (a new draft, the headless build), so the manifest's environment
+     * becomes the dimension's too.
      */
-    static Loader structure(Path file, int maxSize, Function<ImportedStructure, Cell> origin) {
+    static Loader structure(Path file, int maxSize, Function<ImportedStructure, Cell> origin) { return structure(file, maxSize, origin, true); }
+
+    /**
+     * A building file pasted into a draft that is already somebody's work: as {@link #structure}, except that the
+     * manifest's environment is left out. Time and weather are the whole dimension's, and the draft's builders set them.
+     */
+    static Loader pasted(Path file, int maxSize, Function<ImportedStructure, Cell> origin) { return structure(file, maxSize, origin, false); }
+
+    private static Loader structure(Path file, int maxSize, Function<ImportedStructure, Cell> origin, boolean environment) {
         return () -> {
             // The manifest is small: a mistake in it fails before the building is read.
             var manifest = BuildManifestJson.readBesides(file).orElse(null);
@@ -130,16 +141,25 @@ final class DraftImport {
             TileSanitizer.checkTotals(tiles.stream().map(Map.Entry::getValue).toList());
             var bounds = new Box(at, at.offset(structure.sizeX() - 1, structure.sizeY() - 1, structure.sizeZ() - 1));
             var blocks = tiles(tiles, bounds, null, null, structure.notes(), unknown, null);
-            return manifest == null ? blocks : manifested(blocks, tiles, manifest, at, mistake);
+            if (manifest == null) return blocks;
+            var declared = manifest.environment();
+            var content = manifested(blocks, tiles, manifest, at, mistake, environment);
+            if (declared == null || !environment) return content;
+            // The biome over the whole chunks under the building, which is what a pack of it captures (PackBiomeIO).
+            return withEnvironment(content, declared.settings(), level -> declared.biome() == null ? null
+                    : PackBiomes.covering(bounds, level.getMinY(), level.getHeight(), declared.biome()));
         };
     }
 
     /**
      * {@code blocks} followed by the manifest's steps (design 1.6): one shape update per tile when asked, over the cells
      * that tile placed, then one step that spawns the markers and writes the signs. The first step checks the manifest
-     * against the world's height, so nothing is placed when that fails. Entry is the first central landing's cell.
+     * against the world's height and biomes, so nothing is placed when that fails. Entry is the first central landing's
+     * cell. {@code environment} only words the remark about the manifest's environment: applied (by the caller's
+     * {@link #withEnvironment}) or left out.
      */
-    private static Content manifested(Content blocks, List<Map.Entry<TileKey, CompoundTag>> placed, BuildManifest manifest, Cell placedMin, String mistake) {
+    private static Content manifested(Content blocks, List<Map.Entry<TileKey, CompoundTag>> placed, BuildManifest manifest, Cell placedMin, String mistake,
+                                      boolean environment) {
         int tiles = blocks.steps(), shapes = manifest.updateShapes() ? placed.size() : 0;
         var central = manifest.markers().stream().filter(m -> m.spec().function() == LobbyFunction.LANDING_CENTRAL).findFirst().orElse(null);
         return new Content() {
@@ -152,6 +172,8 @@ final class DraftImport {
                 if (index == 0) {
                     var high = manifest.heightProblem(placedMin, level.getMinY(), level.getMaxY());
                     if (high.isPresent()) throw new PackException(mistake + high.get());
+                    var biome = BuildManifestPlacer.biomeProblem(level, manifest);
+                    if (biome.isPresent()) throw new PackException(mistake + biome.get());
                 }
                 if (index < tiles) blocks.place(level, index);
                 else if (index < tiles + shapes) {
@@ -171,6 +193,8 @@ final class DraftImport {
                 var remarks = new ArrayList<>(blocks.remarks());
                 if (removed > 0) remarks.add("形状更新移除了 " + removed + " 个失去支撑的方块");
                 if (applied != null) remarks.add("已按清单放置 " + applied.markers() + " 个标记、写了 " + applied.signs() + " 块告示牌");
+                if (applied != null && manifest.environment() != null)
+                    remarks.add(environment ? "已按清单设置环境：" + describe(manifest.environment()) : "清单里的环境只在新建草稿和构建大厅包时生效，贴入不改草稿的时间、天气和群系");
                 return remarks;
             }
             public List<ImportIssue> issues() {
@@ -181,11 +205,20 @@ final class DraftImport {
         };
     }
 
+    /** “时间 0 点（不流转）、雷暴（不变化）、群系 minecraft:snowy_plains”. */
+    private static String describe(BuildManifest.Environment declared) {
+        var settings = declared.settings();
+        return "时间 " + DraftDayCycle.clockFace(settings.timeOfDay()) + (settings.dayCycle() ? "（昼夜流转）" : "（不流转）")
+                + "、" + settings.weather().label + (settings.weatherCycle() ? "（自己变化）" : "（不变化）")
+                + (declared.biome() == null ? "" : "、群系 " + declared.biome());
+    }
+
     /**
-     * {@code blocks} followed by one step that makes the draft's time, weather and biomes the pack's (issue 146), so a
-     * draft made from a lobby looks as that lobby does and publishes the same environment again.
+     * {@code blocks} followed by one step that makes the dimension's time, weather and biomes the given ones: a pack's
+     * (issue 146), so a draft made from a lobby looks as that lobby does and publishes the same environment again, or a
+     * building manifest's (issue 152). {@code biomes} is asked once the dimension is known; null paints nothing.
      */
-    private static Content withEnvironment(Content blocks, PackEnvironment environment, PackBiomes biomes) {
+    private static Content withEnvironment(Content blocks, PackEnvironment environment, Function<ServerLevel, PackBiomes> biomes) {
         return new Content() {
             List<String> unknown = List.of();
 
@@ -194,7 +227,8 @@ final class DraftImport {
             public void place(ServerLevel level, int index) throws PackException {
                 if (index < blocks.steps()) { blocks.place(level, index); return; }
                 if (level instanceof LobbyLevel lobby) LobbyEnvironment.apply(lobby, environment);
-                if (biomes != null) unknown = PackBiomeIO.apply(level, biomes);
+                var painted = biomes.apply(level);
+                if (painted != null) unknown = PackBiomeIO.apply(level, painted);
             }
             public Point entry() { return blocks.entry(); }
             public Cell center() { return blocks.center(); }

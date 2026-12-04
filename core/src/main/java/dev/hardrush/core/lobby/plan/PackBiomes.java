@@ -33,6 +33,21 @@ public record PackBiomes(int originX, int originY, int originZ, int sizeX, int s
 
     @Override public int[] runs() { return runs.clone(); }
 
+    /** Whether {@code id} is spelled like a biome id ({@code namespace:path}); whether it exists is a server's to say. */
+    public static boolean validId(String id) { return id != null && BIOME_ID.matcher(id).matches(); }
+
+    /**
+     * One biome over the whole chunks {@code bounds} touches, for a dimension {@code height} blocks high from
+     * {@code minY}: the box a pack captured over those bounds has, so painting it and capturing again gives it back.
+     */
+    public static PackBiomes covering(Box bounds, int minY, int height, String biome) {
+        int chunkMinX = bounds.min().x() >> 4, chunkMinZ = bounds.min().z() >> 4;
+        int sizeX = ((bounds.max().x() >> 4) - chunkMinX + 1) * (16 / CELL), sizeZ = ((bounds.max().z() >> 4) - chunkMinZ + 1) * (16 / CELL);
+        int sizeY = height >> 2;
+        return new PackBiomes(chunkMinX * (16 / CELL), minY >> 2, chunkMinZ * (16 / CELL), sizeX, sizeY, sizeZ, List.of(biome),
+                new int[]{Math.toIntExact((long) sizeX * sizeY * sizeZ), 0});
+    }
+
     public long cells() { return (long) sizeX * sizeY * sizeZ; }
 
     /** The one biome every cell has, if so. */
@@ -55,7 +70,7 @@ public record PackBiomes(int originX, int originY, int originZ, int sizeX, int s
         if ((long) originY * CELL < PackManifest.MIN_Y || ((long) originY + sizeY) * CELL - 1 > PackManifest.MAX_Y)
             problems.add("群系范围超出了世界高度");
         if (palette.isEmpty() || palette.size() > MAX_PALETTE) problems.add("群系种类数量不合法：" + palette.size());
-        for (var id : palette) if (id == null || !BIOME_ID.matcher(id).matches()) { problems.add("群系 id 不合法：" + id); break; }
+        for (var id : palette) if (!validId(id)) { problems.add("群系 id 不合法：" + id); break; }
         if (palette.stream().distinct().count() != palette.size()) problems.add("群系列表里有重复项");
         if (runs.length == 0 || runs.length % 2 != 0) { problems.add("群系数据格式错误"); return problems; }
         long total = 0;
