@@ -195,7 +195,7 @@ final class WorkshopMenu {
     private static String enterRefusal(Workshop workshop, ServerPlayer player, Draft draft) {
         if (draft.state() != Draft.State.READY) return "草稿还在导入，稍等片刻";
         if (workshop.buildingIn(player).isPresent()) return "你已经在工坊里了，先离开当前草稿";
-        return dev.hardrush.round.RoundRuntime.buildingRefusal(player).orElse(null);
+        return dev.hardrush.round.RoundRuntime.enteringWorkshopRefusal(player).orElse(null);
     }
 
     private static void rename(Workshop workshop, ServerPlayer player, String id) {

@@ -406,6 +406,8 @@ public final class CelebrationRuntime {
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
             var id = player.getUUID();
             if (profiles.failure(id).isPresent()) continue;
+            // A builder was never gathered and has no body of this round: its draft goes on into the next one.
+            if (PlayerProfiles.building(player)) continue;
             if (!profiles.isReady(id, round)) { returned = false; continue; }
             if (gathered.get(id) == player || RoundWorldBundle.owns(player.level()) || player.isDeadOrDying()) {
                 try { player = profiles.finishCelebration(player, round); }
