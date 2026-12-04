@@ -271,7 +271,7 @@ public final class RoundRuntime {
                 dev.hardrush.lobby.pack.LobbyAdmin.tick(server);
                 dev.hardrush.lobby.LobbyInteractions.tick(server);
                 dev.hardrush.lobby.HumanEntry.readOnlyTick(server);
-                // Builders go back before any profile, recovery or checkpoint step can read their bodies.
+                // Builders who may not stay go back before any profile, recovery or checkpoint step can read their bodies.
                 // A workshop fault must not stop the round; the profile service still ends invalid builders itself.
                 try { dev.hardrush.lobby.workshop.Workshop.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Workshop update failed", error); }
@@ -728,7 +728,8 @@ public final class RoundRuntime {
             if (after.result().kind() != dev.hardrush.core.round.RoundResult.Kind.COMPLETED) {
                 var profiles = PROFILES.get(server);
                 if (profiles != null) for (var player : server.getPlayerList().getPlayers()) {
-                    if (profiles.manages(player)) profiles.returnToLobby(player);
+                    // Whoever builds in a workshop draft has no body in this round and stays there.
+                    if (profiles.manages(player)) profiles.returnFromRound(player);
                 }
                 announceUnfinished(server, after.result());
                 return;
@@ -894,19 +895,17 @@ public final class RoundRuntime {
     }
 
     /**
-     * Why a camp body may not build in a workshop right now, or stay there (design 11.2, 11.3); empty when it may.
-     * The workshop is a world beside the round's: it stays open through a challenge, to whoever stands in camp, a
-     * camp monster between sorties included. It closes only while the round cannot leave a body out of its hands:
-     * a paused or recovering session, and the rotation to the next round, which seals every body anew. Whoever the
-     * round is about to move (ready in the assembly zone, joining, being struck from the roster) or already holds in
-     * its worlds may not go.
+     * Why a builder may not stay in a workshop draft right now (design 11.2, 11.3); empty when it may. The workshop is
+     * a world beside the round's: it stays open through a challenge, its end and the rotation to the next round, to
+     * whoever stood in camp when they went in, a camp monster between sorties included. It closes only while the
+     * session cannot leave a body out of its hands (paused, failed or recovering). Whoever the round is about to move
+     * (ready in the assembly zone, joining, being struck from the roster) or already holds in its worlds may not stay.
      */
     public static Optional<String> buildingRefusal(ServerPlayer player) {
         var session = SESSIONS.get(player.level().getServer());
         var round = session == null ? null : session.snapshot().orElse(null);
         if (round == null || session.state() != RoundSession.State.OPEN || round.phase() == RoundPhase.RECOVERY_REQUIRED)
             return Optional.of("比赛暂停中，工坊不开放");
-        if (round.phase() == RoundPhase.ROTATING) return Optional.of("正在换到下一轮，工坊稍后再开");
         if (dev.hardrush.participation.ParticipationControl.pending(player)) return Optional.of("你的参赛状态正在变更，稍后再进工坊");
         var participant = round.participants().get(player.getUUID());
         if (session.admissionReserved(player.getUUID())
@@ -916,6 +915,18 @@ public final class RoundRuntime {
                 && participant.role() != ParticipantRole.LOBBY && participant.role() != ParticipantRole.MONSTER_LOBBY)
             return Optional.of("你正在挑战中，回到营地后再进工坊");
         return Optional.empty();
+    }
+
+    /**
+     * Why a camp body may not step into a workshop draft right now; empty when it may. Everything that sends a builder
+     * back ({@link #buildingRefusal}), and the rotation itself: for those seconds the camp bodies are being sealed and
+     * then reset for the next round, and one that left in the middle would come back to finish that anyway.
+     */
+    public static Optional<String> enteringWorkshopRefusal(ServerPlayer player) {
+        var refusal = buildingRefusal(player);
+        if (refusal.isPresent()) return refusal;
+        return snapshot(player.level().getServer()).filter(round -> round.phase() == RoundPhase.ROTATING)
+                .map(round -> "正在换到下一轮，工坊稍后再开");
     }
 
     private static boolean canReceiveBook(ServerPlayer player) {
@@ -1037,7 +1048,7 @@ public final class RoundRuntime {
             if (profiles.manages(player) && profiles.failure(player.getUUID()).isPresent()) {
                 throw new IllegalStateException("轮换档案封存失败：" + profiles.failure(player.getUUID()).orElseThrow());
             }
-            if (profiles.manages(player)) profiles.returnToLobby(player);
+            if (profiles.manages(player)) profiles.returnFromRound(player);
             else if (worlds != null && RoundWorldBundle.sameRound(worlds.level(Level.OVERWORLD), player.level())) {
                 player.stopRiding(); player.ejectPassengers(); player.closeContainer();
                 var lobby = LobbyWorld.open(server);
@@ -1047,9 +1058,10 @@ public final class RoundRuntime {
                 player.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
             }
         }
-        // Do not replace the old profile generation while its survival suspension is still being written.
+        // Do not replace the old profile generation while its survival suspension is still being written. A builder
+        // has none pending: it may even have entered its draft rounds ago.
         if (server.getPlayerList().getPlayers().stream().anyMatch(player -> profiles.manages(player)
-                && !profiles.isReady(player.getUUID(), round))) return;
+                && !profiles.settled(player.getUUID(), round))) return;
         if (worlds == null) {
             // Do not recreate terrain or simulate an uncertain world merely to retire it.
             for (var level : server.getAllLevels()) {

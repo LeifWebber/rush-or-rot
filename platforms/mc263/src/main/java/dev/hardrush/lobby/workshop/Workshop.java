@@ -324,7 +324,7 @@ public final class Workshop {
         if (draft.state() != Draft.State.READY) return Optional.of("草稿还在导入，稍等片刻");
         if (!HardRushPermissions.isWorkshopBuilder(player)) return Optional.of(NEEDS_BUILDER);
         if (profiles.buildingLevel(player).isPresent()) return Optional.of("你已经在工坊里了，先离开当前草稿");
-        var refusal = dev.hardrush.round.RoundRuntime.buildingRefusal(player);
+        var refusal = dev.hardrush.round.RoundRuntime.enteringWorkshopRefusal(player);
         if (refusal.isPresent()) return refusal;
         // Only on the way in: nothing started in camp can still be pending for somebody who is already in a draft.
         var busy = dev.hardrush.lobby.LobbyRuntime.leavingCampRefusal(player);
