@@ -20,6 +20,12 @@ public final class DraftDayCycle {
         public final int ticks;
 
         Marker(String id, String label, int ticks) { this.id = id; this.label = label; this.ticks = ticks; }
+
+        /** The marker {@code /time set <id>} names. */
+        public static java.util.Optional<Marker> byId(String id) {
+            for (var marker : values()) if (marker.id.equals(id)) return java.util.Optional.of(marker);
+            return java.util.Optional.empty();
+        }
     }
 
     private DraftDayCycle() {}

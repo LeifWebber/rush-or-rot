@@ -9,9 +9,12 @@ import dev.hardrush.lobby.pack.PackPlacer;
 import dev.hardrush.lobby.pack.TileKey;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
@@ -57,6 +60,18 @@ public final class BuildManifestPlacer {
             if (updated.isAir()) removed++;
         }
         return removed;
+    }
+
+    /**
+     * Why the manifest's biome cannot be painted here: this server has no such biome (a typo, or a datapack's that
+     * is not loaded). Empty without a declared biome. Checked before anything is placed, like the height.
+     */
+    public static Optional<String> biomeProblem(ServerLevel level, BuildManifest manifest) {
+        var biome = manifest.environment() == null ? null : manifest.environment().biome();
+        if (biome == null) return Optional.empty();
+        var id = Identifier.tryParse(biome);
+        if (id != null && level.registryAccess().lookupOrThrow(Registries.BIOME).get(id).isPresent()) return Optional.empty();
+        return Optional.of("environment.biome 的 " + biome + " 不是本服务端已知的群系");
     }
 
     /** Spawns the manifest's markers and writes its signs, the building's minimum corner at {@code placedMin}. */

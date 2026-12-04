@@ -11,6 +11,7 @@ import dev.hardrush.HardRushProperties;
 import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.BuildManifest;
 import dev.hardrush.core.lobby.plan.Cell;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
@@ -26,6 +27,8 @@ import dev.hardrush.lobby.pack.PreparedPack;
 import dev.hardrush.lobby.pack.SanitizeMode;
 import dev.hardrush.lobby.pack.imports.BuildManifestJson;
 import dev.hardrush.world.LobbyDimension;
+import dev.hardrush.world.LobbyEnvironment;
+import dev.hardrush.world.LobbyLevel;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -47,7 +50,8 @@ import xyz.nucleoid.fantasy.RuntimeLevelHandle;
 /**
  * The headless lobby pack build (“建筑清单与大厅包构建” 2): a source directory's building file and manifest are
  * imported into a throwaway void dimension exactly as a new structure draft would be, then packed by the same
- * {@link PackBuild} that publishing uses, over the range such a draft would have. Writes {@code out/report.json} and,
+ * {@link PackBuild} that publishing uses, over the range such a draft would have; a manifest's environment reaches the
+ * pack the same way a draft's does, captured from the dimension. Writes {@code out/report.json} and,
  * without errors, {@code out/<id>-v<version>.hrlobby}, read back as an install would. Runs only with
  * {@link TestProperties#LOBBY_PACK} ({@code scripts/lobby-pack.py build}); a pack with acceptance errors is a
  * finished build, so the test fails only when the tooling itself breaks (no dimension, chunks never load, the import
@@ -95,6 +99,8 @@ public final class LobbyPackBuildGameTest {
         private PackBuild build;
         private CompletableFuture<String> writing;
         private Cell structureMin, manifestOrigin;
+        /** The time and weather the manifest declares (issue 152); null when it declares none. */
+        private PackEnvironment declared;
         private Box bounds;
         private final List<String> notes = new ArrayList<>();
         private final List<JsonObject> problems = new ArrayList<>();
@@ -135,8 +141,11 @@ public final class LobbyPackBuildGameTest {
                     var content = importing.content();
                     notes.addAll(content.remarks());
                     structureMin = content.bounds().min();
-                    try { manifestOrigin = BuildManifestJson.readBesides(building).map(BuildManifest::origin).orElse(new Cell(0, 0, 0)); }
+                    BuildManifest manifest;
+                    try { manifest = BuildManifestJson.readBesides(building).orElse(null); }
                     catch (PackException e) { throw new IllegalStateException("建筑清单导入后读不回来", e); }
+                    manifestOrigin = manifest == null ? new Cell(0, 0, 0) : manifest.origin();
+                    if (manifest != null && manifest.environment() != null) declared = manifest.environment().settings();
                     for (var issue : content.issues())
                         problems.add(problem(issue.kind().failsBuild() ? Severity.ERROR : Severity.WARNING, issue.kind().name(), null,
                                 issue.message(), issue.world(), issue.manifest()));
@@ -146,6 +155,9 @@ public final class LobbyPackBuildGameTest {
                 case PACKING -> {
                     if (build.stage() == PackBuild.Stage.LOADING && build.stageNanos() > PublishJob.LOAD_TIMEOUT_NANOS)
                         throw new IllegalStateException("加载区块超时（" + build.pendingChunks() + "）");
+                    // The import set the declared time and weather; a running day or weather has moved on since, by
+                    // however many ticks the scan took. Put back each tick, the tick that captures reads them exactly.
+                    if (declared != null && handle.asLevel() instanceof LobbyLevel lobby) LobbyEnvironment.apply(lobby, declared);
                     build.tick();
                     switch (build.stage()) {
                         case CAPTURED -> {

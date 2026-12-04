@@ -71,6 +71,7 @@ lobby-packs/<id>/out/                  构建产物，不进版本库
 
 - 建筑写成 GMV1：`{"format":"gmv1","palette":[方块 id，可带 [属性]],"parts":[部件路径],"runs":[[x,y,z,长度,调色板下标,部件下标],…]}`，每条 run 沿 +x 方向铺 `长度` 格，后写的覆盖先写的。坐标 x 东、y 上、z 南，都 ≥ 0。输出到 `out/build.gmv1.json`。
 - 清单写到 `build.hardrush.json`：`{"format": 1, "update_shapes": true, "markers": […], "signs": […]}`，**坐标直接用生成器里的坐标**，`origin` 由导出命令填。
+- 大厅的氛围写在清单的可选字段 `environment` 里：`{"time": "day|noon|night|midnight 或 0–191999", "day_cycle": false, "weather": "clear|rain|thunder", "weather_cycle": false, "biome": "minecraft:cherry_grove"}`，每项都可省略（缺省正午、晴、不流转、不改群系）。`biome` 把整个大厅刷成一种群系，决定草木颜色和下雨还是下雪；群系 id 必须是 26.3 里真实存在的，写错构建时报 `IMPORT` 错误。genMC 的渲染看不出时间、天气和群系，定之前先问用户想要的氛围，不要自己替示例包决定。
 - 部件路径按对象分（`抵达区/门楼`、`庭院/选角/僵尸基座`、`自然/树/…`），genMC 里按它们浏览和隐藏。
 - 用固定的随机种子，同样的生成器产出同样的文件。
 - 后写的覆盖先写的，所以功能位容易被后建的东西盖掉（例如屋檐盖掉挂在额枋外侧的告示牌）。生成器收尾时把所有标记和告示牌再对一遍：告示牌处还是告示牌，落点和模型还站得住。

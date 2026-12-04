@@ -11,11 +11,14 @@ import dev.hardrush.core.lobby.plan.Cell;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.lobby.pack.MarkerScan;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.lobby.pack.PackPlacer;
 import dev.hardrush.lobby.pack.imports.SampleFiles;
 import dev.hardrush.lobby.workshop.Workshop;
+import dev.hardrush.world.LobbyEnvironment;
+import dev.hardrush.world.LobbyLevel;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -43,7 +46,7 @@ import net.minecraft.world.phys.AABB;
 /**
  * Building manifests (design “建筑清单与大厅包构建” 1.7), appended to {@link WorkshopGameTest}'s sequence after
  * {@link WorkshopToolSteps}: a broken manifest discards its draft with the reason, a good one brings every binding form,
- * connected fences and sign text into a new draft, a paste with {@code update_shapes} off leaves the fences loose, and a
+ * connected fences, sign text and its environment into a new draft, a paste (which leaves the environment out) with {@code update_shapes} off leaves the fences loose, and a
  * paste with it on over blocks already in the draft updates only what it placed. Operator A starts and ends at level 2,
  * outside any draft.
  */
@@ -65,6 +68,7 @@ final class WorkshopManifestSteps {
 
     private static final String PASTE_MANIFEST = """
             {"format": 1, "update_shapes": false,
+             "environment": {"time": "noon", "weather": "clear", "biome": "minecraft:desert"},
              "markers": [{"function": "page_next", "as": "click", "at": [3, 1, 1]}],
              "signs": [{"at": [5, 1, 1], "front": ["贴入"]}]}
             """;
@@ -74,6 +78,14 @@ final class WorkshopManifestSteps {
     private static final String BROKEN_MANIFEST = """
             {"format": 1, "markers": [{"function": "lectern", "as": "click", "at": [0, 0, 0]}]}
             """;
+
+    /** What {@link SampleFiles#MANIFEST} declares. */
+    private static final PackEnvironment CAMP_ENVIRONMENT = new PackEnvironment(18000, false, PackEnvironment.Weather.THUNDER, false);
+
+    /** The biome at a cell whose chunk is loaded; an unloaded chunk answers with the generator's plains. */
+    private static String biome(ServerLevel level, Cell at) {
+        return level.getBiome(new BlockPos(at.x(), at.y(), at.z())).unwrapKey().orElseThrow().identifier().toString();
+    }
 
     private static final class State {
         Set<String> before;
@@ -120,6 +132,10 @@ final class WorkshopManifestSteps {
                     check(test, done.contains("已按清单放置 7 个标记、写了 1 块告示牌"), "The notice counts markers and signs: " + done);
                     check(test, done.contains("形状更新移除了 1 个失去支撑的方块"), "…the floating torch the shape update removed: " + done);
                     check(test, done.contains("第 2 条告示牌") && done.contains("不是告示牌"), "…and the sign entry that names no sign: " + done);
+                    // Issue 152: a new draft takes the manifest's environment, the biome over the building's chunks.
+                    check(test, done.contains("已按清单设置环境：时间 0 点（不流转）、雷暴（不变化）、群系 minecraft:snowy_plains"), "…and the environment it set: " + done);
+                    var imported = (LobbyLevel) draft(f, s.camp);
+                    test.assertValueEqual(LobbyEnvironment.capture(imported), CAMP_ENVIRONMENT, "The new draft has the manifest's time and weather");
                     var entry = workshop(f).draft(s.camp).orElseThrow().entry();
                     check(test, entry != null && entry.x() == PLACED.x() + 3.5 && entry.y() == PLACED.y() + 1 && entry.z() == PLACED.z() + 2.5,
                             "The first central landing is the entry: " + entry);
@@ -129,6 +145,7 @@ final class WorkshopManifestSteps {
                 .thenWaitUntil(() -> f.await(settled(f, s.camp, PLACED), "The imported building is loaded with its entities"))
                 .thenExecute(() -> {
                     var level = draft(f, s.camp);
+                    test.assertValueEqual(biome(level, PLACED), "minecraft:snowy_plains", "The new draft has the manifest's biome under the building");
                     // Design 1.2: where each binding form's marker stands, in local building cells.
                     var expected = List.of(
                             new Expected(MarkerSpec.flood(LobbyFunction.ASSEMBLY, Set.of()), 0.5, 1, 0.5, 0),
@@ -179,6 +196,10 @@ final class WorkshopManifestSteps {
                     var done = chat(f).stream().filter(l -> l.contains("建筑已贴入") || l.contains("贴入建筑失败")).findFirst().orElse("");
                     check(test, done.contains("已按清单放置 1 个标记、写了 1 块告示牌") && !done.contains("形状更新"), "The paste follows its manifest: " + done);
                     var level = draft(f, s.camp);
+                    // …except for its environment: the draft's time, weather and biomes are its builders'.
+                    check(test, done.contains("贴入不改草稿的时间、天气和群系"), "The paste says its environment was left out: " + done);
+                    test.assertValueEqual(LobbyEnvironment.capture((LobbyLevel) level), CAMP_ENVIRONMENT, "A paste leaves the draft's time and weather");
+                    test.assertValueEqual(biome(level, PASTED), "minecraft:plains", "…and the biome where it lands, chunks from the first building");
                     checkFences(test, level, PASTED, false);
                     check(test, level.getBlockState(pos(local(PASTED, 6, 2, 0))).is(Blocks.TORCH), "Without update_shapes the torch keeps floating");
                     var stands = markers(level, PASTED);

@@ -240,13 +240,19 @@ public final class SampleFiles {
         states.put(new Cell(5, 1, 1), SIGN);
         states.put(new Cell(6, 2, 0), "minecraft:torch");
         var entities = Map.of(new Cell(5, 1, 1), signEntity("before"));
+        var root = spongeV2(MANIFEST_W, MANIFEST_H, MANIFEST_L, states, entities);
+        return new Sample(root, new Expected(MANIFEST_W, MANIFEST_H, MANIFEST_L, states, entities));
+    }
+
+    /** A Sponge v2 schematic of {@code states} (state string per non-air local cell) and their block entities. */
+    private static CompoundTag spongeV2(int w, int h, int l, Map<Cell, String> states, Map<Cell, CompoundTag> entities) {
         var palette = new CompoundTag();
         palette.putInt("minecraft:air", 0);
-        var ids = new int[MANIFEST_W * MANIFEST_H * MANIFEST_L];
+        var ids = new int[w * h * l];
         for (var entry : states.entrySet()) {
             var c = entry.getKey();
             if (!palette.contains(entry.getValue())) palette.putInt(entry.getValue(), palette.size());
-            ids[c.x() + c.z() * MANIFEST_W + c.y() * MANIFEST_W * MANIFEST_L] = palette.getIntOr(entry.getValue(), 0);
+            ids[c.x() + c.z() * w + c.y() * w * l] = palette.getIntOr(entry.getValue(), 0);
         }
         var blockEntities = new ListTag();
         for (var entry : entities.entrySet()) {
@@ -259,26 +265,27 @@ public final class SampleFiles {
         var root = new CompoundTag();
         root.putInt("Version", 2);
         root.putInt("DataVersion", DATA_VERSION);
-        root.putShort("Width", (short) MANIFEST_W);
-        root.putShort("Height", (short) MANIFEST_H);
-        root.putShort("Length", (short) MANIFEST_L);
+        root.putShort("Width", (short) w);
+        root.putShort("Height", (short) h);
+        root.putShort("Length", (short) l);
         root.put("Palette", palette);
         root.putInt("PaletteMax", palette.size());
         root.putByteArray("BlockData", varints(ids));
         root.put("BlockEntities", blockEntities);
-        return new Sample(root, new Expected(MANIFEST_W, MANIFEST_H, MANIFEST_L, states, entities));
+        return root;
     }
 
     /**
      * The manifest for {@link #manifestBuilding()}, one marker of every binding form, in a frame where the building's
      * minimum corner is {@link #MANIFEST_ORIGIN}: manifest cell = local cell + (10, 0, 20). The second sign entry names
-     * the gold block, which is not a sign.
+     * the gold block, which is not a sign. The lobby is to stand in a snowy midnight thunderstorm.
      */
     public static final String MANIFEST = """
             {
               "format": 1,
               "origin": [10, 0, 20],
               "update_shapes": true,
+              "environment": {"time": "midnight", "weather": "thunder", "biome": "minecraft:snowy_plains"},
               "markers": [
                 {"function": "assembly", "as": "zone", "shape": "flood", "at": [10, 0, 20]},
                 {"function": "courtyard", "as": "zone", "shape": "box", "at": [15, 1, 23], "box": [1, 1, 1]},
@@ -294,6 +301,60 @@ public final class SampleFiles {
               ]
             }
             """;
+
+    // ---- a whole lobby (design “建筑清单与大厅包构建” 2: what `scripts/lobby-pack.py sample` writes) ----
+
+    /** Where {@link #lobbyBuilding()}'s minimum corner is in {@link #lobbyManifest}'s frame. */
+    public static final Cell LOBBY_ORIGIN = new Cell(100, 0, 200);
+
+    /**
+     * A 21×2×21 stone yard with everything a lobby needs to bind, local coordinates: three 3×3 wool patches for the
+     * zones, a loose fence row, both vaults, lecterns and stone bricks to click, a sign for the status text.
+     */
+    public static CompoundTag lobbyBuilding() {
+        var states = new LinkedHashMap<Cell, String>();
+        for (int x = 0; x < 21; x++) for (int z = 0; z < 21; z++) states.put(new Cell(x, 0, z), STONE);
+        for (var patch : List.of(Map.entry("lime", new Cell(2, 0, 2)), Map.entry("red", new Cell(16, 0, 2)), Map.entry("purple", new Cell(2, 0, 16))))
+            for (int x = 0; x < 3; x++) for (int z = 0; z < 3; z++)
+                states.put(patch.getValue().offset(x, 0, z), "minecraft:" + patch.getKey() + "_wool");
+        for (int x = 6; x < 15; x++) states.put(new Cell(x, 1, 0), LOOSE_FENCE);
+        states.put(new Cell(16, 1, 16), "minecraft:vault[ominous=false]");
+        states.put(new Cell(18, 1, 16), "minecraft:vault[ominous=true]");
+        for (int x : new int[]{6, 8}) states.put(new Cell(x, 1, 18), "minecraft:lectern");
+        for (int x : new int[]{12, 14}) states.put(new Cell(x, 1, 18), "minecraft:stone_bricks");
+        states.put(new Cell(10, 1, 20), SIGN);
+        return spongeV2(21, 2, 21, states, Map.of());
+    }
+
+    /**
+     * The manifest that makes {@link #lobbyBuilding()} a lobby passing acceptance without a warning; {@code environment}
+     * is the JSON of its {@code environment} field, or null to declare none.
+     */
+    public static String lobbyManifest(String environment) {
+        var markers = new ArrayList<String>();
+        for (var zone : List.of(Map.entry("assembly", new Cell(3, 0, 3)), Map.entry("courtyard", new Cell(17, 0, 3)), Map.entry("altar_pad", new Cell(3, 0, 17))))
+            markers.add(marker(zone.getKey(), "zone", zone.getValue(), ", \"shape\": \"flood\""));
+        markers.add(marker("landing_central", "point", new Cell(10, 1, 10), ", \"yaw\": 180"));
+        markers.add(marker("landing_monster", "point", new Cell(17, 1, 8), ""));
+        // Ten display slots: the comfortable minimum, so the build has no capacity warning either.
+        for (int z : new int[]{12, 14}) for (int x = 6; x < 15; x += 2) markers.add(marker("display_slot", "point", new Cell(x, 1, z), ""));
+        for (var model : List.of(Map.entry("role_zombie", 4), Map.entry("role_skeleton", 6), Map.entry("role_creeper", 13), Map.entry("merchant", 15)))
+            markers.add(marker(model.getKey(), "model", new Cell(model.getValue(), 1, 8), ", \"yaw\": 180"));
+        for (var click : List.of(Map.entry("rules", 6), Map.entry("history", 8), Map.entry("page_prev", 12), Map.entry("page_next", 14)))
+            markers.add(marker(click.getKey(), "click", new Cell(click.getValue(), 1, 18), ""));
+        markers.add(marker("vault", "block", new Cell(16, 1, 16), ""));
+        markers.add(marker("ominous_vault", "block", new Cell(18, 1, 16), ""));
+        markers.add(marker("status", "text", new Cell(10, 1, 20), ""));
+        return "{\"format\": 1, \"origin\": " + cell(LOBBY_ORIGIN) + ", \"update_shapes\": true,\n"
+                + (environment == null ? "" : " \"environment\": " + environment + ",\n")
+                + " \"markers\": [\n  " + String.join(",\n  ", markers) + "\n ],\n"
+                + " \"signs\": [{\"at\": " + cell(LOBBY_ORIGIN.offset(10, 1, 20)) + ", \"front\": [\"示例大厅\", \"状态牌\"], \"back\": []}]}\n";
+    }
+
+    private static String marker(String function, String as, Cell local, String more) {
+        return "{\"function\": \"" + function + "\", \"as\": \"" + as + "\", \"at\": " + cell(LOBBY_ORIGIN.offset(local.x(), local.y(), local.z())) + more + "}";
+    }
+    private static String cell(Cell c) { return "[" + c.x() + ", " + c.y() + ", " + c.z() + "]"; }
 
     // ---- .litematic ----
 

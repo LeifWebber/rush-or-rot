@@ -7,6 +7,7 @@ import dev.hardrush.core.lobby.plan.BuildManifest;
 import dev.hardrush.core.lobby.plan.Cell;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
+import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.lobby.pack.PackException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -103,6 +104,47 @@ class BuildManifestJsonTest {
         assertEquals(new Cell(0, 0, 0), m.origin());
         assertFalse(m.updateShapes(), "Shapes stay as the author made them unless asked");
         assertTrue(m.markers().isEmpty() && m.signs().isEmpty());
+    }
+
+    static BuildManifest.Environment environment(String fields) throws PackException {
+        return parse("{\"format\": 1, \"environment\": " + fields + "}").environment();
+    }
+
+    @Test void theEnvironmentIsThePacksFieldsWithNamedTimesAndOneBiome() throws PackException {
+        assertNull(parse("{\"format\": 1}").environment(), "No environment declared, none applied");
+        assertEquals(new BuildManifest.Environment(new PackEnvironment(18000, false, PackEnvironment.Weather.THUNDER, false), "minecraft:snowy_plains"),
+                environment("{\"time\": \"midnight\", \"weather\": \"thunder\", \"biome\": \"minecraft:snowy_plains\"}"));
+        // Every field is optional and then the default's: noon, clear, nothing moving, biomes left alone.
+        assertEquals(new BuildManifest.Environment(PackEnvironment.DEFAULT, null), environment("{}"));
+        // /time set's four names, as the overworld's day timeline places them.
+        assertEquals(List.of(1000, 6000, 13000, 18000), List.of(environment("{\"time\": \"day\"}").settings().time(),
+                environment("{\"time\": \"noon\"}").settings().time(), environment("{\"time\": \"night\"}").settings().time(),
+                environment("{\"time\": \"midnight\"}").settings().time()));
+        // A number is the clock's own ticks, the day within the moon's eight included.
+        assertEquals(new BuildManifest.Environment(new PackEnvironment(4 * 24000 + 18000, true, PackEnvironment.Weather.RAIN, true), "terralith:cave/frostfire_caves"),
+                environment("{\"time\": 114000, \"day_cycle\": true, \"weather\": \"rain\", \"weather_cycle\": true, \"biome\": \"terralith:cave/frostfire_caves\", \"later\": 1}"));
+        assertEquals(0, environment("{\"time\": 0}").settings().time());
+        assertEquals(191999, environment("{\"time\": 191999}").settings().time());
+    }
+
+    @Test void environmentRefusals() {
+        assertTrue(refused("{\"format\": 1, \"environment\": \"night\"}").contains("environment 应当是 JSON 对象"));
+        var named = refused("{\"format\": 1, \"environment\": {\"time\": \"dusk\"}}");
+        assertTrue(named.contains("environment.time 应当是 day、noon、night、midnight 之一，或 0–191999 的整数：dusk"), named);
+        assertTrue(refused("{\"format\": 1, \"environment\": {\"time\": 192000}}").contains("0–191999 的整数：192000"));
+        assertTrue(refused("{\"format\": 1, \"environment\": {\"time\": -1}}").contains("0–191999 的整数：-1"));
+        assertTrue(refused("{\"format\": 1, \"environment\": {\"time\": 6000.5}}").contains("environment.time 应当是整数"));
+        assertTrue(refused("{\"format\": 1, \"environment\": {\"time\": true}}").contains("environment.time 应当是"));
+        var weather = refused("{\"format\": 1, \"environment\": {\"weather\": \"snow\"}}");
+        assertTrue(weather.contains("environment.weather 应当是 clear、rain、thunder 之一：snow"), weather);
+        assertTrue(refused("{\"format\": 1, \"environment\": {\"weather\": 1}}").contains("environment.weather 应当是字符串"));
+        assertTrue(refused("{\"format\": 1, \"environment\": {\"day_cycle\": \"yes\"}}").contains("environment.day_cycle 应当是 true 或 false"));
+        assertTrue(refused("{\"format\": 1, \"environment\": {\"weather_cycle\": 1}}").contains("environment.weather_cycle 应当是 true 或 false"));
+        var biome = refused("{\"format\": 1, \"environment\": {\"biome\": \"Snowy Plains\"}}");
+        assertTrue(biome.contains("environment.biome 的 Snowy Plains 不是群系 id"), biome);
+        assertTrue(refused("{\"format\": 1, \"environment\": {\"biome\": \"snowy_plains\"}}").contains("不是群系 id"), "The namespace is spelled out");
+        assertTrue(refused("{\"format\": 1, \"environment\": {\"biome\": [\"minecraft:plains\"]}}").contains("environment.biome 应当是字符串"));
+        assertTrue(refused("{\"format\": 1, \"update_shapes\": 1}").contains("update_shapes 应当是 true 或 false"));
     }
 
     @Test void theFileBesideTheBuildingIsFound() throws IOException, PackException {
