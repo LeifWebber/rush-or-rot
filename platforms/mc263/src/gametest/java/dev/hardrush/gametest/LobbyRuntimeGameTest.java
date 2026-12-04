@@ -327,8 +327,9 @@ public final class LobbyRuntimeGameTest {
                 .thenExecute(() -> {
                     f.monster.player = f.monster.current();
                     f.assertLobby(true);
-                    f.test.assertValueEqual(f.monster.participant().wallet().coins(), f.coinsBeforeDefeat + 8,
-                            "A native fall death after recent player damage pays the monster exactly eight coins");
+                    f.test.assertValueEqual(f.monster.participant().wallet().coins(),
+                            f.coinsBeforeDefeat + dev.hardrush.core.round.MonsterCoins.killedByHuman(f.round().rules(), 1),
+                            "A native fall death after recent player damage pays the monster exactly the one-star killed-by-human coins");
                     f.assertWorthReward();
                     f.assertSkillCooldowns();
                 });
