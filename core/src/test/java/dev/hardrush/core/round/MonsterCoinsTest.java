@@ -264,7 +264,7 @@ class MonsterCoinsTest {
             accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
                     List.of(new RoundDeath(monster, 1, 3, cause, true)), null));
             var victim = engine.committed().participants().get(monster);
-            assertEquals(8, victim.wallet().coins(), "Native player memory alone qualifies the deployed monster");
+            assertEquals(12, victim.wallet().coins(), "Native player memory alone qualifies the deployed monster");
             assertEquals(ParticipantRole.MONSTER_LOBBY, victim.role());
         }
     }
@@ -465,6 +465,21 @@ class MonsterCoinsTest {
 
         values.put("coin.creeperUnlock", 45.0); // an operator's own price is kept
         assertEquals(45.0, rules(values).forNewRound().combatValues().get("coin.creeperUnlock"));
+    }
+
+    @Test void revisionFifteenRaisesSlainMonsterCoinsStillOnTheOldDefaults() {
+        var values = new TreeMap<>(RULES.combatValues());
+        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 14.0);
+        double[] old = {8, 10, 13, 16, 20};
+        for (int star = 1; star <= 5; star++) values.put(MonsterCoins.KILLED_BY_HUMAN_PREFIX + star, old[star - 1]);
+        values.put(MonsterCoins.KILLED_BY_HUMAN_PREFIX + 3, 9.0); // an operator's own amount is kept
+        assertEquals(20, MonsterCoins.killedByHuman(rules(values), 5), "a round already running keeps its amounts");
+        var next = rules(values).forNewRound();
+        double[] raised = {12, 15, 9, 24, 30};
+        for (int star = 1; star <= 5; star++) {
+            assertEquals(raised[star - 1], next.combatValues().get(MonsterCoins.KILLED_BY_HUMAN_PREFIX + star), "star " + star);
+        }
+        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
     }
 
     @Test void monsterBoxesDoubleToAHundredAndOnlyZombiesBuyThem() {
