@@ -7,7 +7,9 @@ import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.PackBiomes;
 import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.PackManifest;
+import dev.hardrush.core.lobby.plan.PackMaps;
 import dev.hardrush.lobby.pack.PackBiomeIO;
+import dev.hardrush.lobby.pack.PackMapIO;
 import dev.hardrush.world.LobbyEnvironment;
 import dev.hardrush.world.LobbyLevel;
 import dev.hardrush.core.lobby.plan.Point;
@@ -102,7 +104,7 @@ final class DraftImport {
             var bounds = pack.manifest().bounds();
             // Packs keep absolute coordinates, so the range follows the lobby rather than the origin.
             var blocks = tiles(new ArrayList<>(pack.tiles().entrySet()), bounds, central.isEmpty() ? null : central.getFirst(), horizontalCenter(bounds), List.of(), List.of(), pack.manifest());
-            return withEnvironment(blocks, pack.environment(), level -> pack.biomes());
+            return withEnvironment(withMaps(blocks, pack.maps(), pack.tiles().values()), pack.environment(), level -> pack.biomes());
         };
     }
 
@@ -238,6 +240,27 @@ final class DraftImport {
                 remarks.add("本服务端没有这些群系，已换成平原：" + String.join("、", unknown));
                 return remarks;
             }
+            public List<ImportIssue> issues() { return blocks.issues(); }
+            public PackManifest manifest() { return blocks.manifest(); }
+        };
+    }
+
+    /**
+     * {@code blocks} with a pack's map pictures (issue 151): before the first tile they get ids of this server
+     * ({@code tiles} are the ones {@code blocks} places, edited for it). The maps come back locked, as an installed
+     * lobby has them: a pack keeps the picture, not the map.
+     */
+    private static Content withMaps(Content blocks, PackMaps maps, java.util.Collection<CompoundTag> tiles) {
+        return new Content() {
+            public Box bounds() { return blocks.bounds(); }
+            public int steps() { return blocks.steps(); }
+            public void place(ServerLevel level, int index) throws PackException {
+                if (index == 0) PackMapIO.place(level, maps, tiles);
+                blocks.place(level, index);
+            }
+            public Point entry() { return blocks.entry(); }
+            public Cell center() { return blocks.center(); }
+            public List<String> remarks() { return blocks.remarks(); }
             public List<ImportIssue> issues() { return blocks.issues(); }
             public PackManifest manifest() { return blocks.manifest(); }
         };
