@@ -35,7 +35,7 @@ public final class TileSanitizer {
     private static final List<String> LIVING_STATE = List.of("bees", "flower_pos");
     /** Vault rewards come from {@code MonsterVaults}; a pack's loot table and reward history must not. */
     private static final List<String> VAULT_STATE = List.of("config", "server_data", "shared_data");
-    /** Item components that only change looks. */
+    /** Item components that only change looks. A framed map's {@code map_id} is handled apart, in {@code Run.item}. */
     private static final Set<String> ITEM_COMPONENTS = Set.of(
             "minecraft:profile", "minecraft:custom_model_data", "minecraft:dyed_color", "minecraft:enchantment_glint_override",
             "minecraft:trim", "minecraft:banner_patterns", "minecraft:base_color", "minecraft:item_model",
@@ -44,8 +44,16 @@ public final class TileSanitizer {
 
     private TileSanitizer() {}
 
-    public static SanitizeReport sanitize(CompoundTag tile, SanitizeMode mode) {
-        var run = new Run(mode);
+    /** For content that carries no map pictures (building files): every map id goes. */
+    public static SanitizeReport sanitize(CompoundTag tile, SanitizeMode mode) { return sanitize(tile, mode, 0); }
+
+    /**
+     * {@code sheets}: how many map pictures the tile's pack carries (issue 151). A {@code filled_map} in an item frame
+     * keeps its {@code map_id} only when that is the index of one of them; any other map id would name one of this
+     * server's own maps, so it goes with the rest of the components.
+     */
+    public static SanitizeReport sanitize(CompoundTag tile, SanitizeMode mode, int sheets) {
+        var run = new Run(mode, sheets);
         clampSize(tile);
         run.blocks(tile);
         run.entities(tile);
@@ -99,10 +107,11 @@ public final class TileSanitizer {
 
     private static final class Run {
         final SanitizeMode mode;
+        final int sheets;
         int removedBlocks, clearedContainers, strippedTexts, removedEntities;
         final Set<String> removedIds = new TreeSet<>();
 
-        Run(SanitizeMode mode) { this.mode = mode; }
+        Run(SanitizeMode mode, int sheets) { this.mode = mode; this.sheets = sheets; }
 
         void blocks(CompoundTag tile) {
             var palettes = new ArrayList<ListTag>();
@@ -200,14 +209,17 @@ public final class TileSanitizer {
             nbt.getCompound("equipment").ifPresent(equipment -> {
                 for (var slot : List.copyOf(equipment.keySet())) {
                     var stack = equipment.getCompound(slot);
-                    if (stack.isPresent()) equipment.put(slot, item(stack.get()));
+                    if (stack.isPresent()) equipment.put(slot, item(stack.get(), false));
                     else equipment.remove(slot);
                 }
             });
-            for (var key : List.of("Item", "item")) nbt.getCompound(key).ifPresent(stack -> nbt.put(key, item(stack)));
+            boolean frame = PackMapIO.FRAMES.contains(id);
+            for (var key : List.of("Item", "item"))
+                nbt.getCompound(key).ifPresent(stack -> nbt.put(key, item(stack, frame && key.equals("Item"))));
         }
 
-        CompoundTag item(CompoundTag stack) {
+        /** {@code framed}: the stack an item frame shows, where a map's picture is seen. */
+        CompoundTag item(CompoundTag stack, boolean framed) {
             var out = new CompoundTag();
             var itemId = stack.get("id");
             if (itemId != null) out.put("id", itemId.copy());
@@ -216,6 +228,11 @@ public final class TileSanitizer {
             stack.getCompound("components").ifPresent(components -> {
                 var kept = components.copy();
                 components(kept);
+                if (framed && PackMapIO.FILLED_MAP.equals(namespaced(stack.getStringOr("id", "")))) {
+                    // Written under the one spelling PackMapIO reads.
+                    int sheet = components.getInt(PackMapIO.MAP_ID).or(() -> components.getInt("map_id")).orElse(-1);
+                    if (sheet >= 0 && sheet < sheets) kept.putInt(PackMapIO.MAP_ID, sheet);
+                }
                 if (!kept.isEmpty()) out.put("components", kept);
             });
             return out;

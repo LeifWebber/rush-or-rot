@@ -7,6 +7,7 @@ import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.Cell;
 import dev.hardrush.core.lobby.plan.PackBiomes;
 import dev.hardrush.core.lobby.plan.PackEnvironment;
+import dev.hardrush.core.lobby.plan.PackMaps;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -49,7 +50,7 @@ final class PackFileTest {
         Arrays.fill(ids, "minecraft:snowy_plains");
         ids[5] = "minecraft:cherry_grove";
         var biomes = PackBiomes.of(cx, 16, cz, 4, 2, 4, ids);
-        PackFile.write(file, manifest(), plan(), environment, biomes, tiles());
+        PackFile.write(file, manifest(), plan(), environment, biomes, null, tiles());
         var read = PackFile.read(file, LIMITS);
         assertEquals(environment, read.environment());
         assertEquals(biomes, read.biomes());
@@ -59,7 +60,7 @@ final class PackFileTest {
         // Biomes reaching beyond the pack's chunks are a stranger's mistake or mischief.
         Path wide = directory.toRealPath().resolve("wide.hrlobby");
         var beyond = PackBiomes.of(cx - 400, 16, cz, 4, 2, 4, ids);
-        PackFile.write(wide, manifest(), plan(), environment, beyond, tiles());
+        PackFile.write(wide, manifest(), plan(), environment, beyond, null, tiles());
         assertThrows(PackException.class, () -> PackFile.read(wide, LIMITS));
     }
 
@@ -70,6 +71,73 @@ final class PackFileTest {
         assertEquals(PackEnvironment.DEFAULT, read.environment());
         assertNull(read.biomes());
         assertFalse(LobbyPlanJson.packToJson(manifest(), plan()).has("environment"));
+    }
+
+    private static PackMaps.Sheet sheet(int scale, int x, int z, int seed) {
+        var colors = new byte[PackMaps.PIXELS];
+        for (int i = 0; i < colors.length; i++) colors[i] = (byte) (i * 31 + seed);
+        return new PackMaps.Sheet(scale, x, z, colors);
+    }
+
+    @Test void mapPicturesRoundTrip() throws Exception {
+        Path file = directory.toRealPath().resolve("maps.hrlobby");
+        var maps = new PackMaps(List.of(sheet(0, 0, 0, 1), sheet(4, -960, 1088, 2)));
+        PackFile.write(file, manifest(), plan(), null, null, maps, tiles());
+        var read = PackFile.read(file, LIMITS);
+        assertEquals(maps, read.maps());
+        assertEquals(tiles(), read.tiles());
+        assertEquals(manifest(), PackFile.readHeader(file, LIMITS).manifest(), "the header still reads with maps behind it");
+        Path again = directory.toRealPath().resolve("again.hrlobby");
+        PackFile.write(again, manifest(), plan(), null, null, new PackMaps(List.of(sheet(0, 0, 0, 1), sheet(4, -960, 1088, 2))), tiles());
+        assertArrayEquals(Files.readAllBytes(file), Files.readAllBytes(again), "equal pictures give equal bytes");
+    }
+
+    @Test void packsWithoutMapsAreWrittenAsBefore() throws Exception {
+        Path plain = directory.toRealPath().resolve("plain.hrlobby"), none = directory.toRealPath().resolve("none.hrlobby");
+        PackFile.write(plain, manifest(), plan(), tiles());
+        PackFile.write(none, manifest(), plan(), null, null, null, tiles());
+        assertArrayEquals(Files.readAllBytes(plain), Files.readAllBytes(none));
+        assertNull(PackFile.read(plain, LIMITS).maps());
+        try (var zip = new java.util.zip.ZipFile(plain.toFile())) {
+            assertEquals(List.of("pack.json", "tiles/-1_1_-1.nbt", "tiles/0_1_0.nbt"), zip.stream().map(java.util.zip.ZipEntry::getName).toList());
+        }
+    }
+
+    @Test void brokenMapEntriesAreRefused() throws Exception {
+        var good = PackMapIO.toNbt(new PackMaps(List.of(sheet(0, 0, 0, 1))));
+        read(entries(Map.entry("maps.nbt", gzip(good))));
+        var broken = new ArrayList<CompoundTag>();
+        broken.add(new CompoundTag());
+        var notAList = new CompoundTag(); notAList.putString("maps", "all of them"); broken.add(notAList);
+        var empty = new CompoundTag(); empty.put("maps", new net.minecraft.nbt.ListTag()); broken.add(empty);
+        var strings = new CompoundTag(); var names = new net.minecraft.nbt.ListTag(); names.add(net.minecraft.nbt.StringTag.valueOf("map")); strings.put("maps", names); broken.add(strings);
+        // One sheet too many, each of them fine.
+        var crowd = new CompoundTag(); var many = new net.minecraft.nbt.ListTag();
+        var one = good.getListOrEmpty("maps").getCompoundOrEmpty(0);
+        for (int i = 0; i <= PackMaps.MAX_SHEETS; i++) many.add(one.copy());
+        crowd.put("maps", many); broken.add(crowd);
+        for (var edit : List.<java.util.function.Consumer<CompoundTag>>of(
+                sheet -> sheet.remove("scale"), sheet -> sheet.putInt("scale", 5), sheet -> sheet.putInt("scale", -1),
+                sheet -> sheet.putString("scale", "big"),
+                sheet -> sheet.remove("center"), sheet -> sheet.putIntArray("center", new int[]{0}),
+                sheet -> sheet.putIntArray("center", new int[]{0, 30_000_001}), sheet -> sheet.putIntArray("center", new int[]{Integer.MIN_VALUE, 0}),
+                sheet -> sheet.remove("colors"), sheet -> sheet.putByteArray("colors", new byte[PackMaps.PIXELS - 1]),
+                sheet -> sheet.putByteArray("colors", new byte[4 * PackMaps.PIXELS]), sheet -> sheet.putIntArray("colors", new int[PackMaps.PIXELS]))) {
+            var tag = good.copy();
+            edit.accept(tag.getListOrEmpty("maps").getCompoundOrEmpty(0));
+            broken.add(tag);
+        }
+        for (var tag : broken) {
+            var message = reject(entries(Map.entry("maps.nbt", gzip(tag))));
+            assertTrue(message.contains("maps.nbt"), tag.keySet() + ": " + message);
+        }
+        assertTrue(reject(entries(Map.entry("maps.nbt", "not gzip".getBytes(StandardCharsets.UTF_8)))).contains("损坏"));
+        // Other names for it are not part of the format.
+        for (var name : List.of("maps/0.nbt", "Maps.nbt", "tiles/maps.nbt"))
+            assertTrue(reject(entries(Map.entry(name, gzip(good)))).contains("不认识"), name);
+        var padded = good.copy();
+        padded.putByteArray("padding", new byte[PackFile.MAX_TILE_BYTES + 1]);
+        assertTrue(reject(entries(Map.entry("maps.nbt", gzip(padded)))).contains("16 MB"));
     }
 
     @Test void brokenEnvironmentsAreRefused() throws Exception {

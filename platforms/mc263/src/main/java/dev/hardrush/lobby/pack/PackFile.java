@@ -4,6 +4,7 @@ import dev.hardrush.core.lobby.plan.LobbyPlan;
 import dev.hardrush.core.lobby.plan.PackBiomes;
 import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.PackManifest;
+import dev.hardrush.core.lobby.plan.PackMaps;
 import dev.hardrush.world.RoundWorldPaths;
 import java.io.*;
 import java.nio.ByteBuffer;
@@ -32,7 +33,8 @@ import net.minecraft.nbt.NbtIo;
 
 /**
  * A {@code .hrlobby} zip: {@code pack.json}, gzip NBT structure templates under {@code tiles/} and, when the lobby is
- * not all in the default biome, its biomes in {@code biomes.nbt} ({@link PackBiomeIO}). Packs come from
+ * not all in the default biome, its biomes in {@code biomes.nbt} ({@link PackBiomeIO}), and when it has framed maps,
+ * their pictures in {@code maps.nbt} ({@link PackMapIO}). Packs come from
  * strangers, so reading trusts nothing in the zip headers: every limit is counted on the bytes actually inflated,
  * entries are processed in memory one at a time, and entry names never become paths. Reading neither upgrades nor
  * sanitizes; callers go read, {@link PackTiles#upgrade}, {@link TileSanitizer}, {@link PackTiles#load}.
@@ -63,7 +65,7 @@ public final class PackFile {
         var names = new HashSet<String>();
         var tiles = new HashMap<TileKey, CompoundTag>();
         byte[] manifestBytes = null;
-        CompoundTag biomeTag = null;
+        CompoundTag biomeTag = null, mapTag = null;
         var total = new long[1];
         int entries = 0;
         try (var in = new ZipInputStream(new NonClosing(zip), StandardCharsets.UTF_8)) {
@@ -78,6 +80,10 @@ public final class PackFile {
                 }
                 if (name.equals(PackBiomeIO.ENTRY)) {
                     biomeTag = readTile(in, name, total);
+                    continue;
+                }
+                if (name.equals(PackMapIO.ENTRY)) {
+                    mapTag = readTile(in, name, total);
                     continue;
                 }
                 var key = TileKey.parseEntryName(name)
@@ -98,7 +104,8 @@ public final class PackFile {
                 throw new PackException("瓦片 " + key.entryName() + " 不在大厅范围内");
         }
         return new PackContents(manifest, plan, LobbyPlanJson.environmentFromPack(json),
-                biomeTag == null ? null : PackBiomeIO.fromNbt(biomeTag, manifest.bounds()), tiles);
+                biomeTag == null ? null : PackBiomeIO.fromNbt(biomeTag, manifest.bounds()),
+                mapTag == null ? null : PackMapIO.fromNbt(mapTag), tiles);
     }
 
     /**
@@ -151,15 +158,16 @@ public final class PackFile {
      * Entry order, timestamps and compression are fixed, so equal content gives byte-identical files.
      */
     public static void write(Path target, PackManifest manifest, LobbyPlan plan, Map<TileKey, CompoundTag> tiles) throws IOException {
-        write(target, manifest, plan, null, null, tiles);
+        write(target, manifest, plan, null, null, null, tiles);
     }
 
     /**
      * {@code environment} null writes none, and {@code biomes} null writes no {@code biomes.nbt}: the pack then
-     * installs with the default time, weather and biome.
+     * installs with the default time, weather and biome. {@code maps} null writes no {@code maps.nbt}; with maps, the
+     * tiles' framed maps must carry sheet indices ({@link PackMapIO#capture}).
      */
     public static void write(Path target, PackManifest manifest, LobbyPlan plan, PackEnvironment environment, PackBiomes biomes,
-                             Map<TileKey, CompoundTag> tiles) throws IOException {
+                             PackMaps maps, Map<TileKey, CompoundTag> tiles) throws IOException {
         target = target.toAbsolutePath().normalize();
         RoundWorldPaths.checkAncestors(target, false);
         var directory = target.getParent();
@@ -176,6 +184,7 @@ public final class PackFile {
                 zip.write(manifestBytes);
                 zip.closeEntry();
                 if (biomes != null) store(zip, PackBiomeIO.ENTRY, PackBiomeIO.toNbt(biomes));
+                if (maps != null) store(zip, PackMapIO.ENTRY, PackMapIO.toNbt(maps));
                 for (var key : tiles.keySet().stream().sorted(TileKey.ORDER).toList()) store(zip, key.entryName(), tiles.get(key));
                 zip.finish();
                 zip.flush();

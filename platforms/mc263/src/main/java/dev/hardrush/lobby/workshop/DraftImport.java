@@ -7,7 +7,9 @@ import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.PackBiomes;
 import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.PackManifest;
+import dev.hardrush.core.lobby.plan.PackMaps;
 import dev.hardrush.lobby.pack.PackBiomeIO;
+import dev.hardrush.lobby.pack.PackMapIO;
 import dev.hardrush.world.LobbyEnvironment;
 import dev.hardrush.world.LobbyLevel;
 import dev.hardrush.core.lobby.plan.Point;
@@ -101,7 +103,7 @@ final class DraftImport {
             var bounds = pack.manifest().bounds();
             // Packs keep absolute coordinates, so the range follows the lobby rather than the origin.
             var blocks = tiles(new ArrayList<>(pack.tiles().entrySet()), bounds, central.isEmpty() ? null : central.getFirst(), horizontalCenter(bounds), List.of(), List.of(), pack.manifest());
-            return withEnvironment(blocks, pack.environment(), pack.biomes());
+            return asPublished(blocks, pack.maps(), pack.tiles().values(), pack.environment(), pack.biomes());
         };
     }
 
@@ -182,16 +184,19 @@ final class DraftImport {
     }
 
     /**
-     * {@code blocks} followed by one step that makes the draft's time, weather and biomes the pack's (issue 146), so a
-     * draft made from a lobby looks as that lobby does and publishes the same environment again.
+     * {@code blocks} as the pack's lobby looked, so a draft made from a lobby publishes the same again: before the
+     * first tile the pack's map pictures get ids of this server (issue 151; {@code tiles} are the ones {@code blocks}
+     * places, edited for it), and one step after the last makes the draft's time, weather and biomes the pack's
+     * (issue 146). The maps come back locked, as an installed lobby has them: a pack keeps the picture, not the map.
      */
-    private static Content withEnvironment(Content blocks, PackEnvironment environment, PackBiomes biomes) {
+    private static Content asPublished(Content blocks, PackMaps maps, java.util.Collection<CompoundTag> tiles, PackEnvironment environment, PackBiomes biomes) {
         return new Content() {
             List<String> unknown = List.of();
 
             public Box bounds() { return blocks.bounds(); }
             public int steps() { return blocks.steps() + 1; }
             public void place(ServerLevel level, int index) throws PackException {
+                if (index == 0) PackMapIO.place(level, maps, tiles);
                 if (index < blocks.steps()) { blocks.place(level, index); return; }
                 if (level instanceof LobbyLevel lobby) LobbyEnvironment.apply(lobby, environment);
                 if (biomes != null) unknown = PackBiomeIO.apply(level, biomes);

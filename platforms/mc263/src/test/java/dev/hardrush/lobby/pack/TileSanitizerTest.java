@@ -236,6 +236,51 @@ final class TileSanitizerTest {
         assertEquals(StringTag.valueOf(""), entities.getCompoundOrEmpty(2).getCompoundOrEmpty("nbt").get("text"));
     }
 
+    @Test void onlyFramedMapsKeepAnIndexIntoThePacksPictures() {
+        var tile = tile();
+        var entities = new ListTag();
+        // Sheets 0 and 2 of three; then an index past them, a negative one, something that is no number.
+        for (Tag id : List.of(IntTag.valueOf(0), IntTag.valueOf(2), IntTag.valueOf(3), IntTag.valueOf(-1), StringTag.valueOf("0"))) {
+            var frame = entityNbt(entities.size() % 2 == 0 ? "minecraft:item_frame" : "glow_item_frame");
+            var map = stack("minecraft:filled_map", "minecraft:map_id", id);
+            map.getCompoundOrEmpty("components").put("minecraft:map_decorations", new CompoundTag());
+            frame.put("Item", map);
+            entities.add(entity(frame));
+        }
+        // An index under the short spelling, another item claiming a map id, and maps where no picture is drawn.
+        var shortName = entityNbt("minecraft:item_frame");
+        shortName.put("Item", stack("filled_map", "map_id", IntTag.valueOf(1)));
+        entities.add(entity(shortName));
+        var paper = entityNbt("minecraft:item_frame");
+        paper.put("Item", stack("minecraft:paper", "minecraft:map_id", IntTag.valueOf(0)));
+        entities.add(entity(paper));
+        var stand = entityNbt("minecraft:armor_stand");
+        var equipment = new CompoundTag();
+        equipment.put("mainhand", stack("minecraft:filled_map", "minecraft:map_id", IntTag.valueOf(0)));
+        stand.put("equipment", equipment);
+        entities.add(entity(stand));
+        var display = entityNbt("minecraft:item_display");
+        display.put("item", stack("minecraft:filled_map", "minecraft:map_id", IntTag.valueOf(0)));
+        entities.add(entity(display));
+        tile.put("entities", entities);
+        var building = tile.copy();
+
+        TileSanitizer.sanitize(tile, SanitizeMode.INSTALL, 3);
+        var kept = new ArrayList<String>();
+        for (int i = 0; i < 7; i++)
+            kept.add(String.valueOf(entities.getCompoundOrEmpty(i).getCompoundOrEmpty("nbt").getCompoundOrEmpty("Item").getCompoundOrEmpty("components")));
+        assertEquals(List.of("{\"minecraft:map_id\":0}", "{\"minecraft:map_id\":2}", "{}", "{}", "{}", "{\"minecraft:map_id\":1}", "{}"), kept);
+        assertFalse(entities.getCompoundOrEmpty(7).getCompoundOrEmpty("nbt").getCompoundOrEmpty("equipment").getCompoundOrEmpty("mainhand").contains("components"));
+        assertFalse(entities.getCompoundOrEmpty(8).getCompoundOrEmpty("nbt").getCompoundOrEmpty("item").contains("components"));
+
+        // Content without pictures (a building file, an older pack): a map id there is some map of this server.
+        for (var mode : SanitizeMode.values()) {
+            var plain = building.copy();
+            TileSanitizer.sanitize(plain, mode);
+            assertFalse(plain.toString().contains("map_id"), mode + ": " + plain);
+        }
+    }
+
     @Test void markersGoOnInstallAndStayInDrafts() {
         for (var mode : SanitizeMode.values()) {
             var tile = tile();

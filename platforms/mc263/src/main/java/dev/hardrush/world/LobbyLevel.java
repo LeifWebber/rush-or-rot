@@ -55,6 +55,8 @@ import xyz.nucleoid.fantasy.RuntimeLevelData;
  * {@code filled_map} with a round's map id (given by command in a draft, or framed in a pack from a stranger) would
  * show that round's terrain here, and marking it here (a frame, a banner) would write into the round's map. Here a map
  * id means this dimension's map or none; the data is saved under the dimension's {@code data/minecraft/maps/}.
+ * The pictures of a pack's framed maps (issue 151) arrive as maps of this dimension under ids taken fresh from the
+ * server ({@code PackMapIO.place}), so they are deleted with it too.
  * <p>Thunder: a storm here is for the eye. Real bolts would set a camp nobody can repair on fire, weather copper and
  * charge rods; {@link #tickThunder} sends bolts only clients see instead.
  */
@@ -189,6 +191,18 @@ public class LobbyLevel extends RuntimeLevel implements IndependentWorldEnvironm
      * made here uses up a server id; its data stays here.
      */
     @Override public MapId getFreeMapId() { return super.getFreeMapId(); }
+
+    /**
+     * A map id is counted in the server's storage and the map kept in this dimension's, and a flushing save writes
+     * only the latter. Were the server to crash before its next autosave, the counter would fall back behind maps
+     * already on disk here and hand their ids out again, to a round's map or another lobby's, and clients would mix
+     * the pictures up. So whenever this dimension is flushed (an install's commit, a draft import, an unload) the
+     * server's storage is flushed with it.
+     */
+    @Override public void save(net.minecraft.util.ProgressListener progress, boolean flush, boolean noSave) {
+        super.save(progress, flush, noSave);
+        if (flush && !noSave) getServer().getDataStorage().saveAndJoin();
+    }
 
     /** What the dimension keeps beside its weather, clocks and rules. */
     private static final class Settings extends SavedData {

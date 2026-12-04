@@ -15,6 +15,7 @@ import dev.hardrush.core.lobby.plan.Model;
 import dev.hardrush.core.lobby.plan.PackBiomes;
 import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.core.lobby.plan.PackManifest;
+import dev.hardrush.core.lobby.plan.PackMaps;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.lobby.plan.TextSlot;
 import dev.hardrush.core.lobby.plan.Trigger;
@@ -24,6 +25,8 @@ import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.lobby.ButtonMenu;
+import dev.hardrush.lobby.pack.LobbyInstall;
+import dev.hardrush.lobby.pack.LobbyStorage;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.lobby.pack.PackContents;
 import dev.hardrush.lobby.pack.PackFile;
@@ -43,6 +46,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
@@ -56,10 +60,13 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.MapItem;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.saveddata.maps.MapId;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -92,6 +99,13 @@ final class WorkshopToolSteps {
         Set<String> library;
         Path first;
         String newId;
+        /** Issue 151: the four pictures hung in the far draft; every map id seen so far; the two installs of its pack. */
+        final List<byte[]> pictures = new ArrayList<>();
+        final Set<Integer> mapIds = new java.util.HashSet<>();
+        final List<LobbyInstall> installs = new ArrayList<>();
+        final List<LobbyInstall.Outcome> installed = new ArrayList<>();
+        final List<Path> scratch = new ArrayList<>();
+        String fromMaps;
     }
 
     private WorkshopToolSteps() {}
@@ -398,7 +412,7 @@ final class WorkshopToolSteps {
                     ids[0] = "minecraft:cherry_grove";
                     s.farBiomes = PackBiomes.of(cellX, -16, cellZ, cellsX, 96, cellsZ, ids);
                     try {
-                        PackFile.write(LobbyWorld.open(f.server).storage().packs().resolve(manifest.fileName()), manifest, s.far, FAR_ENVIRONMENT, s.farBiomes, tiles);
+                        PackFile.write(LobbyWorld.open(f.server).storage().packs().resolve(manifest.fileName()), manifest, s.far, FAR_ENVIRONMENT, s.farBiomes, null, tiles);
                     } catch (IOException e) { throw new UncheckedIOException(e); }
                     op(f, f.a, PermissionLevel.OWNERS);
                     check(test, workshop(f).create(f.a.player, new Workshop.Seed.Pack(manifest.fileName())).isEmpty(), "A draft from the far pack starts");
@@ -418,6 +432,12 @@ final class WorkshopToolSteps {
                     var corner = level.getChunk(bounds.min().x() >> 4, bounds.min().z() >> 4);
                     test.assertValueEqual(biome(corner, s.farBiomes.originX(), -16, s.farBiomes.originZ()), "minecraft:cherry_grove", "…and its biomes, cell by cell");
                     test.assertValueEqual(biome(corner, s.farBiomes.originX() + 1, 16, s.farBiomes.originZ() + 2), "minecraft:snowy_plains", "The rest is snowy plains");
+                    forceWall(level, s.far.bounds(), true);
+                })
+                .thenWaitUntil(() -> f.await(settled(f, "draft5", wall(s.far.bounds(), 0)), "The far draft's wall is loaded"))
+                .thenExecute(() -> {
+                    // Issue 151: a wall of framed maps in the draft goes into the pack as pictures.
+                    hangMaps(test, f, s, (LobbyLevel) draft(f, "draft5"));
                     check(test, workshop(f).publish(f.a.player, "draft5").isEmpty(), "Publishing the far draft starts");
                 })
                 .thenWaitUntil(() -> f.await(state(f, "draft5").startsWith("CONFIRM") || state(f, "draft5").startsWith("FAILED"), "The far draft is packed"))
@@ -432,6 +452,18 @@ final class WorkshopToolSteps {
                     test.assertValueEqual(read(file).plan(), s.far, "Republishing keeps the far lobby's plan");
                     test.assertValueEqual(read(file).environment(), FAR_ENVIRONMENT, "…its time and weather");
                     test.assertValueEqual(read(file).biomes(), s.farBiomes, "…and its biomes");
+                    var maps = read(file).maps();
+                    check(test, maps != null && maps.sheets().size() == 4, "The pack has the four pictures once each, not the round's map: " + maps);
+                    for (int i = 0; i < 4; i++) {
+                        var picture = s.pictures.get(i);
+                        check(test, maps.sheets().stream().anyMatch(sheet -> java.util.Arrays.equals(sheet.colors(), picture)), "Picture " + i + " is in the pack");
+                    }
+                    var framed = new ArrayList<Integer>();
+                    read(file).tiles().values().forEach(tile -> tile.getListOrEmpty("entities").forEach(e -> ((net.minecraft.nbt.CompoundTag) e)
+                            .getCompoundOrEmpty("nbt").getCompoundOrEmpty("Item").getCompoundOrEmpty("components").getInt("minecraft:map_id").ifPresent(framed::add)));
+                    framed.sort(null);
+                    test.assertValueEqual(framed, List.of(0, 0, 1, 2, 3), "The pack's frames name pictures by index, never by this server's map ids");
+                    s.pack = file;
                     workshop(f).dismissPublish("draft5");
                     check(test, workshop(f).publish(f.a.player, "draft5").isEmpty(), "Publishing the far draft again starts");
                 })
@@ -455,8 +487,140 @@ final class WorkshopToolSteps {
                     var draft = workshop(f).draft("draft5").orElseThrow();
                     test.assertValueEqual(draft.packId() + "-v" + draft.publishedVersion() + ".hrlobby", s.newId, "The draft continues the new lobby");
                     workshop(f).dismissPublish("draft5");
+                    // Issue 151: the pack with the pictures, installed twice side by side and made into a draft.
+                    for (int i = 0; i < 2; i++) {
+                        Path directory;
+                        try { directory = Files.createDirectories(f.server.getWorldPath(LevelResource.ROOT).resolve("hardrush-test/maps-" + java.util.UUID.randomUUID())).toAbsolutePath().normalize(); }
+                        catch (IOException e) { throw new UncheckedIOException(e); }
+                        s.scratch.add(directory);
+                        var key = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
+                                net.minecraft.resources.Identifier.fromNamespaceAndPath("hardrush_test", "maps_" + java.util.UUID.randomUUID().toString().replace("-", "")));
+                        s.installs.add(new LobbyInstall(f.server, new LobbyStorage(directory), LobbyInstall.Source.file(s.pack), 1, key,
+                                HardRushProperties.lobbyMaxSize(), java.util.OptionalInt.empty()));
+                        s.installed.add(null);
+                    }
+                    var before = new java.util.HashSet<String>();
+                    for (var d : workshop(f).drafts()) before.add(d.id());
+                    check(test, workshop(f).create(f.a.player, new Workshop.Seed.Pack(s.pack.getFileName().toString())).isEmpty(), "A draft from the pack with pictures starts");
+                    for (var d : workshop(f).drafts()) if (!before.contains(d.id())) s.fromMaps = d.id();
                     op(f, f.a, PermissionLevel.GAMEMASTERS);
+                })
+                .thenWaitUntil(() -> {
+                    for (int i = 0; i < 2; i++) {
+                        int at = i;
+                        if (s.installed.get(i) == null) s.installs.get(i).tick(true).ifPresent(outcome -> s.installed.set(at, outcome));
+                    }
+                    f.await(s.installed.get(0) != null && s.installed.get(1) != null && ready(f, s.fromMaps), "The pack with pictures is installed twice and a draft");
+                })
+                .thenExecute(() -> {
+                    for (var outcome : s.installed) {
+                        if (!(outcome instanceof LobbyInstall.Outcome.Installed done)) throw new AssertionError("The pack with pictures installs: " + outcome);
+                        var level = done.handle().asLevel();
+                        checkPictures(test, f, s, level, "install " + level.dimension().identifier().getPath());
+                        // Saved with the dimension, so a restart keeps them and deleting the dimension takes them along.
+                        var folder = LobbyDimension.folder(f.server.getWorldPath(LevelResource.ROOT), level.dimension()).resolve("data/minecraft/maps");
+                        try (var files = Files.list(folder)) {
+                            test.assertValueEqual(files.count(), 4L, "The installed lobby's four maps are on disk under its own data folder");
+                        } catch (IOException e) { throw new UncheckedIOException(e); }
+                    }
+                    forceWall(draft(f, s.fromMaps), s.far.bounds(), true);
+                })
+                .thenWaitUntil(() -> f.await(settled(f, s.fromMaps, wall(s.far.bounds(), 0)), "The new draft's wall is loaded"))
+                .thenExecute(() -> {
+                    checkPictures(test, f, s, draft(f, s.fromMaps), "a draft from the pack");
+                    forceWall(draft(f, s.fromMaps), s.far.bounds(), false);
+                    forceWall(draft(f, "draft5"), s.far.bounds(), false);
+                    for (var outcome : s.installed) {
+                        var done = (LobbyInstall.Outcome.Installed) outcome;
+                        done.chunks().close();
+                        done.handle().delete();
+                    }
+                    op(f, f.a, PermissionLevel.OWNERS);
+                    check(test, workshop(f).delete(f.a.player, s.fromMaps).isEmpty(), "The draft from the pack with pictures is deleted");
+                    op(f, f.a, PermissionLevel.GAMEMASTERS);
+                })
+                // Fantasy deletes the dimensions on a later tick.
+                .thenWaitUntil(() -> f.await(s.installs.stream().allMatch(install -> f.server.getLevel(install.key()) == null), "The two installs are deleted"))
+                .thenExecute(() -> {
+                    for (var install : s.installs)
+                        check(test, Files.notExists(LobbyDimension.folder(f.server.getWorldPath(LevelResource.ROOT), install.key()).resolve("data")),
+                                "A deleted lobby's maps go with it");
+                    for (var directory : s.scratch) {
+                        try (var walk = Files.walk(directory)) {
+                            for (var path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+                        } catch (IOException ignored) { }
+                    }
                 });
+    }
+
+    /** The wall of framed maps (issue 151): 3 wide, 2 high, at the far lobby's top corner; frames hang on its west face. */
+    private static BlockPos wall(Box bounds, int slot) {
+        return new BlockPos(bounds.max().x(), bounds.max().y() - slot / 3, bounds.max().z() - slot % 3);
+    }
+    private static void forceWall(ServerLevel level, Box bounds, boolean on) {
+        var at = wall(bounds, 0);
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) level.setChunkForced((at.getX() >> 4) + dx, (at.getZ() >> 4) + dz, on);
+    }
+
+    /**
+     * Six frames: four maps drawn in the draft (2×2 pictures), the first of them once more, and a map of the round's
+     * world, which is blank in a draft. The first map carries a frame marker, as a framed map does once a client looks.
+     */
+    private static void hangMaps(GameTestHelper test, HumanEntryGameTest.Fixture f, State s, LobbyLevel level) {
+        var corner = wall(s.far.bounds(), 0);
+        var shown = new ArrayList<MapId>();
+        for (int i = 0; i < 4; i++) {
+            var id = MapItem.create(level, corner.getX(), corner.getZ(), (byte) 0, true, false).get(DataComponents.MAP_ID);
+            var data = level.getMapData(id);
+            for (int p = 0; p < data.colors.length; p++) data.colors[p] = (byte) (4 * (1 + (p / 7 + i * 13) % 60) + (p + i) % 4);
+            data.setDirty();
+            s.pictures.add(data.colors.clone());
+            s.mapIds.add(id.id());
+            shown.add(id);
+        }
+        shown.add(shown.getFirst());
+        var round = MapItem.create(f.server.overworld(), 0, 0, (byte) 0, true, false).get(DataComponents.MAP_ID);
+        s.mapIds.add(round.id());
+        shown.add(round);
+        for (int slot = 0; slot < 6; slot++) {
+            var block = wall(s.far.bounds(), slot);
+            check(test, level.getBlockState(block).isAir() && level.getBlockState(block.west()).isAir(), "The wall's place is free at " + block);
+            level.setBlockAndUpdate(block, Blocks.STONE.defaultBlockState());
+            var frame = new ItemFrame(level, block.west(), Direction.WEST);
+            var stack = new ItemStack(Items.FILLED_MAP);
+            stack.set(DataComponents.MAP_ID, shown.get(slot));
+            frame.setItem(stack, false);
+            check(test, level.addFreshEntity(frame), "Frame " + slot + " hangs");
+            if (slot == 0) {
+                var data = level.getMapData(shown.getFirst());
+                data.tickCarriedBy(f.a.player, stack, frame);
+                check(test, data.getDecorations().iterator().hasNext(), "A framed map in the draft carries its frame's marker");
+            }
+        }
+    }
+
+    /**
+     * The wall as a pack restores it: the same pictures on locked maps without markers, under ids no world used
+     * before and kept in {@code level}'s own storage; the round's map has no id left.
+     */
+    private static void checkPictures(GameTestHelper test, HumanEntryGameTest.Fixture f, State s, ServerLevel level, String where) {
+        var ids = new ArrayList<MapId>();
+        for (int slot = 0; slot < 6; slot++) {
+            var frames = level.getEntitiesOfClass(ItemFrame.class, new AABB(wall(s.far.bounds(), slot).west()));
+            check(test, frames.size() == 1 && frames.getFirst().getItem().is(Items.FILLED_MAP), where + ": frame " + slot + " holds a map: " + frames);
+            ids.add(frames.getFirst().getItem().get(DataComponents.MAP_ID));
+        }
+        check(test, ids.get(5) == null, where + ": the round's map names no map: " + ids.get(5));
+        check(test, ids.get(0) != null && ids.get(0).equals(ids.get(4)), where + ": two frames of one map still share it: " + ids);
+        for (int slot = 0; slot < 4; slot++) {
+            var id = ids.get(slot);
+            check(test, id != null && s.mapIds.add(id.id()), where + ": map " + slot + " has an id of its own: " + id + " among " + s.mapIds);
+            var data = level.getMapData(id);
+            check(test, data != null && java.util.Arrays.equals(data.colors, s.pictures.get(slot)), where + ": map " + slot + " shows its picture");
+            check(test, data.locked && !data.getDecorations().iterator().hasNext(), where + ": map " + slot + " is locked and bare");
+            check(test, data.dimension.equals(level.dimension()), where + ": map " + slot + " belongs to the world it hangs in");
+            check(test, f.server.overworld().getMapData(id) == null, where + ": map " + slot + " is not in the server's storage");
+        }
     }
 
     /** 104 tiles: 4992 blocks, far outside a build range centred on the origin. */

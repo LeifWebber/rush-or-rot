@@ -164,6 +164,40 @@ public final class LobbyInstallGameTest {
                 .thenSucceed();
     }
 
+    /** Issue 151: map pictures a pack may not carry refuse the whole pack before a dimension or a map id is touched. */
+    @GameTest(maxTicks = 60000)
+    public void aPackWithTooManyMapPicturesIsRefused(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        var directory = scratch(server, "lobby-install-maps");
+        var storage = new LobbyStorage(directory);
+        var key = testKey();
+        Path crowded;
+        try (var in = LobbyInstall.Source.builtIn().open()) {
+            var contents = PackFile.read(in, PackLimits.forServer(MAX_SIZE));
+            var sheets = Collections.nCopies(PackMaps.MAX_SHEETS + 1, new PackMaps.Sheet(0, 0, 0, new byte[PackMaps.PIXELS]));
+            crowded = directory.resolve("packs/crowded.hrlobby");
+            PackFile.write(crowded, contents.manifest(), contents.plan(), contents.environment(), contents.biomes(), new PackMaps(sheets), contents.tiles());
+        } catch (IOException | PackException e) {
+            throw new IllegalStateException(e);
+        }
+        var install = new LobbyInstall(server, storage, LobbyInstall.Source.file(crowded), 1, key, MAX_SIZE, OptionalInt.empty());
+        var outcome = new AtomicReference<LobbyInstall.Outcome>();
+        test.startSequence()
+                .thenWaitUntil(() -> {
+                    if (outcome.get() == null) install.tick(true).ifPresent(outcome::set);
+                    test.assertTrue(outcome.get() != null, "Reading the crowded pack");
+                })
+                .thenExecute(() -> {
+                    if (!(outcome.get() instanceof LobbyInstall.Outcome.Failed failed)) throw new AssertionError("A pack with too many maps fails: " + outcome.get());
+                    test.assertTrue(failed.reason().contains("maps.nbt"), "The reason names the entry: " + failed.reason());
+                    test.assertTrue(server.getLevel(key) == null, "No dimension was opened for it");
+                    test.assertFalse(Files.exists(storage.current()) || Files.exists(storage.installed(1)), "Nothing was recorded");
+                })
+                .thenWaitUntil(() -> test.assertFalse(Files.exists(storage.staging(1)), "The staging copy is deleted"))
+                .thenExecute(() -> deleteRecursively(directory))
+                .thenSucceed();
+    }
+
     /**
      * A pack lacking four functions with different stand-ins installs: a lectern, a written sign, a model point and a
      * vault beside the central landing. Nothing is recorded while the switch is not allowed.
