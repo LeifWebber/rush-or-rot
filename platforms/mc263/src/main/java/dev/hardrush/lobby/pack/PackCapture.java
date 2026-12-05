@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
@@ -82,13 +83,16 @@ public final class PackCapture {
         var entities = tile.getListOrEmpty("entities");
         for (var it = entities.iterator(); it.hasNext(); ) {
             var entity = (CompoundTag) it.next();
+            // fillFromWorld saves every entity in the box, a passenger too, but a passenger saves nothing on its own
+            // (Entity.save): it is left as an empty compound and comes along in its vehicle's Passengers instead.
+            if (!entity.getCompoundOrEmpty("nbt").contains("id")) { it.remove(); continue; }
             var blockPos = entity.getListOrEmpty("blockPos");
             var world = new Cell(region.min().x() + blockPos.getIntOr(0, 0), region.min().y() + blockPos.getIntOr(1, 0),
                     region.min().z() + blockPos.getIntOr(2, 0));
             if (!region.contains(world)) { it.remove(); continue; }
             entity.put("blockPos", shift(blockPos, dx, dy, dz));
             // Placing drops UUIDs anyway; leaving them out keeps the same build publishing the same bytes.
-            entity.getCompound("nbt").ifPresent(nbt -> nbt.remove("UUID"));
+            entity.getCompound("nbt").ifPresent(nbt -> detach(nbt, key));
             var pos = entity.getListOrEmpty("pos");
             var shifted = new ListTag();
             shifted.add(DoubleTag.valueOf(pos.getDoubleOr(0, 0) + dx));
@@ -103,6 +107,20 @@ public final class PackCapture {
         size.add(IntTag.valueOf(dz + (int) region.sizeZ()));
         tile.put("size", size);
         return !blocks.isEmpty() || !entities.isEmpty();
+    }
+
+    /**
+     * Drops {@code UUID}s and turns a leash tied to a block ({@code Leashable}: an int array, the knot's world cell)
+     * into a cell relative to the tile origin, like every other position in the tile; {@link PackPlacer} turns it
+     * back. Riders alike.
+     */
+    private static void detach(CompoundTag nbt, TileKey key) {
+        nbt.remove("UUID");
+        if (nbt.get("leash") instanceof IntArrayTag leash && leash.size() == 3) {
+            var at = leash.getAsIntArray();
+            nbt.putIntArray("leash", new int[] {at[0] - key.originX(), at[1] - key.originY(), at[2] - key.originZ()});
+        }
+        for (var rider : nbt.getListOrEmpty("Passengers")) if (rider instanceof CompoundTag r) detach(r, key);
     }
 
     private static ListTag shift(ListTag pos, int dx, int dy, int dz) {

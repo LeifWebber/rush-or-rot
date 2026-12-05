@@ -177,19 +177,302 @@ final class TileSanitizerTest {
         assertEquals(Set.of("id"), h.keySet());
     }
 
-    /** A campfire always stores an (empty) item list; stripping it is not worth a warning. */
+    /** An empty barrel always stores an (empty) item list; stripping it is not worth a warning. */
     @Test void emptyItemListsAreNotCountedAsEmptiedContainers() {
         var tile = tile();
+        tile.getListOrEmpty("palette").add(state("minecraft:barrel"));
         tile.getListOrEmpty("palette").add(state("minecraft:campfire"));
-        var campfire = new CompoundTag();
-        campfire.putString("id", "minecraft:campfire");
-        campfire.put("Items", new ListTag());
         var blocks = tile.getListOrEmpty("blocks");
-        blocks.add(block(0, 1, 0, 1, campfire));
+        blocks.add(block(0, 1, 0, 1, blockEntity("minecraft:barrel", "Items", new ListTag())));
+        blocks.add(block(1, 1, 0, 2, blockEntity("minecraft:campfire", "Items", new ListTag())));
 
         var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
         assertEquals(0, report.clearedContainers());
-        assertFalse(blocks.getCompoundOrEmpty(blocks.size() - 1).getCompoundOrEmpty("nbt").contains("Items"));
+        assertEquals(Set.of(), report.clearedIds());
+        assertFalse(blocks.getCompoundOrEmpty(1).getCompoundOrEmpty("nbt").contains("Items"));
+        assertEquals(new ListTag(), blocks.getCompoundOrEmpty(2).getCompoundOrEmpty("nbt").get("Items"), "a campfire keeps its (empty) list");
+    }
+
+    /** Issue 158: decorative blocks keep their items, trimmed to the look; the block decides, not the nbt's id. */
+    @Test void decorativeBlocksKeepTheirItemsTrimmed() {
+        var tile = tile();
+        var palette = tile.getListOrEmpty("palette");
+        var blocks = tile.getListOrEmpty("blocks");
+        // Each: block, key, then what the block entity holds there.
+        var shelfItems = new ListTag();
+        var sword = slotted(stack("minecraft:diamond_sword", "minecraft:enchantments", new CompoundTag()), 0);
+        var named = new CompoundTag(); named.putString("text", "剑"); named.put("click_event", new CompoundTag());
+        sword.getCompoundOrEmpty("components").put("minecraft:custom_name", named);
+        shelfItems.add(sword);
+        var bread = slotted(stack("minecraft:bread", "minecraft:food", new CompoundTag()), 2);
+        bread.putInt("count", 64);
+        shelfItems.add(bread);
+        var bookshelfItems = new ListTag();
+        var book = slotted(stack("minecraft:enchanted_book", "minecraft:stored_enchantments", new CompoundTag()), 5);
+        book.putInt("count", 16);
+        bookshelfItems.add(book);
+        var campfireItems = new ListTag();
+        var beef = slotted(stack("minecraft:beef", "minecraft:food", new CompoundTag()), 1);
+        beef.putInt("count", 64);
+        campfireItems.add(beef);
+        var written = stack("minecraft:written_book", "minecraft:written_book_content", new CompoundTag());
+        record Kept(String block, String key, Tag held) {}
+        var cases = List.of(
+                new Kept("minecraft:oak_shelf", "Items", shelfItems),
+                new Kept("minecraft:poplar_shelf", "Items", shelfItems.copy()),
+                new Kept("minecraft:chiseled_bookshelf", "Items", bookshelfItems),
+                new Kept("minecraft:decorated_pot", "item", stack("minecraft:emerald", "minecraft:custom_data", new CompoundTag())),
+                new Kept("minecraft:campfire", "Items", campfireItems),
+                new Kept("minecraft:soul_campfire", "Items", campfireItems.copy()),
+                new Kept("minecraft:lectern", "Book", written),
+                new Kept("minecraft:jukebox", "RecordItem", stack("minecraft:music_disc_cat", "minecraft:jukebox_playable", new CompoundTag())),
+                new Kept("minecraft:suspicious_sand", "item", stack("minecraft:sniffer_egg", "minecraft:entity_data", new CompoundTag())),
+                new Kept("minecraft:suspicious_gravel", "item", stack("minecraft:diamond", "minecraft:lore", new ListTag())));
+        for (var c : cases) {
+            palette.add(state(c.block()));
+            var nbt = blockEntity(c.block(), c.key(), c.held());
+            // Loot goes even where items stay; the vanilla keys beside the items stay too.
+            nbt.putString("LootTable", "minecraft:archaeology/desert_pyramid");
+            nbt.putLong("LootTableSeed", 7);
+            nbt.putInt("Page", 3);
+            blocks.add(block(blocks.size(), 1, 0, palette.size() - 1, nbt));
+        }
+
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        assertEquals(cases.size(), report.clearedContainers(), "every loot table counts as emptied");
+        assertEquals(Set.of(), report.removedIds());
+        for (int i = 0; i < cases.size(); i++) {
+            var c = cases.get(i);
+            var nbt = blocks.getCompoundOrEmpty(i + 1).getCompoundOrEmpty("nbt");
+            assertFalse(nbt.contains("LootTable") || nbt.contains("LootTableSeed"), c.block());
+            assertEquals(3, nbt.getIntOr("Page", -1), c.block() + " keeps its own keys");
+            var held = nbt.get(c.key());
+            assertNotNull(held, c.block());
+            var stacks = held instanceof ListTag list ? list.compoundStream().toList() : List.of((CompoundTag) held);
+            assertFalse(stacks.isEmpty(), c.block());
+            for (var s : stacks) {
+                var components = s.getCompoundOrEmpty("components");
+                assertTrue(Set.of("minecraft:custom_name", "minecraft:written_book_content").containsAll(components.keySet()), c.block() + ": " + s);
+                assertFalse(components.getCompoundOrEmpty("minecraft:custom_name").contains("click_event"), c.block());
+            }
+        }
+        var shelf = blocks.getCompoundOrEmpty(1).getCompoundOrEmpty("nbt").getListOrEmpty("Items");
+        assertEquals(List.of(0, 2), shelf.compoundStream().map(s -> (int) s.getByteOr("Slot", (byte) -1)).toList(), "slots stay");
+        assertEquals(64, shelf.getCompoundOrEmpty(1).getIntOr("count", 0), "a shelf holds stacks");
+        assertEquals(1, blocks.getCompoundOrEmpty(3).getCompoundOrEmpty("nbt").getListOrEmpty("Items").getCompoundOrEmpty(0).getIntOr("count", 0),
+                "a chiseled bookshelf holds one book a slot");
+        assertEquals(1, blocks.getCompoundOrEmpty(5).getCompoundOrEmpty("nbt").getListOrEmpty("Items").getCompoundOrEmpty(0).getIntOr("count", 0),
+                "a campfire cooks one at a time");
+        var lectern = blocks.getCompoundOrEmpty(7).getCompoundOrEmpty("nbt").getCompoundOrEmpty("Book");
+        assertEquals("minecraft:written_book", lectern.getStringOr("id", ""));
+        assertEquals(Set.of("minecraft:written_book_content"), lectern.getCompoundOrEmpty("components").keySet(), "a book keeps its (cleaned) pages");
+    }
+
+    /** Issue 158: books keep their pages, cleaned like a sign's text and cut to vanilla's limits. */
+    @Test void booksKeepTheirPagesCleaned() {
+        var written = new CompoundTag();
+        written.putString("title", "一本很长很长很长很长很长很长很长很长很长很长很长很长很长的书名，超过三十二个字");
+        written.putString("author", "AnAuthorWithAVeryLongName");
+        written.putInt("generation", 9);
+        written.putBoolean("resolved", false);
+        written.putString("unknown", "x");
+        var pages = new ListTag();
+        var command = new CompoundTag(); command.putString("text", "点我");
+        var event = new CompoundTag(); event.putString("action", "run_command"); event.putString("command", "/op Mallory");
+        command.put("click_event", event);
+        pages.add(command);
+        pages.add(StringTag.valueOf("第二页"));
+        var filtered = new CompoundTag();
+        var selector = new CompoundTag(); selector.putString("selector", "@a");
+        filtered.put("raw", selector);
+        filtered.put("filtered", StringTag.valueOf("干净"));
+        pages.add(filtered);
+        pages.add(IntTag.valueOf(5));
+        pages.add(StringTag.valueOf("x".repeat(TileSanitizer.WRITTEN_PAGE_SNBT + 1)));
+        for (int i = 0; i < TileSanitizer.BOOK_PAGES; i++) pages.add(StringTag.valueOf("页" + i));
+        written.put("pages", pages);
+        var writable = new CompoundTag();
+        var drafts = new ListTag();
+        drafts.add(StringTag.valueOf("草稿"));
+        drafts.add(StringTag.valueOf("y".repeat(2000)));
+        var draftFiltered = new CompoundTag(); draftFiltered.putString("raw", "原文"); draftFiltered.putString("filtered", "过滤");
+        drafts.add(draftFiltered);
+        drafts.add(new CompoundTag());
+        writable.put("pages", drafts);
+
+        var tile = tile();
+        var entities = new ListTag();
+        var frame = entityNbt("minecraft:item_frame");
+        frame.put("Item", stack("minecraft:written_book", "minecraft:written_book_content", written));
+        entities.add(entity(frame));
+        var stand = entityNbt("minecraft:armor_stand");
+        var equipment = new CompoundTag();
+        equipment.put("mainhand", stack("minecraft:writable_book", "minecraft:writable_book_content", writable));
+        stand.put("equipment", equipment);
+        entities.add(entity(stand));
+        tile.put("entities", entities);
+
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        var book = entities.getCompoundOrEmpty(0).getCompoundOrEmpty("nbt").getCompoundOrEmpty("Item").getCompoundOrEmpty("components")
+                .getCompoundOrEmpty("minecraft:written_book_content");
+        assertEquals(Set.of("title", "author", "generation", "pages", "resolved"), book.keySet());
+        assertEquals(32, book.getStringOr("title", "").length());
+        assertEquals("AnAuthorWithAVer", book.getStringOr("author", ""));
+        assertEquals(3, book.getIntOr("generation", -1));
+        assertTrue(book.getBooleanOr("resolved", false), "never resolved again");
+        var kept = book.getListOrEmpty("pages");
+        assertEquals(TileSanitizer.BOOK_PAGES, kept.size(), "the int page and the oversized page go; the rest are cut at 100");
+        assertEquals("点我", kept.getCompoundOrEmpty(0).getStringOr("text", ""));
+        assertFalse(kept.getCompoundOrEmpty(0).contains("click_event"));
+        assertEquals(StringTag.valueOf("第二页"), kept.get(1), "a plain page stays as it is");
+        assertEquals(StringTag.valueOf(""), kept.getCompoundOrEmpty(2).get("raw"), "raw and filtered are both cleaned");
+        assertEquals(StringTag.valueOf("干净"), kept.getCompoundOrEmpty(2).get("filtered"));
+        assertEquals(StringTag.valueOf("页0"), kept.get(3));
+        assertEquals(2, report.strippedTexts(), "the click event and the selector");
+
+        var quill = entities.getCompoundOrEmpty(1).getCompoundOrEmpty("nbt").getCompoundOrEmpty("equipment").getCompoundOrEmpty("mainhand")
+                .getCompoundOrEmpty("components").getCompoundOrEmpty("minecraft:writable_book_content").getListOrEmpty("pages");
+        assertEquals(3, quill.size(), "the page that is no text goes");
+        assertEquals(StringTag.valueOf("草稿"), quill.get(0));
+        assertEquals(TileSanitizer.WRITABLE_PAGE, quill.getString(1).orElse("").length());
+        assertEquals(draftFiltered, quill.get(2));
+    }
+
+    @Test void installedCampfiresStopCooking() {
+        for (var mode : SanitizeMode.values()) {
+            var tile = tile();
+            tile.getListOrEmpty("palette").add(state("minecraft:campfire"));
+            var blocks = tile.getListOrEmpty("blocks");
+            var food = new ListTag();
+            food.add(slotted(stack("minecraft:beef", "minecraft:lore", new ListTag()), 0));
+            var lit = blockEntity("minecraft:campfire", "Items", food);
+            lit.putIntArray("CookingTimes", new int[] {500, 0, 0, 0});
+            lit.putIntArray("CookingTotalTimes", new int[] {600, 0, 0, 0});
+            blocks.add(block(0, 1, 0, 1, lit));
+            blocks.add(block(1, 1, 0, 1, blockEntity("minecraft:campfire", "Items", new ListTag())));
+            TileSanitizer.sanitize(tile, mode);
+            var nbt = blocks.getCompoundOrEmpty(1).getCompoundOrEmpty("nbt");
+            if (mode == SanitizeMode.INSTALL) {
+                assertArrayEquals(new int[4], nbt.getIntArray("CookingTimes").orElseThrow());
+                int max = Integer.MAX_VALUE;
+                assertArrayEquals(new int[] {max, max, max, max}, nbt.getIntArray("CookingTotalTimes").orElseThrow());
+            } else {
+                assertArrayEquals(new int[] {500, 0, 0, 0}, nbt.getIntArray("CookingTimes").orElseThrow(), "drafts cook as vanilla does");
+            }
+            assertFalse(blocks.getCompoundOrEmpty(2).getCompoundOrEmpty("nbt").contains("CookingTotalTimes"), mode + ": nothing on it, nothing to stop");
+        }
+    }
+
+    /** Issue 158: a boat stays tied only to a fence of its own tile, every palette agreeing. */
+    @Test void boatsStayTiedToFencesOfTheirTile() {
+        var tile = tile();
+        tile.remove("palette");
+        var first = new ListTag(); first.add(state("minecraft:stone")); first.add(state("minecraft:oak_fence"));
+        first.add(state("minecraft:nether_brick_fence")); first.add(state("minecraft:oak_fence"));
+        var second = new ListTag(); second.add(state("minecraft:stone")); second.add(state("minecraft:oak_fence"));
+        second.add(state("minecraft:nether_brick_fence")); second.add(state("minecraft:stone"));
+        var all = new ListTag(); all.add(first); all.add(second);
+        tile.put("palettes", all);
+        var blocks = tile.getListOrEmpty("blocks");
+        blocks.add(block(5, 1, 5, 1, null));
+        blocks.add(block(6, 1, 5, 2, null));
+        blocks.add(block(7, 1, 5, 3, null));
+        record Tie(String id, Tag leash, boolean kept) {}
+        var uuid = new CompoundTag(); uuid.put("UUID", new net.minecraft.nbt.IntArrayTag(new int[] {1, 2, 3, 4}));
+        var ties = List.of(
+                new Tie("minecraft:oak_boat", new net.minecraft.nbt.IntArrayTag(new int[] {5, 1, 5}), true),
+                new Tie("minecraft:bamboo_chest_raft", new net.minecraft.nbt.IntArrayTag(new int[] {6, 1, 5}), true),
+                new Tie("minecraft:oak_boat", new net.minecraft.nbt.IntArrayTag(new int[] {7, 1, 5}), false),
+                new Tie("minecraft:oak_boat", new net.minecraft.nbt.IntArrayTag(new int[] {1, 2, 3}), false),
+                new Tie("minecraft:oak_boat", new net.minecraft.nbt.IntArrayTag(new int[] {53, 1, 5}), false),
+                new Tie("minecraft:oak_boat", ints(5, 1, 5), false),
+                new Tie("minecraft:oak_boat", uuid, false),
+                new Tie("minecraft:mannequin", new net.minecraft.nbt.IntArrayTag(new int[] {5, 1, 5}), false));
+        var entities = new ListTag();
+        for (var t : ties) {
+            var nbt = entityNbt(t.id());
+            nbt.put("leash", t.leash());
+            entities.add(entity(nbt));
+        }
+        // A rider follows the same rule.
+        var rider = entityNbt("minecraft:spruce_boat");
+        rider.put("leash", new net.minecraft.nbt.IntArrayTag(new int[] {5, 1, 5}));
+        var carrier = entityNbt("minecraft:minecart");
+        carrier.put("Passengers", list(rider));
+        entities.add(entity(carrier));
+        tile.put("entities", entities);
+
+        TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        for (int i = 0; i < ties.size(); i++)
+            assertEquals(ties.get(i).kept(), entities.getCompoundOrEmpty(i).getCompoundOrEmpty("nbt").contains("leash"), "tie " + i + ": " + ties.get(i));
+        assertTrue(entities.getCompoundOrEmpty(ties.size()).getCompoundOrEmpty("nbt").getListOrEmpty("Passengers").getCompoundOrEmpty(0).contains("leash"));
+    }
+
+    /** A chest whose nbt claims to be a shelf is still a chest when placed. */
+    @Test void realContainersAreEmptiedWhateverTheirNbtSays() {
+        var tile = tile();
+        var palette = tile.getListOrEmpty("palette");
+        var blocks = tile.getListOrEmpty("blocks");
+        var containers = List.of("minecraft:chest", "minecraft:trapped_chest", "minecraft:barrel", "minecraft:red_shulker_box",
+                "minecraft:hopper", "minecraft:furnace", "minecraft:blast_furnace", "minecraft:smoker", "minecraft:dispenser",
+                "minecraft:dropper", "minecraft:brewing_stand", "minecraft:crafter", "examplemod:strange_box");
+        for (var name : containers) {
+            palette.add(state(name));
+            var items = new ListTag();
+            items.add(slotted(stack("minecraft:diamond", "minecraft:lore", new ListTag()), 0));
+            blocks.add(block(blocks.size(), 1, 0, palette.size() - 1, blockEntity("minecraft:shelf", "Items", items)));
+        }
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        assertEquals(containers.size(), report.clearedContainers());
+        assertEquals(Set.copyOf(containers), report.clearedIds());
+        for (int i = 1; i < blocks.size(); i++) assertFalse(blocks.getCompoundOrEmpty(i).getCompoundOrEmpty("nbt").contains("Items"), containers.get(i - 1));
+    }
+
+    /** Placing picks one of several palettes at random: a shelf in one must not let a chest in another keep its items. */
+    @Test void palettesThatDisagreeKeepNoItems() {
+        var tile = tile();
+        tile.remove("palette");
+        var shelves = new ListTag(); shelves.add(state("minecraft:stone")); shelves.add(state("minecraft:oak_shelf")); shelves.add(state("minecraft:oak_shelf"));
+        var chests = new ListTag(); chests.add(state("minecraft:stone")); chests.add(state("minecraft:chest")); chests.add(state("minecraft:oak_shelf"));
+        var all = new ListTag(); all.add(shelves); all.add(chests);
+        tile.put("palettes", all);
+        var blocks = tile.getListOrEmpty("blocks");
+        for (int state : new int[] {1, 2}) {
+            var items = new ListTag();
+            items.add(slotted(stack("minecraft:diamond", "minecraft:lore", new ListTag()), 0));
+            blocks.add(block(state, 1, 0, state, blockEntity("minecraft:shelf", "Items", items)));
+        }
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        assertFalse(blocks.getCompoundOrEmpty(1).getCompoundOrEmpty("nbt").contains("Items"), "shelf or chest: emptied");
+        assertEquals(1, blocks.getCompoundOrEmpty(2).getCompoundOrEmpty("nbt").getListOrEmpty("Items").size(), "a shelf in every palette keeps its items");
+        assertEquals(1, report.clearedContainers());
+    }
+
+    @Test void publishingNamesWhatInstallingEmpties() {
+        var tile = tile();
+        var palette = tile.getListOrEmpty("palette");
+        palette.add(state("minecraft:chest"));
+        palette.add(state("minecraft:barrel"));
+        palette.add(state("minecraft:oak_shelf"));
+        var full = new ListTag();
+        full.add(slotted(stack("minecraft:diamond", "minecraft:lore", new ListTag()), 0));
+        var blocks = tile.getListOrEmpty("blocks");
+        blocks.add(block(0, 1, 0, 1, blockEntity("minecraft:chest", "Items", full)));
+        blocks.add(block(1, 1, 0, 1, blockEntity("minecraft:chest", "Items", full.copy())));
+        blocks.add(block(2, 1, 0, 2, blockEntity("minecraft:barrel", "Items", new ListTag())));
+        blocks.add(block(3, 1, 0, 3, blockEntity("minecraft:shelf", "Items", full.copy())));
+        var entities = new ListTag();
+        var boat = entityNbt("minecraft:oak_chest_boat");
+        boat.put("Items", full.copy());
+        entities.add(entity(boat));
+        entities.add(entity(entityNbt("minecraft:chest_minecart")));
+        entities.add(entity(entityNbt("minecraft:tnt_minecart")));
+        tile.put("entities", entities);
+
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        assertEquals(List.of("安装时将被移除：minecraft:tnt_minecart", "安装时将清空 3 个容器的物品：minecraft:chest、minecraft:oak_chest_boat"),
+                report.installWarnings(), "the empty barrel, the empty minecart and the shelf are not named");
+        assertEquals(List.of(), SanitizeReport.EMPTY.installWarnings());
     }
 
     @Test void onlyDecorationEntitiesSurviveWithTrimmedItems() {
@@ -219,11 +502,11 @@ final class TileSanitizerTest {
         tile.put("entities", entities);
 
         var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
-        assertEquals(2, report.removedEntities());
-        assertTrue(report.removedIds().containsAll(Set.of("minecraft:zombie", "minecraft:command_block_minecart")));
+        assertEquals(3, report.removedEntities(), "the zombie, the minecart and the creeper riding the stand");
+        assertEquals(Set.of("minecraft:zombie", "minecraft:command_block_minecart", "minecraft:creeper"), report.removedIds());
         assertEquals(3, entities.size());
         var s = entities.getCompoundOrEmpty(0).getCompoundOrEmpty("nbt");
-        assertFalse(s.contains("Passengers"));
+        assertFalse(s.contains("Passengers"), "no rider left, no empty list");
         var head = s.getCompoundOrEmpty("equipment").getCompoundOrEmpty("head");
         assertEquals(Set.of("id", "count", "components"), head.keySet());
         assertTrue(head.getCompoundOrEmpty("components").contains("minecraft:profile"));
@@ -299,6 +582,165 @@ final class TileSanitizerTest {
         }
     }
 
+    /** Issue 158: decorations and vehicles that only look the part stay; minecarts that act and end crystals go. */
+    @Test void decorativeEntitiesAndQuietVehiclesStay() {
+        var kept = new ArrayList<>(List.of("minecraft:cushion", "minecraft:mannequin", "minecraft:minecart",
+                "minecraft:chest_minecart", "minecraft:bamboo_raft", "minecraft:bamboo_chest_raft"));
+        for (var wood : List.of("acacia", "birch", "cherry", "dark_oak", "jungle", "mangrove", "oak", "pale_oak", "poplar", "spruce")) {
+            kept.add("minecraft:" + wood + "_boat");
+            kept.add("minecraft:" + wood + "_chest_boat");
+        }
+        // A leash knot is never saved by vanilla (noSave): one in a pack was crafted by hand.
+        var refused = List.of("minecraft:tnt_minecart", "minecraft:hopper_minecart", "minecraft:furnace_minecart",
+                "minecraft:spawner_minecart", "minecraft:command_block_minecart", "minecraft:end_crystal", "minecraft:leash_knot");
+        var tile = tile();
+        var entities = new ListTag();
+        for (var id : kept) entities.add(entity(entityNbt(id)));
+        for (var id : refused) entities.add(entity(entityNbt(id)));
+        tile.put("entities", entities);
+
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        assertEquals(kept, entities.compoundStream().map(e -> e.getCompoundOrEmpty("nbt").getStringOr("id", "")).toList());
+        assertEquals(Set.copyOf(refused), report.removedIds());
+        assertEquals(refused.size(), report.removedEntities());
+    }
+
+    @Test void chestVehiclesAreEmptiedAndLeashesUntied() {
+        var tile = tile();
+        var entities = new ListTag();
+        for (var id : List.of("minecraft:oak_chest_boat", "minecraft:bamboo_chest_raft", "minecraft:chest_minecart")) {
+            var vehicle = entityNbt(id);
+            var items = new ListTag();
+            items.add(slotted(stack("minecraft:diamond_block", "minecraft:lore", new ListTag()), 3));
+            vehicle.put("Items", items);
+            vehicle.putString("LootTable", "minecraft:chests/buried_treasure");
+            vehicle.putLong("LootTableSeed", 9);
+            vehicle.put("leash", ints(5, 64, 5));
+            entities.add(entity(vehicle));
+        }
+        var loot = entityNbt("minecraft:spruce_chest_boat");
+        loot.putString("LootTable", "minecraft:chests/buried_treasure");
+        entities.add(entity(loot));
+        var empty = entityNbt("minecraft:birch_chest_boat");
+        empty.put("Items", new ListTag());
+        entities.add(entity(empty));
+        tile.put("entities", entities);
+
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        assertEquals(5, entities.size(), "emptied, not removed");
+        for (int i = 0; i < 5; i++) assertEquals(Set.of("id"), entities.getCompoundOrEmpty(i).getCompoundOrEmpty("nbt").keySet());
+        assertEquals(4, report.clearedContainers(), "the empty boat is not counted");
+        assertEquals(Set.of("minecraft:oak_chest_boat", "minecraft:bamboo_chest_raft", "minecraft:chest_minecart", "minecraft:spruce_chest_boat"),
+                report.clearedIds());
+        assertEquals(Set.of(), report.removedIds());
+    }
+
+    /** A mannequin keeps its skin and pose; its label and gear are cleaned like a sign's text and an armor stand's gear. */
+    @Test void mannequinsKeepTheirLookAndLoseTheRest() {
+        var tile = tile();
+        var mannequin = entityNbt("minecraft:mannequin");
+        var profile = new CompoundTag(); profile.putString("name", "Notch");
+        mannequin.put("profile", profile);
+        mannequin.putString("pose", "crouching");
+        mannequin.putString("main_hand", "left");
+        mannequin.putBoolean("immovable", true);
+        var description = new CompoundTag(); description.putString("text", "门卫"); description.put("click_event", new CompoundTag());
+        mannequin.put("description", description);
+        var equipment = new CompoundTag();
+        equipment.put("chest", stack("minecraft:leather_chestplate", "minecraft:dyed_color", IntTag.valueOf(0xff0000)));
+        equipment.put("mainhand", stack("minecraft:bow", "minecraft:enchantments", new CompoundTag()));
+        mannequin.put("equipment", equipment);
+        var entities = new ListTag();
+        entities.add(entity(mannequin));
+        tile.put("entities", entities);
+
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        var m = entities.getCompoundOrEmpty(0).getCompoundOrEmpty("nbt");
+        assertEquals(profile, m.get("profile"));
+        assertEquals("crouching", m.getStringOr("pose", ""));
+        assertTrue(m.getBooleanOr("immovable", false));
+        assertEquals("门卫", m.getCompoundOrEmpty("description").getStringOr("text", ""));
+        assertFalse(m.getCompoundOrEmpty("description").contains("click_event"));
+        assertEquals(1, report.strippedTexts());
+        var gear = m.getCompoundOrEmpty("equipment");
+        assertEquals(Set.of("minecraft:dyed_color"), gear.getCompoundOrEmpty("chest").getCompoundOrEmpty("components").keySet());
+        assertFalse(gear.getCompoundOrEmpty("mainhand").contains("components"));
+    }
+
+    /** Issue 158: riders stay when both sides are allowed; a rider that goes takes its own riders along. */
+    @Test void ridersStayWhenAllowed() {
+        for (var mode : SanitizeMode.values()) {
+            var tile = tile();
+            var entities = new ListTag();
+            // A mannequin on a cushion, a text display on its head; the cushion's UUID is the template's to drop.
+            var cushion = entityNbt("minecraft:cushion");
+            cushion.put("UUID", ints(1, 2, 3, 4));
+            var mannequin = entityNbt("minecraft:mannequin");
+            mannequin.put("UUID", ints(5, 6, 7, 8));
+            var label = entityNbt("minecraft:text_display");
+            var text = new CompoundTag(); text.putString("selector", "@a");
+            label.put("text", text);
+            mannequin.put("Passengers", list(label));
+            cushion.put("Passengers", list(mannequin));
+            entities.add(entity(cushion));
+            // A boat carrying a zombie that carries an armor stand, a painting, a marker and a second stand.
+            var boat = entityNbt("minecraft:oak_boat");
+            var zombie = entityNbt("minecraft:zombie");
+            zombie.put("Passengers", list(entityNbt("minecraft:armor_stand")));
+            var marker = entityNbt("minecraft:armor_stand");
+            marker.put("Tags", strings("hardrush.marker", "hardrush.fn.assembly"));
+            var noId = new CompoundTag(); noId.putString("CustomName", "?");
+            boat.put("Passengers", list(zombie, entityNbt("minecraft:painting"), marker, entityNbt("minecraft:armor_stand"), noId));
+            entities.add(entity(boat));
+            tile.put("entities", entities);
+            assertDoesNotThrow(() -> TileSanitizer.checkTotals(List.of(tile)));
+
+            var report = TileSanitizer.sanitize(tile, mode);
+            var c = entities.getCompoundOrEmpty(0).getCompoundOrEmpty("nbt");
+            assertTrue(c.contains("UUID"), mode.name());
+            var m = c.getListOrEmpty("Passengers").getCompoundOrEmpty(0);
+            assertEquals("minecraft:mannequin", m.getStringOr("id", ""), mode.name());
+            assertFalse(m.contains("UUID"), "a rider's UUID goes: nothing else would drop it");
+            var l = m.getListOrEmpty("Passengers").getCompoundOrEmpty(0);
+            assertEquals(StringTag.valueOf(""), l.get("text"), "riders are cleaned too");
+
+            var riders = entities.getCompoundOrEmpty(1).getCompoundOrEmpty("nbt").getListOrEmpty("Passengers");
+            var ids = riders.compoundStream().map(r -> r.getStringOr("id", "")).toList();
+            var stand = List.of("minecraft:armor_stand");
+            assertEquals(mode == SanitizeMode.INSTALL ? stand : List.of("minecraft:armor_stand", "minecraft:armor_stand"), ids, mode.name());
+            assertEquals(Set.of("minecraft:zombie", "minecraft:painting"), report.removedIds(), mode.name());
+            // Zombie and its stand, the painting, the rider with no id, and on install the marker.
+            assertEquals(mode == SanitizeMode.INSTALL ? 5 : 4, report.removedEntities(), mode.name());
+        }
+    }
+
+    @Test void ridersCountTowardsTheEntityCap() {
+        var tile = tile();
+        var entities = new ListTag();
+        for (int i = 0; i < TileSanitizer.MAX_ENTITIES / 2; i++) {
+            var boat = entityNbt("minecraft:oak_boat");
+            boat.put("Passengers", list(entityNbt("minecraft:armor_stand")));
+            entities.add(entity(boat));
+        }
+        tile.put("entities", entities);
+        assertDoesNotThrow(() -> TileSanitizer.checkTotals(List.of(tile)));
+        entities.getCompoundOrEmpty(0).getCompoundOrEmpty("nbt").getListOrEmpty("Passengers").getCompoundOrEmpty(0)
+                .put("Passengers", list(entityNbt("minecraft:item_display")));
+        assertTrue(assertThrows(PackException.class, () -> TileSanitizer.checkTotals(List.of(tile))).getMessage().contains("实体太多"));
+    }
+
+    /** An entity with no id cannot be spawned: a passenger an older build captured apart from its vehicle. */
+    @Test void entitiesWithoutAnIdGoQuietly() {
+        var tile = tile();
+        var entities = new ListTag();
+        entities.add(entity(new CompoundTag()));
+        tile.put("entities", entities);
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        assertEquals(0, entities.size());
+        assertEquals(1, report.removedEntities());
+        assertEquals(Set.of(), report.removedIds());
+    }
+
     @Test void contentOutsideTheTileIsDropped() {
         var tile = tile();
         tile.put("size", ints(4096, -3, 48));
@@ -364,6 +806,21 @@ final class TileSanitizerTest {
         components.put("minecraft:lore", new ListTag());
         stack.put("components", components);
         return stack;
+    }
+    private static CompoundTag slotted(CompoundTag stack, int slot) {
+        stack.putByte("Slot", (byte) slot);
+        return stack;
+    }
+    private static CompoundTag blockEntity(String id, String key, Tag held) {
+        var nbt = new CompoundTag();
+        nbt.putString("id", id);
+        nbt.put(key, held);
+        return nbt;
+    }
+    private static ListTag list(CompoundTag... elements) {
+        var list = new ListTag();
+        list.addAll(List.of(elements));
+        return list;
     }
     private static ListTag copyList(ListTag list) {
         var out = new ArrayList<Tag>();
