@@ -36,6 +36,14 @@ public final class MonsterSkin {
     private static final Map<String, Property> SKINS = loadSkins();
     private static final Map<UUID, Boolean> RESTORE_PENDING = new ConcurrentHashMap<>();
     private static final java.util.Set<UUID> OVERRIDDEN = ConcurrentHashMap.newKeySet();
+    /**
+     * The skin each player's own client shows its own player in, by the kind {@link #refresh} last rebuilt it with or the
+     * kind its own entry was delivered with ({@link #noteDelivered}); absent while that is the authenticated one. Not
+     * {@link #OVERRIDDEN}: that also holds a player whose own client has not been given the skin yet, so that clearing
+     * gives the authenticated one back regardless ({@link #showToOthers}). A real respawn or dimension change rebuilds the
+     * client's player from the entry it holds, so it keeps the skin recorded here.
+     */
+    private static final Map<UUID, String> SELF_SHOWN = new ConcurrentHashMap<>();
     private static final ThreadLocal<Batch> BATCH = new ThreadLocal<>();
 
     private MonsterSkin() {}
@@ -66,9 +74,16 @@ public final class MonsterSkin {
     static void onDisconnect(ServerPlayer player) {
         RESTORE_PENDING.remove(player.getUUID());
         OVERRIDDEN.remove(player.getUUID());
+        SELF_SHOWN.remove(player.getUUID());
     }
     static void onJoin(ServerPlayer player) { RESTORE_PENDING.remove(player.getUUID()); }
-    static void stop() { RESTORE_PENDING.clear(); OVERRIDDEN.clear(); }
+    static void stop() { RESTORE_PENDING.clear(); OVERRIDDEN.clear(); SELF_SHOWN.clear(); }
+
+    /** {@code player}'s profile as its own client shows its own player: in the skin recorded in {@link #SELF_SHOWN}. */
+    static GameProfile selfView(ServerPlayer player) {
+        String kind = SELF_SHOWN.get(player.getUUID());
+        return kind == null ? player.getGameProfile() : withSkin(player.getGameProfile(), kind);
+    }
     static void tick(MinecraftServer server) {
         for (UUID uuid : RESTORE_PENDING.keySet()) {
             ServerPlayer player = server.getPlayerList().getPlayer(uuid);
@@ -104,8 +119,8 @@ public final class MonsterSkin {
 
     /**
      * {@code recipient}'s client is being sent {@code packet}, rewritten by {@link #rewrite}: when it lists the recipient's
-     * own entry while the recipient is disguised, that client now shows the monster skin on its own player, which
-     * {@link #restore} must undo.
+     * own entry while the recipient is disguised, that client now shows the monster skin on its own player (as on a
+     * reconnect, where the client builds its own player from that entry), which {@link #restore} must undo.
      */
     static void noteDelivered(ServerPlayer recipient, Packet<?> packet, Function<UUID, String> kindOf) {
         if (packet instanceof ClientboundBundlePacket bundle) {
@@ -115,8 +130,10 @@ public final class MonsterSkin {
         if (!(packet instanceof ClientboundPlayerInfoUpdatePacket info)
                 || !info.actions().contains(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER)) return;
         for (var entry : info.entries()) {
-            if (entry.profileId().equals(recipient.getUUID()) && kindOf.apply(entry.profileId()) != null) {
+            String kind = entry.profileId().equals(recipient.getUUID()) ? kindOf.apply(entry.profileId()) : null;
+            if (kind != null) {
                 OVERRIDDEN.add(recipient.getUUID());
+                SELF_SHOWN.put(recipient.getUUID(), kind);
                 return;
             }
         }
@@ -197,6 +214,8 @@ public final class MonsterSkin {
         // render tick cannot send slot zero before the authoritative slot arrives.
         MonsterDisguise.sendRaw(player, new ClientboundBundlePacket(batch.packets));
         dev.hardrush.monster.MonsterMining.refreshInput(player);
+        if (kind == null) SELF_SHOWN.remove(player.getUUID());
+        else SELF_SHOWN.put(player.getUUID(), kind);
         MonsterDisguise.selfSkinRefreshed(player);
     }
 

@@ -33,7 +33,10 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityTypes;
 
 /**
@@ -129,6 +132,49 @@ public final class ReplayCompatScenario {
                     test.assertTrue(recorder.resume(), "The recording resumes in a new chunk");
                     assertCreatedOnceWith(test, profiles, authenticated, "a chunk after turning human, authenticated");
                     RecordedLocalPlayers.forget(recorder);
+                    RecordedPackets.forget(recorder);
+                    recorder.stop(false).whenComplete((length, failure) -> delete(directory, removed));
+                })
+                .thenWaitUntil(() -> test.assertTrue(removed.get(), "The stopped recording is removed"))
+                .thenSucceed();
+    }
+
+    /**
+     * Issue #154: the filmed player created anew after a skin refresh mid-chunk keeps its active effects, which the
+     * refresh sent its client before the old player was removed from the footage.
+     */
+    public static void refilmedPlayerKeepsItsEffects(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        test.assertTrue(ReplayMixinPlugin.active(), "The compatibility layer is active beside the locked ServerReplay");
+        var filmed = TestClient.mockPlayer(test);
+        filmed.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, 1200));
+        MonsterDisguise.apply(filmed, "creeper");
+        MonsterDisguise.tick(server);
+        Path directory = server.getServerDirectory().resolve("replay-compat").resolve(UUID.randomUUID().toString());
+        var recorder = ReplayPlayerRecorders.create(filmed, directory, ReplayFormat.Flashback, SimpleRecorderSettings.Companion.getDEFAULT());
+        var written = RecordedPackets.watch(recorder);
+        var removed = new AtomicBoolean();
+        TestTeardown.atEnd(test, () -> {
+            RecordedPackets.forget(recorder);
+            MonsterDisguise.clear(filmed);
+            if (!recorder.getStopped()) recorder.stop(false).whenComplete((length, failure) -> delete(directory, removed));
+        });
+        test.startSequence()
+                .thenExecute(() -> {
+                    test.assertTrue(recorder.start(ReplayRecorder.StartingMode.Start), "The recorder starts with its first snapshot");
+                    written.clear();
+                    // Charged mid-chunk: the owner's client is rebuilt in the charged skin, and so is the filmed player.
+                    MonsterDisguise.setCreeperState(filmed, -1, true);
+                    MonsterDisguise.tick(server);
+                    int removedAt = -1;
+                    for (int i = 0; i < written.size(); i++) {
+                        if (written.get(i) instanceof ClientboundRemoveEntitiesPacket remove && remove.entityIds().contains(filmed.getId())) removedAt = i;
+                    }
+                    test.assertTrue(removedAt >= 0, "The filmed player is removed and created anew");
+                    test.assertTrue(written.subList(removedAt + 1, written.size()).stream().anyMatch(packet ->
+                            packet instanceof ClientboundUpdateMobEffectPacket effect && effect.getEntityId() == filmed.getId()
+                                    && effect.getEffect().equals(MobEffects.NIGHT_VISION)),
+                            "The filmed player created anew is given its night vision again");
                     RecordedPackets.forget(recorder);
                     recorder.stop(false).whenComplete((length, failure) -> delete(directory, removed));
                 })

@@ -1,12 +1,16 @@
 package dev.hardrush.gametest;
 
 import com.mojang.datafixers.util.Pair;
+import com.mojang.authlib.GameProfile;
 import dev.hardrush.disguise.MonsterDisguise;
+import dev.hardrush.disguise.MonsterSkin;
+import dev.hardrush.disguise.mixin.SharedFlagsAccessor;
 import dev.hardrush.view.ObserverView;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
@@ -17,7 +21,10 @@ import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
@@ -96,6 +103,104 @@ public final class MonsterObserverViewGameTest {
         }
         test.succeed();
     }
+
+    /**
+     * A rewrite for one observer (a replay's snapshot, a new tracker's pairing) brings the disguise's cached metadata up
+     * to date; the end-of-tick broadcast must still tell every other tracker what changed.
+     */
+    @GameTest(maxTicks = 400)
+    public void aRewriteForOneObserverKeepsTheUpdateFromTheOthers(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        var owner = TestClient.mockPlayer(test);
+        var other = TestClient.mockPlayer(test);
+        var client = TestClient.named(server, "Watcher");
+        var watcher = client.place(test);
+        TestTeardown.atEnd(test, () -> MonsterDisguise.clear(owner));
+        MonsterDisguise.apply(owner, "zombie");
+        MonsterDisguise.tick(server);
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(client.sawEntity(owner) && PlayerLookup.tracking(owner).contains(watcher),
+                        "The watcher tracks the disguised owner"))
+                .thenExecute(() -> {
+                    // Within one step: vanilla's tracker gets no chance to send the sneak itself.
+                    owner.setShiftKeyDown(true);
+                    ObserverView.rewrite(other, new ClientboundSetEntityDataPacket(owner.getId(), owner.getEntityData().getNonDefaultValues()));
+                    client.clearPackets();
+                    MonsterDisguise.tick(server);
+                    var flags = SharedFlagsAccessor.hardrush$sharedFlags().id();
+                    test.assertTrue(client.packets(ClientboundSetEntityDataPacket.class).stream().anyMatch(data -> data.id() == owner.getId()
+                            && data.packedItems().stream().anyMatch(value -> value.id() == flags && ((Byte) value.value() & 2) != 0)),
+                            "The watcher is sent the disguised owner sneaking although another observer's rewrite came first");
+                })
+                // Settled: sneaking also changes the pose, which the player's own tick follows up on.
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    client.clearPackets();
+                    // A change vanilla's tracker sends every tracker before the disguise's end-of-tick broadcast, as it
+                    // does for what changes while the level ticks (damage, fire): each tracker is shown the disguised
+                    // owner's metadata already, so the disguise never sends it again.
+                    owner.setGlowingTag(true);
+                    test.getLevel().getChunkSource().sendToTrackingPlayers(owner,
+                            new ClientboundSetEntityDataPacket(owner.getId(), owner.getEntityData().packDirty()));
+                    MonsterDisguise.tick(server);
+                    owner.setGlowingTag(false);
+                    test.assertValueEqual(client.packets(ClientboundSetEntityDataPacket.class).stream()
+                            .filter(data -> data.id() == owner.getId()).count(), 1L,
+                            "The watcher is sent vanilla's update of the disguised owner once, never repeated by the disguise");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * The owner's own view (what a replay creates the filmed player in) is the skin its client was last given, not the
+     * one it is due: a refresh waiting for a safe point leaves the earlier skin on, for a new form and for a clear alike.
+     */
+    @GameTest(maxTicks = 200)
+    public void theOwnersOwnViewIsTheSkinItsClientWears(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        var owner = TestClient.mockPlayer(test);
+        var authenticated = textures(owner.getGameProfile());
+        var chest = new SimpleMenuProvider((id, inventory, player) -> ChestMenu.threeRows(id, inventory), Component.literal("Chest"));
+        try {
+            MonsterDisguise.apply(owner, "creeper");
+            MonsterDisguise.tick(server);
+            assertOwnView(test, owner, skin("creeper"), "once the creeper skin is refreshed onto the owner's client");
+
+            owner.openMenu(chest);
+            MonsterDisguise.setCreeperState(owner, -1, true);
+            MonsterDisguise.tick(server);
+            test.assertTrue(MonsterDisguise.skinRefreshPending(owner), "An open container holds the charged skin's refresh back");
+            assertOwnView(test, owner, skin("creeper"), "while the charged skin waits for a safe point");
+            owner.closeContainer();
+            MonsterDisguise.tick(server);
+            test.assertFalse(MonsterDisguise.skinRefreshPending(owner), "The charged skin is refreshed once the container is closed");
+            assertOwnView(test, owner, skin("creeper_charged"), "once the charged skin is refreshed");
+
+            owner.openMenu(chest);
+            MonsterDisguise.clear(owner);
+            assertOwnView(test, owner, skin("creeper_charged"), "while giving the authenticated skin back waits for a safe point");
+            owner.closeContainer();
+            MonsterDisguise.tick(server);
+            assertOwnView(test, owner, authenticated, "once the authenticated skin is given back");
+        } finally {
+            owner.closeContainer();
+            MonsterDisguise.clear(owner);
+        }
+        test.succeed();
+    }
+
+    private static void assertOwnView(GameTestHelper test, ServerPlayer owner, String expected, String when) {
+        var shown = textures(MonsterDisguise.selfViewProfile(owner));
+        test.assertTrue(Objects.equals(shown, expected), "The owner's own view " + when + ": expected " + expected + ", got " + shown);
+    }
+
+    /** The texture value {@code profile} carries, or null when it has none. */
+    private static String textures(GameProfile profile) {
+        var textures = profile.properties().get("textures");
+        return textures.isEmpty() ? null : textures.iterator().next().value();
+    }
+
+    private static String skin(String kind) { return textures(MonsterSkin.head(kind).partialProfile()); }
 
     /** Every kind of packet the disguise rewrites, alone and in one bundle, plus the TAB list's player info. */
     private static List<Packet<?>> packets(ServerPlayer owner, ServerPlayer observer) {

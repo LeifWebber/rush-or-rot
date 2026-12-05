@@ -22,6 +22,12 @@ public final class ReplayCompatGameTest {
     }
 
     @GameTest(maxTicks = 400)
+    public void refilmedPlayerKeepsItsEffects(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
+        ReplayCompatScenario.refilmedPlayerKeepsItsEffects(test);
+    }
+
+    @GameTest(maxTicks = 400)
     public void disguisedPlayersAreNamedOnlyInTheFootage(GameTestHelper test) {
         if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
         ReplayCompatScenario.disguisedPlayersAreNamedOnlyInTheFootage(test);

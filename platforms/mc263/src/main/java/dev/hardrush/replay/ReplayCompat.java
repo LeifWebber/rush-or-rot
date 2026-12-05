@@ -8,6 +8,8 @@ import dev.hardrush.view.ObserverView;
 import java.util.ArrayList;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import net.casual.arcade.replay.io.ReplayFormat;
 import net.casual.arcade.replay.recorder.ReplayRecorder;
 import net.casual.arcade.replay.recorder.player.ReplayPlayerRecorder;
@@ -16,6 +18,7 @@ import net.casual.arcade.utils.entity.EntityUtilsKt;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
@@ -36,19 +39,17 @@ import org.slf4j.LoggerFactory;
  */
 public final class ReplayCompat {
     private static final Logger LOGGER = LoggerFactory.getLogger("HardRush");
+    /** At most one failure of the recording hooks is logged per this interval: a recorder writes thousands of packets a second. */
+    private static final long FAILURE_LOG_INTERVAL = TimeUnit.MINUTES.toNanos(1);
+    private static final AtomicLong NEXT_FAILURE_LOG = new AtomicLong(System.nanoTime());
+    private static final AtomicLong UNLOGGED_FAILURES = new AtomicLong();
 
     private ReplayCompat() {}
 
     /** Hooks the layer into HardRush; called once at start-up, and only while {@link ReplayMixinPlugin#active()}. */
     public static void install() {
-        // Footage is never worth a player's game: a recorder that fails here must not break the refresh that called us.
-        MonsterDisguise.onSelfSkinRefreshed(player -> {
-            try {
-                refilmSelf(player);
-            } catch (RuntimeException failure) {
-                LOGGER.warn("服务端录像未能更新 {} 在自己录像里的皮肤", player.getGameProfile().name(), failure);
-            }
-        });
+        // MonsterDisguise isolates its listeners: a recorder that fails here never breaks the refresh that called us.
+        MonsterDisguise.onSelfSkinRefreshed(ReplayCompat::refilmSelf);
         // Issue #156: the round's moments as markers on the recordings' timelines.
         ReplayTimeline.install();
     }
@@ -58,13 +59,36 @@ public final class ReplayCompat {
      * of it, then what only the footage shows. A live packet has been rewritten on its way to the client already and is
      * rewritten again here, as is each packet of a bundle after the bundle itself (the recorder records a bundle's
      * packets one by one, each through here): the observer view is idempotent, so the footage keeps what the client got.
+     *
+     * <p>Never throws: Arcade records a live packet right before the connection sends it, so a failure here would keep
+     * the packet from the player's client. The footage then gets the packet as it came, and the failure is logged.
      */
     public static Packet<?> recorded(ReplayRecorder recorder, Packet<?> packet) {
-        // An area recorder films for no one in particular: nothing to show it.
-        if (!(recorder instanceof ReplayPlayerRecorder playerRecorder)) return packet;
-        var owner = owner(playerRecorder);
-        var observed = owner == null ? packet : ObserverView.rewrite(owner, packet);
-        return namedInFootage(playerRecorder.getRecordingPlayerUUID(), observed);
+        try {
+            // An area recorder films for no one in particular: nothing to show it.
+            if (!(recorder instanceof ReplayPlayerRecorder playerRecorder)) return packet;
+            var owner = owner(playerRecorder);
+            var observed = owner == null ? packet : ObserverView.rewrite(owner, packet);
+            return namedInFootage(playerRecorder.getRecordingPlayerUUID(), observed);
+        } catch (RuntimeException | LinkageError failure) {
+            failed("录像写入的数据包", failure);
+            return packet;
+        }
+    }
+
+    /**
+     * Logs a failure of a recording hook, which then falls back to what Arcade would have written itself; any thread.
+     * Throttled to one entry per {@link #FAILURE_LOG_INTERVAL}, which counts the failures it left out.
+     */
+    private static void failed(String what, Throwable failure) {
+        long now = System.nanoTime();
+        long next = NEXT_FAILURE_LOG.get();
+        if (now - next < 0 || !NEXT_FAILURE_LOG.compareAndSet(next, now + FAILURE_LOG_INTERVAL)) {
+            UNLOGGED_FAILURES.incrementAndGet();
+            return;
+        }
+        LOGGER.error("服务端录像兼容层处理{}失败，已改用 Arcade 原本要写入的内容（上次记录后另有 {} 次失败未记录，此后一分钟内不再记录）",
+                what, UNLOGGED_FAILURES.getAndSet(0), failure);
     }
 
     /**
@@ -110,10 +134,15 @@ public final class ReplayCompat {
      * one): for that recorder's own player, the profile its client shows itself with; anyone else as they are.
      */
     public static GameProfile localPlayerProfile(ReplayRecorder recorder, ServerPlayer player, GameProfile profile) {
-        if (!(recorder instanceof ReplayPlayerRecorder)
-                || !player.getUUID().equals(recorder.getRecordingPlayerUUID())
-                || !recorder.getServer().isSameThread()) return profile;
-        return MonsterDisguise.selfViewProfile(player);
+        try {
+            if (!(recorder instanceof ReplayPlayerRecorder)
+                    || !player.getUUID().equals(recorder.getRecordingPlayerUUID())
+                    || !recorder.getServer().isSameThread()) return profile;
+            return MonsterDisguise.selfViewProfile(player);
+        } catch (RuntimeException | LinkageError failure) {
+            failed("录像主人的皮肤", failure);
+            return profile;
+        }
     }
 
     /**
@@ -122,6 +151,11 @@ public final class ReplayCompat {
      * created (join, respawn, dimension change); a skin refresh is none of these, so without this the replay would keep
      * the old skin for up to a whole chunk. Removing first and then spawning is the very sequence a vanilla respawn
      * leaves in the recording (the respawned player keeps its entity id).
+     *
+     * <p>The player created anew gets only its pairing data (entity data, attributes, equipment, passengers), but the
+     * refresh gave the old one more: its active effects, which a vanilla respawn sends again too. They are recorded once
+     * more for the new one. Everything else the refresh sends the client (health, experience, abilities, inventory) is
+     * either in the pairing data or not about the player entity.
      */
     private static void refilmSelf(ServerPlayer player) {
         var entity = EntityUtilsKt.getServerEntity(player);
@@ -136,6 +170,9 @@ public final class ReplayCompat {
             // mixins; once upstream offers a supported way to re-create the filmed player (GitHub issue #157), use it.
             recorder.removePlayer(player);
             recorder.spawnPlayer(entity);
+            for (var effect : player.getActiveEffects()) {
+                recorder.record(new ClientboundUpdateMobEffectPacket(player.getId(), effect, false));
+            }
         }
     }
 }

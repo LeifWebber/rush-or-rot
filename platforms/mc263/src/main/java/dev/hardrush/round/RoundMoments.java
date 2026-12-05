@@ -35,7 +35,8 @@ import org.slf4j.LoggerFactory;
  * {@code MonsterRoles.convert}, and a monster's kill in the death hook of {@link RoundRuntime}, once the round took the
  * death. A reconnect or a rebind of the same body passes none of them.</p>
  *
- * <p>Server thread only. A listener that throws is logged and skipped.</p>
+ * <p>Server thread only. A listener that throws, or fails to link (a listener may sit at an optional dependency's
+ * boundary), is logged and skipped; nothing it does reaches the round.</p>
  */
 public final class RoundMoments {
     private static final Logger LOGGER = LoggerFactory.getLogger("hardrush-round");
@@ -118,9 +119,14 @@ public final class RoundMoments {
             LOGGER.error("Round moment published off the server thread, dropped: {}", moment, new IllegalStateException());
             return;
         }
+        tell(moment);
+    }
+
+    /** Tells every listener of {@code moment}, the publishing thread already checked. Never throws for a listener. */
+    static void tell(Moment moment) {
         for (var listener : LISTENERS) {
             try { listener.accept(moment); }
-            catch (RuntimeException failure) { LOGGER.warn("Round moment listener failed on {}", moment, failure); }
+            catch (RuntimeException | LinkageError failure) { LOGGER.warn("Round moment listener failed on {}", moment, failure); }
         }
     }
 
@@ -136,7 +142,7 @@ public final class RoundMoments {
         List<Moment> moments;
         // Gathering the facts must not fail the commit listener either.
         try { moments = fromCommit(server, before, after); }
-        catch (RuntimeException failure) { LOGGER.warn("Round moments of a commit could not be told", failure); return; }
+        catch (RuntimeException | LinkageError failure) { LOGGER.warn("Round moments of a commit could not be told", failure); return; }
         for (var moment : moments) publish(server, moment);
     }
 
