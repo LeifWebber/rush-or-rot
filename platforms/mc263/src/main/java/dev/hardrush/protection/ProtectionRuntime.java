@@ -79,14 +79,17 @@ public final class ProtectionRuntime {
     }
     /**
      * A plain right click on lobby decoration (door, button, lever...) or on a bed that sealed levels let through to
-     * vanilla. A bed asks {@link SeatAccess} first; a refused one tells the player why and stays sealed.
+     * vanilla. A bed, like a seat ({@link #interactiveEntityClick}), stays sealed for a frozen body and asks nobody;
+     * otherwise it asks {@link SeatAccess} first, and a refused one tells the player why and stays sealed. A frozen
+     * body's click on other decoration is dropped by the player isolation guard.
      */
     public static boolean interactiveClick(ServerPlayer player, ServerboundUseItemOnPacket packet) {
         if (player.isShiftKeyDown() || !rejectInteraction(player, player.level())) return false;
         var pos = packet.hitResult().getBlockPos();
         var state = player.level().getBlockState(pos);
         if (LobbyInteractive.manual(state)) return true;
-        return LobbyInteractive.bed(state) && admitted(player, packet, new SeatAccess.Bed(LobbyInteractive.bedHead(state, pos)));
+        return LobbyInteractive.bed(state) && !PlayerProfiles.simulationFrozen(player)
+                && admitted(player, packet, new SeatAccess.Bed(LobbyInteractive.bedHead(state, pos)));
     }
 
     /**

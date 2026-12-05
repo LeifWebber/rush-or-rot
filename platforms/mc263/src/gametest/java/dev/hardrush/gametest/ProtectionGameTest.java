@@ -395,6 +395,84 @@ public final class ProtectionGameTest {
     }
 
     /**
+     * Seats and hung decoration break in vanilla without anyone hitting them: fire and lava call {@code hurtServer}
+     * directly, lightning ({@code Entity.thunderHit}) too, or kills a cushion outright, and a hung entity whose support
+     * is gone falls off on its next check. In a sealed level none of it breaks or drops anything; outside, all of it does.
+     */
+    @GameTest(maxTicks=200)
+    public void campSeatsAndFramesSurviveFireLavaAndLightning(GameTestHelper test) {
+        var fixture = new Fixture(test);
+        test.startSequence().thenWaitUntil(fixture::ready).thenExecute(() -> environmentalDamage(test, fixture)).thenSucceed();
+    }
+    private static void environmentalDamage(GameTestHelper test, Fixture fixture) {
+        var level = fixture.level;
+        var area = new net.minecraft.world.phys.AABB(fixture.center, fixture.center).inflate(9, 4, 3);
+        record Decoration(Cushion cushion, AbstractBoat boat, AbstractMinecart minecart, net.minecraft.world.entity.decoration.ItemFrame frame) {
+            List<Entity> all() { return List.of(cushion, boat, minecart, frame); }
+        }
+        java.util.function.IntFunction<Decoration> place = z -> {
+            var frame = new net.minecraft.world.entity.decoration.ItemFrame(level, BlockPos.containing(fixture.center.add(6, 0, z)), Direction.UP);
+            frame.setItem(new ItemStack(Items.DIAMOND));
+            if (!level.addFreshEntity(frame)) throw new IllegalStateException("Could not hang the frame");
+            return new Decoration(fixture.spawn(EntityTypes.CUSHION, fixture.center.add(-6, 0, z)), fixture.spawn(EntityTypes.OAK_BOAT, fixture.center.add(-2, 0, z)),
+                    fixture.spawn(EntityTypes.MINECART, fixture.center.add(2, 0, z)), frame);
+        };
+        var bolt = Objects.requireNonNull(EntityTypes.LIGHTNING_BOLT.create(level, EntitySpawnReason.COMMAND));
+        var sources = level.damageSources();
+        // A frame on a block that is then taken away: it no longer survives.
+        var support = BlockPos.containing(fixture.center.add(0, 1, 1));
+        Decoration sealed, open;
+        net.minecraft.world.entity.decoration.ItemFrame hanging;
+        try (var setup = fixture.empty()) {
+            sealed = place.apply(-1);
+            open = place.apply(1);
+            level.setBlock(support, Blocks.STONE.defaultBlockState(), 3);
+            hanging = new net.minecraft.world.entity.decoration.ItemFrame(level, support.above(), Direction.UP);
+            hanging.setItem(new ItemStack(Items.EMERALD));
+            level.addFreshEntity(hanging);
+            level.setBlock(support, Blocks.AIR.defaultBlockState(), 3);
+        }
+        try {
+            try (var ignored = fixture.install()) {
+                for (var entity : sealed.all()) {
+                    test.assertFalse(entity.hurtServer(level, sources.inFire(), 100), "Fire is refused: " + entity);
+                    test.assertFalse(entity.hurtServer(level, sources.lava(), 100), "Lava is refused: " + entity);
+                    entity.lavaHurt();
+                    entity.thunderHit(level, bolt);
+                    test.assertTrue(entity.isAlive(), "Fire, lava and lightning leave it standing: " + entity);
+                }
+                test.assertTrue(sealed.frame().getItem().is(Items.DIAMOND), "The frame keeps what it shows");
+                for (int tick = 0; tick <= 100; tick++) hanging.tick();
+                test.assertTrue(hanging.isAlive() && hanging.getItem().is(Items.EMERALD), "A frame with nothing under it stays hung");
+                test.assertTrue(level.getEntitiesOfClass(ItemEntity.class, area).isEmpty(), "Nothing dropped");
+            }
+            try (var ignored = fixture.empty()) {
+                open.cushion().thunderHit(level, bolt);
+                test.assertTrue(open.boat().hurtServer(level, sources.lava(), 100), "Lava breaks a boat outside");
+                test.assertTrue(open.minecart().hurtServer(level, sources.inFire(), 100), "Fire breaks a minecart outside");
+                // 26.3's BlockAttachedEntity.thunderHit does nothing: lightning leaves frames and paintings alone.
+                open.frame().thunderHit(level, bolt);
+                test.assertTrue(open.frame().getItem().is(Items.DIAMOND), "Lightning leaves a frame alone even outside");
+                test.assertTrue(open.frame().hurtServer(level, sources.inFire(), 1), "Fire reaches a frame outside");
+                test.assertTrue(open.cushion().isRemoved() && open.boat().isRemoved() && open.minecart().isRemoved(), "Outside, all three break");
+                test.assertTrue(open.frame().getItem().isEmpty(), "Outside, fire knocks the frame's item out");
+                for (int tick = 0; tick <= 100; tick++) hanging.tick();
+                test.assertTrue(hanging.isRemoved(), "Outside, a frame with nothing under it falls");
+                test.assertTrue(level.getEntitiesOfClass(ItemEntity.class, area).size() >= 5, "Outside, they drop as vanilla: "
+                        + level.getEntitiesOfClass(ItemEntity.class, area));
+            }
+        } finally {
+            try (var cleanup = fixture.empty()) {
+                for (var entity : sealed.all()) entity.discard();
+                for (var entity : open.all()) entity.discard();
+                hanging.discard();
+                for (var item : level.getEntitiesOfClass(ItemEntity.class, area)) item.discard();
+            }
+            fixture.close();
+        }
+    }
+
+    /**
      * Issue #159 point 6: the decoration packs bring into the camp (#158) opens no hole in its protection. Nothing is
      * brushed, broken by a projectile, taken from or put into a shelf, bookshelf, pot, lectern, jukebox or campfire,
      * nothing knocked down or undressed (armor stands, mannequins), and no lead comes off a knot.
