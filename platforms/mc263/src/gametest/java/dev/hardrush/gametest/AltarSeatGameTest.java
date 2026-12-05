@@ -144,17 +144,13 @@ public final class AltarSeatGameTest {
                     f.a.interact(f.cushion);
                     test.assertTrue(f.a.player.getVehicle() == f.cushion, "A sits on the altar's cushion");
                 })
-                .thenIdle(10)
-                .thenExecute(() -> {
-                    test.assertTrue(RevivalAltar.channeling(f.a.player), "Sitting at the altar starts the rite");
-                    test.assertValueEqual(f.hint(f.a), "复生仪式进行中 · 潜行起身取消", "The rite tells how to cancel from a seat");
-                    f.a.sneak(true);
-                })
+                .thenWaitUntil(() -> f.await(RevivalAltar.channeling(f.a.player) && f.hint(f.a).equals("复生仪式进行中 · 潜行起身取消"),
+                        "Sitting at the altar starts the rite, which tells how to cancel from a seat"))
+                .thenExecute(() -> f.a.sneak(true))
                 .thenWaitUntil(() -> f.await(!f.a.player.isPassenger(), "A gets up"))
                 .thenExecute(() -> f.a.sneak(false))
-                .thenIdle(2)
+                .thenWaitUntil(() -> f.await(!RevivalAltar.channeling(f.a.player), "Getting up cancels the rite"))
                 .thenExecute(() -> {
-                    test.assertFalse(RevivalAltar.channeling(f.a.player), "Getting up cancels the rite");
                     test.assertTrue(f.participant(f.a).revivalCharges() == 1 && f.participant(f.a).role() == ParticipantRole.MONSTER_LOBBY,
                             "A cancelled rite spends nothing");
                     f.a.walkTo(f.bedSpot.south());
@@ -165,16 +161,14 @@ public final class AltarSeatGameTest {
                     f.a.useBed(f.bedSpot);
                     test.assertTrue(f.a.player.isSleeping(), "A monster with a totem lies down in the bed of rebirth at noon");
                 })
-                .thenIdle(10)
+                .thenWaitUntil(() -> f.await(RevivalAltar.channeling(f.a.player) && f.hint(f.a).equals("复生仪式进行中 · 点击“离开床”取消"),
+                        "Lying at the altar starts the rite, which tells how to cancel from a bed"))
                 .thenExecute(() -> {
-                    test.assertTrue(RevivalAltar.channeling(f.a.player), "Lying at the altar starts the rite");
-                    test.assertValueEqual(f.hint(f.a), "复生仪式进行中 · 点击“离开床”取消", "The rite tells how to cancel from a bed");
                     f.a.player.connection.handlePlayerCommand(new ServerboundPlayerCommandPacket(f.a.player, ServerboundPlayerCommandPacket.Action.STOP_SLEEPING));
                     test.assertTrue(!f.a.player.isSleeping(), "A leaves the bed");
                 })
-                .thenIdle(2)
+                .thenWaitUntil(() -> f.await(!RevivalAltar.channeling(f.a.player), "Leaving the bed cancels the rite"))
                 .thenExecute(() -> {
-                    test.assertFalse(RevivalAltar.channeling(f.a.player), "Leaving the bed cancels the rite");
                     test.assertTrue(f.participant(f.a).revivalCharges() == 1 && f.participant(f.a).role() == ParticipantRole.MONSTER_LOBBY,
                             "A cancelled rite spends nothing");
                     test.assertFalse(f.bedOccupied(), "The bed is free again");
@@ -264,7 +258,14 @@ public final class AltarSeatGameTest {
             return deathLevel.getEntitiesOfClass(ItemEntity.class, new AABB(BlockPos.containing(deathAt)).inflate(8),
                     item -> RevivalTotems.is(item.getItem())).stream().findFirst();
         }
+        /**
+         * The action bar line the player would get now. The altar's line holds for 150 ms of wall-clock time, renewed on
+         * every altar tick right before the bar renders; a test step runs a server tick later, which under load is longer
+         * than that, and then the held totem's line (ITEM, below the rite's PROGRESS) shows through. So the altar ticks
+         * once more first, as LobbyRuntimeGameTest does, and its line is fresh; within a rite that only adds one dwell tick.
+         */
         String hint(Peer peer) {
+            RevivalAltar.tick(server, round(), session);
             var hints = LobbyInteractions.get(server).orElseThrow().hints(peer.player);
             hints.clear("notice");
             return hints.current(System.nanoTime() / 1_000_000).orElse("");
