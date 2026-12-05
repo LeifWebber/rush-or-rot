@@ -20,4 +20,10 @@ public final class ReplayCompatGameTest {
         if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
         ReplayCompatScenario.filmedPlayerWearsTheSkinItsClientShows(test);
     }
+
+    @GameTest(maxTicks = 400)
+    public void disguisedPlayersAreNamedOnlyInTheFootage(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
+        ReplayCompatScenario.disguisedPlayersAreNamedOnlyInTheFootage(test);
+    }
 }

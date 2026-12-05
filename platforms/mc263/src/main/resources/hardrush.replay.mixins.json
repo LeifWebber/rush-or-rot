@@ -3,6 +3,6 @@
   "package": "dev.hardrush.replay.mixin",
   "plugin": "dev.hardrush.replay.ReplayMixinPlugin",
   "compatibilityLevel": "JAVA_25",
-  "mixins": ["FlashbackWriterMixin", "ReplayRecorderMixin"],
+  "mixins": ["EntityNameDataAccessor", "FlashbackWriterMixin", "ReplayRecorderMixin"],
   "injectors": { "defaultRequire": 1 }
 }

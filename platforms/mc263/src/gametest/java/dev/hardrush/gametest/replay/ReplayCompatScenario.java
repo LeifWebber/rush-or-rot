@@ -1,27 +1,33 @@
 package dev.hardrush.gametest.replay;
 
 import com.mojang.authlib.GameProfile;
+import dev.hardrush.HardRushProperties;
 import dev.hardrush.disguise.MonsterDisguise;
 import dev.hardrush.disguise.MonsterSkin;
 import dev.hardrush.gametest.TestClient;
 import dev.hardrush.gametest.TestTeardown;
 import dev.hardrush.replay.ReplayMixinPlugin;
+import dev.hardrush.replay.mixin.EntityNameDataAccessor;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import net.casual.arcade.replay.io.ReplayFormat;
 import net.casual.arcade.replay.recorder.ReplayRecorder;
 import net.casual.arcade.replay.recorder.player.ReplayPlayerRecorders;
 import net.casual.arcade.replay.recorder.settings.SimpleRecorderSettings;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityTypes;
 
@@ -123,6 +129,120 @@ public final class ReplayCompatScenario {
                 })
                 .thenWaitUntil(() -> test.assertTrue(removed.get(), "The stopped recording is removed"))
                 .thenSucceed();
+    }
+
+    /**
+     * Issue #155: in the footage alone, a player disguised as a monster carries their name above its head, in the
+     * snapshot and in live entity data alike, while the filmed player's own client keeps seeing a nameless monster. The
+     * filmed player, though disguised too, is a player in its own footage and gets no name; switched off by
+     * {@link HardRushProperties#REPLAY_NAME_TAGS}, no monster does.
+     */
+    public static void disguisedPlayersAreNamedOnlyInTheFootage(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        test.assertTrue(ReplayMixinPlugin.active(), "The compatibility layer is active beside the locked ServerReplay");
+        var client = TestClient.named(server, "Filmed");
+        var filmed = client.place(test);
+        var monster = TestClient.mockPlayer(test);
+        MonsterDisguise.apply(monster, "creeper");
+        MonsterDisguise.apply(filmed, "zombie");
+        MonsterDisguise.tick(server);
+        Path directory = server.getServerDirectory().resolve("replay-compat").resolve(UUID.randomUUID().toString());
+        var recorder = new AtomicReference<ReplayRecorder>();
+        var removed = new AtomicBoolean();
+        var nameTags = System.getProperty(HardRushProperties.REPLAY_NAME_TAGS);
+        TestTeardown.atEnd(test, () -> {
+            restoreProperty(HardRushProperties.REPLAY_NAME_TAGS, nameTags);
+            MonsterDisguise.clear(monster);
+            MonsterDisguise.clear(filmed);
+            var started = recorder.get();
+            if (started == null) { removed.set(true); return; }
+            RecordedPackets.forget(started);
+            if (!started.getStopped()) started.stop(false).whenComplete((length, failure) -> delete(directory, removed));
+        });
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(client.sawEntity(monster), "The filmed player's client is shown the monster"))
+                .thenExecute(() -> {
+                    recorder.set(ReplayPlayerRecorders.create(filmed, directory, ReplayFormat.Flashback,
+                            SimpleRecorderSettings.Companion.getDEFAULT()));
+                    var written = RecordedPackets.watch(recorder.get());
+                    test.assertTrue(recorder.get().start(ReplayRecorder.StartingMode.Start), "The recorder starts with its first snapshot");
+                    assertNamed(test, written, monster, "the first snapshot");
+                    var own = entityData(written, filmed);
+                    test.assertFalse(own.isEmpty(), "The filmed player's own entity data is written into the first snapshot");
+                    for (var data : own) test.assertTrue(nameless(data), "The filmed player gets no name in its own footage");
+
+                    // A live update sent raw, skipping the client's rewrite: the metadata a volley's raised bow pushes.
+                    written.clear();
+                    client.clearPackets();
+                    MonsterDisguise.refreshMetadata(monster);
+                    assertNamed(test, written, monster, "a live entity-data update");
+                    assertNamelessOnClient(test, client, monster, "the live entity-data update");
+                    written.clear();
+                    client.clearPackets();
+                    monster.setShiftKeyDown(true);
+                })
+                // A live update through vanilla's own tracking: the monster sneaks.
+                .thenWaitUntil(() -> test.assertFalse(entityData(client.packets(), monster).isEmpty(),
+                        "The filmed player's client is shown the monster sneak"))
+                .thenExecute(() -> {
+                    var written = RecordedPackets.watch(recorder.get());
+                    assertNamed(test, written, monster, "vanilla's tracking update");
+                    assertNamelessOnClient(test, client, monster, "vanilla's tracking update");
+
+                    System.setProperty(HardRushProperties.REPLAY_NAME_TAGS, "false");
+                    written.clear();
+                    MonsterDisguise.refreshMetadata(monster);
+                    test.assertTrue(recorder.get().pause(false), "The recording pauses");
+                    test.assertTrue(recorder.get().resume(), "The recording resumes in a new chunk");
+                    restoreProperty(HardRushProperties.REPLAY_NAME_TAGS, nameTags);
+                    var unnamed = entityData(written, monster);
+                    test.assertTrue(unnamed.size() >= 2, "The monster's entity data is written, live and into the new chunk's snapshot");
+                    for (var data : unnamed) test.assertTrue(nameless(data), "With name tags switched off, the footage names no monster");
+                    RecordedPackets.forget(recorder.get());
+                    recorder.get().stop(false).whenComplete((length, failure) -> delete(directory, removed));
+                })
+                .thenWaitUntil(() -> test.assertTrue(removed.get(), "The stopped recording is removed"))
+                .thenSucceed();
+    }
+
+    /** Every entity-data packet {@code written} holds for {@code monster} names it, and there is at least one. */
+    private static void assertNamed(GameTestHelper test, List<Packet<?>> written, ServerPlayer monster, String where) {
+        var data = entityData(written, monster);
+        test.assertFalse(data.isEmpty(), "The monster's entity data is written by " + where);
+        var name = Optional.of(Component.literal(monster.getGameProfile().name()));
+        for (var packet : data) {
+            var shown = value(packet, EntityNameDataAccessor.hardrush$customName().id());
+            test.assertTrue(name.equals(shown), "The monster's name in " + where + ": expected " + name + ", got " + shown);
+            test.assertTrue(Boolean.TRUE.equals(value(packet, EntityNameDataAccessor.hardrush$customNameVisible().id())),
+                    "The monster's name always shows in " + where);
+            test.assertValueEqual(packet.packedItems().stream().filter(v -> v.id() == EntityNameDataAccessor.hardrush$customName().id()).count(), 1L,
+                    "The monster is named once in " + where);
+        }
+    }
+
+    private static void assertNamelessOnClient(GameTestHelper test, TestClient client, ServerPlayer monster, String where) {
+        var data = entityData(client.packets(), monster);
+        test.assertFalse(data.isEmpty(), "The filmed player's client is shown " + where);
+        for (var packet : data) test.assertTrue(nameless(packet), "The filmed player's client is shown a nameless monster by " + where);
+    }
+
+    private static List<ClientboundSetEntityDataPacket> entityData(List<Packet<?>> packets, ServerPlayer entity) {
+        return packets.stream().filter(packet -> packet instanceof ClientboundSetEntityDataPacket data && data.id() == entity.getId())
+                .map(packet -> (ClientboundSetEntityDataPacket) packet).toList();
+    }
+
+    private static boolean nameless(ClientboundSetEntityDataPacket packet) {
+        return value(packet, EntityNameDataAccessor.hardrush$customName().id()) == null
+                && value(packet, EntityNameDataAccessor.hardrush$customNameVisible().id()) == null;
+    }
+
+    private static Object value(ClientboundSetEntityDataPacket packet, int id) {
+        return packet.packedItems().stream().filter(value -> value.id() == id).map(value -> (Object) value.value()).findFirst().orElse(null);
+    }
+
+    private static void restoreProperty(String key, String value) {
+        if (value == null) System.clearProperty(key);
+        else System.setProperty(key, value);
     }
 
     /** {@code profiles} holds just one created player, with skin {@code textures}; cleared for the next step. */

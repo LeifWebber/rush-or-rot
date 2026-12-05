@@ -1,14 +1,22 @@
 package dev.hardrush.replay;
 
 import com.mojang.authlib.GameProfile;
+import dev.hardrush.HardRushProperties;
 import dev.hardrush.disguise.MonsterDisguise;
+import dev.hardrush.replay.mixin.EntityNameDataAccessor;
 import dev.hardrush.view.ObserverView;
+import java.util.ArrayList;
+import java.util.Optional;
+import java.util.UUID;
 import net.casual.arcade.replay.io.ReplayFormat;
 import net.casual.arcade.replay.recorder.ReplayRecorder;
 import net.casual.arcade.replay.recorder.player.ReplayPlayerRecorder;
 import net.casual.arcade.replay.recorder.player.ReplayPlayerRecorders;
 import net.casual.arcade.utils.entity.EntityUtilsKt;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,7 +27,8 @@ import org.slf4j.LoggerFactory;
  * the recorder builds itself (the player's rejoin, nearby entities' pairing data), and the replay viewer rebuilds the
  * scene from it whenever the timeline jumps. So every packet a player recorder writes is shown to its player here
  * first, exactly as {@code DisguiseConnectionMixin} shows the live ones (issue #153). The filmed player itself is
- * written as its own client shows it, in the skin of its monster form (issue #154).
+ * written as its own client shows it, in the skin of its monster form (issue #154). On top of that, and never shown to a
+ * client, a player disguised as a monster carries their name above its head in the footage (issue #155).
  *
  * <p>Loaded only from the replay mixins and from {@link #install}, which HardRush calls only where
  * {@link ReplayMixinPlugin} found a verified Arcade Replay; nothing else in HardRush refers to this class.
@@ -42,18 +51,41 @@ public final class ReplayCompat {
     }
 
     /**
-     * The packet {@code recorder} writes in place of {@code packet}. A live packet has been rewritten on its way to the
-     * client already and is rewritten again here, as is each packet of a bundle after the bundle itself (the recorder
-     * records a bundle's packets one by one): the observer view is idempotent, so the footage keeps what the client got.
+     * The packet {@code recorder} writes in place of {@code packet}: first what the filmed player's own client is shown
+     * of it, then what only the footage shows. A live packet has been rewritten on its way to the client already and is
+     * rewritten again here, as is each packet of a bundle after the bundle itself (the recorder records a bundle's
+     * packets one by one, each through here): the observer view is idempotent, so the footage keeps what the client got.
      */
     public static Packet<?> recorded(ReplayRecorder recorder, Packet<?> packet) {
         // An area recorder films for no one in particular: nothing to show it.
         if (!(recorder instanceof ReplayPlayerRecorder playerRecorder)) return packet;
         var owner = owner(playerRecorder);
-        if (owner == null) return packet;
-        // What the player's own client is shown. Anything shown only in the footage, never to a client, is a separate
-        // step on this result.
-        return ObserverView.rewrite(owner, packet);
+        var observed = owner == null ? packet : ObserverView.rewrite(owner, packet);
+        return namedInFootage(playerRecorder.getRecordingPlayerUUID(), observed);
+    }
+
+    /**
+     * Footage only, never a client (issue #155): a player the filmed player is shown as a monster wears their name above
+     * its head, so a viewer can tell which monster is whom. Every entity-data packet of such a monster gets the name, not
+     * just its first: Flashback rebuilds the scene from a snapshot whenever the timeline jumps, and each one must name
+     * the monster again; later packets carry only what changed, so the name, once given, is never taken away by them.
+     * A bundle passes unchanged, as the recorder hands each of its packets here on its own. Any thread, as packets
+     * are recorded from any thread: it reads only the recorder's player id and what {@link MonsterDisguise} publishes.
+     * Idempotent: a name already given is replaced, never added twice.
+     */
+    private static Packet<?> namedInFootage(UUID filmed, Packet<?> packet) {
+        if (!(packet instanceof ClientboundSetEntityDataPacket data) || !HardRushProperties.replayNameTags()) return packet;
+        var name = MonsterDisguise.disguisedPlayerName(filmed, data.id());
+        if (name == null) return packet;
+        var customName = EntityNameDataAccessor.hardrush$customName();
+        var nameVisible = EntityNameDataAccessor.hardrush$customNameVisible();
+        var values = new ArrayList<SynchedEntityData.DataValue<?>>(data.packedItems().size() + 2);
+        for (var value : data.packedItems()) {
+            if (value.id() != customName.id() && value.id() != nameVisible.id()) values.add(value);
+        }
+        values.add(SynchedEntityData.DataValue.create(customName, Optional.of(Component.literal(name))));
+        values.add(SynchedEntityData.DataValue.create(nameVisible, true));
+        return new ClientboundSetEntityDataPacket(data.id(), values);
     }
 
     /**

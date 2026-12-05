@@ -185,6 +185,16 @@ public final class MonsterDisguise {
         return SELECTED.containsKey(player.getUUID());
     }
 
+    /**
+     * The name of the player behind entity {@code entityId} while the player {@code observer} is shown it as a monster,
+     * or null when that entity is no disguised player to this observer (a disguise is never shown to its own owner).
+     * Read-only; any thread: it reads only what the disguise publishes for its rewrites.
+     */
+    public static String disguisedPlayerName(UUID observer, int entityId) {
+        State state = externalState(observer, entityId);
+        return state == null ? null : state.owner.getGameProfile().name();
+    }
+
     public static String status(ServerPlayer player) {
         Selection selection = SELECTED.get(player.getUUID());
         if (selection == null) return "disguise=off; realId=" + player.getId();
@@ -299,8 +309,12 @@ public final class MonsterDisguise {
     }
 
     private static State externalState(ServerPlayer observer, int entityId) {
+        return externalState(observer.getUUID(), entityId);
+    }
+
+    private static State externalState(UUID observer, int entityId) {
         State state = BY_ENTITY.get(entityId);
-        return state != null && !observer.getUUID().equals(state.owner.getUUID()) ? state : null;
+        return state != null && !observer.equals(state.owner.getUUID()) ? state : null;
     }
 
     private static void bind(ServerPlayer player, Selection selection) {
