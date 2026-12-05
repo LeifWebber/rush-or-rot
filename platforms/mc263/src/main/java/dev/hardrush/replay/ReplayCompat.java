@@ -28,7 +28,8 @@ import org.slf4j.LoggerFactory;
  * scene from it whenever the timeline jumps. So every packet a player recorder writes is shown to its player here
  * first, exactly as {@code DisguiseConnectionMixin} shows the live ones (issue #153). The filmed player itself is
  * written as its own client shows it, in the skin of its monster form (issue #154). On top of that, and never shown to a
- * client, a player disguised as a monster carries their name above its head in the footage (issue #155).
+ * client, a player disguised as a monster carries their name above its head in the footage (issue #155). The round's
+ * moments are marked on the recordings' timelines ({@link ReplayTimeline}, issue #156).
  *
  * <p>Loaded only from the replay mixins and from {@link #install}, which HardRush calls only where
  * {@link ReplayMixinPlugin} found a verified Arcade Replay; nothing else in HardRush refers to this class.
@@ -48,6 +49,8 @@ public final class ReplayCompat {
                 LOGGER.warn("服务端录像未能更新 {} 在自己录像里的皮肤", player.getGameProfile().name(), failure);
             }
         });
+        // Issue #156: the round's moments as markers on the recordings' timelines.
+        ReplayTimeline.install();
     }
 
     /**

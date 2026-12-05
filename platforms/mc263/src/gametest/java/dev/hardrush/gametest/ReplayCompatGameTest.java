@@ -26,4 +26,10 @@ public final class ReplayCompatGameTest {
         if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
         ReplayCompatScenario.disguisedPlayersAreNamedOnlyInTheFootage(test);
     }
+
+    @GameTest(maxTicks = 400)
+    public void roundMomentsAreMarkedOnTheTimelines(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
+        ReplayCompatScenario.roundMomentsAreMarkedOnTheTimelines(test);
+    }
 }

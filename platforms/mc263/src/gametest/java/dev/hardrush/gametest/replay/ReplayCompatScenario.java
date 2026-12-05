@@ -1,12 +1,17 @@
 package dev.hardrush.gametest.replay;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.authlib.GameProfile;
 import dev.hardrush.HardRushProperties;
 import dev.hardrush.disguise.MonsterDisguise;
 import dev.hardrush.disguise.MonsterSkin;
 import dev.hardrush.gametest.TestClient;
 import dev.hardrush.gametest.TestTeardown;
+import dev.hardrush.monster.MonsterForm;
 import dev.hardrush.replay.ReplayMixinPlugin;
+import dev.hardrush.replay.ReplayTimeline;
+import dev.hardrush.round.RoundMoments;
 import dev.hardrush.replay.mixin.EntityNameDataAccessor;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -203,6 +208,98 @@ public final class ReplayCompatScenario {
                 })
                 .thenWaitUntil(() -> test.assertTrue(removed.get(), "The stopped recording is removed"))
                 .thenSucceed();
+    }
+
+    /**
+     * Issue #156: the round's moments become markers in every Flashback recording's metadata. The player a moment changes
+     * gets its own version, in its own colour, instead of everybody's; two moments of one tick are joined into one
+     * marker; a paused recording gets none.
+     */
+    public static void roundMomentsAreMarkedOnTheTimelines(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        test.assertTrue(ReplayMixinPlugin.active(), "The compatibility layer is active beside the locked ServerReplay");
+        var alice = TestClient.mockPlayer(test);
+        var bob = TestClient.mockPlayer(test);
+        var aliceName = alice.getGameProfile().name();
+        var root = server.getServerDirectory().resolve("replay-compat");
+        Path aliceDirectory = root.resolve(UUID.randomUUID().toString());
+        Path bobDirectory = root.resolve(UUID.randomUUID().toString());
+        var settings = SimpleRecorderSettings.Companion.getDEFAULT();
+        var aliceRecorder = ReplayPlayerRecorders.create(alice, aliceDirectory, ReplayFormat.Flashback, settings);
+        var bobRecorder = ReplayPlayerRecorders.create(bob, bobDirectory, ReplayFormat.Flashback, settings);
+        var aliceRemoved = new AtomicBoolean();
+        var bobRemoved = new AtomicBoolean();
+        TestTeardown.atEnd(test, () -> {
+            if (!aliceRecorder.getStopped()) aliceRecorder.stop(false).whenComplete((length, failure) -> delete(aliceDirectory, aliceRemoved));
+            if (!bobRecorder.getStopped()) bobRecorder.stop(false).whenComplete((length, failure) -> delete(bobDirectory, bobRemoved));
+        });
+        var alicesActor = new RoundMoments.Actor(alice.getUUID(), aliceName);
+        var bobsActor = new RoundMoments.Actor(bob.getUUID(), bob.getGameProfile().name());
+        var aliceSpot = Optional.of(RoundMoments.Spot.of(alice));
+        var killed = bobsActor.name() + " 被化身苦力怕的 " + aliceName + " 炸死了";
+        test.startSequence()
+                .thenExecute(() -> {
+                    test.assertTrue(aliceRecorder.start(ReplayRecorder.StartingMode.Start), "Alice's recording starts");
+                    test.assertTrue(bobRecorder.start(ReplayRecorder.StartingMode.Start), "Bob's recording starts");
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    // Two moments of one tick.
+                    RoundMoments.publish(server, new RoundMoments.MonsterDeployed(alicesActor, MonsterForm.CREEPER, aliceSpot));
+                    RoundMoments.publish(server, new RoundMoments.RoundStarted(UUID.randomUUID()));
+                })
+                .thenIdle(2)
+                .thenExecute(() -> RoundMoments.publish(server, new RoundMoments.Revived(alicesActor, aliceSpot)))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    test.assertTrue(bobRecorder.pause(false), "Bob's recording pauses");
+                    RoundMoments.publish(server, new RoundMoments.MonsterKill(bobsActor, alicesActor, Optional.of(MonsterForm.CREEPER),
+                            Component.literal(killed), Optional.of(RoundMoments.Spot.of(bob))));
+                    test.assertTrue(bobRecorder.resume(), "Bob's recording resumes in a new chunk");
+                    // A new chunk writes the metadata, markers and all.
+                    test.assertTrue(aliceRecorder.pause(false), "Alice's recording pauses");
+                    test.assertTrue(aliceRecorder.resume(), "Alice's recording resumes in a new chunk");
+                })
+                .thenWaitUntil(() -> {
+                    assertMarkers(test, aliceDirectory, List.of(
+                            new Marker("【本人】→ 怪物：苦力怕" + ReplayTimeline.JOINER + "本轮开始", ReplayTimeline.SELF),
+                            new Marker("【本人】→ 人类", ReplayTimeline.SELF),
+                            new Marker(killed, ReplayTimeline.KILL)), "Alice's own recording");
+                    assertMarkers(test, bobDirectory, List.of(
+                            new Marker(aliceName + " 出击（苦力怕）" + ReplayTimeline.JOINER + "本轮开始", ReplayTimeline.SORTIE),
+                            new Marker(aliceName + " 复活为人类", ReplayTimeline.REVIVAL)), "Bob's recording");
+                })
+                .thenExecute(() -> {
+                    aliceRecorder.stop(false).whenComplete((length, failure) -> delete(aliceDirectory, aliceRemoved));
+                    bobRecorder.stop(false).whenComplete((length, failure) -> delete(bobDirectory, bobRemoved));
+                })
+                .thenWaitUntil(() -> test.assertTrue(aliceRemoved.get() && bobRemoved.get(), "The stopped recordings are removed"))
+                .thenSucceed();
+    }
+
+    private record Marker(String description, int colour) {}
+
+    /**
+     * The markers the Flashback metadata below {@code directory} holds, by tick, are {@code expected} in order, each with a place.
+     * Throws (and so is retried by a wait) until the metadata is written with them.
+     */
+    private static void assertMarkers(GameTestHelper test, Path directory, List<Marker> expected, String where) {
+        JsonObject markers = null;
+        // A recording writes into a dated folder of its own below the directory; its writer thread may be rewriting the
+        // metadata right now.
+        try (var files = Files.walk(directory)) {
+            var file = files.filter(path -> path.getFileName().toString().equals("metadata.json")).findFirst();
+            test.assertTrue(file.isPresent(), "The metadata of " + where + " is written");
+            markers = JsonParser.parseString(Files.readString(file.orElseThrow())).getAsJsonObject().getAsJsonObject("markers");
+        }
+        catch (IOException | RuntimeException failure) { test.assertTrue(false, "The metadata of " + where + " is readable: " + failure); }
+        test.assertTrue(markers != null, "The metadata of " + where + " has markers");
+        var actual = markers.entrySet().stream().sorted(Comparator.comparingInt(entry -> Integer.parseInt(entry.getKey())))
+                .map(entry -> entry.getValue().getAsJsonObject()).toList();
+        var found = actual.stream().map(marker -> new Marker(marker.has("description") ? marker.get("description").getAsString() : null,
+                marker.get("colour").getAsInt())).toList();
+        test.assertValueEqual(found, expected, "The markers of " + where);
+        for (var marker : actual) test.assertTrue(marker.has("position"), "Every marker of " + where + " has a place: " + marker);
     }
 
     /** Every entity-data packet {@code written} holds for {@code monster} names it, and there is at least one. */

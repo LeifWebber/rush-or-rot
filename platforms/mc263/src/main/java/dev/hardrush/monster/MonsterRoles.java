@@ -187,7 +187,13 @@ public final class MonsterRoles {
     public static boolean deploy(ServerPlayer player, String requested, boolean submerged, MonsterHabitat.Travel travel) {
         var site = player.level() instanceof ServerLevel level ? MonsterHabitat.at(level, player.blockPosition(), submerged, travel) : null;
         var selected = select(player, requested, site);
-        if (selected.bound()) return selected.turned();
+        if (selected.bound()) {
+            // A sortie's body is bound here once, already in the form the landing gave it.
+            var form = currentForm(player);
+            if (form != null) dev.hardrush.round.RoundMoments.publish(player.level().getServer(),
+                    new dev.hardrush.round.RoundMoments.MonsterDeployed(actor(player), form, Optional.of(dev.hardrush.round.RoundMoments.Spot.of(player))));
+            return selected.turned();
+        }
         // Already in the role (nothing was selected): the landing still decides its body.
         settle(player, submerged, travel);
         var form = currentForm(player);
@@ -614,6 +620,9 @@ public final class MonsterRoles {
 
     public static boolean isMonster(Entity entity) { return entity instanceof Player && ROLES.containsKey(entity.getUUID()); }
     /** The form of {@code playerId}'s deployed body, bound or waiting for a reconnect; null without a role. */
+    private static dev.hardrush.round.RoundMoments.Actor actor(ServerPlayer player) {
+        return new dev.hardrush.round.RoundMoments.Actor(player.getUUID(), player.getGameProfile().name());
+    }
     public static MonsterForm form(UUID playerId) { var role = ROLES.get(playerId); return role == null ? null : role.form; }
     public static MonsterForm currentForm(ServerPlayer player) { var role = ROLES.get(player.getUUID()); return role == null ? null : role.form; }
     public static String binding(ServerPlayer player) { var role = ROLES.get(player.getUUID()); return role == null ? "" : role.binding; }
@@ -839,12 +848,16 @@ public final class MonsterRoles {
         if (role == null || role.form.role != form.role || role.form == form) return;
         var turning = role.form.conversion();
         boolean rider = role.form.mount() != null;
+        var from = role.form;
         stopActions(player); role.form = form; role.exposure = 0; role.conversion = -1;
         // Out of the saddle for good: the mount leaves with the form (docs/plan/骑兵形态.md §4).
         if (rider) MonsterMounts.dismiss(player);
         dropForeignGear(player, form);
         float health = player.getHealth();
         bind(player, role, false); player.setHealth(Math.min(health, player.getMaxHealth()));
+        // Every change of form during a sortie passes here: the environment's, a landing's and a retrack's.
+        dev.hardrush.round.RoundMoments.publish(player.level().getServer(),
+                new dev.hardrush.round.RoundMoments.MonsterTransformed(actor(player), from, form, Optional.of(dev.hardrush.round.RoundMoments.Spot.of(player))));
         if (form.egg != null) {
             // The eggs follow the species: a drowned hatches drowned. A rider's squad eggs are adult eggs again, one for
             // one, whatever the body turns into: a new rider form enlists its own afresh (mountUp).
