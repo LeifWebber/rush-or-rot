@@ -36,6 +36,14 @@ public final class MonsterSkin {
     private static final Map<String, Property> SKINS = loadSkins();
     private static final Map<UUID, Boolean> RESTORE_PENDING = new ConcurrentHashMap<>();
     private static final java.util.Set<UUID> OVERRIDDEN = ConcurrentHashMap.newKeySet();
+    /**
+     * The skin each player's own client shows its own player in, by the kind {@link #refresh} last rebuilt it with or the
+     * kind its own entry was delivered with ({@link #noteDelivered}); absent while that is the authenticated one. Not
+     * {@link #OVERRIDDEN}: that also holds a player whose own client has not been given the skin yet, so that clearing
+     * gives the authenticated one back regardless ({@link #showToOthers}). A real respawn or dimension change rebuilds the
+     * client's player from the entry it holds, so it keeps the skin recorded here.
+     */
+    private static final Map<UUID, String> SELF_SHOWN = new ConcurrentHashMap<>();
     private static final ThreadLocal<Batch> BATCH = new ThreadLocal<>();
 
     private MonsterSkin() {}
@@ -66,9 +74,16 @@ public final class MonsterSkin {
     static void onDisconnect(ServerPlayer player) {
         RESTORE_PENDING.remove(player.getUUID());
         OVERRIDDEN.remove(player.getUUID());
+        SELF_SHOWN.remove(player.getUUID());
     }
     static void onJoin(ServerPlayer player) { RESTORE_PENDING.remove(player.getUUID()); }
-    static void stop() { RESTORE_PENDING.clear(); OVERRIDDEN.clear(); }
+    static void stop() { RESTORE_PENDING.clear(); OVERRIDDEN.clear(); SELF_SHOWN.clear(); }
+
+    /** {@code player}'s profile as its own client shows its own player: in the skin recorded in {@link #SELF_SHOWN}. */
+    static GameProfile selfView(ServerPlayer player) {
+        String kind = SELF_SHOWN.get(player.getUUID());
+        return kind == null ? player.getGameProfile() : withSkin(player.getGameProfile(), kind);
+    }
     static void tick(MinecraftServer server) {
         for (UUID uuid : RESTORE_PENDING.keySet()) {
             ServerPlayer player = server.getPlayerList().getPlayer(uuid);
@@ -83,8 +98,9 @@ public final class MonsterSkin {
     /**
      * Gives every disguised player's entry in an ADD_PLAYER packet the skin of their form.
      * {@code kindOf} maps a profile id to its monster form, or null when it is not disguised.
+     * Pure: what a client has actually received is noted by {@link #noteDelivered}.
      */
-    static Packet<?> rewrite(ServerPlayer recipient, Packet<?> packet, Function<UUID, String> kindOf) {
+    static Packet<?> rewrite(Packet<?> packet, Function<UUID, String> kindOf) {
         if (!(packet instanceof ClientboundPlayerInfoUpdatePacket info)
                 || !info.actions().contains(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER)) return packet;
         boolean changed = false;
@@ -92,14 +108,35 @@ public final class MonsterSkin {
         for (var entry : info.entries()) {
             String kind = kindOf.apply(entry.profileId());
             if (kind == null) { entries.add(entry); continue; }
-            entries.add(withSkin(entry, skin(kind)));
+            entries.add(withSkin(entry, kind));
             changed = true;
-            if (entry.profileId().equals(recipient.getUUID())) OVERRIDDEN.add(recipient.getUUID());
         }
         if (!changed) return packet;
         var replacement = new ClientboundPlayerInfoUpdatePacket(info.actions().clone(), List.of());
         ((PlayerInfoPacketAccessor) replacement).hardrush$entries(List.copyOf(entries));
         return replacement;
+    }
+
+    /**
+     * {@code recipient}'s client is being sent {@code packet}, rewritten by {@link #rewrite}: when it lists the recipient's
+     * own entry while the recipient is disguised, that client now shows the monster skin on its own player (as on a
+     * reconnect, where the client builds its own player from that entry), which {@link #restore} must undo.
+     */
+    static void noteDelivered(ServerPlayer recipient, Packet<?> packet, Function<UUID, String> kindOf) {
+        if (packet instanceof ClientboundBundlePacket bundle) {
+            for (var child : bundle.subPackets()) noteDelivered(recipient, child, kindOf);
+            return;
+        }
+        if (!(packet instanceof ClientboundPlayerInfoUpdatePacket info)
+                || !info.actions().contains(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER)) return;
+        for (var entry : info.entries()) {
+            String kind = entry.profileId().equals(recipient.getUUID()) ? kindOf.apply(entry.profileId()) : null;
+            if (kind != null) {
+                OVERRIDDEN.add(recipient.getUUID());
+                SELF_SHOWN.put(recipient.getUUID(), kind);
+                return;
+            }
+        }
     }
 
     /**
@@ -110,7 +147,13 @@ public final class MonsterSkin {
      */
     static void showToOthers(ServerPlayer player, String kind) {
         Packet<?> info = ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(player));
-        if (kind != null) info = rewrite(player, info, id -> id.equals(player.getUUID()) ? kind : null);
+        if (kind != null) {
+            info = rewrite(info, id -> id.equals(player.getUUID()) ? kind : null);
+            // Kept from when the rewrite itself marked its recipient's own entry and was called here with the player as
+            // recipient: the player's own skin counts as overridden from now on, although only the others receive this
+            // packet, so a clear before the owner's own refresh still restores the owner's skin.
+            OVERRIDDEN.add(player.getUUID());
+        }
         @SuppressWarnings("unchecked")
         var refresh = new ClientboundBundlePacket(List.of(
             new ClientboundPlayerInfoRemovePacket(List.of(player.getUUID())),
@@ -120,24 +163,31 @@ public final class MonsterSkin {
         }
     }
 
-    private static ClientboundPlayerInfoUpdatePacket.Entry withSkin(ClientboundPlayerInfoUpdatePacket.Entry entry, Property skin) {
-        var properties = ImmutableMultimap.<String, Property>builder();
-        entry.profile().properties().entries().stream().filter(property -> !property.getKey().equals("textures"))
-            .forEach(property -> properties.put(property.getKey(), property.getValue()));
-        properties.put("textures", skin);
-        var profile = new GameProfile(entry.profile().id(), entry.profile().name(), new PropertyMap(properties.build()));
-        return new ClientboundPlayerInfoUpdatePacket.Entry(entry.profileId(), profile, entry.listed(), entry.latency(),
-            entry.gameMode(), entry.displayName(), entry.showHat(), entry.listOrder(), entry.chatSession());
+    private static ClientboundPlayerInfoUpdatePacket.Entry withSkin(ClientboundPlayerInfoUpdatePacket.Entry entry, String kind) {
+        return new ClientboundPlayerInfoUpdatePacket.Entry(entry.profileId(), withSkin(entry.profile(), kind), entry.listed(),
+            entry.latency(), entry.gameMode(), entry.displayName(), entry.showHat(), entry.listOrder(), entry.chatSession());
     }
 
-    /** {@code kind} null restores the authenticated skin. */
+    /** A copy of {@code profile} wearing the skin of {@code kind}; every other property is kept as it is. */
+    static GameProfile withSkin(GameProfile profile, String kind) {
+        var properties = ImmutableMultimap.<String, Property>builder();
+        profile.properties().entries().stream().filter(property -> !property.getKey().equals("textures"))
+            .forEach(property -> properties.put(property.getKey(), property.getValue()));
+        properties.put("textures", skin(kind));
+        return new GameProfile(profile.id(), profile.name(), new PropertyMap(properties.build()));
+    }
+
+    /**
+     * Rebuilds the owner's own player on their client wearing the skin of {@code kind}, or the authenticated one when
+     * null, without a real respawn; then tells {@link MonsterDisguise#onSelfSkinRefreshed} listeners.
+     */
     private static void refresh(ServerPlayer player, String kind) {
         if (BATCH.get() != null) throw new IllegalStateException("Nested cosmetic refresh");
         Batch batch = new Batch(player, new java.util.ArrayList<>());
         BATCH.set(batch);
         try {
         var info = ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(player));
-        if (kind != null) info = (ClientboundPlayerInfoUpdatePacket) rewrite(player, info,
+        if (kind != null) info = (ClientboundPlayerInfoUpdatePacket) rewrite(info,
             id -> id.equals(player.getUUID()) ? kind : null);
         MonsterDisguise.sendRaw(player, new ClientboundPlayerInfoRemovePacket(List.of(player.getUUID())));
         MonsterDisguise.sendRaw(player, info);
@@ -164,6 +214,9 @@ public final class MonsterSkin {
         // render tick cannot send slot zero before the authoritative slot arrives.
         MonsterDisguise.sendRaw(player, new ClientboundBundlePacket(batch.packets));
         dev.hardrush.monster.MonsterMining.refreshInput(player);
+        if (kind == null) SELF_SHOWN.remove(player.getUUID());
+        else SELF_SHOWN.put(player.getUUID(), kind);
+        MonsterDisguise.selfSkinRefreshed(player);
     }
 
     @SuppressWarnings("unchecked")

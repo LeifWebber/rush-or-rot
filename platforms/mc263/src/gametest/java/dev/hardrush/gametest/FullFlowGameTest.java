@@ -39,6 +39,9 @@ public final class FullFlowGameTest {
         var f=new LobbyRuntimeGameTest.Fixture(test);
         var visitor=f.new Peer("LibraryVisitor");
         var state=new State(f,test);
+        // Issue #156: every moment the round tells, from the camp's wait to the dragon, in the order told.
+        var moments=new ArrayList<RoundMoments.Moment>();
+        TestTeardown.atEnd(test,RoundMoments.listen(moments::add));
         test.onEachTick(()->{
             if(f.clock!=null)f.clock.accumulateAndGet(System.nanoTime(),Math::max);
             test.assertFalse(!state.expectedFailure && RoundRuntime.sessionState(f.server).filter(s->s==RoundSession.State.FAILED).isPresent(),"Full flow failed: "+RoundRuntime.status(f.server));
@@ -284,6 +287,7 @@ public final class FullFlowGameTest {
                 .thenExecute(()->state.finishDragon(f.target.player))
                 .thenWaitUntil(()->f.await(CelebrationRuntime.arena(f.target.player)&&CelebrationRuntime.arena(f.monster.player)
                         &&CelebrationRuntime.arena(visitor.player)&&!f.session.mutationPending(),"Everyone gathered around the winner"))
+                .thenExecute(()->assertMoments(test,moments,f.monster.profile.id(),f.target.profile.id()))
                 .thenExecute(()->{
                     state.oldRound=f.round().roundId();state.oldMillis=f.round().challengeMillis();state.oldWorlds=f.service("WORLDS",RoundWorldBundle.class);
                     test.assertTrue(f.target.player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA),"Winner ceremony elytra");
@@ -453,6 +457,40 @@ public final class FullFlowGameTest {
                     System.out.println("FULL_FLOW_LIBRARY_PASS 22 synthetic terminal rounds / 42 entrants; record desk dialogs: rounds and roster pages, card, report copy, full inventory, refusals, forged paths, burst, one board, career, leave and disconnect");
                     f.monster.disconnect();visitor.disconnect();state.clearClock();
                 }).thenSucceed();
+    }
+
+    /**
+     * The round told each of its moments once, in order (issue #156): its start; the monster peer's death, sortie as a
+     * zombie, kill of the target and revival; the target's death, sortie as a creeper whose blast felled the revived
+     * monster peer, and revival; the monster peer's second sortie; the target's dragon and the round's end. Neither the
+     * target's reconnect nor the visitor's mid-round entry tells anything.
+     */
+    static void assertMoments(GameTestHelper test,List<RoundMoments.Moment> moments,UUID monster,UUID target){
+        test.assertTrue(!moments.isEmpty()&&moments.getFirst() instanceof RoundMoments.RoundStarted,"The round's first moment is its start: "+moments);
+        test.assertValueEqual(moments.stream().filter(m->m instanceof RoundMoments.RoundStarted).count(),1L,"The start is told once: "+moments);
+        test.assertTrue(moments.getLast() instanceof RoundMoments.RoundEnded ended&&ended.result().kind()==RoundResult.Kind.COMPLETED,"The round's last moment is its completion: "+moments);
+        test.assertValueEqual(moments.stream().filter(m->m instanceof RoundMoments.RoundEnded).count(),1L,"The end is told once: "+moments);
+        var slain=moments.stream().filter(m->m instanceof RoundMoments.DragonSlain).map(m->(RoundMoments.DragonSlain)m).toList();
+        test.assertTrue(slain.size()==1&&slain.getFirst().slayer().map(RoundMoments.Actor::id).equals(Optional.of(target))
+                &&slain.getFirst().spot().isPresent(),"The target's dragon is told once, where the winner stood: "+slain);
+        test.assertValueEqual(ids(moments,RoundMoments.HumanFell.class),List.of(monster,target,monster),"Each human death that made a monster is told once, in order");
+        test.assertValueEqual(ids(moments,RoundMoments.Revived.class),List.of(monster,target),"Each altar revival is told once, in order");
+        test.assertValueEqual(ids(moments,RoundMoments.MonsterDeployed.class),List.of(monster,target,monster),"Each sortie is told once, as its body lands");
+        var sorties=moments.stream().filter(m->m instanceof RoundMoments.MonsterDeployed).map(m->(RoundMoments.MonsterDeployed)m).toList();
+        test.assertTrue(sorties.get(0).form().zombie()&&sorties.get(1).form()==dev.hardrush.monster.MonsterForm.CREEPER&&sorties.get(2).form().zombie(),
+                "Each sortie lands in the form of the role chosen in the camp: "+sorties);
+        test.assertTrue(sorties.stream().allMatch(m->m.spot().isPresent()),"A sortie is told where it landed");
+        var kills=moments.stream().filter(m->m instanceof RoundMoments.MonsterKill).map(m->(RoundMoments.MonsterKill)m).toList();
+        test.assertTrue(!kills.isEmpty()&&kills.getFirst().victim().id().equals(target)&&kills.getFirst().killer().id().equals(monster)
+                &&!kills.getFirst().deathMessage().getString().isBlank(),"The zombie's kill of the target is told with its death message: "+kills);
+        // The blast's credit may or may not name the creeper, which died in it; either way no kill is told twice.
+        test.assertTrue(kills.size()==1||kills.size()==2&&kills.get(1).victim().id().equals(monster)&&kills.get(1).killer().id().equals(target),
+                "No other monster kill is told, and none twice: "+kills);
+        System.out.println("FULL_FLOW_MOMENTS_PASS "+moments.size()+" round moments, each told once");
+    }
+
+    private static List<UUID> ids(List<RoundMoments.Moment> moments,Class<? extends RoundMoments.Moment> kind){
+        return moments.stream().filter(kind::isInstance).map(m->m.transformed().orElseThrow().id()).toList();
     }
 
     /** The record desk's requests still in flight, by player. */

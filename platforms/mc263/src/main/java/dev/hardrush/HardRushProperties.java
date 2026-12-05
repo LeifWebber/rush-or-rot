@@ -18,6 +18,13 @@ public final class HardRushProperties {
     public static long fullCheckpointIntervalSeconds() { return Long.getLong(STORAGE_FULL_CHECKPOINT_INTERVAL_SECONDS, DEFAULT_FULL_CHECKPOINT_INTERVAL_SECONDS); }
     public static String minimumFreeBytes() { return System.getProperty(STORAGE_MINIMUM_FREE_BYTES); }
 
+    /**
+     * Whether ServerReplay footage shows each player disguised as a monster with their name above its head; on unless
+     * set to false. Never affects what a client is shown in the game itself.
+     */
+    public static final String REPLAY_NAME_TAGS = "hardrush.replay.nameTags";
+    public static boolean replayNameTags() { return Boolean.parseBoolean(System.getProperty(REPLAY_NAME_TAGS, "true")); }
+
     /** Horizontal size limit of a lobby pack, in blocks per axis. */
     public static final String LOBBY_MAX_SIZE = "hardrush.lobby.maxSize";
     public static final int DEFAULT_LOBBY_MAX_SIZE = 256, MIN_LOBBY_MAX_SIZE = 64, MAX_LOBBY_MAX_SIZE = 512;

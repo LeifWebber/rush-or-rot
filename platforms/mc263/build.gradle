@@ -7,7 +7,14 @@ plugins {
 base { archivesName = 'hardrush' }
 version = "${rootProject.hardrush_version}+mc${minecraft_version}"
 
-repositories { maven { url = 'https://maven.nucleoid.xyz/' } }
+repositories {
+    maven { url = 'https://maven.nucleoid.xyz/' }
+    // Arcade, the recorder library inside ServerReplay; only its compile-time API comes from here.
+    maven {
+        url = 'https://maven.supersanta.me/snapshots'
+        content { includeGroup 'net.casualchampionships' }
+    }
+}
 
 dependencies {
     minecraft "com.mojang:minecraft:${minecraft_version}"
@@ -22,6 +29,11 @@ dependencies {
     implementation project(':persistence')
     include project(':persistence')
     include 'org.xerial:sqlite-jdbc:3.53.4.0'
+    // The optional ServerReplay compatibility layer (dev.hardrush.replay) compiles against Arcade Replay but never ships
+    // or runs it: the server owner installs ServerReplay. Keep this version equal to the arcade-replay nested in the
+    // ServerReplay of gradle/test-server-mods.lock.json (ServerReplay 3.6.0+26.3 carries arcade-replay 0.14.0-beta.22+26.3)
+    // and to ReplayMixinPlugin.VERIFIED_ARCADE_REPLAY. 26.3 is unobfuscated, so no mod remapping is involved.
+    compileOnly 'net.casualchampionships:arcade-replay:0.14.0-beta.22+26.3'
     testImplementation platform('org.junit:junit-bom:5.14.0')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -93,6 +105,10 @@ sourceSets.test.runtimeClasspath += sourceSets.development.output
 
 // Crash barriers belong only to the test mod; release code never imports SQLite test hooks.
 dependencies { gametestImplementation 'org.xerial:sqlite-jdbc:3.53.4.0' }
+// The replayCompat suite drives Arcade's recorder directly; at run time it comes from the locked ServerReplay JAR.
+dependencies { gametestCompileOnly 'net.casualchampionships:arcade-replay:0.14.0-beta.22+26.3' }
+
+apply from: rootProject.file('gradle/locked-mods.gradle')
 
 // A normal, headless dedicated server with the test mod loaded. It deliberately
 // does not inherit gameTest's runner properties: restart evidence needs real JVM exits.
@@ -177,6 +193,8 @@ loom.runs.named('clientGameTest') {
 //   flag: false  plain fixtures that the baseline runs too, so the switch is only a name for their filter; every
 //                other suite's tests stay inert without -Dhardrush.test.<name>=true
 //   faults       -Phardrush<Name>Fault scenarios, the default first
+//   mods         names of mods in gradle/test-server-mods.lock.json loaded beside HardRush (-Dfabric.addMods); every
+//                other suite and the baseline run without them
 def gameTestSuites = [
     // The production round lifecycle alone: other GameTests intentionally mutate the shared lobby.
     tenRounds        : [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'ten-rounds'],
@@ -249,6 +267,8 @@ def gameTestSuites = [
     totemDrops       : [flag: false, filter: 'totem_drop_game_test*'],
     totemTab         : [flag: false, filter: 'totem_tab_game_test*'],
     totemWaypoints   : [flag: false, filter: 'totem_waypoint_game_test*'],
+    // The ServerReplay compatibility layer (issue #153) with the locked ServerReplay loaded; nothing else loads it.
+    replayCompat     : [filter: 'replay_compat_game_test*', mods: ['ServerReplay', 'fabric-language-kotlin']],
 ]
 def baselineStorage = 'baseline-check'
 def gameTestFilterArg = '-Dfabric-api.gametest.filter=hardrush-gametest:'
@@ -265,6 +285,7 @@ def suiteVmArgs = { String name, String fault ->
         args << "-Dhardrush.test.${name}Fault=${fault ?: suite.faults[0]}".toString()
     }
     if (suite.mode) args << "-Dhardrush.round.initialMode=${suite.mode}".toString()
+    if (suite.mods) args << "-Dfabric.addMods=${suite.mods.collect { lockedModJar(it).absolutePath }.join(File.pathSeparator)}".toString()
     args
 }
 
@@ -317,6 +338,7 @@ loom.runs.named('gameTest') {
 }
 tasks.named('runGameTest') {
     dependsOn 'checkAcceptedEula'
+    if (selectedSuite != null && gameTestSuites[selectedSuite].mods) dependsOn 'downloadLockedMods'
     doFirst {
         def storage = loom.runs.named('gameTest').get().runDirectory.get().asFile
         storage.mkdirs()
@@ -349,6 +371,8 @@ tasks.register('writeGameTestLaunchSpec') {
     def launchTask = tasks.named('runGameTest')
     dependsOn { launchTask.get().taskDependencies.getDependencies(launchTask.get()) }
     dependsOn sourceSets.gametest.runtimeClasspath
+    // A suite's -Dfabric.addMods only names the locked mods' files: scripts/gametest.py runs downloadLockedMods once it
+    // has chosen a suite with mods, so the baseline and --list never need them (nor the network).
     doLast {
         if (selectedSuite != null || competitionRequested || lobbyPack != null
                 || ['hardrushGameTestFilter', 'hardrushInitialMode'].any { providers.gradleProperty(it).isPresent() })
@@ -373,6 +397,7 @@ tasks.register('writeGameTestLaunchSpec') {
                         [name, [storage: suite.storage ?: baselineStorage,
                                 filter: suite.filter,
                                 inBaseline: suite.flag == false,
+                                lockedMods: !!suite.mods,
                                 jvmArgs: jvmArgs(null),
                                 faults: (suite.faults ?: []).collectEntries { [it, jvmArgs(it)] }]]
                     }]

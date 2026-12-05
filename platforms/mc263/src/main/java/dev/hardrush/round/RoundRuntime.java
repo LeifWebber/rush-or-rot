@@ -481,6 +481,8 @@ public final class RoundRuntime {
                         false, drop, trophy);
                 if (reported && !captured) dev.hardrush.lobby.CampArrivals.withdraw(player.level().getServer(), report);
                 drop.ifPresent(spot -> dev.hardrush.revival.TotemDrops.captured(player, round.roundId(), spot.token(), captured));
+                // Told once the round took the death, in the words everybody was told it in.
+                if (captured) epitaph.ifPresent(told -> RoundMoments.monsterKill(player, round, killCredit, told.message()));
                 // A monster back in the camp learns what its cloud or slimes did; the totem would otherwise come from nowhere.
                 if (captured) killCredit.ifPresent(credit -> dev.hardrush.monster.MonsterLegacy.killed(
                         player.level().getServer(), credit, player,
@@ -697,6 +699,8 @@ public final class RoundRuntime {
     }
 
     private static void applyPlayers(MinecraftServer server, String eventType, RoundSnapshot before, RoundSnapshot after) {
+        // First, as the commit is already durable: whatever applying it to the players does next, its moments stand.
+        RoundMoments.committed(server, before, after);
         dev.hardrush.participation.ParticipationControl.reconcile(server);
         for (var p : after.participants().values()) {
             var previous = before.participants().get(p.id());

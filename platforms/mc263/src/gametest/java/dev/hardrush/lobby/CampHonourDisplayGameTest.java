@@ -8,12 +8,14 @@ import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.disguise.mixin.SharedFlagsAccessor;
+import dev.hardrush.gametest.PacketBytes;
 import dev.hardrush.gametest.TestClient;
 import dev.hardrush.gametest.TestProperties;
 import dev.hardrush.gametest.TestTeardown;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.round.RoundRuntime;
 import dev.hardrush.round.RoundSession;
+import dev.hardrush.view.ObserverView;
 import dev.hardrush.world.LobbyWorld;
 import java.util.List;
 import java.util.Map;
@@ -27,15 +29,19 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
+import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
@@ -99,6 +105,24 @@ public final class CampHonourDisplayGameTest {
                 .thenWaitUntil(() -> f.await(f.lastFlags(f.a, f.a.player(), 0).map(bits -> (bits & GLOW_BIT) != 0).orElse(false),
                         "The champion sees the outline on themselves"))
                 .thenExecute(() -> {
+                    // A server-side replay shows a viewer what it was sent a second time (ObserverView): nothing changes.
+                    var viewer = f.b.player();
+                    var subject = f.a.player();
+                    var flags = SharedFlagsAccessor.hardrush$sharedFlags();
+                    List<Packet<?>> shown = List.of(
+                            new ClientboundSetEntityDataPacket(subject.getId(),
+                                    List.of(SynchedEntityData.DataValue.create(flags, subject.getEntityData().get(flags)))),
+                            new ClientboundBundlePacket(List.of(new ClientboundAddEntityPacket(subject.getId(), subject.getUUID(),
+                                    subject.getX(), subject.getY(), subject.getZ(), subject.getXRot(), subject.getYRot(),
+                                    EntityTypes.PLAYER, 0, Vec3.ZERO, subject.getYHeadRot()))),
+                            ClientboundSetPlayerTeamPacket.createPlayerPacket(f.server.getScoreboard().getPlayerTeam(REAL_TEAM), f.c.client.name(),
+                                    ClientboundSetPlayerTeamPacket.Action.ADD));
+                    for (var packet : shown) {
+                        var once = ObserverView.rewrite(viewer, packet);
+                        test.assertTrue(once != packet, "The camp view changes " + packet.getClass().getSimpleName());
+                        test.assertValueEqual(PacketBytes.of(f.server, ObserverView.rewrite(viewer, once)), PacketBytes.of(f.server, once),
+                                "A second camp view keeps " + packet.getClass().getSimpleName());
+                    }
                     refs.data = f.c.client.packets(ClientboundSetEntityDataPacket.class).size();
                     f.a.player().setSprinting(true);
                 })

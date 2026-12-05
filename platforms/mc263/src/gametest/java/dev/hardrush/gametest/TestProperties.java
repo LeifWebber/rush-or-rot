@@ -37,6 +37,7 @@ public final class TestProperties {
     public static final String PROFILE_CRASH_BOUNDARY = "hardrush.test.profileCrash.boundary";
     public static final String RECOVERY = "hardrush.test.recovery";
     /** Where {@link TestReport} writes every test's running time; scripts/gametest.py sets it for each run. */
+    public static final String REPLAY_COMPAT = "hardrush.test.replayCompat";
     public static final String REPORT = "hardrush.test.report";
     public static final String RESTART_DIRECTORY = "hardrush.test.restart.directory";
     public static final String RESTART_OPERATION = "hardrush.test.restart.operation";

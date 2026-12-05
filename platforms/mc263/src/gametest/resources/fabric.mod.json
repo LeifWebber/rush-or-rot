@@ -23,6 +23,7 @@
       "dev.hardrush.gametest.PortalActivationGameTest",
       "dev.hardrush.gametest.HardRushWorldBoundaryGameTest",
       "dev.hardrush.gametest.MonsterAppearanceGameTest",
+      "dev.hardrush.gametest.MonsterObserverViewGameTest",
       "dev.hardrush.gametest.MonsterRoleGameTest",
       "dev.hardrush.gametest.RoundLifecycleGameTest",
       "dev.hardrush.gametest.LobbyMovementGameTest",
@@ -112,13 +113,15 @@
       "dev.hardrush.lobby.workshop.DefaultLobbyEditGameTest",
       "dev.hardrush.gametest.TestClientsGameTest",
       "dev.hardrush.gametest.GameTestHarnessGameTest",
-      "dev.hardrush.gametest.RuntimeFixturesGameTest"
+      "dev.hardrush.gametest.RuntimeFixturesGameTest",
+      "dev.hardrush.gametest.ReplayCompatGameTest"
     ],
     "fabric-client-gametest": [
       "dev.hardrush.gametest.HardRushClientGameTest"
     ]
   },
   "mixins": [
-    "hardrush.gametest.mixins.json"
+    "hardrush.gametest.mixins.json",
+    "hardrush.gametest.replay.mixins.json"
   ]
 }
