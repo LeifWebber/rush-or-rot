@@ -1,5 +1,6 @@
 package dev.hardrush.world;
 
+import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.protection.LobbyInteractive;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -17,12 +18,18 @@ import net.minecraft.world.level.block.AbstractBedBlock;
 public record CampSeatHold(Entity vehicle, BlockPos bed) {
     private static final CampSeatHold NONE = new CampSeatHold(null, null);
 
-    /** What {@code player} occupies in the live camp now; nothing anywhere else. */
+    /**
+     * What {@code player} occupies in the live camp now; nothing anywhere else. An altar seat (issue #161) is let go: a
+     * new round has no monster to revive, and a body put back on it would only keep it from the next one.
+     */
     public static CampSeatHold of(ServerPlayer player) {
         if (!(player.level() instanceof ServerLevel level) || !LobbyWorld.isLobby(level)) return NONE;
+        var lobby = LobbyWorld.open(level.getServer());
         var vehicle = player.getVehicle();
-        if (vehicle != null && LobbyInteractive.seatType(vehicle)) return new CampSeatHold(vehicle, null);
-        return player.getSleepingPos().map(head -> new CampSeatHold(null, head.immutable())).orElse(NONE);
+        if (vehicle != null && LobbyInteractive.seatType(vehicle))
+            return lobby.seat(vehicle, LobbyFunction.ALTAR_PAD).isPresent() ? NONE : new CampSeatHold(vehicle, null);
+        return player.getSleepingPos().filter(head -> lobby.seat(head, LobbyFunction.ALTAR_PAD).isEmpty())
+                .map(head -> new CampSeatHold(null, head.immutable())).orElse(NONE);
     }
 
     /** Sits or lies {@code player} back down where it was, through vanilla's own riding and sleeping. */

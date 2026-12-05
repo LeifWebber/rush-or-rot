@@ -112,6 +112,15 @@ class LandingRulesTest {
         assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
     }
 
+    @Test void scattersKeepRoomAroundAnAltarSeat() {
+        var draft = new LobbyPlanTest.Draft();
+        draft.seats.put(LobbyFunction.ALTAR_PAD, List.of(new Seat.Bed(new Cell(-30, 65, 10))));
+        var plan = draft.build();
+        var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -32, 65, 10), "Two blocks from a bed of rebirth, as from a pad");
+        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -33, 65, 10), "Three blocks off is free");
+    }
+
     @Test void scattersKeepOffArchiveStandsToo() {
         var draft = new LobbyPlanTest.Draft();
         draft.point(LobbyFunction.ARCHIVE_SLOT, -30.5, 65, 10.5);

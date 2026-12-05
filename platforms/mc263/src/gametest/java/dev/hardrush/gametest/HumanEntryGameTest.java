@@ -249,7 +249,7 @@ public final class HumanEntryGameTest {
                 })
                 .thenIdle(10)
                 .thenExecute(() -> {
-                    test.assertTrue(LobbyWorld.open(f.server).onAltar(f.a.player), "The gold pad is a standing cell");
+                    test.assertTrue(LobbyWorld.open(f.server).presence(f.a.player, LobbyFunction.ALTAR_PAD, false).isPresent(), "The gold pad is a standing cell");
                     test.assertFalse(dev.hardrush.lobby.RevivalAltar.channeling(f.a.player), "A monster without totems starts no rite");
                     test.assertTrue(f.hint(f.a).contains("你没有复生图腾"), "The altar tells a totemless monster how to earn one: " + f.hint(f.a));
                     test.assertValueEqual(f.round().participants().get(f.a.profile.id()).role(), dev.hardrush.core.round.ParticipantRole.MONSTER_LOBBY, "Standing on the altar without a totem changes nothing");

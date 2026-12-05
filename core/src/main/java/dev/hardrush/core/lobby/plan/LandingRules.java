@@ -109,6 +109,8 @@ public final class LandingRules {
             for (var p : plan.points(standing)) if (near(p.cell(), x, y, z, 1)) return false;
         for (var zone : plan.zones(LobbyFunction.ALTAR_PAD))
             if (zone instanceof Zone.Floor floor && floor.floor().stream().anyMatch(c -> near(c, x, y, z, 2))) return false;
+        // An altar of seats (a bed of rebirth, say) keeps the same room around it as a pad.
+        for (var seat : plan.seats(LobbyFunction.ALTAR_PAD)) if (near(seat.cell(), x, y, z, 2)) return false;
         if (purpose != Landing.RESTORE_READY && !clearOfAssembly(plan, x, y, z)) return false;
         return switch (purpose) {
             case CENTRAL -> !inZone(plan, LobbyFunction.COURTYARD, x, y, z);

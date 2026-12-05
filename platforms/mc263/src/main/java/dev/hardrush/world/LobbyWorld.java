@@ -348,7 +348,8 @@ public final class LobbyWorld {
      * Whether {@code player} is at {@code function} (issue #160), and how: occupying one of its seats (riding its seat
      * entity, lying in its bed), else standing in one of its zones. {@code staying} widens a zone to anyone already
      * inside it (see {@link Zone#contains}); a seat is held exactly as long as it is occupied. A glider only passes over
-     * a zone: it counts once it has landed. Everything asking whether a player is at the assembly reads this.
+     * a zone: it counts once it has landed. Everything asking whether a player is at the assembly or the altar
+     * (issue #161) reads this.
      */
     public Optional<Presence> presence(ServerPlayer player, LobbyFunction function, boolean staying) {
         if (!ready || player.level() != level || !player.isAlive()) return Optional.empty();
@@ -423,13 +424,6 @@ public final class LobbyWorld {
         return dev.hardrush.protection.LobbyInteractive.seatType(entity) && entity.entityTags().contains(MarkerTags.FUNCTION + function.id());
     }
 
-    /** Standing on an altar pad (jumping included). */
-    public boolean onAltar(ServerPlayer player) { return altarUnder(player).isPresent(); }
-    /** The altar pad the player stands on, for effects at its centre. */
-    public Optional<Zone> altarUnder(ServerPlayer player) {
-        if (!ready || player.level() != level || !player.isAlive()) return Optional.empty();
-        return plan.zoneAt(LobbyFunction.ALTAR_PAD, player.getX(), player.getY(), player.getZ(), false);
-    }
     /**
      * Light or darken every altar beam by swapping the owned glass above its beacon. Vanilla does the
      * rest: tinted glass stops a beam, and the beacon plays its own activate/deactivate sound.

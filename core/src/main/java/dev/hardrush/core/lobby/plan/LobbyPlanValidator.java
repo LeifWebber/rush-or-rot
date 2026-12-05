@@ -63,11 +63,11 @@ public final class LobbyPlanValidator {
 
     /**
      * A function that takes seats but has only seats can hold only as many players as they seat; not wrong, but worth
-     * knowing before publishing. Only the assembly takes seats so far.
+     * knowing before publishing. Not said of the altar, which revives one player at a time on a pad too.
      */
     private static void seatsOnly(LobbyPlan plan, List<Problem> problems) {
         for (var f : LobbyFunction.values()) {
-            if (!f.bindings().contains(Binding.SEAT) || plan.seats(f).isEmpty() || !plan.zones(f).isEmpty()) continue;
+            if (f == ALTAR_PAD || !f.bindings().contains(Binding.SEAT) || plan.seats(f).isEmpty() || !plan.zones(f).isEmpty()) continue;
             int n = plan.seatCapacity(f);
             var what = f == ASSEMBLY ? "能准备" : "能同时使用";
             problems.add(Problem.warning(CAPACITY, f, null, "【" + f.displayName() + "】只有 " + n + " 个席位，最多 " + n + " 人" + what));
@@ -89,12 +89,23 @@ public final class LobbyPlanValidator {
                 for (var b : nonEmpty(plan, other))
                     if (a.overlaps(b)) problems.add(Problem.error(ZONE, ASSEMBLY, a.anchor().cell(),
                             "【" + ASSEMBLY.displayName() + "】和【" + other.displayName() + "】重叠了，站在重叠处会同时触发两边"));
+        // A seat of one inside a zone of the other: whoever sits or lies there is in that zone as well.
+        for (var pair : List.of(List.of(ASSEMBLY, ALTAR_PAD), List.of(ALTAR_PAD, ASSEMBLY)))
+            for (var seat : plan.seats(pair.get(0)))
+                if (nonEmpty(plan, pair.get(1)).stream().anyMatch(z -> holds(z, seat)))
+                    problems.add(Problem.error(ZONE, pair.get(0), seat.cell(), "【" + pair.get(0).displayName() + "】的席位在【"
+                            + pair.get(1).displayName() + "】里，坐上或躺上去会同时触发两边"));
         for (var landing : LANDINGS)
             for (var p : plan.points(landing))
                 for (var avoid : KEEP_CLEAR)
                     if (nonEmpty(plan, avoid).stream().anyMatch(z -> z.contains(p.x(), p.y(), p.z(), false)))
                         problems.add(Problem.error(ZONE, landing, p.cell(),
                                 "【" + landing.displayName() + "】放在了【" + avoid.displayName() + "】里，玩家一落地就会误触发"));
+    }
+    /** Whether a player occupying {@code seat} stands in {@code zone}: at its anchor, or in its block. */
+    private static boolean holds(Zone zone, Seat seat) {
+        var a = seat.anchor(); var c = seat.cell();
+        return zone.contains(a.x(), a.y(), a.z(), false) || zone.containsPoint(c.x() + .5, c.y() + .5, c.z() + .5);
     }
     private static List<Zone> nonEmpty(LobbyPlan plan, LobbyFunction f) {
         return plan.zones(f).stream().filter(z -> !(z instanceof Zone.Floor floor && floor.isEmpty())).toList();

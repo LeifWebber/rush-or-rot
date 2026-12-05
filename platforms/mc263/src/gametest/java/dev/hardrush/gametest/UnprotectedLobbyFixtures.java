@@ -12,7 +12,8 @@ public final class UnprotectedLobbyFixtures implements ModInitializer {
             if (Boolean.getBoolean(TestProperties.ADMIN_SPECTATOR)) return;
             if (Boolean.getBoolean(TestProperties.PERSONAL_HUNT) || Boolean.getBoolean(TestProperties.LOBBY_FOUNDATION) || Boolean.getBoolean(TestProperties.IDENTITY_RUNTIME) || Boolean.getBoolean(TestProperties.LOBBY_RUNTIME)
                     || Boolean.getBoolean(TestProperties.WORKSHOP) || Boolean.getBoolean(TestProperties.CAMP_HONOUR)
-                    || Boolean.getBoolean(TestProperties.CAMP_HONOUR_DISPLAY) || Boolean.getBoolean(TestProperties.CAMP_SEATS) || Boolean.getBoolean(TestProperties.ASSEMBLY_SEATS)) return;
+                    || Boolean.getBoolean(TestProperties.CAMP_HONOUR_DISPLAY) || Boolean.getBoolean(TestProperties.CAMP_SEATS) || Boolean.getBoolean(TestProperties.ASSEMBLY_SEATS)
+                    || Boolean.getBoolean(TestProperties.ALTAR_SEATS)) return;
             // A test holding its own protection binding across ticks keeps it.
             if (RuntimeFixtures.holdsProtection(server)) return;
             // The dedicated lobby runtime and camp honour tests retain the production binding. Native protection

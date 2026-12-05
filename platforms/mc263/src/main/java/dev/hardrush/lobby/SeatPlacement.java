@@ -12,8 +12,9 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Putting a player back at a function (issue #160): onto a free seat of it when there is one (sat on or lain in by the
- * server, as a right click would), else onto its zone landing, else nowhere. Only the assembly has seats and a landing
- * so far ({@link Landing#RESTORE_READY}); the altar's seats (issue #161) would come through here too.
+ * server, as a right click would), else onto its zone landing, else nowhere. Only the assembly puts players back so
+ * far ({@link Landing#RESTORE_READY}); nobody is ever put onto the altar's seats (issue #161), which only share the
+ * wording of a full function and of getting up.
  */
 final class SeatPlacement {
     /** Where the player ended up. */
@@ -70,6 +71,13 @@ final class SeatPlacement {
         var count = lobby.seatCount(function);
         if (!count.full()) return Optional.empty();
         return Optional.of("席位已满（已就座 " + count.seated() + " / 共 " + count.capacity() + " 席）"
-                + (lobby.plan().zones(function).isEmpty() ? "" : " · 也可以站进" + function.displayName()));
+                + (lobby.plan().zones(function).isEmpty() ? "" : " · 也可以" + (function == LobbyFunction.ALTAR_PAD ? "站上" : "站进") + function.displayName()));
     }
+
+    /** How to get off {@code seat}, as the action bar says it. */
+    static String leave(Seat seat) { return seat instanceof Seat.Bed ? "点击“离开床”" : "潜行起身"; }
+    /** Staying put on {@code seat}: 继续躺着, 继续坐着. */
+    static String stay(Seat seat) { return seat instanceof Seat.Bed ? "继续躺着" : "继续坐着"; }
+    /** Taking {@code seat}: 躺上, 坐上. */
+    static String getOn(Seat seat) { return seat instanceof Seat.Bed ? "躺上" : "坐上"; }
 }

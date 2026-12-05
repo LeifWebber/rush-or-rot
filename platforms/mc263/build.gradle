@@ -229,6 +229,9 @@ def gameTestSuites = [
     // Assembly seats (issue #160): a lobby whose assembly is seats alone, swapped in on the production camp, through a
     // hardcore round (a fallen player is the monster refused a seat). Its own JVM: it replaces the live plan.
     assemblySeats    : [competition: true, mode: 'hardcore', filter: 'assembly_seat_game_test*', storage: 'assembly-seats'],
+    // Altar seats (issue #161): a bed and a cushion as the whole altar, swapped in on the production camp, through a
+    // hardcore round in which a fallen player revives from the bed. Its own JVM: it replaces the live plan.
+    altarSeats       : [competition: true, mode: 'hardcore', filter: 'altar_seat_game_test*', storage: 'altar-seats'],
     // The champion's crown ceremony and career cards (issue #131) on the production camp, through a hardcore round.
     campCeremony     : [competition: true, mode: 'hardcore', filter: 'camp_ceremony_game_test*', storage: 'camp-ceremony'],
     // Installing and rolling back lobby packs replaces the production lobby dimension.

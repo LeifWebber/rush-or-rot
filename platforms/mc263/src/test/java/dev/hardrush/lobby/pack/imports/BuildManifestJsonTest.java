@@ -199,6 +199,10 @@ class BuildManifestJsonTest {
         assertEquals(dev.hardrush.core.lobby.plan.Binding.SEAT, seat.spec().binding());
         assertEquals(new dev.hardrush.core.lobby.plan.Cell(4, 2, 6), seat.at());
         assertTrue(refused(marker("{\"function\": \"rules\", \"as\": \"seat\", \"at\": [0, 0, 0]}")).contains("不能绑定为席位"));
+        // Issue #161: a bed of rebirth.
+        var altar = parse(marker("{\"function\": \"altar_pad\", \"as\": \"seat\", \"at\": [8, 2, 6]}")).markers().get(1);
+        assertEquals(dev.hardrush.core.lobby.plan.LobbyFunction.ALTAR_PAD, altar.spec().function());
+        assertEquals(dev.hardrush.core.lobby.plan.Binding.SEAT, altar.spec().binding());
     }
 
     @Test void markerRefusalsNameTheEntryAndItsFunction() {

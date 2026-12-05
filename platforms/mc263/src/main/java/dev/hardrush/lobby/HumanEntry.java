@@ -269,7 +269,7 @@ public final class HumanEntry {
                 // that leaving cancels. Only the brief registration gets words, and a seat, whose way out is not
                 // walking: how to get up, which cancels, in the same line.
                 var seat = seat(presence);
-                if (seat != null) hint(player, (intent.pending || !ready ? "正在准备……" : "已准备") + " · " + leave(seat) + "会取消准备");
+                if (seat != null) hint(player, (intent.pending || !ready ? "正在准备……" : "已准备") + " · " + SeatPlacement.leave(seat) + "会取消准备");
                 else if (inside && (intent.pending || !ready)) hint(player, "正在准备……");
                 else if (inside) clearHint(player);
                 else guide(player, round, "assembly", approach(lobby) + "准备开局");
@@ -340,7 +340,7 @@ public final class HumanEntry {
     /** Like a Nether portal: stand (or sit) the vanilla default delay inside, leave to cancel. Submitted requests are final. */
     private void midround(ServerPlayer player, Intent intent, Optional<Presence> presence) {
         var seat = seat(presence);
-        var leave = seat == null ? "走出集结区" : leave(seat);
+        var leave = seat == null ? "走出集结区" : SeatPlacement.leave(seat);
         if (presence.isEmpty()) {
             stopJoin(intent); intent.joinSpent = false;
             var round = session.snapshot().orElse(null);
@@ -369,7 +369,7 @@ public final class HumanEntry {
         if (intent.dwell % 4 == 0) player.level().sendParticles(net.minecraft.core.particles.ParticleTypes.PORTAL,
                 player.getX(), player.getY() + .8, player.getZ(), 6, .4, .6, .4, .3);
         if (intent.dwell < MIDROUND_DWELL_TICKS) {
-            hint(player, (seat == null ? "继续站着" : seat instanceof Seat.Bed ? "继续躺着" : "继续坐着") + " · " + leave + "取消");
+            hint(player, (seat == null ? "继续站着" : SeatPlacement.stay(seat)) + " · " + leave + "取消");
             return;
         }
         // Late lives land far from spawn; hold the portal open until a prepared landing is claimed.
@@ -399,8 +399,6 @@ public final class HumanEntry {
     private static Seat seat(Optional<Presence> presence) {
         return presence.orElse(null) instanceof Presence.OnSeat on ? on.seat() : null;
     }
-    /** How to get off {@code seat}, as the action bar says it. */
-    private static String leave(Seat seat) { return seat instanceof Seat.Bed ? "点击“离开床”" : "潜行起身"; }
     /** What a player does to be at the assembly, by what it has: 走进集结区, 坐上集结区的席位, 走进集结区或躺上席位… */
     private static String approach(LobbyWorld lobby) {
         var plan = lobby.plan();

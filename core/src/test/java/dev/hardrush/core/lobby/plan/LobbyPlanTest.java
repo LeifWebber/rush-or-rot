@@ -117,6 +117,37 @@ class LobbyPlanTest {
         draft.zone(ASSEMBLY, Zone.box(new Cell(0, 64, -16), 3, 2, 3));
         assertEquals(List.of(), draft.problems(), "Seats beside a zone hold no limit");
     }
+    @Test void anAltarOfSeatsAloneIsComplete() {
+        var draft = new Draft();
+        draft.zones.remove(ALTAR_PAD);
+        var missing = draft.problems();
+        assertEquals(List.of(ProblemKind.MISSING), kinds(missing));
+        assertEquals("缺少【祭坛踏板】：放一个祭坛踏板区域或绑定一个席位", missing.getFirst().message());
+        var bed = new Seat.Bed(new Cell(20, 64, -15));
+        draft.seats.put(ALTAR_PAD, List.of(bed));
+        var plan = draft.build();
+        assertEquals(1, plan.count(ALTAR_PAD));
+        assertEquals(List.of(), draft.problems(), "One bed of rebirth is an altar, with no 'at most N players' reminder");
+        assertEquals(List.of(bed.anchor()), plan.anchors(ALTAR_PAD));
+        draft.zone(ALTAR_PAD, new Zone.Floor(Set.of(new Cell(30, 64, -15))));
+        assertEquals(List.of(new Point(30.5, 65, -14.5, 0), bed.anchor()), draft.build().anchors(ALTAR_PAD), "Pads first, then seats");
+        assertEquals(new Presence.InZone(draft.build().zones(ALTAR_PAD).getFirst()).anchor(), new Point(30.5, 65, -14.5, 0));
+    }
+    @Test void seatsOfTheAssemblyAndTheAltarStayOutOfEachOthersZones() {
+        var draft = new Draft();
+        draft.seats.put(ALTAR_PAD, List.of(new Seat.Bed(new Cell(0, 64, -16))));
+        var problems = draft.problems();
+        assertEquals(List.of(ProblemKind.ZONE), kinds(problems));
+        assertEquals(ALTAR_PAD, problems.getFirst().function());
+        assertEquals("【祭坛踏板】的席位在【集结区】里，坐上或躺上去会同时触发两边", problems.getFirst().message());
+        var cushion = new Draft();
+        cushion.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(20.5, 65, -14.5, 0), 1)));
+        assertEquals(List.of(ProblemKind.ZONE), kinds(cushion.problems()), "An assembly cushion on the altar pad");
+        var apart = new Draft();
+        apart.seats.put(ALTAR_PAD, List.of(new Seat.Ride(new Point(10.5, 65, 10.5, 0), 1)));
+        apart.seats.put(ASSEMBLY, List.of(new Seat.Bed(new Cell(-5, 64, 5))));
+        assertEquals(List.of(), apart.problems());
+    }
     @Test void seatsStayInBoundsAndABedIsOneSeat() {
         var draft = new Draft();
         draft.seats.put(ASSEMBLY, List.of(new Seat.Bed(new Cell(60, 65, 0))));
@@ -132,7 +163,7 @@ class LobbyPlanTest {
         assertEquals(new Cell(7, 65, 3), bed.cell());
         assertEquals(1, bed.capacity());
         assertEquals(Seat.Kind.BED, bed.kind());
-        assertEquals(new Presence.OnSeat(bed).center(), bed.anchor());
+        assertEquals(new Presence.OnSeat(bed).anchor(), bed.anchor());
     }
     @Test void countsOutsideTheRange() {
         var draft = new Draft();

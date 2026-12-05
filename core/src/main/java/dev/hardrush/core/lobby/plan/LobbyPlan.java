@@ -47,6 +47,16 @@ public record LobbyPlan(Box bounds, List<Trigger> triggers, List<Model> models,
     public List<Seat> seats(LobbyFunction f) { return seats.getOrDefault(f, List.of()); }
     /** How many players {@code f}'s seats hold at once (a plain boat holds two). */
     public int seatCapacity(LobbyFunction f) { return seats(f).stream().mapToInt(Seat::capacity).sum(); }
+    /**
+     * Where each of {@code f}'s zones and seats stands, zones first: a zone's {@link Zone#anchor}, a seat's
+     * {@link Seat#anchor}. An empty floor stands nowhere.
+     */
+    public List<Point> anchors(LobbyFunction f) {
+        var out = new ArrayList<Point>();
+        for (var zone : zones(f)) if (!(zone instanceof Zone.Floor floor && floor.isEmpty())) out.add(zone.anchor());
+        for (var seat : seats(f)) out.add(seat.anchor());
+        return List.copyOf(out);
+    }
     /** Every seat of every function. */
     public List<Seat> allSeats() { return seats.values().stream().flatMap(List::stream).toList(); }
 

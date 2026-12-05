@@ -445,7 +445,7 @@ public final class ServerRestartRegression implements ModInitializer {
                 // Stand on the rebuilt altar's gold pad; the rite submits once after the portal delay.
                 var lobby=LobbyWorld.open(server);
                 move(a,lobby.holdingLevel(),LobbyPlanFixtures.onAltar(server));
-                require(lobby.onAltar(a.player),"recovered body stands on the altar pad");
+                require(lobby.presence(a.player,dev.hardrush.core.lobby.plan.LobbyFunction.ALTAR_PAD,false).isPresent(),"recovered body stands on the altar pad");
             });
             waitFor("one recovered revival restores challenge", () -> idle()&&round().phase()==RoundPhase.RUNNING
                     &&round().participants().get(a.profile.id()).lifeSequence()==2&&!PlayerProfiles.isLocked(a.player));

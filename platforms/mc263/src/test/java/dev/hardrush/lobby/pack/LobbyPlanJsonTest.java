@@ -97,10 +97,13 @@ final class LobbyPlanJsonTest {
         assertFalse(LobbyPlanJson.planToJson(plan()).has("seats"));
         var plan = plan().withSeats(dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, java.util.List.of(
                 new dev.hardrush.core.lobby.plan.Seat.Ride(new dev.hardrush.core.lobby.plan.Point(4.5, 64, 4.5, 90), 2),
-                new dev.hardrush.core.lobby.plan.Seat.Bed(new dev.hardrush.core.lobby.plan.Cell(6, 64, 6))));
+                new dev.hardrush.core.lobby.plan.Seat.Bed(new dev.hardrush.core.lobby.plan.Cell(6, 64, 6))))
+                // Issue #161: the altar's seats travel the same way.
+                .withSeats(dev.hardrush.core.lobby.plan.LobbyFunction.ALTAR_PAD, java.util.List.of(
+                        new dev.hardrush.core.lobby.plan.Seat.Bed(new dev.hardrush.core.lobby.plan.Cell(8, 64, 6))));
         var text = LobbyPlanJson.write(LobbyPlanJson.planToJson(plan));
         assertEquals(plan, LobbyPlanJson.planFromJson(LobbyPlanJson.parse(text), BOUNDS));
-        assertTrue(text.contains("\"type\": \"bed\""), text);
+        assertTrue(text.contains("\"type\": \"bed\"") && text.contains("\"altar_pad\""), text);
     }
 
     @Test void malformedSeatsAreRejected() {
