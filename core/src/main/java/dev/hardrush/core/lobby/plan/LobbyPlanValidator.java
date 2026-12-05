@@ -21,6 +21,7 @@ public final class LobbyPlanValidator {
         zones(plan, problems);
         bounds(plan, maxHorizontalSize, problems);
         seatsOnly(plan, problems);
+        seatsApart(plan, problems);
         int slots = plan.displayCapacity();
         if (slots > 0 && slots < COMFORTABLE_DISPLAY_SLOTS)
             problems.add(Problem.warning(CAPACITY, DISPLAY_SLOT, null,
@@ -72,6 +73,35 @@ public final class LobbyPlanValidator {
             var what = f == ASSEMBLY ? "能准备" : "能同时使用";
             problems.add(Problem.warning(CAPACITY, f, null, "【" + f.displayName() + "】只有 " + n + " 个席位，最多 " + n + " 人" + what));
         }
+    }
+
+    /**
+     * Ride seats closer than this stand for the same entity: the platform pairs a seat with the entity at its anchor,
+     * placed there to within a hundredth of a block. A bed is never bound twice ({@link LobbyPlan}).
+     */
+    static final double SAME_SPOT = 0.02;
+
+    /**
+     * Two ride seats on one spot, of one function or of two, would be one entity counted twice, or one rider at two
+     * places; a scan meets this when two seat entities stand together, a hand-written pack.json anywhere.
+     */
+    private static void seatsApart(LobbyPlan plan, List<Problem> problems) {
+        var rides = new ArrayList<Map.Entry<LobbyFunction, Seat.Ride>>();
+        plan.seats().forEach((f, seats) -> {
+            for (var seat : seats) if (seat instanceof Seat.Ride ride) rides.add(Map.entry(f, ride));
+        });
+        for (int i = 0; i < rides.size(); i++)
+            for (int j = i + 1; j < rides.size(); j++) {
+                var a = rides.get(i); var b = rides.get(j);
+                var p = a.getValue().anchor(); var q = b.getValue().anchor();
+                double dx = p.x() - q.x(), dy = p.y() - q.y(), dz = p.z() - q.z();
+                if (dx * dx + dy * dy + dz * dz > SAME_SPOT * SAME_SPOT) continue;
+                var c = q.cell();
+                var whose = a.getKey() == b.getKey() ? "【" + a.getKey().displayName() + "】有两个席位"
+                        : "【" + a.getKey().displayName() + "】和【" + b.getKey().displayName() + "】的席位";
+                problems.add(Problem.error(MARKER, b.getKey(), c, whose + "重合在（" + c.x() + " " + c.y() + " " + c.z()
+                        + "）：两个能坐的实体叠在了一起，只能留一个"));
+            }
     }
 
     private static String range(LobbyFunction f) {

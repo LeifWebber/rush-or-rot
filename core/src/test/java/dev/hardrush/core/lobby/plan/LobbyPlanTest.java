@@ -165,6 +165,32 @@ class LobbyPlanTest {
         assertEquals(Seat.Kind.BED, bed.kind());
         assertEquals(new Presence.OnSeat(bed).anchor(), bed.anchor());
     }
+    /** One bed bound to two functions: one sleeper would be at both. Bound twice, the plan itself refuses it. */
+    @Test void aBedOfTwoFunctionsIsRefused() {
+        var both = new Draft();
+        both.seats.put(ASSEMBLY, List.of(new Seat.Bed(new Cell(-5, 64, 5))));
+        both.seats.put(ALTAR_PAD, List.of(new Seat.Bed(new Cell(-5, 64, 5))));
+        assertThrows(IllegalArgumentException.class, both::build);
+    }
+    /** Two ride seats on one spot are one entity counted twice, or one rider at two places; a block apart they are two. */
+    @Test void rideSeatsOnOneSpotAreRefused() {
+        var same = new Draft();
+        same.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(3.5, 65, 3.5, 0), 1), new Seat.Ride(new Point(3.5, 65.005, 3.5, 90), 2)));
+        var problems = same.problems();
+        assertEquals(List.of(ProblemKind.MARKER), kinds(problems));
+        assertEquals(Severity.ERROR, problems.getFirst().severity());
+        assertEquals(new Cell(3, 65, 3), problems.getFirst().where());
+        var across = new Draft();
+        across.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(-5.5, 64, 5.5, 0), 1)));
+        across.seats.put(ALTAR_PAD, List.of(new Seat.Ride(new Point(-5.5, 64, 5.5, 0), 1)));
+        var crossed = across.problems();
+        assertTrue(crossed.stream().anyMatch(p -> p.kind() == ProblemKind.MARKER && p.severity() == Severity.ERROR
+                && p.message().contains("【集结区】和【祭坛踏板】的席位重合")), crossed.toString());
+        var row = new Draft();
+        row.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(3.5, 65, 3.5, 0), 1), new Seat.Ride(new Point(4.5, 65, 3.5, 0), 1),
+                new Seat.Ride(new Point(5.5, 65, 3.5, 0), 1)));
+        assertEquals(List.of(), row.problems().stream().filter(p -> p.kind() == ProblemKind.MARKER).toList(), "A row of cushions is fine");
+    }
     @Test void countsOutsideTheRange() {
         var draft = new Draft();
         for (int i = 0; i < 16; i++) draft.point(LANDING_CENTRAL, 1.5 + i, 65, 5.5);

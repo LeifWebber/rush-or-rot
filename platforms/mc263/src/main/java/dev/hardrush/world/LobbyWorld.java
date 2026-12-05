@@ -346,16 +346,20 @@ public final class LobbyWorld {
     }
     /**
      * Whether {@code player} is at {@code function} (issue #160), and how: occupying one of its seats (riding its seat
-     * entity, lying in its bed), else standing in one of its zones. {@code staying} widens a zone to anyone already
-     * inside it (see {@link Zone#contains}); a seat is held exactly as long as it is occupied. A glider only passes over
-     * a zone: it counts once it has landed. Everything asking whether a player is at the assembly or the altar
-     * (issue #161) reads this.
+     * entity, lying in its bed), else standing in one of its zones, unless it occupies a seat of another function.
+     * {@code staying} widens a zone to anyone already inside it (see {@link Zone#contains}); a seat is held exactly as
+     * long as it is occupied. A glider only passes over a zone: it counts once it has landed. Everything asking whether
+     * a player is at the assembly or the altar (issue #161) reads this.
      */
     public Optional<Presence> presence(ServerPlayer player, LobbyFunction function, boolean staying) {
         if (!ready || player.level() != level || !player.isAlive()) return Optional.empty();
         var seat = seatOf(player, function);
         if (seat.isPresent()) return seat.map(Presence.OnSeat::new);
         if (player.isFallFlying()) return Optional.empty();
+        // Sitting on another function's seat is being there, wherever the seat stands: a boat of the assembly reaching
+        // over the altar's pads does not put its riders at the altar as well. A seat bound to nothing is just a seat.
+        for (var other : LobbyFunction.values())
+            if (other != function && seatOf(player, other).isPresent()) return Optional.empty();
         return plan.zoneAt(function, player.getX(), player.getY(), player.getZ(), staying).map(Presence.InZone::new);
     }
 
@@ -369,11 +373,10 @@ public final class LobbyWorld {
         }
         return player.getSleepingPos().flatMap(head -> seat(head, function));
     }
-    /** The seat of {@code function} that {@code entity} stands for: a seat entity of the camp carrying its tag, where the plan recorded one. */
+    /** The seat of {@code function} that {@code entity} stands for: a seat entity of the camp carrying its tag ({@link SeatEntities}). */
     public Optional<Seat> seat(net.minecraft.world.entity.Entity entity, LobbyFunction function) {
-        if (!ready || entity.level() != level || !seatEntity(entity, function)) return Optional.empty();
-        for (var seat : plan.seats(function)) if (seat instanceof Seat.Ride ride && matches(entity, ride)) return Optional.of(seat);
-        return Optional.empty();
+        if (!ready || entity.level() != level) return Optional.empty();
+        return SeatEntities.seat(entity, function, plan.seats(function), SeatEntities.LIVE).map(Seat.class::cast);
     }
     /** The seat of {@code function} that the camp bed with its head half at {@code head} is. */
     public Optional<Seat> seat(BlockPos head, LobbyFunction function) {
@@ -403,25 +406,10 @@ public final class LobbyWorld {
             }
         };
     }
-    /** The entity standing for {@code seat}: a seat entity tagged with {@code function}, where the plan recorded it. */
+    /** The entity standing for {@code seat}, one of {@code function}'s ({@link SeatEntities}). */
     public Optional<net.minecraft.world.entity.Entity> seatEntity(LobbyFunction function, Seat.Ride seat) {
         if (!ready) return Optional.empty();
-        var at = seat.anchor();
-        var box = new net.minecraft.world.phys.AABB(at.x(), at.y(), at.z(), at.x(), at.y(), at.z()).inflate(SEAT_TOLERANCE);
-        return level.getEntities((net.minecraft.world.entity.Entity) null, box, e -> seatEntity(e, function) && matches(e, seat)).stream()
-                .min(java.util.Comparator.comparingDouble(e -> e.position().distanceToSqr(at.x(), at.y(), at.z())));
-    }
-    /**
-     * Camp vehicles are held in place (ProtectionBoatMixin, ProtectionMinecartMixin) and a cushion cannot move, so a seat
-     * entity stays at the anchor the pack recorded; this only absorbs a boat settling on its water or floor.
-     */
-    private static final double SEAT_TOLERANCE = 1;
-    private static boolean matches(net.minecraft.world.entity.Entity entity, Seat.Ride seat) {
-        var at = seat.anchor();
-        return entity.position().distanceToSqr(at.x(), at.y(), at.z()) <= SEAT_TOLERANCE * SEAT_TOLERANCE;
-    }
-    private static boolean seatEntity(net.minecraft.world.entity.Entity entity, LobbyFunction function) {
-        return dev.hardrush.protection.LobbyInteractive.seatType(entity) && entity.entityTags().contains(MarkerTags.FUNCTION + function.id());
+        return SeatEntities.entity(level, function, seat, plan.seats(function), SeatEntities.LIVE);
     }
 
     /**

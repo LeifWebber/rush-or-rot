@@ -80,7 +80,8 @@ public final class PlanWorldChecks {
         plan.seats().forEach((f, list) -> {
             var kept = new ArrayList<Seat>();
             for (var seat : list) {
-                if (seat instanceof Seat.Ride ride && !tagged(level, f, ride.anchor(), Binding.SEAT)) dropped.add(gone(f, ride.anchor()));
+                if (seat instanceof Seat.Ride ride && dev.hardrush.world.SeatEntities.entity(level, f, ride, list, dev.hardrush.world.SeatEntities.PLACED).isEmpty())
+                    dropped.add(gone(f, ride.anchor()));
                 else kept.add(seat);
             }
             seats.put(f, kept);
@@ -96,8 +97,8 @@ public final class PlanWorldChecks {
                 && MarkerTags.parseTrigger(e.entityTags(), dev.hardrush.protection.LobbyInteractive.seatType(e)).orElse(null) instanceof MarkerTags.Ok ok
                 && ok.spec().function() == f && ok.spec().binding() == binding).isEmpty();
     }
-    /** Placing keeps an entity's exact position; this only absorbs float rounding. */
-    private static final double ANCHOR_TOLERANCE = 0.01;
+    /** Placing keeps an entity's exact position; this only absorbs float rounding. Seats: {@link dev.hardrush.world.SeatEntities#PLACED}. */
+    private static final double ANCHOR_TOLERANCE = dev.hardrush.world.SeatEntities.PLACED;
     private static Problem gone(LobbyFunction f, Point at) {
         var c = at.cell();
         return Problem.warning(ProblemKind.MARKER, f, c, "【" + f.displayName() + "】绑定的实体（" + c.x() + " " + c.y() + " " + c.z()

@@ -70,6 +70,50 @@ public final class AssemblySeatGameTest {
                     f.setUp();
                     test.assertFalse(f.world().safeLanding(dev.hardrush.core.lobby.plan.Landing.RESTORE_READY), "A seats-only assembly has no zone to land in");
                     f.respawn = f.b.player.getRespawnConfig();
+                    // A row of cushions a block apart, as a meeting room has them: each one its own seat.
+                    f.swap(f.rowSeats());
+                    f.a.walkTo(f.rowSpot.south()); f.b.walkTo(f.rowSpot.south());
+                })
+                .thenWaitUntil(() -> f.await(f.a.arrived() && f.b.arrived(), "A and B beside the row of cushions"))
+                .thenExecute(() -> {
+                    var world = f.world();
+                    var seats = f.rowSeats();
+                    for (int i = 0; i < f.row.size(); i++)
+                        test.assertValueEqual(world.seat(f.row.get(i), LobbyFunction.ASSEMBLY), java.util.Optional.<Seat>of(seats.get(i)), "Cushion " + i + " is its own seat");
+                    f.a.interact(f.row.get(1));
+                    test.assertTrue(f.a.player.getVehicle() == f.row.get(1), "A sits on the middle cushion");
+                    test.assertValueEqual(world.seatOf(f.a.player, LobbyFunction.ASSEMBLY), java.util.Optional.<Seat>of(seats.get(1)), "Sitting on the middle one counts as the middle one");
+                    test.assertValueEqual(List.of(world.occupants(LobbyFunction.ASSEMBLY, seats.get(0)), world.occupants(LobbyFunction.ASSEMBLY, seats.get(1)),
+                            world.occupants(LobbyFunction.ASSEMBLY, seats.get(2))), List.of(0, 1, 0), "Only the middle one is taken");
+                    // The first cushion's entity goes: its seat has nobody's entity, the others are as they were.
+                    f.row.getFirst().discard();
+                    test.assertTrue(world.seatEntity(LobbyFunction.ASSEMBLY, (Seat.Ride) seats.get(0)).isEmpty(), "The neighbour does not stand in for the missing cushion");
+                    test.assertValueEqual(world.seatOf(f.a.player, LobbyFunction.ASSEMBLY), java.util.Optional.<Seat>of(seats.get(1)), "A still sits on the middle one");
+                    f.b.interact(f.row.get(2));
+                    test.assertValueEqual(world.seatOf(f.b.player, LobbyFunction.ASSEMBLY), java.util.Optional.<Seat>of(seats.get(2)), "B sits on the last one");
+                    test.assertValueEqual(world.seatCount(LobbyFunction.ASSEMBLY), new LobbyWorld.SeatCount(3, 3), "Two seated and the missing one counted as taken");
+                })
+                .thenWaitUntil(() -> f.await(f.ready(f.a) && f.ready(f.b) && f.idle(), "Each cushion of the row prepares its own rider"))
+                .thenExecute(() -> {
+                    // Seated at the assembly, a player is nowhere else, even where its seat reaches over the altar's pads.
+                    var cushion = f.row.get(1).blockPosition();
+                    var pads = new EnumMap<LobbyFunction, List<Zone>>(LobbyFunction.class);
+                    pads.putAll(f.world().plan().zones());
+                    pads.put(LobbyFunction.ALTAR_PAD, List.of(Zone.box(new dev.hardrush.core.lobby.plan.Cell(cushion.getX() - 1, cushion.getY() - 1, cushion.getZ() - 1), 3, 3, 3)));
+                    var live = f.world().plan();
+                    f.set(new LobbyPlan(live.bounds(), live.triggers(), live.models(), live.points(), pads, live.altarLights(), live.texts(), live.seats()));
+                    test.assertTrue(f.world().presence(f.a.player, LobbyFunction.ASSEMBLY, false).orElse(null) instanceof dev.hardrush.core.lobby.plan.Presence.OnSeat,
+                            "A is at the assembly on its seat");
+                    test.assertTrue(f.world().presence(f.a.player, LobbyFunction.ALTAR_PAD, true).isEmpty(), "and not at the altar its seat stands in");
+                    f.set(live);
+                    for (var peer : List.of(f.a, f.b)) peer.sneak(true);
+                })
+                .thenWaitUntil(() -> f.await(!f.a.player.isPassenger() && !f.b.player.isPassenger(), "A and B get up from the row"))
+                .thenExecute(() -> { for (var peer : List.of(f.a, f.b)) peer.sneak(false); })
+                .thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.WAITING && !f.ready(f.a) && !f.ready(f.b) && f.idle(), "Standing up from the row cancels"))
+                .thenExecute(() -> {
+                    for (var cushion : f.row) cushion.discard();
+                    f.swap(f.seats());
                     f.a.walkTo(f.cushion1Spot.south()); f.b.walkTo(f.bedSpot.south());
                 })
                 .thenWaitUntil(() -> f.await(f.a.arrived() && f.b.arrived(), "A and B beside their seats"))
@@ -169,6 +213,23 @@ public final class AssemblySeatGameTest {
                 .thenExecute(() -> {
                     f.a.interact(f.cushion2);
                     test.assertTrue(!f.a.player.isPassenger(), "A monster cannot sit on an assembly cushion");
+                    f.oldRound = f.round().roundId();
+                    f.session.adminAbort("gametest", "席位换轮", reply -> { });
+                })
+                .thenWaitUntil(() -> {
+                    f.clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(50));
+                    f.b.player = f.server.getPlayerList().getPlayer(f.b.profile.id());
+                    f.await(!f.round().roundId().equals(f.oldRound) && f.round().phase() == RoundPhase.WAITING && f.b.player != null
+                            && LobbyWorld.isLobby(f.b.player.level()) && PlayerProfiles.canMoveInLobby(f.b.player) && f.idle(), "The next round opens with B in camp");
+                })
+                .thenExecute(() -> {
+                    // A new round asks for a fresh intention, as it does of whoever stood in the circle: the rotation
+                    // stood everyone up and put them on the camp landing, so nobody is ready until they sit down again.
+                    test.assertTrue(!f.b.player.isPassenger() && !f.ready(f.b), "The next round starts with B standing and not ready");
+                    test.assertTrue(f.b.player.startRiding(f.cushion1), "B sits on an assembly cushion");
+                })
+                .thenWaitUntil(() -> f.await(f.b.player.getVehicle() == f.cushion1 && f.ready(f.b) && f.idle(), "B is ready for the next round from the cushion"))
+                .thenExecute(() -> {
                     f.restore();
                     for (var entity : List.of(f.cushion1, f.cushion2, f.boat)) entity.discard();
                     for (var peer : f.peers()) peer.disconnect();
@@ -185,8 +246,11 @@ public final class AssemblySeatGameTest {
         RoundSession session;
         ServerLevel lobby;
         LobbyPlan original;
-        BlockPos cushion1Spot, cushion2Spot, boatSpot, bedSpot;
+        BlockPos cushion1Spot, cushion2Spot, boatSpot, bedSpot, rowSpot;
         Entity cushion1, cushion2, boat;
+        /** Three cushions in a row, a block apart, northwards from {@link #rowSpot}. */
+        final List<Entity> row = new ArrayList<>();
+        UUID oldRound;
         ServerPlayer.RespawnConfig respawn;
         String lastStage;
         int stageStarted;
@@ -255,15 +319,23 @@ public final class AssemblySeatGameTest {
             cushion2Spot = free(cushion1Spot, 6, used, outside, 1);
             boatSpot = free(central, 10, used, outside, 1);
             bedSpot = free(central, 10, used, outside, 2);
+            rowSpot = free(central, 12, used, outside, 3);
             ProtectionRuntime.ownedWrite(lobby, () -> ProtectionGameTest.placeBed(lobby, bedSpot, Direction.NORTH));
             cushion1 = seat(EntityTypes.CUSHION, cushion1Spot);
             cushion2 = seat(EntityTypes.CUSHION, cushion2Spot);
             boat = seat(EntityTypes.OAK_BOAT, boatSpot);
+            for (int i = 0; i < 3; i++) row.add(seat(EntityTypes.CUSHION, rowSpot.north(i)));
             swap(seats());
         }
         List<Seat> seats() {
             return List.of(ride(cushion1, 1), ride(cushion2, 1), ride(boat, 2), new Seat.Bed(new dev.hardrush.core.lobby.plan.Cell(bedSpot.getX(), bedSpot.getY(), bedSpot.getZ() - 1)));
         }
+        /** The row's seats, recorded when the row was placed: one stays in the plan after its cushion is gone. */
+        List<Seat> rowSeats() {
+            if (rowRecorded == null) rowRecorded = row.stream().map(e -> ride(e, 1)).toList();
+            return rowRecorded;
+        }
+        List<Seat> rowRecorded;
         Seat ride(Entity entity, int capacity) {
             return new Seat.Ride(new Point(entity.getX(), entity.getY(), entity.getZ(), entity.getYRot()), capacity);
         }
