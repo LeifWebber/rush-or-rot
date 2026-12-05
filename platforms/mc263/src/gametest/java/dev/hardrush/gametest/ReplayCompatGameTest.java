@@ -1,0 +1,17 @@
+package dev.hardrush.gametest;
+
+import dev.hardrush.gametest.replay.ReplayCompatScenario;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+
+/**
+ * HardRush beside ServerReplay (the replayCompat suite, which alone loads the locked ServerReplay). Inert elsewhere, and
+ * never touches an Arcade class itself, so the baseline loads it without ServerReplay installed.
+ */
+public final class ReplayCompatGameTest {
+    @GameTest(maxTicks = 400)
+    public void snapshotsShowDisguisedPlayersAsTheirMonster(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
+        ReplayCompatScenario.snapshotsShowDisguisedPlayersAsTheirMonster(test);
+    }
+}

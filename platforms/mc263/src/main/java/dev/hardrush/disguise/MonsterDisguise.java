@@ -166,7 +166,11 @@ public final class MonsterDisguise {
             + "; physics=player; equipment=preserved; visualAcceptance=pending";
     }
 
-    /** Does not mutate shared packets or the owner's authoritative entity data. */
+    /**
+     * Does not mutate shared packets or the owner's authoritative entity data, and records nothing: applied again to its
+     * own result it returns an equivalent packet ({@link dev.hardrush.view.ObserverView}). On the server thread it
+     * refreshes the cached model the metadata is built from, which is only ever brought up to date.
+     */
     public static Packet<?> rewrite(ServerPlayer observer, Packet<?> packet) {
         if (RAW_SEND.get()) return packet;
         if (packet instanceof ClientboundBundlePacket bundle) {
@@ -200,7 +204,16 @@ public final class MonsterDisguise {
                 return new ClientboundSetEquipmentPacket(state.realId,state.equipment);
             }
         }
-        return MonsterSkin.rewrite(observer, packet, MonsterDisguise::kindOf);
+        return MonsterSkin.rewrite(packet, MonsterDisguise::kindOf);
+    }
+
+    /**
+     * Bookkeeping for a packet about to be sent to {@code recipient}'s own client, never for a replay: an entry of the
+     * recipient's own in a player-info packet carries its monster skin there ({@link #rewrite}), so that client now
+     * wears it and clearing must give the authenticated skin back. Packets sent raw are never given the skin.
+     */
+    public static void noteDelivered(ServerPlayer recipient, Packet<?> packet) {
+        if (!RAW_SEND.get()) MonsterSkin.noteDelivered(recipient, packet, MonsterDisguise::kindOf);
     }
 
     private static String kindOf(UUID player) {

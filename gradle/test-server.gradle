@@ -5,14 +5,14 @@
 // Besides HardRush and Fabric API, every instance carries the server-side replay recorder pinned in
 // gradle/test-server-mods.lock.json (ServerReplay, Flashback format), so any session can become video footage
 // without the players installing anything. Its defaults live in gradle/test-server-config/, a mirror of the
-// instance's config/ that is copied in only where a file is missing: an instance keeps its own edits.
+// instance's config/ that is copied in only where a file is missing: an instance keeps its own edits. The pinned mods are
+// downloaded into their verified cache by gradle/locked-mods.gradle, which must be applied before this script.
 
 import groovy.json.JsonSlurper
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 
 def option = { String name -> providers.gradleProperty("testServer${name}").orNull }
 def noBuild = option('NoBuild') == 'true'
@@ -21,6 +21,7 @@ tasks.register('prepareTestServer') {
     group = 'hardrush'
     description = 'Build the mod and prepare a reusable dedicated test server in test-server/<instance>.'
     if (!noBuild) dependsOn tasks.named('stageDemoMods')
+    dependsOn tasks.named('downloadLockedMods')
     doLast {
         def instanceName = option('Instance') ?: 'default'
         if (!(instanceName ==~ /[A-Za-z0-9][A-Za-z0-9_-]*/)) throw new GradleException("实例名只能包含字母、数字、- 和 _：${instanceName}")
@@ -115,18 +116,11 @@ tasks.register('prepareTestServer') {
             throw new GradleException('scripts/demo.lock.json 与 gradle.properties 的 Minecraft／Loader 版本不一致，请先更新锁文件。')
         }
         def launcher = new File(base, ".cache/fabric-server-${lock.minecraft}-${lock.loader}-${lock.installer}.jar")
-        cachedDownload(launcher, lock.launcher.url, 'SHA-256', lock.launcher.sha256, 'Fabric 服务端启动器', logger)
+        cachedDownload(launcher, lock.launcher.url, 'SHA-256', lock.launcher.sha256, 'Fabric 服务端启动器')
         project.copy { from launcher; into dir; rename { 'fabric-server.jar' } }
 
-        def lockedMods = new JsonSlurper().parse(rootProject.file('gradle/test-server-mods.lock.json'))
-        if (lockedMods.minecraft != minecraft_version) {
-            throw new GradleException('gradle/test-server-mods.lock.json 与 gradle.properties 的 Minecraft 版本不一致，请先更新锁文件。')
-        }
-        lockedMods.mods.each { mod ->
-            if (!(mod.filename ==~ /[A-Za-z0-9][A-Za-z0-9._+-]*\.jar/) || !mod.filename.startsWith("${mod.name}-")) {
-                throw new GradleException("锁文件里的模组文件名必须以“${mod.name}-”开头：${mod.filename}")
-            }
-        }
+        // Validated and downloaded into their cache by downloadLockedMods.
+        def pinnedMods = lockedMods()
 
         def mods = new File(dir, 'mods')
         if (noBuild) {
@@ -140,15 +134,14 @@ tasks.register('prepareTestServer') {
             project.copy { from tasks.named('stageDemoMods').get().destinationDir; into mods }
         }
         // Locked mods are installed with or without a build: they come from the download cache, not from this source tree.
-        lockedMods.mods.each { mod ->
+        pinnedMods.each { mod ->
             mods.listFiles().findAll { it.isFile() && it.name.startsWith("${mod.name}-") && it.name.endsWith('.jar') && it.name != mod.filename }.each {
                 logger.lifecycle("移除旧版本：mods/${it.name}")
                 project.delete(it)
             }
-            def cached = new File(base, ".cache/mods/${mod.filename}")
-            cachedDownload(cached, mod.url, 'SHA-512', mod.sha512, "${mod.name} ${mod.version}", logger)
+            def cached = lockedModJar(mod.name)
             def installed = new File(mods, mod.filename)
-            if (!installed.isFile() || digest(installed, 'SHA-512') != mod.sha512) {
+            if (!installed.isFile() || fileDigest(installed, 'SHA-512') != mod.sha512) {
                 Files.copy(cached.toPath(), installed.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
         }
@@ -199,7 +192,7 @@ tasks.register('prepareTestServer') {
         logger.lifecycle("""
 测试服实例：${dir}
 端口 ${actualPort} · 模式 ${mode} · 比赛运行时 ${competition} · 内存 ${memory} · 正版验证 ${readProperties(serverProperties).getProperty('online-mode')}
-服务端录像：${lockedMods.mods.collect { "${it.name} ${it.version}" }.join('、')}（配置见 config/server-replay/config.json，录像在 recordings/）
+服务端录像：${pinnedMods.collect { "${it.name} ${it.version}" }.join('、')}（配置见 config/server-replay/config.json，录像在 recordings/）
 已自动同意 Minecraft EULA（https://aka.ms/MinecraftEULA）""")
     }
 }
@@ -323,26 +316,6 @@ static void requireRealDirectories(Path instance, Path target) {
             throw new GradleException("存档路径不是目录：${p}")
         }
     }
-}
-
-static String digest(File file, String algorithm) {
-    def digest = MessageDigest.getInstance(algorithm)
-    file.eachByte(1 << 16) { buffer, length -> digest.update(buffer, 0, length) }
-    digest.digest().encodeHex().toString()
-}
-
-/** Makes {@code target} the verified download of {@code url}; a cached file whose hash still matches is reused. */
-static void cachedDownload(File target, String url, String algorithm, String expected, String label, logger) {
-    if (target.isFile() && digest(target, algorithm) == expected) return
-    logger.lifecycle("下载 ${label}：${url}")
-    target.parentFile.mkdirs()
-    def part = new File(target.path + '.part')
-    URI.create(url).toURL().withInputStream { input -> part.withOutputStream { it << input } }
-    if (digest(part, algorithm) != expected) {
-        part.delete()
-        throw new GradleException("${label} ${algorithm} 校验失败。")
-    }
-    Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
 }
 
 static Properties readProperties(File file) {

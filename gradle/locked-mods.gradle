@@ -1,0 +1,61 @@
+// Third-party mods pinned in gradle/test-server-mods.lock.json (ServerReplay and its Kotlin runtime), downloaded once
+// into a verified cache below test-server/.cache/mods/. The daily test server installs them (gradle/test-server.gradle);
+// GameTest suites that test HardRush beside them load them from the cache with -Dfabric.addMods (the suite table in
+// platforms/mc263/build.gradle). Neither the mod JAR nor the baseline GameTests ever carry them.
+
+import groovy.json.JsonSlurper
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+
+def lockFile = rootProject.file('gradle/test-server-mods.lock.json')
+def modCache = rootProject.file('test-server/.cache/mods')
+
+def fileDigest = { File file, String algorithm ->
+    def digest = MessageDigest.getInstance(algorithm)
+    file.eachByte(1 << 16) { buffer, length -> digest.update(buffer, 0, length) }
+    digest.digest().encodeHex().toString()
+}
+
+/** Makes {@code target} the verified download of {@code url}; a cached file whose hash still matches is reused. */
+def cachedDownload = { File target, String url, String algorithm, String expected, String label ->
+    if (target.isFile() && fileDigest(target, algorithm) == expected) return
+    logger.lifecycle("下载 ${label}：${url}")
+    target.parentFile.mkdirs()
+    def part = new File(target.path + '.part')
+    URI.create(url).toURL().withInputStream { input -> part.withOutputStream { it << input } }
+    if (fileDigest(part, algorithm) != expected) {
+        part.delete()
+        throw new GradleException("${label} ${algorithm} 校验失败。")
+    }
+    Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+}
+
+ext.fileDigest = fileDigest
+ext.cachedDownload = cachedDownload
+/** The lock's entries, as written; {@code downloadLockedMods} validates them. */
+ext.lockedMods = { -> new JsonSlurper().parse(lockFile).mods }
+/** Where the verified download of the locked mod named {@code name} lives once {@code downloadLockedMods} has run. */
+ext.lockedModJar = { String name ->
+    def mod = new JsonSlurper().parse(lockFile).mods.find { it.name == name }
+    if (mod == null) throw new GradleException("gradle/test-server-mods.lock.json 里没有 ${name}")
+    new File(modCache, mod.filename)
+}
+
+tasks.register('downloadLockedMods') {
+    group = 'hardrush'
+    description = 'Download and verify the mods pinned in gradle/test-server-mods.lock.json into test-server/.cache/mods.'
+    inputs.file(lockFile)
+    doLast {
+        def lock = new JsonSlurper().parse(lockFile)
+        if (lock.minecraft != minecraft_version) {
+            throw new GradleException('gradle/test-server-mods.lock.json 与 gradle.properties 的 Minecraft 版本不一致，请先更新锁文件。')
+        }
+        lock.mods.each { mod ->
+            if (!(mod.filename ==~ /[A-Za-z0-9][A-Za-z0-9._+-]*\.jar/) || !mod.filename.startsWith("${mod.name}-")) {
+                throw new GradleException("锁文件里的模组文件名必须以“${mod.name}-”开头：${mod.filename}")
+            }
+            cachedDownload(new File(modCache, mod.filename), mod.url, 'SHA-512', mod.sha512, "${mod.name} ${mod.version}")
+        }
+    }
+}

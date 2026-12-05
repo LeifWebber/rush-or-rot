@@ -83,8 +83,9 @@ public final class MonsterSkin {
     /**
      * Gives every disguised player's entry in an ADD_PLAYER packet the skin of their form.
      * {@code kindOf} maps a profile id to its monster form, or null when it is not disguised.
+     * Pure: what a client has actually received is noted by {@link #noteDelivered}.
      */
-    static Packet<?> rewrite(ServerPlayer recipient, Packet<?> packet, Function<UUID, String> kindOf) {
+    static Packet<?> rewrite(Packet<?> packet, Function<UUID, String> kindOf) {
         if (!(packet instanceof ClientboundPlayerInfoUpdatePacket info)
                 || !info.actions().contains(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER)) return packet;
         boolean changed = false;
@@ -94,12 +95,31 @@ public final class MonsterSkin {
             if (kind == null) { entries.add(entry); continue; }
             entries.add(withSkin(entry, skin(kind)));
             changed = true;
-            if (entry.profileId().equals(recipient.getUUID())) OVERRIDDEN.add(recipient.getUUID());
         }
         if (!changed) return packet;
         var replacement = new ClientboundPlayerInfoUpdatePacket(info.actions().clone(), List.of());
         ((PlayerInfoPacketAccessor) replacement).hardrush$entries(List.copyOf(entries));
         return replacement;
+    }
+
+    /**
+     * {@code recipient}'s client is being sent {@code packet}, rewritten by {@link #rewrite}: when it lists the recipient's
+     * own entry while the recipient is disguised, that client now shows the monster skin on its own player, which
+     * {@link #restore} must undo.
+     */
+    static void noteDelivered(ServerPlayer recipient, Packet<?> packet, Function<UUID, String> kindOf) {
+        if (packet instanceof ClientboundBundlePacket bundle) {
+            for (var child : bundle.subPackets()) noteDelivered(recipient, child, kindOf);
+            return;
+        }
+        if (!(packet instanceof ClientboundPlayerInfoUpdatePacket info)
+                || !info.actions().contains(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER)) return;
+        for (var entry : info.entries()) {
+            if (entry.profileId().equals(recipient.getUUID()) && kindOf.apply(entry.profileId()) != null) {
+                OVERRIDDEN.add(recipient.getUUID());
+                return;
+            }
+        }
     }
 
     /**
@@ -110,7 +130,13 @@ public final class MonsterSkin {
      */
     static void showToOthers(ServerPlayer player, String kind) {
         Packet<?> info = ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(player));
-        if (kind != null) info = rewrite(player, info, id -> id.equals(player.getUUID()) ? kind : null);
+        if (kind != null) {
+            info = rewrite(info, id -> id.equals(player.getUUID()) ? kind : null);
+            // Kept from when the rewrite itself marked its recipient's own entry and was called here with the player as
+            // recipient: the player's own skin counts as overridden from now on, although only the others receive this
+            // packet, so a clear before the owner's own refresh still restores the owner's skin.
+            OVERRIDDEN.add(player.getUUID());
+        }
         @SuppressWarnings("unchecked")
         var refresh = new ClientboundBundlePacket(List.of(
             new ClientboundPlayerInfoRemovePacket(List.of(player.getUUID())),
@@ -137,7 +163,7 @@ public final class MonsterSkin {
         BATCH.set(batch);
         try {
         var info = ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(player));
-        if (kind != null) info = (ClientboundPlayerInfoUpdatePacket) rewrite(player, info,
+        if (kind != null) info = (ClientboundPlayerInfoUpdatePacket) rewrite(info,
             id -> id.equals(player.getUUID()) ? kind : null);
         MonsterDisguise.sendRaw(player, new ClientboundPlayerInfoRemovePacket(List.of(player.getUUID())));
         MonsterDisguise.sendRaw(player, info);
