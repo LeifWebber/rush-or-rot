@@ -39,7 +39,7 @@ final class WandMenus {
     static void block(ServerPlayer player, BlockPos pos) {
         var workshop = Workshop.get(player.level().getServer()).orElse(null);
         if (workshop == null) return;
-        var level = player.level();
+        var level = (net.minecraft.server.level.ServerLevel) player.level();
         BlockState state = level.getBlockState(pos);
         if (state.isAir()) return;
         var target = pos.immutable();
@@ -53,12 +53,8 @@ final class WandMenus {
                 var out = new ArrayList<Button>();
                 switch (view[0]) {
                     case 0 -> {
-                        var specs = Toolkit.blockFunctions(state);
-                        for (int i = 0; i < specs.size(); i++) {
-                            var spec = specs.get(i);
-                            out.add(new Button(MarkerStands.icon(spec.function()), "把这个方块绑定为" + MarkerStands.name(spec), "bind", spec.function().id(),
-                                    List.of("绑定形态：" + MarkerTags.bindingName(spec.binding()), "会在方块上方放一个标记")));
-                        }
+                        for (var offer : Toolkit.blockOffers(level, target))
+                            out.add(new Button(MarkerStands.icon(offer.spec().function()), offer.label(), "bind", offer.key(), offer.form().lore()));
                         out.add(new Button(Items.LEAD, "在这里创建点击范围", "sizes", "", List.of("在方块上方放一个看不见的点击范围", "再给它选一个点击功能")));
                     }
                     case 1 -> {
@@ -79,10 +75,10 @@ final class WandMenus {
             @Override public void act(ServerPlayer owner, Button button) {
                 switch (button.action()) {
                     case "bind" -> {
-                        var spec = Toolkit.blockFunctions(state).stream().filter(s -> s.function().id().equals(button.value())).findFirst().orElse(null);
-                        if (spec == null) return;
-                        Toolkit.bindBlock(owner, target, spec);
-                        Notices.hint(owner, "已绑定为 " + Notices.key(MarkerStands.name(spec)));
+                        var offer = Toolkit.blockOffers(level, target).stream().filter(o -> o.key().equals(button.value())).findFirst().orElse(null);
+                        if (offer == null) return;
+                        offer.form().place().at(owner, target, offer.spec());
+                        Notices.hint(owner, "已绑定为 " + Notices.key(offer.bound()));
                         owner.closeContainer();
                     }
                     case "sizes" -> view[0] = 1;

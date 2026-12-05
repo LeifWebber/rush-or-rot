@@ -51,11 +51,11 @@ public final class LobbyPlanValidator {
         for (var entry : plan.zones().entrySet())
             for (var zone : entry.getValue())
                 if (zone instanceof Zone.Floor floor && floor.isEmpty())
-                    problems.add(Problem.error(ZONE, entry.getKey(), null, "【" + entry.getKey().displayName() + "】有一块区域是空的，标记下面没有地板"));
+                    problems.add(Problem.error(ZONE, entry.getKey(), null, "【" + entry.getKey().displayName() + "】有一块区域是空的：连片标记下面没有地板，或方框里没有所选材质的方块"));
         for (var other : List.of(ALTAR_PAD, COURTYARD))
             for (var a : nonEmpty(plan, ASSEMBLY))
                 for (var b : nonEmpty(plan, other))
-                    if (a.overlaps(b)) problems.add(Problem.error(ZONE, ASSEMBLY, a.center().cell(),
+                    if (a.overlaps(b)) problems.add(Problem.error(ZONE, ASSEMBLY, a.anchor().cell(),
                             "【" + ASSEMBLY.displayName() + "】和【" + other.displayName() + "】重叠了，站在重叠处会同时触发两边"));
         for (var landing : LANDINGS)
             for (var p : plan.points(landing))

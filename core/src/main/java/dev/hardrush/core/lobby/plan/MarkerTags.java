@@ -54,11 +54,11 @@ public final class MarkerTags {
                 shape = Arrays.stream(ZoneShape.values()).filter(s -> s.tagName().equals(shapes.getFirst())).findFirst().orElse(null);
                 if (shape == null) errors.add("未知的区域形状：" + SHAPE + shapes.getFirst());
             }
+            if (shape != null)
+                for (var tag : materials) materialId(tag).ifPresentOrElse(materialIds::add, () -> errors.add("材质标签写法不对：" + tag + "，应形如 " + MATERIAL + "minecraft+lime_wool"));
             if (shape == ZoneShape.FLOOD) {
                 if (!boxes.isEmpty()) errors.add("连片区域不能带方框尺寸标签 " + BOX + "*");
-                for (var tag : materials) materialId(tag).ifPresentOrElse(materialIds::add, () -> errors.add("材质标签写法不对：" + tag + "，应形如 " + MATERIAL + "minecraft+lime_wool"));
             } else if (shape == ZoneShape.BOX) {
-                if (!materials.isEmpty()) errors.add("方框区域不能带材质标签 " + MATERIAL + "*");
                 if (boxes.size() != 1) errors.add("方框区域需要恰好一个尺寸标签 " + BOX + "<宽>.<高>.<深>，现在有 " + boxes.size() + " 个");
                 else if (!parseBox(boxes.getFirst(), box)) errors.add("方框尺寸写法不对：" + BOX + boxes.getFirst() + "，三项都应是 0–" + MAX_BOX + " 的整数");
             }

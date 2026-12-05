@@ -27,6 +27,7 @@ import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.pack.LobbyInstall;
 import dev.hardrush.lobby.pack.LobbyStorage;
+import dev.hardrush.lobby.pack.MarkerScan;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.lobby.pack.PackContents;
 import dev.hardrush.lobby.pack.PackFile;
@@ -214,6 +215,49 @@ final class WorkshopToolSteps {
                     f.a.player.getInventory().setItem(Toolkit.TOOLBOX_SLOT, ItemStack.EMPTY);
                 })
                 .thenWaitUntil(() -> f.await(Toolkit.kind(f.a.player.getInventory().getItem(Toolkit.TOOLBOX_SLOT)).isPresent(), "The toolbox returns"))
+                .thenExecute(() -> {
+                    // Issue #162: a block in hand gives a box marker materials the way it does a flood marker.
+                    f.a.player.getInventory().setSelectedSlot(0);
+                    f.a.player.getInventory().setItem(0, new ItemStack(Items.GOLD_BLOCK));
+                    interact(f, s.volume);
+                    check(test, s.volume.entityTags().contains("hardrush.mat.minecraft+gold_block"), "Gold is now the box's only floor: " + s.volume.entityTags());
+                    checkNot(test, ButtonMenu.isMenu(f.a.player), "A block in hand opens no size menu");
+                    var picked = ((MarkerTags.Ok) MarkerTags.parseMarker(s.volume.entityTags())).spec();
+                    var floor = MarkerScan.previewFloor(draft(f, "draft1"), new Box(cell(SITE.offset(-16, -16, -16)), cell(SITE.offset(16, 16, 16))),
+                            cell(s.volume.blockPosition()), picked);
+                    check(test, !floor.cells().isEmpty() && floor.cells().stream().allMatch(c -> c.y() == SITE.getY()),
+                            "The box picks the gold under it: " + floor.cells());
+                    interact(f, s.volume);
+                    checkNot(test, s.volume.entityTags().stream().anyMatch(t -> t.startsWith(MarkerTags.MATERIAL)), "…and drops it again: " + s.volume.entityTags());
+                    f.a.player.getInventory().setItem(0, ItemStack.EMPTY);
+                    // Issue #162: the wand binds a block as a flood zone of any function that takes zones.
+                    f.a.player.getInventory().setSelectedSlot(Toolkit.WAND_SLOT);
+                    useOn(f, SITE.offset(-2, 0, -2));
+                })
+                .thenWaitUntil(() -> f.await(cooled(), "Button cooldown"))
+                .thenExecute(() -> {
+                    var labels = labels(f.a.player);
+                    for (var zone : List.of(LobbyFunction.ASSEMBLY, LobbyFunction.COURTYARD, LobbyFunction.ALTAR_PAD))
+                        check(test, labels.contains("以这个方块为起点绑定为【" + zone.displayName() + "】连片区域"), "Every zone function is offered: " + labels);
+                    click(test, f, "以这个方块为起点绑定为【集结区】连片区域");
+                    checkNot(test, ButtonMenu.isMenu(f.a.player), "Choosing closes the menu");
+                    var target = SITE.offset(-2, 0, -2);
+                    var placed = markers(draft(f, "draft1"), new AABB(target.above()));
+                    test.assertValueEqual(placed.size(), 1, "One marker stands on the block");
+                    var marker = placed.getFirst();
+                    var spec = MarkerSpec.flood(LobbyFunction.ASSEMBLY, Set.of());
+                    // Just what the toolbox's flood marker placed on this block makes (see aMarkerItemPlacesTheSameMarkerAsSpawningOne).
+                    test.assertValueEqual(marker.entityTags(), MarkerTags.format(spec), "The toolbox flood marker's tags");
+                    test.assertValueEqual(marker.position(), Vec3.atBottomCenterOf(target.above()), "Standing on the block's top centre");
+                    test.assertValueEqual(marker.getCustomName().getString(), "【集结区】", "Named like the toolbox marker");
+                    check(test, Math.abs(marker.getYRot() % 45) < 1e-3, "Facing the builder in 45° steps: " + marker.getYRot());
+                    var floor = MarkerScan.previewFloor(draft(f, "draft1"), new Box(cell(SITE.offset(-16, -16, -16)), cell(SITE.offset(16, 16, 16))),
+                            cell(marker.blockPosition()), spec);
+                    test.assertValueEqual(floor.cells().size(), 24, "It floods the gold square but the broken middle");
+                    marker.discard();
+                    // Back to slot 0, where the later steps hand the builder marker items to place.
+                    f.a.player.getInventory().setSelectedSlot(0);
+                })
                 .thenExecute(() -> {
                     // The build range around the camp (design 11.1, 19.1).
                     teleport(f, CENTER + .5, 80, CENTER + .5);
@@ -708,6 +752,7 @@ final class WorkshopToolSteps {
     private static void checkNot(GameTestHelper test, boolean condition, String message) { check(test, !condition, message); }
     private static boolean cooled() { return System.nanoTime() - lastClick > ButtonMenu.BUTTON_COOLDOWN_NANOS + 50_000_000L; }
 
+    private static Cell cell(BlockPos pos) { return new Cell(pos.getX(), pos.getY(), pos.getZ()); }
     private static List<ArmorStand> markers(ServerLevel level, AABB box) {
         return level.getEntitiesOfClass(ArmorStand.class, box, MarkerStands::is);
     }

@@ -7,6 +7,7 @@ import dev.hardrush.core.lobby.plan.BuildManifest;
 import dev.hardrush.core.lobby.plan.Cell;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
+import dev.hardrush.core.lobby.plan.MarkerTags;
 import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.lobby.pack.PackException;
 import java.io.IOException;
@@ -82,6 +83,17 @@ class BuildManifestJsonTest {
                 new BuildManifest.Marker(MarkerSpec.flood(LobbyFunction.ALTAR_PAD, Set.of()), new Cell(1, 2, 3), 0)), m.markers());
         assertEquals(List.of(new BuildManifest.Sign(new Cell(31, 4, 10), List.of("右键模型", "选择僵尸"), List.of()),
                 new BuildManifest.Sign(new Cell(32, 4, 10), List.of("只写正面"), null)), m.signs());
+    }
+
+    /** Issue #162: a box zone may name materials too, and they survive the marker's tags. */
+    @Test void boxZonesTakeMaterials() throws PackException {
+        var m = parse(marker("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"box\", \"at\": [0, 1, 0], \"box\": [6, 4, 6],"
+                + " \"materials\": [\"minecraft:oak_slab\", \"minecraft:oak_stairs\"]}"));
+        var spec = m.markers().get(1).spec();
+        assertEquals(MarkerSpec.box(LobbyFunction.ASSEMBLY, 6, 4, 6, Set.of("minecraft:oak_slab", "minecraft:oak_stairs")), spec);
+        assertEquals(new MarkerTags.Ok(spec), MarkerTags.parseMarker(MarkerTags.format(spec)), "The placed marker reads back the same");
+        var plain = parse(marker("{\"function\": \"courtyard\", \"as\": \"zone\", \"shape\": \"box\", \"at\": [0, 1, 0], \"box\": [1, 1, 1], \"materials\": []}"));
+        assertEquals(MarkerSpec.box(LobbyFunction.COURTYARD, 1, 1, 1), plain.markers().get(1).spec(), "No materials: the whole box");
     }
 
     /** The gametest's sample: the building converts as described and its manifest stands over it. */
@@ -205,7 +217,7 @@ class BuildManifestJsonTest {
                 List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"flood\", \"materials\": \"minecraft:stone\", \"at\": [0, 0, 0]}", "materials 应当是数组"),
                 List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"flood\", \"materials\": [\"Lime_Wool\"], \"at\": [0, 0, 0]}", "不是方块 id"),
                 List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"flood\", \"materials\": [\"minecraft:lime_wol\"], \"at\": [0, 0, 0]}", "不是已知的方块"),
-                List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"box\", \"materials\": [], \"box\": [1, 1, 1], \"at\": [0, 0, 0]}", "方框区域（box）不能带 materials"),
+                List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"box\", \"materials\": [\"minecraft:oak_slabb\"], \"box\": [1, 1, 1], \"at\": [0, 0, 0]}", "不是已知的方块"),
                 List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"box\", \"at\": [0, 0, 0]}", "方框区域需要 box"),
                 List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"box\", \"box\": [1, 1], \"at\": [0, 0, 0]}", "box 应当是 [宽, 高, 深]"),
                 List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"box\", \"box\": [1, 65, 1], \"at\": [0, 0, 0]}", "0–64"),

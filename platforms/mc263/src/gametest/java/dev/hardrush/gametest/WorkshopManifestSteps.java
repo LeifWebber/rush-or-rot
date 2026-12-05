@@ -170,7 +170,7 @@ final class WorkshopManifestSteps {
                         check(test, Mth.degreesDifferenceAbs(stand.getYRot(), e.yaw) < 1e-3, e.spec.function().id() + " faces " + e.yaw + ": " + stand.getYRot());
                     }
                     // The flood zone resolves to the lime wool patch: its start block's material, four cells.
-                    var floor = MarkerScan.previewFlood(level, area(PLACED), new Cell(PLACED.x(), PLACED.y() + 1, PLACED.z()), Set.of()).cells();
+                    var floor = MarkerScan.previewFloor(level, area(PLACED), new Cell(PLACED.x(), PLACED.y() + 1, PLACED.z()), MarkerSpec.flood(LobbyFunction.ASSEMBLY, Set.of())).cells();
                     test.assertValueEqual(floor, Set.of(local(PLACED, 0, 0, 0), local(PLACED, 1, 0, 0), local(PLACED, 0, 0, 1), local(PLACED, 1, 0, 1)),
                             "The flood floor is the lime wool patch");
                     // update_shapes: the fences join up, the floating torch is gone.

@@ -131,14 +131,14 @@ public final class PlayerFeedback {
 
     /** How near a facility a player must come to be taught it. */
     private static final double FACILITY_TIP_RANGE_SQR = 16;
-    /** The nearest facility with a tip within range: trigger anchors, model points, podiums, archive stands and altar centres. */
+    /** The nearest facility with a tip within range: trigger anchors, model points, podiums, archive stands and altar anchors. */
     private static java.util.Optional<LobbyFunction> nearestFacility(ServerPlayer player, LobbyPlan plan) {
         var places = new java.util.ArrayList<java.util.Map.Entry<LobbyFunction, Point>>();
         plan.triggers().forEach(t -> places.add(java.util.Map.entry(t.function(), t.anchor())));
         plan.models().forEach(m -> places.add(java.util.Map.entry(m.function(), m.point())));
         plan.points(LobbyFunction.PODIUM).forEach(p -> places.add(java.util.Map.entry(LobbyFunction.PODIUM, p)));
         plan.points(LobbyFunction.ARCHIVE_SLOT).forEach(p -> places.add(java.util.Map.entry(LobbyFunction.ARCHIVE_SLOT, p)));
-        plan.zones(LobbyFunction.ALTAR_PAD).forEach(z -> places.add(java.util.Map.entry(LobbyFunction.ALTAR_PAD, z.center())));
+        plan.zones(LobbyFunction.ALTAR_PAD).forEach(z -> places.add(java.util.Map.entry(LobbyFunction.ALTAR_PAD, z.anchor())));
         LobbyFunction nearest = null; double best = FACILITY_TIP_RANGE_SQR;
         for (var place : places) {
             double distance = player.position().distanceToSqr(LobbyWorld.position(place.getValue()));
@@ -174,10 +174,10 @@ public final class PlayerFeedback {
      */
     private static void altarBeam(ServerPlayer player, LobbyWorld lobby) {
         var level = (net.minecraft.server.level.ServerLevel) player.level();
-        // Zone centres stand on the pad, one block above the altar's base.
+        // Zone anchors stand on the pad itself, one block above the altar's base, even when its centre is over a gap.
         Point pad = null;
         for (var zone : lobby.plan().zones(LobbyFunction.ALTAR_PAD)) {
-            var center = zone.center();
+            var center = zone.anchor();
             if (pad == null || player.position().distanceToSqr(LobbyWorld.position(center)) < player.position().distanceToSqr(LobbyWorld.position(pad))) pad = center;
         }
         if (pad == null) return;

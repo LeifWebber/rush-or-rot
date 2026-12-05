@@ -135,6 +135,61 @@ public final class PackRoundTripGameTest {
         test.succeed();
     }
 
+    /**
+     * Issue #162: one box over a lecture hall, oak slabs as its only material. Every stepped row is assembly, the aisle
+     * and the floor in front are not, the light check agrees with publishing, and the floor survives pack.json.
+     */
+    @GameTest(maxTicks = 60000)
+    public void aBoxWithMaterialsKeepsTheSteppedRowsAndLeavesTheAisle(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        var source = open(server);
+        var warm = new ChunkWarmup(source.asLevel(), AREA);
+        TestTeardown.atEnd(test, source::delete);
+        TestTeardown.atEnd(test, warm::close);
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(warm.tick(), "The void dimension and its entity sections are loaded: " + warm.pending()))
+                .thenExecute(() -> {
+                    var level = source.asLevel();
+                    for (int x = -8; x <= 8; x++)
+                        for (int z = -8; z <= 8; z++) level.setBlock(new BlockPos(x, FLOOR, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+                    // Rows at z = 1, 3, 5 rising a block each; a stone-brick aisle at x = 0 splits them.
+                    var seats = new HashSet<Cell>();
+                    for (int row = 0; row < 3; row++)
+                        for (int x = -4; x <= 4; x++) {
+                            var cell = new Cell(x, STAND + row, 1 + row * 2);
+                            level.setBlock(pos(cell), (x == 0 ? Blocks.STONE_BRICKS : Blocks.OAK_SLAB).defaultBlockState(), 3);
+                            if (x != 0) seats.add(cell);
+                        }
+                    var spec = MarkerSpec.box(ASSEMBLY, 6, 4, 6, Set.of("minecraft:oak_slab"));
+                    MarkerStands.spawn(level, spec, .5, STAND, .5, 0);
+                    MarkerStands.spawn(level, MarkerSpec.box(COURTYARD, 2, 2, 2), .5, STAND, -6.5, 0);
+
+                    var scan = MarkerScan.scan(level, AREA, OptionalInt.empty(), MAX_SIZE);
+                    var plan = scan.plan();
+                    test.assertValueEqual(plan.zones(ASSEMBLY), List.<Zone>of(new Zone.Floor(seats)), "The slabs of every row and nothing else");
+                    test.assertTrue(scan.problems().stream().noneMatch(p -> p.kind() == ProblemKind.ZONE), "No zone problem: " + scan.problems());
+                    test.assertTrue(plan.inZone(ASSEMBLY, 2.5, STAND + .5, 1.5, false), "Seated on the first row");
+                    test.assertTrue(plan.inZone(ASSEMBLY, -3.5, STAND + 2.5, 5.5, false), "Seated on the top row");
+                    test.assertTrue(!plan.inZone(ASSEMBLY, .5, STAND + 1, 1.5, false), "Not in the aisle");
+                    test.assertTrue(!plan.inZone(ASSEMBLY, 2.5, STAND, -.5, false), "Not on the floor in front of the rows");
+                    test.assertValueEqual(plan.zones(COURTYARD), List.<Zone>of(Zone.box(new Cell(0, STAND, -7), 2, 2, 2)), "A box without materials is still a box");
+                    var anchor = plan.zones(ASSEMBLY).getFirst().anchor();
+                    test.assertTrue(plan.inZone(ASSEMBLY, anchor.x(), anchor.y(), anchor.z(), false), "The zone's anchor stands on a seat: " + anchor);
+                    var landings = LandingRules.candidates(plan, Landing.RESTORE_READY);
+                    test.assertTrue(!landings.isEmpty() && landings.stream().allMatch(p -> plan.inZone(ASSEMBLY, p.x(), p.y(), p.z(), false)),
+                            "Restore landings stand on seats: " + landings);
+
+                    test.assertValueEqual(MarkerScan.preview(level, AREA, MAX_SIZE).plan().zones(ASSEMBLY), plan.zones(ASSEMBLY), "The light check sees the same rows");
+                    try {
+                        var json = LobbyPlanJson.parse(LobbyPlanJson.write(LobbyPlanJson.planToJson(plan)));
+                        test.assertValueEqual(LobbyPlanJson.planFromJson(json, plan.bounds()).zones(ASSEMBLY), plan.zones(ASSEMBLY), "pack.json keeps the rows");
+                    } catch (PackException e) {
+                        throw new IllegalStateException("pack.json round trip failed", e);
+                    }
+                })
+                .thenSucceed();
+    }
+
     private static RuntimeLevelHandle open(net.minecraft.server.MinecraftServer server) {
         var config = new RuntimeLevelConfig().setGenerator(new VoidChunkGenerator(server))
                 .setDimensionType(BuiltinDimensionTypes.OVERWORLD).setDifficulty(Difficulty.PEACEFUL)

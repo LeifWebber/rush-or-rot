@@ -24,18 +24,19 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Lets builders see what markers bind (design 4.5): every {@link #PERIOD} ticks, dust particles sent to each builder
- * alone, for the markers within {@link #RANGE} blocks. Flood zones light their floor, box zones their edges, block
+ * alone, for the markers within {@link #RANGE} blocks. Flood zones light their floor, box zones their edges (and,
+ * with materials, the floor they pick), block
  * markers the outline of their block; markers the light check flagged ({@link WorkshopChecks}) glow red. At most
  * {@link #BUDGET} particles per builder per round, nearest markers first.
  */
 final class MarkerView {
     static final int PERIOD = 10, RANGE = 32, BUDGET = 400;
-    /** Flood floors are searched again after this many ticks. */
+    /** Floors (floods, boxes with materials) are searched again after this many ticks. */
     static final int FLOOD_REFRESH = 20;
     private static final int ZONE = 0x55FF55, BLOCK = 0x55CCFF, POINT = 0xFFDD55, PROBLEM = 0xFF3333;
 
-    private record Flood(long tick, Cell marker, Set<String> materials, List<Cell> cells) {}
-    private final Map<UUID, Flood> floods = new HashMap<>();
+    private record Floor(long tick, Cell marker, MarkerSpec spec, List<Cell> cells) {}
+    private final Map<UUID, Floor> floors = new HashMap<>();
 
     void tick(Workshop workshop, long tick) {
         if (tick % PERIOD != 0) return;
@@ -46,7 +47,7 @@ final class MarkerView {
             var flagged = workshop.checks().result(draft.id()).map(WorkshopChecks.Result::flagged).orElse(Set.of());
             show(player, draft, flagged, tick, seen);
         }
-        floods.keySet().retainAll(seen);
+        floors.keySet().retainAll(seen);
     }
 
     private void show(ServerPlayer player, Draft draft, Set<Cell> flagged, long tick, Set<UUID> seen) {
@@ -72,9 +73,9 @@ final class MarkerView {
             switch (spec.binding()) {
                 case ZONE -> {
                     color = ZONE;
-                    if (spec.shape() == ZoneShape.FLOOD) {
-                        for (var c : flood(level, area, marker.getUUID(), cell, spec, tick)) points.add(new Vec3(c.x() + .5, c.y() + 1.05, c.z() + .5));
-                    } else edges(Zone.box(cell, spec.boxX(), spec.boxY(), spec.boxZ()).box(), 1, points);
+                    if (spec.shape() == ZoneShape.FLOOD || !spec.materials().isEmpty())
+                        for (var c : floor(level, area, marker.getUUID(), cell, spec, tick)) points.add(new Vec3(c.x() + .5, c.y() + 1.05, c.z() + .5));
+                    if (spec.shape() == ZoneShape.BOX) edges(Zone.box(cell, spec.boxX(), spec.boxY(), spec.boxZ()).box(), 1, points);
                 }
                 case CLICK, BLOCK, TEXT -> {
                     color = BLOCK;
@@ -93,12 +94,12 @@ final class MarkerView {
         }
     }
 
-    private List<Cell> flood(ServerLevel level, Box area, UUID id, Cell marker, MarkerSpec spec, long tick) {
-        var cached = floods.get(id);
-        if (cached != null && tick - cached.tick < FLOOD_REFRESH && cached.marker.equals(marker) && cached.materials.equals(spec.materials()))
+    private List<Cell> floor(ServerLevel level, Box area, UUID id, Cell marker, MarkerSpec spec, long tick) {
+        var cached = floors.get(id);
+        if (cached != null && tick - cached.tick < FLOOD_REFRESH && cached.marker.equals(marker) && cached.spec.equals(spec))
             return cached.cells;
-        var cells = List.copyOf(MarkerScan.previewFlood(level, area, marker, spec.materials()).cells());
-        floods.put(id, new Flood(tick, marker, spec.materials(), cells));
+        var cells = List.copyOf(MarkerScan.previewFloor(level, area, marker, spec).cells());
+        floors.put(id, new Floor(tick, marker, spec, cells));
         return cells;
     }
 

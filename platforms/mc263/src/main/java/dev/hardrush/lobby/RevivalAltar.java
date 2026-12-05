@@ -103,7 +103,8 @@ public final class RevivalAltar {
         var online = server.getPlayerList().getPlayer(player);
         var altar = (online == null ? Optional.<dev.hardrush.core.lobby.plan.Zone>empty() : lobby.altarUnder(online))
                 .orElse(lobby.plan().zones(LobbyFunction.ALTAR_PAD).getFirst());
-        var at = LobbyWorld.position(altar.center()).add(0, .5, 0);
+        // On the pad itself: a scattered pad's centre may be over a gap.
+        var at = LobbyWorld.position(altar.anchor()).add(0, .5, 0);
         var level = lobby.holdingLevel();
         level.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, at.x, at.y, at.z, 60, .8, .8, .8, .5);
         level.playSound(null, at.x, at.y, at.z, SoundEvents.TOTEM_USE, SoundSource.BLOCKS, 1f, 1f);
