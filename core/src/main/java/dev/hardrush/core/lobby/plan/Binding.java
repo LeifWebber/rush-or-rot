@@ -15,7 +15,9 @@ public enum Binding {
     /** Players standing inside. */
     ZONE,
     /** A sign or text display whose content the mod writes. */
-    TEXT;
+    TEXT,
+    /** Something players sit on or lie in ({@link Seat}); occupying it counts as being at the function. */
+    SEAT;
 
     public String tagName() { return name().toLowerCase(Locale.ROOT); }
 }

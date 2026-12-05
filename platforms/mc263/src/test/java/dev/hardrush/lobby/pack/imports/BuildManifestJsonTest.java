@@ -194,6 +194,13 @@ class BuildManifestJsonTest {
         assertTrue(refused(signs + "]}").contains("最多 256"));
     }
 
+    @Test void assemblySeatsParseAndOtherFunctionsRefuseThem() throws PackException {
+        var seat = parse(marker("{\"function\": \"assembly\", \"as\": \"seat\", \"at\": [4, 2, 6]}")).markers().get(1);
+        assertEquals(dev.hardrush.core.lobby.plan.Binding.SEAT, seat.spec().binding());
+        assertEquals(new dev.hardrush.core.lobby.plan.Cell(4, 2, 6), seat.at());
+        assertTrue(refused(marker("{\"function\": \"rules\", \"as\": \"seat\", \"at\": [0, 0, 0]}")).contains("不能绑定为席位"));
+    }
+
     @Test void markerRefusalsNameTheEntryAndItsFunction() {
         // Each refusal: the second entry, with what is wrong.
         var cases = List.of(

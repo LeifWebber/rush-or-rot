@@ -136,7 +136,7 @@ public final class DefaultLobbyEditGameTest {
         points.putAll(before.points());
         points.put(LobbyFunction.ARCHIVE_SLOT, ARCHIVE_SLOTS.stream().sorted(Comparator.comparingDouble(Point::y)
                 .thenComparingDouble(Point::z).thenComparingDouble(Point::x)).toList());
-        return new LobbyPlan(before.bounds(), triggers, before.models(), points, before.zones(), before.altarLights(), texts);
+        return new LobbyPlan(before.bounds(), triggers, before.models(), points, before.zones(), before.altarLights(), texts, before.seats());
     }
 
     /** Sets {@code state} where {@code expected} stands now; anything else means the layout moved under this edit. */
@@ -254,7 +254,7 @@ public final class DefaultLobbyEditGameTest {
             var wrapped = new LobbyPlan(plan.bounds(),
                     plan.triggers().stream().map(t -> new Trigger(t.function(), t.block(), t.blockId(), wrap(t.anchor()))).toList(),
                     plan.models().stream().map(m -> new Model(m.function(), wrap(m.point()))).toList(), points, plan.zones(), plan.altarLights(),
-                    plan.texts().stream().map(t -> new TextSlot(t.function(), t.sign(), wrap(t.anchor()))).toList());
+                    plan.texts().stream().map(t -> new TextSlot(t.function(), t.sign(), wrap(t.anchor()))).toList(), plan.seats());
             return LobbyPlanJson.write(LobbyPlanJson.planToJson(wrapped));
         }
         private static Point wrap(Point p) { return new Point(p.x(), p.y(), p.z(), Mth.wrapDegrees(p.yaw())); }

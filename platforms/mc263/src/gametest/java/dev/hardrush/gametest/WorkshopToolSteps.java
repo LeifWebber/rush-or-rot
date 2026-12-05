@@ -84,6 +84,8 @@ final class WorkshopToolSteps {
     /** Where the new rules lectern goes: inside the shrunk range, clear of the camp. */
     private static final BlockPos NEW_LECTERN = new BlockPos(45, 64, 45);
     private static final int CENTER = 8, DIAMETER = 96, BOTTOM = 60;
+    /** Issue #160: the foot of the first assembly bed, on a floor in the air inside the shrunk range, far above the camp's own seats. */
+    private static final BlockPos SEATS = new BlockPos(30, 90, -30);
 
     private static final class State {
         PackBiomes farBiomes;
@@ -94,6 +96,7 @@ final class WorkshopToolSteps {
         Interaction box;
         Display.BlockDisplay statue;
         ArmorStand flood, volume;
+        Entity cushion, boat;
         Path pack;
         LobbyPlan far;
         /** The library before the failing publish; the first published pack; the id "publish as a new lobby" offered. */
@@ -290,6 +293,60 @@ final class WorkshopToolSteps {
                     check(test, state(f, "draft1").contains("集结区"), "The missing assembly is named: " + state(f, "draft1"));
                     test.assertValueEqual(library(f), s.library, "Nothing was written");
                     workshop(f).dismissPublish("draft1");
+                    // Issue #160: seats alone make an assembly. Two beds, a cushion and a boat on a floor of their own.
+                    var level = draft(f, "draft1");
+                    for (int x = -1; x <= 7; x++) for (int z = -2; z <= 2; z++) {
+                        level.setBlockAndUpdate(SEATS.offset(x, -1, z), Blocks.STONE.defaultBlockState());
+                        for (int y = 0; y < 3; y++) level.setBlockAndUpdate(SEATS.offset(x, y, z), Blocks.AIR.defaultBlockState());
+                    }
+                    ProtectionGameTest.placeBed(level, SEATS, Direction.NORTH);
+                    ProtectionGameTest.placeBed(level, SEATS.east(2), Direction.NORTH);
+                    s.cushion = seatEntity(level, EntityTypes.CUSHION, SEATS.east(4));
+                    s.boat = seatEntity(level, EntityTypes.OAK_BOAT, SEATS.east(6));
+                    teleport(f, SEATS.getX() + 3.5, SEATS.getY(), SEATS.getZ() + 2.5);
+                    f.a.player.getInventory().setSelectedSlot(Toolkit.WAND_SLOT);
+                    useOn(f, SEATS);
+                })
+                .thenWaitUntil(() -> f.await(cooled(), "Button cooldown"))
+                .thenExecute(() -> {
+                    var labels = labels(f.a.player);
+                    check(test, labels.contains("把这张床绑定为【集结区】席位"), "A bed binds as an assembly seat: " + labels);
+                    click(test, f, "批量：附近 16 格内没绑定的床都绑定为【集结区】席位");
+                    var level = draft(f, "draft1");
+                    for (var head : List.of(SEATS.north(), SEATS.east(2).north())) {
+                        var placed = markers(level, new AABB(head.above()));
+                        check(test, placed.size() == 1 && placed.getFirst().entityTags().containsAll(Set.of("hardrush.fn.assembly", "hardrush.as.seat")),
+                                "One batch binds both beds, by their heads: " + placed.stream().map(Entity::entityTags).toList());
+                    }
+                    // The foot half of a bound bed offers to unbind it.
+                    useOn(f, SEATS.east(2));
+                })
+                .thenWaitUntil(() -> f.await(cooled(), "Button cooldown"))
+                .thenExecute(() -> {
+                    var labels = labels(f.a.player);
+                    check(test, labels.contains("移除绑定 【集结区】席位") && labels.stream().noneMatch(l -> l.startsWith("把这张床") || l.startsWith("批量")),
+                            "A bound bed only offers its unbinding: " + labels);
+                    f.a.player.closeContainer();
+                    interact(f, s.cushion);
+                })
+                .thenWaitUntil(() -> f.await(cooled(), "Button cooldown"))
+                .thenExecute(() -> {
+                    var labels = labels(f.a.player);
+                    check(test, labels.getFirst().equals("绑定为【集结区】席位"), "A cushion offers its seat functions first: " + labels);
+                    click(test, f, "批量：附近 16 格内没绑定的坐垫、船和矿车都绑定为【集结区】席位");
+                    for (var seat : List.of(s.cushion, s.boat))
+                        check(test, seat.entityTags().equals(Set.of("hardrush.fn.assembly")), "One batch tags the cushion and the boat: " + seat.entityTags());
+                    var problems = workshop(f).checkNow("draft1").orElseThrow();
+                    checkNot(test, problems.stream().anyMatch(p -> p.severity() == Severity.ERROR), "Seats alone are an assembly: " + problems);
+                    check(test, problems.stream().anyMatch(p -> p.severity() == Severity.WARNING && p.message().matches("【集结区】只有 \\d+ 个席位，最多 \\d+ 人能准备")),
+                            "…that tells how many it seats: " + problems);
+                    check(test, workshop(f).publish(f.a.player, "draft1").isEmpty(), "Publishing the seats-only camp starts");
+                })
+                .thenWaitUntil(() -> f.await(state(f, "draft1").startsWith("CONFIRM") || state(f, "draft1").startsWith("FAILED"), "The seats-only camp is packed"))
+                .thenExecute(() -> {
+                    check(test, state(f, "draft1").startsWith("CONFIRM"), "A camp whose assembly is seats alone is publishable: " + state(f, "draft1"));
+                    workshop(f).dismissPublish("draft1");
+                    f.a.player.getInventory().setSelectedSlot(0);
                     var level = draft(f, "draft1");
                     for (var a : s.assembly) {
                         @SuppressWarnings("unchecked") var tags = (Set<String>) a[0];
@@ -336,6 +393,14 @@ final class WorkshopToolSteps {
                     var rules = contents.plan().triggers(LobbyFunction.RULES).stream().map(t -> t.block()).toList();
                     check(test, rules.contains(new Cell(NEW_LECTERN.getX(), NEW_LECTERN.getY(), NEW_LECTERN.getZ())), "The new lectern is a rules trigger: " + rules);
                     checkNot(test, rules.contains(new Cell(s.oldLectern.getX(), s.oldLectern.getY(), s.oldLectern.getZ())), "The old one is not: " + rules);
+                    var seats = contents.plan().seats(LobbyFunction.ASSEMBLY);
+                    for (var head : List.of(SEATS.north(), SEATS.east(2).north()))
+                        check(test, seats.contains(new dev.hardrush.core.lobby.plan.Seat.Bed(cell(head))), "The bound beds are assembly seats: " + seats);
+                    for (var seat : List.of(s.cushion, s.boat))
+                        check(test, seats.stream().anyMatch(r -> r instanceof dev.hardrush.core.lobby.plan.Seat.Ride ride
+                                && ride.anchor().cell().equals(cell(seat.blockPosition())) && ride.capacity() == (seat == s.boat ? 2 : 1)),
+                                "The cushion seats one and the boat two: " + seats);
+                    check(test, contents.plan().zones(LobbyFunction.ASSEMBLY).size() > 0, "…beside the assembly's zones");
                     check(test, contents.manifest().authors().contains(f.a.player.getScoreboardName()), "The builder is an author");
                     var published = workshop(f).draft("draft1").orElseThrow();
                     test.assertValueEqual(published.packId() + "-v" + published.publishedVersion() + ".hrlobby", s.firstTarget,
@@ -561,6 +626,16 @@ final class WorkshopToolSteps {
                         if (!(outcome instanceof LobbyInstall.Outcome.Installed done)) throw new AssertionError("The pack with pictures installs: " + outcome);
                         var level = done.handle().asLevel();
                         checkPictures(test, f, s, level, "install " + level.dimension().identifier().getPath());
+                        // Issue #160: the installed beds and seat entities still stand where the plan's seats say.
+                        test.assertValueEqual(done.installation().plan().seats(), s.far.seats(), "An installed lobby keeps its assembly seats");
+                        for (var seat : s.far.seats(LobbyFunction.ASSEMBLY)) {
+                            var pos = LobbyWorld.pos(seat.cell());
+                            check(test, switch (seat) {
+                                case dev.hardrush.core.lobby.plan.Seat.Bed bed -> dev.hardrush.protection.LobbyInteractive.bed(level.getBlockState(pos));
+                                case dev.hardrush.core.lobby.plan.Seat.Ride ride -> !level.getEntitiesOfClass(Entity.class, new AABB(pos).inflate(1),
+                                        e -> dev.hardrush.protection.LobbyInteractive.seatType(e) && e.entityTags().contains("hardrush.fn.assembly")).isEmpty();
+                            }, "Installed seat in place: " + seat);
+                        }
                         // Saved with the dimension, so a restart keeps them and deleting the dimension takes them along.
                         var folder = LobbyDimension.folder(f.server.getWorldPath(LevelResource.ROOT), level.dimension()).resolve("data/minecraft/maps");
                         try (var files = Files.list(folder)) {
@@ -680,11 +755,17 @@ final class WorkshopToolSteps {
             case Zone.Floor floor -> (Zone) new Zone.Floor(floor.floor().stream().map(WorkshopToolSteps::shift).collect(java.util.stream.Collectors.toSet()));
             case Zone.Volume volume -> new Zone.Volume(shift(volume.box()));
         }).toList()));
+        var seats = new java.util.EnumMap<LobbyFunction, List<dev.hardrush.core.lobby.plan.Seat>>(LobbyFunction.class);
+        plan.seats().forEach((fn, list) -> seats.put(fn, list.stream().map(seat -> switch (seat) {
+            case dev.hardrush.core.lobby.plan.Seat.Ride ride -> (dev.hardrush.core.lobby.plan.Seat) new dev.hardrush.core.lobby.plan.Seat.Ride(shift(ride.anchor()), ride.capacity());
+            case dev.hardrush.core.lobby.plan.Seat.Bed bed -> new dev.hardrush.core.lobby.plan.Seat.Bed(shift(bed.head()));
+        }).toList()));
         return new LobbyPlan(bounds,
                 plan.triggers().stream().map(t -> new Trigger(t.function(), shift(t.block()), t.blockId(), shift(t.anchor()))).toList(),
                 plan.models().stream().map(m -> new Model(m.function(), shift(m.point()))).toList(), points, zones,
                 plan.altarLights().stream().map(WorkshopToolSteps::shift).toList(),
-                plan.texts().stream().map(t -> new TextSlot(t.function(), shift(t.sign()), shift(t.anchor()))).toList());
+                plan.texts().stream().map(t -> new TextSlot(t.function(), shift(t.sign()), shift(t.anchor()))).toList(),
+                seats);
     }
 
     private static final PackEnvironment FAR_ENVIRONMENT = new PackEnvironment(24000 + 18000, false, PackEnvironment.Weather.THUNDER, false);
@@ -752,6 +833,14 @@ final class WorkshopToolSteps {
     private static void checkNot(GameTestHelper test, boolean condition, String message) { check(test, !condition, message); }
     private static boolean cooled() { return System.nanoTime() - lastClick > ButtonMenu.BUTTON_COOLDOWN_NANOS + 50_000_000L; }
 
+    /** A seat entity spawned on {@code cell}'s floor, as a builder places one. */
+    private static Entity seatEntity(ServerLevel level, net.minecraft.world.entity.EntityType<?> type, BlockPos cell) {
+        var entity = java.util.Objects.requireNonNull(type.create(level, new net.minecraft.world.entity.EntitySpawnRequest(
+                net.minecraft.world.entity.EntitySpawnReason.COMMAND, true)));
+        entity.snapTo(cell.getX() + .5, cell.getY(), cell.getZ() + .5, 0, 0);
+        if (!level.addFreshEntity(entity)) throw new IllegalStateException("Could not add " + entity);
+        return entity;
+    }
     private static Cell cell(BlockPos pos) { return new Cell(pos.getX(), pos.getY(), pos.getZ()); }
     private static List<ArmorStand> markers(ServerLevel level, AABB box) {
         return level.getEntitiesOfClass(ArmorStand.class, box, MarkerStands::is);

@@ -13,6 +13,7 @@ import dev.hardrush.lobby.pack.MarkerScan;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.protection.LobbyInteractive;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -263,7 +264,7 @@ public final class Toolkit {
                 lines.add(Notices.key(MarkerStands.name(spec)) + " 绑定形态：" + MarkerTags.bindingName(spec.binding())
                         + " · 位置 " + at.getX() + " " + at.getY() + " " + at.getZ());
                 switch (spec.binding()) {
-                    case CLICK, BLOCK, TEXT -> {
+                    case CLICK, BLOCK, TEXT, SEAT -> {
                         var target = MarkerStands.target(level, at);
                         lines.add("目标方块：" + MarkerScan.blockId(level.getBlockState(target)) + "（" + target.getX() + " " + target.getY() + " " + target.getZ() + "）");
                     }
@@ -287,19 +288,77 @@ public final class Toolkit {
         Notices.personal(player, String.join("\n", lines));
     }
 
+    /** The marker bindings that name a block: {@link MarkerStands#target} resolves them to the block they bind. */
+    static final Set<Binding> BLOCK_BINDINGS = java.util.EnumSet.of(Binding.CLICK, Binding.BLOCK, Binding.TEXT, Binding.SEAT);
+
     /**
-     * A block was broken in a draft: the click, block and text markers that bound it go too (design 4.4 item 5). That
+     * A block was broken in a draft: the click, block, text and seat markers that bound it go too (design 4.4 item 5). That
      * is a marker in the broken cell (now air, so it would rebind to the block below) or one standing on it.
      */
     static void blockBroken(ServerLevel level, BlockPos pos) {
         var box = new net.minecraft.world.phys.AABB(pos).expandTowards(0, 1, 0);
         for (var stand : level.getEntitiesOfClass(ArmorStand.class, box, MarkerStands::is)) {
             if (!(MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok)) continue;
-            var binding = ok.spec().binding();
-            if (binding != Binding.CLICK && binding != Binding.BLOCK && binding != Binding.TEXT) continue;
+            if (!BLOCK_BINDINGS.contains(ok.spec().binding())) continue;
             var at = stand.blockPosition();
             if (at.equals(pos) || at.equals(pos.above()) && level.getBlockState(at).isAir()) stand.discard();
         }
+    }
+
+    /**
+     * The markers binding the block at {@code pos} (click, block, text and seat markers), and for a bed those binding
+     * either half: a bed is one seat, whichever half its marker names.
+     */
+    static List<ArmorStand> blockMarkers(ServerLevel level, BlockPos pos) {
+        var cells = new ArrayList<BlockPos>(List.of(pos.immutable()));
+        var state = level.getBlockState(pos);
+        if (LobbyInteractive.bed(state)) {
+            var head = LobbyInteractive.bedHead(state, pos);
+            cells.add(head.equals(pos) ? pos.relative(state.getValue(net.minecraft.world.level.block.AbstractBedBlock.FACING).getOpposite()) : head);
+        }
+        var out = new ArrayList<ArmorStand>();
+        for (var cell : cells) {
+            var box = new net.minecraft.world.phys.AABB(cell).expandTowards(0, 1, 0);
+            for (var stand : level.getEntitiesOfClass(ArmorStand.class, box, MarkerStands::is)) {
+                if (out.contains(stand) || !(MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok)
+                        || !BLOCK_BINDINGS.contains(ok.spec().binding())) continue;
+                if (cells.contains(MarkerStands.target(level, stand.blockPosition()))) out.add(stand);
+            }
+        }
+        return out;
+    }
+
+    /** Radius of the wand's batch seat binding (issue #160): every unbound seat of the same kind this near. */
+    static final int BATCH_RADIUS = 16;
+
+    /**
+     * Binds every bed within {@link #BATCH_RADIUS} of {@code around} that nothing binds yet as a seat of {@code f}, one
+     * marker per bed; returns how many.
+     */
+    static int bindBeds(ServerPlayer player, BlockPos around, LobbyFunction f) {
+        var level = (ServerLevel) player.level();
+        var heads = new java.util.HashSet<BlockPos>();
+        int bound = 0;
+        for (var pos : BlockPos.betweenClosed(around.offset(-BATCH_RADIUS, -BATCH_RADIUS, -BATCH_RADIUS), around.offset(BATCH_RADIUS, BATCH_RADIUS, BATCH_RADIUS))) {
+            var state = level.getBlockState(pos);
+            if (!LobbyInteractive.bed(state)) continue;
+            var head = LobbyInteractive.bedHead(state, pos);
+            if (!heads.add(head) || !blockMarkers(level, head).isEmpty()) continue;
+            bindBed(player, head, MarkerSpec.simple(f, Binding.SEAT));
+            bound++;
+        }
+        return bound;
+    }
+
+    /** Tags every seat entity within {@link #BATCH_RADIUS} of {@code around} that carries no binding yet as a seat of {@code f}; returns how many. */
+    static int bindRides(Entity around, LobbyFunction f) {
+        int bound = 0;
+        for (var entity : around.level().getEntities((Entity) null, around.getBoundingBox().inflate(BATCH_RADIUS),
+                e -> LobbyInteractive.seatType(e) && e.entityTags().stream().noneMatch(t -> t.startsWith(MarkerTags.PREFIX)))) {
+            entity.addTag(MarkerTags.FUNCTION + f.id());
+            bound++;
+        }
+        return bound;
     }
 
     // ---- Spawning ------------------------------------------------------------------------------------------------
@@ -307,6 +366,12 @@ public final class Toolkit {
     /** A marker for {@code spec} on {@code target}, facing the builder; {@link MarkerStands#spawnOn} picks the cell. */
     static ArmorStand bindBlock(ServerPlayer player, BlockPos target, MarkerSpec spec) {
         return MarkerStands.spawnOn((ServerLevel) player.level(), spec, target, facing(player));
+    }
+
+    /** A seat marker for the bed at {@code target}, on its head half. */
+    static ArmorStand bindBed(ServerPlayer player, BlockPos target, MarkerSpec spec) {
+        var level = (ServerLevel) player.level();
+        return MarkerStands.spawnOn(level, spec, LobbyInteractive.bedHead(level.getBlockState(target), target), facing(player));
     }
 
     /** An interaction box standing on {@code target}, tagged as a click trigger for {@code function}. */
@@ -326,13 +391,24 @@ public final class Toolkit {
         return box;
     }
 
-    /** Functions an entity can carry: click ones on anything, text ones on text displays only. */
+    /**
+     * Functions an entity can carry: seat ones on seat entities (cushions, boats, rafts, plain minecarts), click ones on
+     * anything, text ones on text displays only. Seats come first.
+     */
     static List<LobbyFunction> entityFunctions(Entity entity) {
         var out = new ArrayList<LobbyFunction>();
+        if (LobbyInteractive.seatType(entity))
+            for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.SEAT)) out.add(f);
         for (var f : LobbyFunction.values()) {
             if (f.bindings().contains(Binding.CLICK) || f.bindings().contains(Binding.TEXT) && entity instanceof Display.TextDisplay) out.add(f);
         }
         return out;
+    }
+
+    /** How {@code f} binds to {@code entity}: the binding the entity's tag will read as ({@link MarkerTags#parseTrigger}). */
+    static Binding entityBinding(Entity entity, LobbyFunction f) {
+        return LobbyInteractive.seatType(entity) && f.bindings().contains(Binding.SEAT) ? Binding.SEAT
+                : f.bindings().contains(Binding.CLICK) ? Binding.CLICK : Binding.TEXT;
     }
 
     /**
@@ -367,6 +443,10 @@ public final class Toolkit {
             new BlockForm("click", Binding.CLICK, (f, level, pos) -> true,
                     f -> MarkerSpec.simple(f, Binding.CLICK), "把这个方块绑定为", "",
                     List.of("绑定形态：" + MarkerTags.bindingName(Binding.CLICK), "会在方块上方放一个标记"), Toolkit::bindBlock),
+            // One marker per bed, on its head half whichever half was clicked (MarkerScan reads either the same way).
+            new BlockForm("seat", Binding.SEAT, (f, level, pos) -> LobbyInteractive.bed(level.getBlockState(pos)),
+                    f -> MarkerSpec.simple(f, Binding.SEAT), "把这张床绑定为", "席位",
+                    List.of("绑定形态：" + MarkerTags.bindingName(Binding.SEAT), "躺上这张床就算在场，一张床一个席位", "会在床头上方放一个标记"), Toolkit::bindBed),
             // Where the toolbox's flood marker would stand: on top of the block, in a cell a player could stand in.
             new BlockForm("flood", Binding.ZONE, (f, level, pos) -> level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty(),
                     f -> newZone(f, ZoneShape.FLOOD), "以这个方块为起点绑定为", "连片区域",

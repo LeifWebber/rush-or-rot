@@ -43,7 +43,7 @@ final class PackFixtures {
         var lights = List.of(new Cell(-5, 64, -5), new Cell(-6, 64, -5));
         var texts = List.of(new TextSlot(LobbyFunction.STATUS, new Cell(2, 65, 2), new Point(2.5, 65, 2.5, 0)),
                 new TextSlot(LobbyFunction.CREDITS, null, new Point(-1, 66, -1, 270)));
-        return new LobbyPlan(bounds, triggers, models, points, zones, lights, texts);
+        return new LobbyPlan(bounds, triggers, models, points, zones, lights, texts, Map.of());
     }
 
     /** A minimal valid structure template with one stone block. */

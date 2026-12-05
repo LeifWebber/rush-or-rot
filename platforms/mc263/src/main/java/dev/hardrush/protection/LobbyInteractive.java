@@ -58,8 +58,26 @@ public final class LobbyInteractive {
      * already sits in: vanilla turns that click into opening its chest.
      */
     public static boolean seat(Entity entity) {
-        if (entity instanceof AbstractChestBoat) return !entity.isVehicle();
+        return seatType(entity) && !(entity instanceof AbstractChestBoat && entity.isVehicle());
+    }
+
+    /**
+     * The kinds of entity players sit on, whatever their state: the one list both the camp's right clicks ({@link #seat})
+     * and seat bindings (issue #160) go by. A chest minecart is none of them.
+     */
+    public static boolean seatType(Entity entity) {
         return entity instanceof Cushion || entity instanceof AbstractBoat || entity.getType() == EntityTypes.MINECART;
+    }
+
+    /** How many riders vanilla seats on {@code entity}: two in a plain boat or raft (AbstractBoat.getMaxPassengers), one otherwise. */
+    public static int seatCapacity(Entity entity) {
+        return entity instanceof AbstractBoat && !(entity instanceof AbstractChestBoat) ? 2 : 1;
+    }
+
+    /** The head half of the bed {@code clicked} belongs to: where vanilla lays a sleeper down (AbstractBedBlock.useWithoutItem). */
+    public static net.minecraft.core.BlockPos bedHead(BlockState bed, net.minecraft.core.BlockPos clicked) {
+        return bed.getValue(AbstractBedBlock.PART) == net.minecraft.world.level.block.state.properties.BedPart.HEAD
+                ? clicked.immutable() : clicked.relative(bed.getValue(AbstractBedBlock.FACING));
     }
 
     /**

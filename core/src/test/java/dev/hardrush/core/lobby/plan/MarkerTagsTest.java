@@ -71,16 +71,28 @@ class MarkerTagsTest {
                 .getFirst().contains("无法识别的标签"));
     }
     @Test void triggersDeriveTheirBinding() {
-        assertTrue(MarkerTags.parseTrigger(tags("some_tag")).isEmpty());
-        assertEquals(MarkerSpec.simple(LobbyFunction.RULES, Binding.CLICK), ((MarkerTags.Ok) MarkerTags.parseTrigger(tags("hardrush.fn.rules")).orElseThrow()).spec());
-        assertEquals(MarkerSpec.simple(LobbyFunction.MERCHANT, Binding.CLICK), ((MarkerTags.Ok) MarkerTags.parseTrigger(tags("hardrush.fn.merchant", "x")).orElseThrow()).spec());
-        assertEquals(MarkerSpec.simple(LobbyFunction.CREDITS, Binding.TEXT), ((MarkerTags.Ok) MarkerTags.parseTrigger(tags("hardrush.fn.credits")).orElseThrow()).spec());
-        errors(MarkerTags.parseTrigger(tags("hardrush.fn.assembly")).orElseThrow());
-        errors(MarkerTags.parseTrigger(tags("hardrush.fn.vault")).orElseThrow());
-        errors(MarkerTags.parseTrigger(tags("hardrush.fn.rules", "hardrush.fn.history")).orElseThrow());
-        errors(MarkerTags.parseTrigger(tags("hardrush.fn.rules", "hardrush.as.click")).orElseThrow());
-        errors(MarkerTags.parseTrigger(tags("hardrush.marker", "hardrush.fn.rules")).orElseThrow());
-        errors(MarkerTags.parseTrigger(tags("hardrush.fn.nope")).orElseThrow());
+        assertTrue(MarkerTags.parseTrigger(tags("some_tag"), false).isEmpty());
+        assertEquals(MarkerSpec.simple(LobbyFunction.RULES, Binding.CLICK), ((MarkerTags.Ok) MarkerTags.parseTrigger(tags("hardrush.fn.rules"), false).orElseThrow()).spec());
+        assertEquals(MarkerSpec.simple(LobbyFunction.MERCHANT, Binding.CLICK), ((MarkerTags.Ok) MarkerTags.parseTrigger(tags("hardrush.fn.merchant", "x"), false).orElseThrow()).spec());
+        assertEquals(MarkerSpec.simple(LobbyFunction.CREDITS, Binding.TEXT), ((MarkerTags.Ok) MarkerTags.parseTrigger(tags("hardrush.fn.credits"), false).orElseThrow()).spec());
+        errors(MarkerTags.parseTrigger(tags("hardrush.fn.assembly"), false).orElseThrow());
+        errors(MarkerTags.parseTrigger(tags("hardrush.fn.vault"), false).orElseThrow());
+        errors(MarkerTags.parseTrigger(tags("hardrush.fn.rules", "hardrush.fn.history"), false).orElseThrow());
+        errors(MarkerTags.parseTrigger(tags("hardrush.fn.rules", "hardrush.as.click"), false).orElseThrow());
+        errors(MarkerTags.parseTrigger(tags("hardrush.marker", "hardrush.fn.rules"), false).orElseThrow());
+        errors(MarkerTags.parseTrigger(tags("hardrush.fn.nope"), false).orElseThrow());
+    }
+    @Test void aSeatEntityBindsAsASeatOnlyForFunctionsTakingSeats() {
+        assertEquals(MarkerSpec.simple(LobbyFunction.ASSEMBLY, Binding.SEAT),
+                ((MarkerTags.Ok) MarkerTags.parseTrigger(tags("hardrush.fn.assembly"), true).orElseThrow()).spec());
+        assertEquals(MarkerSpec.simple(LobbyFunction.RULES, Binding.CLICK),
+                ((MarkerTags.Ok) MarkerTags.parseTrigger(tags("hardrush.fn.rules"), true).orElseThrow()).spec(), "A cushion can still be a click trigger");
+        assertTrue(errors(MarkerTags.parseTrigger(tags("hardrush.fn.assembly"), false).orElseThrow()).getFirst().contains("能坐的实体"),
+                "An armor stand is no seat");
+        errors(MarkerTags.parseTrigger(tags("hardrush.fn.courtyard"), true).orElseThrow());
+        assertEquals("席位", MarkerTags.bindingName(Binding.SEAT));
+        assertEquals(MarkerSpec.simple(LobbyFunction.ASSEMBLY, Binding.SEAT),
+                ((MarkerTags.Ok) MarkerTags.parseMarker(tags("hardrush.marker", "hardrush.fn.assembly", "hardrush.as.seat"))).spec(), "A bed's marker");
     }
     @Test void materialTagsSwapColons() {
         assertEquals("hardrush.mat.minecraft+lime_wool", MarkerTags.materialTag("minecraft:lime_wool"));

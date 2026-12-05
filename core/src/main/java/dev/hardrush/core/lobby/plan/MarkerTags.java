@@ -71,10 +71,10 @@ public final class MarkerTags {
 
     /**
      * Parses a non-marker entity's tags. Empty when the entity carries no {@code hardrush.*} tag at all. Otherwise
-     * it must carry exactly one function tag and nothing else, and the function must support click or text;
-     * the binding follows from the function, click first.
+     * it must carry exactly one function tag and nothing else. The binding follows from the function and the entity:
+     * a seat when {@code seat} (an entity players sit on) and the function takes seats, else a click, else text.
      */
-    public static Optional<Parsed> parseTrigger(Set<String> tags) {
+    public static Optional<Parsed> parseTrigger(Set<String> tags, boolean seat) {
         var ours = sorted(tags).stream().filter(t -> t.startsWith(PREFIX)).toList();
         if (ours.isEmpty()) return Optional.empty();
         var errors = new ArrayList<String>();
@@ -87,9 +87,13 @@ public final class MarkerTags {
         var function = function(functions, errors);
         Binding binding = null;
         if (function != null) {
-            if (function.bindings().contains(Binding.CLICK)) binding = Binding.CLICK;
-            else if (function.bindings().contains(Binding.TEXT)) binding = Binding.TEXT;
-            else errors.add("【" + function.displayName() + "】不能绑定到实体，只有点击类和文字类功能可以");
+            var takes = function.bindings();
+            if (seat && takes.contains(Binding.SEAT)) binding = Binding.SEAT;
+            else if (takes.contains(Binding.CLICK)) binding = Binding.CLICK;
+            else if (takes.contains(Binding.TEXT)) binding = Binding.TEXT;
+            else if (takes.contains(Binding.SEAT))
+                errors.add("【" + function.displayName() + "】只能绑定到能坐的实体上（坐垫、船、竹筏或普通矿车），作为席位");
+            else errors.add("【" + function.displayName() + "】不能绑定到实体，只有点击类、文字类和席位类功能可以");
         }
         if (!errors.isEmpty()) return Optional.of(new Failed(errors));
         return Optional.of(new Ok(MarkerSpec.simple(function, binding)));
@@ -121,7 +125,7 @@ public final class MarkerTags {
 
     public static String bindingName(Binding binding) {
         return switch (binding) {
-            case POINT -> "点"; case MODEL -> "模型"; case CLICK -> "点击"; case BLOCK -> "方块"; case ZONE -> "区域"; case TEXT -> "文字";
+            case POINT -> "点"; case MODEL -> "模型"; case CLICK -> "点击"; case BLOCK -> "方块"; case ZONE -> "区域"; case TEXT -> "文字"; case SEAT -> "席位";
         };
     }
 

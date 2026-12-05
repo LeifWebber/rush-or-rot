@@ -1952,6 +1952,8 @@ public final class PlayerProfiles implements AutoCloseable {
                 return;
             }
             try {
+                // The reset and its snapshot stand the body up; a camp seat it held is taken again right after (issue #160).
+                var seat = dev.hardrush.world.CampSeatHold.of(entry.player);
                 resetForNewRound(entry.player, target);
                 // Online players already saw the round end broadcast; only a real login missed it.
                 if (entry.fromLogin && entry.source.isPresent() && !entry.source.get().equals(target)) {
@@ -1962,6 +1964,7 @@ public final class PlayerProfiles implements AutoCloseable {
                 entry.resume = capture(entry.player, true);
                 entry.fresh = true;
                 var resetSnapshot = entry.resume.copy();
+                seat.retake(entry.player);
                 supply(() -> {
                     var store = journal.join();
                     store.suspend(playerId, target, encode(resetSnapshot));
@@ -2027,9 +2030,21 @@ public final class PlayerProfiles implements AutoCloseable {
         leaveDraft(player);
         var camp = dev.hardrush.world.LobbyWorld.open(server);
         if (!camp.ready() || !camp.safeLanding(purpose)) throw new IllegalStateException("大厅落点未就绪：" + purpose);
+        var spot = camp.scatteredLanding(purpose);
+        placeInLobby(player, spot.position(), spot.yaw());
+    }
+
+    /**
+     * Native relocation to an exact spot of the live camp, such as beside a seat a player is about to take
+     * ({@code dev.hardrush.lobby.SeatPlacement}); the caller has checked the spot.
+     */
+    public void placeInLobby(ServerPlayer player, Vec3 pos, float yaw) {
+        requireMainThread();
+        leaveDraft(player);
+        var camp = dev.hardrush.world.LobbyWorld.open(server);
+        if (!camp.ready()) throw new IllegalStateException("大厅未就绪");
         standUp(player);
-        var spot = camp.scatteredLanding(purpose); var pos = spot.position();
-        if (!player.teleportTo(camp.holdingLevel(), pos.x, pos.y, pos.z, Set.of(), spot.yaw(), 0, true))
+        if (!player.teleportTo(camp.holdingLevel(), pos.x, pos.y, pos.z, Set.of(), yaw, 0, true))
             throw new IllegalStateException("大厅落点传送失败");
         player.setDeltaMovement(Vec3.ZERO); player.resetFallDistance(); applyLobbyMode(player);
     }

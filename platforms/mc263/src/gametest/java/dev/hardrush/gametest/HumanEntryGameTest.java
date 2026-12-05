@@ -101,7 +101,7 @@ public final class HumanEntryGameTest {
                             "Reconnect never reuses stale role IDs");
                     HuntInputFixtures.click(f.a.player, f.oldRoleModels.get(LobbyFunction.ROLE_ZOMBIE).getFirst(), InteractionHand.MAIN_HAND);
                     test.assertValueEqual(router.lastResult(f.a.player).orElseThrow(), LobbyInteractions.Result.UNREGISTERED, "Old connection role ID is rejected");
-                    test.assertFalse(LobbyWorld.open(f.server).inAssembly(f.a.player, true), "Reconnect stays outside");
+                    test.assertFalse(LobbyWorld.open(f.server).presence(f.a.player, dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, true).isPresent(), "Reconnect stays outside");
                     f.place(f.a, Landing.RESTORE_READY);
                 })
                 .thenWaitUntil(() -> f.await(f.ready(f.a) && f.idle(), "Single human prepares again"))
@@ -151,7 +151,7 @@ public final class HumanEntryGameTest {
                 .thenExecute(() -> {
                     test.assertTrue(dev.hardrush.lobby.HumanEntry.guiding(f.b.player), "Standing in the circle mid-round starts portal guidance");
                     test.assertValueEqual(f.hint(f.b), "继续站着 · 走出集结区取消", "Guidance explains how to cancel");
-                    test.assertTrue(LobbyWorld.open(f.server).inAssembly(f.b.player, true), "Mid-round circle never relocates an eligible visitor");
+                    test.assertTrue(LobbyWorld.open(f.server).presence(f.b.player, dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, true).isPresent(), "Mid-round circle never relocates an eligible visitor");
                     f.place(f.b, Landing.CENTRAL);
                 })
                 .thenIdle(2)
@@ -193,7 +193,7 @@ public final class HumanEntryGameTest {
                     f.place(f.a, Landing.RESTORE_READY);
                     var hint = f.hint(f.a);
                     test.assertTrue(hint.contains("挑战世界还在准备中"), "A closed circle explains itself instead of relocating: " + hint);
-                    test.assertTrue(LobbyWorld.open(f.server).inAssembly(f.a.player, true), "Preparation never relocates the waiting player");
+                    test.assertTrue(LobbyWorld.open(f.server).presence(f.a.player, dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, true).isPresent(), "Preparation never relocates the waiting player");
                     test.assertTrue(f.altarGlass().is(Blocks.TINTED_GLASS), "A dormant altar's tinted glass stops the beam");
                     f.altar(f.b);
                 })
@@ -236,7 +236,7 @@ public final class HumanEntryGameTest {
                 })
                 .thenIdle(100)
                 .thenExecute(() -> {
-                    test.assertTrue(LobbyWorld.open(f.server).inAssembly(f.a.player, true), "A dead UUID is never relocated out of the circle");
+                    test.assertTrue(LobbyWorld.open(f.server).presence(f.a.player, dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, true).isPresent(), "A dead UUID is never relocated out of the circle");
                     test.assertFalse(dev.hardrush.lobby.HumanEntry.guiding(f.a.player), "A dead UUID cannot start admission guidance");
                     // The held-coin usage line (ITEM) outranks the circle's explanation by design.
                     LobbyInteractions.get(f.server).orElseThrow().hints(f.a.player).clear("item");

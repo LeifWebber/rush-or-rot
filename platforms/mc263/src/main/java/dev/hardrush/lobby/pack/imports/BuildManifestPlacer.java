@@ -3,10 +3,12 @@ package dev.hardrush.lobby.pack.imports;
 import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.BuildManifest;
 import dev.hardrush.core.lobby.plan.Cell;
+import dev.hardrush.core.lobby.plan.MarkerTags;
 import dev.hardrush.core.lobby.plan.ZoneShape;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.lobby.pack.PackPlacer;
 import dev.hardrush.lobby.pack.TileKey;
+import dev.hardrush.protection.LobbyInteractive;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -16,6 +18,8 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.entity.SignText;
@@ -28,7 +32,7 @@ import net.minecraft.world.level.block.entity.SignTextSlot;
 public final class BuildManifestPlacer {
     private BuildManifestPlacer() {}
 
-    /** What {@link #apply} did, for the completion notice; {@code issues} are the sign entries it skipped. */
+    /** What {@link #apply} did, for the completion notice; {@code issues} are the sign and seat entries it skipped. */
     public record Applied(int markers, int signs, List<ImportIssue> issues) {
         public Applied { issues = List.copyOf(issues); }
     }
@@ -74,9 +78,16 @@ public final class BuildManifestPlacer {
         return Optional.of("environment.biome 的 " + biome + " 不是本服务端已知的群系");
     }
 
-    /** Spawns the manifest's markers and writes its signs, the building's minimum corner at {@code placedMin}. */
+    /**
+     * Spawns the manifest's markers and writes its signs, the building's minimum corner at {@code placedMin}. A seat
+     * ({@code "as": "seat"}) binds the bed in its cell with a marker, or else tags the seat entity standing in it (seat
+     * entities carry their function themselves, issue #160); a cell with neither is an issue.
+     */
     public static Applied apply(ServerLevel level, BuildManifest manifest, Cell placedMin) {
-        for (var marker : manifest.markers()) {
+        var issues = new ArrayList<ImportIssue>();
+        int markers = 0;
+        for (int i = 0; i < manifest.markers().size(); i++) {
+            var marker = manifest.markers().get(i);
             var at = manifest.toWorld(marker.at(), placedMin);
             var spec = marker.spec();
             switch (spec.binding()) {
@@ -84,9 +95,16 @@ public final class BuildManifestPlacer {
                 // A box's marker stands on the bottom centre; a flood's on the floor block it names.
                 case ZONE -> MarkerStands.spawn(level, spec, at.x() + .5, at.y() + (spec.shape() == ZoneShape.FLOOD ? 1 : 0), at.z() + .5, marker.yaw());
                 case CLICK, BLOCK, TEXT -> MarkerStands.spawnOn(level, spec, pos(at), marker.yaw());
+                case SEAT -> {
+                    if (!seat(level, spec, at, marker.yaw())) {
+                        issues.add(new ImportIssue(ImportIssue.Kind.NOT_A_SEAT, "建筑清单" + BuildManifest.describeMarker(i, spec.function())
+                                + " " + BuildManifest.cell(marker.at()) + " 处没有床，也没有未绑定的坐垫、船或普通矿车，席位已跳过", at, marker.at()));
+                        continue;
+                    }
+                }
             }
+            markers++;
         }
-        var issues = new ArrayList<ImportIssue>();
         int written = 0;
         for (int i = 0; i < manifest.signs().size(); i++) {
             var sign = manifest.signs().get(i);
@@ -100,7 +118,21 @@ public final class BuildManifestPlacer {
             write(entity, SignTextSlot.BACK, sign.back());
             written++;
         }
-        return new Applied(manifest.markers().size(), written, issues);
+        return new Applied(markers, written, issues);
+    }
+
+    /** A seat at {@code at}: a marker on its bed's head, or the function's tag on the unbound seat entity standing in that cell. */
+    private static boolean seat(ServerLevel level, dev.hardrush.core.lobby.plan.MarkerSpec spec, Cell at, float yaw) {
+        var pos = pos(at);
+        var state = level.getBlockState(pos);
+        if (LobbyInteractive.bed(state)) {
+            MarkerStands.spawnOn(level, spec, LobbyInteractive.bedHead(state, pos), yaw);
+            return true;
+        }
+        var seat = level.getEntities((Entity) null, new AABB(pos), e -> LobbyInteractive.seatType(e) && e.blockPosition().equals(pos)
+                && e.entityTags().stream().noneMatch(t -> t.startsWith(MarkerTags.PREFIX))).stream().findFirst();
+        seat.ifPresent(e -> e.addTag(MarkerTags.FUNCTION + spec.function().id()));
+        return seat.isPresent();
     }
 
     /**

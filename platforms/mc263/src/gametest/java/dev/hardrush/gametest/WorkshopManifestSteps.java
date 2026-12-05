@@ -181,6 +181,7 @@ final class WorkshopManifestSteps {
                     test.assertValueEqual(lines(sign, SignTextSlot.BACK), List.of("", "", "", ""), "An empty back clears it");
                     check(test, !sign.isWaxed(), "The sign is not waxed");
                     check(test, level.getBlockState(pos(local(PLACED, 3, 1, 1))).is(Blocks.GOLD_BLOCK), "The non-sign entry left the gold block alone");
+                    checkSeats(test, level);
                     // Pasting into the draft goes through the same manifest, here without shape updates.
                     op(f, f.a, PermissionLevel.GAMEMASTERS);
                     force(f, s.camp, PASTED, true);
@@ -278,6 +279,45 @@ final class WorkshopManifestSteps {
     }
 
     private static ServerLevel draft(HumanEntryGameTest.Fixture f, String id) { return workshop(f).level(id).orElseThrow(); }
+    /**
+     * Issue #160: {@code "as": "seat"} entries, applied beside the imported building (a building file carries no
+     * entities, so the cushion is placed first, as in a draft): the foot of a bed binds the bed by its head, a cell with
+     * a cushion tags the cushion, and an empty cell is skipped with a notice.
+     */
+    private static void checkSeats(GameTestHelper test, ServerLevel level) {
+        var base = local(PLACED, 0, 0, -8);
+        for (int x = 0; x <= 6; x++) {
+            level.setBlockAndUpdate(pos(local(base, x, -1, 0)), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(pos(local(base, x, -1, -1)), Blocks.STONE.defaultBlockState());
+            for (int y = 0; y < 2; y++) for (int z = -1; z <= 0; z++) level.setBlockAndUpdate(pos(local(base, x, y, z)), Blocks.AIR.defaultBlockState());
+        }
+        ProtectionGameTest.placeBed(level, pos(base), net.minecraft.core.Direction.NORTH);
+        var cushion = java.util.Objects.requireNonNull(net.minecraft.world.entity.EntityTypes.CUSHION.create(level,
+                new net.minecraft.world.entity.EntitySpawnRequest(net.minecraft.world.entity.EntitySpawnReason.COMMAND, true)));
+        var at = pos(local(base, 3, 0, 0));
+        cushion.snapTo(at.getX() + .5, at.getY(), at.getZ() + .5, 0, 0);
+        check(test, level.addFreshEntity(cushion), "The cushion stands beside the building");
+        dev.hardrush.core.lobby.plan.BuildManifest manifest;
+        try {
+            manifest = dev.hardrush.lobby.pack.imports.BuildManifestJson.parse("""
+                    {"format": 1, "markers": [
+                      {"function": "assembly", "as": "seat", "at": [0, 0, 0]},
+                      {"function": "assembly", "as": "seat", "at": [3, 0, 0]},
+                      {"function": "assembly", "as": "seat", "at": [6, 0, 0]}]}
+                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8), "seats.hardrush.json");
+        } catch (dev.hardrush.lobby.pack.PackException e) { throw new AssertionError(e); }
+        var applied = dev.hardrush.lobby.pack.imports.BuildManifestPlacer.apply(level, manifest, base);
+        test.assertValueEqual(applied.markers(), 2, "The bed and the cushion are bound");
+        check(test, applied.issues().size() == 1 && applied.issues().getFirst().kind() == dev.hardrush.lobby.pack.imports.ImportIssue.Kind.NOT_A_SEAT,
+                "The empty cell is skipped as no seat: " + applied.issues());
+        var head = pos(base).north();
+        var stands = level.getEntitiesOfClass(ArmorStand.class, new AABB(head.above()), dev.hardrush.lobby.pack.MarkerStands::is);
+        check(test, stands.size() == 1 && stands.getFirst().entityTags().containsAll(Set.of("hardrush.fn.assembly", "hardrush.as.seat")),
+                "The bed's foot binds the bed by its head: " + stands.stream().map(ArmorStand::entityTags).toList());
+        test.assertValueEqual(cushion.entityTags(), Set.of("hardrush.fn.assembly"), "The cushion in the cell is tagged");
+        for (var stand : stands) stand.discard();
+        cushion.discard();
+    }
     private static Cell local(Cell placed, int x, int y, int z) { return placed.offset(x, y, z); }
     private static BlockPos pos(Cell c) { return new BlockPos(c.x(), c.y(), c.z()); }
     /** The building's cells with a margin above, where its markers stand. */

@@ -102,6 +102,16 @@ class LandingRulesTest {
         assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
     }
 
+    @Test void scattersKeepOffSeats() {
+        var draft = new LobbyPlanTest.Draft();
+        draft.seats.put(LobbyFunction.ASSEMBLY, List.of(new Seat.Ride(new Point(-30.5, 65, 10.5, 0), 1), new Seat.Bed(new Cell(-30, 65, 20))));
+        var plan = draft.build();
+        var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -31, 65, 10), "The cushion's own block");
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -30, 65, 21), "The bed's foot half");
+        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
+    }
+
     @Test void scattersKeepOffArchiveStandsToo() {
         var draft = new LobbyPlanTest.Draft();
         draft.point(LobbyFunction.ARCHIVE_SLOT, -30.5, 65, 10.5);

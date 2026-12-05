@@ -342,7 +342,7 @@ public final class LobbyAdminGameTest {
             var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
             points.putAll(plan.points());
             points.put(LobbyFunction.PODIUM, List.of(podiumAt));
-            var changed = new LobbyPlan(bounds, triggers, plan.models(), points, plan.zones(), plan.altarLights(), texts);
+            var changed = new LobbyPlan(bounds, triggers, plan.models(), points, plan.zones(), plan.altarLights(), texts, plan.seats());
             var m = base.manifest();
             var manifest = new PackManifest(m.format(), "admin-test", PACK_NAME, AUTHORS, 2, m.created(), m.modVersion(), PackTiles.currentDataVersion(), bounds);
             pack = LobbyWorld.open(server).storage().packs().resolve(manifest.fileName());

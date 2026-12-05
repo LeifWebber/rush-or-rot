@@ -9,7 +9,8 @@ import java.util.*;
  * declare a {@link Fallback}, so that packs built for older mod versions still install.
  */
 public enum LobbyFunction {
-    ASSEMBLY("assembly", "集结区", Set.of(ZONE), 1, Integer.MAX_VALUE, true, Fallback.NONE, null),
+    /** Standing in one of its zones or occupying one of its seats (issue #160) is being at the assembly. */
+    ASSEMBLY("assembly", "集结区", Set.of(ZONE, SEAT), 1, Integer.MAX_VALUE, true, Fallback.NONE, null),
     COURTYARD("courtyard", "怪物庭院", Set.of(ZONE), 1, Integer.MAX_VALUE, true, Fallback.NONE, null),
     ALTAR_PAD("altar_pad", "祭坛踏板", Set.of(ZONE), 1, Integer.MAX_VALUE, true, Fallback.NONE, null),
     ALTAR_LIGHT("altar_light", "祭坛光柱", Set.of(BLOCK), 0, 4, false, Fallback.NONE,

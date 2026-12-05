@@ -304,7 +304,7 @@ public final class FullFlowGameTest {
                 .thenWaitUntil(()->f.await(f.round().sequence()==2&&f.round().phase()==RoundPhase.WAITING&&f.profiles.isReady(visitor.profile.id(),f.round())&&!f.session.mutationPending(),"Everyone returned; safe release and one next round"))
                 .thenExecute(()->{
                     test.assertValueEqual(state.oldWorlds.state(),RoundWorldBundle.State.CLOSED,"Old native worlds closed before next assembly");
-                    test.assertFalse(LobbyWorld.open(f.server).inAssembly(visitor.player,false),"Next round lands outside assembly");
+                    test.assertFalse(LobbyWorld.open(f.server).presence(visitor.player, dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, false).isPresent(),"Next round lands outside assembly");
                     test.assertTrue(f.round().participants().values().stream().noneMatch(Participant::ready),"Next round requires a fresh spatial intention");
                     test.assertFalse(visitor.player.getInventory().contains(s->s.is(Items.ECHO_SHARD)||s.is(Items.ELYTRA)||s.is(Items.FIREWORK_ROCKET)),"No controls or ceremony gear cross rounds");
                 })

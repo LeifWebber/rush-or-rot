@@ -17,7 +17,7 @@ import java.util.*;
 public final class LobbyPlanJson {
     /** Cells in one floor zone. */
     static final int MAX_CELLS = 4096 * 4;
-    /** Entries in any other list: triggers, models, points, zones, lights, texts, authors. */
+    /** Entries in any other list: triggers, models, points, zones, lights, texts, seats, authors. */
     static final int MAX_ITEMS = 4096;
     private static final int MAX_STRING = 256;
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
@@ -185,6 +185,14 @@ public final class LobbyPlanJson {
             texts.add(o);
         }
         json.add("texts", texts);
+        // Optional: packs without seats (all of them before issue #160) read and write as before.
+        if (!plan.seats().isEmpty()) {
+            var seats = new JsonObject();
+            plan.seats().forEach((f, list) -> {
+                var a = new JsonArray(); list.forEach(seat -> a.add(seat(seat))); seats.add(f.id(), a);
+            });
+            json.add("seats", seats);
+        }
         return json;
     }
 
@@ -221,7 +229,13 @@ public final class LobbyPlanJson {
                 var o = object(e, "texts");
                 texts.add(new TextSlot(function(o), o.has("sign") ? cell(o.get("sign"), "sign") : null, point(o.get("anchor"), "anchor")));
             }
-            return new LobbyPlan(bounds, triggers, models, points, zones, lights, texts);
+            var seats = new EnumMap<LobbyFunction, List<Seat>>(LobbyFunction.class);
+            for (var entry : byFunction(json, "seats").entrySet()) {
+                var list = new ArrayList<Seat>();
+                for (var e : array(entry.getValue(), "seats", MAX_ITEMS)) list.add(seat(e));
+                seats.put(entry.getKey(), list);
+            }
+            return new LobbyPlan(bounds, triggers, models, points, zones, lights, texts, seats);
         } catch (Malformed | RuntimeException e) {
             throw broken(e);
         }
@@ -318,6 +332,22 @@ public final class LobbyPlanJson {
         return o;
     }
 
+    private static JsonObject seat(Seat seat) {
+        var o = new JsonObject();
+        switch (seat) {
+            case Seat.Ride ride -> {
+                o.addProperty("type", "ride");
+                o.add("anchor", point(ride.anchor()));
+                o.addProperty("capacity", ride.capacity());
+            }
+            case Seat.Bed bed -> {
+                o.addProperty("type", "bed");
+                o.add("head", cell(bed.head()));
+            }
+        }
+        return o;
+    }
+
     // ---- reading helpers; Malformed carries a Chinese reason ----
 
     private static final class Malformed extends Exception {
@@ -355,6 +385,19 @@ public final class LobbyPlanJson {
             }
             case "box" -> new Zone.Volume(new Box(cell(o.get("min"), "min"), cell(o.get("max"), "max")));
             default -> throw new Malformed("未知区域类型 " + type);
+        };
+    }
+    private static Seat seat(JsonElement element) throws Malformed {
+        var o = object(element, "seats");
+        var type = string(o.get("type"), "type");
+        return switch (type) {
+            case "ride" -> {
+                int capacity = integer(o.get("capacity"), "capacity");
+                if (capacity < 1 || capacity > 2) throw new Malformed("席位容量应为 1 或 2：" + capacity);
+                yield new Seat.Ride(point(o.get("anchor"), "anchor"), capacity);
+            }
+            case "bed" -> new Seat.Bed(cell(o.get("head"), "head"));
+            default -> throw new Malformed("未知席位类型 " + type);
         };
     }
     private static List<JsonElement> list(JsonObject json, String key) throws Malformed {

@@ -15,9 +15,6 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.level.block.AbstractBedBlock;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -89,20 +86,21 @@ public final class ProtectionRuntime {
         var pos = packet.hitResult().getBlockPos();
         var state = player.level().getBlockState(pos);
         if (LobbyInteractive.manual(state)) return true;
-        return LobbyInteractive.bed(state) && admitted(player, packet, new SeatAccess.Bed(bedHead(state, pos)));
+        return LobbyInteractive.bed(state) && admitted(player, packet, new SeatAccess.Bed(LobbyInteractive.bedHead(state, pos)));
     }
 
     /**
      * The entity side of {@link #interactiveClick}: a plain right click that sits on a seat ({@link LobbyInteractive#seat})
      * in a sealed level goes on to vanilla, unless the hand holds something vanilla would use on the seat instead, the
      * body is frozen, or {@link SeatAccess} refuses (the player is told why). Sneaking, chest minecarts, leash knots and
-     * every other entity stay sealed.
+     * every other entity stay sealed. {@link SeatAccess} is asked about any seat kind, a full one too, so that a rule can
+     * explain why there is no room; only then does a chest boat somebody sits in stay shut.
      */
     public static boolean interactiveEntityClick(ServerPlayer player, ServerboundInteractPacket packet) {
         if (packet.usingSecondaryAction() || !rejectInteraction(player, player.level()) || PlayerProfiles.simulationFrozen(player)) return false;
         var target = player.level().getEntity(packet.entityId());
-        if (target == null || !LobbyInteractive.seat(target) || !LobbyInteractive.seatsWith(player.getItemInHand(packet.hand()))) return false;
-        return admitted(player, packet, new SeatAccess.Ride(target));
+        if (target == null || !LobbyInteractive.seatType(target) || !LobbyInteractive.seatsWith(player.getItemInHand(packet.hand()))) return false;
+        return admitted(player, packet, new SeatAccess.Ride(target)) && LobbyInteractive.seat(target);
     }
 
     /**
@@ -123,10 +121,6 @@ public final class ProtectionRuntime {
         return false;
     }
 
-    /** Where vanilla lays the sleeper down: the head half, whichever half was clicked (AbstractBedBlock.useWithoutItem). */
-    private static BlockPos bedHead(BlockState bed, BlockPos clicked) {
-        return bed.getValue(AbstractBedBlock.PART) == BedPart.HEAD ? clicked : clicked.relative(bed.getValue(AbstractBedBlock.FACING));
-    }
 
     /**
      * A vehicle in a sealed level stays where it stands: what the rider's client reports moving it is dropped, and the

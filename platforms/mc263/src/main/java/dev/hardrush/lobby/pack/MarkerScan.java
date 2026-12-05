@@ -138,6 +138,9 @@ public final class MarkerScan {
         final Map<LobbyFunction, List<Zone>> zones = new EnumMap<>(LobbyFunction.class);
         final List<Cell> altarLights = new ArrayList<>();
         final List<TextSlot> texts = new ArrayList<>();
+        final Map<LobbyFunction, List<Seat>> seats = new EnumMap<>(LobbyFunction.class);
+        /** Which function each bed seat went to, by head: a bed is one seat, whichever half its marker names. */
+        final Map<Cell, LobbyFunction> beds = new HashMap<>();
         Box bounds;
 
         Run(ServerLevel level, Box area, OptionalInt bottomY, boolean preview) {
@@ -148,7 +151,7 @@ public final class MarkerScan {
         ScanResult finish(int maxHorizontalSize) {
             for (var entity : entities()) entity(entity);
             if (preview) {
-                var plan = new LobbyPlan(bounds == null ? new Box(area.min(), area.min()) : bounds, triggers, models, points, zones, altarLights, texts);
+                var plan = new LobbyPlan(bounds == null ? new Box(area.min(), area.min()) : bounds, triggers, models, points, zones, altarLights, texts, seats);
                 problems.addAll(LobbyPlanValidator.validate(plan, Integer.MAX_VALUE));
                 problems.removeIf(p -> p.kind() == ProblemKind.BOUNDS);
                 return new ScanResult(plan, problems, null);
@@ -157,7 +160,7 @@ public final class MarkerScan {
                 problems.add(Problem.error(ProblemKind.BOUNDS, null, null, "范围内什么都没有：没有方块，也没有标记"));
                 return new ScanResult(null, problems, null);
             }
-            var plan = new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts);
+            var plan = new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats);
             problems.addAll(LobbyPlanValidator.validate(plan, maxHorizontalSize));
             return new ScanResult(plan, problems, bounds);
         }
@@ -211,7 +214,7 @@ public final class MarkerScan {
                 }
                 return;
             }
-            var parsed = MarkerTags.parseTrigger(tags);
+            var parsed = MarkerTags.parseTrigger(tags, dev.hardrush.protection.LobbyInteractive.seatType(entity));
             if (parsed.isEmpty()) {
                 // Decorations installing keeps belong to the content even when they float away from any block.
                 if (TileSanitizer.ALLOWED_ENTITIES.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()))
@@ -228,6 +231,8 @@ public final class MarkerScan {
                     if (!TileSanitizer.ALLOWED_ENTITIES.contains(type))
                         markerError(function, at.cell(), List.of("【" + function.displayName() + "】绑在了 " + type
                                 + " 上，安装时会被移除；请改绑到盔甲架、展示实体或点击范围上"));
+                    else if (ok.spec().binding() == Binding.SEAT)
+                        seats.computeIfAbsent(function, k -> new ArrayList<>()).add(new Seat.Ride(at, dev.hardrush.protection.LobbyInteractive.seatCapacity(entity)));
                     else if (ok.spec().binding() == Binding.CLICK) triggers.add(new Trigger(function, null, null, at));
                     else if (entity instanceof Display.TextDisplay) texts.add(new TextSlot(function, null, at));
                     else markerError(function, at.cell(), List.of("【" + function.displayName() + "】是文字功能，只能绑定在告示牌或 text_display 实体上"));
@@ -247,7 +252,7 @@ public final class MarkerScan {
                     PlanWorldChecks.standing(level, f, at, Severity.WARNING).ifPresent(problems::add);
                     models.add(new Model(f, at));
                 }
-                case CLICK, BLOCK, TEXT -> boundBlock(spec, at);
+                case CLICK, BLOCK, TEXT, SEAT -> boundBlock(spec, at);
                 case ZONE -> zone(spec, at);
             }
         }
@@ -282,8 +287,33 @@ public final class MarkerScan {
                     }
                     texts.add(new TextSlot(f, cell, anchor));
                 }
+                case SEAT -> bed(f, cell, state, at);
                 default -> throw new IllegalStateException(spec.binding().name());
             }
+        }
+
+        /**
+         * A seat marker binds a bed (seat entities carry their function tag instead): one seat per bed, by its head,
+         * whichever half the marker names. The same bed marked again for the same function counts once; for another
+         * function it is an error, since one sleeper cannot be at two places.
+         */
+        void bed(LobbyFunction f, Cell cell, BlockState state, Point at) {
+            if (!dev.hardrush.protection.LobbyInteractive.bed(state)) {
+                problems.add(Problem.error(ProblemKind.BLOCK, f, cell, "【" + f.displayName() + "】的席位标记要放在床上，这里是 " + blockId(state)
+                        + "；坐垫、船和矿车请用绑定杖直接点它们"));
+                return;
+            }
+            var pos = dev.hardrush.protection.LobbyInteractive.bedHead(state, pos(cell));
+            var head = new Cell(pos.getX(), pos.getY(), pos.getZ());
+            var before = beds.putIfAbsent(head, f);
+            if (before == f) return;
+            if (before != null) {
+                problems.add(Problem.error(ProblemKind.MARKER, f, at.cell(), "这张床（" + head.x() + " " + head.y() + " " + head.z() + "）同时绑成了【"
+                        + before.displayName() + "】和【" + f.displayName() + "】的席位，只能留一个"));
+                return;
+            }
+            include(head);
+            seats.computeIfAbsent(f, k -> new ArrayList<>()).add(new Seat.Bed(head));
         }
 
         void zone(MarkerSpec spec, Point at) {

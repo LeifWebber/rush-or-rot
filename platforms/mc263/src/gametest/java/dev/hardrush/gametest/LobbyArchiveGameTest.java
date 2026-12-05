@@ -431,7 +431,7 @@ public final class LobbyArchiveGameTest {
             var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
             points.putAll(plan.points());
             points.put(LobbyFunction.ARCHIVE_SLOT, List.copyOf(slots));
-            var changed = new LobbyPlan(bounds, triggers, plan.models(), points, plan.zones(), plan.altarLights(), texts);
+            var changed = new LobbyPlan(bounds, triggers, plan.models(), points, plan.zones(), plan.altarLights(), texts, plan.seats());
             var m = base.manifest();
             var manifest = new PackManifest(m.format(), "archive-test", PACK_NAME, List.of("档案"), 1, m.created(), m.modVersion(),
                     PackTiles.currentDataVersion(), bounds);
@@ -442,7 +442,7 @@ public final class LobbyArchiveGameTest {
             var barePoints = new EnumMap<>(points);
             barePoints.remove(LobbyFunction.ARCHIVE_SLOT);
             var barePlan = new LobbyPlan(bounds, triggers.stream().filter(t -> !archive.contains(t.function())).toList(), plan.models(),
-                    barePoints, plan.zones(), plan.altarLights(), texts.stream().filter(t -> !archive.contains(t.function())).toList());
+                    barePoints, plan.zones(), plan.altarLights(), texts.stream().filter(t -> !archive.contains(t.function())).toList(), plan.seats());
             var bareManifest = new PackManifest(m.format(), "archive-test-bare", PACK_NAME + "（无档案区）", List.of("档案"), 1, m.created(),
                     m.modVersion(), PackTiles.currentDataVersion(), bounds);
             bare = LobbyWorld.open(server).storage().packs().resolve(bareManifest.fileName());

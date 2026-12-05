@@ -38,7 +38,7 @@ final class ToolboxMenu {
 
         static Category of(Binding binding) {
             return switch (binding) {
-                case ZONE -> ZONES; case POINT, MODEL -> LANDINGS; case CLICK -> CLICKS; case BLOCK -> BLOCKS; case TEXT -> TEXTS;
+                case ZONE -> ZONES; case POINT, MODEL -> LANDINGS; case CLICK -> CLICKS; case BLOCK, SEAT -> BLOCKS; case TEXT -> TEXTS;
             };
         }
         static List<String> hint(Binding binding) {
@@ -48,6 +48,7 @@ final class ToolboxMenu {
                 case CLICK -> List.of("放在方块上：右键那个方块触发", "也可以用绑定杖直接点方块");
                 case BLOCK -> List.of("放在指定类型的方块上");
                 case TEXT -> List.of("放在告示牌上，模组把文字写进去");
+                case SEAT -> List.of("放在床上：躺上这张床就算在场", "坐垫、船和矿车用绑定杖直接点它们");
                 case ZONE -> List.of();
             };
         }

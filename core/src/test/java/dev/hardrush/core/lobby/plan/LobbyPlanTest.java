@@ -18,6 +18,7 @@ class LobbyPlanTest {
         final Map<LobbyFunction, List<Zone>> zones = new EnumMap<>(LobbyFunction.class);
         final List<Cell> altarLights = new ArrayList<>();
         final List<TextSlot> texts = new ArrayList<>();
+        final Map<LobbyFunction, List<Seat>> seats = new EnumMap<>(LobbyFunction.class);
 
         Draft() {
             zone(ASSEMBLY, Zone.box(new Cell(0, 64, -16), 3, 2, 3));
@@ -37,7 +38,7 @@ class LobbyPlanTest {
             var cell = new Cell(x, 65, 1);
             triggers.add(new Trigger(f, cell, id, new Point(x + .5, 65, 1.5, 0)));
         }
-        LobbyPlan build() { return new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts); }
+        LobbyPlan build() { return new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats); }
         List<Problem> problems() { return LobbyPlanValidator.validate(build(), 256); }
     }
 
@@ -97,6 +98,41 @@ class LobbyPlanTest {
         assertTrue(problems.stream().allMatch(p -> p.severity() == Severity.ERROR));
         assertTrue(problems.stream().anyMatch(p -> p.message().equals("缺少【战绩】：至少需要 1 个，现在 0 个")));
         assertEquals(List.of(HISTORY), LobbyPlanValidator.missingWithFallback(problems));
+    }
+    @Test void seatsCountTowardTheAssemblyAndItsCapacity() {
+        var draft = new Draft();
+        draft.zones.remove(ASSEMBLY);
+        var missing = draft.problems();
+        assertEquals(List.of(ProblemKind.MISSING), kinds(missing));
+        assertEquals("缺少【集结区】：放一个集结区区域或绑定一个席位", missing.getFirst().message(), "A function of several forms names each way to bind it");
+        draft.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(3.5, 65, 3.5, 0), 2), new Seat.Ride(new Point(5.5, 65, 3.5, 0), 1),
+                new Seat.Bed(new Cell(7, 65, 3))));
+        var plan = draft.build();
+        assertEquals(3, plan.count(ASSEMBLY));
+        assertEquals(4, plan.seatCapacity(ASSEMBLY), "A plain boat seats two");
+        var problems = draft.problems();
+        assertEquals(List.of(ProblemKind.CAPACITY), kinds(problems), "Only seats: publishable, with a reminder");
+        assertEquals(Severity.WARNING, problems.getFirst().severity());
+        assertEquals("【集结区】只有 4 个席位，最多 4 人能准备", problems.getFirst().message());
+        draft.zone(ASSEMBLY, Zone.box(new Cell(0, 64, -16), 3, 2, 3));
+        assertEquals(List.of(), draft.problems(), "Seats beside a zone hold no limit");
+    }
+    @Test void seatsStayInBoundsAndABedIsOneSeat() {
+        var draft = new Draft();
+        draft.seats.put(ASSEMBLY, List.of(new Seat.Bed(new Cell(60, 65, 0))));
+        assertEquals(List.of(ProblemKind.BOUNDS), kinds(draft.problems()));
+        var twice = new Draft();
+        twice.seats.put(ASSEMBLY, List.of(new Seat.Bed(new Cell(7, 65, 3)), new Seat.Bed(new Cell(7, 65, 3))));
+        assertThrows(IllegalArgumentException.class, twice::build);
+        var wrong = new Draft();
+        wrong.seats.put(COURTYARD, List.of(new Seat.Bed(new Cell(7, 65, 3))));
+        assertThrows(IllegalArgumentException.class, wrong::build, "The courtyard takes no seats");
+        assertThrows(IllegalArgumentException.class, () -> new Seat.Ride(new Point(0, 0, 0, 0), 0));
+        var bed = new Seat.Bed(new Cell(7, 65, 3));
+        assertEquals(new Cell(7, 65, 3), bed.cell());
+        assertEquals(1, bed.capacity());
+        assertEquals(Seat.Kind.BED, bed.kind());
+        assertEquals(new Presence.OnSeat(bed).center(), bed.anchor());
     }
     @Test void countsOutsideTheRange() {
         var draft = new Draft();

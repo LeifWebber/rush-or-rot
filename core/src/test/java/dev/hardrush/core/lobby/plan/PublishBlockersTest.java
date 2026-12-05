@@ -11,7 +11,7 @@ class PublishBlockersTest {
     private static final Cell AT = new Cell(1, 64, 2);
 
     @Test void anEmptyPlanNeedsAMarkerForEveryRequiredFunction() {
-        var problems = LobbyPlanValidator.validate(new LobbyPlan(new Box(new Cell(0, 0, 0), new Cell(8, 8, 8)), List.of(), List.of(), Map.of(), Map.of(), List.of(), List.of()), 256);
+        var problems = LobbyPlanValidator.validate(new LobbyPlan(new Box(new Cell(0, 0, 0), new Cell(8, 8, 8)), List.of(), List.of(), Map.of(), Map.of(), List.of(), List.of(), Map.of()), 256);
         var blocking = problems.stream().filter(p -> p.severity() == Severity.ERROR).toList();
         var needs = PublishBlockers.needs(blocking, f -> 0);
         var functions = needs.stream().map(PublishBlockers.Need::function).toList();
@@ -65,7 +65,7 @@ class PublishBlockersTest {
 
     @Test void chatFoldsEveryMissingFunctionIntoOneLine() {
         var problems = LobbyPlanValidator.validate(new LobbyPlan(new Box(new Cell(0, 0, 0), new Cell(8, 8, 8)), List.of(), List.of(),
-                Map.of(), Map.of(), List.of(), List.of()), 256).stream().filter(p -> p.severity() == Severity.ERROR).toList();
+                Map.of(), Map.of(), List.of(), List.of(), Map.of()), 256).stream().filter(p -> p.severity() == Severity.ERROR).toList();
         var lines = PublishBlockers.chatLines(problems, 6);
         long required = Arrays.stream(LobbyFunction.values()).filter(LobbyFunction::required).count();
         assertEquals(1, lines.size(), "An empty draft reads as one line: " + lines);

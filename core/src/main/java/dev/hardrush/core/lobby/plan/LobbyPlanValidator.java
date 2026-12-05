@@ -20,6 +20,7 @@ public final class LobbyPlanValidator {
         counts(plan, problems);
         zones(plan, problems);
         bounds(plan, maxHorizontalSize, problems);
+        seatsOnly(plan, problems);
         int slots = plan.displayCapacity();
         if (slots > 0 && slots < COMFORTABLE_DISPLAY_SLOTS)
             problems.add(Problem.warning(CAPACITY, DISPLAY_SLOT, null,
@@ -37,11 +38,42 @@ public final class LobbyPlanValidator {
         for (var f : LobbyFunction.values()) {
             int n = plan.count(f);
             if (n == 0 && f.required())
-                problems.add(Problem.error(MISSING, f, null, "缺少【" + f.displayName() + "】：至少需要 " + f.min() + " 个，现在 0 个"));
+                problems.add(Problem.error(MISSING, f, null, "缺少【" + f.displayName() + "】：" + missing(f)));
             else if (n < f.min() || n > f.max())
                 problems.add(Problem.error(COUNT, f, null, "【" + f.displayName() + "】数量不对：" + range(f) + "，现在 " + n + " 个"));
         }
     }
+    /**
+     * What to do about a missing function: how many it needs, or, for one taking several forms, each way to bind it
+     * ("放一个集结区区域或绑定一个席位").
+     */
+    static String missing(LobbyFunction f) {
+        if (f.bindings().size() == 1) return "至少需要 " + f.min() + " 个，现在 0 个";
+        return String.join("或", f.bindings().stream().map(b -> howToBind(f, b)).toList());
+    }
+    private static String howToBind(LobbyFunction f, Binding b) {
+        return switch (b) {
+            case POINT, MODEL, ZONE -> "放一个" + f.displayName() + MarkerTags.bindingName(b);
+            case CLICK -> "绑定一个点击方块或实体";
+            case BLOCK -> "绑定一个方块";
+            case TEXT -> "绑定一块告示牌";
+            case SEAT -> "绑定一个席位";
+        };
+    }
+
+    /**
+     * A function that takes seats but has only seats can hold only as many players as they seat; not wrong, but worth
+     * knowing before publishing. Only the assembly takes seats so far.
+     */
+    private static void seatsOnly(LobbyPlan plan, List<Problem> problems) {
+        for (var f : LobbyFunction.values()) {
+            if (!f.bindings().contains(Binding.SEAT) || plan.seats(f).isEmpty() || !plan.zones(f).isEmpty()) continue;
+            int n = plan.seatCapacity(f);
+            var what = f == ASSEMBLY ? "能准备" : "能同时使用";
+            problems.add(Problem.warning(CAPACITY, f, null, "【" + f.displayName() + "】只有 " + n + " 个席位，最多 " + n + " 人" + what));
+        }
+    }
+
     private static String range(LobbyFunction f) {
         if (f.max() == Integer.MAX_VALUE) return "至少需要 " + f.min() + " 个";
         return f.min() == 0 ? "最多 " + f.max() + " 个" : "需要 " + f.min() + "–" + f.max() + " 个";
@@ -85,6 +117,8 @@ public final class LobbyPlanValidator {
             var where = t.sign() != null ? t.sign() : t.anchor().cell();
             if (!bounds.contains(where)) outside(problems, t.function(), where);
         }
+        for (var entry : plan.seats().entrySet())
+            for (var seat : entry.getValue()) if (!bounds.contains(seat.cell())) outside(problems, entry.getKey(), seat.cell());
         for (var entry : plan.zones().entrySet())
             for (var zone : entry.getValue()) {
                 var outside = switch (zone) {

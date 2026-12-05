@@ -154,7 +154,7 @@ public final class LobbyInteractions {
         if (!LobbyWorld.isLobby(player.level())) return Result.UNREGISTERED;
         var entity = player.level().getEntity(packet.entityId());
         if (entity == null || entity instanceof ServerPlayer) return Result.UNREGISTERED;
-        if (!(dev.hardrush.core.lobby.plan.MarkerTags.parseTrigger(entity.entityTags()).orElse(null)
+        if (!(dev.hardrush.core.lobby.plan.MarkerTags.parseTrigger(entity.entityTags(), dev.hardrush.protection.LobbyInteractive.seatType(entity)).orElse(null)
                 instanceof dev.hardrush.core.lobby.plan.MarkerTags.Ok ok)
                 || ok.spec().binding() != dev.hardrush.core.lobby.plan.Binding.CLICK) return Result.UNREGISTERED;
         var function = ok.spec().function();

@@ -53,8 +53,20 @@ final class WandMenus {
                 var out = new ArrayList<Button>();
                 switch (view[0]) {
                     case 0 -> {
+                        // A bound block (either half of a bound bed) offers its unbinding, as a bound entity does.
+                        var bound = Toolkit.blockMarkers(level, target);
+                        if (!bound.isEmpty()) {
+                            for (var stand : bound) if (MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok)
+                                out.add(new Button(Items.BARRIER, "移除绑定 " + MarkerStands.name(ok.spec()) + MarkerTags.bindingName(ok.spec().binding()),
+                                        "unbind", stand.getUUID().toString(), List.of("移走绑定这个方块的标记")));
+                            return out;
+                        }
                         for (var offer : Toolkit.blockOffers(level, target))
                             out.add(new Button(MarkerStands.icon(offer.spec().function()), offer.label(), "bind", offer.key(), offer.form().lore()));
+                        if (dev.hardrush.protection.LobbyInteractive.bed(state))
+                            for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.SEAT))
+                                out.add(new Button(Items.BED.red(), "批量：附近 " + Toolkit.BATCH_RADIUS + " 格内没绑定的床都绑定为【" + f.displayName() + "】席位",
+                                        "batch", f.id(), List.of("睡眠类席位，一张床一个", "已经绑定了功能的床不动")));
                         out.add(new Button(Items.LEAD, "在这里创建点击范围", "sizes", "", List.of("在方块上方放一个看不见的点击范围", "再给它选一个点击功能")));
                     }
                     case 1 -> {
@@ -79,6 +91,19 @@ final class WandMenus {
                         if (offer == null) return;
                         offer.form().place().at(owner, target, offer.spec());
                         Notices.hint(owner, "已绑定为 " + Notices.key(offer.bound()));
+                        owner.closeContainer();
+                    }
+                    case "unbind" -> {
+                        for (var stand : Toolkit.blockMarkers(level, target))
+                            if (stand.getUUID().toString().equals(button.value())) stand.discard();
+                        Notices.hint(owner, "已移除绑定");
+                        owner.closeContainer();
+                    }
+                    case "batch" -> {
+                        var f = LobbyFunction.byId(button.value()).filter(fn -> fn.bindings().contains(Binding.SEAT)).orElse(null);
+                        if (f == null) return;
+                        int n = Toolkit.bindBeds(owner, target, f);
+                        Notices.hint(owner, "已把附近 " + Notices.key(n) + " 张床绑定为 " + Notices.key("【" + f.displayName() + "】") + "席位");
                         owner.closeContainer();
                     }
                     case "sizes" -> view[0] = 1;
@@ -117,9 +142,19 @@ final class WandMenus {
                     out.add(new Button(Items.BARRIER, "移除绑定 " + function, "unbind", ""));
                     return out;
                 }
-                for (var f : Toolkit.entityFunctions(entity))
-                    out.add(new Button(MarkerStands.icon(f), "绑定为【" + f.displayName() + "】", "bind", f.id(),
-                            List.of(f.bindings().contains(Binding.CLICK) ? "右键这个实体触发" : "模组会把文字写进这个展示实体")));
+                for (var f : Toolkit.entityFunctions(entity)) {
+                    var binding = Toolkit.entityBinding(entity, f);
+                    out.add(new Button(MarkerStands.icon(f), "绑定为【" + f.displayName() + "】" + (binding == Binding.SEAT ? "席位" : ""), "bind", f.id(),
+                            List.of(switch (binding) {
+                                case SEAT -> "骑乘类席位：坐上它就算在【" + f.displayName() + "】";
+                                case CLICK -> "右键这个实体触发";
+                                default -> "模组会把文字写进这个展示实体";
+                            })));
+                }
+                if (dev.hardrush.protection.LobbyInteractive.seatType(entity))
+                    for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.SEAT))
+                        out.add(new Button(Items.OAK_BOAT, "批量：附近 " + Toolkit.BATCH_RADIUS + " 格内没绑定的坐垫、船和矿车都绑定为【" + f.displayName() + "】席位",
+                                "batch", f.id(), List.of("骑乘类席位，连同这一个", "已经绑定了功能的不动")));
                 return out;
             }
             @Override public void act(ServerPlayer owner, Button button) {
@@ -133,7 +168,14 @@ final class WandMenus {
                         var f = LobbyFunction.byId(button.value()).orElse(null);
                         if (f == null || !Toolkit.entityFunctions(entity).contains(f)) return;
                         entity.addTag(MarkerTags.FUNCTION + f.id());
-                        Notices.hint(owner, "已绑定为 " + Notices.key("【" + f.displayName() + "】"));
+                        Notices.hint(owner, "已绑定为 " + Notices.key("【" + f.displayName() + "】" + (Toolkit.entityBinding(entity, f) == Binding.SEAT ? "席位" : "")));
+                        owner.closeContainer();
+                    }
+                    case "batch" -> {
+                        var f = LobbyFunction.byId(button.value()).filter(fn -> fn.bindings().contains(Binding.SEAT)).orElse(null);
+                        if (f == null || !dev.hardrush.protection.LobbyInteractive.seatType(entity)) return;
+                        int n = Toolkit.bindRides(entity, f);
+                        Notices.hint(owner, "已把附近 " + Notices.key(n) + " 个坐垫、船和矿车绑定为 " + Notices.key("【" + f.displayName() + "】") + "席位");
                         owner.closeContainer();
                     }
                     default -> { }

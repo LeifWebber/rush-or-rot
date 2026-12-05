@@ -13,7 +13,12 @@ public record ImportIssue(Kind kind, String message, Cell world, Cell manifest) 
         /** Block ids, properties or values this game does not know; vanilla loads them as air or drops the property. */
         UNKNOWN_BLOCK(true),
         /** A manifest sign entry whose cell holds no sign; skipped. */
-        NOT_A_SIGN(false);
+        NOT_A_SIGN(false),
+        /**
+         * A manifest seat ({@code "as": "seat"}) whose cell holds neither a bed nor an unbound seat entity; skipped. It fails
+         * a build: the pack would silently lack a seat its author counted on.
+         */
+        NOT_A_SEAT(true);
 
         private final boolean failsBuild;
 

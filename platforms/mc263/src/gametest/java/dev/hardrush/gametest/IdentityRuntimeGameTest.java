@@ -289,7 +289,7 @@ public final class IdentityRuntimeGameTest {
             SpatialInputFixtures.standInAssembly(player);
             client.acknowledge();
             test.assertFalse(dev.hardrush.lobby.HumanEntry.guiding(player), "A committed monster cannot start human admission");
-            test.assertTrue(LobbyWorld.open(server).inAssembly(player, true), "The circle never relocates the monster");
+            test.assertTrue(LobbyWorld.open(server).presence(player, dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, true).isPresent(), "The circle never relocates the monster");
             test.assertValueEqual(participant().role(), before.role(), "Rejected admission preserves the monster role");
             test.assertValueEqual(participant().lifeSequence(), before.lifeSequence(), "Rejected admission cannot create another human life");
         }
