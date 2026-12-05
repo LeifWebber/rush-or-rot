@@ -93,7 +93,7 @@ public final class MonsterSkin {
         for (var entry : info.entries()) {
             String kind = kindOf.apply(entry.profileId());
             if (kind == null) { entries.add(entry); continue; }
-            entries.add(withSkin(entry, skin(kind)));
+            entries.add(withSkin(entry, kind));
             changed = true;
         }
         if (!changed) return packet;
@@ -146,17 +146,24 @@ public final class MonsterSkin {
         }
     }
 
-    private static ClientboundPlayerInfoUpdatePacket.Entry withSkin(ClientboundPlayerInfoUpdatePacket.Entry entry, Property skin) {
-        var properties = ImmutableMultimap.<String, Property>builder();
-        entry.profile().properties().entries().stream().filter(property -> !property.getKey().equals("textures"))
-            .forEach(property -> properties.put(property.getKey(), property.getValue()));
-        properties.put("textures", skin);
-        var profile = new GameProfile(entry.profile().id(), entry.profile().name(), new PropertyMap(properties.build()));
-        return new ClientboundPlayerInfoUpdatePacket.Entry(entry.profileId(), profile, entry.listed(), entry.latency(),
-            entry.gameMode(), entry.displayName(), entry.showHat(), entry.listOrder(), entry.chatSession());
+    private static ClientboundPlayerInfoUpdatePacket.Entry withSkin(ClientboundPlayerInfoUpdatePacket.Entry entry, String kind) {
+        return new ClientboundPlayerInfoUpdatePacket.Entry(entry.profileId(), withSkin(entry.profile(), kind), entry.listed(),
+            entry.latency(), entry.gameMode(), entry.displayName(), entry.showHat(), entry.listOrder(), entry.chatSession());
     }
 
-    /** {@code kind} null restores the authenticated skin. */
+    /** A copy of {@code profile} wearing the skin of {@code kind}; every other property is kept as it is. */
+    static GameProfile withSkin(GameProfile profile, String kind) {
+        var properties = ImmutableMultimap.<String, Property>builder();
+        profile.properties().entries().stream().filter(property -> !property.getKey().equals("textures"))
+            .forEach(property -> properties.put(property.getKey(), property.getValue()));
+        properties.put("textures", skin(kind));
+        return new GameProfile(profile.id(), profile.name(), new PropertyMap(properties.build()));
+    }
+
+    /**
+     * Rebuilds the owner's own player on their client wearing the skin of {@code kind}, or the authenticated one when
+     * null, without a real respawn; then tells {@link MonsterDisguise#onSelfSkinRefreshed} listeners.
+     */
     private static void refresh(ServerPlayer player, String kind) {
         if (BATCH.get() != null) throw new IllegalStateException("Nested cosmetic refresh");
         Batch batch = new Batch(player, new java.util.ArrayList<>());
@@ -190,6 +197,7 @@ public final class MonsterSkin {
         // render tick cannot send slot zero before the authoritative slot arrives.
         MonsterDisguise.sendRaw(player, new ClientboundBundlePacket(batch.packets));
         dev.hardrush.monster.MonsterMining.refreshInput(player);
+        MonsterDisguise.selfSkinRefreshed(player);
     }
 
     @SuppressWarnings("unchecked")

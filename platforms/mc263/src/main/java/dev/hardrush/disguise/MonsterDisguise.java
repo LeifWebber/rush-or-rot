@@ -1,5 +1,6 @@
 package dev.hardrush.disguise;
 
+import com.mojang.authlib.GameProfile;
 import com.mojang.datafixers.util.Pair;
 import dev.hardrush.monster.MonsterRoles;
 import java.util.ArrayList;
@@ -9,6 +10,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
@@ -45,6 +48,7 @@ public final class MonsterDisguise {
     private static final Map<UUID, Selection> SELECTED = new ConcurrentHashMap<>();
     private static final Map<Integer, State> BY_ENTITY = new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> RAW_SEND = ThreadLocal.withInitial(() -> false);
+    private static final List<Consumer<ServerPlayer>> SELF_SKIN_LISTENERS = new CopyOnWriteArrayList<>();
 
     private MonsterDisguise() {}
 
@@ -150,6 +154,30 @@ public final class MonsterDisguise {
     public static boolean skinRefreshPending(ServerPlayer player) {
         Selection selection = SELECTED.get(player.getUUID());
         return selection != null && selection.skinRefreshPending;
+    }
+
+    /**
+     * The profile {@code player}'s own client shows its own player with: wearing the skin of its form once that skin has
+     * been refreshed onto the client ({@link #skinRefreshPending} no longer), otherwise the authenticated one. A real
+     * respawn or dimension change rebuilds the client's player from the entry it already holds, so the skin it wore
+     * carries over, as it does here until this tick's rebind marks the refresh pending again. While a refresh waits
+     * for a safe point, the client may still wear an earlier skin than this reports. Server thread only.
+     */
+    public static GameProfile selfViewProfile(ServerPlayer player) {
+        Selection selection = SELECTED.get(player.getUUID());
+        if (selection == null || selection.skinRefreshPending) return player.getGameProfile();
+        return MonsterSkin.withSkin(player.getGameProfile(), selection.skin());
+    }
+
+    /**
+     * Calls {@code listener} on the server thread each time a player's own client has been made to rebuild its own player
+     * with another skin without a real respawn (a monster form's, a charged creeper's, or the authenticated one given
+     * back); {@link #selfViewProfile} already shows the result. Registered for the life of the process.
+     */
+    public static void onSelfSkinRefreshed(Consumer<ServerPlayer> listener) { SELF_SKIN_LISTENERS.add(listener); }
+
+    static void selfSkinRefreshed(ServerPlayer player) {
+        for (var listener : SELF_SKIN_LISTENERS) listener.accept(player);
     }
 
     /** Whether observers see this player as a monster rather than a player (read-only; any thread). */
@@ -294,8 +322,9 @@ public final class MonsterDisguise {
 
     private static void refreshSkinIfSafe(ServerPlayer player, Selection selection) {
         if (selection.skinRefreshPending && MonsterSkin.canRefresh(player)) {
-            MonsterSkin.apply(player, selection.skin());
+            // Cleared first: the refresh's listeners read the owner's own view (selfViewProfile) as it now is.
             selection.skinRefreshPending = false;
+            MonsterSkin.apply(player, selection.skin());
         }
     }
 

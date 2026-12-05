@@ -24,6 +24,8 @@ public final class HardRush implements ModInitializer {
         dev.hardrush.player.PlayerDisconnects.register((player,server,cause)->{MonsterRoles.onDisconnect(player);MonsterDisguise.onDisconnect(player);});
         ServerPlayConnectionEvents.JOIN.register((handler,sender,server)->{MonsterRoles.onJoin(handler.player);MonsterDisguise.onJoin(handler.player);});
         ServerLifecycleEvents.SERVER_STOPPING.register(server->{MonsterRoles.stop(server);dev.hardrush.monster.MonsterWorthRewards.stop(server);MonsterDisguise.stop(server);PlayerLocator.stop(server);dev.hardrush.hunt.HuntTrails.clear(server);dev.hardrush.hunt.HuntRetracks.stop(server);dev.hardrush.hunt.HuntBurrows.stop(server);});
+        // ServerReplay compatibility (issues #153, #154): never loaded, nor any Arcade class, without a verified ServerReplay.
+        if(dev.hardrush.replay.ReplayMixinPlugin.active())dev.hardrush.replay.ReplayCompat.install();
         org.slf4j.LoggerFactory.getLogger("hardrush").info("HardRush production runtime; competition enabled={}",HardRushProperties.competitionEnabled());
     }
 }

@@ -14,4 +14,10 @@ public final class ReplayCompatGameTest {
         if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
         ReplayCompatScenario.snapshotsShowDisguisedPlayersAsTheirMonster(test);
     }
+
+    @GameTest(maxTicks = 400)
+    public void filmedPlayerWearsTheSkinItsClientShows(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
+        ReplayCompatScenario.filmedPlayerWearsTheSkinItsClientShows(test);
+    }
 }

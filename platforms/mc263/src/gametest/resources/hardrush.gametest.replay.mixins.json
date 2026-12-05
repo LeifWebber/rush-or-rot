@@ -3,6 +3,6 @@
   "package": "dev.hardrush.gametest.replay.mixin",
   "plugin": "dev.hardrush.replay.ReplayMixinPlugin",
   "compatibilityLevel": "JAVA_25",
-  "mixins": ["ReplayWriteCaptureMixin"],
+  "mixins": ["FlashbackPlayerCaptureMixin", "ReplayWriteCaptureMixin"],
   "injectors": {"defaultRequire": 1}
 }

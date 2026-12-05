@@ -1,23 +1,45 @@
 package dev.hardrush.replay;
 
+import com.mojang.authlib.GameProfile;
+import dev.hardrush.disguise.MonsterDisguise;
 import dev.hardrush.view.ObserverView;
+import net.casual.arcade.replay.io.ReplayFormat;
 import net.casual.arcade.replay.recorder.ReplayRecorder;
 import net.casual.arcade.replay.recorder.player.ReplayPlayerRecorder;
+import net.casual.arcade.replay.recorder.player.ReplayPlayerRecorders;
+import net.casual.arcade.utils.entity.EntityUtilsKt;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.server.level.ServerPlayer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * HardRush's part in ServerReplay's footage. A player recorder films what its player's client is shown, but writes
  * more than that client receives: every new chunk of a Flashback replay opens with a snapshot of the surroundings that
  * the recorder builds itself (the player's rejoin, nearby entities' pairing data), and the replay viewer rebuilds the
  * scene from it whenever the timeline jumps. So every packet a player recorder writes is shown to its player here
- * first, exactly as {@code DisguiseConnectionMixin} shows the live ones (issue #153).
+ * first, exactly as {@code DisguiseConnectionMixin} shows the live ones (issue #153). The filmed player itself is
+ * written as its own client shows it, in the skin of its monster form (issue #154).
  *
- * <p>Loaded only from {@code ReplayRecorderMixin}, so only where {@link ReplayMixinPlugin} found a verified Arcade
- * Replay; nothing else in HardRush refers to this class.
+ * <p>Loaded only from the replay mixins and from {@link #install}, which HardRush calls only where
+ * {@link ReplayMixinPlugin} found a verified Arcade Replay; nothing else in HardRush refers to this class.
  */
 public final class ReplayCompat {
+    private static final Logger LOGGER = LoggerFactory.getLogger("HardRush");
+
     private ReplayCompat() {}
+
+    /** Hooks the layer into HardRush; called once at start-up, and only while {@link ReplayMixinPlugin#active()}. */
+    public static void install() {
+        // Footage is never worth a player's game: a recorder that fails here must not break the refresh that called us.
+        MonsterDisguise.onSelfSkinRefreshed(player -> {
+            try {
+                refilmSelf(player);
+            } catch (RuntimeException failure) {
+                LOGGER.warn("服务端录像未能更新 {} 在自己录像里的皮肤", player.getGameProfile().name(), failure);
+            }
+        });
+    }
 
     /**
      * The packet {@code recorder} writes in place of {@code packet}. A live packet has been rewritten on its way to the
@@ -45,5 +67,40 @@ public final class ReplayCompat {
         var server = recorder.getServer();
         if (!server.isSameThread()) return null;
         return server.getPlayerList().getPlayer(recorder.getRecordingPlayerUUID());
+    }
+
+    /**
+     * The profile {@code writer}'s recorder writes {@code player} with when it creates the player a Flashback replay is
+     * filmed from (its {@code create_local_player} action, which fixes the skin the viewer draws it in until the next
+     * one): for that recorder's own player, the profile its client shows itself with; anyone else as they are.
+     */
+    public static GameProfile localPlayerProfile(ReplayRecorder recorder, ServerPlayer player, GameProfile profile) {
+        if (!(recorder instanceof ReplayPlayerRecorder)
+                || !player.getUUID().equals(recorder.getRecordingPlayerUUID())
+                || !recorder.getServer().isSameThread()) return profile;
+        return MonsterDisguise.selfViewProfile(player);
+    }
+
+    /**
+     * Creates {@code player} anew in each of its Flashback recordings, after HardRush rebuilt it on its own client with
+     * another skin. Arcade writes the filmed player only at the start of each chunk and when its tracked entity is
+     * created (join, respawn, dimension change); a skin refresh is none of these, so without this the replay would keep
+     * the old skin for up to a whole chunk. Removing first and then spawning is the very sequence a vanilla respawn
+     * leaves in the recording (the respawned player keeps its entity id).
+     */
+    private static void refilmSelf(ServerPlayer player) {
+        var entity = EntityUtilsKt.getServerEntity(player);
+        if (entity == null) return;
+        for (ReplayPlayerRecorder recorder : ReplayPlayerRecorders.get(player)) {
+            // Only Flashback creates its filmed player from a profile. A paused recording begins a new chunk, with a
+            // snapshot creating the player afresh, when it resumes.
+            if (recorder.getFormat() != ReplayFormat.Flashback || !recorder.isInitialized()
+                    || recorder.getPaused() || recorder.getStopped()) continue;
+            // TODO: [Refactor] removePlayer and spawnPlayer are public but marked @Internal in Arcade Replay: Arcade's
+            // own TrackedEntityMixin calls them on respawn. Pinned to ReplayMixinPlugin.VERIFIED_ARCADE_REPLAY like the
+            // mixins; once upstream offers a supported way to re-create the filmed player (GitHub issue #157), use it.
+            recorder.removePlayer(player);
+            recorder.spawnPlayer(entity);
+        }
     }
 }
