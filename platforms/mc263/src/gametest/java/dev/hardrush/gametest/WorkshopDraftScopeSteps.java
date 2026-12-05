@@ -16,12 +16,14 @@ import dev.hardrush.world.DraftLevel;
 import dev.hardrush.world.LobbyDimension;
 import dev.hardrush.world.LobbyWorld;
 import java.util.List;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.Vec3i;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundChangeDifficultyPacket;
 import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
@@ -30,6 +32,7 @@ import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
@@ -44,6 +47,7 @@ import net.minecraft.world.level.block.entity.StructureBlockEntity;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.block.state.properties.StructureMode;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -109,6 +113,12 @@ final class WorkshopDraftScopeSteps {
                             f.b.player.createCommandSourceStack())) != null, "/hardrush admin stays closed to B");
                     test.assertValueEqual(permissionLevelEvent(f.b, s.events), 26, "The client is told 2 levels once B stands in the draft");
                     test.assertTrue(f.b.player.canUseGameMasterBlocks(), "Creative B may use command blocks in the draft");
+                    // A console line typed while the server starts is read with a source built before any level existed;
+                    // vanilla runs it with no level, and the draft gate must not take the server down over it.
+                    var early = new CommandSourceStack(f.server, Vec3.ZERO, Vec2.ZERO, null, LevelBasedPermissionSet.OWNER,
+                            Component.literal("Server"), f.server);
+                    test.assertFalse(DraftCommandScope.restricted(early), "A source with no level is in no draft");
+                    f.server.getCommands().performPrefixedCommand(early, "list");
                 })
                 // Entities summoned before the chunks around B have their entities loaded would neither tick nor be found.
                 .thenWaitUntil(() -> f.await(entitiesLoaded(s.draft, f.b.player.blockPosition()), "draft2's entities around B are loaded"))

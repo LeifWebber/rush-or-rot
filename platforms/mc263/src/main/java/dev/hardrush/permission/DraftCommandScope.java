@@ -64,7 +64,10 @@ public final class DraftCommandScope {
     // ---- Who is restricted --------------------------------------------------------------------------------------
 
     public static boolean restricted(CommandSourceStack source) {
-        if (!LobbyDimension.isWorkshop(source.getLevel())) return false;
+        // A console line typed while the server is still starting carries a source built before any level existed
+        // (26.3 builds it as the line is read); vanilla runs it with a null level, so it is in no draft.
+        var level = source.getLevel();
+        if (level == null || !LobbyDimension.isWorkshop(level)) return false;
         var origin = ((CommandSourceStackAccessor) source).hardrush$source();
         if (origin == source.getServer() || origin instanceof RconConsoleSource) return false;
         return originPlayer(source).filter(player -> HardRushPermissions.isRealOp(player, HardRushPermissions.OP_GAMEMASTER)).isEmpty();
