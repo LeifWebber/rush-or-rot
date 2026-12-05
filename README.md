@@ -33,7 +33,7 @@ HardRush 是面向原版客户端的多人速通挑战模组。主要特性如�
 
 ## 本地测试服
 
-需要 Java 25。在仓库根目录运行一条命令，就会从当前源码构建模组，并在 `test-server/<实例名>/` 里启动一个已装好 HardRush 和 Fabric API 的 26.3 服务端。
+需要 Java 25。在仓库根目录运行一条命令，就会从当前源码构建模组，并在 `test-server/<实例名>/` 里启动一个已装好 HardRush、Fabric API 和服务端录像模组的 26.3 服务端。
 
 ```bash
 ./test-server.sh                     # macOS / Linux / WSL
@@ -45,7 +45,7 @@ test-server.cmd                      # Windows（参数相同）
 | 参数 | 作用 |
 | --- | --- |
 | `--reset world` | 只删除存档，保留配置、白名单、OP 和 mods |
-| `--reset all` | 实例恢复为全新状态，只保留已下载的原版服务端和依赖库，不会重新下载 |
+| `--reset all` | 实例恢复为全新状态，只保留已下载的原版服务端、依赖库和录像，不会重新下载 |
 | | 两种重置都默认保留[大厅工坊](docs/大厅工坊.md)里的草稿和导入文件夹，自动放回新存档 |
 | `--drop-drafts` | 配合 `--reset` 使用，工坊草稿和导入文件夹也一起删掉 |
 | `--instance NAME` | 使用另一个独立实例，默认 `default` |
@@ -55,6 +55,8 @@ test-server.cmd                      # Windows（参数相同）
 | `--no-competition` | 关闭比赛运行时 |
 | `--no-build` | 不重新构建，直接启动 |
 
-除 `--reset`、`--drop-drafts` 和 `--no-build` 外，其余参数会记在实例的 `server.properties` 和 `launch.properties` 里，之后不用重复传。每次启动时只替换 `mods/` 里的 HardRush 和 Fabric API，你自己放进去的其他模组会保留。控制台输入 `stop` 即可正常保存并退出。
+除 `--reset`、`--drop-drafts` 和 `--no-build` 外，其余参数会记在实例的 `server.properties` 和 `launch.properties` 里，之后不用重复传。每次启动时只替换 `mods/` 里的 HardRush、Fabric API 和录像模组，你自己放进去的其他模组会保留。控制台输入 `stop` 即可正常保存并退出。
 
 新实例和 `--reset all` 使用 [默认服务端配置](gradle/test-server.properties)：困难难度、固定种子 `3leaves`、正版验证开启、白名单关闭、出生点保护 16 格、空服 60 秒后暂停，以及三葉Leaves 的彩色服务器介绍。管理密钥由 Minecraft 为各实例独立生成。已有实例的配置会保留，`--reset world` 也不会重新套用默认配置；命令行参数优先于默认值。
+
+测试服自带服务端录像模组 [ServerReplay](https://modrinth.com/mod/server-replay)（版本锁定在 [gradle/test-server-mods.lock.json](gradle/test-server-mods.lock.json)）：玩家进服就自动给每人录一份 Flashback 格式的录像，玩家不需要装任何东西。录像在实例的 `recordings/` 下，用装了 [Flashback](https://modrinth.com/mod/flashback) 的客户端打开回看、运镜和导出。实例里还没有录像配置时（新实例、`--reset all` 后，或已有实例第一次装上录像模组）会写入 [推荐的录像配置](gradle/test-server-config/server-replay/config.json)，已经存在的配置不会被覆盖。录像会一直累积，需要时手动清理。

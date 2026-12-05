@@ -1,0 +1,9 @@
+{
+  "default_encoding": "flashback",
+  "automatically_record": true,
+  "player_predicate": {
+    "type": "all"
+  },
+  "record_hotbar": true,
+  "notify_admins_of_status": false
+}
