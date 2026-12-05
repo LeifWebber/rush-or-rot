@@ -236,7 +236,7 @@ public final class AltarSeatGameTest {
                 System.out.println("Altar seat stage: " + stage);
             }
             if (!condition && server.getTickCount() - stageStarted > 6000) throw new IllegalStateException("Altar seat stage timed out: " + stage
-                    + "; " + RoundRuntime.status(server));
+                    + "; " + RoundRuntime.status(server) + "; " + peers().stream().map(this::describe).toList());
             java.util.concurrent.locks.LockSupport.parkNanos(2_000_000);
             test.assertTrue(condition, stage + ": " + RoundRuntime.status(server));
         }
@@ -258,17 +258,27 @@ public final class AltarSeatGameTest {
             return deathLevel.getEntitiesOfClass(ItemEntity.class, new AABB(BlockPos.containing(deathAt)).inflate(8),
                     item -> RevivalTotems.is(item.getItem())).stream().findFirst();
         }
+        /** What a timed-out stage saw of {@code peer}: where it is, what it rides, its rite and its action bar line. */
+        String describe(Peer peer) {
+            var player = peer.player;
+            if (player == null) return "?";
+            return player.getScoreboardName() + "{lobby=" + LobbyWorld.isLobby(player.level()) + ", vehicle=" + player.getVehicle()
+                    + ", sleeping=" + player.isSleeping() + ", channeling=" + RevivalAltar.channeling(player)
+                    + ", altar=" + LobbyInteractions.get(server).flatMap(r -> r.hints(player).offered("altar", System.nanoTime() / 1_000_000)).orElse("")
+                    + ", landings=" + dev.hardrush.world.FarLandings.prepared(server) + ", bar="
+                    + LobbyInteractions.get(server).flatMap(r -> r.hints(player).current(System.nanoTime() / 1_000_000)).orElse("") + "}";
+        }
         /**
-         * The action bar line the player would get now. The altar's line holds for 150 ms of wall-clock time, renewed on
-         * every altar tick right before the bar renders; a test step runs a server tick later, which under load is longer
-         * than that, and then the held totem's line (ITEM, below the rite's PROGRESS) shows through. So the altar ticks
-         * once more first, as LobbyRuntimeGameTest does, and its line is fresh; within a rite that only adds one dwell tick.
+         * The altar's own action bar line for the player now. Not the line on top of the bar: one-shot notices outrank
+         * it for seconds of wall-clock time (the witch's call, and the camp arrival's "站上祭坛…" when its sequence ends
+         * after the player already sat down), while a rite lasts 80 ticks however fast the server runs them. The
+         * altar's line itself holds for 150 ms, renewed on every altar tick; a test step runs a tick later, which under
+         * load is longer than that, so the altar ticks once more first, as LobbyRuntimeGameTest does. Within a rite
+         * that only adds one dwell tick.
          */
         String hint(Peer peer) {
             RevivalAltar.tick(server, round(), session);
-            var hints = LobbyInteractions.get(server).orElseThrow().hints(peer.player);
-            hints.clear("notice");
-            return hints.current(System.nanoTime() / 1_000_000).orElse("");
+            return LobbyInteractions.get(server).orElseThrow().hints(peer.player).offered("altar", System.nanoTime() / 1_000_000).orElse("");
         }
         Seat.Bed bed() { return new Seat.Bed(new Cell(bedSpot.getX(), bedSpot.getY(), bedSpot.getZ() - 1)); }
         boolean bedOccupied() { return lobby.getBlockState(bedSpot.north()).getValue(AbstractBedBlock.OCCUPIED); }

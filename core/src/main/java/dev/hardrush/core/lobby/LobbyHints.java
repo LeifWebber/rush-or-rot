@@ -65,6 +65,15 @@ public final class LobbyHints {
     public Optional<String> current(long now) { return top(now).map(e -> e.getValue().text); }
 
     /**
+     * The line {@code source} holds now, whether or not it tops the arbiter: what a facility is saying, apart from
+     * whichever one-shot notice happens to outrank it this second.
+     */
+    public Optional<String> offered(String source, long now) {
+        var hint = hints.get(source);
+        return hint == null || hint.expires <= now ? Optional.empty() : Optional.of(hint.text);
+    }
+
+    /**
      * What the action bar should receive now. A line from a new source goes out at once; an ongoing line is resent
      * on {@code refresh} ticks so the client keeps it lit; a flash goes out once per text. An empty string blanks the bar.
      */

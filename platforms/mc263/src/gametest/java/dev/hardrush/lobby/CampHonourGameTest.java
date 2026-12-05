@@ -183,18 +183,19 @@ public final class CampHonourGameTest {
                     f.roll(second);
                 })
                 .thenWaitUntil(() -> f.await(f.honours().current().equals(second) && f.rockets(f.b.player()) == 1
-                        && f.rockets(f.c.player()) == 1, "Second roll read"))
+                        && f.rockets(f.c.player()) == 1 && f.idle(), "Second roll read"))
                 .thenExecute(() -> {
                     test.assertValueEqual(f.rockets(f.a.player()), 0, "The old champion loses the rockets");
                     test.assertTrue(CampHonours.isElytra(f.a.player().getItemBySlot(EquipmentSlot.CHEST)), "And keeps the elytra");
                     test.assertTrue(CampHonours.isElytra(f.c.player().getItemBySlot(EquipmentSlot.CHEST)), "The record holder wears one");
 
-                    // Gliding over the assembly circle is passing through it.
+                    // Gliding over the assembly circle is passing through it. The session was idle before (a write
+                    // still in flight from an earlier step, slow under load, is not the glider's doing).
                     f.place(f.a, Landing.RESTORE_READY);
                     f.glide(f.a);
                     test.assertTrue(f.a.player().isFallFlying(), "Gliding inside the circle");
                     HumanEntry.tick(f.server);
-                    test.assertTrue(f.idle() && !f.ready(f.a), "A glider passing over prepares nobody");
+                    test.assertTrue(f.idle() && !f.ready(f.a), "A glider passing over prepares nobody (idle " + f.idle() + ", ready " + f.ready(f.a) + "): " + RoundRuntime.status(f.server));
                     f.a.player().stopFallFlying();
                     f.place(f.a, Landing.CENTRAL);
                     f.place(f.b, Landing.RESTORE_READY);

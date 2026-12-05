@@ -267,6 +267,8 @@ public final class AssemblySeatGameTest {
         /** The session runs on a clock only this fixture advances, so a countdown waits for the stages in between. */
         void bind() {
             session = service("SESSIONS");
+            // From now, not from when the fixture was built: the engine has read the real clock since, and its own must never run behind that.
+            clock.set(System.nanoTime());
             try {
                 var last = RoundSession.class.getDeclaredField("lastCheckpointNanos"); last.setAccessible(true); last.set(session, clock.get());
                 var ef = RoundSession.class.getDeclaredField("engine"); ef.setAccessible(true); var engine = ef.get(session);
