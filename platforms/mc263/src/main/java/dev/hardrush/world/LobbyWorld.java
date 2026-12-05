@@ -235,6 +235,8 @@ public final class LobbyWorld {
      */
     private void relocate(ServerPlayer player, Landing purpose) {
         // Brought back still: no glide carries on from the old spot, and no rocket follows to burst beside the landing.
+        // Off the old camp's seat or out of its bed first, which frees the bed while that camp still stands.
+        PlayerProfiles.standUp(player);
         player.stopFallFlying();
         dev.hardrush.lobby.CampHonours.discardRockets(player);
         if (!safeLanding(purpose)) purpose = Landing.CENTRAL;

@@ -224,6 +224,8 @@ def gameTestSuites = [
     // The honours on the players for camp viewers only (stars, outlines, sparks), beside operator teams, through a round.
     // Its own JVM: it runs a round of its own, which the campHonour fixture would share in one batch.
     campHonourDisplay: [competition: true, mode: 'hardcore', filter: 'camp_honour_display_game_test*', storage: 'camp-honour-display'],
+    // Camp seats and beds (issue #159) on the production camp, protection and round start.
+    campSeats        : [competition: true, mode: 'normal', filter: 'camp_seat_game_test*', storage: 'camp-seats'],
     // The champion's crown ceremony and career cards (issue #131) on the production camp, through a hardcore round.
     campCeremony     : [competition: true, mode: 'hardcore', filter: 'camp_ceremony_game_test*', storage: 'camp-ceremony'],
     // Installing and rolling back lobby packs replaces the production lobby dimension.

@@ -18,6 +18,7 @@ public final class HardRush implements ModInitializer {
         if(initialized)return;
         initialized=true;
         MonsterRoles.initialize();LobbyRuntime.initialize();RoundRuntime.initialize();dev.hardrush.permission.DraftCommandScope.initialize();
+        dev.hardrush.world.CampSleep.initialize();
         ServerTickEvents.END_SERVER_TICK.register(server->{MonsterRoles.tick(server);dev.hardrush.monster.MonsterWorthRewards.tick(server);MonsterDisguise.tick(server);PlayerLocator.tick(server);dev.hardrush.hunt.HuntTrails.tick(server);});
         net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.register((level,player,pos,state,blockEntity)->{
             if(player instanceof net.minecraft.server.level.ServerPlayer miner)dev.hardrush.hunt.HuntTrails.mined(miner,pos);});

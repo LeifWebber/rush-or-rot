@@ -6,7 +6,8 @@
     "ProtectionEntityMixin", "ProtectionLivingMixin", "ProtectionServerPlayerMixin",
     "ProtectionPlayerMixin", "ProtectionNetworkMixin", "ProtectionProjectileMixin",
     "ProtectionPickupMixin", "ProtectionExplosionMixin", "ProtectionWorldMixin",
-    "ProtectionFluidMixin", "ProtectionPistonMixin", "ProtectionItemMixin", "ProtectionArmorStandMixin", "FireworkRocketAccessor"
+    "ProtectionFluidMixin", "ProtectionPistonMixin", "ProtectionItemMixin", "ProtectionArmorStandMixin", "FireworkRocketAccessor",
+    "ProtectionBoatMixin", "ProtectionMinecartMixin", "ProtectionContainerVehicleMixin"
   ],
   "injectors": { "defaultRequire": 1 }
 }

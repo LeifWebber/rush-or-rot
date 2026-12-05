@@ -26,6 +26,7 @@
       "dev.hardrush.gametest.MonsterRoleGameTest",
       "dev.hardrush.gametest.RoundLifecycleGameTest",
       "dev.hardrush.gametest.LobbyMovementGameTest",
+      "dev.hardrush.gametest.CampSeatGameTest",
       "dev.hardrush.gametest.LobbyFoundationGameTest",
       "dev.hardrush.gametest.CombatGameTest",
       "dev.hardrush.gametest.MeleeProvenanceGameTest",
