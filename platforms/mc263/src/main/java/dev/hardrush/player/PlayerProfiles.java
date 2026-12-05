@@ -1952,8 +1952,6 @@ public final class PlayerProfiles implements AutoCloseable {
                 return;
             }
             try {
-                // The reset and its snapshot stand the body up; a camp seat it held is taken again right after (issue #160).
-                var seat = dev.hardrush.world.CampSeatHold.of(entry.player);
                 resetForNewRound(entry.player, target);
                 // Online players already saw the round end broadcast; only a real login missed it.
                 if (entry.fromLogin && entry.source.isPresent() && !entry.source.get().equals(target)) {
@@ -1964,7 +1962,6 @@ public final class PlayerProfiles implements AutoCloseable {
                 entry.resume = capture(entry.player, true);
                 entry.fresh = true;
                 var resetSnapshot = entry.resume.copy();
-                seat.retake(entry.player);
                 supply(() -> {
                     var store = journal.join();
                     store.suspend(playerId, target, encode(resetSnapshot));
