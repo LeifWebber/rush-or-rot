@@ -186,7 +186,12 @@ public final class PackRoundTripGameTest {
         var cushion = spawn(level, EntityTypes.CUSHION, 2.5, STAND, -2.5);
         spawn(level, EntityTypes.MANNEQUIN, 2.5, STAND, -2.5).startRiding(cushion, true, false);
         var boat = spawn(level, EntityTypes.OAK_BOAT, -2.5, STAND, -2.5);
-        spawn(level, EntityTypes.ARMOR_STAND, -2.5, STAND, -2.5).startRiding(boat, true, false);
+        var stand = spawn(level, EntityTypes.ARMOR_STAND, -2.5, STAND, -2.5);
+        // Its look travels; its living state does not (TileSanitizer keeps an armor stand's look keys only).
+        stand.setShowArms(true); stand.setNoBasePlate(true);
+        stand.setHeadPose(new net.minecraft.core.Rotations(30, 0, 0));
+        stand.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.GLOWING, 100000));
+        stand.startRiding(boat, true, false);
         spawn(level, EntityTypes.OAK_CHEST_BOAT, 4.5, STAND, 3.5).setItem(0, new ItemStack(Items.DIAMOND, 5));
         spawn(level, EntityTypes.MINECART, -4.5, STAND, 3.5);
         // A boat tied to the fence. The knot is never saved (noSave); the boat's leash ties it again.
@@ -250,6 +255,10 @@ public final class PackRoundTripGameTest {
                 where + ": the mannequin sits on its cushion: " + entities);
         test.assertTrue(entities.stream().anyMatch(e -> e instanceof Boat b && b.getFirstPassenger() instanceof ArmorStand),
                 where + ": the armor stand rides its boat: " + entities);
+        var stand = entities.stream().filter(e -> e instanceof ArmorStand).map(ArmorStand.class::cast).findFirst().orElseThrow();
+        test.assertTrue(stand.showArms() && !stand.showBasePlate() && stand.getHeadPose().x() == 30,
+                where + ": the armor stand keeps its look");
+        test.assertTrue(stand.getActiveEffects().isEmpty(), where + ": but not its effects");
         test.assertTrue(entities.stream().anyMatch(e -> e instanceof ChestBoat b && b.isEmpty()), where + ": the chest boat is there, emptied: " + entities);
         test.assertTrue(entities.stream().anyMatch(e -> e instanceof Minecart), where + ": the minecart is there");
         var knots = entities.stream().filter(e -> e instanceof LeashFenceKnotEntity k && k.getPos().equals(pos(FENCE))).toList();

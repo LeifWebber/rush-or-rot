@@ -30,8 +30,27 @@ public final class TileSanitizer {
             "minecraft:structure_block", "minecraft:jigsaw", "minecraft:test_block", "minecraft:test_instance_block",
             "minecraft:spawner", "minecraft:trial_spawner", "minecraft:end_portal", "minecraft:end_gateway",
             "minecraft:sculk_shrieker", "minecraft:moving_piston", "minecraft:nether_portal", "minecraft:barrier");
+    /**
+     * Keys every kept entity keeps, from 26.3's {@code Entity.saveWithoutId}: where it stands and faces, its name, how
+     * it shows, its tags ({@code hardrush.*} bindings live there) and its riders. Everything else of {@code Entity}
+     * goes: motion, fire, air, frozen ticks, portal cooldown, custom {@code data}, a scoreboard {@code Team}.
+     */
+    private static final Set<String> COMMON_KEYS = Set.of("id", "Pos", "Rotation", "UUID", "CustomName", "CustomNameVisible",
+            "Silent", "NoGravity", "Glowing", "Invulnerable", "Tags", "Passengers");
+    /**
+     * Per kept entity, the keys it keeps beyond {@link #COMMON_KEYS}: only what makes it look the way it was built
+     * (issue 158). A {@code LivingEntity}'s state (health, effects, attributes, death and hurt times, brain, sleeping
+     * position, locator icon) is never kept; nor anything a save holds that is no decoration. The keys come from each
+     * class's {@code addAdditionalSaveData} in 26.3; one not listed is dropped, whatever a pack writes.
+     */
+    private static final Map<String, Set<String>> ENTITY_KEYS = entityKeys();
     /** Kept: decorations, and vehicles that only look the part (their chests are emptied, see {@link #CONTAINER}). */
-    public static final Set<String> ALLOWED_ENTITIES = allowedEntities();
+    public static final Set<String> ALLOWED_ENTITIES = ENTITY_KEYS.keySet();
+    /**
+     * How many riders may stack on a kept entity: a cushion with a mannequin on it is one. Deeper ones go, with
+     * whatever rides them.
+     */
+    static final int MAX_RIDER_DEPTH = 4;
     /**
      * Allowed entities that hang on a block ({@code BlockAttachedEntity}): their place is their {@code block_pos}, so
      * they never ride anything. One found among passengers is removed.
@@ -116,22 +135,57 @@ public final class TileSanitizer {
         return Map.copyOf(table);
     }
 
-    /** 26.3's {@code EntityTypeIds}. */
-    private static Set<String> allowedEntities() {
-        var ids = new HashSet<>(Set.of(
-                "minecraft:armor_stand", "minecraft:item_frame", "minecraft:glow_item_frame", "minecraft:painting",
-                "minecraft:block_display", "minecraft:item_display", "minecraft:text_display", "minecraft:interaction",
-                "minecraft:cushion", "minecraft:mannequin",
-                // No leash_knot: vanilla never saves one (EntityTypes.LEASH_KNOT is noSave), so a captured pack holds
-                // none. A boat tied to a fence ties a new knot from its own "leash" (Run.leash).
-                // Not the TNT, hopper, furnace, spawner or command block minecarts, nor the end crystal: they act.
-                "minecraft:minecart", "minecraft:chest_minecart",
-                "minecraft:bamboo_raft", "minecraft:bamboo_chest_raft"));
+    /** 26.3's {@code EntityTypeIds}, each with its own save keys. */
+    private static Map<String, Set<String>> entityKeys() {
+        var table = new HashMap<String, Set<String>>();
+        // ArmorStand (LivingEntity's equipment, cleaned in Run.entity).
+        table.put("minecraft:armor_stand", Set.of("equipment", "Invisible", "Small", "ShowArms", "DisabledSlots", "NoBasePlate", "Marker", "Pose"));
+        // Mannequin (Avatar adds nothing): the skin and how it stands, and its label.
+        table.put("minecraft:mannequin", Set.of("equipment", "profile", "hidden_layers", "main_hand", "pose", "immovable",
+                "description", "hide_description"));
+        // BlockAttachedEntity's block_pos; ItemFrame without its ItemDropChance; Painting's lower-case facing and variant.
+        var frame = Set.of("block_pos", "Item", "ItemRotation", "Facing", "Invisible", "Fixed");
+        table.put("minecraft:item_frame", frame);
+        table.put("minecraft:glow_item_frame", frame);
+        table.put("minecraft:painting", Set.of("block_pos", "facing", "variant"));
+        table.put("minecraft:cushion", Set.of("block_pos", "color"));
+        // Display, then each kind's own.
+        var display = Set.of("transformation", "billboard", "interpolation_duration", "teleport_duration", "view_range",
+                "shadow_radius", "shadow_strength", "width", "height", "glow_color_override", "brightness");
+        table.put("minecraft:block_display", union(display, Set.of("block_state")));
+        table.put("minecraft:item_display", union(display, Set.of("item", "item_display")));
+        table.put("minecraft:text_display", union(display, Set.of("text", "line_width", "background", "text_opacity",
+                "shadow", "see_through", "default_background", "alignment")));
+        // Interaction without the attack and interaction it last recorded (a player and a time).
+        table.put("minecraft:interaction", Set.of("width", "height", "response"));
+        // No leash_knot: vanilla never saves one (EntityTypes.LEASH_KNOT is noSave), so a captured pack holds
+        // none. A boat tied to a fence ties a new knot from its own "leash" (Run.leash).
+        // Not the TNT, hopper, furnace, spawner or command block minecarts, nor the end crystal: they act.
+        // AbstractMinecart: the block it shows and where; not HasTicked. A chest's contents go anyway (CONTAINER).
+        var minecart = Set.of("DisplayState", "DisplayOffset", "FlippedRotation");
+        table.put("minecraft:minecart", minecart);
+        table.put("minecraft:chest_minecart", minecart);
+        // AbstractBoat saves only its leash (VehicleEntity nothing).
+        var boat = Set.of("leash");
+        table.put("minecraft:bamboo_raft", boat);
+        table.put("minecraft:bamboo_chest_raft", boat);
         for (var wood : List.of("acacia", "birch", "cherry", "dark_oak", "jungle", "mangrove", "oak", "pale_oak", "poplar", "spruce")) {
-            ids.add("minecraft:" + wood + "_boat");
-            ids.add("minecraft:" + wood + "_chest_boat");
+            table.put("minecraft:" + wood + "_boat", boat);
+            table.put("minecraft:" + wood + "_chest_boat", boat);
         }
-        return Set.copyOf(ids);
+        return Map.copyOf(table);
+    }
+
+    private static Set<String> union(Set<String> a, Set<String> b) {
+        var all = new HashSet<>(a);
+        all.addAll(b);
+        return Set.copyOf(all);
+    }
+
+    /** Every key {@code id} keeps; for the report on what a pack may carry. */
+    static Set<String> keptKeys(String id) {
+        var own = ENTITY_KEYS.get(id);
+        return own == null ? Set.of() : union(COMMON_KEYS, own);
     }
 
     private static Set<String> fences() {
@@ -370,12 +424,15 @@ public final class TileSanitizer {
                     it.remove(); removedEntities += nbt == null ? 1 : withPassengers(nbt);
                     continue;
                 }
-                if (!keep(nbt, id)) it.remove();
+                if (!keep(nbt, id, 0)) it.remove();
             }
         }
 
-        /** Whether the entity stays; if it does, it and its passengers are cleaned. A removed one is counted. */
-        boolean keep(CompoundTag nbt, String id) {
+        /**
+         * Whether the entity stays; if it does, it and its passengers are cleaned. A removed one is counted.
+         * {@code depth}: how many vehicles it rides, 0 for one standing on its own.
+         */
+        boolean keep(CompoundTag nbt, String id, int depth) {
             if (!ALLOWED_ENTITIES.contains(id)) {
                 removedEntities += withPassengers(nbt); removedIds.add(id);
                 return false;
@@ -384,24 +441,29 @@ public final class TileSanitizer {
                 removedEntities += withPassengers(nbt);
                 return false;
             }
-            entity(nbt, id);
+            entity(nbt, id, depth);
             return true;
         }
 
         /**
+         * Only the keys {@link #ENTITY_KEYS} lists for {@code id} stay, and those that carry text or items are cleaned.
          * UUIDs of entities in the template stay: {@code PackPlacer} drops them, as {@code StructureTemplate} does.
          * A passenger loses its own here, since nothing else would.
          */
-        void entity(CompoundTag nbt, String id) {
-            passengers(nbt);
+        void entity(CompoundTag nbt, String id, int depth) {
+            // A chest's contents are reported before the whitelist would drop them unseen.
+            boolean cleared = false;
+            for (var key : CONTAINER) cleared |= holdsSomething(nbt.remove(key));
+            if (cleared) { clearedContainers++; clearedIds.add(id); }
+            var own = ENTITY_KEYS.get(id);
+            for (var key : List.copyOf(nbt.keySet()))
+                if (!COMMON_KEYS.contains(key) && !own.contains(key)) nbt.remove(key);
+            passengers(nbt, depth);
             text(nbt, "CustomName");
             if (id.equals("minecraft:text_display")) text(nbt, "text");
             // A mannequin's label under its feet; its profile (the skin) is display data, like a player head's.
             if (id.equals("minecraft:mannequin")) text(nbt, "description");
             leash(nbt, id);
-            boolean cleared = false;
-            for (var key : CONTAINER) cleared |= holdsSomething(nbt.remove(key));
-            if (cleared) { clearedContainers++; clearedIds.add(id); }
             // Armor stands and mannequins keep equipment as {slot: stack}; frames use "Item", item displays "item".
             nbt.getCompound("equipment").ifPresent(equipment -> {
                 for (var slot : List.copyOf(equipment.keySet())) {
@@ -432,19 +494,19 @@ public final class TileSanitizer {
         }
 
         /**
-         * Riders stay when they are allowed themselves and do not hang on a block (issue 158); one that goes takes
-         * its own riders along.
+         * Riders stay when they are allowed themselves, do not hang on a block (issue 158) and stack no higher than
+         * {@link #MAX_RIDER_DEPTH}; one that goes takes its own riders along.
          */
-        void passengers(CompoundTag nbt) {
+        void passengers(CompoundTag nbt, int depth) {
             var riders = nbt.remove("Passengers");
             if (!(riders instanceof ListTag list)) return;
             var kept = new ListTag();
             for (var element : list) {
                 var rider = element instanceof CompoundTag c ? c : null;
                 var id = rider == null ? "" : entityId(rider);
-                if (id.isEmpty()) { removedEntities += rider == null ? 1 : withPassengers(rider); continue; }
+                if (id.isEmpty() || depth >= MAX_RIDER_DEPTH) { removedEntities += rider == null ? 1 : withPassengers(rider); continue; }
                 if (ATTACHED_ENTITIES.contains(id)) { removedEntities += withPassengers(rider); removedIds.add(id); continue; }
-                if (!keep(rider, id)) continue;
+                if (!keep(rider, id, depth + 1)) continue;
                 rider.remove("UUID");
                 kept.add(rider);
             }

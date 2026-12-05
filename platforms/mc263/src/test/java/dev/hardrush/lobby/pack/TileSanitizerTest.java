@@ -714,6 +714,110 @@ final class TileSanitizerTest {
         }
     }
 
+    /**
+     * A pack can write any key a living entity reads: a mannequin or stand that dies on placing, carries effects
+     * (oozing spawns slimes when it dies), is scaled up, joins a scoreboard team or burns. None of that is decoration.
+     */
+    @Test void livingStateIsNeverKept() {
+        var hostile = List.of("Health", "AbsorptionAmount", "active_effects", "attributes", "Team", "DeathTime", "HurtTime",
+                "Fire", "HasVisualFire", "TicksFrozen", "Air", "Motion", "Brain", "sleeping_pos", "locator_bar_icon", "FallFlying",
+                "last_hurt_by_player", "data", "PortalCooldown", "fall_distance", "OnGround", "drop_chances");
+        var tile = tile();
+        var entities = new ListTag();
+        var cushion = entityNbt("minecraft:cushion");
+        var rider = entityNbt("minecraft:mannequin");
+        cushion.put("Passengers", list(rider));
+        var stand = entityNbt("minecraft:armor_stand");
+        for (var nbt : List.of(cushion, rider, stand)) {
+            nbt.putFloat("Health", 0);
+            var effect = new CompoundTag(); effect.putString("id", "minecraft:oozing"); effect.putInt("duration", 1000000);
+            nbt.put("active_effects", list(effect));
+            var scale = new CompoundTag(); scale.putString("id", "minecraft:scale"); scale.putDouble("base", 16);
+            nbt.put("attributes", list(scale));
+            nbt.putString("Team", "admins");
+            nbt.putShort("DeathTime", (short) 19);
+            for (var key : hostile) if (!nbt.contains(key)) nbt.putInt(key, 1);
+            nbt.put("Tags", strings("hardrush.fn.assembly"));
+            nbt.putBoolean("Invulnerable", true);
+        }
+        stand.putBoolean("ShowArms", true);
+        rider.putString("pose", "sleeping");
+        entities.add(entity(cushion));
+        entities.add(entity(stand));
+        tile.put("entities", entities);
+
+        TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        var c = entities.getCompoundOrEmpty(0).getCompoundOrEmpty("nbt");
+        var m = c.getListOrEmpty("Passengers").getCompoundOrEmpty(0);
+        var s = entities.getCompoundOrEmpty(1).getCompoundOrEmpty("nbt");
+        for (var nbt : List.of(c, m, s)) {
+            for (var key : hostile) assertFalse(nbt.contains(key), nbt.getStringOr("id", "") + " keeps " + key);
+            assertEquals(strings("hardrush.fn.assembly"), nbt.get("Tags"), "bindings stay");
+            assertTrue(nbt.getBooleanOr("Invulnerable", false));
+        }
+        assertTrue(s.getBooleanOr("ShowArms", false));
+        assertEquals("sleeping", m.getStringOr("pose", ""));
+    }
+
+    /** Every kept entity keeps every key of its look, and nothing else. */
+    @Test void everyKeptEntityKeepsItsLook() {
+        var tile = tile();
+        var entities = new ListTag();
+        var ids = TileSanitizer.ALLOWED_ENTITIES.stream().sorted().toList();
+        for (var id : ids) {
+            var nbt = new CompoundTag();
+            for (var key : TileSanitizer.keptKeys(id)) nbt.putInt(key, 1);
+            nbt.putString("id", id);
+            // Riders and a leash have rules of their own (a list of entities, a fence of this tile).
+            nbt.remove("Passengers");
+            nbt.remove("leash");
+            nbt.putInt("NotAKey", 1);
+            entities.add(entity(nbt));
+        }
+        tile.put("entities", entities);
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        assertEquals(0, report.removedEntities());
+        for (int i = 0; i < ids.size(); i++) {
+            var id = ids.get(i);
+            var want = new java.util.HashSet<>(TileSanitizer.keptKeys(id));
+            want.removeAll(Set.of("Passengers", "leash"));
+            assertEquals(want, entities.getCompoundOrEmpty(i).getCompoundOrEmpty("nbt").keySet(), id);
+        }
+        // The look the bundled lobbies and the workshop's markers rely on.
+        assertTrue(TileSanitizer.keptKeys("minecraft:armor_stand").containsAll(Set.of("Pose", "ShowArms", "Small", "NoBasePlate", "Marker",
+                "Invisible", "DisabledSlots", "equipment", "CustomName", "CustomNameVisible", "NoGravity", "Tags")));
+        assertTrue(TileSanitizer.keptKeys("minecraft:text_display").containsAll(Set.of("transformation", "billboard", "brightness",
+                "view_range", "shadow_radius", "shadow_strength", "width", "height", "glow_color_override", "text", "line_width",
+                "background", "text_opacity", "shadow", "see_through", "default_background", "alignment")));
+        assertTrue(TileSanitizer.keptKeys("minecraft:block_display").contains("block_state"));
+        assertTrue(TileSanitizer.keptKeys("minecraft:item_display").containsAll(Set.of("item", "item_display")));
+        assertTrue(TileSanitizer.keptKeys("minecraft:glow_item_frame").containsAll(Set.of("Facing", "ItemRotation", "Fixed", "Invisible", "Item", "block_pos")));
+        assertTrue(TileSanitizer.keptKeys("minecraft:painting").containsAll(Set.of("variant", "facing", "block_pos")));
+        assertTrue(TileSanitizer.keptKeys("minecraft:interaction").containsAll(Set.of("width", "height", "response")));
+        assertTrue(TileSanitizer.keptKeys("minecraft:mannequin").containsAll(Set.of("profile", "pose", "hidden_layers", "main_hand", "immovable", "description")));
+        assertTrue(TileSanitizer.keptKeys("minecraft:cushion").contains("color"));
+        assertTrue(TileSanitizer.keptKeys("minecraft:oak_boat").contains("leash"));
+    }
+
+    /** Riders stack at most {@link TileSanitizer#MAX_RIDER_DEPTH} high; a deeper one goes with whatever rides it. */
+    @Test void riderStacksAreCapped() {
+        var tile = tile();
+        var top = entityNbt("minecraft:oak_boat");
+        var below = top;
+        int riders = TileSanitizer.MAX_RIDER_DEPTH + 2;
+        for (int i = 0; i < riders; i++) {
+            var rider = entityNbt("minecraft:armor_stand");
+            below.put("Passengers", list(rider));
+            below = rider;
+        }
+        var entities = new ListTag();
+        entities.add(entity(top));
+        tile.put("entities", entities);
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        assertEquals(2, report.removedEntities(), "the fifth rider and the one on it");
+        assertEquals(TileSanitizer.MAX_RIDER_DEPTH + 1, TileSanitizer.withPassengers(entities.getCompoundOrEmpty(0).getCompoundOrEmpty("nbt")));
+    }
+
     @Test void ridersCountTowardsTheEntityCap() {
         var tile = tile();
         var entities = new ListTag();
