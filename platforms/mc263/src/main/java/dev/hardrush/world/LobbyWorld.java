@@ -235,6 +235,8 @@ public final class LobbyWorld {
      */
     private void relocate(ServerPlayer player, Landing purpose) {
         // Brought back still: no glide carries on from the old spot, and no rocket follows to burst beside the landing.
+        // Off the old camp's seat or out of its bed first, which frees the bed while that camp still stands.
+        PlayerProfiles.standUp(player);
         player.stopFallFlying();
         dev.hardrush.lobby.CampHonours.discardRockets(player);
         if (!safeLanding(purpose)) purpose = Landing.CENTRAL;
@@ -342,18 +344,74 @@ public final class LobbyWorld {
         });
         return new LandingSpot(feet == null ? position(chosen) : Vec3.atBottomCenterOf(feet), chosen.yaw());
     }
-    /** Standing in the assembly circle. A glider only passes over it: it counts once it has landed inside. */
-    public boolean inAssembly(ServerPlayer player, boolean staying) {
-        if (!ready || player.level() != level || !player.isAlive() || player.isFallFlying()) return false;
-        return plan.inZone(LobbyFunction.ASSEMBLY, player.getX(), player.getY(), player.getZ(), staying);
-    }
-    /** Standing on an altar pad (jumping included). */
-    public boolean onAltar(ServerPlayer player) { return altarUnder(player).isPresent(); }
-    /** The altar pad the player stands on, for effects at its centre. */
-    public Optional<Zone> altarUnder(ServerPlayer player) {
+    /**
+     * Whether {@code player} is at {@code function} (issue #160), and how: occupying one of its seats (riding its seat
+     * entity, lying in its bed), else standing in one of its zones, unless it occupies a seat of another function.
+     * {@code staying} widens a zone to anyone already inside it (see {@link Zone#contains}); a seat is held exactly as
+     * long as it is occupied. A glider only passes over a zone: it counts once it has landed. Everything asking whether
+     * a player is at the assembly or the altar (issue #161) reads this.
+     */
+    public Optional<Presence> presence(ServerPlayer player, LobbyFunction function, boolean staying) {
         if (!ready || player.level() != level || !player.isAlive()) return Optional.empty();
-        return plan.zoneAt(LobbyFunction.ALTAR_PAD, player.getX(), player.getY(), player.getZ(), false);
+        var seat = seatOf(player, function);
+        if (seat.isPresent()) return seat.map(Presence.OnSeat::new);
+        if (player.isFallFlying()) return Optional.empty();
+        // Sitting on another function's seat is being there, wherever the seat stands: a boat of the assembly reaching
+        // over the altar's pads does not put its riders at the altar as well. A seat bound to nothing is just a seat.
+        for (var other : LobbyFunction.values())
+            if (other != function && seatOf(player, other).isPresent()) return Optional.empty();
+        return plan.zoneAt(function, player.getX(), player.getY(), player.getZ(), staying).map(Presence.InZone::new);
     }
+
+    /** The seat of {@code function} {@code player} occupies: the seat entity it rides, or the bed it lies in. */
+    public Optional<Seat> seatOf(ServerPlayer player, LobbyFunction function) {
+        if (!ready || player.level() != level || plan.seats(function).isEmpty()) return Optional.empty();
+        var vehicle = player.getVehicle();
+        if (vehicle != null) {
+            var seat = seat(vehicle, function);
+            if (seat.isPresent()) return seat;
+        }
+        return player.getSleepingPos().flatMap(head -> seat(head, function));
+    }
+    /** The seat of {@code function} that {@code entity} stands for: a seat entity of the camp carrying its tag ({@link SeatEntities}). */
+    public Optional<Seat> seat(net.minecraft.world.entity.Entity entity, LobbyFunction function) {
+        if (!ready || entity.level() != level) return Optional.empty();
+        return SeatEntities.seat(entity, function, plan.seats(function), SeatEntities.LIVE).map(Seat.class::cast);
+    }
+    /** The seat of {@code function} that the camp bed with its head half at {@code head} is. */
+    public Optional<Seat> seat(BlockPos head, LobbyFunction function) {
+        if (!ready) return Optional.empty();
+        var cell = new Cell(head.getX(), head.getY(), head.getZ());
+        for (var seat : plan.seats(function)) if (seat instanceof Seat.Bed bed && bed.head().equals(cell)) return Optional.of(seat);
+        return Optional.empty();
+    }
+
+    /** How many players sit or lie on {@code function}'s seats, and how many they hold. */
+    public record SeatCount(int seated, int capacity) {
+        public boolean full() { return seated >= capacity; }
+    }
+    public SeatCount seatCount(LobbyFunction function) {
+        int seated = 0;
+        for (var seat : plan().seats(function)) seated += Math.min(seat.capacity(), occupants(function, seat));
+        return new SeatCount(seated, plan.seatCapacity(function));
+    }
+    /** Who occupies {@code seat} now: its entity's riders, or one when its bed is taken. A seat whose entity or bed is gone counts as full. */
+    public int occupants(LobbyFunction function, Seat seat) {
+        return switch (seat) {
+            case Seat.Ride ride -> seatEntity(function, ride).map(e -> e.getPassengers().size()).orElse(ride.capacity());
+            case Seat.Bed bed -> {
+                var state = level.getBlockState(pos(bed.head()));
+                yield !dev.hardrush.protection.LobbyInteractive.bed(state)
+                        || state.getValue(net.minecraft.world.level.block.AbstractBedBlock.OCCUPIED) ? 1 : 0;
+            }
+        };
+    }
+    /** The entity standing for {@code seat}, one of {@code function}'s ({@link SeatEntities}). */
+    public Optional<net.minecraft.world.entity.Entity> seatEntity(LobbyFunction function, Seat.Ride seat) {
+        if (!ready) return Optional.empty();
+        return SeatEntities.entity(level, function, seat, plan.seats(function), SeatEntities.LIVE);
+    }
+
     /**
      * Light or darken every altar beam by swapping the owned glass above its beacon. Vanilla does the
      * rest: tinted glass stops a beam, and the beacon plays its own activate/deactivate sound.

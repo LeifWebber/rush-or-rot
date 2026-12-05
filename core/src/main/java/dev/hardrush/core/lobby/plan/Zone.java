@@ -17,8 +17,16 @@ public sealed interface Zone permits Zone.Floor, Zone.Volume {
                 || containsPoint(x - HALF_WIDTH, y, z + HALF_WIDTH) || containsPoint(x + HALF_WIDTH, y, z + HALF_WIDTH);
     }
     boolean containsPoint(double x, double y, double z);
-    /** The geometric centre at standing height; yaw is zero. */
+    /**
+     * The geometric centre at standing height; yaw is zero. A scattered or ring-shaped floor's centre may lie over an
+     * aisle or in the air: anything that puts a player or an effect there wants {@link #anchor} instead.
+     */
     Point center();
+    /**
+     * Where the zone itself stands nearest its centre, at standing height; yaw is zero. A box's centre is inside it
+     * already; a floor's is the standing point of its cell nearest {@link #center}, ties broken by y, z, then x.
+     */
+    Point anchor();
     /** The enclosing block range. */
     Box extent();
     boolean overlaps(Zone other);
@@ -36,6 +44,8 @@ public sealed interface Zone permits Zone.Floor, Zone.Volume {
         private final Set<Cell> floor;
         /** Column key → sorted floor Ys in that column; several layers allow multi-storey buildings. */
         private final Map<Long, int[]> columns;
+        /** Null for an empty floor. */
+        private final Point anchor;
 
         public Floor(Set<Cell> floor) {
             this.floor = Set.copyOf(floor);
@@ -44,6 +54,7 @@ public sealed interface Zone permits Zone.Floor, Zone.Volume {
             var index = new HashMap<Long, int[]>();
             byColumn.forEach((k, ys) -> index.put(k, ys.stream().mapToInt(Integer::intValue).sorted().toArray()));
             this.columns = index;
+            this.anchor = this.floor.isEmpty() ? null : nearestStanding(center());
         }
         public Set<Cell> floor() { return floor; }
         public boolean isEmpty() { return floor.isEmpty(); }
@@ -59,6 +70,31 @@ public sealed interface Zone permits Zone.Floor, Zone.Volume {
             double x = 0, y = 0, z = 0;
             for (var c : floor) { x += c.x() + .5; y += c.y() + 1; z += c.z() + .5; }
             return new Point(x / floor.size(), y / floor.size(), z / floor.size(), 0);
+        }
+        @Override public Point anchor() {
+            if (anchor == null) throw new IllegalStateException("empty floor has no anchor");
+            return anchor;
+        }
+        /** Where a player stands on {@code cell}: its top face's centre. */
+        public static Point standing(Cell cell) { return new Point(cell.x() + .5, cell.y() + 1, cell.z() + .5, 0); }
+        private Point nearestStanding(Point target) {
+            Point best = null;
+            double bestDistance = Double.MAX_VALUE;
+            for (var c : floor) {
+                var p = standing(c);
+                double d = distanceSqr(p, target);
+                if (best == null || d < bestDistance || d == bestDistance && before(p, best)) { best = p; bestDistance = d; }
+            }
+            return best;
+        }
+        private static double distanceSqr(Point a, Point b) {
+            double dx = a.x() - b.x(), dy = a.y() - b.y(), dz = a.z() - b.z();
+            return dx * dx + dy * dy + dz * dz;
+        }
+        private static boolean before(Point a, Point b) {
+            if (a.y() != b.y()) return a.y() < b.y();
+            if (a.z() != b.z()) return a.z() < b.z();
+            return a.x() < b.x();
         }
         /** The floor cells plus the two blocks of headroom above them. */
         @Override public Box extent() {
@@ -93,6 +129,7 @@ public sealed interface Zone permits Zone.Floor, Zone.Volume {
         @Override public Point center() {
             return new Point(((double) box.min().x() + box.max().x() + 1) / 2, box.min().y(), ((double) box.min().z() + box.max().z() + 1) / 2, 0);
         }
+        @Override public Point anchor() { return center(); }
         @Override public Box extent() { return box; }
         @Override public boolean overlaps(Zone other) {
             return switch (other) {

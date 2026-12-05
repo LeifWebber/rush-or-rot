@@ -13,7 +13,7 @@ import java.util.function.ToIntFunction;
  */
 public final class PublishBlockers {
     /** Bindings a missing function's marker is handed out as, most direct first: a click marker needs a block too. */
-    private static final List<Binding> PREFERRED = List.of(Binding.POINT, Binding.ZONE, Binding.MODEL, Binding.BLOCK, Binding.TEXT, Binding.CLICK);
+    private static final List<Binding> PREFERRED = List.of(Binding.POINT, Binding.ZONE, Binding.MODEL, Binding.BLOCK, Binding.TEXT, Binding.CLICK, Binding.SEAT);
 
     private PublishBlockers() {}
 

@@ -194,7 +194,7 @@ public final class ServerRestartRegression implements ModInitializer {
             act("elapsed countdown", () -> advance(7));
             if (target == RoundPhase.COUNTDOWN) { act("stop countdown", this::stop); return; }
             waitFor("elapsed countdown checkpoint committed", this::idle);
-            act("second human remains inside circle", () -> require(LobbyWorld.open(server).inAssembly(b.player, true), "second human inside"));
+            act("second human remains inside circle", () -> require(LobbyWorld.open(server).presence(b.player, dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, true).isPresent(), "second human inside"));
             waitFor("both ready identities committed", () -> idle() && round().participants().get(b.profile.id()).ready());
             act("finish default countdown", () -> advance(9));
             waitFor("native ordinary admission", () -> round().phase() == RoundPhase.RUNNING && idle()
@@ -338,7 +338,7 @@ public final class ServerRestartRegression implements ModInitializer {
             waitFor("only one original resumes from safe circle", () -> idle() && !session.recoveringCountdown() && round().participants().get(a.profile.id()).online());
             act("verify restored original and stale proof", () -> {
                 var lobby = LobbyWorld.open(server);
-                require(lobby.inAssembly(a.player, true) && PlayerProfiles.canMoveInLobby(a.player), "actual verified original safely restored inside");
+                require(lobby.presence(a.player, dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, true).isPresent() && PlayerProfiles.canMoveInLobby(a.player), "actual verified original safely restored inside");
                 require(!round().participants().get(b.profile.id()).online() || operation.equals("recover-again"), "does not wait for second original");
                 require(round().remainingPhaseNanos() == expected.remainingPhaseNanos(), "original saved remainder exact");
                 var stale = new java.util.concurrent.atomic.AtomicReference<RoundSession.Reply>();
@@ -359,7 +359,7 @@ public final class ServerRestartRegression implements ModInitializer {
                 waitFor("resumed four seconds committed", () -> idle() && round().remainingPhaseNanos() == expected.remainingPhaseNanos() - TimeUnit.SECONDS.toNanos(4));
                 login(b);
                 waitFor("late second original safely restored without resetting timer", () -> idle() && round().participants().get(b.profile.id()).online()
-                        && LobbyWorld.open(server).inAssembly(b.player, true));
+                        && LobbyWorld.open(server).presence(b.player, dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, true).isPresent());
                 act("late original preserves the resumed four seconds", () -> {
                     require(round().remainingPhaseNanos() == expected.remainingPhaseNanos() - TimeUnit.SECONDS.toNanos(4), "late original never resets countdown");
                     details.addProperty("lateOriginalRestoresInsideWithoutReset", true);
@@ -445,7 +445,7 @@ public final class ServerRestartRegression implements ModInitializer {
                 // Stand on the rebuilt altar's gold pad; the rite submits once after the portal delay.
                 var lobby=LobbyWorld.open(server);
                 move(a,lobby.holdingLevel(),LobbyPlanFixtures.onAltar(server));
-                require(lobby.onAltar(a.player),"recovered body stands on the altar pad");
+                require(lobby.presence(a.player,dev.hardrush.core.lobby.plan.LobbyFunction.ALTAR_PAD,false).isPresent(),"recovered body stands on the altar pad");
             });
             waitFor("one recovered revival restores challenge", () -> idle()&&round().phase()==RoundPhase.RUNNING
                     &&round().participants().get(a.profile.id()).lifeSequence()==2&&!PlayerProfiles.isLocked(a.player));

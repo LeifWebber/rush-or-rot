@@ -33,7 +33,7 @@ public abstract class PlayerIsolationNetworkMixin {
     @Shadow public ServerPlayer player;
 
     // Off-thread invocations proceed to vanilla's PacketUtils scheduling. The replay on the server thread is cancelled here.
-    @Inject(method = {"handleMoveVehicle", "handlePunch", "handlePaddleBoat",
+    @Inject(method = {"handlePunch", "handlePaddleBoat",
             "handlePlaceRecipe", "handleContainerButtonClick", "handleSetCreativeModeSlot",
             "handlePlayerAbilities",
             "handleSetBeaconPacket", "handleEditBook", "handleSignUpdate",
@@ -44,6 +44,14 @@ public abstract class PlayerIsolationNetworkMixin {
             at = @At("HEAD"), cancellable = true)
     private void hardrush$holdGameplay(CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && PlayerProfiles.sealed(player)) ci.cancel();
+    }
+
+    // A sealed body steers nothing; a rider on a camp boat is put back where the boat stands (ProtectionRuntime.holdVehicle).
+    @Inject(method = "handleMoveVehicle", at = @At("HEAD"), cancellable = true)
+    private void hardrush$holdVehicle(net.minecraft.network.protocol.game.ServerboundMoveVehiclePacket packet, CallbackInfo ci) {
+        if (!player.level().getServer().isSameThread() || !PlayerProfiles.sealed(player)) return;
+        dev.hardrush.protection.ProtectionRuntime.holdVehicle(player, packet);
+        ci.cancel();
     }
 
     // Anvil text is held like any other gameplay input, except in an anvil prompt (a guarded menu): an operator in
@@ -96,8 +104,9 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = "handleInteract", at = @At("HEAD"), cancellable = true)
     private void hardrush$facilityEntity(ServerboundInteractPacket packet, CallbackInfo ci) {
         if (!player.level().getServer().isSameThread()) return;
-        if (LobbyInteractions.consumed(LobbyInteractions.entity(player, packet))
-                || PlayerProfiles.sealed(player) || CombatRuntime.competitionFrozen(player.level())) ci.cancel();
+        // Facilities first, then seats: the same answer the protection guard gives (ProtectionRuntime.refuseEntityClick).
+        if (dev.hardrush.protection.ProtectionRuntime.refuseEntityClick(player, packet, PlayerProfiles.sealed(player))
+                || CombatRuntime.competitionFrozen(player.level())) ci.cancel();
     }
 
     @Inject(method = "handleMovePlayer", at = @At("HEAD"), cancellable = true)
@@ -116,10 +125,12 @@ public abstract class PlayerIsolationNetworkMixin {
         if (Observation.input(player, packet.input()) || PlayerProfiles.simulationFrozen(player)) ci.cancel();
     }
 
-    // A sealed camp body may sprint, and glide on a winner's honour elytra (CampHonours); nothing else.
+    // A sealed camp body may sprint, get out of a camp bed, and glide on a winner's honour elytra (CampHonours); nothing
+    // else. An allowlist on purpose: OPEN_INVENTORY would open a chest boat the body sits in.
     @Inject(method = "handlePlayerCommand", at = @At("HEAD"), cancellable = true)
     private void hardrush$lobbySprint(ServerboundPlayerCommandPacket packet, CallbackInfo ci) {
         if (!player.level().getServer().isSameThread() || !PlayerProfiles.sealed(player)) return;
+        if (packet.getAction() == ServerboundPlayerCommandPacket.Action.STOP_SLEEPING) return;
         if (packet.getAction() == ServerboundPlayerCommandPacket.Action.START_FALL_FLYING) {
             if (CampHonours.mayGlide(player)) return;
             // The client already glides on its own prediction: tell it the take-off was refused.

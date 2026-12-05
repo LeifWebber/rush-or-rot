@@ -19,21 +19,34 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.decoration.Cushion;
+import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
+import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.vehicle.boat.Boat;
+import net.minecraft.world.entity.vehicle.boat.ChestBoat;
+import net.minecraft.world.entity.vehicle.minecart.Minecart;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.entity.CampfireBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.ShelfBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.entity.SignText;
 import net.minecraft.world.level.block.entity.SignTextSlot;
@@ -101,6 +114,162 @@ public final class PackRoundTripGameTest {
                 .thenSucceed();
     }
 
+    /**
+     * Issue 158: decorations, what rides what and the items on decorative blocks survive publishing, installing and
+     * a new draft from the installed lobby (which reads the installed pack again, for drafts), while a chest boat's
+     * cargo is emptied and named in the publish warnings. A boat tied to a fence is tied again, and the installed
+     * campfire's food does not cook, a while after placing.
+     */
+    @GameTest(maxTicks = 60000)
+    public void decorationsAndRidersSurvivePublishInstallAndANewDraft(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        var source = open(server);
+        var target = open(server);
+        var draft = open(server);
+        var warm = List.of(new ChunkWarmup(source.asLevel(), AREA), new ChunkWarmup(target.asLevel(), AREA), new ChunkWarmup(draft.asLevel(), AREA));
+        for (var handle : List.of(source, target, draft)) TestTeardown.atEnd(test, handle::delete);
+        for (var w : warm) TestTeardown.atEnd(test, w::close);
+        test.startSequence()
+                .thenWaitUntil(() -> {
+                    boolean ready = true;
+                    for (var w : warm) ready &= w.tick();
+                    test.assertTrue(ready, "All three void dimensions and their entity sections are loaded");
+                })
+                .thenExecute(() -> decorate(source.asLevel()))
+                .thenExecute(() -> {
+                    Path directory = null;
+                    try {
+                        directory = Files.createDirectories(server.getWorldPath(LevelResource.ROOT).resolve("hardrush-test")
+                                .resolve("pack-decorations-" + UUID.randomUUID()));
+                        decorationsRoundTrip(test, source.asLevel(), target.asLevel(), draft.asLevel(), directory);
+                    } catch (IOException | PackException e) {
+                        throw new IllegalStateException("Decoration round trip failed", e);
+                    } finally {
+                        deleteRecursively(directory);
+                    }
+                })
+                // Leashes are tied again on the boat's first tick, a lost one drops a lead after 100; food cooks. The
+                // warm-up's tickets only load chunks; forcing the boat's and the campfire's lets them tick, as a camp
+                // with players in it does. The temporary dimensions go with their forced chunks.
+                .thenExecute(() -> {
+                    for (var level : List.of(target.asLevel(), draft.asLevel())) {
+                        level.setChunkForced(0, -1, true);
+                        level.setChunkForced(-1, 0, true);
+                    }
+                })
+                .thenIdle(120)
+                .thenExecute(() -> {
+                    checkDecorations(test, target.asLevel(), SanitizeMode.INSTALL);
+                    checkDecorations(test, draft.asLevel(), SanitizeMode.DRAFT);
+                })
+                .thenSucceed();
+    }
+
+    private static final Cell SHELF = new Cell(1, STAND, 1), CAMPFIRE = new Cell(-1, STAND, 1), FENCE = new Cell(5, STAND, -5);
+
+    private static void decorate(ServerLevel level) {
+        for (int x = -6; x <= 6; x++)
+            for (int z = -6; z <= 6; z++) level.setBlock(new BlockPos(x, FLOOR, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+        level.setBlock(pos(SHELF), Blocks.OAK_SHELF.defaultBlockState(), 3);
+        if (level.getBlockEntity(pos(SHELF)) instanceof ShelfBlockEntity shelf) {
+            var sword = new ItemStack(Items.DIAMOND_SWORD);
+            sword.set(DataComponents.CUSTOM_NAME, Component.literal("展示剑"));
+            var data = new CompoundTag(); data.putString("secret", "x");
+            sword.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+            shelf.setItem(0, sword);
+        }
+        // Lit, with beef put on as a player would (30 seconds to cook): installing stops it.
+        level.setBlock(pos(CAMPFIRE), Blocks.CAMPFIRE.defaultBlockState().setValue(CampfireBlock.LIT, true), 3);
+        if (level.getBlockEntity(pos(CAMPFIRE)) instanceof CampfireBlockEntity campfire) campfire.placeFood(level, null, new ItemStack(Items.BEEF));
+        level.setBlock(pos(FENCE), Blocks.OAK_FENCE.defaultBlockState(), 3);
+
+        var cushion = spawn(level, EntityTypes.CUSHION, 2.5, STAND, -2.5);
+        spawn(level, EntityTypes.MANNEQUIN, 2.5, STAND, -2.5).startRiding(cushion, true, false);
+        var boat = spawn(level, EntityTypes.OAK_BOAT, -2.5, STAND, -2.5);
+        var stand = spawn(level, EntityTypes.ARMOR_STAND, -2.5, STAND, -2.5);
+        // Its look travels; its living state does not (TileSanitizer keeps an armor stand's look keys only).
+        stand.setShowArms(true); stand.setNoBasePlate(true);
+        stand.setHeadPose(new net.minecraft.core.Rotations(30, 0, 0));
+        stand.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.GLOWING, 100000));
+        stand.startRiding(boat, true, false);
+        spawn(level, EntityTypes.OAK_CHEST_BOAT, 4.5, STAND, 3.5).setItem(0, new ItemStack(Items.DIAMOND, 5));
+        spawn(level, EntityTypes.MINECART, -4.5, STAND, 3.5);
+        // A boat tied to the fence. The knot is never saved (noSave); the boat's leash ties it again.
+        spawn(level, EntityTypes.SPRUCE_BOAT, 3.5, STAND, -4.5).setLeashedTo(LeashFenceKnotEntity.getOrCreateKnot(level, pos(FENCE)), true);
+    }
+
+    private static <T extends Entity> T spawn(ServerLevel level, EntityType<T> type, double x, double y, double z) {
+        var entity = type.create(level, EntitySpawnReason.COMMAND);
+        if (entity == null) throw new IllegalStateException("Cannot create " + type);
+        entity.snapTo(x, y, z, 0, 0);
+        level.addFreshEntity(entity);
+        return entity;
+    }
+
+    private static void decorationsRoundTrip(GameTestHelper test, ServerLevel source, ServerLevel target, ServerLevel draft, Path directory)
+            throws IOException, PackException {
+        var scan = MarkerScan.scan(source, AREA, OptionalInt.empty(), MAX_SIZE);
+        test.assertTrue(scan.plan() != null, "The scan found content: " + scan.problems());
+        var bounds = scan.contentBounds();
+        var tiles = PackCapture.captureAll(source, bounds, OptionalInt.empty());
+        for (var tile : tiles.values())
+            for (var entity : tile.getListOrEmpty("entities"))
+                test.assertTrue(((CompoundTag) entity).getCompoundOrEmpty("nbt").contains("id"), "Riders travel inside their vehicles only: " + entity);
+        var tied = tiles.values().stream().flatMap(t -> t.getListOrEmpty("entities").compoundStream())
+                .map(e -> e.getCompoundOrEmpty("nbt")).filter(n -> n.getStringOr("id", "").equals("minecraft:spruce_boat")).toList();
+        test.assertTrue(tied.size() == 1 && tied.getFirst().get("leash") instanceof net.minecraft.nbt.IntArrayTag,
+                "The tied boat is captured with its leash as a cell: " + tied);
+        // What publishing warns about (PackBuild): nothing removed, the chest boat's cargo named.
+        var dryRun = SanitizeReport.EMPTY;
+        for (var tile : tiles.values()) dryRun = dryRun.plus(TileSanitizer.sanitize(tile.copy(), SanitizeMode.INSTALL));
+        test.assertValueEqual(dryRun.installWarnings(), List.of("安装时将清空 1 个容器的物品：minecraft:oak_chest_boat"), "Publish warnings");
+
+        var manifest = new PackManifest(PackManifest.FORMAT, "decorations", "装饰往返", List.of("gametest"), 1,
+                "2026-12-06T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds);
+        var file = directory.resolve(manifest.fileName());
+        PackFile.write(file, manifest, scan.plan(), tiles);
+        var limits = PackLimits.forServer(MAX_SIZE);
+        // Installing, then a new draft from the installed lobby: Workshop reads the installed copy again, for drafts.
+        for (var step : List.of(Map.entry(SanitizeMode.INSTALL, target), Map.entry(SanitizeMode.DRAFT, draft))) {
+            var prepared = PreparedPack.read(LobbyInstall.Source.file(file), limits, step.getKey());
+            for (var tile : prepared.tiles().entrySet()) PackPlacer.place(step.getValue(), tile.getKey(), tile.getValue(), bounds);
+        }
+    }
+
+    /** What {@link #decorate} built, a while after placing. */
+    private static void checkDecorations(GameTestHelper test, ServerLevel level, SanitizeMode mode) {
+        var where = mode.name();
+        if (!(level.getBlockEntity(pos(SHELF)) instanceof ShelfBlockEntity shelf)) throw new IllegalStateException(where + ": the shelf has its block entity");
+        var sword = shelf.getItem(0);
+        test.assertTrue(sword.is(Items.DIAMOND_SWORD) && "展示剑".equals(sword.getHoverName().getString()), where + ": the shelf keeps its named sword: " + sword);
+        test.assertTrue(!sword.has(DataComponents.CUSTOM_DATA), where + ": the sword's custom data is gone");
+        if (!(level.getBlockEntity(pos(CAMPFIRE)) instanceof CampfireBlockEntity campfire)) throw new IllegalStateException(where + ": the campfire has its block entity");
+        test.assertTrue(campfire.getItems().getFirst().is(Items.BEEF), where + ": the lit campfire keeps its beef");
+        if (mode == SanitizeMode.INSTALL) {
+            var saved = campfire.saveWithoutMetadata(level.registryAccess());
+            test.assertValueEqual(saved.getIntArray("CookingTotalTimes").orElseThrow()[0], Integer.MAX_VALUE, where + ": cooking is stopped");
+        }
+        var box = new AABB(-8, FLOOR, -8, 9, FLOOR + 8, 9);
+        var entities = level.getEntitiesOfClass(Entity.class, box);
+        test.assertTrue(entities.stream().anyMatch(e -> e instanceof Cushion c && c.getFirstPassenger() instanceof Mannequin),
+                where + ": the mannequin sits on its cushion: " + entities);
+        test.assertTrue(entities.stream().anyMatch(e -> e instanceof Boat b && b.getFirstPassenger() instanceof ArmorStand),
+                where + ": the armor stand rides its boat: " + entities);
+        var stand = entities.stream().filter(e -> e instanceof ArmorStand).map(ArmorStand.class::cast).findFirst().orElseThrow();
+        test.assertTrue(stand.showArms() && !stand.showBasePlate() && stand.getHeadPose().x() == 30,
+                where + ": the armor stand keeps its look");
+        test.assertTrue(stand.getActiveEffects().isEmpty(), where + ": but not its effects");
+        test.assertTrue(entities.stream().anyMatch(e -> e instanceof ChestBoat b && b.isEmpty()), where + ": the chest boat is there, emptied: " + entities);
+        test.assertTrue(entities.stream().anyMatch(e -> e instanceof Minecart), where + ": the minecart is there");
+        var knots = entities.stream().filter(e -> e instanceof LeashFenceKnotEntity k && k.getPos().equals(pos(FENCE))).toList();
+        var spruce = entities.stream().filter(e -> e.getType() == EntityTypes.SPRUCE_BOAT).map(PackRoundTripGameTest::save).toList();
+        test.assertValueEqual(knots.size(), 1, where + ": one knot on the fence: " + entities + " / " + spruce);
+        test.assertTrue(entities.stream().anyMatch(e -> e instanceof Boat b && b.getType() == EntityTypes.SPRUCE_BOAT && b.getLeashHolder() == knots.getFirst()),
+                where + ": the spruce boat is tied to it: " + entities);
+        test.assertTrue(entities.stream().noneMatch(e -> e instanceof net.minecraft.world.entity.item.ItemEntity), where + ": no lead, no food dropped: " + entities);
+        test.assertValueEqual(entities.size(), 8, where + ": nothing more, nothing doubled");
+    }
+
     @GameTest
     public void aMarkerItemPlacesTheSameMarkerAsSpawningOne(GameTestHelper test) {
         var level = test.getLevel();
@@ -133,6 +302,61 @@ public final class PackRoundTripGameTest {
         spawned.discard();
         item.discard();
         test.succeed();
+    }
+
+    /**
+     * Issue #162: one box over a lecture hall, oak slabs as its only material. Every stepped row is assembly, the aisle
+     * and the floor in front are not, the light check agrees with publishing, and the floor survives pack.json.
+     */
+    @GameTest(maxTicks = 60000)
+    public void aBoxWithMaterialsKeepsTheSteppedRowsAndLeavesTheAisle(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        var source = open(server);
+        var warm = new ChunkWarmup(source.asLevel(), AREA);
+        TestTeardown.atEnd(test, source::delete);
+        TestTeardown.atEnd(test, warm::close);
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(warm.tick(), "The void dimension and its entity sections are loaded: " + warm.pending()))
+                .thenExecute(() -> {
+                    var level = source.asLevel();
+                    for (int x = -8; x <= 8; x++)
+                        for (int z = -8; z <= 8; z++) level.setBlock(new BlockPos(x, FLOOR, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+                    // Rows at z = 1, 3, 5 rising a block each; a stone-brick aisle at x = 0 splits them.
+                    var seats = new HashSet<Cell>();
+                    for (int row = 0; row < 3; row++)
+                        for (int x = -4; x <= 4; x++) {
+                            var cell = new Cell(x, STAND + row, 1 + row * 2);
+                            level.setBlock(pos(cell), (x == 0 ? Blocks.STONE_BRICKS : Blocks.OAK_SLAB).defaultBlockState(), 3);
+                            if (x != 0) seats.add(cell);
+                        }
+                    var spec = MarkerSpec.box(ASSEMBLY, 6, 4, 6, Set.of("minecraft:oak_slab"));
+                    MarkerStands.spawn(level, spec, .5, STAND, .5, 0);
+                    MarkerStands.spawn(level, MarkerSpec.box(COURTYARD, 2, 2, 2), .5, STAND, -6.5, 0);
+
+                    var scan = MarkerScan.scan(level, AREA, OptionalInt.empty(), MAX_SIZE);
+                    var plan = scan.plan();
+                    test.assertValueEqual(plan.zones(ASSEMBLY), List.<Zone>of(new Zone.Floor(seats)), "The slabs of every row and nothing else");
+                    test.assertTrue(scan.problems().stream().noneMatch(p -> p.kind() == ProblemKind.ZONE), "No zone problem: " + scan.problems());
+                    test.assertTrue(plan.inZone(ASSEMBLY, 2.5, STAND + .5, 1.5, false), "Seated on the first row");
+                    test.assertTrue(plan.inZone(ASSEMBLY, -3.5, STAND + 2.5, 5.5, false), "Seated on the top row");
+                    test.assertTrue(!plan.inZone(ASSEMBLY, .5, STAND + 1, 1.5, false), "Not in the aisle");
+                    test.assertTrue(!plan.inZone(ASSEMBLY, 2.5, STAND, -.5, false), "Not on the floor in front of the rows");
+                    test.assertValueEqual(plan.zones(COURTYARD), List.<Zone>of(Zone.box(new Cell(0, STAND, -7), 2, 2, 2)), "A box without materials is still a box");
+                    var anchor = plan.zones(ASSEMBLY).getFirst().anchor();
+                    test.assertTrue(plan.inZone(ASSEMBLY, anchor.x(), anchor.y(), anchor.z(), false), "The zone's anchor stands on a seat: " + anchor);
+                    var landings = LandingRules.candidates(plan, Landing.RESTORE_READY);
+                    test.assertTrue(!landings.isEmpty() && landings.stream().allMatch(p -> plan.inZone(ASSEMBLY, p.x(), p.y(), p.z(), false)),
+                            "Restore landings stand on seats: " + landings);
+
+                    test.assertValueEqual(MarkerScan.preview(level, AREA, MAX_SIZE).plan().zones(ASSEMBLY), plan.zones(ASSEMBLY), "The light check sees the same rows");
+                    try {
+                        var json = LobbyPlanJson.parse(LobbyPlanJson.write(LobbyPlanJson.planToJson(plan)));
+                        test.assertValueEqual(LobbyPlanJson.planFromJson(json, plan.bounds()).zones(ASSEMBLY), plan.zones(ASSEMBLY), "pack.json keeps the rows");
+                    } catch (PackException e) {
+                        throw new IllegalStateException("pack.json round trip failed", e);
+                    }
+                })
+                .thenSucceed();
     }
 
     private static RuntimeLevelHandle open(net.minecraft.server.MinecraftServer server) {

@@ -20,6 +20,8 @@ public final class LobbyPlanValidator {
         counts(plan, problems);
         zones(plan, problems);
         bounds(plan, maxHorizontalSize, problems);
+        seatsOnly(plan, problems);
+        seatsApart(plan, problems);
         int slots = plan.displayCapacity();
         if (slots > 0 && slots < COMFORTABLE_DISPLAY_SLOTS)
             problems.add(Problem.warning(CAPACITY, DISPLAY_SLOT, null,
@@ -37,11 +39,71 @@ public final class LobbyPlanValidator {
         for (var f : LobbyFunction.values()) {
             int n = plan.count(f);
             if (n == 0 && f.required())
-                problems.add(Problem.error(MISSING, f, null, "缺少【" + f.displayName() + "】：至少需要 " + f.min() + " 个，现在 0 个"));
+                problems.add(Problem.error(MISSING, f, null, "缺少【" + f.displayName() + "】：" + missing(f)));
             else if (n < f.min() || n > f.max())
                 problems.add(Problem.error(COUNT, f, null, "【" + f.displayName() + "】数量不对：" + range(f) + "，现在 " + n + " 个"));
         }
     }
+    /**
+     * What to do about a missing function: how many it needs, or, for one taking several forms, each way to bind it
+     * ("放一个集结区区域或绑定一个席位").
+     */
+    static String missing(LobbyFunction f) {
+        if (f.bindings().size() == 1) return "至少需要 " + f.min() + " 个，现在 0 个";
+        return String.join("或", f.bindings().stream().map(b -> howToBind(f, b)).toList());
+    }
+    private static String howToBind(LobbyFunction f, Binding b) {
+        return switch (b) {
+            case POINT, MODEL, ZONE -> "放一个" + f.displayName() + MarkerTags.bindingName(b);
+            case CLICK -> "绑定一个点击方块或实体";
+            case BLOCK -> "绑定一个方块";
+            case TEXT -> "绑定一块告示牌";
+            case SEAT -> "绑定一个席位";
+        };
+    }
+
+    /**
+     * A function that takes seats but has only seats can hold only as many players as they seat; not wrong, but worth
+     * knowing before publishing. Not said of the altar, which revives one player at a time on a pad too.
+     */
+    private static void seatsOnly(LobbyPlan plan, List<Problem> problems) {
+        for (var f : LobbyFunction.values()) {
+            if (f == ALTAR_PAD || !f.bindings().contains(Binding.SEAT) || plan.seats(f).isEmpty() || !plan.zones(f).isEmpty()) continue;
+            int n = plan.seatCapacity(f);
+            var what = f == ASSEMBLY ? "能准备" : "能同时使用";
+            problems.add(Problem.warning(CAPACITY, f, null, "【" + f.displayName() + "】只有 " + n + " 个席位，最多 " + n + " 人" + what));
+        }
+    }
+
+    /**
+     * Ride seats closer than this stand for the same entity: the platform pairs a seat with the entity at its anchor,
+     * placed there to within a hundredth of a block. A bed is never bound twice ({@link LobbyPlan}).
+     */
+    static final double SAME_SPOT = 0.02;
+
+    /**
+     * Two ride seats on one spot, of one function or of two, would be one entity counted twice, or one rider at two
+     * places; a scan meets this when two seat entities stand together, a hand-written pack.json anywhere.
+     */
+    private static void seatsApart(LobbyPlan plan, List<Problem> problems) {
+        var rides = new ArrayList<Map.Entry<LobbyFunction, Seat.Ride>>();
+        plan.seats().forEach((f, seats) -> {
+            for (var seat : seats) if (seat instanceof Seat.Ride ride) rides.add(Map.entry(f, ride));
+        });
+        for (int i = 0; i < rides.size(); i++)
+            for (int j = i + 1; j < rides.size(); j++) {
+                var a = rides.get(i); var b = rides.get(j);
+                var p = a.getValue().anchor(); var q = b.getValue().anchor();
+                double dx = p.x() - q.x(), dy = p.y() - q.y(), dz = p.z() - q.z();
+                if (dx * dx + dy * dy + dz * dz > SAME_SPOT * SAME_SPOT) continue;
+                var c = q.cell();
+                var whose = a.getKey() == b.getKey() ? "【" + a.getKey().displayName() + "】有两个席位"
+                        : "【" + a.getKey().displayName() + "】和【" + b.getKey().displayName() + "】的席位";
+                problems.add(Problem.error(MARKER, b.getKey(), c, whose + "重合在（" + c.x() + " " + c.y() + " " + c.z()
+                        + "）：两个能坐的实体叠在了一起，只能留一个"));
+            }
+    }
+
     private static String range(LobbyFunction f) {
         if (f.max() == Integer.MAX_VALUE) return "至少需要 " + f.min() + " 个";
         return f.min() == 0 ? "最多 " + f.max() + " 个" : "需要 " + f.min() + "–" + f.max() + " 个";
@@ -51,18 +113,29 @@ public final class LobbyPlanValidator {
         for (var entry : plan.zones().entrySet())
             for (var zone : entry.getValue())
                 if (zone instanceof Zone.Floor floor && floor.isEmpty())
-                    problems.add(Problem.error(ZONE, entry.getKey(), null, "【" + entry.getKey().displayName() + "】有一块区域是空的，标记下面没有地板"));
+                    problems.add(Problem.error(ZONE, entry.getKey(), null, "【" + entry.getKey().displayName() + "】有一块区域是空的：连片标记下面没有地板，或方框里没有所选材质的方块"));
         for (var other : List.of(ALTAR_PAD, COURTYARD))
             for (var a : nonEmpty(plan, ASSEMBLY))
                 for (var b : nonEmpty(plan, other))
-                    if (a.overlaps(b)) problems.add(Problem.error(ZONE, ASSEMBLY, a.center().cell(),
+                    if (a.overlaps(b)) problems.add(Problem.error(ZONE, ASSEMBLY, a.anchor().cell(),
                             "【" + ASSEMBLY.displayName() + "】和【" + other.displayName() + "】重叠了，站在重叠处会同时触发两边"));
+        // A seat of one inside a zone of the other: whoever sits or lies there is in that zone as well.
+        for (var pair : List.of(List.of(ASSEMBLY, ALTAR_PAD), List.of(ALTAR_PAD, ASSEMBLY)))
+            for (var seat : plan.seats(pair.get(0)))
+                if (nonEmpty(plan, pair.get(1)).stream().anyMatch(z -> holds(z, seat)))
+                    problems.add(Problem.error(ZONE, pair.get(0), seat.cell(), "【" + pair.get(0).displayName() + "】的席位在【"
+                            + pair.get(1).displayName() + "】里，坐上或躺上去会同时触发两边"));
         for (var landing : LANDINGS)
             for (var p : plan.points(landing))
                 for (var avoid : KEEP_CLEAR)
                     if (nonEmpty(plan, avoid).stream().anyMatch(z -> z.contains(p.x(), p.y(), p.z(), false)))
                         problems.add(Problem.error(ZONE, landing, p.cell(),
                                 "【" + landing.displayName() + "】放在了【" + avoid.displayName() + "】里，玩家一落地就会误触发"));
+    }
+    /** Whether a player occupying {@code seat} stands in {@code zone}: at its anchor, or in its block. */
+    private static boolean holds(Zone zone, Seat seat) {
+        var a = seat.anchor(); var c = seat.cell();
+        return zone.contains(a.x(), a.y(), a.z(), false) || zone.containsPoint(c.x() + .5, c.y() + .5, c.z() + .5);
     }
     private static List<Zone> nonEmpty(LobbyPlan plan, LobbyFunction f) {
         return plan.zones(f).stream().filter(z -> !(z instanceof Zone.Floor floor && floor.isEmpty())).toList();
@@ -85,6 +158,8 @@ public final class LobbyPlanValidator {
             var where = t.sign() != null ? t.sign() : t.anchor().cell();
             if (!bounds.contains(where)) outside(problems, t.function(), where);
         }
+        for (var entry : plan.seats().entrySet())
+            for (var seat : entry.getValue()) if (!bounds.contains(seat.cell())) outside(problems, entry.getKey(), seat.cell());
         for (var entry : plan.zones().entrySet())
             for (var zone : entry.getValue()) {
                 var outside = switch (zone) {

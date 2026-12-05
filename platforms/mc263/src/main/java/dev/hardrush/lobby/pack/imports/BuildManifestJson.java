@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 
@@ -201,24 +202,13 @@ public final class BuildManifestJson {
         var name = string(o.get("shape"), "shape");
         var shape = Arrays.stream(ZoneShape.values()).filter(s -> s.tagName().equals(name)).findFirst()
                 .orElseThrow(() -> new Malformed("未知的 shape：" + name + "，只能是 flood 或 box"));
+        var materials = materials(o);
         return switch (shape) {
             case FLOOD -> {
                 if (o.has("box")) throw new Malformed("连片区域（flood）不能带 box");
-                var materials = new LinkedHashSet<String>();
-                if (o.has("materials")) {
-                    for (var e : array(o.get("materials"), "materials", 64)) {
-                        var material = string(e, "materials 的元素");
-                        if (!BlockStateString.ID.matcher(material).matches())
-                            throw new Malformed("materials 里的 " + material + " 不是方块 id，应形如 minecraft:lime_wool");
-                        if (!BuiltInRegistries.BLOCK.containsKey(Identifier.parse(material)))
-                            throw new Malformed("materials 里的 " + material + " 不是已知的方块");
-                        materials.add(material);
-                    }
-                }
                 yield MarkerSpec.flood(function, materials);
             }
             case BOX -> {
-                if (o.has("materials")) throw new Malformed("方框区域（box）不能带 materials");
                 if (!o.has("box")) throw new Malformed("方框区域需要 box：[宽, 高, 深]");
                 var size = array(o.get("box"), "box", 3);
                 if (size.size() != 3) throw new Malformed("box 应当是 [宽, 高, 深] 三个整数");
@@ -227,9 +217,24 @@ public final class BuildManifestJson {
                     xyz[i] = integer(size.get(i), "box");
                     if (xyz[i] < 0 || xyz[i] > MarkerTags.MAX_BOX) throw new Malformed("box 的三项都应是 0–" + MarkerTags.MAX_BOX + " 的整数");
                 }
-                yield MarkerSpec.box(function, xyz[0], xyz[1], xyz[2]);
+                yield MarkerSpec.box(function, xyz[0], xyz[1], xyz[2], materials);
             }
         };
+    }
+
+    /** A zone's {@code materials}: a flood's extra floor blocks, or the only blocks a box keeps as floor. */
+    private static Set<String> materials(JsonObject o) throws Malformed {
+        var materials = new LinkedHashSet<String>();
+        if (!o.has("materials")) return materials;
+        for (var e : array(o.get("materials"), "materials", 64)) {
+            var material = string(e, "materials 的元素");
+            if (!BlockStateString.ID.matcher(material).matches())
+                throw new Malformed("materials 里的 " + material + " 不是方块 id，应形如 minecraft:lime_wool");
+            if (!BuiltInRegistries.BLOCK.containsKey(Identifier.parse(material)))
+                throw new Malformed("materials 里的 " + material + " 不是已知的方块");
+            materials.add(material);
+        }
+        return materials;
     }
 
     private static BuildManifest.Sign sign(JsonElement element, int index) throws Malformed {

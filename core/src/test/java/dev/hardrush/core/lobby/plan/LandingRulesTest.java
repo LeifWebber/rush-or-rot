@@ -48,6 +48,50 @@ class LandingRulesTest {
             assertEquals(bruteForce(volume), LandingRules.candidates(withAssembly(volume), Landing.RESTORE_READY), volume.toString());
     }
 
+    static LobbyPlan withAssembly(Zone.Floor floor) {
+        var draft = new LobbyPlanTest.Draft();
+        draft.bounds = new Box(new Cell(-200, -64, -200), new Cell(200, 300, 200));
+        draft.zones.put(LobbyFunction.ASSEMBLY, List.of(floor));
+        return draft.build();
+    }
+    static boolean wholly(Zone zone, Point p) {
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
+            if (!zone.contains(Math.floor(p.x()) + dx + .5, p.y(), Math.floor(p.z()) + dz + .5, false)) return false;
+        return true;
+    }
+
+    /** Issue #162: stepped one-wide rows, the centre over an aisle; no spot has its 3×3 inside, so the cells nearest the centre. */
+    @Test void scatteredRowsLandOnTheirOwnCellsNearestTheCentre() {
+        var cells = new HashSet<Cell>();
+        for (int row = 0; row < 3; row++) for (int x = -4; x <= 4; x++) if (x != 0) cells.add(new Cell(x, 64 + row, 1 + row * 2));
+        var floor = new Zone.Floor(cells);
+        assertFalse(floor.contains(floor.center().x(), floor.center().y(), floor.center().z(), false), "The centre is over the aisle");
+        var candidates = LandingRules.candidates(withAssembly(floor), Landing.RESTORE_READY);
+        assertEquals(LandingRules.RESTORE_CANDIDATES, candidates.size());
+        for (var p : candidates) {
+            assertTrue(cells.contains(new Cell((int) Math.floor(p.x()), (int) p.y() - 1, (int) Math.floor(p.z()))), "On a floor cell: " + p);
+            assertFalse(wholly(floor, p));
+        }
+        for (int i = 1; i < candidates.size(); i++)
+            assertTrue(distance(candidates.get(i - 1), floor.center()) <= distance(candidates.get(i), floor.center()));
+        assertEquals(floor.anchor(), candidates.getFirst(), "The first landing is the zone's anchor");
+    }
+
+    /** Spots whose 3×3 lies wholly in the assembly come first, even farther from the centre; the rest follow. */
+    @Test void wholeSpotsComeBeforeNearerEdgeCells() {
+        var cells = new HashSet<Cell>();
+        // A 3×3 pad far east and a long one-wide strip pulling the centre west of it.
+        for (int x = 20; x <= 22; x++) for (int z = -1; z <= 1; z++) cells.add(new Cell(x, 64, z));
+        for (int x = -20; x <= 19; x++) cells.add(new Cell(x, 64, 0));
+        var floor = new Zone.Floor(cells);
+        var candidates = LandingRules.candidates(withAssembly(floor), Landing.RESTORE_READY);
+        assertEquals(new Point(21.5, 65, 0.5, 0), candidates.getFirst(), "The pad's middle, the only whole spot");
+        assertTrue(wholly(floor, candidates.getFirst()));
+        for (var p : candidates.subList(1, candidates.size())) assertFalse(wholly(floor, p), p.toString());
+        assertTrue(distance(candidates.get(1), floor.center()) < distance(candidates.getFirst(), floor.center()), "The strip is nearer the centre");
+        assertEquals(LandingRules.RESTORE_CANDIDATES, candidates.size());
+    }
+
     @Test void scattersKeepOffThePodiumLikeATargetSlot() {
         var draft = new LobbyPlanTest.Draft();
         draft.point(LobbyFunction.PODIUM, -30.5, 65, 10.5);
@@ -56,6 +100,25 @@ class LandingRulesTest {
         assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -31, 65, 10), "The podium's own block");
         assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -32, 65, 11), "Right beside it");
         assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
+    }
+
+    @Test void scattersKeepOffSeats() {
+        var draft = new LobbyPlanTest.Draft();
+        draft.seats.put(LobbyFunction.ASSEMBLY, List.of(new Seat.Ride(new Point(-30.5, 65, 10.5, 0), 1), new Seat.Bed(new Cell(-30, 65, 20))));
+        var plan = draft.build();
+        var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -31, 65, 10), "The cushion's own block");
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -30, 65, 21), "The bed's foot half");
+        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
+    }
+
+    @Test void scattersKeepRoomAroundAnAltarSeat() {
+        var draft = new LobbyPlanTest.Draft();
+        draft.seats.put(LobbyFunction.ALTAR_PAD, List.of(new Seat.Bed(new Cell(-30, 65, 10))));
+        var plan = draft.build();
+        var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -32, 65, 10), "Two blocks from a bed of rebirth, as from a pad");
+        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -33, 65, 10), "Three blocks off is free");
     }
 
     @Test void scattersKeepOffArchiveStandsToo() {

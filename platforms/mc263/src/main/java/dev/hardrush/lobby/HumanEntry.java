@@ -2,10 +2,14 @@ package dev.hardrush.lobby;
 
 import dev.hardrush.core.lobby.*;
 import dev.hardrush.core.lobby.plan.Landing;
+import dev.hardrush.core.lobby.plan.LobbyFunction;
+import dev.hardrush.core.lobby.plan.Presence;
+import dev.hardrush.core.lobby.plan.Seat;
 import dev.hardrush.core.record.RoundResultText;
 import dev.hardrush.core.round.*;
 import dev.hardrush.round.RoundSession;
 import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.protection.SeatAccess;
 import dev.hardrush.record.PlayerSkins;
 import dev.hardrush.world.*;
 import java.util.*;
@@ -14,7 +18,11 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
-/** Native spatial input and confirmation. No UI close event owns an accepted conversion. */
+/**
+ * Native spatial input and confirmation. No UI close event owns an accepted conversion. Being at the assembly is
+ * {@link LobbyWorld#presence}: standing in one of its zones or occupying one of its seats (issue #160), the same for
+ * preparing, the mid-round dwell, the hints and the start's final check.
+ */
 public final class HumanEntry {
     private static final Map<MinecraftServer, HumanEntry> SERVICES = new IdentityHashMap<>();
     /** Vanilla playersNetherPortalDefaultDelay default (NetherPortalBlock.getPortalTransitionTime). */
@@ -29,6 +37,8 @@ public final class HumanEntry {
     /** The lobby plan generation the triggers and status signs were set up for. */
     private int registeredGeneration;
     private String lastLabel;
+    /** Keeps the assembly's seats for those who may prepare ({@link #seatRefusal}). */
+    private final SeatAccess.Registration seatRule;
     private final net.minecraft.server.level.ServerBossEvent countdownBar = new net.minecraft.server.level.ServerBossEvent(
             UUID.randomUUID(), Component.literal("集结区"), net.minecraft.world.BossEvent.BossBarColor.GREEN, net.minecraft.world.BossEvent.BossBarOverlay.PROGRESS);
     private static final class Intent {
@@ -41,17 +51,19 @@ public final class HumanEntry {
     private HumanEntry(MinecraftServer server, RoundSession session, PlayerProfiles profiles, Supplier<RoundWorldBundle> worlds) {
         this.server = server; this.session = session; this.profiles = profiles; this.worlds = worlds;
         session.assemblyGuard(this::validAssembly);
+        seatRule = SeatAccess.register(server, this::seatRefusal);
     }
     public static void configure(MinecraftServer server, RoundSession session, PlayerProfiles profiles, Supplier<RoundWorldBundle> worlds) {
         SERVICES.put(server, new HumanEntry(server, session, profiles, worlds));
     }
     public static void close(MinecraftServer server) {
-        var s = SERVICES.remove(server); if (s != null) { dev.hardrush.notice.StatusBars.hideEverywhere(server, s.countdownBar); s.intents.values().forEach(HumanEntry::stopJoin); }
+        var s = SERVICES.remove(server); if (s != null) { s.seatRule.close(); dev.hardrush.notice.StatusBars.hideEverywhere(server, s.countdownBar); s.intents.values().forEach(HumanEntry::stopJoin); }
     }
     /**
-     * An administrator's shortcut into the assembly circle (docs/plan/管理员命令与面板.md 2.1): the player lands on the
-     * circle's restore-ready spot and the ordinary flow takes over — preparing before the start, the four-second
-     * dwell of a mid-round join after it. Nothing is committed here, so nothing needs auditing.
+     * An administrator's shortcut into the assembly circle (docs/plan/管理员命令与面板.md 2.1): the player takes a free
+     * assembly seat, else lands on the circle's restore-ready spot, and the ordinary flow takes over — preparing before
+     * the start, the four-second dwell of a mid-round join after it. With every seat taken and no zone to land in, the
+     * player goes to the central landing, told why. Nothing is committed here, so nothing needs auditing.
      *
      * @return why the player cannot be placed there, or empty once placed
      */
@@ -65,9 +77,22 @@ public final class HumanEntry {
         if (!open && !s.midroundOpen(player, round)) {
             return java.util.Optional.of("集结区现在不对这名玩家开放：" + s.closedReason(player, round));
         }
-        if (!LobbyWorld.open(s.server).safeLanding(Landing.RESTORE_READY)) return java.util.Optional.of("集结区落点暂不安全。");
-        s.profiles.placeInLobby(player, Landing.RESTORE_READY);
-        return java.util.Optional.empty();
+        if (s.toAssembly(player)) return java.util.Optional.empty();
+        if (LobbyWorld.open(s.server).plan().seats(LobbyFunction.ASSEMBLY).isEmpty()) return java.util.Optional.of("集结区落点暂不安全。");
+        return java.util.Optional.of("集结区的席位都有人，也没有可站的区域；已把这名玩家送到中央落点。");
+    }
+    /**
+     * Back to the assembly ({@link SeatPlacement#toAssembly}). False when there was no room: a player of a lobby with
+     * assembly seats is then on the central landing (when it is safe), told that the seats are full; one without seats
+     * is not moved.
+     */
+    private boolean toAssembly(ServerPlayer player) {
+        if (SeatPlacement.toAssembly(profiles, player) != SeatPlacement.Outcome.FULL) return true;
+        var lobby = LobbyWorld.open(server);
+        if (lobby.plan().seats(LobbyFunction.ASSEMBLY).isEmpty()) return false;
+        if (lobby.safeLanding(Landing.CENTRAL)) profiles.placeInLobby(player, Landing.CENTRAL);
+        dev.hardrush.notice.Notices.refuse(player, SeatPlacement.fullness(lobby, LobbyFunction.ASSEMBLY).orElse("集结区的席位暂时坐不上"));
+        return false;
     }
     public static void disconnected(ServerPlayer player) {
         var s = SERVICES.get(player.level().getServer()); if (s != null) { var intent = s.intents.remove(player.getUUID()); if (intent != null) stopJoin(intent); s.joining.remove(player.getUUID()); }
@@ -88,7 +113,29 @@ public final class HumanEntry {
     }
     private boolean validAssembly(UUID id) {
         var i = intents.get(id);
-        return i != null && !i.cancelled && verified(i.player) && worldReady() && LobbyWorld.open(server).inAssembly(i.player, i.inside);
+        return i != null && !i.cancelled && verified(i.player) && worldReady() && present(LobbyWorld.open(server), i.player, i.inside);
+    }
+    private static boolean present(LobbyWorld lobby, ServerPlayer player, boolean staying) {
+        return lobby.presence(player, LobbyFunction.ASSEMBLY, staying).isPresent();
+    }
+    /**
+     * The assembly's say on seats ({@link SeatAccess}): an assembly seat is for whoever may prepare or join from it, so
+     * those who may not (a monster, a withdrawn or disqualified player) stay standing and are told why, in the words the
+     * circle would use. When every assembly seat is taken, a click on a full one says so instead of nothing.
+     */
+    private Optional<String> seatRefusal(ServerPlayer player, SeatAccess.Seat seat) {
+        var lobby = LobbyWorld.open(server);
+        if (!lobby.ready() || !(player.level() instanceof net.minecraft.server.level.ServerLevel level) || !LobbyWorld.isLobby(level)) return Optional.empty();
+        var taken = switch (seat) {
+            case SeatAccess.Ride ride -> lobby.seat(ride.vehicle(), LobbyFunction.ASSEMBLY);
+            case SeatAccess.Bed bed -> lobby.seat(bed.head(), LobbyFunction.ASSEMBLY);
+        };
+        if (taken.isEmpty()) return Optional.empty();
+        var round = session.snapshot().orElse(null);
+        var ineligible = round == null ? null : ineligibleReason(player, round);
+        if (ineligible != null) return Optional.of(ineligible);
+        if (lobby.occupants(LobbyFunction.ASSEMBLY, taken.get()) < taken.get().capacity()) return Optional.empty();
+        return SeatPlacement.fullness(lobby, LobbyFunction.ASSEMBLY);
     }
     private boolean eligible(ServerPlayer p, RoundSnapshot round) {
         var participant = round.participants().get(p.getUUID());
@@ -131,7 +178,7 @@ public final class HumanEntry {
         String label = round.sequence() + " / " + round.phase() + " / " + session.recoveringCountdown();
         if (lobby.ready() && !label.equals(lastLabel)) {
             lobby.statusLabel(session.recoveringCountdown() ? "等待重启前的玩家" : switch(round.phase()) {
-                case WAITING, COUNTDOWN -> "走进集结区准备"; case RUNNING, RESCUE -> "挑战中 · 可中途加入";
+                case WAITING, COUNTDOWN -> approach(lobby) + "准备"; case RUNNING, RESCUE -> "挑战中 · 可中途加入";
                 case PREPARING -> "世界准备中";
                 case SETTLING -> RoundResultText.stageLabel(round.result(), "挑战成功");
                 case CELEBRATING -> RoundResultText.stageLabel(round.result(), "通关庆祝中");
@@ -160,16 +207,19 @@ public final class HumanEntry {
             var intent = intents.computeIfAbsent(player.getUUID(), ignored -> new Intent(player));
             var participant = round.participants().get(player.getUUID());
             if (session.originalReady(round.roundId(), player.getUUID())) {
-                if (intent.restoring && !lobby.inAssembly(player, true)) intent.cancelled = true;
+                if (intent.restoring && !present(lobby, player, true)) intent.cancelled = true;
                 if (worldReady() && !intent.pending) {
                     if (!intent.restoring) {
                         intent.restoring = true;
-                        boolean safe = lobby.safeLanding(Landing.RESTORE_READY);
-                        profiles.placeInLobby(player, safe ? Landing.RESTORE_READY : Landing.CENTRAL);
-                        intent.inside = safe; intent.cancelled = !safe;
+                        // A free seat, else the circle, else the central landing (toAssembly moves a player it cannot seat
+                        // there when the lobby has seats; without seats the move is this one).
+                        boolean placed = toAssembly(player);
+                        if (!placed && lobby.plan().seats(LobbyFunction.ASSEMBLY).isEmpty()) profiles.placeInLobby(player, Landing.CENTRAL);
+                        intent.inside = placed; intent.cancelled = !placed;
                     }
                     intent.pending = true;
-                    boolean safe = !intent.cancelled && lobby.inAssembly(player, true) && lobby.safeLanding(Landing.RESTORE_READY);
+                    // Ready again only where it is: on an assembly seat or in the circle.
+                    boolean safe = !intent.cancelled && present(lobby, player, true);
                     session.restoreReady(round.roundId(), player.getUUID(), player.getScoreboardName(), safe, reply -> {
                         intent.pending = false;
                     });
@@ -179,12 +229,13 @@ public final class HumanEntry {
             }
             boolean open = worldReady() && !session.recoveringCountdown()
                     && (round.phase() == RoundPhase.WAITING || round.phase() == RoundPhase.COUNTDOWN) && eligible(player, round);
-            boolean inside = lobby.inAssembly(player, intent.inside);
+            var presence = lobby.presence(player, LobbyFunction.ASSEMBLY, intent.inside);
+            boolean inside = presence.isPresent();
             if (!open) {
-                // Never relocate: a closed circle only explains itself. Whoever still stands inside
-                // when it opens again prepares automatically through the cancelled-intention path.
+                // Never relocate: a closed circle only explains itself. Whoever still stands inside (or sits on its
+                // seat) when it opens again prepares automatically through the cancelled-intention path.
                 intent.inside = inside; intent.cancelled = true;
-                if (midroundOpen(player, round)) midround(player, intent, inside);
+                if (midroundOpen(player, round)) midround(player, intent, presence);
                 else {
                     stopJoin(intent);
                     if (inside) hint(player, closedReason(player, round));
@@ -215,10 +266,13 @@ public final class HumanEntry {
                             });
                 }
                 // Being ready speaks through the entry sound and particles and the countdown bar; the sign says
-                // that leaving cancels. Only the brief registration gets words.
-                if (inside && (intent.pending || !ready)) hint(player, "正在准备……");
+                // that leaving cancels. Only the brief registration gets words, and a seat, whose way out is not
+                // walking: how to get up, which cancels, in the same line.
+                var seat = seat(presence);
+                if (seat != null) hint(player, (intent.pending || !ready ? "正在准备……" : "已准备") + " · " + SeatPlacement.leave(seat) + "会取消准备");
+                else if (inside && (intent.pending || !ready)) hint(player, "正在准备……");
                 else if (inside) clearHint(player);
-                else guide(player, round, "assembly", "走进集结区准备开局");
+                else guide(player, round, "assembly", approach(lobby) + "准备开局");
             }
         }
     }
@@ -236,18 +290,33 @@ public final class HumanEntry {
     /** An operation tip near the circle, taught once per player and round; the circle's sign repeats it afterwards. */
     private void guide(ServerPlayer player, RoundSnapshot round, String tip, String message) {
         var router = LobbyInteractions.get(server).orElse(null); if (router == null) return;
-        var circle = LobbyWorld.open(server).landing(Landing.RESTORE_READY).map(LobbyWorld::position).orElse(null);
+        var lobby = LobbyWorld.open(server);
+        // A circle of seats alone is taught near its nearest seat.
+        var circle = lobby.landing(Landing.RESTORE_READY).map(LobbyWorld::position).or(() -> lobby.plan().seats(LobbyFunction.ASSEMBLY).stream()
+                .map(s -> LobbyWorld.position(s.anchor())).min(Comparator.comparingDouble(p -> p.distanceToSqr(player.position())))).orElse(null);
         if (circle == null || player.position().distanceToSqr(circle) > GUIDE_RANGE_SQR) return;
         if (dev.hardrush.notice.Notices.firstInRound(player, round.roundId(), tip))
             router.hints(player).offer("assembly", LobbyHints.Priority.FACILITY, message, System.nanoTime() / 1_000_000 + GUIDE_MILLIS);
     }
     /** Why standing in the circle does nothing right now; only shown to someone inside it. */
     private String closedReason(ServerPlayer player, RoundSnapshot round) {
+        var ineligible = ineligibleReason(player, round);
+        return ineligible != null ? ineligible : phaseReason(player, round);
+    }
+    /**
+     * Why the player may not use the circle at all this round, whatever the phase; null when nothing about the player
+     * stands in the way. Such a player may not take an assembly seat either ({@link #seatRefusal}).
+     */
+    private static String ineligibleReason(ServerPlayer player, RoundSnapshot round) {
         var participant = round.participants().get(player.getUUID());
         // A dead human has not necessarily picked a role yet: never call them a monster here.
         if (participant != null && participant.role().isMonster()) return "阵亡后不能从这里加入 · 去庭院或祭坛";
         if (participant != null && participant.role() == ParticipantRole.WITHDRAWN) return "你已退出本轮，下一轮再来";
         if (participant != null && participant.role() == ParticipantRole.DISQUALIFIED) return "你已被取消本轮资格，下一轮再来";
+        return null;
+    }
+    /** Why the circle is closed right now for a player nothing else keeps out: only explained, its seats stay open. */
+    private String phaseReason(ServerPlayer player, RoundSnapshot round) {
         if (session.state() != RoundSession.State.OPEN || round.phase() == RoundPhase.RECOVERY_REQUIRED) return "比赛已暂停，集结区关闭";
         if (session.recoveringCountdown()) return RESTART_WAIT;
         return switch (round.phase()) {
@@ -268,15 +337,21 @@ public final class HumanEntry {
         var round = s.session.snapshot().orElse(null);
         return round != null && s.verified(player) && s.midroundOpen(player, round);
     }
-    /** Like a Nether portal: stand the vanilla default delay inside, leave to cancel. Submitted requests are final. */
-    private void midround(ServerPlayer player, Intent intent, boolean inside) {
-        if (!inside) {
+    /** Like a Nether portal: stand (or sit) the vanilla default delay inside, leave to cancel. Submitted requests are final. */
+    private void midround(ServerPlayer player, Intent intent, Optional<Presence> presence) {
+        var seat = seat(presence);
+        var leave = seat == null ? "走出集结区" : SeatPlacement.leave(seat);
+        if (presence.isEmpty()) {
             stopJoin(intent); intent.joinSpent = false;
             var round = session.snapshot().orElse(null);
-            if (round != null) guide(player, round, "midround", "在集结区站 " + dev.hardrush.notice.Notices.key(MIDROUND_DWELL_TICKS / 20) + " 秒中途加入");
+            if (round != null) guide(player, round, "midround", approach(LobbyWorld.open(server)) + " "
+                    + dev.hardrush.notice.Notices.key(MIDROUND_DWELL_TICKS / 20) + " 秒中途加入");
             return;
         }
-        if (intent.joinSpent) { hint(player, joining.contains(player.getUUID()) ? "正在加入……" : "走出集结区再进来，重新开始加入"); return; }
+        if (intent.joinSpent) {
+            hint(player, joining.contains(player.getUUID()) ? "正在加入……" : seat == null ? "走出集结区再进来，重新开始加入" : leave + "再回来，重新开始加入");
+            return;
+        }
         if (intent.joinBar == null) {
             intent.joinBar = new net.minecraft.server.level.ServerBossEvent(UUID.randomUUID(), Component.empty(),
                     net.minecraft.world.BossEvent.BossBarColor.PURPLE, net.minecraft.world.BossEvent.BossBarOverlay.PROGRESS);
@@ -293,11 +368,14 @@ public final class HumanEntry {
         intent.joinBar.setProgress(Math.max(0, 1 - (float)intent.dwell / MIDROUND_DWELL_TICKS));
         if (intent.dwell % 4 == 0) player.level().sendParticles(net.minecraft.core.particles.ParticleTypes.PORTAL,
                 player.getX(), player.getY() + .8, player.getZ(), 6, .4, .6, .4, .3);
-        if (intent.dwell < MIDROUND_DWELL_TICKS) { hint(player, "继续站着 · 走出集结区取消"); return; }
+        if (intent.dwell < MIDROUND_DWELL_TICKS) {
+            hint(player, (seat == null ? "继续站着" : SeatPlacement.stay(seat)) + " · " + leave + "取消");
+            return;
+        }
         // Late lives land far from spawn; hold the portal open until a prepared landing is claimed.
         if (!dev.hardrush.world.FarLandings.reserve(server, player.getUUID())) {
             intent.joinBar.setName(dev.hardrush.notice.Notices.bar("正在寻找落点……"));
-            hint(player, "正在寻找落点 · 走出集结区取消"); return;
+            hint(player, "正在寻找落点 · " + leave + "取消"); return;
         }
         stopJoin(intent); intent.joinSpent = true;
         if (!joining.add(player.getUUID())) return;
@@ -316,6 +394,19 @@ public final class HumanEntry {
         var s = SERVICES.get(player.level().getServer()); if (s == null) return false;
         var intent = s.intents.get(player.getUUID());
         return intent != null && intent.player == player && intent.dwell > 0;
+    }
+    /** The assembly seat a presence occupies, or null when it stands in a zone or is absent. */
+    private static Seat seat(Optional<Presence> presence) {
+        return presence.orElse(null) instanceof Presence.OnSeat on ? on.seat() : null;
+    }
+    /** What a player does to be at the assembly, by what it has: 走进集结区, 坐上集结区的席位, 走进集结区或躺上席位… */
+    private static String approach(LobbyWorld lobby) {
+        var plan = lobby.plan();
+        var seats = plan.seats(LobbyFunction.ASSEMBLY);
+        boolean rides = seats.stream().anyMatch(s -> s.kind() == Seat.Kind.RIDE), beds = seats.stream().anyMatch(s -> s.kind() == Seat.Kind.BED);
+        var take = rides && beds ? "坐上或躺上" : rides ? "坐上" : beds ? "躺上" : null;
+        if (take == null) return "走进集结区";
+        return plan.zones(LobbyFunction.ASSEMBLY).isEmpty() ? take + "集结区的席位" : "走进集结区或" + take + "席位";
     }
     private static void stopJoin(Intent intent) {
         intent.dwell = 0;

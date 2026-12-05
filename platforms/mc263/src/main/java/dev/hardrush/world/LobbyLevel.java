@@ -114,13 +114,16 @@ public class LobbyLevel extends RuntimeLevel implements IndependentWorldEnvironm
 
     /**
      * ServerLevel's constructor binds the day and moon timelines and the spawn flags to Fantasy's placeholder clock and
-     * rules, before this level has its own.
+     * rules, before this level has its own. The camp's beds follow their own rule while this is the camp
+     * ({@link CampSleep#layer}).
      */
     // TODO: [Refactor] Same as RoundRuntimeLevel.followRound: depends on what 26.3's ServerLevel constructor reads from
     // clockManager() and getGameRules(). After a Minecraft or Fantasy upgrade check those reads again.
     @SuppressWarnings("deprecation")
     private void followOwnEnvironment() {
-        setEnvironmentAttributes(EnvironmentAttributeSystem.builder().addDefaultLayers(this).build());
+        var environment = EnvironmentAttributeSystem.builder().addDefaultLayers(this);
+        CampSleep.layer(environment, this);
+        setEnvironmentAttributes(environment.build());
         updateSkyBrightness();
         setSpawnSettings(isSpawningMonsters());
     }

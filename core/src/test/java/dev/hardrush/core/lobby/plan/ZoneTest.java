@@ -58,6 +58,28 @@ class ZoneTest {
         assertEquals(new Point(0.5, 65, 0.5, 0), square(64).center());
         assertThrows(IllegalStateException.class, () -> new Zone.Floor(Set.of()).center());
     }
+    /** Issue #162: a scattered floor's centre can hang over an aisle; its anchor stands on one of its own cells. */
+    @Test void anchorsStandOnTheZoneItself() {
+        assertEquals(square(64).center(), square(64).anchor(), "A solid floor's centre is its own cell");
+        // Two rows on different layers with a gap between them: the centre (0.5, 65.5, 0.5) is over the gap.
+        var rows = new HashSet<Cell>();
+        for (int x = -1; x <= 1; x++) { rows.add(new Cell(x, 64, -2)); rows.add(new Cell(x, 65, 2)); }
+        var floor = new Zone.Floor(rows);
+        assertEquals(new Point(0.5, 65.5, 0.5, 0), floor.center());
+        assertFalse(floor.contains(0.5, 65.5, 0.5, false), "The centre is not on the floor");
+        // Both middle cells are equally near; the lower one wins.
+        assertEquals(new Point(0.5, 65, -1.5, 0), floor.anchor());
+        assertTrue(floor.contains(floor.anchor().x(), floor.anchor().y(), floor.anchor().z(), false));
+        // A ring around a hole.
+        var ring = new HashSet<Cell>();
+        for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) if (Math.abs(x) == 2 || Math.abs(z) == 2) ring.add(new Cell(x, 64, z));
+        var anchor = new Zone.Floor(ring).anchor();
+        assertTrue(new Zone.Floor(ring).contains(anchor.x(), anchor.y(), anchor.z(), false), anchor.toString());
+        assertEquals(new Point(0.5, 65, -1.5, 0), anchor, "Nearest the hole's centre, lowest z first");
+        var volume = Zone.box(new Cell(10, 64, 20), 2, 3, 1);
+        assertEquals(volume.center(), volume.anchor());
+        assertThrows(IllegalStateException.class, () -> new Zone.Floor(Set.of()).anchor());
+    }
     @Test void overlaps() {
         var a = square(64);
         assertTrue(a.overlaps(new Zone.Floor(Set.of(new Cell(1, 66, 1)))));

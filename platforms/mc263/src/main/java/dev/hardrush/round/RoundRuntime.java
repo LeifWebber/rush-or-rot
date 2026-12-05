@@ -1054,7 +1054,7 @@ public final class RoundRuntime {
             }
             if (profiles.manages(player)) profiles.returnFromRound(player);
             else if (worlds != null && RoundWorldBundle.sameRound(worlds.level(Level.OVERWORLD), player.level())) {
-                player.stopRiding(); player.ejectPassengers(); player.closeContainer();
+                PlayerProfiles.standUp(player); player.closeContainer();
                 var lobby = LobbyWorld.open(server);
                 var spawn = lobby.ready() ? lobby.scatteredLanding(dev.hardrush.core.lobby.plan.Landing.CENTRAL).position() : lobby.holdingSpawn();
                 player.teleportTo(lobby.holdingLevel(), spawn.x, spawn.y, spawn.z,

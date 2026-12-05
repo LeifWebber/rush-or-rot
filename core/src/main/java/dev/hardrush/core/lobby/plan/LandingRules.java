@@ -10,8 +10,10 @@ public final class LandingRules {
     static final int LAYER_REACH = 2;
 
     /**
-     * The exact landings for {@code purpose}. Restore landings stand in the assembly zones nearest each zone's centre,
-     * nearest first: on a floor zone's cells, or on any layer of a volume (feet from its bottom up).
+     * The exact landings for {@code purpose}. Restore landings stand in the assembly zones nearest each zone's centre:
+     * on a floor zone's cells, or on any layer of a volume (feet from its bottom up). Points whose 3×3 surroundings lie
+     * wholly in the assembly (where {@link #scatterAllowed} may spread arrivals) come first, nearest first; the rest
+     * follow, so a scattered floor without such a spot (stepped rows, a lone ring) still lands on its own cells.
      */
     public static List<Point> candidates(LobbyPlan plan, Landing purpose) {
         return switch (purpose) {
@@ -23,38 +25,50 @@ public final class LandingRules {
         };
     }
 
-    private record Ranked(Point point, double distance) {
-        static final Comparator<Ranked> ORDER = Comparator.comparingDouble(Ranked::distance).thenComparingDouble((Ranked r) -> r.point().y())
-                .thenComparingDouble(r -> r.point().z()).thenComparingDouble(r -> r.point().x());
-        static Ranked of(Point stand, Point center) {
+    private record Ranked(Point point, boolean wholly, double distance) {
+        static final Comparator<Ranked> ORDER = Comparator.comparing((Ranked r) -> !r.wholly()).thenComparingDouble(Ranked::distance)
+                .thenComparingDouble((Ranked r) -> r.point().y()).thenComparingDouble(r -> r.point().z()).thenComparingDouble(r -> r.point().x());
+        static Ranked of(LobbyPlan plan, Point stand, Point center) {
             double dx = stand.x() - center.x(), dy = stand.y() - center.y(), dz = stand.z() - center.z();
-            return new Ranked(stand, Math.sqrt(dx * dx + dy * dy + dz * dz));
+            var feet = stand.cell();
+            return new Ranked(stand, whollyInAssembly(plan, feet.x(), feet.y(), feet.z()), Math.sqrt(dx * dx + dy * dy + dz * dz));
         }
     }
 
+    /** The live lobby asks for restore landings every tick; plans are immutable, so the last one's answer is kept. */
+    private record Cached(LobbyPlan plan, List<Point> points) {}
+    private static volatile Cached lastRestore;
+
     private static List<Point> restoreCandidates(LobbyPlan plan) {
+        var cached = lastRestore;
+        if (cached != null && cached.plan() == plan) return cached.points();
         var ranked = new ArrayList<Ranked>();
         for (var zone : plan.zones(LobbyFunction.ASSEMBLY)) {
             switch (zone) {
                 case Zone.Floor floor when !floor.isEmpty() -> {
                     var center = floor.center();
-                    for (var c : floor.floor()) ranked.add(Ranked.of(new Point(c.x() + .5, c.y() + 1, c.z() + .5, 0), center));
+                    for (var c : floor.floor()) ranked.add(Ranked.of(plan, Zone.Floor.standing(c), center));
                 }
-                case Zone.Volume volume -> ranked.addAll(nearest(volume));
+                case Zone.Volume volume -> ranked.addAll(nearest(plan, volume));
                 default -> {}
             }
         }
         // Ties break by position so the order never depends on set iteration.
         ranked.sort(Ranked.ORDER);
-        return ranked.stream().limit(RESTORE_CANDIDATES).map(Ranked::point).toList();
+        var points = ranked.stream().limit(RESTORE_CANDIDATES).map(Ranked::point).toList();
+        lastRestore = new Cached(plan, points);
+        return points;
     }
+
+    private static final Comparator<Ranked> BY_DISTANCE = Comparator.comparingDouble(Ranked::distance)
+            .thenComparingDouble((Ranked r) -> r.point().y()).thenComparingDouble(r -> r.point().z()).thenComparingDouble(r -> r.point().x());
 
     /**
      * The {@link #RESTORE_CANDIDATES} standing points of {@code volume} nearest its centre, without enumerating a box
      * that may hold a million columns: grows a cube around the centre until it holds enough points no farther than
      * its half-width, since every point that near lies inside the cube.
      */
-    private static List<Ranked> nearest(Zone.Volume volume) {
+    private static List<Ranked> nearest(LobbyPlan plan, Zone.Volume volume) {
         var box = volume.box();
         var center = volume.center();
         int cx = (int) Math.floor(center.x()), cz = (int) Math.floor(center.z());
@@ -65,11 +79,11 @@ public final class LandingRules {
             for (int y = box.min().y(); y <= Math.min(box.max().y(), box.min().y() + r); y++)
                 for (int z = Math.max(box.min().z(), cz - r - 1); z <= Math.min(box.max().z(), cz + r); z++)
                     for (int x = Math.max(box.min().x(), cx - r - 1); x <= Math.min(box.max().x(), cx + r); x++) {
-                        var ranked = Ranked.of(new Point(x + .5, y, z + .5, 0), center);
+                        var ranked = Ranked.of(plan, new Point(x + .5, y, z + .5, 0), center);
                         if (whole || ranked.distance() <= r) found.add(ranked);
                     }
             if (found.size() >= RESTORE_CANDIDATES || whole) {
-                found.sort(Ranked.ORDER);
+                found.sort(BY_DISTANCE);
                 return found.subList(0, Math.min(RESTORE_CANDIDATES, found.size()));
             }
         }
@@ -77,7 +91,7 @@ public final class LandingRules {
 
     /**
      * Whether a scatter around {@code chosen} may stand a {@code purpose} arrival in block {@code (x, y, z)}
-     * (the feet block). Every purpose keeps clear of facilities, target slots, podiums, archive stands and the altar plinth; only the
+     * (the feet block). Every purpose keeps clear of facilities, seats, target slots, podiums, archive stands and the altar plinth; only the
      * restore landing may enter the assembly zone (and then wholly inside it), so an arrival never prepares
      * or cancels by accident.
      */
@@ -89,10 +103,14 @@ public final class LandingRules {
             if (near(t.anchor().cell(), x, y, z, 1)) return false;
         }
         for (var m : plan.models()) if (near(m.point().cell(), x, y, z, 1)) return false;
+        // A seat's block and its neighbours (a bed's other half among them): nobody lands on a seat or blocks the way to it.
+        for (var seat : plan.allSeats()) if (near(seat.cell(), x, y, z, 1)) return false;
         for (var standing : List.of(LobbyFunction.DISPLAY_SLOT, LobbyFunction.PODIUM, LobbyFunction.ARCHIVE_SLOT))
             for (var p : plan.points(standing)) if (near(p.cell(), x, y, z, 1)) return false;
         for (var zone : plan.zones(LobbyFunction.ALTAR_PAD))
             if (zone instanceof Zone.Floor floor && floor.floor().stream().anyMatch(c -> near(c, x, y, z, 2))) return false;
+        // An altar of seats (a bed of rebirth, say) keeps the same room around it as a pad.
+        for (var seat : plan.seats(LobbyFunction.ALTAR_PAD)) if (near(seat.cell(), x, y, z, 2)) return false;
         if (purpose != Landing.RESTORE_READY && !clearOfAssembly(plan, x, y, z)) return false;
         return switch (purpose) {
             case CENTRAL -> !inZone(plan, LobbyFunction.COURTYARD, x, y, z);

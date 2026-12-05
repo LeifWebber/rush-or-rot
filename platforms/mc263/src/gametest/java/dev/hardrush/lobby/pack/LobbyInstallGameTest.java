@@ -136,7 +136,7 @@ public final class LobbyInstallGameTest {
             // Without its courtyard landing: a function with no stand-in, so this must fail acceptance.
             var points = new EnumMap<>(plan.points());
             points.remove(LobbyFunction.LANDING_MONSTER);
-            var withoutLanding = new LobbyPlan(plan.bounds(), plan.triggers(), plan.models(), points, plan.zones(), plan.altarLights(), plan.texts());
+            var withoutLanding = new LobbyPlan(plan.bounds(), plan.triggers(), plan.models(), points, plan.zones(), plan.altarLights(), plan.texts(), plan.seats());
             broken = directory.resolve("packs/broken.hrlobby");
             PackFile.write(broken, contents.manifest(), withoutLanding, contents.tiles());
         } catch (IOException | PackException e) {
@@ -215,7 +215,7 @@ public final class LobbyInstallGameTest {
             var plan = contents.plan();
             var reduced = new LobbyPlan(plan.bounds(), plan.triggers().stream().filter(t -> !missing.contains(t.function())).toList(),
                     plan.models().stream().filter(m -> !missing.contains(m.function())).toList(), plan.points(), plan.zones(),
-                    plan.altarLights(), plan.texts());
+                    plan.altarLights(), plan.texts(), plan.seats());
             partial = directory.resolve("packs/partial.hrlobby");
             PackFile.write(partial, contents.manifest(), reduced, contents.tiles());
         } catch (IOException | PackException e) {
@@ -332,7 +332,7 @@ public final class LobbyInstallGameTest {
             tiles.put(tileKey, tile);
             var triggers = new ArrayList<>(plan.triggers().stream().filter(t -> t.function() != LobbyFunction.RULES).toList());
             triggers.add(new Trigger(LobbyFunction.RULES, null, null, anchor));
-            var villagerRules = new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), plan.texts());
+            var villagerRules = new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), plan.texts(), plan.seats());
             pack = directory.resolve("packs/villager.hrlobby");
             PackFile.write(pack, contents.manifest(), villagerRules, tiles);
         } catch (IOException | PackException e) {

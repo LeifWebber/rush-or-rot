@@ -18,6 +18,7 @@ class LobbyPlanTest {
         final Map<LobbyFunction, List<Zone>> zones = new EnumMap<>(LobbyFunction.class);
         final List<Cell> altarLights = new ArrayList<>();
         final List<TextSlot> texts = new ArrayList<>();
+        final Map<LobbyFunction, List<Seat>> seats = new EnumMap<>(LobbyFunction.class);
 
         Draft() {
             zone(ASSEMBLY, Zone.box(new Cell(0, 64, -16), 3, 2, 3));
@@ -37,7 +38,7 @@ class LobbyPlanTest {
             var cell = new Cell(x, 65, 1);
             triggers.add(new Trigger(f, cell, id, new Point(x + .5, 65, 1.5, 0)));
         }
-        LobbyPlan build() { return new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts); }
+        LobbyPlan build() { return new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats); }
         List<Problem> problems() { return LobbyPlanValidator.validate(build(), 256); }
     }
 
@@ -97,6 +98,98 @@ class LobbyPlanTest {
         assertTrue(problems.stream().allMatch(p -> p.severity() == Severity.ERROR));
         assertTrue(problems.stream().anyMatch(p -> p.message().equals("缺少【战绩】：至少需要 1 个，现在 0 个")));
         assertEquals(List.of(HISTORY), LobbyPlanValidator.missingWithFallback(problems));
+    }
+    @Test void seatsCountTowardTheAssemblyAndItsCapacity() {
+        var draft = new Draft();
+        draft.zones.remove(ASSEMBLY);
+        var missing = draft.problems();
+        assertEquals(List.of(ProblemKind.MISSING), kinds(missing));
+        assertEquals("缺少【集结区】：放一个集结区区域或绑定一个席位", missing.getFirst().message(), "A function of several forms names each way to bind it");
+        draft.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(3.5, 65, 3.5, 0), 2), new Seat.Ride(new Point(5.5, 65, 3.5, 0), 1),
+                new Seat.Bed(new Cell(7, 65, 3))));
+        var plan = draft.build();
+        assertEquals(3, plan.count(ASSEMBLY));
+        assertEquals(4, plan.seatCapacity(ASSEMBLY), "A plain boat seats two");
+        var problems = draft.problems();
+        assertEquals(List.of(ProblemKind.CAPACITY), kinds(problems), "Only seats: publishable, with a reminder");
+        assertEquals(Severity.WARNING, problems.getFirst().severity());
+        assertEquals("【集结区】只有 4 个席位，最多 4 人能准备", problems.getFirst().message());
+        draft.zone(ASSEMBLY, Zone.box(new Cell(0, 64, -16), 3, 2, 3));
+        assertEquals(List.of(), draft.problems(), "Seats beside a zone hold no limit");
+    }
+    @Test void anAltarOfSeatsAloneIsComplete() {
+        var draft = new Draft();
+        draft.zones.remove(ALTAR_PAD);
+        var missing = draft.problems();
+        assertEquals(List.of(ProblemKind.MISSING), kinds(missing));
+        assertEquals("缺少【祭坛踏板】：放一个祭坛踏板区域或绑定一个席位", missing.getFirst().message());
+        var bed = new Seat.Bed(new Cell(20, 64, -15));
+        draft.seats.put(ALTAR_PAD, List.of(bed));
+        var plan = draft.build();
+        assertEquals(1, plan.count(ALTAR_PAD));
+        assertEquals(List.of(), draft.problems(), "One bed of rebirth is an altar, with no 'at most N players' reminder");
+        assertEquals(List.of(bed.anchor()), plan.anchors(ALTAR_PAD));
+        draft.zone(ALTAR_PAD, new Zone.Floor(Set.of(new Cell(30, 64, -15))));
+        assertEquals(List.of(new Point(30.5, 65, -14.5, 0), bed.anchor()), draft.build().anchors(ALTAR_PAD), "Pads first, then seats");
+        assertEquals(new Presence.InZone(draft.build().zones(ALTAR_PAD).getFirst()).anchor(), new Point(30.5, 65, -14.5, 0));
+    }
+    @Test void seatsOfTheAssemblyAndTheAltarStayOutOfEachOthersZones() {
+        var draft = new Draft();
+        draft.seats.put(ALTAR_PAD, List.of(new Seat.Bed(new Cell(0, 64, -16))));
+        var problems = draft.problems();
+        assertEquals(List.of(ProblemKind.ZONE), kinds(problems));
+        assertEquals(ALTAR_PAD, problems.getFirst().function());
+        assertEquals("【祭坛踏板】的席位在【集结区】里，坐上或躺上去会同时触发两边", problems.getFirst().message());
+        var cushion = new Draft();
+        cushion.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(20.5, 65, -14.5, 0), 1)));
+        assertEquals(List.of(ProblemKind.ZONE), kinds(cushion.problems()), "An assembly cushion on the altar pad");
+        var apart = new Draft();
+        apart.seats.put(ALTAR_PAD, List.of(new Seat.Ride(new Point(10.5, 65, 10.5, 0), 1)));
+        apart.seats.put(ASSEMBLY, List.of(new Seat.Bed(new Cell(-5, 64, 5))));
+        assertEquals(List.of(), apart.problems());
+    }
+    @Test void seatsStayInBoundsAndABedIsOneSeat() {
+        var draft = new Draft();
+        draft.seats.put(ASSEMBLY, List.of(new Seat.Bed(new Cell(60, 65, 0))));
+        assertEquals(List.of(ProblemKind.BOUNDS), kinds(draft.problems()));
+        var twice = new Draft();
+        twice.seats.put(ASSEMBLY, List.of(new Seat.Bed(new Cell(7, 65, 3)), new Seat.Bed(new Cell(7, 65, 3))));
+        assertThrows(IllegalArgumentException.class, twice::build);
+        var wrong = new Draft();
+        wrong.seats.put(COURTYARD, List.of(new Seat.Bed(new Cell(7, 65, 3))));
+        assertThrows(IllegalArgumentException.class, wrong::build, "The courtyard takes no seats");
+        assertThrows(IllegalArgumentException.class, () -> new Seat.Ride(new Point(0, 0, 0, 0), 0));
+        var bed = new Seat.Bed(new Cell(7, 65, 3));
+        assertEquals(new Cell(7, 65, 3), bed.cell());
+        assertEquals(1, bed.capacity());
+        assertEquals(Seat.Kind.BED, bed.kind());
+        assertEquals(new Presence.OnSeat(bed).anchor(), bed.anchor());
+    }
+    /** One bed bound to two functions: one sleeper would be at both. Bound twice, the plan itself refuses it. */
+    @Test void aBedOfTwoFunctionsIsRefused() {
+        var both = new Draft();
+        both.seats.put(ASSEMBLY, List.of(new Seat.Bed(new Cell(-5, 64, 5))));
+        both.seats.put(ALTAR_PAD, List.of(new Seat.Bed(new Cell(-5, 64, 5))));
+        assertThrows(IllegalArgumentException.class, both::build);
+    }
+    /** Two ride seats on one spot are one entity counted twice, or one rider at two places; a block apart they are two. */
+    @Test void rideSeatsOnOneSpotAreRefused() {
+        var same = new Draft();
+        same.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(3.5, 65, 3.5, 0), 1), new Seat.Ride(new Point(3.5, 65.005, 3.5, 90), 2)));
+        var problems = same.problems();
+        assertEquals(List.of(ProblemKind.MARKER), kinds(problems));
+        assertEquals(Severity.ERROR, problems.getFirst().severity());
+        assertEquals(new Cell(3, 65, 3), problems.getFirst().where());
+        var across = new Draft();
+        across.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(-5.5, 64, 5.5, 0), 1)));
+        across.seats.put(ALTAR_PAD, List.of(new Seat.Ride(new Point(-5.5, 64, 5.5, 0), 1)));
+        var crossed = across.problems();
+        assertTrue(crossed.stream().anyMatch(p -> p.kind() == ProblemKind.MARKER && p.severity() == Severity.ERROR
+                && p.message().contains("【集结区】和【祭坛踏板】的席位重合")), crossed.toString());
+        var row = new Draft();
+        row.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(3.5, 65, 3.5, 0), 1), new Seat.Ride(new Point(4.5, 65, 3.5, 0), 1),
+                new Seat.Ride(new Point(5.5, 65, 3.5, 0), 1)));
+        assertEquals(List.of(), row.problems().stream().filter(p -> p.kind() == ProblemKind.MARKER).toList(), "A row of cushions is fine");
     }
     @Test void countsOutsideTheRange() {
         var draft = new Draft();

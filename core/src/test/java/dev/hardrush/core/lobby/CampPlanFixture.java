@@ -68,7 +68,7 @@ public final class CampPlanFixture {
         var lights = List.of(at.cell(21, 2, -15));
         var status = new TextSlot(LobbyFunction.STATUS, at.cell(4, 0, 1), at.point(4, 1, 0));
         var archiveTitle = new TextSlot(LobbyFunction.ARCHIVE_TITLE, at.cell(-19, 0, 8), at.point(-19, 8, 180));
-        return new LobbyPlan(bounds, triggers, models, points, zones, lights, List.of(status, archiveTitle));
+        return new LobbyPlan(bounds, triggers, models, points, zones, lights, List.of(status, archiveTitle), Map.of());
     }
 
     private record Anchor(int x, int y, int z) {

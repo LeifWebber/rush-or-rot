@@ -116,11 +116,12 @@ public final class PlayerFeedback {
             if (dev.hardrush.celebration.CelebrationRuntime.winner(player))
                 hints.offer("celebration", LobbyHints.Priority.FACILITY, "跳进末地传送门即可结束庆祝", now + 300);
             if (lobby.ready() && LobbyWorld.isLobby(player.level()) && PlayerProfiles.verifiedLobbyBody(player)) {
-                nearestFacility(player, lobby.plan()).ifPresent(function -> {
+                nearestFacility(player, lobby.plan()).ifPresent(facility -> {
+                    var function = facility.function();
                     boolean altarReady = function == LobbyFunction.ALTAR_PAD && holdsTotem;
                     String tip = function.id() + (altarReady ? ":totem" : "");
                     if (Notices.firstInRound(player, r.roundId(), "facility:" + tip))
-                        hints.offer("facility", LobbyHints.Priority.FACILITY, facilityTip(function, altarReady), now + FACILITY_TIP_MILLIS);
+                        hints.offer("facility", LobbyHints.Priority.FACILITY, facilityTip(function, altarReady, facility.seat()), now + FACILITY_TIP_MILLIS);
                 });
             }
             HeldItemHints.update(player, hints, now);
@@ -131,29 +132,39 @@ public final class PlayerFeedback {
 
     /** How near a facility a player must come to be taught it. */
     private static final double FACILITY_TIP_RANGE_SQR = 16;
-    /** The nearest facility with a tip within range: trigger anchors, model points, podiums, archive stands and altar centres. */
-    private static java.util.Optional<LobbyFunction> nearestFacility(ServerPlayer player, LobbyPlan plan) {
-        var places = new java.util.ArrayList<java.util.Map.Entry<LobbyFunction, Point>>();
-        plan.triggers().forEach(t -> places.add(java.util.Map.entry(t.function(), t.anchor())));
-        plan.models().forEach(m -> places.add(java.util.Map.entry(m.function(), m.point())));
-        plan.points(LobbyFunction.PODIUM).forEach(p -> places.add(java.util.Map.entry(LobbyFunction.PODIUM, p)));
-        plan.points(LobbyFunction.ARCHIVE_SLOT).forEach(p -> places.add(java.util.Map.entry(LobbyFunction.ARCHIVE_SLOT, p)));
-        plan.zones(LobbyFunction.ALTAR_PAD).forEach(z -> places.add(java.util.Map.entry(LobbyFunction.ALTAR_PAD, z.center())));
-        LobbyFunction nearest = null; double best = FACILITY_TIP_RANGE_SQR;
+    /** A facility near a player: its function, and the seat of it that is nearest (issue #161), or null for any other place. */
+    private record Facility(LobbyFunction function, Point at, dev.hardrush.core.lobby.plan.Seat seat) {}
+    /** The nearest facility with a tip within range: trigger anchors, model points, podiums, archive stands and altar pads and seats. */
+    private static java.util.Optional<Facility> nearestFacility(ServerPlayer player, LobbyPlan plan) {
+        var places = new java.util.ArrayList<Facility>();
+        plan.triggers().forEach(t -> places.add(new Facility(t.function(), t.anchor(), null)));
+        plan.models().forEach(m -> places.add(new Facility(m.function(), m.point(), null)));
+        plan.points(LobbyFunction.PODIUM).forEach(p -> places.add(new Facility(LobbyFunction.PODIUM, p, null)));
+        plan.points(LobbyFunction.ARCHIVE_SLOT).forEach(p -> places.add(new Facility(LobbyFunction.ARCHIVE_SLOT, p, null)));
+        plan.zones(LobbyFunction.ALTAR_PAD).forEach(z -> places.add(new Facility(LobbyFunction.ALTAR_PAD, z.anchor(), null)));
+        plan.seats(LobbyFunction.ALTAR_PAD).forEach(s -> places.add(new Facility(LobbyFunction.ALTAR_PAD, s.anchor(), s)));
+        Facility nearest = null; double best = FACILITY_TIP_RANGE_SQR;
         for (var place : places) {
-            double distance = player.position().distanceToSqr(LobbyWorld.position(place.getValue()));
-            if (distance <= best && facilityTip(place.getKey(), false) != null) { nearest = place.getKey(); best = distance; }
+            double distance = player.position().distanceToSqr(LobbyWorld.position(place.at()));
+            if (distance <= best && facilityTip(place.function(), false, place.seat()) != null) { nearest = place; best = distance; }
         }
         return java.util.Optional.ofNullable(nearest);
     }
 
-    /** What a facility does, taught once per round; signs carry the short form afterwards. Null: no tip. */
-    static String facilityTip(LobbyFunction function, boolean altarReady) {
+    /**
+     * What a facility does, taught once per round; signs carry the short form afterwards. Null: no tip. {@code seat}: the
+     * altar seat taught (a bed or something to sit on), or null for a pad.
+     */
+    static String facilityTip(LobbyFunction function, boolean altarReady, dev.hardrush.core.lobby.plan.Seat seat) {
         return switch (function) {
             case RULES -> "右键阅读规则";
             case HISTORY -> "右键查看历届战绩、领取战报";
-            case ALTAR_PAD -> altarReady ? "站上祭坛 " + Notices.key((RevivalAltar.DWELL_TICKS / 20)) + " 秒，重返人间 · 消耗 " + Notices.key(1) + " 个复生图腾"
-                    : "阵亡后有复生图腾，就能站上祭坛 " + Notices.key((RevivalAltar.DWELL_TICKS / 20)) + " 秒复生";
+            case ALTAR_PAD -> {
+                var take = seat == null ? "站上祭坛" : seat instanceof dev.hardrush.core.lobby.plan.Seat.Bed ? "躺上这张床" : "坐上去";
+                var seconds = Notices.key(RevivalAltar.DWELL_TICKS / 20);
+                yield altarReady ? take + " " + seconds + " 秒，重返人间 · 消耗 " + Notices.key(1) + " 个复生图腾"
+                        : "阵亡后有复生图腾，就能" + take + " " + seconds + " 秒复生";
+            }
             case ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER -> "右键展位选择角色，再右键目标模型追猎";
             case PAGE_PREV, PAGE_NEXT -> "右键翻页 · 只对你自己生效";
             case MERCHANT -> "选好角色后右键女巫，用怪物币买出击增强";
@@ -169,17 +180,21 @@ public final class PlayerFeedback {
     }
 
     /**
+     * Where the altar beam rises for someone at {@code from}: the nearest pad or seat of the altar, by its anchor. A pad's
+     * anchor stands on the pad itself, even when its centre is over a gap; a seat's is its entity's feet or above its
+     * bed's head half (issue #161). Public as a test seam.
+     */
+    public static java.util.Optional<Point> altarBeamBase(LobbyPlan plan, net.minecraft.world.phys.Vec3 from) {
+        return plan.anchors(LobbyFunction.ALTAR_PAD).stream().min(java.util.Comparator.comparingDouble(p -> from.distanceToSqr(LobbyWorld.position(p))));
+    }
+
+    /**
      * A beacon-like column over the altar, sent to the totem holder alone so the whole camp shows where to go.
      * {@code overrideLimiter} lifts vanilla's 32-block particle range to 512 (ServerLevel.sendParticles).
      */
     private static void altarBeam(ServerPlayer player, LobbyWorld lobby) {
         var level = (net.minecraft.server.level.ServerLevel) player.level();
-        // Zone centres stand on the pad, one block above the altar's base.
-        Point pad = null;
-        for (var zone : lobby.plan().zones(LobbyFunction.ALTAR_PAD)) {
-            var center = zone.center();
-            if (pad == null || player.position().distanceToSqr(LobbyWorld.position(center)) < player.position().distanceToSqr(LobbyWorld.position(pad))) pad = center;
-        }
+        var pad = altarBeamBase(lobby.plan(), player.position()).orElse(null);
         if (pad == null) return;
         for (int y = 0; y < BEAM_HEIGHT; y++) {
             level.sendParticles(player, ParticleTypes.END_ROD, true, true, pad.x(), pad.y() + y, pad.z(), 1, .06, .4, .06, 0);

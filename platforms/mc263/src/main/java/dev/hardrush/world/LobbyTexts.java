@@ -58,7 +58,7 @@ final class LobbyTexts {
 
     /** The text function a display's tags bind it to, if any. */
     static Optional<LobbyFunction> function(Set<String> tags) {
-        if (!(MarkerTags.parseTrigger(tags).orElse(null) instanceof MarkerTags.Ok ok)) return Optional.empty();
+        if (!(MarkerTags.parseTrigger(tags, false).orElse(null) instanceof MarkerTags.Ok ok)) return Optional.empty();
         return Optional.of(ok.spec().function()).filter(f -> f == LobbyFunction.STATUS || f == LobbyFunction.CREDITS
                 || f == LobbyFunction.ARCHIVE_TITLE);
     }

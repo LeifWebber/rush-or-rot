@@ -24,18 +24,20 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Lets builders see what markers bind (design 4.5): every {@link #PERIOD} ticks, dust particles sent to each builder
- * alone, for the markers within {@link #RANGE} blocks. Flood zones light their floor, box zones their edges, block
- * markers the outline of their block; markers the light check flagged ({@link WorkshopChecks}) glow red. At most
+ * alone, for the markers within {@link #RANGE} blocks. Flood zones light their floor, box zones their edges (and,
+ * with materials, the floor they pick), block
+ * and seat markers the outline of their block, entities bound by tag (seats, click and text triggers) the outline of
+ * their box; markers the light check flagged ({@link WorkshopChecks}) glow red. At most
  * {@link #BUDGET} particles per builder per round, nearest markers first.
  */
 final class MarkerView {
     static final int PERIOD = 10, RANGE = 32, BUDGET = 400;
-    /** Flood floors are searched again after this many ticks. */
+    /** Floors (floods, boxes with materials) are searched again after this many ticks. */
     static final int FLOOD_REFRESH = 20;
-    private static final int ZONE = 0x55FF55, BLOCK = 0x55CCFF, POINT = 0xFFDD55, PROBLEM = 0xFF3333;
+    private static final int ZONE = 0x55FF55, BLOCK = 0x55CCFF, POINT = 0xFFDD55, SEAT = 0xCC77FF, PROBLEM = 0xFF3333;
 
-    private record Flood(long tick, Cell marker, Set<String> materials, List<Cell> cells) {}
-    private final Map<UUID, Flood> floods = new HashMap<>();
+    private record Floor(long tick, Cell marker, MarkerSpec spec, List<Cell> cells) {}
+    private final Map<UUID, Floor> floors = new HashMap<>();
 
     void tick(Workshop workshop, long tick) {
         if (tick % PERIOD != 0) return;
@@ -46,7 +48,7 @@ final class MarkerView {
             var flagged = workshop.checks().result(draft.id()).map(WorkshopChecks.Result::flagged).orElse(Set.of());
             show(player, draft, flagged, tick, seen);
         }
-        floods.keySet().retainAll(seen);
+        floors.keySet().retainAll(seen);
     }
 
     private void show(ServerPlayer player, Draft draft, Set<Cell> flagged, long tick, Set<UUID> seen) {
@@ -72,12 +74,12 @@ final class MarkerView {
             switch (spec.binding()) {
                 case ZONE -> {
                     color = ZONE;
-                    if (spec.shape() == ZoneShape.FLOOD) {
-                        for (var c : flood(level, area, marker.getUUID(), cell, spec, tick)) points.add(new Vec3(c.x() + .5, c.y() + 1.05, c.z() + .5));
-                    } else edges(Zone.box(cell, spec.boxX(), spec.boxY(), spec.boxZ()).box(), 1, points);
+                    if (spec.shape() == ZoneShape.FLOOD || !spec.materials().isEmpty())
+                        for (var c : floor(level, area, marker.getUUID(), cell, spec, tick)) points.add(new Vec3(c.x() + .5, c.y() + 1.05, c.z() + .5));
+                    if (spec.shape() == ZoneShape.BOX) edges(Zone.box(cell, spec.boxX(), spec.boxY(), spec.boxZ()).box(), 1, points);
                 }
-                case CLICK, BLOCK, TEXT -> {
-                    color = BLOCK;
+                case CLICK, BLOCK, TEXT, SEAT -> {
+                    color = spec.binding() == Binding.SEAT ? SEAT : BLOCK;
                     var pos = MarkerStands.target(level, marker.blockPosition());
                     target = new Cell(pos.getX(), pos.getY(), pos.getZ());
                     edges(new Box(target, target), .25, points);
@@ -91,14 +93,46 @@ final class MarkerView {
             points.sort(Comparator.comparingDouble(p -> p.distanceToSqr(eye)));
             budget -= send(player, color, points, budget);
         }
+        tagged(player, flagged, budget);
     }
 
-    private List<Cell> flood(ServerLevel level, Box area, UUID id, Cell marker, MarkerSpec spec, long tick) {
-        var cached = floods.get(id);
-        if (cached != null && tick - cached.tick < FLOOD_REFRESH && cached.marker.equals(marker) && cached.materials.equals(spec.materials()))
+    /**
+     * Entities bound by their own tag rather than a marker (seat entities, click and text triggers): the outline of their
+     * box, seats in their own colour; a tag the light check cannot read glows red.
+     */
+    private int tagged(ServerPlayer player, Set<Cell> flagged, int budget) {
+        var level = (ServerLevel) player.level();
+        var eye = player.getEyePosition();
+        var entities = level.getEntities((net.minecraft.world.entity.Entity) null, player.getBoundingBox().inflate(RANGE), e -> !MarkerStands.is(e)
+                && !(e instanceof net.minecraft.world.entity.player.Player) && e.entityTags().stream().anyMatch(t -> t.startsWith(MarkerTags.PREFIX)));
+        entities.sort(Comparator.comparingDouble(e -> e.distanceToSqr(eye)));
+        for (var entity : entities) {
+            if (budget <= 0) break;
+            var parsed = MarkerTags.parseTrigger(entity.entityTags(), dev.hardrush.protection.LobbyInteractive.seatType(entity)).orElse(null);
+            int color = !(parsed instanceof MarkerTags.Ok ok) || flagged.contains(new Cell(entity.getBlockX(), entity.getBlockY(), entity.getBlockZ()))
+                    ? PROBLEM : ok.spec().binding() == Binding.SEAT ? SEAT : BLOCK;
+            var points = new ArrayList<Vec3>();
+            outline(entity.getBoundingBox(), .25, points);
+            points.sort(Comparator.comparingDouble(p -> p.distanceToSqr(eye)));
+            budget -= send(player, color, points, budget);
+        }
+        return budget;
+    }
+
+    /** Points along the twelve edges of {@code box}, about {@code step} apart. */
+    static void outline(net.minecraft.world.phys.AABB box, double step, List<Vec3> out) {
+        double[] xs = {box.minX, box.maxX}, ys = {box.minY, box.maxY}, zs = {box.minZ, box.maxZ};
+        for (double x = box.minX; x <= box.maxX + 1e-6; x += step) for (double y : ys) for (double z : zs) out.add(new Vec3(x, y, z));
+        for (double y = box.minY + step; y < box.maxY - 1e-6; y += step) for (double x : xs) for (double z : zs) out.add(new Vec3(x, y, z));
+        for (double z = box.minZ + step; z < box.maxZ - 1e-6; z += step) for (double x : xs) for (double y : ys) out.add(new Vec3(x, y, z));
+    }
+
+    private List<Cell> floor(ServerLevel level, Box area, UUID id, Cell marker, MarkerSpec spec, long tick) {
+        var cached = floors.get(id);
+        if (cached != null && tick - cached.tick < FLOOD_REFRESH && cached.marker.equals(marker) && cached.spec.equals(spec))
             return cached.cells;
-        var cells = List.copyOf(MarkerScan.previewFlood(level, area, marker, spec.materials()).cells());
-        floods.put(id, new Flood(tick, marker, spec.materials(), cells));
+        var cells = List.copyOf(MarkerScan.previewFloor(level, area, marker, spec).cells());
+        floors.put(id, new Floor(tick, marker, spec, cells));
         return cells;
     }
 

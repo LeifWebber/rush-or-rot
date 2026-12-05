@@ -1566,6 +1566,23 @@ public final class LobbyRuntime {
         if (b.committing.contains(id) || b.resumptions.containsKey(id) || b.pending.containsKey(id)) return "正在出击，稍等片刻";
         return null;
     }
+    /**
+     * Why {@code player} may not take an altar seat (issue #161), in the words of {@link #altarRefusal}; null when it may.
+     * A seat is kept only from whoever cannot revive at all this round, whatever the phase: not a monster of the round
+     * (a human, a spectator, a withdrawn or disqualified player) or a monster without a revival totem. Everything else
+     * the altar refuses for is of the moment (a paused match, normal mode, a phase without the challenge, a busy server,
+     * an unsafe spawn, a request in flight): a monster holding a totem may still lie down, and is only told why the rite
+     * does not start, as on a pad, like the assembly's seats for phase reasons (HumanEntry.seatRefusal).
+     */
+    static String altarSeatRefusal(ServerPlayer player) {
+        var b = BINDINGS.get(player.level().getServer());
+        var r = b == null ? null : b.session.snapshot().orElse(null);
+        if (r == null) return null;
+        var p = r.participants().get(player.getUUID());
+        if (p != null && p.role().isMonster() && p.revivalEntitled()) return null;
+        var refusal = altarRefusal(player);
+        return refusal != null ? refusal : "阵亡后才能在祭坛复生";
+    }
     /** Operators get the detail behind the generic altar refusal, at most once per player and round. */
     private static void reportUnsafeSpawn(ServerPlayer player, Binding b) {
         var round = b.session.snapshot().orElse(null);

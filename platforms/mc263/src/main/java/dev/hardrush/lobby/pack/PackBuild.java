@@ -107,12 +107,10 @@ public final class PackBuild implements AutoCloseable {
                 try { maps = PackMapIO.capture(level, tiles.values()); }
                 catch (PackException e) { limit = e.getMessage(); fail(); return; }
                 int sheets = maps == null ? 0 : maps.sheets().size();
-                // Installing sanitizes; packing does not, but says what installing will take out (design 8).
+                // Installing sanitizes; packing does not, but says what installing will take out or empty (design 8).
                 var report = SanitizeReport.EMPTY;
                 for (var tile : tiles.values()) report = report.plus(TileSanitizer.sanitize(tile.copy(), SanitizeMode.INSTALL, sheets));
-                if (!report.removedIds().isEmpty()) sanitized("安装时将被移除：" + String.join("、", report.removedIds()));
-                if (report.clearedContainers() > 0) sanitized("安装时将清空 " + report.clearedContainers() + " 个容器的物品");
-                if (report.strippedTexts() > 0) sanitized("安装时将去掉 " + report.strippedTexts() + " 处文字里的点击命令或选择器");
+                for (var warning : report.installWarnings()) sanitized(warning);
                 try { TileSanitizer.checkTotals(tiles.values()); }
                 catch (PackException e) { limit = e.getMessage(); fail(); return; }
                 // The lobby as its builders see it now (issue 146). The range's chunks are still loaded this tick.

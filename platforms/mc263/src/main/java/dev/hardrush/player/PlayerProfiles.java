@@ -294,8 +294,7 @@ public final class PlayerProfiles implements AutoCloseable {
                 || !dev.hardrush.permission.HardRushPermissions.isWorkshopBuilder(player)) return false;
         closeSuspendedContainer(player);
         player.stopUsingItem();
-        player.stopRiding();
-        player.ejectPassengers();
+        standUp(player);
         // A fresh life enters the round with this very body, items picked up in camp included, so this (not the
         // older suspension) is what leaving must give back.
         var body = capture(player, false);
@@ -351,8 +350,8 @@ public final class PlayerProfiles implements AutoCloseable {
         player.setGameMode(GameType.ADVENTURE);
         closeSuspendedContainer(player);
         player.stopUsingItem();
-        player.stopRiding();
-        player.ejectPassengers();
+        // Out of a draft bed too: the body loaded below must not keep the builder's sleep, nor the bed stay taken.
+        standUp(player);
         // Nothing made in creative may outlive the session, whatever load() does with fields absent from the body.
         clearPossessions(player);
         player.getEnderChestInventory().clearContent();
@@ -390,6 +389,19 @@ public final class PlayerProfiles implements AutoCloseable {
         player.inventoryMenu.sendAllDataToRemote();
     }
 
+    /**
+     * Off whatever the body rides, out of the bed it lies in (the bed is freed) and with nobody riding it: the one way a
+     * body stands up before it is carried somewhere or kept aside. Every path that takes a body out of where it is
+     * (into a round, a draft, the celebration, back to a camp landing) and every snapshot of a camp body
+     * ({@link #capture}) goes through here first, so a body is never moved or sealed sitting on a camp cushion or lying
+     * in a camp bed. Vanilla's teleport would stand it up too, but only during the move, after the snapshot.
+     */
+    public static void standUp(ServerPlayer player) {
+        player.stopRiding();
+        if (player.isSleeping()) player.stopSleepInBed(true, true);
+        player.ejectPassengers();
+    }
+
     private static boolean administrativeBody(PlayerProfiles service, Entry entry, ServerPlayer player) {
         return service != null && !service.closed && entry != null && entry.player == player && entry.connected
                 && entry.ready && entry.diskSafe && entry.problem.isEmpty() && !entry.admitted
@@ -420,6 +432,8 @@ public final class PlayerProfiles implements AutoCloseable {
                 || !verifiedLobbyBody(player)) return false;
         closeSuspendedContainer(player);
         player.stopUsingItem();
+        // The body is left behind as a camera: not sitting on a cushion nor lying in a bed somebody else wants.
+        standUp(player);
         dev.hardrush.lobby.CampHonours.strip(player);
         entry.observing = true;
         player.setGameMode(GameType.SPECTATOR);
@@ -857,8 +871,8 @@ public final class PlayerProfiles implements AutoCloseable {
         players.put(player.getUUID(), entry);
         tagged.hardrush$isolated(true);
         tagged.hardrush$respawnPermitted(false);
-        player.stopRiding();
-        player.ejectPassengers();
+        // A camp body stood up in capture() already; a round body's mount stays in its suspension and is left here.
+        standUp(player);
         if (player.connection == null) {
             // Before login registration there is no native entity membership to move.
             player.setServerLevel(lobby.get());
@@ -888,6 +902,9 @@ public final class PlayerProfiles implements AutoCloseable {
 
     public void onDisconnect(ServerPlayer player) {
         requireMainThread();
+        // Before vanilla saves and removes the body: PlayerList.remove would take a seat ridden by this player alone
+        // along into the player's file and out of the camp, and the camp never gives a sealed body its mount back.
+        if (dev.hardrush.world.LobbyWorld.isLobby(player.level())) standUp(player);
         var entry = players.get(player.getUUID());
         if (entry != null && entry.player == player) {
             entry.connected = false;
@@ -1128,8 +1145,7 @@ public final class PlayerProfiles implements AutoCloseable {
         player.clearFreeze();
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
-        player.stopRiding();
-        player.ejectPassengers();
+        standUp(player);
         player.portalProcess = null;
     }
 
@@ -1570,8 +1586,7 @@ public final class PlayerProfiles implements AutoCloseable {
         requireMainThread();
         leaveDraft(player);
         player.closeContainer();
-        player.stopRiding();
-        player.ejectPassengers();
+        standUp(player);
         player.stopFallFlying();
         for (var pearl : Set.copyOf(player.getEnderPearls())) pearl.discard();
         placeInCelebration(player, end, position, yaw);
@@ -1767,6 +1782,8 @@ public final class PlayerProfiles implements AutoCloseable {
             // The camp's honours never enter a round. A fresh life takes this very body; a resumed one loads a
             // suspension that capture() already took them out of, and still loses whatever the camp body carried.
             dev.hardrush.lobby.CampHonours.strip(player);
+            // Off the camp seat or bed before the resumed body is loaded over it or the fresh one leaves.
+            standUp(player);
             if (!entry.fresh) {
                 var snapshot = entry.resume;
                 if (snapshot == null) throw new IllegalStateException("本轮恢复档案缺失");
@@ -2010,13 +2027,27 @@ public final class PlayerProfiles implements AutoCloseable {
         leaveDraft(player);
         var camp = dev.hardrush.world.LobbyWorld.open(server);
         if (!camp.ready() || !camp.safeLanding(purpose)) throw new IllegalStateException("大厅落点未就绪：" + purpose);
-        var spot = camp.scatteredLanding(purpose); var pos = spot.position();
-        if (!player.teleportTo(camp.holdingLevel(), pos.x, pos.y, pos.z, Set.of(), spot.yaw(), 0, true))
+        var spot = camp.scatteredLanding(purpose);
+        placeInLobby(player, spot.position(), spot.yaw());
+    }
+
+    /**
+     * Native relocation to an exact spot of the live camp, such as beside a seat a player is about to take
+     * ({@code dev.hardrush.lobby.SeatPlacement}); the caller has checked the spot.
+     */
+    public void placeInLobby(ServerPlayer player, Vec3 pos, float yaw) {
+        requireMainThread();
+        leaveDraft(player);
+        var camp = dev.hardrush.world.LobbyWorld.open(server);
+        if (!camp.ready()) throw new IllegalStateException("大厅未就绪");
+        standUp(player);
+        if (!player.teleportTo(camp.holdingLevel(), pos.x, pos.y, pos.z, Set.of(), yaw, 0, true))
             throw new IllegalStateException("大厅落点传送失败");
         player.setDeltaMovement(Vec3.ZERO); player.resetFallDistance(); applyLobbyMode(player);
     }
 
     private void moveToLobby(ServerPlayer player) {
+        standUp(player);
         var position = lobbySpawn.get();
         if (!player.teleportTo(lobby.get(), position.x, position.y, position.z, Set.of(), 180, 0, true)) {
             throw new IllegalStateException("档案隔离到大厅的传送被拒绝");
@@ -2044,9 +2075,12 @@ public final class PlayerProfiles implements AutoCloseable {
     /**
      * Every sealed body passes through here (suspensions, builders, monster and excluded identities, revivals,
      * checkpoints). The camp's honours are stripped off the live body first rather than filtered out of the tag: no
-     * snapshot can hold one, and a body still standing in camp gets them back on the next tick.
+     * snapshot can hold one, and a body still standing in camp gets them back on the next tick. A camp body is stood up
+     * first ({@link #standUp}): no snapshot of it sits on a camp seat or lies in a camp bed. A round body keeps its
+     * mount in the snapshot, as vanilla's own player file does.
      */
     private static CompoundTag capture(ServerPlayer player, boolean fresh) {
+        if (dev.hardrush.world.LobbyWorld.isLobby(player.level())) standUp(player);
         dev.hardrush.lobby.CampHonours.strip(player);
         var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, player.registryAccess());
         player.saveWithoutId(output);
@@ -2145,13 +2179,11 @@ public final class PlayerProfiles implements AutoCloseable {
         player.setNoGravity(false);
         player.setRespawnPosition(null, false);
         player.setLastDeathLocation(Optional.empty());
-        player.stopRiding();
-        player.ejectPassengers();
+        standUp(player);
         player.setShoulderParrotLeft(Optional.empty());
         player.setShoulderParrotRight(Optional.empty());
         player.setCamera(player);
         player.stopUsingItem();
-        player.stopSleeping();
         player.clearSleepingPos();
         player.setPose(Pose.STANDING);
         player.setSprinting(false);

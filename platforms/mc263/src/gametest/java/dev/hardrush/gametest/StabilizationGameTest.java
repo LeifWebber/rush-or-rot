@@ -89,7 +89,7 @@ public final class StabilizationGameTest {
         peers.get(19).login(seq);
         seq.thenExecute(()->{
                     var offline=peers.get(19);test.assertTrue(offline.player.getInventory().isEmpty()&&offline.player.getEnderChestInventory().isEmpty(),"Offline across three rounds never restores old inventory/ender storage");
-                    test.assertFalse(LobbyWorld.open(f.server).inAssembly(offline.player,false),"Returning UUID must actively assemble");
+                    test.assertFalse(LobbyWorld.open(f.server).presence(offline.player, dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, false).isPresent(),"Returning UUID must actively assemble");
                     test.assertTrue(offline.participant()==null||offline.participant().lifeSequence()==0,"Old participant life never enters current round");
                     // Answers to bodies gone meanwhile are dropped; the desk keeps nothing per player to release.
                     state.deskAtOnce();
@@ -181,7 +181,7 @@ public final class StabilizationGameTest {
             test.assertValueEqual(f.round().sequence(),(long)sequence,"Exactly one new round");
             for(var peer:peers)if(peer.current()!=null){
                 peer.player=peer.current();
-                test.assertTrue(LobbyWorld.isLobby(peer.player.level())&&!LobbyWorld.open(f.server).inAssembly(peer.player,false),"New round outside assembly");
+                test.assertTrue(LobbyWorld.isLobby(peer.player.level())&&!LobbyWorld.open(f.server).presence(peer.player, dev.hardrush.core.lobby.plan.LobbyFunction.ASSEMBLY, false).isPresent(),"New round outside assembly");
                 // A past winner's camp honours (#130) are the camp's own elytra and rocket, not a leak.
                 test.assertFalse(peer.player.getInventory().contains(s->(s.is(Items.ECHO_SHARD)||s.is(Items.ELYTRA)||s.is(Items.FIREWORK_ROCKET)||s.is(Items.DIAMOND))
                         &&!dev.hardrush.lobby.CampHonours.is(s)),"No controls/celebration/old inventory leaks");

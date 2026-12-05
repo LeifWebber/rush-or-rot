@@ -39,6 +39,9 @@ public abstract class ProtectionNetworkMixin {
         var vehicle = player.getRootVehicle();
         if (ProtectionRuntime.rejectMove(vehicle, player.level())) {
             ProtectionRuntime.correct(player); ci.cancel();
+        } else if (ProtectionRuntime.protectedEntity(vehicle)) {
+            // A camp boat stays put however its rider paddles.
+            ProtectionRuntime.holdVehicle(player, packet); ci.cancel();
         }
     }
     @Inject(method="handlePlayerAction", at=@At("HEAD"), cancellable=true)
@@ -89,8 +92,7 @@ public abstract class ProtectionNetworkMixin {
     }
     @Inject(method="handleInteract", at=@At("HEAD"), cancellable=true)
     private void entity(ServerboundInteractPacket packet, CallbackInfo ci) {
-        if (mainThread() && LobbyInteractions.consumed(LobbyInteractions.entity(player, packet))) { ci.cancel(); return; }
-        if (mainThread() && (ProtectionRuntime.protectedEntity(player)
+        if (mainThread() && ProtectionRuntime.refuseEntityClick(player, packet, ProtectionRuntime.protectedEntity(player)
                 || ProtectionRuntime.protectedEntity(player.level().getEntity(packet.entityId())))) ci.cancel();
     }
     @Inject(method="handleContainerClick", at=@At("HEAD"), cancellable=true)

@@ -103,10 +103,12 @@ public final class MarkerScan {
         return new Run(level, area, OptionalInt.empty(), true).finish(maxHorizontalSize);
     }
 
-    /** A flood marker's floor as the light check sees it: loaded chunks inside {@code area} only. */
-    public static FloodFill.Result previewFlood(ServerLevel level, Box area, Cell marker, Set<String> materials) {
-        var run = new Run(level, area, OptionalInt.empty(), true);
-        return FloodFill.fill(run::lookup, marker.offset(0, -1, 0), materials, FloodFill.LIMIT);
+    /**
+     * The floor of a flood marker or a box marker with materials at {@code marker}, as the light check sees it: loaded
+     * chunks inside {@code area} only.
+     */
+    public static FloodFill.Result previewFloor(ServerLevel level, Box area, Cell marker, MarkerSpec spec) {
+        return new Run(level, area, OptionalInt.empty(), true).floor(spec, marker);
     }
 
     /** The registry id, such as {@code minecraft:stone}. */
@@ -136,6 +138,9 @@ public final class MarkerScan {
         final Map<LobbyFunction, List<Zone>> zones = new EnumMap<>(LobbyFunction.class);
         final List<Cell> altarLights = new ArrayList<>();
         final List<TextSlot> texts = new ArrayList<>();
+        final Map<LobbyFunction, List<Seat>> seats = new EnumMap<>(LobbyFunction.class);
+        /** Which function each bed seat went to, by head: a bed is one seat, whichever half its marker names. */
+        final Map<Cell, LobbyFunction> beds = new HashMap<>();
         Box bounds;
 
         Run(ServerLevel level, Box area, OptionalInt bottomY, boolean preview) {
@@ -146,7 +151,7 @@ public final class MarkerScan {
         ScanResult finish(int maxHorizontalSize) {
             for (var entity : entities()) entity(entity);
             if (preview) {
-                var plan = new LobbyPlan(bounds == null ? new Box(area.min(), area.min()) : bounds, triggers, models, points, zones, altarLights, texts);
+                var plan = new LobbyPlan(bounds == null ? new Box(area.min(), area.min()) : bounds, triggers, models, points, zones, altarLights, texts, seats);
                 problems.addAll(LobbyPlanValidator.validate(plan, Integer.MAX_VALUE));
                 problems.removeIf(p -> p.kind() == ProblemKind.BOUNDS);
                 return new ScanResult(plan, problems, null);
@@ -155,7 +160,7 @@ public final class MarkerScan {
                 problems.add(Problem.error(ProblemKind.BOUNDS, null, null, "范围内什么都没有：没有方块，也没有标记"));
                 return new ScanResult(null, problems, null);
             }
-            var plan = new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts);
+            var plan = new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats);
             problems.addAll(LobbyPlanValidator.validate(plan, maxHorizontalSize));
             return new ScanResult(plan, problems, bounds);
         }
@@ -209,7 +214,7 @@ public final class MarkerScan {
                 }
                 return;
             }
-            var parsed = MarkerTags.parseTrigger(tags);
+            var parsed = MarkerTags.parseTrigger(tags, dev.hardrush.protection.LobbyInteractive.seatType(entity));
             if (parsed.isEmpty()) {
                 // Decorations installing keeps belong to the content even when they float away from any block.
                 if (TileSanitizer.ALLOWED_ENTITIES.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()))
@@ -226,6 +231,8 @@ public final class MarkerScan {
                     if (!TileSanitizer.ALLOWED_ENTITIES.contains(type))
                         markerError(function, at.cell(), List.of("【" + function.displayName() + "】绑在了 " + type
                                 + " 上，安装时会被移除；请改绑到盔甲架、展示实体或点击范围上"));
+                    else if (ok.spec().binding() == Binding.SEAT)
+                        seats.computeIfAbsent(function, k -> new ArrayList<>()).add(new Seat.Ride(at, dev.hardrush.protection.LobbyInteractive.seatCapacity(entity)));
                     else if (ok.spec().binding() == Binding.CLICK) triggers.add(new Trigger(function, null, null, at));
                     else if (entity instanceof Display.TextDisplay) texts.add(new TextSlot(function, null, at));
                     else markerError(function, at.cell(), List.of("【" + function.displayName() + "】是文字功能，只能绑定在告示牌或 text_display 实体上"));
@@ -245,7 +252,7 @@ public final class MarkerScan {
                     PlanWorldChecks.standing(level, f, at, Severity.WARNING).ifPresent(problems::add);
                     models.add(new Model(f, at));
                 }
-                case CLICK, BLOCK, TEXT -> boundBlock(spec, at);
+                case CLICK, BLOCK, TEXT, SEAT -> boundBlock(spec, at);
                 case ZONE -> zone(spec, at);
             }
         }
@@ -280,38 +287,81 @@ public final class MarkerScan {
                     }
                     texts.add(new TextSlot(f, cell, anchor));
                 }
+                case SEAT -> bed(f, cell, state, at);
                 default -> throw new IllegalStateException(spec.binding().name());
             }
+        }
+
+        /**
+         * A seat marker binds a bed (seat entities carry their function tag instead): one seat per bed, by its head,
+         * whichever half the marker names. The same bed marked again for the same function counts once; for another
+         * function it is an error, since one sleeper cannot be at two places.
+         */
+        void bed(LobbyFunction f, Cell cell, BlockState state, Point at) {
+            if (!dev.hardrush.protection.LobbyInteractive.bed(state)) {
+                problems.add(Problem.error(ProblemKind.BLOCK, f, cell, "【" + f.displayName() + "】的席位标记要放在床上，这里是 " + blockId(state)
+                        + "；坐垫、船和矿车请用绑定杖直接点它们"));
+                return;
+            }
+            var pos = dev.hardrush.protection.LobbyInteractive.bedHead(state, pos(cell));
+            var head = new Cell(pos.getX(), pos.getY(), pos.getZ());
+            var before = beds.putIfAbsent(head, f);
+            if (before == f) return;
+            if (before != null) {
+                problems.add(Problem.error(ProblemKind.MARKER, f, at.cell(), "这张床（" + head.x() + " " + head.y() + " " + head.z() + "）同时绑成了【"
+                        + before.displayName() + "】和【" + f.displayName() + "】的席位，只能留一个"));
+                return;
+            }
+            include(head);
+            seats.computeIfAbsent(f, k -> new ArrayList<>()).add(new Seat.Bed(head));
         }
 
         void zone(MarkerSpec spec, Point at) {
             var f = spec.function();
             var cell = at.cell();
-            switch (spec.shape()) {
-                case FLOOD -> {
-                    var result = FloodFill.fill(this::lookup, cell.offset(0, -1, 0), spec.materials(), FloodFill.LIMIT);
-                    if (result.overflow()) {
-                        problems.add(Problem.error(ProblemKind.ZONE, f, cell, "【" + f.displayName() + "】连片区域超过 " + FloodFill.LIMIT
-                                + " 格，可能连到了大片同材质的地面；换一种地板材质或改用方框区域"));
-                    }
-                    zones.computeIfAbsent(f, k -> new ArrayList<>()).add(new Zone.Floor(result.cells()));
-                }
-                case BOX -> {
-                    var box = Zone.box(cell, spec.boxX(), spec.boxY(), spec.boxZ());
-                    // The box reaches into open air above its floor; that air belongs to the lobby too. Parts outside
-                    // the area stay outside the bounds, so the validator reports them.
-                    var inside = clip(box.box());
-                    if (inside != null) include(inside);
-                    zones.computeIfAbsent(f, k -> new ArrayList<>()).add(box);
-                }
+            if (spec.shape() == ZoneShape.BOX && spec.materials().isEmpty()) {
+                var box = Zone.box(cell, spec.boxX(), spec.boxY(), spec.boxZ());
+                // The box reaches into open air above its floor; that air belongs to the lobby too. Parts outside
+                // the area stay outside the bounds, so the validator reports them.
+                var inside = clip(box.box());
+                if (inside != null) include(inside);
+                zones.computeIfAbsent(f, k -> new ArrayList<>()).add(box);
+                return;
             }
+            var result = floor(spec, cell);
+            if (result.overflow()) {
+                var what = spec.shape() == ZoneShape.FLOOD ? "连片区域超过 " : "方框区域里所选材质的方块超过 ";
+                problems.add(Problem.error(ProblemKind.ZONE, f, cell, "【" + f.displayName() + "】" + what + FloodFill.LIMIT
+                        + " 格，可能连到了大片同材质的地面；换一种地板材质" + (spec.shape() == ZoneShape.FLOOD ? "或改用方框区域" : "或缩小方框")));
+            }
+            zones.computeIfAbsent(f, k -> new ArrayList<>()).add(new Zone.Floor(result.cells()));
+        }
+
+        /** A flood's floor, or the material blocks of a box with materials (the box marker's own cell is the bottom-face centre). */
+        FloodFill.Result floor(MarkerSpec spec, Cell marker) {
+            return switch (spec.shape()) {
+                case FLOOD -> FloodFill.fill(this::lookup, marker.offset(0, -1, 0), spec.materials(), FloodFill.LIMIT);
+                case BOX -> {
+                    // Blocks, not ids: a box may hold a million cells, so no id string per cell.
+                    var blocks = new HashSet<net.minecraft.world.level.block.Block>();
+                    for (var id : spec.materials())
+                        BuiltInRegistries.BLOCK.getOptional(net.minecraft.resources.Identifier.parse(id)).ifPresent(blocks::add);
+                    var pos = new BlockPos.MutableBlockPos();
+                    yield BoxFloor.select(Zone.box(marker, spec.boxX(), spec.boxY(), spec.boxZ()).box(),
+                            (x, y, z) -> loaded(x, y, z) && blocks.contains(level.getBlockState(pos.set(x, y, z)).getBlock()), FloodFill.LIMIT);
+                }
+            };
         }
 
         /** Air outside the area, so a flood never leaves what the caller loaded. */
         String lookup(int x, int y, int z) {
-            if (!area.contains(new Cell(x, y, z))) return BlockLookup.AIR;
-            if (preview && level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null) return BlockLookup.AIR;
+            if (!loaded(x, y, z)) return BlockLookup.AIR;
             return blockId(level.getBlockState(new BlockPos(x, y, z)));
+        }
+        /** Inside the area and, for the light check, in a loaded chunk; anything else reads as air. */
+        boolean loaded(int x, int y, int z) {
+            if (!area.contains(new Cell(x, y, z))) return false;
+            return !preview || level.getChunkSource().getChunkNow(x >> 4, z >> 4) != null;
         }
 
         void markerError(LobbyFunction f, Cell where, List<String> errors) {

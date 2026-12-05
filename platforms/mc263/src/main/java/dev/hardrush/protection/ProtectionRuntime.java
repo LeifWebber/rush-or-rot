@@ -2,6 +2,11 @@ package dev.hardrush.protection;
 
 import dev.hardrush.player.PlayerProfiles;
 import java.util.*;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ClientboundMoveVehiclePacket;
+import net.minecraft.network.protocol.game.ServerboundInteractPacket;
+import net.minecraft.network.protocol.game.ServerboundMoveVehiclePacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,12 +30,15 @@ public final class ProtectionRuntime {
     /** Re-entrant depth of {@link #ownedWrite} per level; only touched on the server thread. */
     private static final Map<ServerLevel, Integer> OWNED_WRITES = new IdentityHashMap<>();
     private static final Map<ServerPlayer, Long> SPECTATOR_FEEDBACK = new WeakHashMap<>();
+    /** The last click whose seat refusal each player was told about, so the second guard asking stays silent. */
+    private static final Map<ServerPlayer, Object> SEAT_REFUSALS = new WeakHashMap<>();
     private ProtectionRuntime() {}
 
     public static void configure(MinecraftServer server, Access access) {
         BINDINGS.put(server, Objects.requireNonNull(access));
     }
-    public static void unconfigure(MinecraftServer server) { BINDINGS.remove(server); }
+    /** Unbinds the server's protection, and with it every seat rule still registered there ({@link SeatAccess}). */
+    public static void unconfigure(MinecraftServer server) { BINDINGS.remove(server); SeatAccess.close(server); }
 
     public static boolean protectedLevel(ServerLevel level) {
         var access = BINDINGS.get(level.getServer());
@@ -69,10 +77,64 @@ public final class ProtectionRuntime {
                 && (protectedEntity(target) || protectedEntity(source)
                     || source instanceof ProtectionOriginHolder holder && holder.hardrush$protectedOrigin());
     }
-    /** A plain right click on lobby decoration (door, button, lever...) that sealed levels let through to vanilla. */
-    public static boolean interactiveClick(ServerPlayer player, net.minecraft.network.protocol.game.ServerboundUseItemOnPacket packet) {
-        return !player.isShiftKeyDown() && rejectInteraction(player, player.level())
-                && LobbyInteractive.manual(player.level().getBlockState(packet.hitResult().getBlockPos()));
+    /**
+     * A plain right click on lobby decoration (door, button, lever...) or on a bed that sealed levels let through to
+     * vanilla. A bed, like a seat ({@link #interactiveEntityClick}), stays sealed for a frozen body and asks nobody;
+     * otherwise it asks {@link SeatAccess} first, and a refused one tells the player why and stays sealed. A frozen
+     * body's click on other decoration is dropped by the player isolation guard.
+     */
+    public static boolean interactiveClick(ServerPlayer player, ServerboundUseItemOnPacket packet) {
+        if (player.isShiftKeyDown() || !rejectInteraction(player, player.level())) return false;
+        var pos = packet.hitResult().getBlockPos();
+        var state = player.level().getBlockState(pos);
+        if (LobbyInteractive.manual(state)) return true;
+        return LobbyInteractive.bed(state) && !PlayerProfiles.simulationFrozen(player)
+                && admitted(player, packet, new SeatAccess.Bed(LobbyInteractive.bedHead(state, pos)));
+    }
+
+    /**
+     * The entity side of {@link #interactiveClick}: a plain right click that sits on a seat ({@link LobbyInteractive#seat})
+     * in a sealed level goes on to vanilla, unless the hand holds something vanilla would use on the seat instead, the
+     * body is frozen, or {@link SeatAccess} refuses (the player is told why). Sneaking, chest minecarts, leash knots and
+     * every other entity stay sealed. {@link SeatAccess} is asked about any seat kind, a full one too, so that a rule can
+     * explain why there is no room; only then does a chest boat somebody sits in stay shut.
+     */
+    public static boolean interactiveEntityClick(ServerPlayer player, ServerboundInteractPacket packet) {
+        if (packet.usingSecondaryAction() || !rejectInteraction(player, player.level()) || PlayerProfiles.simulationFrozen(player)) return false;
+        var target = player.level().getEntity(packet.entityId());
+        if (target == null || !LobbyInteractive.seatType(target) || !LobbyInteractive.seatsWith(player.getItemInHand(packet.hand()))) return false;
+        return admitted(player, packet, new SeatAccess.Ride(target)) && LobbyInteractive.seat(target);
+    }
+
+    /**
+     * The one answer both network guards (this package's and the player isolation's) give a right click on an entity:
+     * whether it stops before vanilla. A lobby facility takes it first (role models, projections, the podium, cards,
+     * click boxes); otherwise a click the asking guard seals ({@code sealed}) stops, unless it sits on a seat.
+     */
+    public static boolean refuseEntityClick(ServerPlayer player, ServerboundInteractPacket packet, boolean sealed) {
+        if (dev.hardrush.lobby.LobbyInteractions.consumed(dev.hardrush.lobby.LobbyInteractions.entity(player, packet))) return true;
+        return sealed && !interactiveEntityClick(player, packet);
+    }
+
+    /** {@link SeatAccess}'s answer; a refusal is told once per click, however many guards ask about the same packet. */
+    private static boolean admitted(ServerPlayer player, Object packet, SeatAccess.Seat seat) {
+        var refusal = SeatAccess.refusal(player, seat);
+        if (refusal.isEmpty()) return true;
+        if (SEAT_REFUSALS.put(player, packet) != packet) dev.hardrush.notice.Notices.refuse(player, refusal.get());
+        return false;
+    }
+
+
+    /**
+     * A vehicle in a sealed level stays where it stands: what the rider's client reports moving it is dropped, and the
+     * client is put back whenever its own prediction differs from the server's vehicle, so the rider does not drift
+     * away on their screen alone. The server-side movement is held by ProtectionBoatMixin and ProtectionMinecartMixin.
+     */
+    public static void holdVehicle(ServerPlayer player, ServerboundMoveVehiclePacket packet) {
+        var vehicle = player.getRootVehicle();
+        if (vehicle == player || player.connection == null) return;
+        if (!packet.movingTo().is(vehicle.position(), vehicle.getYRot(), vehicle.getXRot()))
+            player.connection.send(ClientboundMoveVehiclePacket.fromEntity(vehicle));
     }
     public static boolean rejectInteraction(ServerPlayer player, ServerLevel level) {
         return protectedEntity(player) || protectedLevel(level);

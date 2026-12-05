@@ -6,6 +6,9 @@ public final class TestProperties {
 
     public static final String ADMIN_SPECTATOR = "hardrush.test.adminSpectator";
     public static final String CAMP_HONOUR = "hardrush.test.campHonour";
+    public static final String ASSEMBLY_SEATS = "hardrush.test.assemblySeats";
+    public static final String ALTAR_SEATS = "hardrush.test.altarSeats";
+    public static final String CAMP_SEATS = "hardrush.test.campSeats";
     public static final String CAMP_HONOUR_DISPLAY = "hardrush.test.campHonourDisplay";
     public static final String CELEBRATION = "hardrush.test.celebration";
     public static final String CELEBRATION_RECORD = "hardrush.test.celebrationRecord";

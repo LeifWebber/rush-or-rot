@@ -2,7 +2,42 @@ package dev.hardrush.gametest;
 
 import dev.hardrush.protection.ProtectionRuntime;
 import dev.hardrush.protection.ProtectionOriginHolder;
+import dev.hardrush.protection.SeatAccess;
 import java.util.*;
+import net.minecraft.core.PositionAndRotation;
+import net.minecraft.network.protocol.game.ClientboundMoveVehiclePacket;
+import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ServerboundAttackPacket;
+import net.minecraft.network.protocol.game.ServerboundInteractPacket;
+import net.minecraft.network.protocol.game.ServerboundMoveVehiclePacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.decoration.Cushion;
+import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
+import net.minecraft.world.entity.decoration.Mannequin;
+import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
+import net.minecraft.world.entity.vehicle.boat.AbstractChestBoat;
+import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.block.AbstractBedBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.LecternBlock;
+import net.minecraft.world.level.block.entity.CampfireBlockEntity;
+import net.minecraft.world.level.block.entity.ChiseledBookShelfBlockEntity;
+import net.minecraft.world.level.block.entity.DecoratedPotBlockEntity;
+import net.minecraft.world.level.block.entity.JukeboxBlockEntity;
+import net.minecraft.world.level.block.entity.LecternBlockEntity;
+import net.minecraft.world.level.block.entity.ShelfBlockEntity;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.phys.HitResult;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -239,6 +274,398 @@ public final class ProtectionGameTest {
         });
     }
 
+    /**
+     * Issue #159: in a sealed level a plain right click sits on cushions, boats, rafts, chest boats and plain minecarts,
+     * as in vanilla, and nothing else does: the seats stay put under their riders and in the air, cannot be broken,
+     * and their chests stay shut.
+     */
+    @GameTest(maxTicks=200)
+    public void campSeatsSitButStayPutAndKeepTheirChestsShut(GameTestHelper test) {
+        var fixture = new Fixture(test);
+        test.startSequence().thenWaitUntil(fixture::ready).thenExecute(() -> campSeats(test, fixture)).thenSucceed();
+    }
+    private static void campSeats(GameTestHelper test, Fixture fixture) {
+        Cushion cushion; AbstractBoat boat, raft, leashedBoat, hovering; AbstractChestBoat chestBoat;
+        AbstractMinecart minecart, chestMinecart, hoveringCart; LeashFenceKnotEntity knot;
+        var fence = BlockPos.containing(fixture.center.add(-7, 0, 2));
+        try (var setup = fixture.empty()) {
+            cushion = fixture.spawn(EntityTypes.CUSHION, fixture.center.add(-6, 0, -1));
+            boat = fixture.spawn(EntityTypes.OAK_BOAT, fixture.center.add(-4, 0, -1));
+            chestBoat = fixture.spawn(EntityTypes.OAK_CHEST_BOAT, fixture.center.add(-1, 0, -1));
+            raft = fixture.spawn(EntityTypes.BAMBOO_RAFT, fixture.center.add(2, 0, -1));
+            minecart = fixture.spawn(EntityTypes.MINECART, fixture.center.add(5, 0, -1));
+            chestMinecart = fixture.spawn(EntityTypes.CHEST_MINECART, fixture.center.add(7, 0, -1));
+            leashedBoat = fixture.spawn(EntityTypes.OAK_BOAT, fixture.center.add(-4, 0, 2));
+            hovering = fixture.spawn(EntityTypes.OAK_BOAT, fixture.center.add(4, 3, 2));
+            hoveringCart = fixture.spawn(EntityTypes.MINECART, fixture.center.add(7, 3, 2));
+            fixture.level.setBlock(fence, Blocks.OAK_FENCE.defaultBlockState(), 3);
+            knot = LeashFenceKnotEntity.getOrCreateKnot(fixture.level, fence);
+            leashedBoat.setLeashedTo(knot, true);
+        }
+        var sitter = fixture.player(0);
+        var first = fixture.client(1);
+        var second = fixture.player(2);
+        var third = fixture.player(3);
+        var captain = fixture.player(4);
+        var stowaway = fixture.player(5);
+        var rafter = fixture.player(6);
+        var carter = fixture.player(7);
+        var holder = fixture.player(8);
+        try (var ignored = fixture.install()) {
+            test.assertTrue(ProtectionRuntime.protectedLevel(fixture.level), "The seats stand in a sealed level");
+            interact(sitter, cushion, true);
+            test.assertTrue(!sitter.isPassenger(), "Sneaking does not sit down on a cushion");
+            interact(sitter, cushion, false);
+            test.assertTrue(sitter.getVehicle() == cushion, "A plain right click sits on a cushion");
+
+            var driver = first.player();
+            interact(driver, boat, false);
+            interact(second, boat, false);
+            interact(third, boat, false);
+            test.assertTrue(driver.getVehicle() == boat && second.getVehicle() == boat, "A boat seats two");
+            test.assertTrue(!third.isPassenger(), "A third player finds the boat full");
+
+            // A chest boat: sneaking (vanilla's way into its chest) neither opens it nor seats anyone.
+            interact(captain, chestBoat, true);
+            test.assertTrue(!captain.isPassenger() && captain.containerMenu == captain.inventoryMenu, "Sneaking leaves the chest boat shut");
+            interact(captain, chestBoat, false);
+            test.assertTrue(captain.getVehicle() == chestBoat, "A plain right click sits in a chest boat");
+            interact(stowaway, chestBoat, false);
+            test.assertTrue(!stowaway.isPassenger() && stowaway.containerMenu == stowaway.inventoryMenu,
+                    "A full chest boat neither seats nor opens for a second player");
+            captain.connection.handlePlayerCommand(new ServerboundPlayerCommandPacket(captain, ServerboundPlayerCommandPacket.Action.OPEN_INVENTORY));
+            test.assertTrue(captain.containerMenu == captain.inventoryMenu, "The inventory key does not open the chest of the boat one sits in");
+            test.assertTrue(stowaway.openMenu(chestBoat).isEmpty(), "No path opens a sealed chest boat's menu");
+
+            interact(rafter, raft, false);
+            test.assertTrue(rafter.getVehicle() == raft, "A raft seats like a boat");
+            interact(carter, minecart, false);
+            test.assertTrue(carter.getVehicle() == minecart, "A plain minecart seats");
+            interact(stowaway, chestMinecart, false);
+            test.assertTrue(!stowaway.isPassenger() && stowaway.containerMenu == stowaway.inventoryMenu, "A chest minecart neither seats nor opens");
+            test.assertTrue(stowaway.openMenu((net.minecraft.world.MenuProvider) chestMinecart).isEmpty(), "No path opens a sealed chest minecart's menu");
+
+            // What vanilla would do with a lead or shears in hand comes before seating, so those clicks stay sealed.
+            holder.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.LEAD));
+            interact(holder, hovering, false);
+            test.assertTrue(!holder.isPassenger() && !hovering.isLeashed(), "A lead in hand neither seats nor ties the boat");
+            holder.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SHEARS));
+            interact(holder, leashedBoat, false);
+            test.assertTrue(!holder.isPassenger() && leashedBoat.getLeashHolder() == knot, "Shears neither seat nor cut the boat's leash");
+            holder.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+
+            // Seats cannot be broken: neither by the attack packet nor by native damage.
+            for (var seat : List.<Entity>of(cushion, boat, chestBoat, raft, minecart, chestMinecart)) {
+                holder.setGameMode(GameType.CREATIVE);
+                attack(holder, seat);
+                holder.setGameMode(GameType.SURVIVAL);
+                attack(holder, seat);
+                test.assertTrue(!seat.hurtOrSimulate(fixture.level.damageSources().playerAttack(holder), 100), "Native damage is refused: " + seat);
+                test.assertTrue(seat.isAlive(), "A seat survives attacks: " + seat);
+            }
+
+            // The rider's client moves the boat it steers (vanilla trusts it): the server keeps the boat and puts the client back.
+            var position = boat.position();
+            first.clearPackets();
+            driver.connection.handleMoveVehicle(new ServerboundMoveVehiclePacket(PositionAndRotation.of(position.add(2, 0, 1), boat.getYRot() + 30, 0), false));
+            test.assertTrue(boat.position().equals(position), "A paddling rider does not move a sealed boat: " + boat.position());
+            test.assertTrue(first.packets(ClientboundMoveVehiclePacket.class).stream().anyMatch(packet -> packet.movingTo().position().equals(position)),
+                    "The rider's client is put back where the boat stands");
+            first.clearPackets();
+            driver.connection.handleMoveVehicle(ServerboundMoveVehiclePacket.fromEntity(boat));
+            test.assertTrue(first.packets(ClientboundMoveVehiclePacket.class).isEmpty(), "A rider keeping still gets no correction");
+
+            // The server's own vehicle physics: a boat and a minecart in the air do not fall, nor slide on the floor.
+            var boatAt = hovering.position(); var cartAt = hoveringCart.position();
+            hovering.setDeltaMovement(.5, 0, .5); hoveringCart.setDeltaMovement(.5, 0, .5);
+            for (int tick = 0; tick < 5; tick++) { hovering.tick(); hoveringCart.tick(); }
+            test.assertTrue(hovering.position().equals(boatAt) && hoveringCart.position().equals(cartAt),
+                    "Sealed vehicles stay where they stand: " + hovering.position() + ", " + hoveringCart.position());
+            for (var seat : List.<Entity>of(cushion, boat, chestBoat, raft, minecart)) test.assertTrue(seat.isVehicle(), "Riders stay seated: " + seat);
+        } catch (RuntimeException | Error failure) { fixture.close(); throw failure; }
+        try (var ignored = fixture.empty()) {
+            var boatAt = hovering.position(); var cartAt = hoveringCart.position();
+            for (int tick = 0; tick < 5; tick++) { hovering.tick(); hoveringCart.tick(); }
+            test.assertTrue(hovering.getY() < boatAt.y && hoveringCart.getY() < cartAt.y, "Outside a sealed level the same vehicles fall as in vanilla");
+        } finally {
+            for (var player : List.of(sitter, first.player(), second, captain, rafter, carter)) player.stopRiding();
+            for (var entity : List.<Entity>of(cushion, boat, chestBoat, raft, minecart, chestMinecart, leashedBoat, hovering, hoveringCart, knot)) entity.discard();
+            fixture.close();
+        }
+    }
+
+    /**
+     * Seats and hung decoration break in vanilla without anyone hitting them: fire and lava call {@code hurtServer}
+     * directly, lightning ({@code Entity.thunderHit}) too, or kills a cushion outright, and a hung entity whose support
+     * is gone falls off on its next check. In a sealed level none of it breaks or drops anything; outside, all of it does.
+     */
+    @GameTest(maxTicks=200)
+    public void campSeatsAndFramesSurviveFireLavaAndLightning(GameTestHelper test) {
+        var fixture = new Fixture(test);
+        test.startSequence().thenWaitUntil(fixture::ready).thenExecute(() -> environmentalDamage(test, fixture)).thenSucceed();
+    }
+    private static void environmentalDamage(GameTestHelper test, Fixture fixture) {
+        var level = fixture.level;
+        var area = new net.minecraft.world.phys.AABB(fixture.center, fixture.center).inflate(9, 4, 3);
+        record Decoration(Cushion cushion, AbstractBoat boat, AbstractMinecart minecart, net.minecraft.world.entity.decoration.ItemFrame frame) {
+            List<Entity> all() { return List.of(cushion, boat, minecart, frame); }
+        }
+        java.util.function.IntFunction<Decoration> place = z -> {
+            var frame = new net.minecraft.world.entity.decoration.ItemFrame(level, BlockPos.containing(fixture.center.add(6, 0, z)), Direction.UP);
+            frame.setItem(new ItemStack(Items.DIAMOND));
+            if (!level.addFreshEntity(frame)) throw new IllegalStateException("Could not hang the frame");
+            return new Decoration(fixture.spawn(EntityTypes.CUSHION, fixture.center.add(-6, 0, z)), fixture.spawn(EntityTypes.OAK_BOAT, fixture.center.add(-2, 0, z)),
+                    fixture.spawn(EntityTypes.MINECART, fixture.center.add(2, 0, z)), frame);
+        };
+        var bolt = Objects.requireNonNull(EntityTypes.LIGHTNING_BOLT.create(level, EntitySpawnReason.COMMAND));
+        var sources = level.damageSources();
+        // A frame on a block that is then taken away: it no longer survives.
+        var support = BlockPos.containing(fixture.center.add(0, 1, 1));
+        Decoration sealed, open;
+        net.minecraft.world.entity.decoration.ItemFrame hanging;
+        try (var setup = fixture.empty()) {
+            sealed = place.apply(-1);
+            open = place.apply(1);
+            level.setBlock(support, Blocks.STONE.defaultBlockState(), 3);
+            hanging = new net.minecraft.world.entity.decoration.ItemFrame(level, support.above(), Direction.UP);
+            hanging.setItem(new ItemStack(Items.EMERALD));
+            level.addFreshEntity(hanging);
+            level.setBlock(support, Blocks.AIR.defaultBlockState(), 3);
+        }
+        try {
+            try (var ignored = fixture.install()) {
+                for (var entity : sealed.all()) {
+                    test.assertFalse(entity.hurtServer(level, sources.inFire(), 100), "Fire is refused: " + entity);
+                    test.assertFalse(entity.hurtServer(level, sources.lava(), 100), "Lava is refused: " + entity);
+                    entity.lavaHurt();
+                    entity.thunderHit(level, bolt);
+                    test.assertTrue(entity.isAlive(), "Fire, lava and lightning leave it standing: " + entity);
+                }
+                test.assertTrue(sealed.frame().getItem().is(Items.DIAMOND), "The frame keeps what it shows");
+                for (int tick = 0; tick <= 100; tick++) hanging.tick();
+                test.assertTrue(hanging.isAlive() && hanging.getItem().is(Items.EMERALD), "A frame with nothing under it stays hung");
+                test.assertTrue(level.getEntitiesOfClass(ItemEntity.class, area).isEmpty(), "Nothing dropped");
+            }
+            try (var ignored = fixture.empty()) {
+                open.cushion().thunderHit(level, bolt);
+                test.assertTrue(open.boat().hurtServer(level, sources.lava(), 100), "Lava breaks a boat outside");
+                test.assertTrue(open.minecart().hurtServer(level, sources.inFire(), 100), "Fire breaks a minecart outside");
+                // 26.3's BlockAttachedEntity.thunderHit does nothing: lightning leaves frames and paintings alone.
+                open.frame().thunderHit(level, bolt);
+                test.assertTrue(open.frame().getItem().is(Items.DIAMOND), "Lightning leaves a frame alone even outside");
+                test.assertTrue(open.frame().hurtServer(level, sources.inFire(), 1), "Fire reaches a frame outside");
+                test.assertTrue(open.cushion().isRemoved() && open.boat().isRemoved() && open.minecart().isRemoved(), "Outside, all three break");
+                test.assertTrue(open.frame().getItem().isEmpty(), "Outside, fire knocks the frame's item out");
+                for (int tick = 0; tick <= 100; tick++) hanging.tick();
+                test.assertTrue(hanging.isRemoved(), "Outside, a frame with nothing under it falls");
+                test.assertTrue(level.getEntitiesOfClass(ItemEntity.class, area).size() >= 5, "Outside, they drop as vanilla: "
+                        + level.getEntitiesOfClass(ItemEntity.class, area));
+            }
+        } finally {
+            try (var cleanup = fixture.empty()) {
+                for (var entity : sealed.all()) entity.discard();
+                for (var entity : open.all()) entity.discard();
+                hanging.discard();
+                for (var item : level.getEntitiesOfClass(ItemEntity.class, area)) item.discard();
+            }
+            fixture.close();
+        }
+    }
+
+    /**
+     * Issue #159 point 6: the decoration packs bring into the camp (#158) opens no hole in its protection. Nothing is
+     * brushed, broken by a projectile, taken from or put into a shelf, bookshelf, pot, lectern, jukebox or campfire,
+     * nothing knocked down or undressed (armor stands, mannequins), and no lead comes off a knot.
+     */
+    @GameTest(maxTicks=200)
+    public void campDecorationKeepsItsItemsAndShape(GameTestHelper test) {
+        var fixture = new Fixture(test);
+        test.startSequence().thenWaitUntil(fixture::ready).thenExecute(() -> campDecoration(test, fixture)).thenSucceed();
+    }
+    private static void campDecoration(GameTestHelper test, Fixture fixture) {
+        var base = BlockPos.containing(fixture.center);
+        var sand = base.offset(-7, 0, -2); var gravel = base.offset(-6, 0, -2);
+        var shelf = base.offset(-4, 0, -2); var bookshelf = base.offset(-2, 0, -2);
+        var pot = base.offset(0, 0, -2); var lectern = base.offset(2, 0, -2);
+        var jukebox = base.offset(4, 0, -2); var campfire = base.offset(6, 0, -2);
+        var fence = base.offset(-6, 0, 2);
+        ArmorStand stand; Mannequin mannequin; LeashFenceKnotEntity knot; net.minecraft.world.entity.animal.pig.Pig pig;
+        try (var setup = fixture.empty()) {
+            fixture.level.setBlock(sand, Blocks.SUSPICIOUS_SAND.defaultBlockState(), 3);
+            fixture.level.setBlock(gravel, Blocks.SUSPICIOUS_GRAVEL.defaultBlockState(), 3);
+            fixture.level.setBlock(shelf, Blocks.OAK_SHELF.defaultBlockState(), 3);
+            fixture.level.setBlock(bookshelf, Blocks.CHISELED_BOOKSHELF.defaultBlockState(), 3);
+            fixture.level.setBlock(pot, Blocks.DECORATED_POT.defaultBlockState(), 3);
+            fixture.level.setBlock(lectern, Blocks.LECTERN.defaultBlockState(), 3);
+            fixture.level.setBlock(jukebox, Blocks.JUKEBOX.defaultBlockState(), 3);
+            fixture.level.setBlock(campfire, Blocks.CAMPFIRE.defaultBlockState(), 3);
+            fixture.level.setBlock(fence, Blocks.OAK_FENCE.defaultBlockState(), 3);
+            ((ShelfBlockEntity) fixture.level.getBlockEntity(shelf)).getItems().set(1, new ItemStack(Items.EMERALD));
+            ((ChiseledBookShelfBlockEntity) fixture.level.getBlockEntity(bookshelf)).setItem(0, new ItemStack(Items.BOOK));
+            ((DecoratedPotBlockEntity) fixture.level.getBlockEntity(pot)).setTheItem(new ItemStack(Items.DIAMOND));
+            LecternBlock.tryPlaceBook(null, fixture.level, lectern, fixture.level.getBlockState(lectern), new ItemStack(Items.WRITABLE_BOOK));
+            ((JukeboxBlockEntity) fixture.level.getBlockEntity(jukebox)).setSongItemWithoutPlaying(new ItemStack(Items.MUSIC_DISC_CAT));
+            stand = fixture.spawn(EntityTypes.ARMOR_STAND, fixture.center.add(-2, 0, 2));
+            stand.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+            mannequin = fixture.spawn(EntityTypes.MANNEQUIN, fixture.center.add(1, 0, 2));
+            mannequin.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.GOLDEN_HELMET));
+            knot = LeashFenceKnotEntity.getOrCreateKnot(fixture.level, fence);
+            pig = fixture.spawn(EntityTypes.PIG, fixture.center.add(-4, 0, 2));
+            pig.setLeashedTo(knot, true);
+        }
+        var player = fixture.player(0);
+        var archer = fixture.player(3);
+        try (var ignored = fixture.install()) {
+            // Brushing starts as a use on the block: sealed, so it never begins and no loot falls out.
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.BRUSH));
+            for (var buried : List.of(sand, gravel)) {
+                use(player, buried, Direction.SOUTH, false);
+                test.assertTrue(!player.isUsingItem(), "A brush does not start brushing " + fixture.level.getBlockState(buried));
+            }
+            player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
+            test.assertTrue(!player.isUsingItem(), "A brush used in the air does not start either");
+            test.assertTrue(fixture.level.getBlockState(sand).is(Blocks.SUSPICIOUS_SAND) && fixture.level.getBlockState(gravel).is(Blocks.SUSPICIOUS_GRAVEL),
+                    "Suspicious blocks stay as they are");
+
+            // A projectile breaks no pot: the hit is dropped, and the pot's own reaction cannot destroy it either.
+            var arrow = new TestArrow(fixture.level, archer);
+            var potHit = new BlockHitResult(Vec3.atCenterOf(pot), Direction.SOUTH, pot, false);
+            arrow.impact(potHit);
+            fixture.level.getBlockState(pot).onProjectileHit(fixture.level, fixture.level.getBlockState(pot), potHit, arrow);
+            test.assertTrue(fixture.level.getBlockState(pot).is(Blocks.DECORATED_POT), "A projectile does not break a decorated pot");
+
+            // Right clicks with an empty hand (take) and with an item (put) leave every container as it was.
+            for (var held : List.of(ItemStack.EMPTY, new ItemStack(Items.BOOK), new ItemStack(Items.MUSIC_DISC_13), new ItemStack(Items.BEEF), new ItemStack(Items.WRITABLE_BOOK))) {
+                for (var block : List.of(shelf, bookshelf, pot, lectern, jukebox, campfire)) {
+                    player.setItemInHand(InteractionHand.MAIN_HAND, held.copy());
+                    use(player, block, Direction.SOUTH, false);
+                    use(player, block, Direction.SOUTH, true);
+                    test.assertTrue(ItemStack.matches(player.getMainHandItem(), held), "The hand keeps " + held + " after clicking " + fixture.level.getBlockState(block));
+                    test.assertTrue(player.containerMenu == player.inventoryMenu, "No menu opens on " + fixture.level.getBlockState(block));
+                }
+            }
+            var shelfItems = ((ShelfBlockEntity) fixture.level.getBlockEntity(shelf)).getItems();
+            test.assertTrue(shelfItems.get(1).is(Items.EMERALD) && shelfItems.get(0).isEmpty() && shelfItems.get(2).isEmpty(), "The shelf keeps its items: " + shelfItems);
+            var books = (ChiseledBookShelfBlockEntity) fixture.level.getBlockEntity(bookshelf);
+            test.assertTrue(books.getItem(0).is(Items.BOOK) && books.getItems().stream().skip(1).allMatch(ItemStack::isEmpty), "The bookshelf keeps its books");
+            test.assertTrue(((DecoratedPotBlockEntity) fixture.level.getBlockEntity(pot)).getTheItem().is(Items.DIAMOND), "The pot keeps its item");
+            test.assertTrue(((LecternBlockEntity) fixture.level.getBlockEntity(lectern)).getBook().is(Items.WRITABLE_BOOK), "The lectern keeps its book");
+            test.assertTrue(((JukeboxBlockEntity) fixture.level.getBlockEntity(jukebox)).getTheItem().is(Items.MUSIC_DISC_CAT), "The jukebox keeps its disc");
+            test.assertTrue(((CampfireBlockEntity) fixture.level.getBlockEntity(campfire)).getItems().stream().allMatch(ItemStack::isEmpty), "Nothing is cooked on the campfire");
+            test.assertTrue(fixture.level.getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(Vec3.atLowerCornerOf(sand), Vec3.atLowerCornerOf(campfire.above())).inflate(2)).isEmpty(),
+                    "Nothing dropped");
+
+            // Armor stands and mannequins: neither dressed, undressed, knocked down nor broken.
+            for (var held : List.of(ItemStack.EMPTY, new ItemStack(Items.DIAMOND_HELMET))) {
+                for (var figure : List.<LivingEntity>of(stand, mannequin)) {
+                    player.setItemInHand(InteractionHand.MAIN_HAND, held.copy());
+                    interact(player, figure, false);
+                    interact(player, figure, true);
+                    test.assertTrue(ItemStack.matches(player.getMainHandItem(), held), "The hand keeps " + held + " after clicking " + figure);
+                }
+            }
+            test.assertTrue(stand.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET) && mannequin.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET),
+                    "Figures keep what they wear");
+
+            // A lead on a knot stays tied: neither right click (vanilla hands the leash over) nor left click (vanilla breaks the knot).
+            for (var held : List.of(ItemStack.EMPTY, new ItemStack(Items.SHEARS), new ItemStack(Items.LEAD))) {
+                player.setItemInHand(InteractionHand.MAIN_HAND, held.copy());
+                interact(player, knot, false);
+                interact(player, knot, true);
+                interact(player, pig, false);
+            }
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            test.assertTrue(pig.getLeashHolder() == knot, "The pig stays tied to the knot: " + pig.getLeashHolder());
+
+            for (var target : List.<Entity>of(stand, mannequin, knot)) {
+                for (var mode : List.of(GameType.SURVIVAL, GameType.CREATIVE)) { player.setGameMode(mode); attack(player, target); }
+                test.assertTrue(!target.hurtOrSimulate(fixture.level.damageSources().playerAttack(player), 100), "Native damage is refused: " + target);
+                test.assertTrue(target.isAlive(), "Left clicks leave " + target + " in place");
+            }
+            player.setGameMode(GameType.SURVIVAL);
+            test.assertTrue(pig.getLeashHolder() == knot, "The knot still holds the lead after left clicks");
+        } catch (RuntimeException | Error failure) { fixture.close(); throw failure; }
+        try (var cleanup = fixture.empty()) {
+            for (var entity : List.<Entity>of(stand, mannequin, knot, pig)) entity.discard();
+        } finally { fixture.close(); }
+    }
+
+    /**
+     * Issue #159: a {@link SeatAccess} rule is asked before anyone sits or lies down, with the seat entity or the bed's
+     * head; a refusal keeps the player standing and tells them why on the action bar, once per click.
+     */
+    @GameTest(maxTicks=200)
+    public void seatAccessRulesRefuseSeatsAndBedsWithReason(GameTestHelper test) {
+        var fixture = new Fixture(test);
+        test.startSequence().thenWaitUntil(fixture::ready).thenExecute(() -> seatAccessRules(test, fixture)).thenSucceed();
+    }
+    private static void seatAccessRules(GameTestHelper test, Fixture fixture) {
+        var foot = BlockPos.containing(fixture.center.add(-3, 0, 1));
+        var head = foot.north();
+        Cushion cushion;
+        try (var setup = fixture.empty()) {
+            cushion = fixture.spawn(EntityTypes.CUSHION, fixture.center.add(3, 0, 1));
+            placeBed(fixture.level, foot, Direction.NORTH);
+        }
+        var client = fixture.client(0);
+        var player = client.player();
+        var asked = new ArrayList<SeatAccess.Seat>();
+        try (var ignored = fixture.install()) {
+            try (var rule = SeatAccess.register(fixture.level.getServer(), (who, seat) -> {
+                asked.add(seat);
+                return who == player ? Optional.of("测试规则：先别坐") : Optional.empty();
+            })) {
+                client.clearPackets();
+                interact(player, cushion, false);
+                test.assertTrue(!player.isPassenger(), "A refused player does not sit down");
+                test.assertTrue(!asked.isEmpty() && asked.stream().allMatch(seat -> seat instanceof SeatAccess.Ride ride && ride.vehicle() == cushion),
+                        "The rule is asked about the cushion: " + asked);
+                test.assertValueEqual(refusals(client), 1, "The refusal is told once");
+
+                asked.clear(); client.clearPackets();
+                use(player, foot, Direction.UP, false);
+                test.assertTrue(!player.isSleeping(), "A refused player does not lie down");
+                test.assertTrue(!asked.isEmpty() && asked.stream().allMatch(seat -> seat instanceof SeatAccess.Bed bed && bed.head().equals(head)),
+                        "The rule is asked about the bed's head, whichever half was clicked: " + asked);
+                test.assertValueEqual(refusals(client), 1, "The refusal is told once, however many guards ask about the click");
+                // Without the camp's hint router the line goes straight to the action bar (the camp suite checks the routed one).
+                if (dev.hardrush.lobby.LobbyInteractions.get(fixture.level.getServer()).isEmpty())
+                    test.assertTrue(client.packets(ClientboundSetActionBarTextPacket.class).stream().anyMatch(packet -> packet.text().getString().contains("先别坐")),
+                            "The reason shows on the action bar");
+            }
+            asked.clear();
+            interact(player, cushion, false);
+            test.assertTrue(asked.isEmpty() && player.getVehicle() == cushion, "Once the rule is closed, the cushion seats again");
+            player.stopRiding();
+
+            // The bed's own flag is a state change of the same block, which a sealed level lets through; nothing else is.
+            var state = fixture.level.getBlockState(head);
+            test.assertTrue(fixture.level.setBlock(head, state.setValue(AbstractBedBlock.OCCUPIED, true), 3), "A bed can be marked occupied");
+            test.assertTrue(fixture.level.setBlock(head, state.setValue(AbstractBedBlock.OCCUPIED, false), 3), "and freed again");
+            test.assertTrue(!fixture.level.setBlock(head, Blocks.AIR.defaultBlockState(), 3) && !fixture.level.destroyBlock(foot, true),
+                    "A bed cannot be removed");
+        } catch (RuntimeException | Error failure) { fixture.close(); throw failure; }
+        try (var cleanup = fixture.empty()) { cushion.discard(); } finally { fixture.close(); }
+    }
+
+    /** The rejection notes {@code Notices.refuse} played (one sound per refusal, whichever way the line itself goes). */
+    private static int refusals(TestClient client) {
+        return (int) client.packets(ClientboundSoundPacket.class).stream().filter(packet -> packet.getSound().value() == SoundEvents.NOTE_BLOCK_BASS.value()).count();
+    }
+    static void placeBed(ServerLevel level, BlockPos foot, Direction facing) {
+        var bed = Blocks.BED.pick(DyeColor.RED).defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing);
+        level.setBlock(foot, bed.setValue(AbstractBedBlock.PART, BedPart.FOOT), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        level.setBlock(foot.relative(facing), bed.setValue(AbstractBedBlock.PART, BedPart.HEAD), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+    }
+    private static void interact(ServerPlayer player, Entity target, boolean sneaking) {
+        // Moved within the same step as the click, as for block clicks.
+        if (!player.isPassenger()) player.setPos(target.getX(), target.getY(), target.getZ() + 1.5);
+        player.connection.handleInteract(new ServerboundInteractPacket(target.getId(), InteractionHand.MAIN_HAND, Vec3.ZERO, sneaking));
+    }
+    private static void attack(ServerPlayer player, Entity target) {
+        if (!player.isPassenger()) player.setPos(target.getX(), target.getY(), target.getZ() + 1.5);
+        player.connection.handleAttack(new ServerboundAttackPacket(target.getId()));
+    }
     private static void use(ServerPlayer player, BlockPos pos, Direction face, boolean sneaking) {
         player.setShiftKeyDown(sneaking);
         // Moved within the same step as the click: the client's next position report comes only at the end of the tick.
@@ -254,7 +681,7 @@ public final class ProtectionGameTest {
     }
     private static final class TestArrow extends Arrow {
         TestArrow(ServerLevel level, ServerPlayer owner) { super(level, owner, new ItemStack(Items.ARROW), new ItemStack(Items.BOW)); }
-        void impact(EntityHitResult hit) { hitTargetOrDeflectSelf(hit); }
+        void impact(HitResult hit) { hitTargetOrDeflectSelf(hit); }
     }
     private static final class Fixture implements AutoCloseable {
         final GameTestHelper test;
@@ -267,18 +694,42 @@ public final class ProtectionGameTest {
          * driven by hand (fluid and button ticks) or refused before a tick would run it.
          */
         private static final TestArenas.Arena.Spec ARENA = TestArenas.Arena.Spec.box(-8, 8, -2, 2).loadedOnly();
+        final TestArenas.Arena arena;
         Fixture(GameTestHelper test) {
             this.test = test; level = test.getLevel();
             // The players stand at the height of the test structure's sixth layer, as they always have.
             int y = (int) test.absoluteVec(new Vec3(0, 6, 0)).y;
             // The floor is laid in an explicit unprotected scope, as every other setup write here.
-            try (var ignored = empty()) { center = TestArenas.claim(test, ARENA.floor(y - 1, Blocks.STONE.defaultBlockState())).center(); }
+            try (var ignored = empty()) { arena = TestArenas.claim(test, ARENA.floor(y - 1, Blocks.STONE.defaultBlockState())); center = arena.center(); }
+        }
+        /**
+         * For fixtures that spawn entities: a level finds an entity by id (as the interaction packet does) only once
+         * its chunk's entities have loaded, a few ticks after the chunk itself. Nothing needs them to tick: every
+         * vehicle tick a test checks is driven by hand.
+         */
+        void ready() {
+            test.assertTrue(arena.chunks().stream().allMatch(chunk -> level.areEntitiesLoaded(chunk.pack())), "The arena's entities are loaded");
         }
         ServerPlayer player(int x) {
             var player = TestClient.mockPlayer(test); players.add(player);
             player.setGameMode(GameType.SURVIVAL); player.getAbilities().invulnerable = false; player.setHealth(20);
             player.setPosRaw(center.x+x, center.y, center.z);
             return player;
+        }
+        /** As {@link #player}, through a client of its own whose received packets a test reads. */
+        TestClient client(int x) {
+            var client = TestClient.named(level.getServer(), "Seat");
+            var player = client.place(test); players.add(player);
+            player.setGameMode(GameType.SURVIVAL); player.getAbilities().invulnerable = false; player.setHealth(20);
+            player.setPosRaw(center.x+x, center.y, center.z);
+            return client;
+        }
+        /** An entity of {@code type} standing at {@code at}; call within a setup scope. */
+        <T extends Entity> T spawn(EntityType<T> type, Vec3 at) {
+            var entity = Objects.requireNonNull(type.create(level, EntitySpawnReason.COMMAND), type::toString);
+            entity.snapTo(at.x, at.y, at.z, 0, 0);
+            if (!level.addFreshEntity(entity)) throw new IllegalStateException("Could not add " + entity);
+            return entity;
         }
         dev.hardrush.gametest.RuntimeFixtures.Scope empty() {
             return dev.hardrush.gametest.RuntimeFixtures.protection(level.getServer(), candidate -> false);

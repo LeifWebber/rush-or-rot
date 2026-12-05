@@ -3,9 +3,12 @@ package dev.hardrush.lobby;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.lobby.LobbyHints;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
+import dev.hardrush.core.lobby.plan.Presence;
+import dev.hardrush.core.lobby.plan.Seat;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundSnapshot;
 import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.protection.SeatAccess;
 import dev.hardrush.round.RoundSession;
 import dev.hardrush.world.LobbyWorld;
 import java.util.*;
@@ -26,6 +29,9 @@ import net.minecraft.world.BossEvent;
  * there for the vanilla Nether-portal delay, like the assembly circle's mid-round join; the revival is
  * then submitted exactly as the old confirmation menu did, and a submitted request is final. Anyone else
  * on the pad only reads why in the action bar. Rites sound like a beacon; the arrival is a native totem pop.
+ * <p>An altar may also be seats (issue #161), a bed of rebirth say: occupying one is being at the altar
+ * ({@link LobbyWorld#presence}), getting up leaves it. Whoever cannot revive at all this round may not take one
+ * ({@link #seatRefusal}).
  */
 public final class RevivalAltar {
     public static final int DWELL_TICKS = HumanEntry.MIDROUND_DWELL_TICKS;
@@ -61,14 +67,39 @@ public final class RevivalAltar {
     /** Lives whose bonus chest was set down in this server run, committed or not. */
     private final Set<List<Object>> chested = new HashSet<>();
 
-    private RevivalAltar(MinecraftServer server) { this.server = server; }
+    /** Keeps the altar's seats for those who may revive ({@link #seatRefusal}). */
+    private final SeatAccess.Registration seatRule;
+
+    private RevivalAltar(MinecraftServer server) {
+        this.server = server;
+        seatRule = SeatAccess.register(server, this::seatRefusal);
+    }
+
+    /**
+     * The altar's say on seats ({@link SeatAccess}): an altar seat is for whoever may revive from it this round, so
+     * anyone else stays standing and is told why, in the words a pad would use ({@link LobbyRuntime#altarSeatRefusal}).
+     * When every altar seat is taken, a click on a full one says so instead of nothing.
+     */
+    private Optional<String> seatRefusal(ServerPlayer player, SeatAccess.Seat seat) {
+        var lobby = LobbyWorld.open(server);
+        if (!lobby.ready() || !(player.level() instanceof net.minecraft.server.level.ServerLevel level) || !LobbyWorld.isLobby(level)) return Optional.empty();
+        var taken = switch (seat) {
+            case SeatAccess.Ride ride -> lobby.seat(ride.vehicle(), LobbyFunction.ALTAR_PAD);
+            case SeatAccess.Bed bed -> lobby.seat(bed.head(), LobbyFunction.ALTAR_PAD);
+        };
+        if (taken.isEmpty()) return Optional.empty();
+        var refusal = LobbyRuntime.altarSeatRefusal(player);
+        if (refusal != null) return Optional.of(refusal);
+        if (lobby.occupants(LobbyFunction.ALTAR_PAD, taken.get()) < taken.get().capacity()) return Optional.empty();
+        return SeatPlacement.fullness(lobby, LobbyFunction.ALTAR_PAD);
+    }
 
     /** Runs every tick, recovery included, so the beam also goes dark while the altar cannot answer. */
     public static void tick(MinecraftServer server, RoundSnapshot round, RoundSession session) {
         SERVICES.computeIfAbsent(server, RevivalAltar::new).run(round, session);
     }
     public static void close(MinecraftServer server) {
-        var s = SERVICES.remove(server); if (s != null) s.rites.values().forEach(RevivalAltar::stop);
+        var s = SERVICES.remove(server); if (s != null) { s.seatRule.close(); s.rites.values().forEach(RevivalAltar::stop); }
     }
     public static void disconnected(ServerPlayer player) {
         var s = SERVICES.get(player.level().getServer());
@@ -99,11 +130,14 @@ public final class RevivalAltar {
         var s = SERVICES.get(server); if (s == null) return;
         s.arrivals.put(player, new Arrival(round, life));
         var lobby = LobbyWorld.open(server); if (!lobby.ready()) return;
-        // The altar the player stood on; the first one if the body has already left it.
+        // The pad or seat the player was at; the first one if the body has already left it.
         var online = server.getPlayerList().getPlayer(player);
-        var altar = (online == null ? Optional.<dev.hardrush.core.lobby.plan.Zone>empty() : lobby.altarUnder(online))
-                .orElse(lobby.plan().zones(LobbyFunction.ALTAR_PAD).getFirst());
-        var at = LobbyWorld.position(altar.center()).add(0, .5, 0);
+        var altar = (online == null ? Optional.<dev.hardrush.core.lobby.plan.Presence>empty() : lobby.presence(online, LobbyFunction.ALTAR_PAD, false))
+                .map(dev.hardrush.core.lobby.plan.Presence::anchor)
+                .or(() -> lobby.plan().anchors(LobbyFunction.ALTAR_PAD).stream().findFirst()).orElse(null);
+        if (altar == null) return;
+        // On the pad itself (a scattered pad's centre may be over a gap), or on the seat.
+        var at = LobbyWorld.position(altar).add(0, .5, 0);
         var level = lobby.holdingLevel();
         level.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, at.x, at.y, at.z, 60, .8, .8, .8, .5);
         level.playSound(null, at.x, at.y, at.z, SoundEvents.TOTEM_USE, SoundSource.BLOCKS, 1f, 1f);
@@ -131,14 +165,21 @@ public final class RevivalAltar {
         });
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
             var rite = rites.get(player.getUUID());
-            if (!PlayerProfiles.verifiedLobbyBody(player) || !lobby.onAltar(player)) {
+            // At the altar: on one of its pads, or in one of its seats (issue #161), until getting off or up.
+            var presence = PlayerProfiles.verifiedLobbyBody(player) ? lobby.presence(player, LobbyFunction.ALTAR_PAD, false) : Optional.<Presence>empty();
+            if (presence.isEmpty()) {
                 if (rite != null) { if (!rite.spent && rite.dwell > 0) fizzle(player); stop(rite); rites.remove(player.getUUID()); }
                 continue;
             }
+            var seat = presence.get() instanceof Presence.OnSeat on ? on.seat() : null;
             if (rite == null) rites.put(player.getUUID(), rite = new Rite(player));
             if (rite.spent) {
                 if (LobbyRuntime.reviveCommitting(player)) hint(player, LobbyHints.Priority.PROGRESS, "正在复生……");
-                else { stop(rite); hint(player, LobbyHints.Priority.READY, "走下祭坛再站上来，重新开始复生"); }
+                else {
+                    stop(rite);
+                    hint(player, LobbyHints.Priority.READY, (seat == null ? "走下祭坛再站上来" : SeatPlacement.leave(seat) + "再" + SeatPlacement.getOn(seat) + "来")
+                            + "，重新开始复生");
+                }
                 continue;
             }
             String refusal = LobbyRuntime.altarRefusal(player);
@@ -146,7 +187,7 @@ public final class RevivalAltar {
                 if (rite.dwell > 0) fizzle(player);
                 stop(rite); hint(player, LobbyHints.Priority.READY, refusal); continue;
             }
-            advance(rite, round, round.participants().get(player.getUUID()));
+            advance(rite, round, round.participants().get(player.getUUID()), seat);
         }
         arrivals.entrySet().removeIf(e -> {
             var arrival = e.getValue();
@@ -204,8 +245,10 @@ public final class RevivalAltar {
                 dev.hardrush.core.round.WitchRecord.BLESSING_MILLIS + dev.hardrush.core.round.WitchRecord.BLESSING_STEP_MILLIS * bought)) : "");
     }
 
-    private void advance(Rite rite, RoundSnapshot round, dev.hardrush.core.round.Participant monster) {
+    /** {@code seat}: the altar seat the player occupies, or null on a pad; it says how to cancel. */
+    private void advance(Rite rite, RoundSnapshot round, dev.hardrush.core.round.Participant monster, Seat seat) {
         var player = rite.player;
+        var cancel = (seat == null ? "走下祭坛" : SeatPlacement.leave(seat)) + "取消";
         if (rite.dwell == 0) {
             // Until the revival commits, the supplies are still the monster's paid orders.
             var wallet = monster == null ? dev.hardrush.core.round.MonsterWallet.EMPTY : monster.wallet();
@@ -217,7 +260,7 @@ public final class RevivalAltar {
             dev.hardrush.notice.StatusBars.show(player, dev.hardrush.notice.StatusBars.Slot.PERSONAL, rite.bar);
             play(player, SoundEvents.BEACON_POWER_SELECT, .8f, 1f);
             if (dev.hardrush.core.round.MonsterCoins.enabled(round.rules()) && !supplied && wallet.affordsRevivalSupply(round.rules()))
-                witchCalls(player, wallet.coins());
+                witchCalls(player, wallet.coins(), seat);
         }
         rite.dwell++;
         rite.bar.setProgress(Math.max(0, 1 - (float) rite.dwell / DWELL_TICKS));
@@ -227,11 +270,11 @@ public final class RevivalAltar {
         rite.stage = stage;
         if (rite.dwell % 2 == 0) player.level().sendParticles(ParticleTypes.TOTEM_OF_UNDYING,
                 player.getX(), player.getY() + .2, player.getZ(), 1 + rite.stage * 2, .35, .1, .35, .25);
-        if (rite.dwell < DWELL_TICKS) { hint(player, LobbyHints.Priority.PROGRESS, "复生仪式进行中 · 走下祭坛取消"); return; }
+        if (rite.dwell < DWELL_TICKS) { hint(player, LobbyHints.Priority.PROGRESS, "复生仪式进行中 · " + cancel); return; }
         // A revived life lands far from spawn; the rite holds until a prepared landing is claimed.
         if (!dev.hardrush.world.FarLandings.reserve(server, player.getUUID())) {
             rite.bar.setName(Component.literal("正在寻找落点……"));
-            hint(player, LobbyHints.Priority.PROGRESS, "正在寻找落点 · 走下祭坛取消"); return;
+            hint(player, LobbyHints.Priority.PROGRESS, "正在寻找落点 · " + cancel); return;
         }
         rite.spent = true;
         rite.bar.setName(Component.literal("正在复生……"));
@@ -241,12 +284,14 @@ public final class RevivalAltar {
     /**
      * Every time a monster with coins to spare and no revival supply bought starts the rite, the witch calls it back
      * (docs/plan/复生补给与女巫说明.md 2.6). The rite runs on regardless: stepping off is how the player answers her.
-     * Only this player hears her, from where she stands, so the sound points the way.
+     * Only this player hears her, from where she stands, so the sound points the way. {@code seat}: the altar seat the
+     * player occupies, or null on a pad.
      */
-    private static void witchCalls(ServerPlayer player, int coins) {
+    private static void witchCalls(ServerPlayer player, int coins, Seat seat) {
+        var away = seat == null ? "走下祭坛" : seat instanceof Seat.Bed ? "下床" : "起身";
         // A notice outranks the rite's own line and replaces an older one, such as the coins just earned.
         dev.hardrush.notice.Notices.hint(player,
-                "女巫：剩下的 " + dev.hardrush.notice.Notices.key(coins) + " 枚怪物币，复生后可就清空啦～ 走下祭坛来我这买点补给？");
+                "女巫：剩下的 " + dev.hardrush.notice.Notices.key(coins) + " 枚怪物币，复生后可就清空啦～ " + away + "来我这买点补给？");
         MonsterShop.nearestMerchant(player).ifPresent(witch -> {
             // A positioned sound carries max(volume, 1) × 16 blocks; at half that range she is still clearly heard.
             float volume = (float) Math.max(1, Math.sqrt(player.position().distanceToSqr(witch)) / 8);

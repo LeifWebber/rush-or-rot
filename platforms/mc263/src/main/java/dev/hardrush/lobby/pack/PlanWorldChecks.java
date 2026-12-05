@@ -20,7 +20,7 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class PlanWorldChecks {
     private PlanWorldChecks() {}
 
-    /** Every block, sign and standing rule of {@code plan} against {@code level}. */
+    /** Every block, sign, bed and standing rule of {@code plan} against {@code level}. */
     public static List<Problem> check(ServerLevel level, LobbyPlan plan) {
         var problems = new ArrayList<Problem>();
         for (var trigger : plan.triggers()) {
@@ -39,6 +39,13 @@ public final class PlanWorldChecks {
         for (var text : plan.texts()) {
             if (text.sign() != null) sign(text.function(), text.sign(), level.getBlockState(pos(text.sign()))).ifPresent(problems::add);
         }
+        plan.seats().forEach((f, seats) -> {
+            for (var seat : seats) if (seat instanceof Seat.Bed bed) {
+                var state = level.getBlockState(pos(bed.head()));
+                if (!dev.hardrush.protection.LobbyInteractive.bed(state) || !dev.hardrush.protection.LobbyInteractive.bedHead(state, pos(bed.head())).equals(pos(bed.head())))
+                    problems.add(Problem.error(ProblemKind.BLOCK, f, bed.head(), "【" + f.displayName() + "】的席位应当是一张床的床头，这里是 " + MarkerScan.blockId(state)));
+            }
+        });
         plan.points().forEach((f, points) -> {
             for (var p : points) standing(level, f, p, Severity.ERROR).ifPresent(problems::add);
         });
@@ -52,7 +59,7 @@ public final class PlanWorldChecks {
     }
 
     /**
-     * Entity triggers and text displays are recorded in the plan but found by tag at runtime. After installing, keeps
+     * Entity triggers, text displays and seat entities are recorded in the plan but found by tag at runtime. After installing, keeps
      * only those whose entity is really there: at its recorded position, carrying the function's tag, of a type the
      * sanitizer keeps. The rest (bound to an entity installing removed, or a pack that does not match its tiles) are
      * dropped, so counting afterwards sees a missing function and gives it a stand-in.
@@ -69,19 +76,29 @@ public final class PlanWorldChecks {
             if (t.sign() == null && !tagged(level, t.function(), t.anchor(), Binding.TEXT)) dropped.add(gone(t.function(), t.anchor()));
             else texts.add(t);
         }
+        var seats = new EnumMap<LobbyFunction, List<Seat>>(LobbyFunction.class);
+        plan.seats().forEach((f, list) -> {
+            var kept = new ArrayList<Seat>();
+            for (var seat : list) {
+                if (seat instanceof Seat.Ride ride && dev.hardrush.world.SeatEntities.entity(level, f, ride, list, dev.hardrush.world.SeatEntities.PLACED).isEmpty())
+                    dropped.add(gone(f, ride.anchor()));
+                else kept.add(seat);
+            }
+            seats.put(f, kept);
+        });
         if (dropped.isEmpty()) return new Present(plan, List.of());
-        return new Present(new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), texts), dropped);
+        return new Present(new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), texts, seats), dropped);
     }
     private static boolean tagged(ServerLevel level, LobbyFunction f, Point at, Binding binding) {
         var box = new AABB(at.x(), at.y(), at.z(), at.x(), at.y(), at.z()).inflate(ANCHOR_TOLERANCE);
         return !level.getEntities((Entity) null, box, e -> e.position().distanceToSqr(at.x(), at.y(), at.z()) <= ANCHOR_TOLERANCE * ANCHOR_TOLERANCE
                 && TileSanitizer.ALLOWED_ENTITIES.contains(BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).toString())
                 && (binding != Binding.TEXT || e instanceof Display.TextDisplay)
-                && MarkerTags.parseTrigger(e.entityTags()).orElse(null) instanceof MarkerTags.Ok ok
+                && MarkerTags.parseTrigger(e.entityTags(), dev.hardrush.protection.LobbyInteractive.seatType(e)).orElse(null) instanceof MarkerTags.Ok ok
                 && ok.spec().function() == f && ok.spec().binding() == binding).isEmpty();
     }
-    /** Placing keeps an entity's exact position; this only absorbs float rounding. */
-    private static final double ANCHOR_TOLERANCE = 0.01;
+    /** Placing keeps an entity's exact position; this only absorbs float rounding. Seats: {@link dev.hardrush.world.SeatEntities#PLACED}. */
+    private static final double ANCHOR_TOLERANCE = dev.hardrush.world.SeatEntities.PLACED;
     private static Problem gone(LobbyFunction f, Point at) {
         var c = at.cell();
         return Problem.warning(ProblemKind.MARKER, f, c, "【" + f.displayName() + "】绑定的实体（" + c.x() + " " + c.y() + " " + c.z()
