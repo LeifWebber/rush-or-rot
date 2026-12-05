@@ -9,7 +9,7 @@ usage() {
 
   --instance NAME    实例名，默认 default（test-server/NAME）
   --reset world      删除存档后启动，保留配置、mods 和白名单
-  --reset all        实例恢复为全新状态，只保留已下载的原版服务端，不重新下载
+  --reset all        实例恢复为全新状态，只保留已下载的原版服务端和录像，不重新下载
                      两种重置都默认保留工坊草稿和导入文件夹，放回新存档
   --drop-drafts      配合 --reset 使用：工坊草稿和导入文件夹也一起删掉（单独使用会报错）
   --port PORT        服务端端口，默认 25565

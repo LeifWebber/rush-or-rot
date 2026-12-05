@@ -1,0 +1,19 @@
+{
+  "minecraft": "26.3",
+  "mods": [
+    {
+      "name": "ServerReplay",
+      "version": "3.6.0+26.3",
+      "url": "https://cdn.modrinth.com/data/qCvSZ8ra/versions/ly1yAeRN/ServerReplay-3.6.0%2B26.3.jar",
+      "filename": "ServerReplay-3.6.0+26.3.jar",
+      "sha512": "17e2e88d1277d41fe6b447c23063eee73d939b14879c38a12a444fbce6c4180405660ab18b25d1558c0490cda03de9fdd5a141d459b7df851ffde0f228f113bb"
+    },
+    {
+      "name": "fabric-language-kotlin",
+      "version": "1.14.4+kotlin.2.5.0",
+      "url": "https://cdn.modrinth.com/data/Ha28R6CL/versions/5gm6MHc3/fabric-language-kotlin-1.14.4%2Bkotlin.2.5.0.jar",
+      "filename": "fabric-language-kotlin-1.14.4+kotlin.2.5.0.jar",
+      "sha512": "abba59557a24f1a8d01d5d34106bea4ab3af5e20a3329ca09ec838247105eacdcadf8c6bbf8c94a7849623df6b28efab17dd6fbe3729a57c83af982db6e9aac7"
+    }
+  ]
+}
