@@ -54,6 +54,14 @@ class TargetTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=word):
                 gametest.resolve(SPEC, word)
 
+    def test_only_a_suite_that_loads_locked_mods_needs_them(self):
+        spec = {**SPEC, 'suites': {**SPEC['suites'], 'replayCompat': {
+            'storage': 'baseline-check', 'filter': 'replay_compat_game_test*', 'inBaseline': False, 'lockedMods': True,
+            'jvmArgs': ['-Dfabric.addMods=a.jar'], 'faults': {}}}}
+        self.assertTrue(gametest.resolve(spec, 'replayCompat').locked_mods)
+        for word in ('baseline', 'monster_*', 'lobbyRuntime'):
+            self.assertFalse(gametest.resolve(spec, word).locked_mods, word)
+
     def test_everything_skips_suites_the_baseline_already_runs(self):
         self.assertEqual(['baseline', 'lobbyRuntime', 'personalHunt=adapter', 'personalHunt=storage'], gametest.everything(SPEC))
 

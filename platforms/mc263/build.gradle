@@ -363,8 +363,8 @@ tasks.register('writeGameTestLaunchSpec') {
     def launchTask = tasks.named('runGameTest')
     dependsOn { launchTask.get().taskDependencies.getDependencies(launchTask.get()) }
     dependsOn sourceSets.gametest.runtimeClasspath
-    // A suite's -Dfabric.addMods names these files.
-    dependsOn 'downloadLockedMods'
+    // A suite's -Dfabric.addMods only names the locked mods' files: scripts/gametest.py runs downloadLockedMods once it
+    // has chosen a suite with mods, so the baseline and --list never need them (nor the network).
     doLast {
         if (selectedSuite != null || competitionRequested || lobbyPack != null
                 || ['hardrushGameTestFilter', 'hardrushInitialMode'].any { providers.gradleProperty(it).isPresent() })
@@ -389,6 +389,7 @@ tasks.register('writeGameTestLaunchSpec') {
                         [name, [storage: suite.storage ?: baselineStorage,
                                 filter: suite.filter,
                                 inBaseline: suite.flag == false,
+                                lockedMods: !!suite.mods,
                                 jvmArgs: jvmArgs(null),
                                 faults: (suite.faults ?: []).collectEntries { [it, jvmArgs(it)] }]]
                     }]
