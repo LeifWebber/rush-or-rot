@@ -39,6 +39,8 @@ import xml.etree.ElementTree as ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCH_SPEC = ROOT / 'platforms/mc263/build/gametest-launch.json'
 LAUNCH_SPEC_COMMAND = [str(ROOT / 'gradlew'), ':platforms:mc263:writeGameTestLaunchSpec', '--console=plain']
+# Only a suite that loads mods of gradle/test-server-mods.lock.json needs them downloaded; the launch merely names them.
+LOCKED_MODS_COMMAND = [str(ROOT / 'gradlew'), ':platforms:mc263:downloadLockedMods', '--console=plain']
 BASELINE = 'baseline'
 LOG_LIMIT = 300 * 1024 * 1024
 STALE_SECONDS = 3600
@@ -140,8 +142,8 @@ class Slots:
 class Target:
     """One JVM: what it is called, where its fresh directory goes and what it adds to the shared launch."""
 
-    def __init__(self, label, storage, jvm_args):
-        self.label, self.storage, self.jvm_args = label, storage, jvm_args
+    def __init__(self, label, storage, jvm_args, locked_mods=False):
+        self.label, self.storage, self.jvm_args, self.locked_mods = label, storage, jvm_args, locked_mods
 
 
 def resolve(spec, word):
@@ -155,7 +157,8 @@ def resolve(spec, word):
             known = ', '.join(suite['faults']) or 'none'
             raise ValueError(f"{key} has no fault scenario '{fault}' (known: {known})")
         jvm_args = suite['faults'][fault] if fault else suite['jvmArgs']
-        return Target(f'{key}={fault}' if fault else key, suite['storage'], [*jvm_args, spec['filterArg'] + suite['filter']])
+        return Target(f'{key}={fault}' if fault else key, suite['storage'], [*jvm_args, spec['filterArg'] + suite['filter']],
+                      suite.get('lockedMods', False))
     if fault:
         raise ValueError(f"Unknown suite '{name}'; --list names them")
     if word == BASELINE:
@@ -352,15 +355,19 @@ def load_launch_spec():
     return spec
 
 
-def build_launch_spec():
-    """Compile everything and describe the launch in one Gradle invocation. Gradle starts no game here, so its daemon
-    is welcome and nothing of the build needs the watchdog."""
-    started = time.monotonic()
-    gradle = subprocess.run(LAUNCH_SPEC_COMMAND, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+def gradle(command, what):
+    """Runs one Gradle invocation. Gradle starts no game here, so its daemon is welcome and nothing needs the watchdog."""
+    result = subprocess.run(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, encoding='utf-8', errors='replace')
-    if gradle.returncode != 0:
-        print('\n'.join(gradle.stdout.splitlines()[-80:]))
-        raise SystemExit(f'The build failed (exit code {gradle.returncode}); no test ran.')
+    if result.returncode != 0:
+        print('\n'.join(result.stdout.splitlines()[-80:]))
+        raise SystemExit(f'{what} failed (exit code {result.returncode}); no test ran.')
+
+
+def build_launch_spec():
+    """Compile everything and describe the launch in one Gradle invocation."""
+    started = time.monotonic()
+    gradle(LAUNCH_SPEC_COMMAND, 'The build')
     try:
         spec = load_launch_spec()
     except ValueError as error:
@@ -421,6 +428,8 @@ def main(arguments=None):
         targets = [resolve(spec, word) for word in dict.fromkeys(everything(spec) if options.all else options.targets or [BASELINE])]
     except ValueError as error:
         parser.error(str(error))
+    if any(target.locked_mods for target in targets):
+        gradle(LOCKED_MODS_COMMAND, 'Downloading the locked mods')
 
     signal.signal(signal.SIGTERM, interrupt)
     started = time.monotonic()

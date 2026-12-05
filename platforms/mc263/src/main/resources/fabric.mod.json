@@ -25,7 +25,8 @@
     "hardrush.revival.mixins.json",
     "hardrush.death.mixins.json",
     "hardrush.dialog.mixins.json",
-    "hardrush.permission.mixins.json"
+    "hardrush.permission.mixins.json",
+    "hardrush.replay.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.19.5",

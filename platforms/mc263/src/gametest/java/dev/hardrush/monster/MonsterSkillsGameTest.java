@@ -336,6 +336,38 @@ public final class MonsterSkillsGameTest {
         }).thenSucceed();
     }
 
+    /** A server-side replay applies the observer view to the owner's inventory packets a second time. */
+    @GameTest(maxTicks = 200)
+    public void aSecondObserverViewKeepsTheOwnersDressedBow(GameTestHelper test) {
+        var f = new Fixture(test, 2);
+        MonsterRoles.select(f.owner, "skeleton");
+        int slot = f.owner.getInventory().getSelectedSlot();
+        test.startSequence().thenIdle(2).thenExecute(() -> {
+            try {
+                var server = f.level.getServer();
+                var bow = f.owner.getInventory().getItem(slot);
+                test.assertTrue(bow.is(Items.BOW), "The skeleton holds its bow");
+                var menu = f.owner.inventoryMenu;
+                List<Packet<?>> packets = List.of(
+                        new net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket(slot, bow),
+                        new net.minecraft.network.protocol.game.ClientboundSetCursorItemPacket(bow),
+                        new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(menu.containerId, menu.getStateId(),
+                                net.minecraft.world.inventory.InventoryMenu.USE_ROW_SLOT_START + slot, bow),
+                        new net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket(menu.containerId, menu.getStateId(),
+                                menu.getItems(), bow));
+                for (var packet : packets) {
+                    var before = dev.hardrush.gametest.PacketBytes.of(server, packet);
+                    var once = dev.hardrush.view.ObserverView.rewrite(f.owner, packet);
+                    test.assertTrue(once != packet, "The owner's own bow is dressed: " + packet.getClass().getSimpleName());
+                    test.assertValueEqual(dev.hardrush.gametest.PacketBytes.of(server, dev.hardrush.view.ObserverView.rewrite(f.owner, once)),
+                            dev.hardrush.gametest.PacketBytes.of(server, once),
+                            "A second observer view keeps the dressed bow: " + packet.getClass().getSimpleName());
+                    test.assertValueEqual(dev.hardrush.gametest.PacketBytes.of(server, packet), before, "The shared packet is never mutated");
+                }
+            } finally { f.close(); }
+        }).thenSucceed();
+    }
+
     @GameTest
     public void everySkeletonFormNamesItsBowAndTheBarTracksTheCooldown(GameTestHelper test) {
         for (var form : MonsterForm.values())

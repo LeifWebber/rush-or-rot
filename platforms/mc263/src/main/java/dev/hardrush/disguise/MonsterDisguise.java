@@ -1,5 +1,6 @@
 package dev.hardrush.disguise;
 
+import com.mojang.authlib.GameProfile;
 import com.mojang.datafixers.util.Pair;
 import dev.hardrush.monster.MonsterRoles;
 import java.util.ArrayList;
@@ -9,6 +10,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
@@ -29,6 +32,8 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.phys.Vec3;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Observer-only monster appearance. The server player is the sole movement and
@@ -42,9 +47,11 @@ import net.minecraft.world.phys.Vec3;
  * apply/clear at its role boundaries; appearance never decides a gameplay role.</p>
  */
 public final class MonsterDisguise {
+    private static final Logger LOGGER = LoggerFactory.getLogger("HardRush");
     private static final Map<UUID, Selection> SELECTED = new ConcurrentHashMap<>();
     private static final Map<Integer, State> BY_ENTITY = new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> RAW_SEND = ThreadLocal.withInitial(() -> false);
+    private static final List<Consumer<ServerPlayer>> SELF_SKIN_LISTENERS = new CopyOnWriteArrayList<>();
 
     private MonsterDisguise() {}
 
@@ -133,13 +140,10 @@ public final class MonsterDisguise {
             // Death retains selection; vanilla respawn rebinds the new player.
             if (!player.isAlive()) continue;
             refreshSkinIfSafe(player, selection);
-            List<SynchedEntityData.DataValue<?>> before = state.metadata;
             state.updateModel();
-            if (!before.equals(state.metadata)) {
-                for (ServerPlayer observer : PlayerLookup.tracking(player)) {
-                    sendRaw(observer, new ClientboundSetEntityDataPacket(state.realId, state.metadata));
-                }
-            }
+            // Against what every tracker was last sent, not against the cache before this update: a rewrite for one
+            // observer (a pairing, a replay's snapshot) may have brought the cache up to date already.
+            if (!state.metadata.equals(state.broadcastMetadata)) broadcastMetadata(player, state);
         }
     }
 
@@ -152,9 +156,48 @@ public final class MonsterDisguise {
         return selection != null && selection.skinRefreshPending;
     }
 
+    /**
+     * The profile {@code player}'s own client shows its own player with: the skin that client was last given for itself,
+     * by a skin refresh or by its own TAB entry on joining, which may still be an earlier form's (or, once human again,
+     * a form's) while a refresh waits for a safe point; otherwise the authenticated one. A real respawn or dimension
+     * change rebuilds the client's player from the entry it already holds, so the skin it wore carries over. Server
+     * thread only.
+     */
+    public static GameProfile selfViewProfile(ServerPlayer player) {
+        return MonsterSkin.selfView(player);
+    }
+
+    /**
+     * Calls {@code listener} on the server thread each time a player's own client has been made to rebuild its own player
+     * with another skin without a real respawn (a monster form's, a charged creeper's, or the authenticated one given
+     * back); {@link #selfViewProfile} already shows the result. Registered for the life of the process.
+     */
+    public static void onSelfSkinRefreshed(Consumer<ServerPlayer> listener) { SELF_SKIN_LISTENERS.add(listener); }
+
+    /** Never throws for a listener: the refresh it follows has reached the client already. */
+    static void selfSkinRefreshed(ServerPlayer player) {
+        for (var listener : SELF_SKIN_LISTENERS) {
+            // A listener may sit at an optional dependency's boundary, so it may fail to link as well as throw.
+            try { listener.accept(player); }
+            catch (RuntimeException | LinkageError failure) {
+                LOGGER.warn("Self skin listener failed for {}", player.getGameProfile().name(), failure);
+            }
+        }
+    }
+
     /** Whether observers see this player as a monster rather than a player (read-only; any thread). */
     public static boolean disguised(ServerPlayer player) {
         return SELECTED.containsKey(player.getUUID());
+    }
+
+    /**
+     * The name of the player behind entity {@code entityId} while the player {@code observer} is shown it as a monster,
+     * or null when that entity is no disguised player to this observer (a disguise is never shown to its own owner).
+     * Read-only; any thread: it reads only what the disguise publishes for its rewrites.
+     */
+    public static String disguisedPlayerName(UUID observer, int entityId) {
+        State state = externalState(observer, entityId);
+        return state == null ? null : state.owner.getGameProfile().name();
     }
 
     public static String status(ServerPlayer player) {
@@ -166,7 +209,11 @@ public final class MonsterDisguise {
             + "; physics=player; equipment=preserved; visualAcceptance=pending";
     }
 
-    /** Does not mutate shared packets or the owner's authoritative entity data. */
+    /**
+     * Does not mutate shared packets or the owner's authoritative entity data, and records nothing: applied again to its
+     * own result it returns an equivalent packet ({@link dev.hardrush.view.ObserverView}). On the server thread it
+     * refreshes the cached model the metadata is built from, which is only ever brought up to date.
+     */
     public static Packet<?> rewrite(ServerPlayer observer, Packet<?> packet) {
         if (RAW_SEND.get()) return packet;
         if (packet instanceof ClientboundBundlePacket bundle) {
@@ -200,7 +247,27 @@ public final class MonsterDisguise {
                 return new ClientboundSetEquipmentPacket(state.realId,state.equipment);
             }
         }
-        return MonsterSkin.rewrite(observer, packet, MonsterDisguise::kindOf);
+        return MonsterSkin.rewrite(packet, MonsterDisguise::kindOf);
+    }
+
+    /**
+     * Bookkeeping for a packet vanilla has just sent to every player tracking an entity ({@code ChunkMap.TrackedEntity}):
+     * each of them was shown a disguised player's current metadata by {@link #rewrite}, so {@link #tick} need not send it
+     * again. Server thread.
+     */
+    public static void noteSentToTrackers(Packet<?> packet) {
+        if (!(packet instanceof ClientboundSetEntityDataPacket data)) return;
+        State state = BY_ENTITY.get(data.id());
+        if (state != null) state.broadcastMetadata = state.metadata;
+    }
+
+    /**
+     * Bookkeeping for a packet about to be sent to {@code recipient}'s own client, never for a replay: an entry of the
+     * recipient's own in a player-info packet carries its monster skin there ({@link #rewrite}), so that client now
+     * wears it and clearing must give the authenticated skin back. Packets sent raw are never given the skin.
+     */
+    public static void noteDelivered(ServerPlayer recipient, Packet<?> packet) {
+        if (!RAW_SEND.get()) MonsterSkin.noteDelivered(recipient, packet, MonsterDisguise::kindOf);
     }
 
     private static String kindOf(UUID player) {
@@ -225,8 +292,7 @@ public final class MonsterDisguise {
         Selection selection = SELECTED.get(player.getUUID());
         if (selection == null || selection.state == null) return;
         selection.state.updateModel();
-        for (ServerPlayer observer : PlayerLookup.tracking(player))
-            sendRaw(observer, new ClientboundSetEntityDataPacket(player.getId(), selection.state.metadata));
+        broadcastMetadata(player, selection.state);
     }
 
     public static void setCreeperSwelling(ServerPlayer player, boolean swelling) {
@@ -235,9 +301,7 @@ public final class MonsterDisguise {
                 && selection.state.model instanceof net.minecraft.world.entity.monster.Creeper creeper) {
             creeper.setSwellDir(swelling ? 1 : -1);
             selection.state.updateModel();
-            for (ServerPlayer observer : PlayerLookup.tracking(player)) {
-                sendRaw(observer, new ClientboundSetEntityDataPacket(player.getId(), selection.state.metadata));
-            }
+            broadcastMetadata(player, selection.state);
         }
     }
 
@@ -253,13 +317,23 @@ public final class MonsterDisguise {
         creeper.setSwellDir(direction);
         creeper.getEntityData().set(dev.hardrush.monster.mixin.CreeperPoweredAccessor.hardrush$poweredData(), charged);
         selection.state.updateModel();
+        broadcastMetadata(player, selection.state);
+    }
+
+    /** Sends every player tracking {@code player} its current metadata, and notes that they have it. */
+    private static void broadcastMetadata(ServerPlayer player, State state) {
         for (ServerPlayer observer : PlayerLookup.tracking(player))
-            sendRaw(observer, new ClientboundSetEntityDataPacket(player.getId(), selection.state.metadata));
+            sendRaw(observer, new ClientboundSetEntityDataPacket(state.realId, state.metadata));
+        state.broadcastMetadata = state.metadata;
     }
 
     private static State externalState(ServerPlayer observer, int entityId) {
+        return externalState(observer.getUUID(), entityId);
+    }
+
+    private static State externalState(UUID observer, int entityId) {
         State state = BY_ENTITY.get(entityId);
-        return state != null && !observer.getUUID().equals(state.owner.getUUID()) ? state : null;
+        return state != null && !observer.equals(state.owner.getUUID()) ? state : null;
     }
 
     private static void bind(ServerPlayer player, Selection selection) {
@@ -271,6 +345,7 @@ public final class MonsterDisguise {
         selection.state = state;
         BY_ENTITY.put(player.getId(), state);
         for (ServerPlayer observer : PlayerLookup.tracking(player)) refreshObserver(observer, player, state);
+        state.broadcastMetadata = state.metadata;
     }
 
     private static void unbind(Selection selection) {
@@ -341,6 +416,8 @@ public final class MonsterDisguise {
         final Mob model;
         final Map<Integer, SynchedEntityData.DataValue<?>> latestValues = new LinkedHashMap<>();
         volatile List<SynchedEntityData.DataValue<?>> metadata = List.of();
+        /** The metadata every tracking player was last sent; server thread only. */
+        List<SynchedEntityData.DataValue<?>> broadcastMetadata = List.of();
         volatile List<Pair<EquipmentSlot,net.minecraft.world.item.ItemStack>> equipment=List.of();
         State(ServerPlayer owner, EntityType<? extends Mob> type, Mob model) {
             this.owner = owner; this.level = owner.level(); this.realId = owner.getId();

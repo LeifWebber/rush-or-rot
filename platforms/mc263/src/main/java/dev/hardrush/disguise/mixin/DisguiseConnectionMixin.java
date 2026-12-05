@@ -1,6 +1,7 @@
 package dev.hardrush.disguise.mixin;
 
 import dev.hardrush.disguise.MonsterDisguise;
+import dev.hardrush.view.ObserverView;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -23,12 +24,11 @@ public abstract class DisguiseConnectionMixin {
         at = @At("HEAD"),
         argsOnly = true
     )
-    private Packet<?> hardrush$rewriteDisguisePacket(Packet<?> packet) {
+    private Packet<?> hardrush$rewriteForObserver(Packet<?> packet) {
         if ((Object) this instanceof ServerGamePacketListenerImpl handler) {
-            // Observer appearance first, then the owner's private bow presentation, then the camp's honours (which
-            // leave a disguised body's packets alone: a disguise is never outlined).
-            var disguised = dev.hardrush.monster.MonsterBowDisplay.rewrite(handler.player, MonsterDisguise.rewrite(handler.player, packet));
-            return dev.hardrush.lobby.CampHonourDisplay.rewrite(handler.player, disguised);
+            // The rewrite is pure; what this client is now known to have received is noted here, on the sending path.
+            MonsterDisguise.noteDelivered(handler.player, packet);
+            return ObserverView.rewrite(handler.player, packet);
         }
         return packet;
     }
