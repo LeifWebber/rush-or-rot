@@ -203,7 +203,7 @@ public final class LobbyArchive {
         if (generation != lobby.planGeneration() || stands.isEmpty()) {
             clear();
             generation = lobby.planGeneration();
-            stands = ArchiveLineup.order(points);
+            stands = lobby.plan().archiveStands();
             wanted++; retryAt = 0;
         }
         int tick = server.getTickCount();

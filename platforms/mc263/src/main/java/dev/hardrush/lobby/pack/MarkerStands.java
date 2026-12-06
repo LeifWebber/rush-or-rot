@@ -13,6 +13,7 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -69,7 +70,17 @@ public final class MarkerStands {
         return level.getBlockState(marker).isAir() ? marker.below() : marker;
     }
 
-    public static String name(MarkerSpec spec) { return "【" + spec.function().displayName() + "】"; }
+    /** {@code 【档案展位】}, and for a ranked archive stand its place: {@code 【档案展位】第 2 名}. */
+    public static String name(MarkerSpec spec) {
+        var name = "【" + spec.function().displayName() + "】";
+        return spec.rank() == 0 ? name : name + "第 " + spec.rank() + " 名";
+    }
+
+    /** Gives {@code stand} the name and head item {@code spec} calls for, after its tags changed (a rank, design 4.6). */
+    public static void restyle(ArmorStand stand, MarkerSpec spec) {
+        stand.setCustomName(Component.literal(name(spec)));
+        stand.setItemSlot(EquipmentSlot.HEAD, new ItemStack(icon(spec)));
+    }
 
     /** The marker's entity data without {@code id}; {@link TypedEntityData} carries the type separately. */
     static CompoundTag data(MarkerSpec spec) {
@@ -85,12 +96,22 @@ public final class MarkerStands {
         for (var t : MarkerTags.format(spec)) tags.add(StringTag.valueOf(t));
         tag.put("Tags", tags);
         var head = new CompoundTag();
-        head.putString("id", BuiltInRegistries.ITEM.getKey(icon(spec.function())).toString());
+        head.putString("id", BuiltInRegistries.ITEM.getKey(icon(spec)).toString());
         head.putInt("count", 1);
         var equipment = new CompoundTag();
         equipment.put("head", head);
         tag.put("equipment", equipment);
         return tag;
+    }
+
+    /** The marker's head item: a ranked archive stand's first three places wear gold, iron and copper like medals. */
+    public static Item icon(MarkerSpec spec) {
+        return switch (spec.rank()) {
+            case 1 -> Items.GOLD_BLOCK;
+            case 2 -> Items.IRON_BLOCK;
+            case 3 -> Items.RAW_COPPER_BLOCK;
+            default -> icon(spec.function());
+        };
     }
 
     /** The head item that tells builders the function at a glance. */

@@ -87,7 +87,7 @@ public final class PlanWorldChecks {
             seats.put(f, kept);
         });
         if (dropped.isEmpty()) return new Present(plan, List.of());
-        return new Present(new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), texts, seats), dropped);
+        return new Present(new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), texts, seats, plan.archiveRanks()), dropped);
     }
     private static boolean tagged(ServerLevel level, LobbyFunction f, Point at, Binding binding) {
         var box = new AABB(at.x(), at.y(), at.z(), at.x(), at.y(), at.z()).inflate(ANCHOR_TOLERANCE);

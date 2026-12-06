@@ -1,9 +1,11 @@
 package dev.hardrush.lobby.workshop;
 
+import dev.hardrush.core.lobby.plan.ArchiveStands;
 import dev.hardrush.core.lobby.plan.Binding;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
+import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.core.lobby.plan.ZoneShape;
@@ -205,9 +207,16 @@ public final class Toolkit {
 
     // ---- Marker armor stands -------------------------------------------------------------------------------------
 
-    /** Design 4.4 item 4: a block in hand toggles a zone's materials, an empty hand sizes a box, a description for the rest. */
+    /**
+     * Design 4.4 item 4: a block in hand toggles a zone's materials, an empty hand sizes a box, sneaking turns an archive
+     * stand's rank (4.6), a description for the rest.
+     */
     static void markerClick(ServerPlayer player, ArmorStand stand) {
         var parsed = MarkerTags.parseMarker(stand.entityTags());
+        if (parsed instanceof MarkerTags.Ok ok && ArchiveStands.ranked(ok.spec().function()) && player.isShiftKeyDown()) {
+            turnRank(player, stand, ok.spec());
+            return;
+        }
         if (parsed instanceof MarkerTags.Ok ok && ok.spec().binding() == Binding.ZONE) {
             var spec = ok.spec();
             var held = player.getMainHandItem();
@@ -243,6 +252,61 @@ public final class Toolkit {
                 + (now.isEmpty() ? (spec.shape() == ZoneShape.BOX ? "不限材质，整个方框都算" : "无") : String.join("、", now)));
     }
 
+    /**
+     * Design 4.6: the archive stand's next rank, after none (placed by position) the first, after the last none again,
+     * skipping the ranks other archive stands of the draft hold (those loaded now, as the light check sees them).
+     */
+    static void turnRank(ServerPlayer player, ArmorStand stand, MarkerSpec spec) {
+        var taken = new java.util.HashSet<Integer>();
+        for (var other : archiveMarkers(player))
+            if (other.stand() != stand) taken.add(other.spec().rank());
+        int rank = spec.rank();
+        do rank = (rank + 1) % (ArchiveStands.MAX_RANK + 1); while (rank != 0 && taken.contains(rank));
+        var turned = spec.withRank(rank);
+        for (var tag : Set.copyOf(stand.entityTags())) if (tag.startsWith(MarkerTags.RANK)) stand.removeTag(tag);
+        if (rank != 0) stand.addTag(MarkerTags.RANK + rank);
+        MarkerStands.restyle(stand, turned);
+        Notices.hint(player, Notices.key(LobbyFunction.ARCHIVE_SLOT.displayName()) + "：" + rankText(player, stand, turned));
+    }
+
+    /** How the archive stand {@code stand} is placed: its rank and what stands there, or where position puts it now. */
+    static String rankText(ServerPlayer player, ArmorStand stand, MarkerSpec spec) {
+        if (spec.rank() != 0)
+            return "第 " + spec.rank() + " 名 · 最快榜第 " + spec.rank() + " 名和轮次页第 " + spec.rank() + " 位站这里";
+        var markers = archiveMarkers(player);
+        var ranks = new java.util.HashMap<Point, Integer>();
+        var points = new ArrayList<Point>();
+        Point self = null;
+        for (var m : markers) {
+            var at = new Point(m.stand().getX(), m.stand().getY(), m.stand().getZ(), m.stand().getYRot());
+            points.add(at);
+            if (m.spec().rank() != 0) ranks.put(at, m.spec().rank());
+            if (m.stand() == stand) self = at;
+        }
+        int place = self == null ? -1 : ArchiveStands.order(points, ranks).indexOf(self);
+        return "自动 · 按高度和位置排" + (place < 0 ? "" : "，目前排第 " + (place + 1) + " 位")
+                + " · 潜行右键可指定第 1–" + ArchiveStands.MAX_RANK + " 名";
+    }
+
+    private record ArchiveMarker(ArmorStand stand, MarkerSpec spec) {}
+
+    /** The loaded archive stand markers of the draft {@code player} builds in, or of the area around them outside one. */
+    private static List<ArchiveMarker> archiveMarkers(ServerPlayer player) {
+        var level = (ServerLevel) player.level();
+        var draft = Workshop.get(level.getServer()).flatMap(w -> w.buildingIn(player)).orElse(null);
+        net.minecraft.world.phys.AABB box;
+        if (draft != null) {
+            var range = draft.range(level.getMinY(), level.getMinY() + level.getHeight() - 1);
+            box = new net.minecraft.world.phys.AABB(range.min().x(), range.min().y(), range.min().z(),
+                    range.max().x() + 1, range.max().y() + 1, range.max().z() + 1);
+        } else box = player.getBoundingBox().inflate(64);
+        var out = new ArrayList<ArchiveMarker>();
+        for (var stand : level.getEntitiesOfClass(ArmorStand.class, box, MarkerStands::is))
+            if (MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok && ArchiveStands.ranked(ok.spec().function()))
+                out.add(new ArchiveMarker(stand, ok.spec()));
+        return out;
+    }
+
     /** Sets a box zone marker's size tag. */
     static void resizeBox(ArmorStand stand, int x, int y, int z) {
         for (var tag : Set.copyOf(stand.entityTags())) if (tag.startsWith(MarkerTags.BOX)) stand.removeTag(tag);
@@ -273,7 +337,10 @@ public final class Toolkit {
                             : "方框区域：宽 " + (spec.boxX() * 2 + 1) + "、高 " + (spec.boxY() + 1) + "、深 " + (spec.boxZ() * 2 + 1) + " · 空手右键调整"
                                 + (spec.materials().isEmpty() ? " · 手持方块右键可只算某些材质"
                                         : " · 只算 " + String.join("、", spec.materials().stream().map(Toolkit::shortId).toList())));
-                    default -> lines.add("站立点：玩家会站在这里，面朝盔甲架的朝向");
+                    default -> {
+                        lines.add("站立点：玩家会站在这里，面朝盔甲架的朝向");
+                        if (ArchiveStands.ranked(spec.function())) lines.add("名次：" + rankText(player, stand, spec));
+                    }
                 }
             }
         }

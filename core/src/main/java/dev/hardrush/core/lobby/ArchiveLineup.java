@@ -1,6 +1,5 @@
 package dev.hardrush.core.lobby;
 
-import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.record.ArchiveRound;
 import dev.hardrush.core.record.ChampionStand;
 import dev.hardrush.core.record.FinisherLook;
@@ -24,7 +23,7 @@ import java.util.UUID;
  * Who stands where in the camp's archive (档案区), and what its title sign reads: pure functions of the records, so the
  * platform only reads them and sends the models.
  *
- * <p>The stands are filled in {@link #order(List) their order}. The board's page puts its first places there. A
+ * <p>The stands are filled in {@link dev.hardrush.core.lobby.plan.ArchiveStands their order}. The board's page puts its first places there. A
  * round's page puts the winner first, dressed as at the winning blow, then the humans who reached the End (earliest
  * first), the other humans (longest alive first) and those who ended as monsters (most kills first). Who ended as a
  * monster is grouped with the monsters even after reaching the End. Whoever does not fit is not shown; the title says
@@ -67,22 +66,6 @@ public final class ArchiveLineup {
     }
 
     private static final List<String> BARE = Collections.nCopies(FinisherLook.SLOTS, null);
-
-    // ---- The stands ------------------------------------------------------------------------------------------------
-
-    /**
-     * The stands in the order they are filled: higher first; at the same height, nearer the middle of all the stands
-     * (their mean {@code x} and {@code z}) first; then by position, so the order never depends on the pack's listing.
-     */
-    public static List<Point> order(List<Point> slots) {
-        if (slots.isEmpty()) return List.of();
-        double cx = slots.stream().mapToDouble(Point::x).average().orElseThrow();
-        double cz = slots.stream().mapToDouble(Point::z).average().orElseThrow();
-        Comparator<Point> order = Comparator.comparingDouble(Point::y).reversed()
-                .thenComparingDouble(p -> (p.x() - cx) * (p.x() - cx) + (p.z() - cz) * (p.z() - cz))
-                .thenComparingDouble(Point::x).thenComparingDouble(Point::z).thenComparingDouble(Point::yaw);
-        return slots.stream().sorted(order).toList();
-    }
 
     // ---- The board -------------------------------------------------------------------------------------------------
 

@@ -42,6 +42,24 @@ class MarkerTagsTest {
         assertThrows(IllegalArgumentException.class, () -> new MarkerSpec(LobbyFunction.RULES, Binding.CLICK, null, Set.of("minecraft:stone"), 0, 0, 0),
                 "Only zones carry materials");
     }
+    /** Design 4.6: an archive stand's rank, one tag, 1 to 5, and on archive stands alone. */
+    @Test void archiveStandsTakeARank() {
+        var ranked = MarkerSpec.simple(LobbyFunction.ARCHIVE_SLOT, Binding.POINT).withRank(2);
+        assertEquals(ranked, ok(MarkerTags.format(ranked)));
+        assertTrue(MarkerTags.format(ranked).contains("hardrush.rank.2"));
+        assertEquals(0, ok(MarkerTags.format(MarkerSpec.simple(LobbyFunction.ARCHIVE_SLOT, Binding.POINT))).rank());
+        var stand = new String[] {"hardrush.marker", "hardrush.fn.archive_slot", "hardrush.as.point"};
+        for (var bad : List.of("hardrush.rank.0", "hardrush.rank.6", "hardrush.rank.x", "hardrush.rank.01"))
+            assertTrue(errors(MarkerTags.parseMarker(with(stand, bad))).getFirst().contains("名次写法不对"), bad);
+        errors(MarkerTags.parseMarker(with(stand, "hardrush.rank.1", "hardrush.rank.2")));
+        assertTrue(errors(MarkerTags.parseMarker(tags("hardrush.marker", "hardrush.fn.podium", "hardrush.as.point", "hardrush.rank.1")))
+                .getFirst().contains("档案展位"));
+    }
+    private static Set<String> with(String[] base, String... more) {
+        var out = tags(base);
+        out.addAll(List.of(more));
+        return out;
+    }
     @Test void eachRuleRejects() {
         assertTrue(errors(MarkerTags.parseMarker(tags("hardrush.fn.rules", "hardrush.as.click"))).getFirst().contains("hardrush.marker"));
         assertEquals(1, errors(MarkerTags.parseMarker(tags("hardrush.marker", "hardrush.as.click"))).size());

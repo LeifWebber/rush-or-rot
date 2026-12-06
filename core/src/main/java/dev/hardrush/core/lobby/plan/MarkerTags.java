@@ -9,7 +9,7 @@ import java.util.*;
 public final class MarkerTags {
     public static final String PREFIX = "hardrush.";
     public static final String MARKER = "hardrush.marker", FUNCTION = "hardrush.fn.", BINDING = "hardrush.as.",
-            SHAPE = "hardrush.shape.", MATERIAL = "hardrush.mat.", BOX = "hardrush.box.";
+            SHAPE = "hardrush.shape.", MATERIAL = "hardrush.mat.", BOX = "hardrush.box.", RANK = "hardrush.rank.";
     public static final int MAX_BOX = 64;
 
     public sealed interface Parsed permits Ok, Failed {}
@@ -24,7 +24,7 @@ public final class MarkerTags {
         var errors = new ArrayList<String>();
         if (!tags.contains(MARKER)) errors.add("缺少标签 " + MARKER);
         List<String> functions = new ArrayList<>(), bindings = new ArrayList<>(), shapes = new ArrayList<>(),
-                materials = new ArrayList<>(), boxes = new ArrayList<>();
+                materials = new ArrayList<>(), boxes = new ArrayList<>(), ranks = new ArrayList<>();
         for (var tag : sorted(tags)) {
             if (!tag.startsWith(PREFIX) || tag.equals(MARKER)) continue;
             if (tag.startsWith(FUNCTION)) functions.add(tag.substring(FUNCTION.length()));
@@ -32,6 +32,7 @@ public final class MarkerTags {
             else if (tag.startsWith(SHAPE)) shapes.add(tag.substring(SHAPE.length()));
             else if (tag.startsWith(MATERIAL)) materials.add(tag);
             else if (tag.startsWith(BOX)) boxes.add(tag.substring(BOX.length()));
+            else if (tag.startsWith(RANK)) ranks.add(tag.substring(RANK.length()));
             else errors.add("无法识别的标签：" + tag);
         }
         var function = function(functions, errors);
@@ -65,8 +66,17 @@ public final class MarkerTags {
         } else if (binding != null && (!shapes.isEmpty() || !materials.isEmpty() || !boxes.isEmpty())) {
             errors.add("只有区域标记才能带形状、材质或方框尺寸标签");
         }
+        int rank = 0;
+        if (!ranks.isEmpty()) {
+            if (function != null && !ArchiveStands.ranked(function))
+                errors.add("只有【" + LobbyFunction.ARCHIVE_SLOT.displayName() + "】能带名次标签 " + RANK + "<名次>");
+            else if (ranks.size() > 1) errors.add("名次标签 " + RANK + "<名次> 最多一个，现在有 " + ranks.size() + " 个");
+            else if (!ranks.getFirst().matches("[1-9]") || Integer.parseInt(ranks.getFirst()) > ArchiveStands.MAX_RANK)
+                errors.add("名次写法不对：" + RANK + ranks.getFirst() + "，应是 1–" + ArchiveStands.MAX_RANK + " 的整数");
+            else rank = Integer.parseInt(ranks.getFirst());
+        }
         if (!errors.isEmpty()) return new Failed(errors);
-        return new Ok(new MarkerSpec(function, binding, shape, materialIds, box[0], box[1], box[2]));
+        return new Ok(new MarkerSpec(function, binding, shape, materialIds, box[0], box[1], box[2], rank));
     }
 
     /**
@@ -108,6 +118,7 @@ public final class MarkerTags {
         if (spec.shape() != null) tags.add(SHAPE + spec.shape().tagName());
         for (var material : spec.materials()) tags.add(materialTag(material));
         if (spec.shape() == ZoneShape.BOX) tags.add(BOX + spec.boxX() + "." + spec.boxY() + "." + spec.boxZ());
+        if (spec.rank() != 0) tags.add(RANK + spec.rank());
         return Collections.unmodifiableSet(tags);
     }
 
