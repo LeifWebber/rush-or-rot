@@ -173,9 +173,32 @@ public final class TenRoundGameTest {
         sequence.thenExecute(() -> f.disconnect(f.first))
                 .thenWaitUntil(() -> f.await(f.round().sequence() == 5 && f.round().phase() == RoundPhase.WAITING
                         && f.profiles.isReady(f.offline.profile.id(), f.round()), "Winner disconnect ends the celebration"))
+                .thenExecute(() -> test.assertTrue(LobbyWorld.isLobby(f.offline.player.level()), "Remaining celebrant returns to the lobby"));
+        // A round whose timing is in doubt (recovered after a dirty restart) still celebrates its winner: the doubt only
+        // keeps the clear off the leaderboard. It once left everyone in the End, unable to pick anything up, until the
+        // result display ran out, with the dragon pool leading into the round's overworld.
+        f.login(sequence, f.first);
+        f.dragonRound(sequence, true, dragon -> {
+            f.markTimingUncertain();
+            f.first.player.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD)); f.first.player.attack(dragon.head);
+        });
+        f.awaitGathered(sequence);
+        sequence.thenExecute(() -> {
+                    test.assertTrue(f.round().timingUncertain(), "The round's timing stays in doubt");
+                    test.assertValueEqual(f.round().result().winner(), f.first.profile.id(), "The dragon's killer is still named the winner");
+                    f.assertWinnerKit(f.first.player);
+                    test.assertFalse(dev.hardrush.combat.CombatRuntime.competitionFrozen(f.worlds.level(Level.END)),
+                            "The celebration's End lets everyone pick up the dragon's experience");
+                    f.portal(f.offline.player);
+                    f.portal(f.first.player);
+                })
+                .thenWaitUntil(() -> f.await(f.round().sequence() == 6 && f.round().phase() == RoundPhase.WAITING
+                        && f.profiles.isReady(f.first.profile.id(), f.round()) && f.profiles.isReady(f.offline.profile.id(), f.round()),
+                        "The winner's pool jump brings the doubtful round back to camp"))
                 .thenExecute(() -> {
-                    test.assertTrue(LobbyWorld.isLobby(f.offline.player.level()), "Remaining celebrant returns to the lobby");
-                    f.disconnect(f.offline); accelerated = null;
+                    test.assertTrue(LobbyWorld.isLobby(f.first.player.level()) && LobbyWorld.isLobby(f.offline.player.level()),
+                            "Both are back in camp");
+                    f.disconnect(f.first); f.disconnect(f.offline); accelerated = null;
                 }).thenSucceed();
     }
 
@@ -244,6 +267,24 @@ public final class TenRoundGameTest {
             visitor = new Actor(server, "TenRoundC");
         }
 
+        /**
+         * What a recovered round (a dirty restart) or an adjusted rescue leaves behind: the running round's timing is in
+         * doubt. Set on the committed snapshot directly, as the next commit carries it on; reflection stays in the test.
+         */
+        void markTimingUncertain() {
+            try {
+                var engineField = RoundSession.class.getDeclaredField("engine");
+                engineField.setAccessible(true);
+                var engine = engineField.get(session);
+                var committedField = engine.getClass().getDeclaredField("committed");
+                committedField.setAccessible(true);
+                var c = (RoundSnapshot) committedField.get(engine);
+                committedField.set(engine, new RoundSnapshot(c.roundId(), c.sequence(), c.seed(), c.version(), c.rules(), c.phase(),
+                        c.pauseReason(), c.challengeNanos(), c.remainingPhaseNanos(), c.participants(), c.cleanShutdown(), true,
+                        c.result(), c.looseTotems(), c.adminPaused(), c.witchTotemStock(), c.joinOrder()));
+            } catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
+        }
+
         dev.hardrush.lobby.workshop.Workshop workshop() { return dev.hardrush.lobby.workshop.Workshop.get(server).orElseThrow(); }
 
         void installClock() {
@@ -261,6 +302,14 @@ public final class TenRoundGameTest {
         }
 
         void celebrationRound(GameTestSequence sequence, boolean secondInEnd) {
+            dragonRound(sequence, secondInEnd, dragon -> {
+                first.player.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD)); first.player.attack(dragon.head);
+            });
+            awaitGathered(sequence);
+        }
+
+        /** Runs a round up to the low-health native first dragon, which {@code finish} then brings down. */
+        void dragonRound(GameTestSequence sequence, boolean secondInEnd, java.util.function.Consumer<EnderDragon> finish) {
             sequence.thenWaitUntil(() -> await(round().phase() == RoundPhase.WAITING && !session.mutationPending(), "Waiting round"))
                     .thenExecute(() -> { worlds = service("WORLDS", RoundWorldBundle.class); SpatialInputFixtures.enterAssembly(first.player); })
                     .thenWaitUntil(() -> await(!session.mutationPending() && round().participants().containsKey(first.profile.id()), "First join"))
@@ -289,9 +338,12 @@ public final class TenRoundGameTest {
                         var dragon = (EnderDragon) worlds.level(Level.END).getEntity(fight.dragonUUID());
                         dragon.snapTo(.5, 68, .5, 0, 0); dragon.setNoAi(true);
                         dragon.getPhaseManager().setPhase(EnderDragonPhase.SITTING_SCANNING); dragon.setHealth(.1f);
-                        first.player.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD)); first.player.attack(dragon.head);
-                    })
-                    .thenWaitUntil(() -> await(round().result() != null && dev.hardrush.celebration.CelebrationRuntime.arena(first.player)
+                        finish.accept(dragon);
+                    });
+        }
+
+        void awaitGathered(GameTestSequence sequence) {
+            sequence.thenWaitUntil(() -> await(round().result() != null && dev.hardrush.celebration.CelebrationRuntime.arena(first.player)
                             && dev.hardrush.celebration.CelebrationRuntime.arena(offline.player) && !session.mutationPending(),
                             "Everyone gathered around the winner (winner=" + dev.hardrush.celebration.CelebrationRuntime.arena(first.player)
                                     + " " + first.player.level().dimension().identifier() + ", other=" + dev.hardrush.celebration.CelebrationRuntime.arena(offline.player)

@@ -97,8 +97,14 @@ public final class CelebrationRuntime {
         var service = SERVICES.get(server);
         if (service != null) service.reset(null);
     }
+    /**
+     * The dragon has fallen and the round is in its celebration or the rotation after it. Timing doubt (a recovered
+     * round, an adjusted rescue) does not take the ceremony away: it only keeps the clear off the leaderboard, which the
+     * records judge on their own ({@link RecordBreak#judge}). Without the ceremony a completed round had no way back to
+     * camp until its result display ran out, and the dragon pool led into the round's overworld instead.
+     */
     public static boolean successful(RoundSnapshot round) {
-        return !round.timingUncertain() && round.result() != null && round.result().kind() == RoundResult.Kind.COMPLETED
+        return round.result() != null && round.result().kind() == RoundResult.Kind.COMPLETED
                 && (round.phase() == RoundPhase.SETTLING || round.phase() == RoundPhase.CELEBRATING || round.phase() == RoundPhase.ROTATING);
     }
 
