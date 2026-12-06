@@ -5,6 +5,7 @@ import com.mojang.authlib.GameProfile;
 import dev.hardrush.core.api.MonotonicClock;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.record.ProgressWrite;
+import dev.hardrush.core.record.RoundHistory;
 import dev.hardrush.core.round.*;
 import dev.hardrush.round.RoundRuntime;
 import dev.hardrush.world.LobbyWorld;
@@ -195,9 +196,31 @@ public final class TenRoundGameTest {
                 .thenWaitUntil(() -> f.await(f.round().sequence() == 6 && f.round().phase() == RoundPhase.WAITING
                         && f.profiles.isReady(f.first.profile.id(), f.round()) && f.profiles.isReady(f.offline.profile.id(), f.round()),
                         "The winner's pool jump brings the doubtful round back to camp"))
+                .thenExecute(() -> test.assertTrue(LobbyWorld.isLobby(f.first.player.level()) && LobbyWorld.isLobby(f.offline.player.level()),
+                        "Both are back in camp"));
+        // /kill removes the first dragon without a hit: the native fight still opens the exit portal, so the round
+        // completes too, its winner left for an administrator to name.
+        UUID[] killed = new UUID[1];
+        @SuppressWarnings("unchecked") CompletableFuture<Optional<RoundHistory>>[] history = new CompletableFuture[1];
+        f.dragonRound(sequence, true, dragon -> {
+            killed[0] = f.round().roundId();
+            dragon.kill((ServerLevel) dragon.level());
+            test.assertTrue(f.session.competitionLocked(), "The removal is captured as the round's terminal");
+        });
+        sequence.thenWaitUntil(() -> f.await(f.round().sequence() == 7 && f.round().phase() == RoundPhase.WAITING
+                        && f.profiles.isReady(f.first.profile.id(), f.round()) && f.profiles.isReady(f.offline.profile.id(), f.round()),
+                        "A killed dragon settles the round and rotates"))
                 .thenExecute(() -> {
                     test.assertTrue(LobbyWorld.isLobby(f.first.player.level()) && LobbyWorld.isLobby(f.offline.player.level()),
-                            "Both are back in camp");
+                            "Everyone returns to camp after a /kill");
+                    history[0] = f.session.history(killed[0]);
+                })
+                .thenWaitUntil(() -> f.await(history[0].isDone(), "History of the /kill round"))
+                .thenExecute(() -> {
+                    var result = history[0].join().orElseThrow().result();
+                    test.assertTrue(result.kind() == RoundResult.Kind.COMPLETED && result.winner() == null
+                            && result.reason().equals("DRAGON_DEATH_PENDING_VERIFICATION:UNKNOWN_SOURCE"),
+                            "A /kill completes the round with its winner pending verification: " + result);
                     f.disconnect(f.first); f.disconnect(f.offline); accelerated = null;
                 }).thenSucceed();
     }

@@ -28,6 +28,17 @@ public abstract class CombatDragonMixin {
             return result;
         }
     }
+    /**
+     * {@code /kill} removes the dragon at once, never passing {@link #damage}: the native fight still counts it slain and
+     * opens the exit portal, so the round must hear of it too, as a lethal hit nobody can be credited with.
+     */
+    @WrapMethod(method="kill(Lnet/minecraft/server/level/ServerLevel;)V")
+    private void kill(ServerLevel level, Operation<Void> original) {
+        var dragon = (EnderDragon)(Object)this;
+        boolean dying = dragon.isDeadOrDying() || dragon.getPhaseManager().getCurrentPhase().getPhase() == EnderDragonPhase.DYING;
+        if (dying || dragon.isRemoved()) { original.call(level); return; }
+        try (var ignored = CombatRuntime.killedOutright(level, dragon)) { original.call(level); }
+    }
     @ModifyExpressionValue(method="hurt(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/boss/enderdragon/EnderDragonPart;Lnet/minecraft/world/damagesource/DamageSource;F)Z",
             at=@At(value="INVOKE", target="Lnet/minecraft/world/damagesource/DamageSource;is(Lnet/minecraft/tags/TagKey;)Z"))
     private boolean offlineHumanArrow(boolean vanilla, ServerLevel level, EnderDragonPart part, DamageSource source, float amount) {
