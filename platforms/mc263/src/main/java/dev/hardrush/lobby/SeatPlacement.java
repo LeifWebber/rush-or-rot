@@ -71,7 +71,7 @@ final class SeatPlacement {
         var count = lobby.seatCount(function);
         if (!count.full()) return Optional.empty();
         return Optional.of("席位已满（已就座 " + count.seated() + " / 共 " + count.capacity() + " 席）"
-                + (lobby.plan().zones(function).isEmpty() ? "" : " · 也可以" + (function == LobbyFunction.ALTAR_PAD ? "站上" : "站进") + function.displayName()));
+                + (lobby.plan().zones(function).isEmpty() ? "" : " · 也可以" + (function == LobbyFunction.ALTAR_PAD ? "站上祭坛踏板" : "站进" + function.displayName())));
     }
 
     /** How to get off {@code seat}, as the action bar says it. */

@@ -11,6 +11,22 @@ public final class MarkerTags {
     public static final String MARKER = "hardrush.marker", FUNCTION = "hardrush.fn.", BINDING = "hardrush.as.",
             SHAPE = "hardrush.shape.", MATERIAL = "hardrush.mat.", BOX = "hardrush.box.";
     public static final int MAX_BOX = 64;
+    /**
+     * The tags a lobby binding is written in: {@link #MARKER} itself and the prefixes after it. Every other
+     * {@code hardrush.*} tag belongs to the mod's own match-world bookkeeping (monster forms, summons, shots), which no
+     * pack may bring in.
+     */
+    private static final List<String> BINDING_PREFIXES = List.of(FUNCTION, BINDING, SHAPE, MATERIAL, BOX);
+
+    /** Whether {@code tag} is one of ours, a {@code hardrush.*} tag of any kind. */
+    public static boolean ours(String tag) { return tag.startsWith(PREFIX); }
+
+    /** Whether {@code tag} is a lobby binding tag: a marker's or an entity trigger's ({@link #BINDING_PREFIXES}). */
+    public static boolean lobbyBinding(String tag) {
+        if (tag.equals(MARKER)) return true;
+        for (var prefix : BINDING_PREFIXES) if (tag.startsWith(prefix)) return true;
+        return false;
+    }
 
     public sealed interface Parsed permits Ok, Failed {}
     public record Ok(MarkerSpec spec) implements Parsed {}
@@ -75,7 +91,7 @@ public final class MarkerTags {
      * a seat when {@code seat} (an entity players sit on) and the function takes seats, else a click, else text.
      */
     public static Optional<Parsed> parseTrigger(Set<String> tags, boolean seat) {
-        var ours = sorted(tags).stream().filter(t -> t.startsWith(PREFIX)).toList();
+        var ours = sorted(tags).stream().filter(MarkerTags::ours).toList();
         if (ours.isEmpty()) return Optional.empty();
         var errors = new ArrayList<String>();
         var functions = new ArrayList<String>();
@@ -97,6 +113,14 @@ public final class MarkerTags {
         }
         if (!errors.isEmpty()) return Optional.of(new Failed(errors));
         return Optional.of(new Ok(MarkerSpec.simple(function, binding)));
+    }
+
+    /**
+     * The binding a non-marker entity's tags make, when they parse ({@link #parseTrigger}); empty when they carry none
+     * or fail. The one test click triggers, text displays and seat entities are all found by.
+     */
+    public static Optional<MarkerSpec> trigger(Set<String> tags, boolean seat) {
+        return parseTrigger(tags, seat).orElse(null) instanceof Ok ok ? Optional.of(ok.spec()) : Optional.empty();
     }
 
     /** The marker tags for {@code spec}; {@link #parseMarker} reads them back to an equal spec. */

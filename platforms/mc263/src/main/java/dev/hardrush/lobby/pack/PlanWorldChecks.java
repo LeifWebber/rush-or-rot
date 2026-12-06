@@ -2,10 +2,9 @@ package dev.hardrush.lobby.pack;
 
 import dev.hardrush.core.lobby.plan.*;
 import dev.hardrush.world.RoundWorldBundle;
+import dev.hardrush.world.SeatEntities;
 import java.util.*;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.server.level.ServerLevel;
@@ -53,56 +52,108 @@ public final class PlanWorldChecks {
         return List.copyOf(problems);
     }
 
-    /** {@link #withPresentEntities}: the plan without bindings whose entity is missing, and a warning for each. */
-    public record Present(LobbyPlan plan, List<Problem> dropped) {
-        public Present { dropped = List.copyOf(dropped); }
+    /**
+     * {@link #reconcile}: the plan without bindings whose entity is missing, and a warning for each of those and for each
+     * entity whose function tag the plan does not record.
+     */
+    public record Reconciled(LobbyPlan plan, List<Problem> warnings) {
+        public Reconciled { warnings = List.copyOf(warnings); }
     }
 
     /**
-     * Entity triggers, text displays and seat entities are recorded in the plan but found by tag at runtime. After installing, keeps
-     * only those whose entity is really there: at its recorded position, carrying the function's tag, of a type the
-     * sanitizer keeps. The rest (bound to an entity installing removed, or a pack that does not match its tiles) are
-     * dropped, so counting afterwards sees a missing function and gives it a stand-in.
+     * Makes the plan the one word on what the placed entities do (issue 167), both ways. Entity triggers, text displays
+     * and seat entities are recorded in the plan but found by tag at runtime:
+     * <ol>
+     * <li>plan to world: each binding keeps only if its entity is really there, at its recorded position, its tags
+     * binding it to that function ({@link MarkerTags#trigger}), of a type the sanitizer keeps. One entity stands for one
+     * binding at most: of two records at one spot, the second takes the second entity there, or with none left counts as
+     * gone. The rest (bound to an entity installing removed, or a pack that does not match its tiles) are dropped, so
+     * counting afterwards sees a missing function and gives it a stand-in.</li>
+     * <li>world to plan: every other entity the install put into the dimension, riders included, loses all its
+     * {@code hardrush.*} tags and stays as decoration, so nothing the plan does not name is clicked, written into or sat
+     * on as a function in the live camp.</li>
+     * </ol>
+     * {@code placed} is what {@link PackPlacer#place} returned. It, not a box query, is what gets stripped: an entity
+     * stands at its own {@code pos}, which may lie past the bounds (and past the chunks the install loaded) while the
+     * cell it was cut by is inside. The dimension is the install's own, so its loaded entities are added for good measure.
+     * <p>
+     * The pairing runs at {@link SeatEntities#PLACED}, where a pack's own entity stands exactly on its anchor; an extra
+     * entity can only outbid it from the same spot. Stripping after it leaves the live camp's looser pairing
+     * ({@link SeatEntities#LIVE}) nothing but the plan's own entities to choose from: an unrecorded cushion beside a
+     * recorded one can no longer take its seat once the boat has drifted.
      */
-    public static Present withPresentEntities(ServerLevel level, LobbyPlan plan) {
-        var dropped = new ArrayList<Problem>();
+    public static Reconciled reconcile(ServerLevel level, LobbyPlan plan, Collection<Entity> placed) {
+        var warnings = new ArrayList<Problem>();
+        var planned = Collections.newSetFromMap(new IdentityHashMap<Entity, Boolean>());
+        boolean dropped = false;
         var triggers = new ArrayList<Trigger>();
         for (var t : plan.triggers()) {
-            if (t.block() == null && !tagged(level, t.function(), t.anchor(), Binding.CLICK)) dropped.add(gone(t.function(), t.anchor()));
-            else triggers.add(t);
+            var entity = t.block() == null ? bound(level, t.function(), t.anchor(), Binding.CLICK, planned) : Optional.<Entity>empty();
+            if (t.block() == null && entity.isEmpty()) { warnings.add(gone(t.function(), t.anchor())); dropped = true; }
+            else { entity.ifPresent(planned::add); triggers.add(t); }
         }
         var texts = new ArrayList<TextSlot>();
         for (var t : plan.texts()) {
-            if (t.sign() == null && !tagged(level, t.function(), t.anchor(), Binding.TEXT)) dropped.add(gone(t.function(), t.anchor()));
-            else texts.add(t);
+            var entity = t.sign() == null ? bound(level, t.function(), t.anchor(), Binding.TEXT, planned) : Optional.<Entity>empty();
+            if (t.sign() == null && entity.isEmpty()) { warnings.add(gone(t.function(), t.anchor())); dropped = true; }
+            else { entity.ifPresent(planned::add); texts.add(t); }
         }
+        // SeatEntities pairs seats by its own one-to-one rule, the one the live camp uses too.
         var seats = new EnumMap<LobbyFunction, List<Seat>>(LobbyFunction.class);
-        plan.seats().forEach((f, list) -> {
+        for (var e : plan.seats().entrySet()) {
+            var f = e.getKey();
+            var list = e.getValue();
             var kept = new ArrayList<Seat>();
             for (var seat : list) {
-                if (seat instanceof Seat.Ride ride && dev.hardrush.world.SeatEntities.entity(level, f, ride, list, dev.hardrush.world.SeatEntities.PLACED).isEmpty())
-                    dropped.add(gone(f, ride.anchor()));
-                else kept.add(seat);
+                var entity = seat instanceof Seat.Ride ride ? SeatEntities.entity(level, f, ride, list, SeatEntities.PLACED) : Optional.<Entity>empty();
+                if (seat instanceof Seat.Ride ride && entity.isEmpty()) { warnings.add(gone(f, ride.anchor())); dropped = true; }
+                else { entity.ifPresent(planned::add); kept.add(seat); }
             }
             seats.put(f, kept);
-        });
-        if (dropped.isEmpty()) return new Present(plan, List.of());
-        return new Present(new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), texts, seats), dropped);
+        }
+        var seen = Collections.newSetFromMap(new IdentityHashMap<Entity, Boolean>());
+        var candidates = new ArrayList<Entity>();
+        for (var entity : placed) for (var e : entity.getSelfAndPassengers().toList()) if (seen.add(e)) candidates.add(e);
+        for (var e : level.getAllEntities()) if (seen.add(e)) candidates.add(e);
+        for (var entity : candidates)
+            if (!planned.contains(entity) && entity.entityTags().stream().anyMatch(MarkerTags::ours)) strip(entity).ifPresent(warnings::add);
+        if (!dropped) return new Reconciled(plan, warnings);
+        return new Reconciled(new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), texts, seats), warnings);
     }
-    private static boolean tagged(ServerLevel level, LobbyFunction f, Point at, Binding binding) {
+    /**
+     * The nearest entity at {@code at} bound to {@code f} as {@code binding}, as {@link EntityBindings#bound} reads it, that
+     * no earlier record took ({@code taken}). None when {@code f} cannot be bound so at all: a pack's plan may name a
+     * block-only function (a vault) in a trigger without a block, which then counts as gone like any other.
+     */
+    private static Optional<Entity> bound(ServerLevel level, LobbyFunction f, Point at, Binding binding, Set<Entity> taken) {
+        if (!f.bindings().contains(binding)) return Optional.empty();
         var box = new AABB(at.x(), at.y(), at.z(), at.x(), at.y(), at.z()).inflate(ANCHOR_TOLERANCE);
-        return !level.getEntities((Entity) null, box, e -> e.position().distanceToSqr(at.x(), at.y(), at.z()) <= ANCHOR_TOLERANCE * ANCHOR_TOLERANCE
-                && TileSanitizer.ALLOWED_ENTITIES.contains(BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).toString())
-                && (binding != Binding.TEXT || e instanceof Display.TextDisplay)
-                && MarkerTags.parseTrigger(e.entityTags(), dev.hardrush.protection.LobbyInteractive.seatType(e)).orElse(null) instanceof MarkerTags.Ok ok
-                && ok.spec().function() == f && ok.spec().binding() == binding).isEmpty();
+        return level.getEntities((Entity) null, box, e -> !taken.contains(e) && distanceSqr(e, at) <= ANCHOR_TOLERANCE * ANCHOR_TOLERANCE
+                        && EntityBindings.bound(e).filter(spec -> spec.function() == f && spec.binding() == binding).isPresent()).stream()
+                .min(Comparator.<Entity>comparingDouble(e -> distanceSqr(e, at)).thenComparingInt(Entity::getId));
     }
-    /** Placing keeps an entity's exact position; this only absorbs float rounding. Seats: {@link dev.hardrush.world.SeatEntities#PLACED}. */
-    private static final double ANCHOR_TOLERANCE = dev.hardrush.world.SeatEntities.PLACED;
+    private static double distanceSqr(Entity e, Point at) { return e.position().distanceToSqr(at.x(), at.y(), at.z()); }
+    /** Placing keeps an entity's exact position; this only absorbs float rounding. Seats: {@link SeatEntities#PLACED}. */
+    private static final double ANCHOR_TOLERANCE = SeatEntities.PLACED;
     private static Problem gone(LobbyFunction f, Point at) {
         var c = at.cell();
         return Problem.warning(ProblemKind.MARKER, f, c, "【" + f.displayName() + "】绑定的实体（" + c.x() + " " + c.y() + " " + c.z()
                 + "）安装后不在了，已不计入；不在实体白名单里的实体安装时会被移除");
+    }
+    /**
+     * Takes every {@code hardrush.*} tag off {@code entity}; a warning when one of them named a function, which a
+     * builder meant it to have.
+     */
+    private static Optional<Problem> strip(Entity entity) {
+        var ours = entity.entityTags().stream().filter(MarkerTags::ours).sorted().toList();
+        ours.forEach(entity::removeTag);
+        var functions = ours.stream().filter(t -> t.startsWith(MarkerTags.FUNCTION)).map(t -> t.substring(MarkerTags.FUNCTION.length())).toList();
+        if (functions.isEmpty()) return Optional.empty();
+        var known = functions.stream().map(LobbyFunction::byId).flatMap(Optional::stream).toList();
+        var names = String.join("、", functions.stream().map(id -> LobbyFunction.byId(id).map(f -> "【" + f.displayName() + "】").orElse(MarkerTags.FUNCTION + id)).toList());
+        var c = new Cell(entity.getBlockX(), entity.getBlockY(), entity.getBlockZ());
+        return Optional.of(Problem.warning(ProblemKind.MARKER, known.size() == 1 ? known.getFirst() : null, c, "绑定为" + names + "的实体（"
+                + c.x() + " " + c.y() + " " + c.z() + "）不在大厅包记录的功能里，已去掉它的功能标签，只作装饰保留"));
     }
 
     /** A function with a block requirement (vaults, the altar light) bound to the wrong block or block state. */

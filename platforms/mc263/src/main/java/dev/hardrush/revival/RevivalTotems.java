@@ -1,5 +1,8 @@
 package dev.hardrush.revival;
 
+import dev.hardrush.core.lobby.ArrivalText;
+import dev.hardrush.core.lobby.plan.LobbyFunction;
+import dev.hardrush.core.lobby.plan.Stay;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.RoundSnapshot;
@@ -9,6 +12,7 @@ import dev.hardrush.revival.TotemProjection.Decision;
 import dev.hardrush.revival.TotemProjection.Holder;
 import dev.hardrush.revival.TotemProjection.Identity;
 import dev.hardrush.revival.TotemProjection.State;
+import dev.hardrush.world.LobbyWorld;
 import java.util.*;
 import java.util.function.IntFunction;
 import java.util.function.IntSupplier;
@@ -84,20 +88,23 @@ public final class RevivalTotems {
 
     // The first line of each description is also what the action bar shows while the totem is held.
     private static final String HUMAN_USAGE = "拿在手上阵亡时原地复生，消耗 " + Notices.key(1) + " 个";
-    private static final String MONSTER_USAGE = dev.hardrush.core.lobby.ArrivalText.altar(dev.hardrush.lobby.RevivalAltar.DWELL_TICKS / 20);
 
-    private static String usage(Holder holder) { return holder == Holder.HUMAN ? HUMAN_USAGE : MONSTER_USAGE; }
+    /** How a camp monster is told to use it, worded for how the camp's altar is made. */
+    private static String monsterUsage(Stay stay) { return ArrivalText.altar(stay, dev.hardrush.lobby.RevivalAltar.DWELL_TICKS / 20); }
+
+    private static Stay altarStay(MinecraftServer server) { return LobbyWorld.stay(server, LobbyFunction.ALTAR_PAD); }
 
     /** What the totem is for, on the action bar while held; also the first line of its description. */
     public static Optional<String> heldHint(ServerPlayer player, ItemStack stack) {
-        return is(stack) ? Optional.of(usage(holder(stack))) : Optional.empty();
+        if (!is(stack)) return Optional.empty();
+        return Optional.of(holder(stack) == Holder.HUMAN ? HUMAN_USAGE : monsterUsage(altarStay(player.level().getServer())));
     }
 
     /** Explains why a throw, transfer or placement of a revival totem bounced; nothing for any other stack. */
     public static void refuse(ServerPlayer player, ItemStack stack) {
         if (!is(stack)) return;
         Notices.refuse(player, holder(stack) == Holder.CAMP_MONSTER
-                ? "复生图腾不能丢弃 · 站上祭坛复生" : "复生图腾不能丢弃");
+                ? "复生图腾不能丢弃 · " + altarStay(player.level().getServer()).onto("祭坛") + "复生" : "复生图腾不能丢弃");
     }
 
     /** What a human's copy adds to its description: the blessing its real Looting I line and the luck icon stand for. */
@@ -107,26 +114,27 @@ public final class RevivalTotems {
      * The stack {@code identity} holds; its count is the balance capped at {@link #MAX_STACK}. A human's copy carries a
      * real Looting I, so the vanilla client draws the line itself; it stands for {@link TotemLuck} and
      * {@link TotemLooting}, and is never read as a weapon's ({@link TotemLooting}). The projection compares whole
-     * stacks, so the enchantment is part of what "already the expected copy" means.
+     * stacks, so the enchantment is part of what "already the expected copy" means. A camp monster's description follows
+     * {@code stay}, so the projection replaces it when the camp's altar changes shape.
      */
-    static ItemStack held(HolderLookup.Provider registries, Identity identity, int charges, int count) {
-        var stack = look(identity, charges, count);
+    static ItemStack held(HolderLookup.Provider registries, Identity identity, int charges, int count, Stay stay) {
+        var lore = new ArrayList<>(identity.holder() == Holder.HUMAN
+                ? List.of(HUMAN_USAGE, "没拿在手上就阵亡，可到营地祭坛复生", "阵亡不掉落 · 不能丢弃或放进容器")
+                : List.of(monsterUsage(stay), "每个图腾复生一次，复生后空手出发，其余图腾随身带走", "不能丢弃或放进容器 · 本轮结束时清空"));
+        if (identity.holder() == Holder.HUMAN) lore.addAll(HUMAN_BLESSING);
+        // Beyond a full stack the item count no longer shows every charge.
+        if (charges > MAX_STACK) lore.add(1, "共 " + Notices.key(charges) + " 个");
+        var stack = look(identity, count, lore);
         if (identity.holder() == Holder.HUMAN)
             stack.enchant(registries.lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.LOOTING), 1);
         return stack;
     }
 
     /**
-     * Everything of {@link #held} but a human copy's enchantment: the shared look and the holder's description, which
-     * a floor or shelf copy then replaces with its own.
+     * Everything of {@link #held} but a human copy's enchantment: the shared look, with the description {@code lore}
+     * the caller's copy wears (the holder's, or a floor or shelf copy's own).
      */
-    private static ItemStack look(Identity identity, int charges, int count) {
-        var lore = new ArrayList<>(identity.holder() == Holder.HUMAN
-                ? List.of(HUMAN_USAGE, "没拿在手上就阵亡，可到营地祭坛复生", "阵亡不掉落 · 不能丢弃或放进容器")
-                : List.of(MONSTER_USAGE, "每个图腾复生一次，复生后空手出发，其余图腾随身带走", "不能丢弃或放进容器 · 本轮结束时清空"));
-        if (identity.holder() == Holder.HUMAN) lore.addAll(HUMAN_BLESSING);
-        // Beyond a full stack the item count no longer shows every charge.
-        if (charges > MAX_STACK) lore.add(1, "共 " + Notices.key(charges) + " 个");
+    private static ItemStack look(Identity identity, int count, List<String> lore) {
         var stack = new ItemStack(Items.TOTEM_OF_UNDYING, count);
         // Never a native death guard, even if it somehow reaches a body that can die.
         stack.remove(DataComponents.DEATH_PROTECTION);
@@ -153,8 +161,7 @@ public final class RevivalTotems {
      * It also remembers where it was dropped, so the void returns it there instead of destroying it.
      */
     static ItemStack dropped(UUID token, UUID round, TotemDrops.Place place) {
-        var stack = look(new Identity(round, ParticipantRole.HUMAN_ACTIVE, 0, 0), 1, 1);
-        ItemText.lore(stack, DROP_USAGE);
+        var stack = look(new Identity(round, ParticipantRole.HUMAN_ACTIVE, 0, 0), 1, DROP_USAGE);
         var data = new CompoundTag();
         data.putString(DROP, token.toString());
         data.putString("round", round.toString());
@@ -172,8 +179,7 @@ public final class RevivalTotems {
      * inventory through the projection like any other, never as this stack.
      */
     public static ItemStack offered(List<String> lore) {
-        var stack = look(new Identity(new UUID(0, 0), ParticipantRole.MONSTER_LOBBY, 0, 0), 1, 1);
-        ItemText.lore(stack, lore);
+        var stack = look(new Identity(new UUID(0, 0), ParticipantRole.MONSTER_LOBBY, 0, 0), 1, lore);
         var data = new CompoundTag();
         data.putBoolean(OFFERED, true);
         var tag = new CompoundTag();
@@ -307,7 +313,8 @@ public final class RevivalTotems {
                 new Slot(inventory::getContainerSize, i -> inventory.getItem(inventory.getContainerSize() - 1 - i),
                         (stack, i) -> inventory.setItem(inventory.getContainerSize() - 1 - i, stack)));
         boolean projecting = decision.state() == State.PROJECT;
-        var template = projecting ? held(player.registryAccess(), decision.identity(), decision.charges(), 1) : ItemStack.EMPTY;
+        var template = projecting ? held(player.registryAccess(), decision.identity(), decision.charges(), 1,
+                altarStay(player.level().getServer())) : ItemStack.EMPTY;
         int want = projecting ? Math.min(MAX_STACK, decision.charges()) : 0;
         int have = 0;
         for (var slot : slots) {

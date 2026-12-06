@@ -4,6 +4,7 @@ import dev.hardrush.core.lobby.plan.Cell;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
+import dev.hardrush.lobby.pack.FloorCache;
 import dev.hardrush.lobby.pack.MarkerScan;
 import dev.hardrush.notice.StatusBars;
 import java.util.HashMap;
@@ -27,6 +28,9 @@ import net.minecraft.world.BossEvent;
  * <p>Only loaded chunks: a 256×256 draft is never loaded whole while building, and the light check must not load it.
  * The chunks around builders are loaded anyway, so what they are working on is always checked; a function bound only in
  * a far corner can read as missing until somebody goes there. Publishing scans everything.
+ *
+ * <p>Floors (floods, boxes with materials) are kept per draft for one round ({@link #floors}): the marker view reuses
+ * what the scheduled check searched, so a block changed under a floor shows within {@link #PERIOD} ticks.
  */
 final class WorkshopChecks {
     static final int PERIOD = 40;
@@ -46,6 +50,8 @@ final class WorkshopChecks {
     }
 
     private final Map<String, Result> results = new HashMap<>();
+    /** Each checked draft's floors, shared with {@link MarkerView} so a marker's floor is searched once a round. */
+    private final Map<String, FloorCache> floors = new HashMap<>();
     private final Map<String, ServerBossEvent> bars = new HashMap<>();
 
     /** The checklist item for each checked draft, rebuilt only when a check reads differently. */
@@ -58,8 +64,25 @@ final class WorkshopChecks {
         return checklists.computeIfAbsent(draftId, id -> Checklist.item(results.get(id)));
     }
 
+    /** The floors of {@code draftId}'s markers as resolved this round ({@link #PERIOD} ticks). */
+    FloorCache floors(String draftId) {
+        return floors.computeIfAbsent(draftId, id -> new FloorCache(PERIOD));
+    }
+
+    /**
+     * Drops the floors of every draft not in {@code active}: one nobody builds in is not checked, and its floors (up to
+     * {@code FloodFill.LIMIT} cells a marker) would otherwise stay until the draft is deleted.
+     */
+    void keepFloors(Set<String> active) { floors.keySet().retainAll(active); }
+
+    /** Drops {@code draftId}'s floors, as when its dimension unloads. */
+    void forgetFloors(String draftId) { floors.remove(draftId); }
+
+    boolean hasFloors(String draftId) { return floors.containsKey(draftId); }
+
     void forget(net.minecraft.server.MinecraftServer server, String draftId) {
         results.remove(draftId);
+        floors.remove(draftId);
         checklists.remove(draftId);
         var bar = bars.remove(draftId);
         if (bar != null) StatusBars.hideEverywhere(server, bar);
@@ -69,11 +92,15 @@ final class WorkshopChecks {
     void tick(Workshop workshop, int tickCount) {
         var server = workshop.server();
         if (tickCount % PERIOD == 0) {
+            var active = new HashSet<String>();
             for (var draft : workshop.drafts()) {
                 if (workshop.builders(draft.id()).isEmpty()) continue;
                 var level = workshop.level(draft.id()).orElse(null);
-                if (level != null) check(workshop, draft, level);
+                if (level == null) continue;
+                active.add(draft.id());
+                check(workshop, draft, level, tickCount);
             }
+            keepFloors(active);
         }
         for (var player : server.getPlayerList().getPlayers()) {
             var draft = workshop.buildingIn(player).orElse(null);
@@ -83,10 +110,18 @@ final class WorkshopChecks {
         }
     }
 
-    /** Checks one draft now; tests and the toolbox call it outside the schedule. */
+    /**
+     * Checks one draft now; tests and the toolbox call it outside the schedule. Asked for, it reads every floor afresh
+     * rather than as resolved earlier this round.
+     */
     Result check(Workshop workshop, Draft draft, ServerLevel level) {
+        floors(draft.id()).clear();
+        return check(workshop, draft, level, workshop.server().getTickCount());
+    }
+
+    private Result check(Workshop workshop, Draft draft, ServerLevel level, long tick) {
         var area = draft.range(level.getMinY(), level.getMinY() + level.getHeight() - 1);
-        var scan = MarkerScan.preview(level, area, dev.hardrush.HardRushProperties.lobbyMaxSize());
+        var scan = MarkerScan.preview(level, area, dev.hardrush.HardRushProperties.lobbyMaxSize(), floors(draft.id()), tick);
         var flagged = new HashSet<Cell>();
         for (var p : scan.problems()) if (p.where() != null) flagged.add(p.where());
         var counts = new java.util.EnumMap<LobbyFunction, Integer>(LobbyFunction.class);

@@ -38,16 +38,34 @@ final class LitematicReader {
         StructureImports.checkSize(limits, maxX - minX, maxY - minY, maxZ - minZ);
 
         var assembler = new TileAssembler(dataVersion, ImportLimits.MAX_BLOCKS);
+        int width = (int) (maxX - minX), height = (int) (maxY - minY), length = (int) (maxZ - minZ);
+        var entities = new FileEntities(assembler, width, height, length);
         var notes = new ArrayList<String>();
         long overwritten = 0;
-        int entities = 0;
         for (var region : regions) {
             overwritten += readRegion(region, (int) (region.minX - minX), (int) (region.minY - minY), (int) (region.minZ - minZ), assembler);
-            entities += region.tag.getListOrEmpty("Entities").size();
+            readEntities(region, minX, minY, minZ, entities);
         }
         if (overwritten > 0) notes.add("区域有重叠：后面的区域覆盖了前面区域的 " + overwritten + " 个方块");
-        if (entities > 0) notes.add(StructureImports.ignoredEntities(entities));
-        return new ImportedStructure(dataVersion, (int) (maxX - minX), (int) (maxY - minY), (int) (maxZ - minZ), assembler.build(), notes);
+        entities.note(notes);
+        return new ImportedStructure(dataVersion, width, height, length, assembler.build(), notes);
+    }
+
+    /**
+     * A region's {@code Entities} are the entities' own data, {@code Pos} included, with every position in it
+     * ({@code Pos}, {@code block_pos}, {@code leash}) made relative to the region's {@code Position}, not to its minimum
+     * corner: Litematica's {@code LitematicaSchematic.takeEntitiesFromWorldWithinChunk} subtracts {@code box.getPos1()},
+     * and a negative size extends backwards from that very corner.
+     */
+    private static void readEntities(Region region, long minX, long minY, long minZ, FileEntities entities) {
+        var position = region.tag.getCompoundOrEmpty("Position");
+        long cornerX = position.getIntOr("x", 0) - minX, cornerY = position.getIntOr("y", 0) - minY, cornerZ = position.getIntOr("z", 0) - minZ;
+        for (var tag : region.tag.getListOrEmpty("Entities")) {
+            var nbt = tag instanceof CompoundTag c ? c : null;
+            var pos = nbt == null ? null : nbt.getListOrEmpty("Pos");
+            if (pos == null || pos.size() != 3) { entities.drop(); continue; }
+            entities.add(cornerX + pos.getDoubleOr(0, Double.NaN), cornerY + pos.getDoubleOr(1, Double.NaN), cornerZ + pos.getDoubleOr(2, Double.NaN), nbt);
+        }
     }
 
     /** Returns how many blocks replaced earlier ones. */

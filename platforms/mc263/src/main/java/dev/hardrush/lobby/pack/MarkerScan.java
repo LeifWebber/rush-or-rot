@@ -5,7 +5,6 @@ import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
@@ -45,16 +44,20 @@ public final class MarkerScan {
     }
 
     /**
-     * A publish scan advanced by {@link #step}: the non-air blocks a chunk column at a time, then in one last step the
-     * markers, triggers and entities, the floods and the acceptance checks. Those read the world as it is in that last
-     * step, so markers moved meanwhile are seen where they ended up; the flood search is capped at
-     * {@link FloodFill#LIMIT} cells, so that step stays bounded.
+     * A publish scan advanced by {@link #step}: the non-air blocks a chunk column at a time; then the floors of the box
+     * markers with materials, a row of a box at a time ({@link BoxFloor.Search}), since a box may hold a million cells;
+     * then in one last step the markers, triggers and entities, the floods and the acceptance checks. That step reads the
+     * markers as they are then, so markers moved meanwhile are seen where they ended up: a box marker found moved,
+     * changed or new has its floor searched there and then. Box floors read the blocks as they were in the steps they
+     * were searched in. The flood search is capped at {@link FloodFill#LIMIT} cells, so a flood stays bounded.
      */
     public static final class Scan {
         private final Run run;
         private final int maxHorizontalSize;
         private final int minCx, minCz, columnsZ, total;
         private int scanned;
+        /** The box searches still to run, once the columns are scanned; null before. */
+        private ArrayDeque<Run.Pending> floors;
         private ScanResult result;
 
         private Scan(Run run, int maxHorizontalSize) {
@@ -67,21 +70,31 @@ public final class MarkerScan {
         }
 
         /**
-         * Scans chunk columns until {@code budgetNanos} is spent (always at least one), or, once all are scanned,
-         * resolves the markers. True once {@link #result} is ready; further calls do nothing.
+         * Scans chunk columns until {@code budgetNanos} is spent (always at least one); once all are scanned, searches
+         * box floors the same way (always at least a row); once those are done, resolves the markers in the same step.
+         * True once {@link #result} is ready; further calls do nothing.
          */
         public boolean step(long budgetNanos) {
             if (result != null) return true;
-            if (scanned == total) {
-                result = run.finish(maxHorizontalSize);
-                return true;
-            }
             long started = System.nanoTime();
-            do {
-                run.column(minCx + scanned / columnsZ, minCz + scanned % columnsZ);
-                scanned++;
-            } while (scanned < total && System.nanoTime() - started < budgetNanos);
-            return false;
+            if (scanned < total) {
+                do {
+                    run.column(minCx + scanned / columnsZ, minCz + scanned % columnsZ);
+                    scanned++;
+                } while (scanned < total && System.nanoTime() - started < budgetNanos);
+                return false;
+            }
+            if (floors == null) floors = run.pendingFloors();
+            while (!floors.isEmpty()) {
+                var next = floors.peek();
+                if (next.search().advance()) {
+                    run.resolved(floors.poll());
+                    continue;
+                }
+                if (System.nanoTime() - started >= budgetNanos) return false;
+            }
+            result = run.finish(maxHorizontalSize);
+            return true;
         }
 
         /** Chunk columns scanned so far, out of {@link #total}. */
@@ -100,7 +113,12 @@ public final class MarkerScan {
      * the content bounds are unknown, so bounds problems are left to the publish scan. The plan is never null.
      */
     public static ScanResult preview(ServerLevel level, Box area, int maxHorizontalSize) {
-        return new Run(level, area, OptionalInt.empty(), true).finish(maxHorizontalSize);
+        return preview(level, area, maxHorizontalSize, null, 0);
+    }
+
+    /** {@link #preview}, taking floors from {@code floors} (null: none) as of {@code tick} and leaving the ones it resolves there. */
+    public static ScanResult preview(ServerLevel level, Box area, int maxHorizontalSize, FloorCache floors, long tick) {
+        return new Run(level, area, OptionalInt.empty(), true, floors, tick).finish(maxHorizontalSize);
     }
 
     /**
@@ -108,7 +126,13 @@ public final class MarkerScan {
      * chunks inside {@code area} only.
      */
     public static FloodFill.Result previewFloor(ServerLevel level, Box area, Cell marker, MarkerSpec spec) {
-        return new Run(level, area, OptionalInt.empty(), true).floor(spec, marker);
+        return new Run(level, area, OptionalInt.empty(), true).floor(spec, marker).result();
+    }
+
+    /** {@link #previewFloor} of marker {@code id}, shared with the light check through {@code floors} as of {@code tick}. */
+    public static FloorCache.Floor previewFloor(ServerLevel level, Box area, UUID id, Cell marker, MarkerSpec spec, FloorCache floors, long tick) {
+        var run = new Run(level, area, OptionalInt.empty(), true);
+        return floors.get(id, marker, spec, area, tick, () -> run.floor(spec, marker));
     }
 
     /** The registry id, such as {@code minecraft:stone}. */
@@ -142,17 +166,60 @@ public final class MarkerScan {
         /** Which function each bed seat went to, by head: a bed is one seat, whichever half its marker names. */
         final Map<Cell, LobbyFunction> beds = new HashMap<>();
         Box bounds;
+        /**
+         * Floors already resolved, by marker: the light check's shared ones, or a publish scan's own, searched in the
+         * steps before its last ({@link Scan}); null: resolve every floor where it is met.
+         */
+        final FloorCache floors;
+        final long tick;
+        /** The entity {@link #finish} is resolving, whose UUID keys its floor. */
+        Entity current;
+
+        /** A box floor a publish scan searches over several steps. */
+        record Pending(UUID id, Cell marker, MarkerSpec spec, MaterialCubes cubes, BoxFloor.Search search) {}
 
         Run(ServerLevel level, Box area, OptionalInt bottomY, boolean preview) {
-            this.level = level; this.area = area; this.bottomY = bottomY; this.preview = preview;
+            this(level, area, bottomY, preview, preview ? null : new FloorCache(1), 0);
+        }
+        Run(ServerLevel level, Box area, OptionalInt bottomY, boolean preview, FloorCache floors, long tick) {
+            this.level = level; this.area = area; this.bottomY = bottomY; this.preview = preview; this.floors = floors; this.tick = tick;
+        }
+
+        /**
+         * A publish scan's box floors, to be searched before {@link #finish}: one per marker of a box zone with materials
+         * standing now.
+         */
+        ArrayDeque<Pending> pendingFloors() {
+            var out = new ArrayDeque<Pending>();
+            for (var entity : entities()) {
+                if (!entity.entityTags().contains(MarkerTags.MARKER)) continue;
+                if (!(MarkerTags.parseMarker(entity.entityTags()) instanceof MarkerTags.Ok ok)) continue;
+                var spec = ok.spec();
+                if (spec.binding() != Binding.ZONE || spec.shape() != ZoneShape.BOX || spec.materials().isEmpty()) continue;
+                var marker = point(entity).cell();
+                var box = Zone.box(marker, spec.boxX(), spec.boxY(), spec.boxZ()).box();
+                var cubes = cubes(spec, box);
+                out.add(new Pending(entity.getUUID(), marker, spec, cubes, new BoxFloor.Search(box, area, cubes, FloodFill.LIMIT)));
+            }
+            return out;
+        }
+        /** Keeps a finished {@link Pending} search for {@link #zone}. */
+        void resolved(Pending done) {
+            var cubes = done.cubes();
+            floors.put(done.id(), done.marker(), done.spec(), area, tick, new FloorCache.Floor(done.search().result(), cubes != null && cubes.partial()));
         }
 
         /** Everything after the block scan: the preview's whole run, a publish scan's last step. */
         ScanResult finish(int maxHorizontalSize) {
-            for (var entity : entities()) entity(entity);
+            for (var entity : entities()) {
+                current = entity;
+                entity(entity);
+            }
+            current = null;
+            // zone() reports empty floors where their markers stand; the validator need not repeat them unplaced.
             if (preview) {
                 var plan = new LobbyPlan(bounds == null ? new Box(area.min(), area.min()) : bounds, triggers, models, points, zones, altarLights, texts, seats);
-                problems.addAll(LobbyPlanValidator.validate(plan, Integer.MAX_VALUE));
+                problems.addAll(LobbyPlanValidator.validate(plan, Integer.MAX_VALUE, true));
                 problems.removeIf(p -> p.kind() == ProblemKind.BOUNDS);
                 return new ScanResult(plan, problems, null);
             }
@@ -161,7 +228,7 @@ public final class MarkerScan {
                 return new ScanResult(null, problems, null);
             }
             var plan = new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats);
-            problems.addAll(LobbyPlanValidator.validate(plan, maxHorizontalSize));
+            problems.addAll(LobbyPlanValidator.validate(plan, maxHorizontalSize, true));
             return new ScanResult(plan, problems, bounds);
         }
 
@@ -214,11 +281,10 @@ public final class MarkerScan {
                 }
                 return;
             }
-            var parsed = MarkerTags.parseTrigger(tags, dev.hardrush.protection.LobbyInteractive.seatType(entity));
+            var parsed = EntityBindings.parse(entity);
             if (parsed.isEmpty()) {
                 // Decorations installing keeps belong to the content even when they float away from any block.
-                if (TileSanitizer.ALLOWED_ENTITIES.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()))
-                    include(at.cell());
+                if (EntityBindings.bindable(entity)) include(at.cell());
                 return;
             }
             include(at.cell());
@@ -226,16 +292,20 @@ public final class MarkerScan {
                 case MarkerTags.Failed failed -> markerError(null, at.cell(), failed.errors());
                 case MarkerTags.Ok ok -> {
                     var function = ok.spec().function();
-                    // Installing drops every entity off the whitelist, and the binding with it; say so now.
-                    var type = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
-                    if (!TileSanitizer.ALLOWED_ENTITIES.contains(type))
-                        markerError(function, at.cell(), List.of("【" + function.displayName() + "】绑在了 " + type
-                                + " 上，安装时会被移除；请改绑到盔甲架、展示实体或点击范围上"));
-                    else if (ok.spec().binding() == Binding.SEAT)
-                        seats.computeIfAbsent(function, k -> new ArrayList<>()).add(new Seat.Ride(at, dev.hardrush.protection.LobbyInteractive.seatCapacity(entity)));
-                    else if (ok.spec().binding() == Binding.CLICK) triggers.add(new Trigger(function, null, null, at));
-                    else if (entity instanceof Display.TextDisplay) texts.add(new TextSlot(function, null, at));
-                    else markerError(function, at.cell(), List.of("【" + function.displayName() + "】是文字功能，只能绑定在告示牌或 text_display 实体上"));
+                    var binding = ok.spec().binding();
+                    // The wand binds no such entity, but tags from an older draft or a command still get here.
+                    // Installing drops the entity, and the binding with it; say so now.
+                    if (!EntityBindings.bindable(entity))
+                        markerError(function, at.cell(), List.of("【" + function.displayName() + "】绑在了 "
+                                + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()) + " 上，安装时会被移除；请改绑到盔甲架、展示实体或点击范围上"));
+                    else if (!EntityBindings.takes(entity, binding))
+                        markerError(function, at.cell(), List.of("【" + function.displayName() + "】是文字功能，只能绑定在告示牌或 text_display 实体上"));
+                    else switch (binding) {
+                        case SEAT -> seats.computeIfAbsent(function, k -> new ArrayList<>())
+                                .add(new Seat.Ride(at, dev.hardrush.protection.LobbyInteractive.seatCapacity(entity)));
+                        case CLICK -> triggers.add(new Trigger(function, null, null, at));
+                        default -> texts.add(new TextSlot(function, null, at));
+                    }
                 }
             }
         }
@@ -328,29 +398,55 @@ public final class MarkerScan {
                 zones.computeIfAbsent(f, k -> new ArrayList<>()).add(box);
                 return;
             }
-            var result = floor(spec, cell);
+            var floor = current == null || floors == null ? floor(spec, cell)
+                    : floors.get(current.getUUID(), cell, spec, area, tick, () -> floor(spec, cell));
+            var result = floor.result();
+            var flood = spec.shape() == ZoneShape.FLOOD;
+            var where = "（" + cell.x() + " " + cell.y() + " " + cell.z() + "）";
             if (result.overflow()) {
-                var what = spec.shape() == ZoneShape.FLOOD ? "连片区域超过 " : "方框区域里所选材质的方块超过 ";
+                var what = flood ? "连片区域超过 " : "方框区域里所选材质的方块超过 ";
                 problems.add(Problem.error(ProblemKind.ZONE, f, cell, "【" + f.displayName() + "】" + what + FloodFill.LIMIT
-                        + " 格，可能连到了大片同材质的地面；换一种地板材质" + (spec.shape() == ZoneShape.FLOOD ? "或改用方框区域" : "或缩小方框")));
+                        + " 格，可能连到了大片同材质的地面；换一种地板材质" + (flood ? "或改用方框区域" : "或缩小方框")));
+            } else if (result.cells().isEmpty() && !floor.partial()) {
+                // A light check that could not read all of a box says nothing: the floor may be in the part not loaded.
+                problems.add(Problem.error(ProblemKind.ZONE, f, cell, flood
+                        ? "【" + f.displayName() + "】的连片区域是空的" + where + "：标记脚下没有地板方块"
+                        : "【" + f.displayName() + "】的方框区域是空的" + where + "：方框里和它底面下一层都没有所选材质（"
+                                + String.join("、", new TreeSet<>(spec.materials())) + "）的方块"));
             }
             zones.computeIfAbsent(f, k -> new ArrayList<>()).add(new Zone.Floor(result.cells()));
         }
 
         /** A flood's floor, or the material blocks of a box with materials (the box marker's own cell is the bottom-face centre). */
-        FloodFill.Result floor(MarkerSpec spec, Cell marker) {
+        FloorCache.Floor floor(MarkerSpec spec, Cell marker) {
             return switch (spec.shape()) {
-                case FLOOD -> FloodFill.fill(this::lookup, marker.offset(0, -1, 0), spec.materials(), FloodFill.LIMIT);
+                case FLOOD -> new FloorCache.Floor(FloodFill.fill(this::lookup, marker.offset(0, -1, 0), spec.materials(), FloodFill.LIMIT), false);
                 case BOX -> {
-                    // Blocks, not ids: a box may hold a million cells, so no id string per cell.
-                    var blocks = new HashSet<net.minecraft.world.level.block.Block>();
-                    for (var id : spec.materials())
-                        BuiltInRegistries.BLOCK.getOptional(net.minecraft.resources.Identifier.parse(id)).ifPresent(blocks::add);
-                    var pos = new BlockPos.MutableBlockPos();
-                    yield BoxFloor.select(Zone.box(marker, spec.boxX(), spec.boxY(), spec.boxZ()).box(),
-                            (x, y, z) -> loaded(x, y, z) && blocks.contains(level.getBlockState(pos.set(x, y, z)).getBlock()), FloodFill.LIMIT);
+                    var box = Zone.box(marker, spec.boxX(), spec.boxY(), spec.boxZ()).box();
+                    var cubes = cubes(spec, box);
+                    yield new FloorCache.Floor(BoxFloor.select(box, area, cubes, FloodFill.LIMIT), cubes != null && cubes.partial());
                 }
             };
+        }
+
+        /**
+         * The world as a box with materials reads it, inside the area and, for the light check, its loaded chunks only;
+         * null when the box lies outside the area. Blocks, not ids: a box may hold a million cells.
+         */
+        MaterialCubes cubes(MarkerSpec spec, Box box) {
+            var searched = BoxFloor.searched(box, area);
+            if (searched == null) return null;
+            var blocks = new HashSet<net.minecraft.world.level.block.Block>();
+            for (var id : spec.materials())
+                BuiltInRegistries.BLOCK.getOptional(net.minecraft.resources.Identifier.parse(id)).ifPresent(blocks::add);
+            return new MaterialCubes(new MaterialCubes.Columns() {
+                @Override public net.minecraft.world.level.chunk.LevelChunkSection[] sections(int cx, int cz) {
+                    // A publish scan has every chunk of the area loaded (see the class comment).
+                    var chunk = preview ? level.getChunkSource().getChunkNow(cx, cz) : level.getChunk(cx, cz);
+                    return chunk == null ? null : chunk.getSections();
+                }
+                @Override public int minSectionY() { return level.getMinSectionY(); }
+            }, searched, blocks);
         }
 
         /** Air outside the area, so a flood never leaves what the caller loaded. */
@@ -360,7 +456,7 @@ public final class MarkerScan {
         }
         /** Inside the area and, for the light check, in a loaded chunk; anything else reads as air. */
         boolean loaded(int x, int y, int z) {
-            if (!area.contains(new Cell(x, y, z))) return false;
+            if (x < area.min().x() || x > area.max().x() || y < area.min().y() || y > area.max().y() || z < area.min().z() || z > area.max().z()) return false;
             return !preview || level.getChunkSource().getChunkNow(x >> 4, z >> 4) != null;
         }
 

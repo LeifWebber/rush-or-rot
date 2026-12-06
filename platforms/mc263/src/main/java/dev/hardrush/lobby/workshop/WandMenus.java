@@ -6,6 +6,7 @@ import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
+import dev.hardrush.lobby.pack.EntityBindings;
 import dev.hardrush.lobby.pack.MarkerScan;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.notice.Notices;
@@ -128,7 +129,8 @@ final class WandMenus {
     static void entity(ServerPlayer player, Entity entity) {
         var workshop = Workshop.get(player.level().getServer()).orElse(null);
         if (workshop == null) return;
-        var title = "绑定实体 " + entity.getType().getDescription().getString();
+        var name = entity.getType().getDescription().getString();
+        var title = EntityBindings.bindable(entity) ? "绑定实体 " + name : name + "：" + Toolkit.UNBIND_ONLY;
         ButtonMenu.open(player, Component.literal(title), workshop.throttle, new Spec(workshop) {
             @Override boolean stillThere(ServerPlayer owner) {
                 return !entity.isRemoved() && entity.level() == owner.level() && Toolkit.reachable(owner, entity.position());
@@ -139,11 +141,14 @@ final class WandMenus {
                 if (!bound.isEmpty()) {
                     var function = bound.stream().filter(t -> t.startsWith(MarkerTags.FUNCTION)).findFirst()
                             .flatMap(t -> LobbyFunction.byId(t.substring(MarkerTags.FUNCTION.length()))).map(f -> "【" + f.displayName() + "】").orElse(String.join(" ", bound));
-                    out.add(new Button(Items.BARRIER, "移除绑定 " + function, "unbind", ""));
+                    // An entity installing drops gets here only with old tags (issue #168): unbinding is all it can do.
+                    out.add(new Button(Items.BARRIER, "移除绑定 " + function, "unbind", "",
+                            EntityBindings.bindable(entity) ? List.of() : List.of(Toolkit.UNBIND_ONLY, "发布时会报“安装时会被移除”")));
                     return out;
                 }
-                for (var f : Toolkit.entityFunctions(entity)) {
-                    var binding = Toolkit.entityBinding(entity, f);
+                for (var offer : EntityBindings.offers(entity)) {
+                    var f = offer.function();
+                    var binding = offer.binding();
                     out.add(new Button(MarkerStands.icon(f), "绑定为【" + f.displayName() + "】" + (binding == Binding.SEAT ? "席位" : ""), "bind", f.id(),
                             List.of(switch (binding) {
                                 case SEAT -> "骑乘类席位：坐上它就算在【" + f.displayName() + "】";
@@ -151,7 +156,7 @@ final class WandMenus {
                                 default -> "模组会把文字写进这个展示实体";
                             })));
                 }
-                if (dev.hardrush.protection.LobbyInteractive.seatType(entity))
+                if (EntityBindings.takes(entity, Binding.SEAT))
                     for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.SEAT))
                         out.add(new Button(Items.OAK_BOAT, "批量：附近 " + Toolkit.BATCH_RADIUS + " 格内没绑定的坐垫、船和矿车都绑定为【" + f.displayName() + "】席位",
                                 "batch", f.id(), List.of("骑乘类席位，连同这一个", "已经绑定了功能的不动")));
@@ -166,14 +171,15 @@ final class WandMenus {
                     }
                     case "bind" -> {
                         var f = LobbyFunction.byId(button.value()).orElse(null);
-                        if (f == null || !Toolkit.entityFunctions(entity).contains(f)) return;
+                        var binding = f == null ? null : EntityBindings.binding(entity, f).orElse(null);
+                        if (binding == null) return;
                         entity.addTag(MarkerTags.FUNCTION + f.id());
-                        Notices.hint(owner, "已绑定为 " + Notices.key("【" + f.displayName() + "】" + (Toolkit.entityBinding(entity, f) == Binding.SEAT ? "席位" : "")));
+                        Notices.hint(owner, "已绑定为 " + Notices.key("【" + f.displayName() + "】" + (binding == Binding.SEAT ? "席位" : "")));
                         owner.closeContainer();
                     }
                     case "batch" -> {
                         var f = LobbyFunction.byId(button.value()).filter(fn -> fn.bindings().contains(Binding.SEAT)).orElse(null);
-                        if (f == null || !dev.hardrush.protection.LobbyInteractive.seatType(entity)) return;
+                        if (f == null || !EntityBindings.takes(entity, Binding.SEAT)) return;
                         int n = Toolkit.bindRides(entity, f);
                         Notices.hint(owner, "已把附近 " + Notices.key(n) + " 个坐垫、船和矿车绑定为 " + Notices.key("【" + f.displayName() + "】") + "席位");
                         owner.closeContainer();

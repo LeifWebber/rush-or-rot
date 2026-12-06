@@ -149,6 +149,13 @@ public class LobbyLevel extends RuntimeLevel implements IndependentWorldEnvironm
 
     @Override public GameRules getGameRules() { return rules == null ? super.getGameRules() : rules; }
 
+    // TODO: [Refactor] A night skipped by sleepers here moves only this dimension's clock because Fantasy
+    // (ServerLevelMixin.onTickMoveToTimeMarkerWakeUp, 0.8.4+26.3) wraps 26.3's ServerLevel.tick call to
+    // MinecraftServer.clockManager().moveToTimeMarker(clock, WAKE_UP_FROM_SLEEP) and sends a RuntimeLevel's to this
+    // override instead; vanilla would move the server's clock, the overworld's day and every level sharing it. This
+    // class cannot redirect that call on its own short of a mixin of ours. After a Fantasy or Minecraft upgrade check
+    // that the wrap still exists and still matches; WorkshopDraftScopeSteps.sleepSkipsOnlyTheDraftsNight (gametest)
+    // fails if it does not.
     @Override public ServerClockManager clockManager() { return clocks == null ? super.clockManager() : clocks; }
 
     @Override public WeatherData getWeatherData() { return getDataStorage().computeIfAbsent(WeatherData.TYPE); }

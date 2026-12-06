@@ -94,6 +94,20 @@ class MarkerTagsTest {
         assertEquals(MarkerSpec.simple(LobbyFunction.ASSEMBLY, Binding.SEAT),
                 ((MarkerTags.Ok) MarkerTags.parseMarker(tags("hardrush.marker", "hardrush.fn.assembly", "hardrush.as.seat"))).spec(), "A bed's marker");
     }
+    @Test void triggerGivesTheSpecOnlyWhenTheTagsParse() {
+        assertEquals(Optional.of(MarkerSpec.simple(LobbyFunction.ASSEMBLY, Binding.SEAT)), MarkerTags.trigger(tags("hardrush.fn.assembly"), true));
+        assertTrue(MarkerTags.trigger(tags("some_tag"), true).isEmpty());
+        assertTrue(MarkerTags.trigger(tags("hardrush.fn.assembly", "hardrush.fn.rules"), true).isEmpty(), "Two functions bind none");
+        assertTrue(MarkerTags.trigger(tags("hardrush.fn.assembly", "hardrush.native-body"), true).isEmpty());
+    }
+    @Test void lobbyBindingTagsAreTheMarkersAndTheirPrefixes() {
+        for (var tag : List.of("hardrush.marker", "hardrush.fn.assembly", "hardrush.as.click", "hardrush.shape.box", "hardrush.mat.minecraft+stone", "hardrush.box.1.1.1"))
+            assertTrue(MarkerTags.lobbyBinding(tag), tag);
+        for (var tag : List.of("hardrush.native-body", "hardrush.summon-owner=abc", "hardrush.foo", "hardrush.markers", "fn.assembly", "hardrush"))
+            assertFalse(MarkerTags.lobbyBinding(tag), tag);
+        assertTrue(MarkerTags.ours("hardrush.foo"));
+        assertFalse(MarkerTags.ours("hardrushfoo"));
+    }
     @Test void materialTagsSwapColons() {
         assertEquals("hardrush.mat.minecraft+lime_wool", MarkerTags.materialTag("minecraft:lime_wool"));
         assertEquals(Optional.of("mymod:deco/floor_1"), MarkerTags.materialId("hardrush.mat.mymod+deco/floor_1"));

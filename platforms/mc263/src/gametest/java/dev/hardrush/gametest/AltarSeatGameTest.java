@@ -16,6 +16,7 @@ import dev.hardrush.lobby.HumanEntry;
 import dev.hardrush.lobby.LobbyInteractions;
 import dev.hardrush.lobby.PlayerFeedback;
 import dev.hardrush.lobby.RevivalAltar;
+import dev.hardrush.notice.Notices;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.protection.ProtectionRuntime;
 import dev.hardrush.revival.RevivalTotems;
@@ -36,6 +37,7 @@ import java.util.function.Predicate;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
@@ -119,6 +121,9 @@ public final class AltarSeatGameTest {
                         .anyMatch(p -> p.particle().getType() == ParticleTypes.END_ROD
                                 && Math.abs(p.x() - f.bed().anchor().x()) < 1e-6 && Math.abs(p.z() - f.bed().anchor().z()) < 1e-6),
                         "The totem holder sees the beam over the bed"))
+                // A bed and a cushion make the altar neither something to stand on nor to lie in: the totem says "stay".
+                .thenWaitUntil(() -> f.await(f.totemUsage(f.a).equals("在祭坛待满 " + RevivalAltar.DWELL_TICKS / 20 + " 秒，重返人间"),
+                        "A's totem tells to stay at the altar, neither standing nor lying"))
                 // A monster without a totem may neither lie nor sit at the altar.
                 .thenExecute(() -> f.c.walkTo(f.bedSpot.south().east()))
                 .thenWaitUntil(() -> f.await(f.c.arrived(), "C beside the bed"))
@@ -269,8 +274,23 @@ public final class AltarSeatGameTest {
                     + LobbyInteractions.get(server).flatMap(r -> r.hints(player).current(System.nanoTime() / 1_000_000)).orElse("") + "}";
         }
         /**
+         * The first description line of the revival totem {@code peer} holds, which is also its held hint; {@code "?"}
+         * and the line when the two differ, empty without a totem.
+         */
+        String totemUsage(Peer peer) {
+            var player = peer.current();
+            var inventory = player.getInventory();
+            for (int i = 0; i < inventory.getContainerSize(); i++) {
+                var stack = inventory.getItem(i);
+                if (!RevivalTotems.is(stack)) continue;
+                var line = stack.get(DataComponents.LORE).lines().getFirst().getString();
+                return RevivalTotems.heldHint(player, stack).map(hint -> Notices.format(hint).getString()).filter(line::equals).orElse("?" + line);
+            }
+            return "";
+        }
+        /**
          * The altar's own action bar line for the player now. Not the line on top of the bar: one-shot notices outrank
-         * it for seconds of wall-clock time (the witch's call, and the camp arrival's "站上祭坛…" when its sequence ends
+         * it for seconds of wall-clock time (the witch's call, and the camp arrival's altar line when its sequence ends
          * after the player already sat down), while a rite lasts 80 ticks however fast the server runs them. The
          * altar's line itself holds for 150 ms, renewed on every altar tick; a test step runs a tick later, which under
          * load is longer than that, so the altar ticks once more first, as LobbyRuntimeGameTest does. Within a rite

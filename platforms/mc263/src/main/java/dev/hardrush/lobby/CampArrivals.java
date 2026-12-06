@@ -4,6 +4,7 @@ import dev.hardrush.core.combat.CombatOrigin;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.lobby.ArrivalText;
 import dev.hardrush.core.lobby.ArrivalText.Death;
+import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.round.Bounty;
 import dev.hardrush.core.round.MonsterCoins;
 import dev.hardrush.core.round.Participant;
@@ -18,6 +19,7 @@ import dev.hardrush.observe.Observation;
 import dev.hardrush.player.ClientLevelLoad;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.revival.TrophyHead;
+import dev.hardrush.world.LobbyWorld;
 import java.util.*;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -226,7 +228,7 @@ public final class CampArrivals {
         var verdict = report == null ? Verdict.OTHER : verdict(before, report);
         String killer = verdict.killer().map(after.participants()::get).map(k -> Notices.key(k.name())).orElse("");
         death.fixed = ArrivalText.death(verdict.kind(), report != null && report.kept(), killer,
-                p.revivalEntitled(), MonsterCoins.enabled(after.rules()), altarSeconds());
+                p.revivalEntitled(), MonsterCoins.enabled(after.rules()), LobbyWorld.stay(server, LobbyFunction.ALTAR_PAD), altarSeconds());
         return death;
     }
 
@@ -352,11 +354,11 @@ public final class CampArrivals {
         ClientEffects.totemPop(player, TrophyHead.item(trophy, player.registryAccess()));
     }
 
-    private static void pointToAltar(ServerPlayer player, Participant p, Arrival told, Queue<Arrival> waiting) {
+    private void pointToAltar(ServerPlayer player, Participant p, Arrival told, Queue<Arrival> waiting) {
         // Another title follows at once and points there itself.
         if (told.kind != Kind.NOTE && told.title().altarNext() && waiting.stream().allMatch(next -> next.kind == Kind.NOTE)
                 && p.revivalEntitled() && p.role() == ParticipantRole.MONSTER_LOBBY)
-            Notices.hint(player, ArrivalText.altar(altarSeconds()));
+            Notices.hint(player, ArrivalText.altar(LobbyWorld.stay(server, LobbyFunction.ALTAR_PAD), altarSeconds()));
     }
 
     private static int altarSeconds() { return RevivalAltar.DWELL_TICKS / 20; }

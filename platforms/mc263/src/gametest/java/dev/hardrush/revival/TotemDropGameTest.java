@@ -464,7 +464,7 @@ public final class TotemDropGameTest {
             test.assertValueEqual(human.chat(), List.of(moved), "Everyone still playing hears where it went");
             test.assertValueEqual(outsider.chat().size(), 0, "Outsiders do not");
             var unknown = new ItemEntity(f.level, f.base.getX() + .5, f.level.getMinY() - 70, f.base.getZ() + .5,
-                    RevivalTotems.held(f.level.registryAccess(), new Identity(s.roundId, ParticipantRole.HUMAN_ACTIVE, 1, 0), 1, 1));
+                    RevivalTotems.held(f.level.registryAccess(), new Identity(s.roundId, ParticipantRole.HUMAN_ACTIVE, 1, 0), 1, 1, dev.hardrush.core.lobby.plan.Stay.ANY));
             f.level.addFreshEntity(unknown);
             unknown.tick();
             test.assertTrue(unknown.isRemoved(), "A copy without a live token falls out of the world as vanilla's void decides");
@@ -473,7 +473,7 @@ public final class TotemDropGameTest {
             // The patrol: a registration that is gone, a token-less copy and a pending drop of a failed session go.
             var forgotten = f.registered(s, Vec3.atBottomCenterOf(f.base.offset(4, 0, -4)));
             var stray = new ItemEntity(f.level, f.base.getX() + 2.5, f.base.getY(), f.base.getZ() - 4.5,
-                    RevivalTotems.held(f.level.registryAccess(), new Identity(s.roundId, ParticipantRole.HUMAN_ACTIVE, 1, 0), 1, 1));
+                    RevivalTotems.held(f.level.registryAccess(), new Identity(s.roundId, ParticipantRole.HUMAN_ACTIVE, 1, 0), 1, 1, dev.hardrush.core.lobby.plan.Stay.ANY));
             f.level.addFreshEntity(stray);
             s.registry.remove(RevivalTotems.dropToken(forgotten.getItem()).orElseThrow());
             TotemDrops.patrol(f.server);

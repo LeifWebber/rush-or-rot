@@ -92,6 +92,8 @@ public final class LobbyInstall {
     private ChunkWarmup chunks;
     private Iterator<Map.Entry<TileKey, CompoundTag>> placing;
     private int placed;
+    /** Every entity placing spawned, riders included, for {@link PlanWorldChecks#reconcile}. */
+    private final List<net.minecraft.world.entity.Entity> placedEntities = new ArrayList<>();
     private int maps;
     private List<Problem> warnings = List.of();
     /** The pack's plan plus its stand-ins: what is recorded and switched to. */
@@ -170,7 +172,7 @@ public final class LobbyInstall {
                 case PLACING -> {
                     if (placing.hasNext()) {
                         var tile = placing.next();
-                        PackPlacer.place(handle.asLevel(), tile.getKey(), tile.getValue(), prepared.manifest().bounds());
+                        placedEntities.addAll(PackPlacer.place(handle.asLevel(), tile.getKey(), tile.getValue(), prepared.manifest().bounds()));
                         placed++;
                     } else stage = Stage.SETTLING;
                 }
@@ -220,9 +222,10 @@ public final class LobbyInstall {
      * recorded and switched to.
      */
     private void verify() {
-        // Entity bindings the sanitizer took away count as missing, so required ones get stand-ins too.
-        var present = PlanWorldChecks.withPresentEntities(handle.asLevel(), prepared.plan());
-        var plan = present.plan();
+        // Entity bindings the sanitizer took away count as missing, so required ones get stand-ins too; entities whose
+        // tags the plan does not record lose them before any stand-in is placed (issue 167).
+        var reconciled = PlanWorldChecks.reconcile(handle.asLevel(), prepared.plan(), placedEntities);
+        var plan = reconciled.plan();
         var problems = check(plan);
         var missing = LobbyPlanValidator.missingWithFallback(problems);
         refuse(problems.stream().filter(p -> !(p.kind() == ProblemKind.MISSING && missing.contains(p.function()))).toList());
@@ -233,7 +236,7 @@ public final class LobbyInstall {
             refuse(problems);
             LOGGER.info("大厅包 {} 缺少 {}，已放置临时设施", source.name(), missing.stream().map(LobbyFunction::id).toList());
         }
-        var found = new ArrayList<>(present.dropped());
+        var found = new ArrayList<>(reconciled.warnings());
         problems.stream().filter(p -> p.severity() == Severity.WARNING).forEach(found::add);
         warnings = List.copyOf(found);
         if (!warnings.isEmpty()) LOGGER.warn("大厅包 {} 验收警告：{}", source.name(), warnings.stream().map(Problem::message).toList());
