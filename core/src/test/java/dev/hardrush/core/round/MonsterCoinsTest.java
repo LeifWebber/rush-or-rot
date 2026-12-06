@@ -25,6 +25,20 @@ class MonsterCoinsTest {
     private final UUID monster = UUID.randomUUID();
     private final MonotonicClock clock = () -> 0;
 
+    @Test
+    void campBagsCoinsAboveTheHighestPriceAndKeepEnoughLooseForAnyTrade() {
+        assertEquals(0, MonsterCoins.bags(0));
+        assertEquals(0, MonsterCoins.bags(MonsterCoins.MAX_PRICE));
+        assertEquals(0, MonsterCoins.bags(MonsterCoins.MAX_PRICE + MonsterCoins.COINS_PER_BAG - 1));
+        assertEquals(1, MonsterCoins.bags(MonsterCoins.MAX_PRICE + MonsterCoins.COINS_PER_BAG));
+        assertEquals(20, MonsterCoins.bags(335));
+        for (int coins = 0; coins < 2000; coins++) {
+            int loose = coins - MonsterCoins.bags(coins) * MonsterCoins.COINS_PER_BAG;
+            assertTrue(loose >= Math.min(coins, MonsterCoins.MAX_PRICE) && loose < MonsterCoins.MAX_PRICE + MonsterCoins.COINS_PER_BAG,
+                    coins + " coins leave " + loose + " loose");
+        }
+    }
+
     private static MonsterWallet chosen(int coins) {
         return MonsterWallet.EMPTY.credit(coins).chooseRole(RULES, MonsterRole.ZOMBIE);
     }

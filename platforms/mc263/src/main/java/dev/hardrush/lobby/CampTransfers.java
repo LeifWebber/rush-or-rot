@@ -40,7 +40,8 @@ import org.slf4j.LoggerFactory;
 public final class CampTransfers {
     /** What one throw moves. */
     private sealed interface Payload {}
-    private record Coins(int count) implements Payload {}
+    /** @param bagged thrown as bags, and lying on the ground as bags while the amount still fills them */
+    private record Coins(int count, boolean bagged) implements Payload {}
     private record Head(Trophy trophy) implements Payload {}
 
     private static final class Loose {
@@ -70,7 +71,7 @@ public final class CampTransfers {
     static void configure(MinecraftServer server, CampAccess access) { INSTANCES.put(server, new CampTransfers(access)); }
     static void unconfigure(MinecraftServer server) { INSTANCES.remove(server); }
 
-    public static boolean is(ItemStack stack) { return CampKit.isCoin(stack) || CampKit.isTrophy(stack); }
+    public static boolean is(ItemStack stack) { return CampKit.coinValue(stack) > 0 || CampKit.isTrophy(stack); }
 
     /** Coins thrown whose debit is not committed yet. */
     static int pending(ServerPlayer player) {
@@ -92,7 +93,7 @@ public final class CampTransfers {
         return transfers == null ? List.of() : transfers.pendingDrops.getOrDefault(player.getUUID(), List.of());
     }
 
-    /** Only native Q / Ctrl+Q over a coin or head slot escapes the isolated camp inventory lock. */
+    /** Only native Q / Ctrl+Q over a coin, coin bag or head slot escapes the isolated camp inventory lock. */
     public static boolean throwsFromInventory(ServerPlayer player, ServerboundContainerClickPacket packet) {
         var menu = player.inventoryMenu;
         return player.containerMenu == menu && packet.containerInput() == ContainerInput.THROW
@@ -124,14 +125,15 @@ public final class CampTransfers {
         if (p == null || !access.eligible(player) || access.busy(p.id()) || access.session().mutationPending()) {
             refuse(player, NOT_NOW); return;
         }
-        if (CampKit.isTrophy(stack)) dropHead(player, r, p, stack); else dropCoins(player, r, p, stack.getCount());
+        if (CampKit.isTrophy(stack)) dropHead(player, r, p, stack);
+        else dropCoins(player, r, p, CampKit.coinValue(stack), CampKit.isCoinBag(stack));
     }
 
-    private void dropCoins(ServerPlayer player, RoundSnapshot r, Participant p, int count) {
+    private void dropCoins(ServerPlayer player, RoundSnapshot r, Participant p, int count, boolean bagged) {
         if (!MonsterCoins.enabled(r.rules())) { refuse(player, NOT_NOW); return; }
         int n = Math.min(count, p.wallet().coins() - pending(player));
         if (n <= 0) { refresh(player); return; }
-        var coins = new Coins(n);
+        var coins = new Coins(n, bagged);
         submit(player, r, p, coins, done -> access.session().requestMonsterCoinDrop(r.roundId(), p.id(), p.lifeSequence(),
                 p.monsterDeploymentSequence(), n, done));
     }
@@ -160,7 +162,7 @@ public final class CampTransfers {
             var token = UUID.randomUUID();
             var entity = switch (payload) {
                 case Coins coins -> {
-                    var item = player.createItemStackToDrop(thrownCoins(token, coins.count(), player.getScoreboardName()), false, true);
+                    var item = player.createItemStackToDrop(thrownCoins(token, coins, player.getScoreboardName()), false, true);
                     if (item != null) player.level().addFreshEntity(item);
                     yield item;
                 }
@@ -220,8 +222,11 @@ public final class CampTransfers {
         return r != null && r.rules().mode() == GameMode.HARDCORE && (r.phase() == RoundPhase.RUNNING || r.phase() == RoundPhase.RESCUE);
     }
 
-    private static ItemStack thrownCoins(UUID token, int count, String owner) {
-        var stack = CampKit.coin(count);
+    /** A bag thrown whose balance no longer filled it lies there as the loose coins it was still worth. */
+    private static ItemStack thrownCoins(UUID token, Coins coins, String owner) {
+        int count = coins.count();
+        var stack = coins.bagged() && count % MonsterCoins.COINS_PER_BAG == 0
+                ? CampKit.coinBag(count / MonsterCoins.COINS_PER_BAG) : CampKit.coin(count);
         ItemText.lore(stack, "来自 " + Notices.key(owner) + " 的 " + Notices.key(count) + " 枚怪物币",
                 "营地里的怪物捡起即可获得", "落地 5 分钟无人拾取即作废");
         var data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();

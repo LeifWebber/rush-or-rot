@@ -385,7 +385,7 @@ public final class LobbyRuntime {
             return Optional.of("苦力怕的出击资格已用掉 · 回苦力怕展位付 " + MonsterCoins.creeperUnlockPrice(round.rules()) + " 怪物币解锁");
         var quarry = round.participants().get(target);
         if (quarry != null && quarry.role() == ParticipantRole.HUMAN_ACTIVE
-                && Bounty.stars(round.rules(), Bounty.threat(round.rules(), quarry)) < HuntPressure.CREEPER_MIN_STARS)
+                && Bounty.stars(round.rules(), quarry) < HuntPressure.CREEPER_MIN_STARS)
             return Optional.of(Replies.CREEPER_LOW_STARS);
         return Optional.empty();
     }
@@ -1142,7 +1142,7 @@ public final class LobbyRuntime {
                 return;
             }
             boolean hasQuarry = r.participants().values().stream().anyMatch(q -> q.online() && q.role() == ParticipantRole.HUMAN_ACTIVE
-                    && Bounty.stars(r.rules(), Bounty.threat(r.rules(), q)) >= HuntPressure.CREEPER_MIN_STARS);
+                    && Bounty.stars(r.rules(), q) >= HuntPressure.CREEPER_MIN_STARS);
             if (!hasQuarry) { Notices.refuse(player, Replies.CREEPER_NO_QUARRY); return; }
             // A block or tagged-entity booth shows no price of its own: a native dialog names it, and what a different
             // role would discard, and its button pays.

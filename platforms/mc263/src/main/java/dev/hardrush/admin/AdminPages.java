@@ -5,6 +5,7 @@ import dev.hardrush.core.book.SafeBookText;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.hunt.LateShelter;
 import dev.hardrush.core.record.AdminAudit;
+import dev.hardrush.core.round.Bounty;
 import dev.hardrush.core.round.MonsterCoins;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
@@ -239,9 +240,17 @@ public final class AdminPages {
         String change = switch (audit.action()) {
             case "REVIVAL_ADJUST" -> arrow("图腾", before.get("revivalCharges"), after.get("revivalCharges"));
             case "COINS_ADJUST" -> arrow("怪物币", before.get("coins"), after.get("coins"));
+            case "BOUNTY_LOCK" -> arrow("悬赏", stars(before.get("bountyStars")), stars(after.get("bountyStars")))
+                    + ("0".equals(after.get("bountyLock")) ? " 解除锁定" : "");
             default -> "";
         };
         return String.join(" ", List.of(who, change).stream().filter(s -> !s.isEmpty()).toList());
+    }
+
+    /** An audited star count as ★★★☆☆, or null when the audit holds none (or something else). */
+    private static String stars(String value) {
+        try { return Bounty.starText(Integer.parseInt(value)); }
+        catch (IllegalArgumentException unreadable) { return null; }
     }
 
     private static String arrow(String noun, String before, String after) {
@@ -269,6 +278,7 @@ public final class AdminPages {
             case "NEXT_RULES" -> "修改下轮规则";
             case "REVIVAL_ADJUST" -> "调整复生图腾";
             case "COINS_ADJUST" -> "调整怪物币";
+            case "BOUNTY_LOCK" -> "锁定悬赏";
             case "DEPLOY_COOLDOWN" -> "调整出击冷却";
             case "HUNT_UNLOCK" -> "清除击败锁定";
             case "SHELTER_END" -> "结束庇护";
@@ -319,6 +329,9 @@ public final class AdminPages {
             if (coins) lines.add("怪物币 " + live.wallet().coins() + " 枚");
             lines.add("出击冷却 " + Notices.secondsCeil(live.monsterCooldownNanos()) + " 秒 · 击败锁定 " + live.huntLocks().size() + " 个");
         }
+        var bounty = bounty(view, id);
+        bounty.ifPresent(b -> lines.add("悬赏 " + Bounty.starText(b.stars()) + " · 威胁 " + b.threat()
+                + (live.threat().forLife(live.lifeSequence()).locked() ? " · 已锁定" : "") + (b.leader() ? " · 头号悬赏" : "")));
         long shelter = LateShelter.remainingNanos(round.rules(), live);
         if (shelter > 0) lines.add("初入荒野还剩 " + LateShelter.clock(shelter));
         if (blessed) lines.add("身上有祭坛的图腾之力");
@@ -341,6 +354,7 @@ public final class AdminPages {
         }
         if (racing && p.role().isMonster() && live.monsterCooldownNanos() > 0) buttons.add(button("清出击冷却", "do/cooldown" + at));
         if (racing && p.role().isMonster() && !live.huntLocks().isEmpty()) buttons.add(button("清击败锁定", "do/unlock" + at));
+        if (racing && bounty.isPresent()) buttons.add(button("悬赏星级…", "bounty" + at));
         if (racing && p.role().isActiveHuman() && (shelter > 0 || blessed)) buttons.add(button("结束庇护", "do/shelter" + at));
         if (online && p.role() == ParticipantRole.LOBBY) buttons.add(button("送进集结区", "do/pull" + at));
         if (!p.role().isExcluded() && round.result() == null && round.phase() != RoundPhase.PREPARING
@@ -350,6 +364,32 @@ public final class AdminPages {
         var count = new Input("count", new NumberRangeInput(WIDTH, Component.literal("数量"), "options.generic_value",
                 new NumberRangeInput.RangeInfo(1, 64, Optional.of(1f), Optional.of(1f))));
         return dialog(p.name(), lines, List.of(count, reasonInput()), buttons);
+    }
+
+    /**
+     * Locking an active human's bounty: a star slider starting at the stars it shows now, and lifting a lock it holds.
+     * Only for a human with a standing ({@link #bounty}).
+     */
+    public static MultiActionDialog bounty(RoundSnapshot view, Participant p) {
+        var standing = bounty(view, p.id()).orElseThrow();
+        var live = view.participants().getOrDefault(p.id(), p);
+        boolean locked = live.threat().forLife(live.lifeSequence()).locked();
+        var stars = new Input("stars", new NumberRangeInput(WIDTH, Component.literal("悬赏星级"), "options.generic_value",
+                new NumberRangeInput.RangeInfo(1, Bounty.MAX_STARS, Optional.of((float) standing.stars()), Optional.of(1f))));
+        var buttons = new ArrayList<ActionButton>();
+        buttons.add(button("锁定为所选星级", "do/bounty-lock/" + p.id()));
+        if (locked) buttons.add(button("解除锁定", "do/bounty-unlock/" + p.id()));
+        buttons.add(button("返回", "player/" + p.id()));
+        return dialog("悬赏星级 · " + p.name(), List.of(
+                        "现在 " + Bounty.starText(standing.stars()) + (locked ? "（已锁定）" : "（按威胁 " + standing.threat() + " 计算）"),
+                        "锁定后击杀和进度照常累计，但星级保持不变，直到解除锁定或这条命结束。",
+                        "星级决定怪物伤害赚币的倍率和追猎强度，头号悬赏也按星级排。调整会把本轮成绩标记为有待核实。"),
+                List.of(stars, reasonInput()), buttons);
+    }
+
+    /** An active human's standing in a round with bounties; empty for anyone else. */
+    static Optional<Bounty.Standing> bounty(RoundSnapshot view, UUID id) {
+        return Optional.ofNullable(Bounty.standings(view.rules(), view.participants()).get(id));
     }
 
     public static MultiActionDialog disqualify(Participant p) {

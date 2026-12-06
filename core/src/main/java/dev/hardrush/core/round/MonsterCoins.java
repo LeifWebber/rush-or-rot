@@ -25,8 +25,20 @@ public final class MonsterCoins {
     public static final String POISON_SECONDS = "coin.potion.poisonSeconds";
     /** One trade slot holds one native emerald stack; a price above it spills into the second payment slot. */
     public static final int STACK_PRICE = 64;
+    /** The highest price a trade can ask: one native stack in each of its two payment slots. */
+    public static final int MAX_PRICE = 2 * STACK_PRICE;
+    /** What one bag of coins in the camp backpack stands for. */
+    public static final int COINS_PER_BAG = 10;
 
     private MonsterCoins() {}
+
+    /**
+     * How many of {@code coins} the camp backpack shows bagged: none up to {@link #MAX_PRICE}, then every full bag above
+     * it. The loose rest, {@code MAX_PRICE} to {@code MAX_PRICE + COINS_PER_BAG - 1} of them, always pays any one trade.
+     */
+    public static int bags(int coins) {
+        return coins <= MAX_PRICE ? 0 : (coins - MAX_PRICE) / COINS_PER_BAG;
+    }
 
     /** Rounds saved before the economy existed keep playing without it. */
     public static boolean enabled(RulesConfig rules) {
