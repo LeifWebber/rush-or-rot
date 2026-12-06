@@ -46,20 +46,35 @@ public final class CreditStands {
     }
 
     /**
+     * The stands of {@code function} somebody stands on, in fill order: the first of {@link #order}, as many as
+     * {@code function}'s group has people. The rest stay empty and show nothing.
+     */
+    public static List<Point> filled(LobbyFunction function, List<Point> stands, PackCredits credits) {
+        var ordered = order(stands);
+        return List.copyOf(ordered.subList(0, Math.min(ordered.size(), group(function, credits).size())));
+    }
+
+    /**
      * Warnings ({@link ProblemKind#CREDITS}) about {@code credits} against the stands a pack has of each function ({@code authorStands},
-     * {@code coauthorStands}): more people than stands leaves the last ones off, stands without anybody stay empty. A
-     * pack without stands of a function is not warned about it.
+     * {@code coauthorStands}): more people than stands leaves the last ones off, stands without anybody stay empty,
+     * and in a pack with any credit stand, people of a group without stands of their own are on none. A pack without
+     * any credit stand is not warned at all: it shows its credits on the credits sign only.
      */
     public static List<Problem> warnings(PackCredits credits, int authorStands, int coauthorStands) {
         var out = new ArrayList<Problem>();
+        if (authorStands + coauthorStands == 0) return List.of();
         warn(out, LobbyFunction.AUTHOR_SLOT, credits.authors().size(), authorStands);
         warn(out, LobbyFunction.COAUTHOR_SLOT, credits.coauthors().size(), coauthorStands);
         return List.copyOf(out);
     }
 
     private static void warn(List<Problem> out, LobbyFunction function, int people, int stands) {
-        if (stands == 0) return;
         var role = role(function);
+        if (stands == 0) {
+            if (people > 0) out.add(Problem.warning(ProblemKind.CREDITS, function, null,
+                    "有 " + people + " 位" + role + "，但没有放" + function.displayName() + "，他们不会上展位"));
+            return;
+        }
         if (people == 0) out.add(Problem.warning(ProblemKind.CREDITS, function, null, "放了" + function.displayName() + "，但署名里没有" + role + "，展位会空着"));
         else if (people > stands)
             out.add(Problem.warning(ProblemKind.CREDITS, function, null, "有 " + people + " 位" + role + "，只放了 " + stands + " 个" + function.displayName() + "，后 " + (people - stands) + " 位不会上展位"));

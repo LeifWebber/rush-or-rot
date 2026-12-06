@@ -58,4 +58,14 @@ class PlayerSkinsTest {
             assertNull(PlayerSkins.fromJson(broken), "Unreadable: " + broken);
         }
     }
+
+    @Test void onlySkinsAClientCanBeSentAreKept() {
+        var signed = new dev.hardrush.core.round.PlayerSkin("dGV4", "s".repeat(PlayerSkins.MAX_SIGNATURE));
+        assertSame(signed, PlayerSkins.sendable(signed), "a signature of 1024 units travels");
+        assertNull(PlayerSkins.sendable(new dev.hardrush.core.round.PlayerSkin("dGV4", "s".repeat(PlayerSkins.MAX_SIGNATURE + 1))),
+                "a longer one would fail the whole packet: no skin");
+        var unsigned = new dev.hardrush.core.round.PlayerSkin("v".repeat(dev.hardrush.core.round.PlayerSkin.MAX_BYTES), null);
+        assertSame(unsigned, PlayerSkins.sendable(unsigned), "any value PlayerSkin takes is within the value's 32767");
+        assertNull(PlayerSkins.sendable(null));
+    }
 }

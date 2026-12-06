@@ -109,6 +109,7 @@
       "dev.hardrush.lobby.pack.LobbyInstallGameTest",
       "dev.hardrush.gametest.LobbyAdminGameTest",
       "dev.hardrush.gametest.LobbyArchiveGameTest",
+      "dev.hardrush.gametest.CreditBoothGameTest",
       "dev.hardrush.lobby.workshop.LobbyPackBuildGameTest",
       "dev.hardrush.lobby.workshop.LobbyPackEnvironmentGameTest",
       "dev.hardrush.lobby.workshop.DefaultLobbyEditGameTest",

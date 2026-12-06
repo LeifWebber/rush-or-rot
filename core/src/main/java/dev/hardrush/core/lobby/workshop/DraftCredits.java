@@ -87,6 +87,18 @@ public record DraftCredits(PackCredits credits, Set<UUID> known) {
     }
 
     /**
+     * The credits a publish writes once everyone has been looked for (design 2.3): a credit nobody was found for keeps
+     * no skin (it shows the default, as the publish warns), and the same player credited twice, which only finding
+     * them can reveal, keeps the first place only, authors first ({@link #distinct}), so nobody takes two stands and the
+     * same book publishes the same credits every time.
+     */
+    public static PackCredits published(PackCredits found) {
+        java.util.function.Function<List<Credit>, List<Credit>> settle =
+                list -> list.stream().map(c -> c.id() == null && c.skin() != null ? new Credit(c.name(), c.account(), null, null) : c).toList();
+        return distinct(new PackCredits(settle.apply(found.authors()), settle.apply(found.coauthors())));
+    }
+
+    /**
      * {@code read}, as read back from the publish book, with who each line was before: a credit without an id takes
      * the id and skin of the first credit of {@code before} with the same name and account. The book never shows ids,
      * so an unchanged line keeps its player and a changed one is looked up afresh.

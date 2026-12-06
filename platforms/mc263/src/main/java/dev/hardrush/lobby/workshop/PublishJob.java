@@ -40,7 +40,7 @@ import net.minecraft.world.BossEvent;
  * ({@link DraftCredits#matchParticipants}); whoever is left without a UUID but has a player name is looked up
  * ({@link CreditLookup#findAll}) while the draft loads and is scanned, and the write waits for that, at most
  * {@link CreditLookup#TOTAL_SECONDS}. Anybody still not found is credited all the same, without a skin
- * ({@link #unfound}).
+ * ({@link #unfound}); a player found under two lines keeps only the first, authors first ({@link DraftCredits#published}).
  */
 final class PublishJob {
     enum Stage { LOADING, SCANNING, CAPTURING, WRITING, DONE, FAILED }
@@ -197,7 +197,7 @@ final class PublishJob {
     /** Writes the captured pack on the IO thread. */
     private void write() {
         var found = lookups.join();
-        credits = new PackCredits(identify(credits.authors(), found), identify(credits.coauthors(), found));
+        credits = DraftCredits.published(new PackCredits(identify(credits.authors(), found), identify(credits.coauthors(), found)));
         var captured = build.captured();
         var created = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
         next(Stage.WRITING);

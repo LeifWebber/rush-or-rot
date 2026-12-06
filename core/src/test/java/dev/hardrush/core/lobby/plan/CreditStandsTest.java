@@ -18,6 +18,9 @@ class CreditStandsTest {
         assertNull(CreditStands.at(LobbyFunction.AUTHOR_SLOT, List.of(low, high), low, CREDITS), "one author, two stands: the second stays empty");
         assertEquals(Credit.named("B"), CreditStands.at(LobbyFunction.COAUTHOR_SLOT, List.of(low, high), low, CREDITS));
         assertNull(CreditStands.at(LobbyFunction.COAUTHOR_SLOT, List.of(low), high, CREDITS), "not one of the stands");
+        assertEquals(List.of(high), CreditStands.filled(LobbyFunction.AUTHOR_SLOT, List.of(low, high), CREDITS), "only the first stand is taken");
+        assertEquals(List.of(high, low, other, side), CreditStands.filled(LobbyFunction.COAUTHOR_SLOT, List.of(side, low, high, other), CREDITS));
+        assertEquals(List.of(), CreditStands.filled(LobbyFunction.AUTHOR_SLOT, List.of(low, high), PackCredits.EMPTY), "nobody, no stand taken");
     }
 
     @Test void warningsWhenCreditsAndStandsDoNotMatch() {
@@ -25,6 +28,11 @@ class CreditStandsTest {
         assertEquals(List.of("放了作者展位，但署名里没有作者，展位会空着", "放了共同作者展位，但署名里没有共同作者，展位会空着"),
                 messages(CreditStands.warnings(PackCredits.EMPTY, 2, 1)));
         assertEquals(List.of(), CreditStands.warnings(CREDITS, 0, 0), "no stands, nothing to warn about");
+        assertEquals(List.of("有 5 位共同作者，但没有放共同作者展位，他们不会上展位"), messages(CreditStands.warnings(CREDITS, 1, 0)),
+                "a pack with stands warns of a group that has none");
+        assertEquals(List.of("有 1 位作者，但没有放作者展位，他们不会上展位"), messages(CreditStands.warnings(CREDITS, 0, 5)));
+        assertEquals(List.of("放了作者展位，但署名里没有作者，展位会空着"), messages(CreditStands.warnings(new PackCredits(List.of(), List.of()), 1, 0)),
+                "nobody of a group without stands: nothing to say of it");
         assertEquals(List.of(), CreditStands.warnings(CREDITS, 2, 5), "more stands than people just leaves some empty");
     }
 

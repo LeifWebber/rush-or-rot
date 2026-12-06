@@ -1,6 +1,7 @@
 package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.HardRushProperties;
+import dev.hardrush.core.lobby.plan.Credit;
 import dev.hardrush.core.lobby.plan.PackCredits;
 import dev.hardrush.core.lobby.workshop.DraftCredits;
 import dev.hardrush.core.lobby.workshop.PublishBookText;
@@ -587,9 +588,16 @@ public final class Workshop {
 
     /**
      * What a publish book showed its holder when they opened it: the credits and description as an unchanged book
-     * reads back ({@link #shown}), and who had taken part in the draft then.
+     * reads back ({@link #shown}), each credits line to the credit it showed ({@link PublishBookText#shownLines}), and
+     * who had taken part in the draft then.
      */
-    private record BookOpening(String draftId, PackCredits credits, Set<UUID> participants, String description) {}
+    private record BookOpening(String draftId, PackCredits credits, Map<String, Credit> lines, Set<UUID> participants, String description) {
+        static BookOpening of(Draft draft) {
+            var lines = PublishBookText.shownLines(draft.credited());
+            var shown = shown(draft, lines);
+            return new BookOpening(draft.id(), shown.credits(), lines, Set.copyOf(participantIds(draft)), shown.description());
+        }
+    }
 
     /**
      * {@code player} right-clicked the publish book as a book and quill, so their client opens it now: what it shows
@@ -599,18 +607,15 @@ public final class Workshop {
     public void openedPublishBook(ServerPlayer player) {
         var draft = buildingIn(player).orElse(null);
         if (draft == null || !HardRushPermissions.isWorkshopAdmin(player)) { bookOpenings.remove(player.getUUID()); return; }
-        var shown = shown(draft);
-        bookOpenings.put(player.getUUID(), new BookOpening(draft.id(), shown.credits(), Set.copyOf(participantIds(draft)), shown.description()));
+        bookOpenings.put(player.getUUID(), BookOpening.of(draft));
     }
 
     /**
      * The credits and description of {@code draft}'s publish book as reading it back unchanged gives them, each
-     * credit still the player it was ({@link DraftCredits#reconcile}).
+     * credit still exactly the one it was ({@code lines}).
      */
-    private static PublishBookText.Parsed shown(Draft draft) {
-        var credited = draft.credited();
-        var read = PublishBookText.parse(PublishBookText.pages("", credited, draft.look().description()));
-        return new PublishBookText.Parsed(DraftCredits.reconcile(read.credits(), credited), read.description(), read.notes());
+    private static PublishBookText.Parsed shown(Draft draft, Map<String, Credit> lines) {
+        return PublishBookText.parse(PublishBookText.pages("", draft.credited(), draft.look().description()), lines);
     }
 
     private static List<UUID> participantIds(Draft draft) { return draft.participants().stream().map(Draft.Participant::id).toList(); }
@@ -626,14 +631,12 @@ public final class Workshop {
     public void editPublishBook(ServerPlayer player, List<String> pages) {
         var draft = buildingIn(player).orElse(null);
         if (draft == null || !HardRushPermissions.isWorkshopAdmin(player)) return;
-        var parsed = PublishBookText.parse(pages);
         var opening = bookOpenings.get(player.getUUID());
-        if (opening == null || !opening.draftId().equals(draft.id())) {
-            var shown = shown(draft);
-            opening = new BookOpening(draft.id(), shown.credits(), Set.copyOf(participantIds(draft)), shown.description());
-        }
+        if (opening == null || !opening.draftId().equals(draft.id())) opening = BookOpening.of(draft);
+        // A line exactly as shown is the credit it showed, whole; a changed line that reads as one shown before takes
+        // that player again: the book never shows UUIDs.
+        var parsed = PublishBookText.parse(pages, opening.lines());
         var updated = draft;
-        // Who each unchanged line was stays who it is: the book never shows UUIDs.
         var credits = DraftCredits.reconcile(parsed.credits(), opening.credits());
         if (!credits.equals(opening.credits())) updated = updated.withCredits(DraftCredits.edited(credits, opening.participants()));
         if (!Objects.equals(parsed.description(), opening.description())) updated = updated.withLook(updated.look().withDescription(parsed.description()));

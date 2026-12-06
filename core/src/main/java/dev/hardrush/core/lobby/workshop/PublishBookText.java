@@ -232,7 +232,15 @@ public final class PublishBookText {
      * Without such a page, page 2 is the credits and pages 3 onwards the description. Credits pages are joined by
      * line breaks, description pages run on into each other.
      */
-    public static Parsed parse(List<String> pages) {
+    public static Parsed parse(List<String> pages) { return parse(pages, Map.of()); }
+
+    /**
+     * Reads the book as {@link #parse(List)} does, except that a credits line exactly as one of {@code shown} (what
+     * {@link #shownLines} gave when the book was opened) is that credit again, whole: its name, account, UUID and skin,
+     * in whichever group it now stands. Only a line typed anew is read ({@link Credit#parseLine}), so a credit whose
+     * line reads back as someone else (a name {@code A@B} without an account) stays who it was.
+     */
+    public static Parsed parse(List<String> pages, Map<String, Credit> shown) {
         int description = -1;
         for (int i = 1; i < pages.size() && description < 0; i++)
             if (firstLine(pages.get(i)).startsWith(DESCRIPTION_MARK)) description = i;
@@ -244,7 +252,7 @@ public final class PublishBookText {
             credits = pages.subList(1, description);
             text = pages.subList(description, pages.size());
         }
-        var read = parseCredits(String.join("\n", credits));
+        var read = parseCredits(String.join("\n", credits), shown);
         var parsed = parseDescription(text);
         var notes = new ArrayList<>(read.notes());
         notes.addAll(parsed.notes());
@@ -272,9 +280,20 @@ public final class PublishBookText {
      * example dropped, each name cut to length, no repeats, at most {@link PackManifest#MAX_AUTHORS} with authors
      * first. The lines after the line starting {@link #COAUTHORS_MARK} are the co-authors, every other line an author
      * (so a book without that header credits only authors). Without a line starting {@link #AUTHORS_MARK} the credits
-     * are read as books before co-authors were: a first line starting with {@link #HEADER_MARK} is their header.
+     * are read as books before co-authors were (design 2.1): a first line starting with {@link #HEADER_MARK} is their
+     * header, and every line is an author, a {@link #COAUTHORS_MARK} line itself dropped.
      */
-    public static ParsedCredits parseCredits(String pages) {
+    public static ParsedCredits parseCredits(String pages) { return parseCredits(pages, Map.of()); }
+
+    /** The book's line of each of {@code credits} ({@link Credit#line}), to the credit it shows: for {@link #parse(List, Map)}. */
+    public static Map<String, Credit> shownLines(PackCredits credits) {
+        var lines = new HashMap<String, Credit>();
+        for (var credit : credits.all()) lines.putIfAbsent(credit.line(), credit);
+        return Map.copyOf(lines);
+    }
+
+    /** {@link #parseCredits(String)}, a line exactly as one of {@code shown} being that credit ({@link #parse(List, Map)}). */
+    public static ParsedCredits parseCredits(String pages, Map<String, Credit> shown) {
         var notes = new ArrayList<String>();
         var lines = new ArrayList<String>();
         for (var line : filter(pages == null ? "" : pages).split("\n", -1)) {
@@ -282,14 +301,17 @@ public final class PublishBookText {
             if (!line.isEmpty()) lines.add(line);
         }
         boolean headed = lines.stream().anyMatch(l -> l.startsWith(AUTHORS_MARK));
-        if (!headed && !lines.isEmpty() && lines.getFirst().startsWith(HEADER_MARK) && !lines.getFirst().startsWith(COAUTHORS_MARK))
-            lines.removeFirst();
+        // A book without the authors' header reads as before co-authors: everything is an author, a first line
+        // starting with HEADER_MARK is the old header, and a co-authors' header line is only dropped.
+        if (!headed && !lines.isEmpty() && lines.getFirst().startsWith(HEADER_MARK)) lines.removeFirst();
         var authors = new ArrayList<Credit>();
         var coauthors = new ArrayList<Credit>();
         var into = authors;
         for (var line : lines) {
-            if (line.startsWith(COAUTHORS_MARK)) { into = coauthors; continue; }
+            if (line.startsWith(COAUTHORS_MARK)) { if (headed) into = coauthors; continue; }
             if (line.startsWith(AUTHORS_MARK) || line.equals(AUTHORS_EXAMPLE)) continue;
+            var same = shown.get(line);
+            if (same != null) { into.add(same); continue; }
             var credit = Credit.parseLine(line);
             if (codePoints(credit.name()) > PackManifest.MAX_AUTHOR_LENGTH) {
                 var cut = truncate(credit.name(), PackManifest.MAX_AUTHOR_LENGTH).strip();

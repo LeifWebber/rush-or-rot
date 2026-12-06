@@ -25,6 +25,19 @@ public final class PlayerSkins {
 
     private PlayerSkins() {}
 
+    /** The longest signature a profile property carries to a client ({@code ByteBufCodecs.GAME_PROFILE_PROPERTIES}). */
+    public static final int MAX_SIGNATURE = 1024;
+
+    /**
+     * {@code skin} when the network can carry it to a client, otherwise none (the default skin): a profile property's
+     * signature travels as at most {@link #MAX_SIGNATURE} UTF-16 units ({@code ByteBufCodecs.GAME_PROFILE_PROPERTIES}),
+     * and a longer one fails the whole packet holding the profile. The value's own limit (32767) is above what
+     * {@link PlayerSkin} accepts.
+     */
+    public static PlayerSkin sendable(PlayerSkin skin) {
+        return skin == null || skin.signature() != null && skin.signature().length() > MAX_SIGNATURE ? null : skin;
+    }
+
     /** {@code player}'s skin as the server sees it now; {@code null} without one (an offline server) or with an unusable one. */
     public static PlayerSkin of(ServerPlayer player) { return of(player.getGameProfile()); }
 

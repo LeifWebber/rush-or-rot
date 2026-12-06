@@ -273,4 +273,31 @@ class PublishBookTextTest {
         assertEquals(List.of("Alex"), read.authors().stream().map(Credit::name).toList());
         assertEquals(List.of("Bea"), read.coauthors().stream().map(Credit::name).toList());
     }
+
+    @Test
+    void aLineAsShownIsTheCreditItShowedWhole() {
+        // A nickname with an @ and no account reads back, retyped, as nickname A of account B; unchanged, it stays who it was.
+        var odd = new Credit("A@B", null, new UUID(0, 7), new dev.hardrush.core.round.PlayerSkin("skin", null));
+        var credits = new PackCredits(List.of(odd), List.of(new Credit("小叶", "LeifWebber", new UUID(0, 1), null)));
+        var pages = PublishBookText.pages("说明", credits, null);
+        assertTrue(pages.get(1).contains("\nA@B\n"), pages.get(1));
+        var lines = PublishBookText.shownLines(credits);
+        assertEquals(credits, PublishBookText.parse(pages, lines).credits(), "an unchanged book reads back exactly");
+        assertEquals(new Credit("A", "B", null, null), PublishBookText.parse(pages).credits().authors().getFirst(), "read as typed, it would be A of B");
+        // Moved under the other header, a line is still the same credit; a retyped line is read afresh.
+        var moved = PublishBookText.parseCredits(PublishBookText.AUTHORS_HEADER + "\n小叶 @LeifWebber\n" + PublishBookText.COAUTHORS_HEADER
+                + "\nA@B\n小叶 @Leif", lines).credits();
+        assertEquals(List.of(credits.coauthors().getFirst()), moved.authors());
+        assertEquals(List.of(odd, new Credit("小叶", "Leif", null, null)), moved.coauthors());
+    }
+
+    @Test
+    void withoutTheAuthorsHeaderEveryLineIsAnAuthor() {
+        // Design 2.1: no authors' header reads as before co-authors, the co-authors' header line itself dropped.
+        var read = PublishBookText.parseCredits("Alex\n" + PublishBookText.COAUTHORS_HEADER + "\nBea\nCy").credits();
+        assertEquals(List.of("Alex", "Bea", "Cy"), read.authors().stream().map(Credit::name).toList());
+        assertEquals(List.of(), read.coauthors());
+        read = PublishBookText.parseCredits(PublishBookText.COAUTHORS_HEADER + "\nBea").credits();
+        assertEquals(List.of("Bea"), read.authors().stream().map(Credit::name).toList());
+    }
 }

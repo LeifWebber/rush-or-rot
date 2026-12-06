@@ -86,6 +86,18 @@ class DraftCreditsTest {
     }
 
     @Test
+    void aPublishKeepsEachPlayerOnceAuthorsFirstAndDropsSkinsOfTheUnfound() {
+        // Two lines that turned out to be the same player: the author's place is kept, wherever the lines stood.
+        var found = new PackCredits(List.of(new Credit("小叶", "LeifWebber", ALEX.id(), SKIN), new Credit("Ghost", "Ghost", null, NEWER)),
+                List.of(new Credit("Alex", "Alex", ALEX.id(), SKIN), new Credit("Bea", "Bea", BEA.id(), null)));
+        var published = DraftCredits.published(found);
+        assertEquals(List.of(new Credit("小叶", "LeifWebber", ALEX.id(), SKIN), new Credit("Ghost", "Ghost", null, null)), published.authors(),
+                "nobody found for Ghost: no skin, as the default one is what the publish warns of");
+        assertEquals(List.of(new Credit("Bea", "Bea", BEA.id(), null)), published.coauthors(), "Alex is credited once, as the author");
+        assertEquals(published, DraftCredits.published(published), "the same credits publish the same every time");
+    }
+
+    @Test
     void componentsAreCopied() {
         var known = new HashSet<>(Set.of(ALEX.id()));
         var credits = new DraftCredits(PackCredits.EMPTY, known);

@@ -180,21 +180,12 @@ public final class WrittenBookPort implements BookPort {
                 switch (span) {
                     case BookPage.Text text -> out.append(Component.literal(text.text()).withStyle(style(text)));
                     case BookPage.Face face -> {
-                        if (heads) out.append(Component.object(new PlayerSprite(PlayerSkins.profile(face.playerId(), face.name(), sendable(face.skin())), true)));
+                        if (heads) out.append(Component.object(new PlayerSprite(PlayerSkins.profile(face.playerId(), face.name(), PlayerSkins.sendable(face.skin())), true)));
                     }
                 }
             }
         }
         return out;
-    }
-
-    /**
-     * {@code skin} when the network can carry it to a client, otherwise none (the default head): a profile property's
-     * signature travels as at most 1024 characters ({@code ByteBufCodecs.GAME_PROFILE_PROPERTIES}), and a longer one
-     * would fail every packet holding the book.
-     */
-    private static dev.hardrush.core.round.PlayerSkin sendable(dev.hardrush.core.round.PlayerSkin skin) {
-        return skin == null || skin.signature() != null && skin.signature().length() > 1024 ? null : skin;
     }
 
     private static Style style(BookPage.Text text) {

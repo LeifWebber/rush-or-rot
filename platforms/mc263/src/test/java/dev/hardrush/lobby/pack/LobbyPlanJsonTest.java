@@ -126,6 +126,20 @@ final class LobbyPlanJsonTest {
         assertThrows(PackException.class, () -> LobbyPlanJson.creditsFromJson(LobbyPlanJson.parse("{\"coauthors\": \"Bea\"}")));
     }
 
+    @Test void creditsDropUnsendableSkinsAndNonCanonicalUuids() throws PackException {
+        var o = LobbyPlanJson.parse("""
+                {"authors": [{"name": "长签名", "uuid": "00000000-0000-0001-0000-000000000002", "skin": {"value": "dGV4", "signature": "%s"}},
+                   {"name": "刚好", "skin": {"value": "dGV4", "signature": "%s"}},
+                   {"name": "短组", "uuid": "1-2-3-4-5"}, {"name": "大写", "uuid": "0000000A-0000-0001-0000-000000000002"}]}
+                """.formatted("s".repeat(dev.hardrush.record.PlayerSkins.MAX_SIGNATURE + 1), "s".repeat(dev.hardrush.record.PlayerSkins.MAX_SIGNATURE)));
+        var authors = LobbyPlanJson.creditsFromJson(o).authors();
+        assertEquals(new Credit("长签名", null, new java.util.UUID(1, 2), null), authors.get(0),
+                "a signature no client could be sent drops the skin, never the credit or its UUID");
+        assertNotNull(authors.get(1).skin(), "a signature of exactly 1024 is sent");
+        assertNull(authors.get(2).id(), "a short-grouped UUID is not taken");
+        assertEquals(new java.util.UUID(0xA00000001L, 2), authors.get(3).id(), "the canonical form in any case is");
+    }
+
     @Test void thirtyTwoCreditsWithSkinsFitTheManifestCap() {
         var skin = new dev.hardrush.core.round.PlayerSkin("v".repeat(dev.hardrush.core.round.PlayerSkin.MAX_BYTES), "s".repeat(dev.hardrush.core.round.PlayerSkin.MAX_BYTES));
         var credits = java.util.stream.IntStream.range(0, 32).mapToObj(i -> new Credit("名".repeat(32), "Player" + i, new java.util.UUID(0, i), skin)).toList();

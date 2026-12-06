@@ -186,11 +186,17 @@ public final class LobbyPlanJson {
         return out;
     }
 
-    /** A credit's {@code uuid}; null when absent or not one. */
+    /**
+     * A credit's {@code uuid}; null when absent or not one. Only the canonical form counts (any case): {@code
+     * UUID.fromString} also takes short groups such as {@code 1-2-3-4-5}, which a stranger's pack could use to name
+     * someone it does not mean to.
+     */
     private static UUID uuid(JsonElement element) {
         if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) return null;
         try {
-            return UUID.fromString(element.getAsString());
+            var text = element.getAsString();
+            var id = UUID.fromString(text);
+            return id.toString().equalsIgnoreCase(text) ? id : null;
         } catch (IllegalArgumentException broken) {
             return null;
         }
@@ -198,7 +204,8 @@ public final class LobbyPlanJson {
 
     /**
      * A credit's {@code skin}: {@code {value, signature}}, the signature optional; null when absent or unusable, as
-     * {@link PlayerSkin} judges it (its length limits among others).
+     * {@link PlayerSkin} judges it (its length limits among others), or when no client could be sent it
+     * ({@link dev.hardrush.record.PlayerSkins#sendable}).
      */
     private static PlayerSkin skin(JsonElement element) {
         if (element == null || !element.isJsonObject()) return null;
@@ -209,7 +216,8 @@ public final class LobbyPlanJson {
         boolean signed = signature != null && !signature.isJsonNull();
         if (signed && (!signature.isJsonPrimitive() || !signature.getAsJsonPrimitive().isString())) return null;
         try {
-            return new PlayerSkin(value.getAsString(), signed ? signature.getAsString() : null);
+            // A skin no client could be sent is as good as none: every statue and head of it would fail its packet.
+            return dev.hardrush.record.PlayerSkins.sendable(new PlayerSkin(value.getAsString(), signed ? signature.getAsString() : null));
         } catch (IllegalArgumentException unusable) {
             return null;
         }
