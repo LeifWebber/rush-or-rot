@@ -64,6 +64,4 @@ public final class StructureImports {
 
     /** Block entity data in a template carries its id; the Sponge and Litematica spellings differ in case. */
     static String namespaced(String id) { return id.indexOf(':') < 0 ? "minecraft:" + id : id; }
-
-    static String ignoredEntities(int count) { return "已忽略 " + count + " 个实体"; }
 }

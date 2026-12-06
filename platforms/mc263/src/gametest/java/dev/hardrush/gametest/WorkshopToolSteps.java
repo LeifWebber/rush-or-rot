@@ -23,6 +23,7 @@ import dev.hardrush.core.lobby.plan.Zone;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
+import dev.hardrush.core.lobby.plan.ProblemKind;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.pack.LobbyInstall;
@@ -97,7 +98,10 @@ final class WorkshopToolSteps {
         Interaction box;
         Display.BlockDisplay statue;
         ArmorStand flood, volume;
-        Entity cushion, boat;
+        Entity cushion, boat, cow;
+        /** Issue #168: a boat tied to a fence, and the knot holding it. */
+        net.minecraft.world.entity.vehicle.boat.AbstractBoat tied;
+        net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot;
         Path pack;
         LobbyPlan far;
         /** The library before the failing publish; the published camp. */
@@ -180,6 +184,32 @@ final class WorkshopToolSteps {
                 .thenExecute(() -> {
                     click(test, f, "移除绑定 【战绩】");
                     check(test, s.statue.entityTags().isEmpty(), "Unbound again: " + s.statue.entityTags());
+                    // Issue #168: an entity installing would drop gets no binding menu, and is told why at once.
+                    var cow = java.util.Objects.requireNonNull(EntityTypes.COW.create(draft(f, "draft1"), net.minecraft.world.entity.EntitySpawnReason.COMMAND));
+                    cow.setNoAi(true);
+                    cow.snapTo(SITE.getX() + 1.5, SITE.getY() + 1, SITE.getZ() + 1.5, 0, 0);
+                    draft(f, "draft1").addFreshEntity(cow);
+                    interact(f, cow);
+                    checkNot(test, ButtonMenu.isMenu(f.a.player), "The wand on a cow opens no menu: " + labels(f.a.player));
+                    var told = dev.hardrush.lobby.LobbyInteractions.get(f.server).orElseThrow().hints(f.a.player).current(System.nanoTime() / 1_000_000).orElse("");
+                    check(test, told.contains("进不了大厅包"), "…and says why: " + told);
+                    check(test, cow.entityTags().stream().noneMatch(t -> t.startsWith(MarkerTags.PREFIX)), "The cow carries no binding: " + cow.entityTags());
+                    // Old tags on such an entity (an older draft, a command): the wand offers their removal and nothing else.
+                    cow.addTag(MarkerTags.FUNCTION + LobbyFunction.RULES.id());
+                    s.cow = cow;
+                    interact(f, cow);
+                })
+                .thenWaitUntil(() -> f.await(cooled(), "Button cooldown"))
+                .thenExecute(() -> {
+                    check(test, ButtonMenu.isMenu(f.a.player), "The wand on a tagged cow opens its menu");
+                    var labels = labels(f.a.player);
+                    check(test, labels.contains("移除绑定 【规则】") && labels.stream().noneMatch(l -> l.startsWith("绑定为") || l.startsWith("批量")),
+                            "…offering only the unbinding: " + labels);
+                    click(test, f, "移除绑定 【规则】");
+                    check(test, s.cow.entityTags().stream().noneMatch(t -> t.startsWith(MarkerTags.PREFIX)), "The cow's binding is gone: " + s.cow.entityTags());
+                    checkNot(test, ButtonMenu.isMenu(f.a.player), "Unbinding closes the menu");
+                    s.cow.discard();
+                    s.cow = null;
                     interact(f, s.box);
                 })
                 .thenWaitUntil(() -> f.await(cooled(), "Button cooldown"))
@@ -232,6 +262,7 @@ final class WorkshopToolSteps {
                             "The box picks the gold under it: " + floor.cells());
                     interact(f, s.volume);
                     checkNot(test, s.volume.entityTags().stream().anyMatch(t -> t.startsWith(MarkerTags.MATERIAL)), "…and drops it again: " + s.volume.entityTags());
+                    emptyBoxIsReportedAtItsMarker(test, f);
                     f.a.player.getInventory().setItem(0, ItemStack.EMPTY);
                     // Issue #162: the wand binds a block as a flood zone of any function that takes zones.
                     f.a.player.getInventory().setSelectedSlot(Toolkit.WAND_SLOT);
@@ -260,6 +291,33 @@ final class WorkshopToolSteps {
                     marker.discard();
                     // Back to slot 0, where the later steps hand the builder marker items to place.
                     f.a.player.getInventory().setSelectedSlot(0);
+                    // Issue #168: clearing mobs keeps a boat tied to a fence tied. A pack holds no leash knot, but the
+                    // draft's live one is what holds the boat. A cow shows the clearing ran.
+                    var level = draft(f, "draft1");
+                    for (int x = 5; x <= 7; x++) for (int z = -1; z <= 3; z++) level.setBlockAndUpdate(SITE.offset(x, -1, z), Blocks.STONE.defaultBlockState());
+                    level.setBlockAndUpdate(SITE.offset(6, 0, 0), Blocks.OAK_FENCE.defaultBlockState());
+                    s.knot = net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(level, SITE.offset(6, 0, 0));
+                    s.tied = (net.minecraft.world.entity.vehicle.boat.AbstractBoat) seatEntity(level, EntityTypes.OAK_BOAT, SITE.offset(6, 0, 2));
+                    s.tied.setLeashedTo(s.knot, true);
+                    s.cow = seatEntity(level, EntityTypes.COW, SITE.offset(5, 0, 3));
+                    check(test, s.tied.getLeashHolder() == s.knot, "The boat is tied to the fence");
+                    var cleared = new int[] {-1};
+                    check(test, workshop(f).clearMobs(f.a.player, n -> cleared[0] = n).isEmpty(), "Clearing mobs runs");
+                    check(test, cleared[0] >= 1 && s.cow.isRemoved(), "The cow went: " + cleared[0]);
+                    check(test, !s.knot.isRemoved(), "The leash knot stays");
+                })
+                // The boat checks its leash on its own tick.
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    check(test, s.tied.getLeashHolder() == s.knot && !s.knot.isRemoved(), "The boat is still tied: " + s.tied.getLeashHolder());
+                    var level = draft(f, "draft1");
+                    var leads = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, new AABB(SITE.offset(6, 0, 1)).inflate(8),
+                            item -> item.getItem().is(Items.LEAD));
+                    check(test, leads.isEmpty(), "No lead dropped: " + leads);
+                    s.tied.discard();
+                    s.knot.discard();
+                    level.setBlockAndUpdate(SITE.offset(6, 0, 0), Blocks.AIR.defaultBlockState());
+                    for (int x = 5; x <= 7; x++) for (int z = -1; z <= 3; z++) level.setBlockAndUpdate(SITE.offset(x, -1, z), Blocks.AIR.defaultBlockState());
                 })
                 .thenExecute(() -> {
                     // The build range around the camp (design 11.1, 19.1).
@@ -381,6 +439,7 @@ final class WorkshopToolSteps {
                     checkNot(test, old.isEmpty(), "The old lectern has its rules marker");
                     for (var marker : old) f.a.player.attack(marker);
                     check(test, old.stream().allMatch(Entity::isRemoved), "A creative hit removes the marker");
+                    lookThroughMenu(test, f);
                     check(test, workshop(f).publish(f.a.player, "draft1").isEmpty(), "Publishing starts again");
                 })
                 .thenWaitUntil(() -> f.await(state(f, "draft1").startsWith("DONE") || state(f, "draft1").startsWith("FAILED"), "Published"))
@@ -405,6 +464,7 @@ final class WorkshopToolSteps {
                                 "The cushion seats one and the boat two: " + seats);
                     check(test, contents.plan().zones(LobbyFunction.ASSEMBLY).size() > 0, "…beside the assembly's zones");
                     check(test, contents.manifest().authors().contains(f.a.player.getScoreboardName()), "The builder is an author");
+                    test.assertValueEqual(contents.manifest().look(), LOOK, "The pack carries the icon, shimmer and description set on the draft's page");
                     var published = workshop(f).draft("draft1").orElseThrow();
                     test.assertValueEqual(published.packId() + "-v" + published.publishedVersion() + ".hrlobby", s.first.getFileName().toString(),
                             "draft.json records the pack and its version");
@@ -508,8 +568,8 @@ final class WorkshopToolSteps {
                     s.far = shift(first.plan(), bounds);
                     var tiles = new java.util.HashMap<dev.hardrush.lobby.pack.TileKey, net.minecraft.nbt.CompoundTag>();
                     first.tiles().forEach((k, t) -> tiles.put(new dev.hardrush.lobby.pack.TileKey(k.x() + FAR_TILES, k.y(), k.z()), t));
-                    // Its author built nothing here, and it says what it is.
-                    var manifest = new PackManifest(m.format(), "far", "远处的营地", FAR_AUTHORS, 1, m.created(), m.modVersion(), m.dataVersion(), bounds, FAR_DESCRIPTION);
+                    // Its author built nothing here; it keeps the camp's icon and says what it is.
+                    var manifest = new PackManifest(m.format(), "far", "远处的营地", FAR_AUTHORS, 1, m.created(), m.modVersion(), m.dataVersion(), bounds, FAR_LOOK);
                     // …at midnight on the moon's second day, in a thunderstorm, snowy plains but for one cell of cherry
                     // grove at the bottom corner (issue 146).
                     int cellX = (bounds.min().x() >> 4) * 4, cellZ = (bounds.min().z() >> 4) * 4;
@@ -521,17 +581,22 @@ final class WorkshopToolSteps {
                     try {
                         PackFile.write(LobbyWorld.open(f.server).storage().packs().resolve(manifest.fileName()), manifest, s.far, FAR_ENVIRONMENT, s.farBiomes, null, tiles);
                     } catch (IOException e) { throw new UncheckedIOException(e); }
+                })
+                // As on the new-draft page: the library has read the pack the button stands for.
+                .thenWaitUntil(() -> f.await(listed(f, "far-v1.hrlobby"), "The library lists the far pack"))
+                .thenExecute(() -> {
                     op(f, f.a, PermissionLevel.OWNERS);
-                    check(test, workshop(f).create(f.a.player, new Workshop.Seed.Pack(manifest.fileName(), false)).isEmpty(), "A revision of the far pack starts");
+                    check(test, workshop(f).create(f.a.player, new Workshop.Seed.Pack("far-v1.hrlobby", false)).isEmpty(), "A revision of the far pack starts");
+                    test.assertValueEqual(workshop(f).draft("draft5").orElseThrow().name(), "远处的营地", "The draft is named after the pack, not its file");
                 })
                 .thenWaitUntil(() -> f.await(ready(f, "draft5"), "The far pack is a draft"))
                 .thenExecute(() -> {
                     var draft = workshop(f).draft("draft5").orElseThrow();
                     test.assertValueEqual(draft.packId() + " v" + draft.publishedVersion(), "far v1", "A revision of a library pack continues it");
-                    test.assertValueEqual(draft.name(), "远处的营地", "A draft from a library pack is named as the pack, not its file");
+                    test.assertValueEqual(draft.name(), "远处的营地", "…still named as the pack once read");
                     check(test, !draft.newLobby(), "…as its next version");
                     test.assertValueEqual(draft.credits().lines(), FAR_AUTHORS, "…crediting the pack's authors first");
-                    test.assertValueEqual(draft.description(), FAR_DESCRIPTION, "…and keeping its description");
+                    test.assertValueEqual(draft.look(), FAR_LOOK, "…with its icon, shimmer and description");
                     var bounds = s.far.bounds();
                     var range = draft.range(bounds.min().y(), bounds.max().y());
                     check(test, range.contains(bounds.min()) && range.contains(bounds.max()),
@@ -560,7 +625,7 @@ final class WorkshopToolSteps {
                     var draft = workshop(f).draft("draft5").orElseThrow();
                     test.assertValueEqual(read(file).manifest().authors(), draft.authors(), "The pack credits the draft's authors");
                     check(test, read(file).manifest().authors().containsAll(FAR_AUTHORS), "…the original author first among them: " + read(file).manifest().authors());
-                    test.assertValueEqual(read(file).manifest().description(), FAR_DESCRIPTION, "The pack carries the draft's description");
+                    test.assertValueEqual(read(file).manifest().look(), FAR_LOOK, "The pack carries the draft's icon, shimmer and description");
                     test.assertValueEqual(read(file).plan(), s.far, "Republishing keeps the far lobby's plan");
                     test.assertValueEqual(read(file).environment(), FAR_ENVIRONMENT, "…its time and weather");
                     test.assertValueEqual(read(file).biomes(), s.farBiomes, "…and its biomes");
@@ -576,6 +641,10 @@ final class WorkshopToolSteps {
                     framed.sort(null);
                     test.assertValueEqual(framed, List.of(0, 0, 1, 2, 3), "The pack's frames name pictures by index, never by this server's map ids");
                     s.pack = file;
+                })
+                .thenWaitUntil(() -> f.await(listed(f, "far-v2.hrlobby"), "The library lists the far pack's second version"))
+                .thenExecute(() -> {
+                    libraryOnNewDraftPage(test, f);
                     test.assertValueEqual(workshop(f).nextPublishFile("draft5").orElse(""), "far-v3.hrlobby", "Continuing is the default");
                     // The draft page's switch: the next publish starts a new lobby with a new id from v1.
                     check(test, workshop(f).setNewLobby(f.b.player, "draft5", true).filter(r -> r.contains("管理员")).isPresent(),
@@ -632,7 +701,7 @@ final class WorkshopToolSteps {
                     test.assertValueEqual(blueprint.name(), "远处的营地", "…and is named as the pack");
                     check(test, blueprint.newLobby() && blueprint.continuedPackId() == null, "…and starts a new id with its first publish");
                     check(test, blueprint.credits().lines() == null && blueprint.authors().isEmpty(), "…crediting nobody but its builders: " + blueprint.authors());
-                    test.assertValueEqual(blueprint.description(), FAR_DESCRIPTION, "…and keeps the pack's description");
+                    test.assertValueEqual(blueprint.look(), FAR_LOOK, "…and keeps the pack's icon, shimmer and description");
                     for (var outcome : s.installed) {
                         if (!(outcome instanceof LobbyInstall.Outcome.Installed done)) throw new AssertionError("The pack with pictures installs: " + outcome);
                         var level = done.handle().asLevel();
@@ -787,6 +856,38 @@ final class WorkshopToolSteps {
         return chunk.getNoiseBiome(cellX, cellY, cellZ).unwrapKey().orElseThrow().identifier().toString();
     }
     private static ServerLevel draft(HumanEntryGameTest.Fixture f, String id) { return workshop(f).level(id).orElseThrow(); }
+
+    /**
+     * Issue #165: a box whose material is nowhere in it is reported by the light check at its marker, which is what
+     * colours the marker red ({@code WorkshopChecks.Result.flagged} holds every problem's place), and not a second
+     * time without a place. A box reaching into chunks that are not loaded is not called empty. Touches no player state.
+     */
+    private static void emptyBoxIsReportedAtItsMarker(GameTestHelper test, HumanEntryGameTest.Fixture f) {
+        var level = draft(f, "draft1");
+        var x = SITE.getX() + .5; var y = SITE.getY() + 1; var z = SITE.getZ() - 5.5;
+        var marker = MarkerStands.spawn(level, MarkerSpec.box(LobbyFunction.COURTYARD, 2, 1, 2, Set.of("minecraft:emerald_block")), x, y, z, 0);
+        var at = cell(marker.blockPosition());
+        var problems = workshop(f).checkNow("draft1").orElseThrow();
+        var here = problems.stream().filter(p -> at.equals(p.where())).toList();
+        check(test, here.size() == 1 && here.getFirst().kind() == ProblemKind.ZONE && here.getFirst().severity() == Severity.ERROR
+                && here.getFirst().message().contains("方框区域是空的") && here.getFirst().message().contains("minecraft:emerald_block")
+                && here.getFirst().message().contains(at.x() + " " + at.y() + " " + at.z()), "The empty box is reported at its marker: " + here);
+        checkNot(test, problems.stream().anyMatch(p -> p.kind() == ProblemKind.ZONE && p.where() == null), "…and not again without a place: " + problems);
+        marker.discard();
+
+        var wide = MarkerStands.spawn(level, MarkerSpec.box(LobbyFunction.COURTYARD, 60, 1, 60, Set.of("minecraft:emerald_block")), x, y, z, 0);
+        boolean unloaded = false;
+        for (int cx = (at.x() - 60) >> 4; cx <= (at.x() + 60) >> 4; cx++)
+            for (int cz = (at.z() - 60) >> 4; cz <= (at.z() + 60) >> 4; cz++)
+                unloaded |= level.getChunkSource().getChunkNow(cx, cz) == null;
+        // Test logins load no chunks of their own, so only the forced work site is loaded; were all loaded, there is nothing to see.
+        if (unloaded) {
+            var partly = workshop(f).checkNow("draft1").orElseThrow();
+            checkNot(test, partly.stream().anyMatch(p -> p.kind() == ProblemKind.ZONE && (at.equals(p.where()) || p.where() == null)),
+                    "A box partly in unloaded chunks is not called empty: " + partly);
+        }
+        wide.discard();
+    }
     /** Forces (or releases) the camp's chunks and the work site's, as a client standing there would keep them. */
     private static void force(HumanEntryGameTest.Fixture f, String id, boolean on) {
         var level = draft(f, id);
@@ -818,6 +919,71 @@ final class WorkshopToolSteps {
 
     private static void interact(HumanEntryGameTest.Fixture f, Entity entity) {
         f.a.player.connection.handleInteract(new ServerboundInteractPacket(entity.getId(), InteractionHand.MAIN_HAND, Vec3.ZERO, false));
+    }
+
+    /** What draft1 is given on its page, and every pack made from it carries. */
+    private static final dev.hardrush.core.lobby.plan.PackLook LOOK =
+            new dev.hardrush.core.lobby.plan.PackLook("minecraft:cherry_sapling", true, "云海之上的营地");
+    /** The far pack's look: draft1's icon and shimmer, its own description. */
+    private static final dev.hardrush.core.lobby.plan.PackLook FAR_LOOK = LOOK.withDescription(FAR_DESCRIPTION);
+
+    private static boolean listed(HumanEntryGameTest.Fixture f, String fileName) {
+        return dev.hardrush.lobby.pack.LobbyAdmin.library(f.server).packs().stream()
+                .anyMatch(p -> p.fileName().equals(fileName) && p.installable());
+    }
+
+    /**
+     * Draft1's look set the way a builder does: on its page a click on an item in the own inventory makes it the
+     * icon (and the item stays) and the shimmer button flips; the description is written in the publish book, which
+     * the page has no button for. A must be building in draft1 as a workshop administrator.
+     */
+    private static void lookThroughMenu(GameTestHelper test, HumanEntryGameTest.Fixture f) {
+        var player = f.a.player;
+        workshop(f).openMenu(player);
+        click(test, f, workshop(f).draft("draft1").orElseThrow().name());
+        check(test, labels(player).contains("图标") && labels(player).contains("图标光效：关"), "The draft's page offers icon and shimmer: " + labels(player));
+        checkNot(test, labels(player).stream().anyMatch(l -> l.startsWith("简介")), "…but no description button: " + labels(player));
+        var inventory = player.getInventory();
+        int free = -1;
+        for (int i = 9; i < 36 && free < 0; i++) if (inventory.getItem(i).isEmpty()) free = i;
+        check(test, free >= 0, "A free inventory slot for the sapling");
+        inventory.setItem(free, new ItemStack(Items.CHERRY_SAPLING, 3));
+        // The chest's 54 slots, then the main inventory (inventory 9–35), then the hotbar.
+        player.containerMenu.clicked(54 + free - 9, 0, ContainerInput.PICKUP, player);
+        test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look().icon(), "minecraft:cherry_sapling", "Clicking an inventory item makes it the icon");
+        test.assertValueEqual(inventory.getItem(free).getCount(), 3, "…and the item stays where it was");
+        check(test, player.containerMenu.getCarried().isEmpty(), "…not on the cursor");
+        check(test, player.containerMenu.getSlot(labels(player).indexOf("图标")).getItem().is(Items.CHERRY_SAPLING), "The icon button shows the new icon");
+        inventory.setItem(free, ItemStack.EMPTY);
+        click(test, f, "图标光效：关");
+        check(test, workshop(f).draft("draft1").orElseThrow().look().glint(), "The shimmer button turns it on");
+        check(test, labels(player).contains("图标光效：开"), "…and says so");
+        player.closeContainer();
+        var draft = workshop(f).draft("draft1").orElseThrow();
+        workshop(f).editPublishBook(player, dev.hardrush.core.lobby.workshop.PublishBookText.pages("", draft.authors(), LOOK.description()));
+        test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look(), LOOK, "Closing the publish book sets the description beside icon and shimmer");
+    }
+
+    /** The new-draft page lists each pack under its own name and icon, an older version after its newest, greyed. */
+    private static void libraryOnNewDraftPage(GameTestHelper test, HumanEntryGameTest.Fixture f) {
+        var player = f.a.player;
+        workshop(f).openMenu(player);
+        click(test, f, "新建草稿");
+        var labels = labels(player);
+        int v2 = labels.indexOf("远处的营地 v2"), v1 = labels.indexOf("远处的营地 v1（旧版本，最新 v2）");
+        check(test, v2 >= 0 && v1 == v2 + 1, "The newest version first, the older one right after it, marked: " + labels);
+        if (v2 >= 0 && v1 >= 0) {
+            var newest = player.containerMenu.getSlot(v2).getItem();
+            var older = player.containerMenu.getSlot(v1).getItem();
+            check(test, newest.is(Items.CHERRY_SAPLING) && older.is(Items.CHERRY_SAPLING), "Both show the pack's icon");
+            check(test, newest.hasFoil() && !older.hasFoil(), "Only the newest shimmers");
+            check(test, older.getHoverName().getStyle().getColor() != null, "The older one's name is grey");
+            var lore = newest.get(DataComponents.LORE);
+            // Only the description's first line, as a list shows it.
+            check(test, lore != null && lore.lines().getFirst().getString().equals("远处的营地"), "The description's first line leads the lore: " + lore);
+        }
+        check(test, labels.stream().noneMatch(l -> l.endsWith(".hrlobby")), "No pack is listed by its file name: " + labels);
+        player.closeContainer();
     }
 
     /** Clicks the button labelled {@code label} in the open button menu. */

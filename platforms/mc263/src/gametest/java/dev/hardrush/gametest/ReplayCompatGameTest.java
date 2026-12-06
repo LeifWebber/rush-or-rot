@@ -38,4 +38,16 @@ public final class ReplayCompatGameTest {
         if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
         ReplayCompatScenario.roundMomentsAreMarkedOnTheTimelines(test);
     }
+
+    @GameTest(maxTicks = 400)
+    public void snapshotsKeepTheGlowTeamTheViewerHolds(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
+        dev.hardrush.revival.TotemDropReplayScenario.snapshotsKeepTheGlowTeamTheViewerHolds(test);
+    }
+
+    @GameTest(maxTicks = 400)
+    public void snapshotsKeepTheChargesTheViewerSees(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
+        dev.hardrush.revival.TotemTabReplayScenario.snapshotsKeepTheChargesTheViewerSees(test);
+    }
 }

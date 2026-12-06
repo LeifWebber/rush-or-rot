@@ -107,8 +107,6 @@ public final class Workshop {
     private final Map<String, DraftImport> imports = new HashMap<>();
     /** Who started each import, told when it is ready. */
     private final Map<String, UUID> importers = new HashMap<>();
-    /** The name a draft from a library pack was given from its file name, until the pack's own name is read (tickImports). */
-    private final Map<String, String> fileNamed = new HashMap<>();
     /** Ids never handed out again this session: deleted drafts (Fantasy may still be removing their dimension) and unreadable ones. */
     private final Set<String> retired = new HashSet<>();
     final ButtonMenu.Throttle throttle = new ButtonMenu.Throttle();
@@ -317,7 +315,10 @@ public final class Workshop {
                 // Names come back from menu buttons: only an exact library entry is accepted.
                 if (!libraryPacks().contains(pack.fileName())) return Optional.of("包库里没有 " + pack.fileName());
                 var file = LobbyStorage.forWorld(server.getWorldPath(LevelResource.ROOT)).packs().resolve(pack.fileName());
-                name = displayName(pack.fileName().substring(0, pack.fileName().length() - dev.hardrush.core.lobby.plan.PackManifest.EXTENSION.length()));
+                // The pack's own name, as the library read it; the file name only while the library has not read it yet.
+                name = dev.hardrush.lobby.pack.LobbyAdmin.library(server).packs().stream().filter(p -> p.fileName().equals(pack.fileName()))
+                        .filter(p -> p.installable()).findFirst().flatMap(p -> p.manifest()).map(m -> m.name())
+                        .orElse(displayName(pack.fileName().substring(0, pack.fileName().length() - dev.hardrush.core.lobby.plan.PackManifest.EXTENSION.length())));
                 source = "包库 " + pack.fileName();
                 newLobby = pack.newLobby();
                 loader = DraftImport.pack(LobbyInstall.Source.file(file), HardRushProperties.lobbyMaxSize());
@@ -339,7 +340,6 @@ public final class Workshop {
         draft = packId != null ? continuing(draft, packId, packVersion, packAuthors, newLobby) : draft.withNewLobby(newLobby);
         drafts.put(id, draft);
         importers.put(id, actor.getUUID());
-        if (seed instanceof Seed.Pack) fileNamed.put(id, name);
         persist(draft);
         imports.put(id, new DraftImport(storage.dimension(id), loader, () -> openLevel(drafts.get(id))));
         LOGGER.info("{} 新建草稿 {}（{}）", actor.getScoreboardName(), id, source);
@@ -408,6 +408,33 @@ public final class Workshop {
         return Optional.empty();
     }
 
+    /** Makes the type of {@code item} the icon the draft publishes with; the stack itself is only looked at. */
+    public Optional<String> setIcon(ServerPlayer actor, String id, net.minecraft.world.item.ItemStack item) {
+        if (item.isEmpty()) return Optional.empty();
+        var icon = dev.hardrush.lobby.pack.PackIcons.id(item);
+        return changeLook(actor, id, look -> look.withIcon(icon), "图标改为 " + icon);
+    }
+
+    /** Turns the shimmer of the draft's icon on or off. */
+    public Optional<String> toggleGlint(ServerPlayer actor, String id) {
+        return changeLook(actor, id, look -> look.withGlint(!look.glint()), "切换图标光效");
+    }
+
+    private Optional<String> changeLook(ServerPlayer actor, String id, java.util.function.UnaryOperator<dev.hardrush.core.lobby.plan.PackLook> change, String what) {
+        if (!HardRushPermissions.isWorkshopBuilder(actor)) return Optional.of(NEEDS_BUILDER);
+        var draft = drafts.get(id);
+        if (draft == null) return Optional.of("草稿不存在了");
+        var look = change.apply(draft.look());
+        if (look.equals(draft.look())) return Optional.empty();
+        Draft updated;
+        try { updated = draft.withLook(look); }
+        catch (IllegalArgumentException invalid) { return Optional.of(invalid.getMessage()); }
+        drafts.put(id, updated);
+        persist(updated);
+        LOGGER.info("{} 给草稿 {} {}", actor.getScoreboardName(), id, what);
+        return Optional.empty();
+    }
+
     // ---- Toolbox actions (design 11.1, 19.1) ---------------------------------------------------------------------
 
     /** Moves the build range's centre to the builder. */
@@ -449,7 +476,7 @@ public final class Workshop {
 
     /**
      * Removes every loaded non-player entity inside the build range that installing would drop anyway (design 19.1):
-     * saves bring their animals and mobs. Decorations on the entity whitelist stay. Returns how many went.
+     * saves bring their animals and mobs. What {@link #keptByClearMobs} names stays. Returns how many went.
      */
     public Optional<String> clearMobs(ServerPlayer player, java.util.function.IntConsumer removedCount) {
         var draft = buildingIn(player).orElse(null);
@@ -458,15 +485,25 @@ public final class Workshop {
         var level = (ServerLevel) player.level();
         int removed = 0;
         for (var entity : toList(level.getAllEntities())) {
-            if (entity instanceof net.minecraft.world.entity.player.Player || entity.isRemoved()) continue;
-            var type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
-            if (dev.hardrush.lobby.pack.TileSanitizer.ALLOWED_ENTITIES.contains(type)) continue;
+            if (entity instanceof net.minecraft.world.entity.player.Player || entity.isRemoved() || keptByClearMobs(entity)) continue;
             if (!level.getWorldBorder().isWithinBounds(entity.blockPosition())) continue;
             entity.discard();
             removed++;
         }
         removedCount.accept(removed);
         return Optional.empty();
+    }
+    /**
+     * What a draft keeps when its mobs are cleared: whatever a pack can carry ({@code TileSanitizer.PACKABLE_ENTITIES}),
+     * and leash knots besides (issue #168). A pack holds no knot, since vanilla never saves one ({@code EntityTypes.LEASH_KNOT}
+     * is noSave), and installing ties a boat to its fence again from the boat's own {@code leash}. A draft's knot is
+     * alive though: with it gone, the boat's next {@code Leashable.tickLeash} finds its holder removed and drops the
+     * leash, a lead item and all, and the boat is no longer tied when the draft is published.
+     */
+    private static boolean keptByClearMobs(net.minecraft.world.entity.Entity entity) {
+        return entity.getType() == net.minecraft.world.entity.EntityTypes.LEASH_KNOT
+                || dev.hardrush.lobby.pack.TileSanitizer.PACKABLE_ENTITIES.contains(
+                        net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString());
     }
     private static List<net.minecraft.world.entity.Entity> toList(Iterable<net.minecraft.world.entity.Entity> entities) {
         var out = new ArrayList<net.minecraft.world.entity.Entity>();
@@ -567,7 +604,7 @@ public final class Workshop {
 
     /** The credits and description of {@code draft}'s publish book as reading it back unchanged gives them. */
     private static PublishBookText.Parsed shown(Draft draft) {
-        return PublishBookText.parse(PublishBookText.pages("", draft.authors(), draft.description()));
+        return PublishBookText.parse(PublishBookText.pages("", draft.authors(), draft.look().description()));
     }
 
     private static List<UUID> participantIds(Draft draft) { return draft.participants().stream().map(Draft.Participant::id).toList(); }
@@ -591,7 +628,7 @@ public final class Workshop {
         }
         var updated = draft;
         if (!parsed.authors().equals(opening.authors())) updated = updated.withCredits(DraftCredits.edited(parsed.authors(), opening.participants()));
-        if (!Objects.equals(parsed.description(), opening.description())) updated = updated.withDescription(parsed.description());
+        if (!Objects.equals(parsed.description(), opening.description())) updated = updated.withLook(updated.look().withDescription(parsed.description()));
         if (!updated.equals(draft)) {
             drafts.put(draft.id(), updated);
             persist(updated);
@@ -811,12 +848,11 @@ public final class Workshop {
                 ready = BundledPacks.ships(pack.id()) ? ready.withNewLobby(false)
                         : continuing(ready, pack.id(), pack.version(), pack.authors(), ready.newLobby());
             }
-            if (pack != null && pack.description() != null) ready = ready.withDescription(pack.description());
-            // A library pack's draft was named after its file until the pack said its own name; a rename meanwhile stays.
-            var fileName = fileNamed.remove(id);
-            if (pack != null && fileName != null && ready.name().equals(fileName) && pack.name() != null && !pack.name().isBlank()
-                    && pack.name().codePointCount(0, pack.name().length()) <= dev.hardrush.core.lobby.plan.PackManifest.MAX_NAME)
-                ready = ready.withName(pack.name());
+            // Its icon and description come along too, unless a builder already chose them while it was importing.
+            if (pack != null && ready.look().equals(dev.hardrush.core.lobby.plan.PackLook.NONE)) {
+                try { ready = ready.withLook(pack.look()); }
+                catch (IllegalArgumentException ignored) { /* an installed copy was checked already; keep the draft's */ }
+            }
             drafts.put(id, ready);
             persist(ready);
             var importer = importers.remove(id);
@@ -831,7 +867,6 @@ public final class Workshop {
         drafts.remove(id);
         retired.add(id);
         importers.remove(id);
-        fileNamed.remove(id);
         var job = imports.remove(id);
         if (job != null) job.cancel();
         var paste = pastes.remove(id);
@@ -905,6 +940,7 @@ public final class Workshop {
             if (o.idle++ == 0) level.save(null, true, false);
             if (o.idle >= IDLE_UNLOAD_TICKS) {
                 o.closing = true;
+                checks.forgetFloors(entry.getKey());
                 o.handle.unload();
             }
         }

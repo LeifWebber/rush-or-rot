@@ -36,7 +36,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.scores.TeamColor;
 
 /**
- * The campHonourReplay suite's scenario, which touches Arcade Replay: loaded only by {@link CampHonourReplayGameTest}
+ * The campReplay suite's honour scenario, which touches Arcade Replay: loaded only by {@link CampReplayGameTest}
  * when the suite runs with the locked ServerReplay beside HardRush.
  */
 final class CampHonourReplayScenario {
@@ -57,7 +57,7 @@ final class CampHonourReplayScenario {
         var client = new TestClient(server, new GameProfile(UUID.randomUUID(), "ReplayChamp"));
         var name = client.name();
         var honourTeam = CampHonourDisplay.TEAM_PREFIX + name;
-        Path directory = server.getServerDirectory().resolve("camp-honour-replay").resolve(UUID.randomUUID().toString());
+        Path directory = server.getServerDirectory().resolve("camp-replay").resolve(UUID.randomUUID().toString());
         var recorder = new AtomicReference<ReplayRecorder>();
         var removed = new AtomicBoolean();
         var shown = new AtomicReference<ClientboundSetPlayerTeamPacket.Parameters>();
@@ -179,7 +179,7 @@ final class CampHonourReplayScenario {
         return last;
     }
 
-    private static void delete(Path directory, AtomicBoolean removed) {
+    static void delete(Path directory, AtomicBoolean removed) {
         try {
             if (Files.exists(directory)) {
                 try (var paths = Files.walk(directory)) {

@@ -1,6 +1,7 @@
 package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.plan.PackIds;
+import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
@@ -26,7 +27,7 @@ import net.minecraft.world.BossEvent;
 /**
  * Publishing a draft (design 11.5), spread over ticks: {@link PackBuild} loads, scans, checks and captures the draft's
  * build range; then {@code hardrush/lobby/packs/<id>-v<version>.hrlobby} is written on the IO thread at once. What
- * the pack says is taken from the draft when the job starts: its name, {@link Draft#authors}, description and the id
+ * the pack says is taken from the draft when the job starts: its name, {@link Draft#authors}, look (icon, glint and description) and the id
  * it continues ({@link Draft#continuedPackId}, at its next version), or for a draft without one, an id made up from
  * its name at version 1. Any failure, or the draft being deleted, ends the job and drops its chunk tickets. A finished
  * job keeps only its outcome (the problems as text and the file written), not the build and its captured blocks.
@@ -54,7 +55,8 @@ final class PublishJob {
     private CompletableFuture<Published> writing;
     private Published written;
     /** What the manifest says, as the draft was when the job started. */
-    private final String name, description, packId;
+    private final String name, packId;
+    private final PackLook look;
     private final List<String> authors;
     /** The version to try first; a version the library already holds is skipped. */
     private final int firstVersion;
@@ -69,7 +71,7 @@ final class PublishJob {
         this.publisher = publisher;
         this.name = draft.name();
         this.authors = draft.authors();
-        this.description = draft.description();
+        this.look = draft.look();
         var continued = draft.continuedPackId();
         this.packId = continued != null ? continued : freshId(draft.name(), packs);
         this.firstVersion = continued != null ? draft.publishedVersion() + 1 : 1;
@@ -179,7 +181,7 @@ final class PublishJob {
                 for (int version = firstFree(packs, packId, firstVersion); ; version = firstFree(packs, packId, version + 1)) {
                     if (version > PackManifest.MAX_VERSION)
                         throw new java.io.IOException("版本号已到上限 " + PackManifest.MAX_VERSION + "，请在草稿页改为作为新大厅发布");
-                    var manifest = captured.manifest(packId, name, authors, description, version, created);
+                    var manifest = captured.manifest(packId, name, authors, version, created, look);
                     var file = packs.resolve(manifest.fileName());
                     if (Files.exists(file)) continue;
                     captured.write(file, manifest);

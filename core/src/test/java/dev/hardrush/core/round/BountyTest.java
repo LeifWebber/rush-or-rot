@@ -251,11 +251,61 @@ class BountyTest {
                 Map.of(strong, human(strong, true, threat)), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        // The v25 score sits just before the heads' two empty counts; a life listed there scored something.
-        int pointsAt = bytes.length - 4 - 4 - 4;
+        // The v25 score sits just before the empty v26 count and the heads' two; a life listed there scored something.
+        int pointsAt = bytes.length - 4 - 4 - 4 - 4;
         assertEquals(4, java.nio.ByteBuffer.wrap(bytes).getInt(pointsAt));
         java.nio.ByteBuffer.wrap(bytes).putInt(pointsAt, 0);
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(bytes));
+    }
+
+    @Test void snapshotsRoundTripABountyLock() {
+        var locked = new HumanThreat(1, 0, 0, Set.of(), 4);
+        var snapshot = new RoundSnapshot(round, 1, 2, 3, RULES, RoundPhase.RUNNING, PauseReason.NONE, 0, 0,
+                Map.of(strong, human(strong, true, locked)), false, false, null);
+        byte[] bytes = RoundSnapshotCodec.encode(snapshot);
+        assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
+        // The v26 lock sits just before the heads' two empty counts: a count, an id, then the stars.
+        int starsAt = bytes.length - 4 - 4 - 4;
+        assertEquals(4, java.nio.ByteBuffer.wrap(bytes).getInt(starsAt));
+        for (int stars : new int[] {0, 6}) {
+            byte[] corrupt = bytes.clone();
+            java.nio.ByteBuffer.wrap(corrupt).putInt(starsAt, stars);
+            assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt), String.valueOf(stars));
+        }
+    }
+
+    @Test void aLockedBountyShowsItsStarsAndRanksByThem() {
+        // 19: three stars by threat alone.
+        var nether = milestones(1, "minecraft:story/mine_diamond", "minecraft:story/enter_the_nether",
+                "minecraft:story/smelt_iron", "minecraft:story/obtain_armor", "minecraft:story/iron_tools",
+                "minecraft:story/lava_bucket", "minecraft:story/form_obsidian");
+        var raised = human(strong, true, HumanThreat.NONE.lockedAt(1, 5));
+        var standings = Bounty.standings(RULES, players(raised, human(weak, true, nether)));
+        assertEquals(new Bounty.Standing(0, 5, true), standings.get(strong), "A lock ranks by the stars it shows");
+        assertEquals(new Bounty.Standing(19, 3, false), standings.get(weak));
+        assertEquals(5, Bounty.stars(RULES, raised));
+
+        var lowered = human(weak, true, nether.lockedAt(1, 2));
+        standings = Bounty.standings(RULES, players(lowered, human(strong, true, HumanThreat.NONE)));
+        assertEquals(new Bounty.Standing(19, 2, false), standings.get(weak), "Locked below three stars, nobody is the top");
+    }
+
+    @Test void aLockHoldsWhileTheLifeScoresAndEndsWithIt() {
+        var locked = HumanThreat.NONE.lockedAt(1, 2).reached(1, "minecraft:story/enter_the_end").killedMonster(1).killedHuman(1, 3);
+        assertEquals(2, locked.lockedStars(), "Scoring keeps the lock");
+        assertEquals(10 + 2 + 3, Bounty.threat(RULES, human(strong, true, locked)), "The life keeps scoring underneath");
+        assertEquals(2, Bounty.stars(RULES, human(strong, true, locked)));
+        assertFalse(locked.forLife(2).locked(), "A new life starts unlocked");
+        assertFalse(locked.lockedAt(1, HumanThreat.UNLOCKED).locked());
+        assertEquals(15, Bounty.threat(RULES, human(strong, true, locked.lockedAt(1, HumanThreat.UNLOCKED))));
+        assertThrows(IllegalArgumentException.class, () -> HumanThreat.NONE.lockedAt(1, 6));
+    }
+
+    @Test void killingALockedHumanScoresItsLockedStars() {
+        var engine = engine(human(strong, true, HumanThreat.NONE.lockedAt(1, 5)), human(weak, true, HumanThreat.NONE));
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
+                List.of(new RoundDeath(strong, 1, 0, Optional.of(lethal(strong, attack(weak, 1, AttackKind.MELEE))), true)), null));
+        assertEquals(5, engine.committed().participants().get(weak).threat().humanKillPoints());
     }
 
     private Participant camp() {

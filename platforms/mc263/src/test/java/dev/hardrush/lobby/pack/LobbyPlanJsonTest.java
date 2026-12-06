@@ -27,31 +27,54 @@ final class LobbyPlanJsonTest {
         assertEquals(plan(), LobbyPlanJson.planFromPack(json, manifest.bounds()));
     }
 
-    @Test void descriptionRoundTripsAndIsNoneWhenAbsent() throws PackException {
+    @Test void packLookRoundTripsAndIsLeftOutWhenUnset() throws PackException {
+        var m = manifest();
+        var looked = new dev.hardrush.core.lobby.plan.PackManifest(m.format(), m.id(), m.name(), m.authors(), m.version(), m.created(),
+                m.modVersion(), m.dataVersion(), m.bounds(), new dev.hardrush.core.lobby.plan.PackLook("minecraft:cherry_sapling", true, "樱花林里的营地"));
+        var text = new String(json(looked, plan()), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(text.contains("\"item\": \"minecraft:cherry_sapling\""), text);
+        assertEquals(looked, LobbyPlanJson.manifestFromJson(LobbyPlanJson.parse(text)));
+        // A pack without a look writes neither key, and one from before looks existed reads as NONE.
+        var plain = new String(json(m, plan()), java.nio.charset.StandardCharsets.UTF_8);
+        assertFalse(plain.contains("\"icon\""), plain);
+        assertFalse(plain.contains("\"description\""), plain);
+        assertEquals(dev.hardrush.core.lobby.plan.PackLook.NONE, LobbyPlanJson.manifestFromJson(LobbyPlanJson.parse(plain)).look());
+        // Glint alone is kept without an item.
+        var glintOnly = new dev.hardrush.core.lobby.plan.PackLook(null, true, null);
+        var o = new JsonObject();
+        LobbyPlanJson.lookToJson(glintOnly, o);
+        assertEquals(glintOnly, LobbyPlanJson.lookFromJson(o));
+        var broken = LobbyPlanJson.parse(text);
+        broken.add("icon", JsonParser.parseString("\"minecraft:stone\""));
+        assertThrows(PackException.class, () -> LobbyPlanJson.manifestFromJson(broken));
+    }
+
+    @Test void descriptionRoundTripsAndMayBeLongerThanOtherStrings() throws PackException {
         var m = manifest();
         var described = new dev.hardrush.core.lobby.plan.PackManifest(m.format(), m.id(), m.name(), m.authors(), m.version(), m.created(),
-                m.modVersion(), m.dataVersion(), m.bounds(), "樱花树下的大厅\n第二行 有空格");
+                m.modVersion(), m.dataVersion(), m.bounds(), new dev.hardrush.core.lobby.plan.PackLook(null, false, "樱花树下的大厅\n第二行 有空格"));
         var text = new String(json(described, plan()), java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue(text.indexOf("\"authors\"") < text.indexOf("\"description\""), text);
         assertEquals(described, LobbyPlanJson.manifestFromJson(LobbyPlanJson.parse(text)));
         var plain = new String(json(m, plan()), java.nio.charset.StandardCharsets.UTF_8);
-        assertFalse(plain.contains("\"description\""), plain);
-        assertNull(LobbyPlanJson.manifestFromJson(LobbyPlanJson.parse(plain)).description());
         var nulled = LobbyPlanJson.parse(plain);
         nulled.add("description", com.google.gson.JsonNull.INSTANCE);
-        assertNull(LobbyPlanJson.manifestFromJson(nulled).description());
+        assertNull(LobbyPlanJson.manifestFromJson(nulled).look().description());
         var wrong = LobbyPlanJson.parse(plain);
         wrong.addProperty("description", 3);
         assertThrows(PackException.class, () -> LobbyPlanJson.manifestFromJson(wrong));
-        // Longer than other strings may be, up to the cap the manifest itself reports.
+        // Longer than other strings may be, up to the cap the look itself reports.
         var long_ = LobbyPlanJson.parse(plain);
         long_.addProperty("description", "字".repeat(1001));
         assertEquals(1, LobbyPlanJson.manifestFromJson(long_).problems(256, DATA_VERSION).size());
+        var huge = LobbyPlanJson.parse(plain);
+        huge.addProperty("description", "字".repeat(2001));
+        assertThrows(PackException.class, () -> LobbyPlanJson.manifestFromJson(huge));
     }
 
     @Test void installationRoundTripsThroughCurrentJson() throws PackException {
         var installation = new LobbyInstallation(3, "hardrush:lobby_3",
-                new LobbyInstallation.Pack("default", "默认营地", 2, java.util.List.of("HardRush", "粉丝"), "ab".repeat(32)),
+                new LobbyInstallation.Pack("default", "默认营地", 2, java.util.List.of("HardRush", "粉丝"), "ab".repeat(32),
+                        new dev.hardrush.core.lobby.plan.PackLook("minecraft:bundle", true, "云海之上的营地")),
                 plan(), LobbyInstallation.State.COMPLETE);
         var text = LobbyPlanJson.write(LobbyPlanJson.installationToJson(installation));
         assertEquals(installation, LobbyPlanJson.installationFromJson(LobbyPlanJson.parse(text)));

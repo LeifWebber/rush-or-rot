@@ -1,5 +1,6 @@
 package dev.hardrush.core.lobby;
 
+import dev.hardrush.core.lobby.plan.Stay;
 import dev.hardrush.core.round.Bounty;
 import java.util.List;
 import java.util.Objects;
@@ -39,11 +40,12 @@ public final class ArrivalText {
 
     /**
      * A human's death. {@code killer} is only read for {@link Death#HUMAN}. A totem's holder cannot set out in a round
-     * with monster coins, so it is sent to the altar there; without coins everybody is told to hunt.
+     * with monster coins, so it is sent to the altar there, worded for how the camp's altar is made ({@code stay});
+     * without coins everybody is told to hunt.
      */
-    public static Title death(Death death, boolean kept, String killer, boolean totem, boolean coins, int altarSeconds) {
+    public static Title death(Death death, boolean kept, String killer, boolean totem, boolean coins, Stay stay, int altarSeconds) {
         boolean altar = totem && coins;
-        String next = altar ? altar(altarSeconds)
+        String next = altar ? altar(stay, altarSeconds)
                 : death == Death.OTHER ? "化身怪物开始猎杀吧！" : "化身怪物复仇吧！";
         return switch (death) {
             case MONSTER -> new Title("你被猎杀了", kept ? "你的装备会在下一次复生保留" : next, altar);
@@ -52,7 +54,8 @@ public final class ArrivalText {
         };
     }
 
-    public static String altar(int seconds) { return "站上祭坛 " + key(seconds) + " 秒，重返人间"; }
+    /** Points to the revival altar; {@code stay}: how the camp's altar is stood on, lain in or sat at. */
+    public static String altar(Stay stay, int seconds) { return stay.onto("祭坛", key(seconds) + " 秒") + "，重返人间"; }
 
     /** A monster's defeat without a kill; {@code wary} names the humans it may not hunt for a while. */
     public static String defeated(List<String> wary, boolean paidCreeper) {

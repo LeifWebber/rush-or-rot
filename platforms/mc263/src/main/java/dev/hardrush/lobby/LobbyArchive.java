@@ -364,7 +364,7 @@ public final class LobbyArchive {
             stand.model = null; stand.statue = null;
             if (i < shown.statues.size()) {
                 var statue = shown.statues.get(i);
-                stand.model = CampMannequins.statue(level, stand.point, statue.profile, statue.name, statue.subtitle, statue.gear);
+                stand.model = CampMannequins.statue(level, stand.point, 0, statue.profile, statue.name, statue.subtitle, statue.gear);
                 stand.statue = statue;
                 CampMannequins.spawn(stand.model, added::add);
             }
@@ -378,6 +378,22 @@ public final class LobbyArchive {
         packets.addAll(puffs);
         for (int from = 0; from < packets.size(); from += BUNDLE_LIMIT)
             viewer.connection.send(new ClientboundBundlePacket(packets.subList(from, Math.min(packets.size(), from + BUNDLE_LIMIT))));
+    }
+
+    /**
+     * The packets that bring a client that has only the server's own state to what {@code observer}'s client is shown
+     * of the archive right now, none of which the world holds: each statue this exact connection shows, as it was built
+     * ({@link CampMannequins#pairing}, as {@link #rebuild} sends it). A stand still waiting for its rebuild shows the
+     * statue it was last sent, so that one. Empty while this connection shows none. Server thread; it only reads, and
+     * sends nothing.
+     */
+    public List<Packet<?>> restatement(ServerPlayer observer) {
+        router.requireThread();
+        var viewer = current(observer);
+        if (viewer == null) return List.of();
+        var packets = new ArrayList<Packet<?>>();
+        for (var stand : viewer.stands) if (stand.model != null) CampMannequins.pairing(stand.model, packets::add);
+        return packets;
     }
 
     /** The statue the viewer's crosshair is on, within reach. */

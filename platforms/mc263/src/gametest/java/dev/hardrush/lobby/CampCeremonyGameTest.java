@@ -96,6 +96,7 @@ public final class CampCeremonyGameTest {
                     test.assertTrue(f.a.player().getMainHandItem().is(Items.TOTEM_OF_UNDYING), "The champion still holds the totem");
                     test.assertFalse(f.popped(f.a), "Nothing pops while a totem is in the champion's main hand");
                     test.assertFalse(f.heard(f.b, SoundEvents.BELL_BLOCK), "Nor does the bell ring");
+                    for (var peer : f.peers) test.assertFalse(f.struck(peer), "Nor does lightning strike the podium");
                     test.assertFalse(f.ledger.recorded.contains(f.ledger.key(firstRound, f.a.id())), "Nor is it written as played");
                     f.a.player().setItemInHand(InteractionHand.MAIN_HAND, refs.held);
                 })
@@ -107,6 +108,7 @@ public final class CampCeremonyGameTest {
                             "Once the totem left the main hand");
                     test.assertTrue(f.heard(f.a, SoundEvents.UI_TOAST_CHALLENGE_COMPLETE), "To the challenge-complete chime");
                     test.assertFalse(f.heard(f.a, SoundEvents.BELL_BLOCK), "The champion hears no bell");
+                    for (var peer : f.peers) test.assertTrue(f.struck(peer), "Lightning strikes the podium for " + peer.client.name());
                     for (var peer : List.of(f.b, f.c)) {
                         test.assertTrue(f.heard(peer, SoundEvents.BELL_BLOCK), "The camp hears the bell: " + peer.client.name());
                         test.assertFalse(f.popped(peer), "Nobody else sees the egg");
@@ -123,6 +125,7 @@ public final class CampCeremonyGameTest {
                     test.assertFalse(f.popped(f.a), "No second ceremony after a reconnect");
                     // The bell is one packet; the podium line is a camp hint, which the hint bar keeps re-showing for its few seconds.
                     test.assertFalse(f.heard(f.b, SoundEvents.BELL_BLOCK), "Nor a second bell");
+                    test.assertFalse(f.struck(f.b), "Nor a second strike");
                     // A restart forgets the memory; the ledger then answers, and it was played.
                     var restarted = new Ledger(); restarted.recorded.add(restarted.key(firstRound, f.a.id()));
                     CampCrowning.useLedger(f.server, restarted);
@@ -147,6 +150,7 @@ public final class CampCeremonyGameTest {
         f.b.login(sequence);
         sequence.thenWaitUntil(() -> f.await(f.popped(f.b) && f.toldOfPodium(f.a), "The verified champion is crowned on return"))
                 .thenExecute(() -> {
+                    for (var peer : f.peers) test.assertTrue(f.struck(peer), "A new champion's return strikes the podium too: " + peer.client.name());
                     test.assertTrue(f.ledger.recorded.contains(f.ledger.key(laterRound, f.b.id())), "Written for that round and player");
                     for (var peer : f.peers) peer.client.clearPackets();
                     // Career cards: B stands a block from A at the central landing, within a native client's reach. The landing
@@ -279,6 +283,16 @@ public final class CampCeremonyGameTest {
         boolean popped(Peer peer) {
             return peer.client.packets(ClientboundEntityEventPacket.class).stream().anyMatch(event -> event.getEventId() == EntityEvent.PROTECTED_FROM_DEATH);
         }
+        /** Whether a packet-only bolt struck every podium point of the camp for this peer. */
+        boolean struck(Peer peer) {
+            var bolts = peer.client.packets(net.minecraft.network.protocol.game.ClientboundAddEntityPacket.class).stream()
+                    .filter(p -> p.getType() == net.minecraft.world.entity.EntityTypes.LIGHTNING_BOLT)
+                    .map(p -> new net.minecraft.world.phys.Vec3(p.getX(), p.getY(), p.getZ())).toList();
+            var podiums = LobbyWorld.open(server).plan().points(dev.hardrush.core.lobby.plan.LobbyFunction.PODIUM);
+            if (podiums.isEmpty()) throw new AssertionError("The camp has no podium to strike");
+            return podiums.stream().allMatch(point -> bolts.stream().anyMatch(bolt -> bolt.distanceToSqr(LobbyWorld.position(point)) < 1e-6));
+        }
+
         boolean toldOfPodium(Peer peer) {
             return peer.client.packets(ClientboundSetActionBarTextPacket.class).stream()
                     .anyMatch(packet -> packet.text().getString().contains("登上了冠军台"));

@@ -52,17 +52,17 @@ public final class TotemBlessingGameTest {
         var registries = test.getLevel().registryAccess();
         var looting = enchantment(test.getLevel(), Enchantments.LOOTING);
         var round = UUID.randomUUID();
-        var human = RevivalTotems.held(registries, new Identity(round, ParticipantRole.HUMAN_ACTIVE, 1, 0), 2, 2);
+        var human = RevivalTotems.held(registries, new Identity(round, ParticipantRole.HUMAN_ACTIVE, 1, 0), 2, 2, dev.hardrush.core.lobby.plan.Stay.ANY);
         test.assertValueEqual(human.getEnchantments().getLevel(looting), 1, "The human copy carries a real Looting I");
         var lines = lore(human);
         test.assertValueEqual(lines.subList(lines.size() - 2, lines.size()), RevivalTotems.HUMAN_BLESSING,
                 "Its description ends with the blessing");
         test.assertValueEqual(lines.get(0), "拿在手上阵亡时原地复生，消耗 1 个", "The usage line stays first");
         test.assertTrue(ItemStack.isSameItemSameComponents(human,
-                RevivalTotems.held(registries, new Identity(round, ParticipantRole.HUMAN_ACTIVE, 1, 0), 2, 1)),
+                RevivalTotems.held(registries, new Identity(round, ParticipantRole.HUMAN_ACTIVE, 1, 0), 2, 1, dev.hardrush.core.lobby.plan.Stay.ANY)),
                 "Two builds of the same copy match, so the projection never rebuilds it");
 
-        var monster = RevivalTotems.held(registries, new Identity(round, ParticipantRole.MONSTER_LOBBY, 1, 0), 2, 2);
+        var monster = RevivalTotems.held(registries, new Identity(round, ParticipantRole.MONSTER_LOBBY, 1, 0), 2, 2, dev.hardrush.core.lobby.plan.Stay.ANY);
         test.assertFalse(monster.isEnchanted(), "The camp monster's copy carries no enchantment");
         test.assertFalse(lore(monster).stream().anyMatch(RevivalTotems.HUMAN_BLESSING::contains), "Nor the blessing lines");
         var shelf = RevivalTotems.offered(List.of("货架"));
@@ -143,7 +143,7 @@ public final class TotemBlessingGameTest {
             human.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
             test.assertValueEqual(EnchantmentHelper.getEnchantmentLevel(looting, human), 1, "Bare hands and one totem");
             human.setItemInHand(InteractionHand.MAIN_HAND,
-                    RevivalTotems.held(human.registryAccess(), Identity.of(access.roundId, access.participant(human)), 1, 1));
+                    RevivalTotems.held(human.registryAccess(), Identity.of(access.roundId, access.participant(human)), 1, 1, dev.hardrush.core.lobby.plan.Stay.ANY));
             test.assertValueEqual(EnchantmentHelper.getEnchantmentLevel(looting, human), 1, "A totem in hand is not counted twice");
             monster.setItemInHand(InteractionHand.MAIN_HAND, sword(looting, 2, sharpness));
             test.assertValueEqual(EnchantmentHelper.getEnchantmentLevel(looting, monster), 2, "A camp monster's totems add nothing");

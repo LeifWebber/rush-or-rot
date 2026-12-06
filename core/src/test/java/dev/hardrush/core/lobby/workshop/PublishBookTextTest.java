@@ -2,6 +2,7 @@ package dev.hardrush.core.lobby.workshop;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import java.util.*;
 import java.util.stream.IntStream;
@@ -42,7 +43,7 @@ class PublishBookTextTest {
     @Test
     void aLongDescriptionSpansPagesAndReadsBack() {
         var paragraphs = new ArrayList<String>();
-        for (int i = 0; paragraphs.stream().mapToInt(String::length).sum() < PackManifest.MAX_DESCRIPTION - 120; i++)
+        for (int i = 0; paragraphs.stream().mapToInt(String::length).sum() < PackLook.MAX_DESCRIPTION - 120; i++)
             paragraphs.add(i % 3 == 0 ? "" : ("第 " + i + " 段：" + "风吹过营地的旗子，".repeat(1 + i % 5)).strip());
         var description = String.join("\n", paragraphs).strip();
         var pages = PublishBookText.pages("说明", List.of("Alex"), description);
@@ -58,7 +59,7 @@ class PublishBookTextTest {
 
     @Test
     void aParagraphLongerThanAPageIsCutWhereTheClientWraps() {
-        var description = "字".repeat(PackManifest.MAX_DESCRIPTION);
+        var description = "字".repeat(PackLook.MAX_DESCRIPTION);
         var pages = PublishBookText.pages("说明", List.of(), description);
         assertAllFit(pages);
         assertTrue(pages.size() > 4, "the paragraph runs over pages: " + pages.size());
@@ -73,7 +74,7 @@ class PublishBookTextTest {
         for (var page : english.subList(3, english.size())) assertTrue(page.startsWith("word"), page);
         assertEquals(words, PublishBookText.parse(english).description());
         // Characters outside the Basic Multilingual Plane are never split.
-        var emoji = "😀".repeat(PackManifest.MAX_DESCRIPTION);
+        var emoji = "😀".repeat(PackLook.MAX_DESCRIPTION);
         var emojiPages = PublishBookText.pages("说明", List.of(), emoji);
         assertAllFit(emojiPages);
         for (var page : emojiPages) assertFalse(Character.isLowSurrogate(page.charAt(0)), "a page never starts inside a pair");
@@ -191,10 +192,10 @@ class PublishBookTextTest {
 
     @Test
     void longDescriptionsAreCut() {
-        var parsed = PublishBookText.parseDescription(List.of("字".repeat(PackManifest.MAX_DESCRIPTION), "多"));
-        assertEquals("字".repeat(PackManifest.MAX_DESCRIPTION), parsed.description());
+        var parsed = PublishBookText.parseDescription(List.of("字".repeat(PackLook.MAX_DESCRIPTION), "多"));
+        assertEquals("字".repeat(PackLook.MAX_DESCRIPTION), parsed.description());
         assertEquals(1, parsed.notes().size());
-        var exact = PublishBookText.parseDescription(List.of("字".repeat(PackManifest.MAX_DESCRIPTION)));
+        var exact = PublishBookText.parseDescription(List.of("字".repeat(PackLook.MAX_DESCRIPTION)));
         assertEquals(List.of(), exact.notes());
     }
 

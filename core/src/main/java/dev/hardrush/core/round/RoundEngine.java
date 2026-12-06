@@ -1021,7 +1021,7 @@ public final class RoundEngine {
     }
 
     /** Diagnostic text of {@link Refusal#REVIVAL_FIRST}; player wording lives in the platform layer. */
-    public static final String REVIVAL_FIRST = "你持有复生次数，请先走上营地的复生祭坛站立 4 秒复生。";
+    public static final String REVIVAL_FIRST = "你持有复生次数，请先到营地的复生祭坛待满 4 秒复生。";
 
     /** In a coin round, a monster holding a revival returns to the race instead of hunting on. */
     private static void requireNoRevival(RulesConfig rules, Participant player) {
@@ -1333,6 +1333,28 @@ public final class RoundEngine {
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(playerId, player.waiveShelter());
         return proposal(eventId, "ADMIN_END_SHELTER", before, before.phase(), before.remainingPhaseNanos(),
+                players, before.result(), false, true);
+    }
+
+    /**
+     * An administrator locks an active human's bounty at {@code stars} for this life, or lifts the lock with
+     * {@link HumanThreat#UNLOCKED}. The life keeps scoring underneath; the lock ends with the life.
+     */
+    public RoundTransition proposeAdminBountyLock(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence, int stars) {
+        RoundSnapshot before = capture();
+        requireAdminLive(before, roundId);
+        if (!Bounty.enabled(before.rules())) throw new IllegalStateException("本轮没有悬赏星级。");
+        if (stars != HumanThreat.UNLOCKED && (stars < 1 || stars > Bounty.MAX_STARS)) {
+            throw new IllegalArgumentException("悬赏星级只能是 1 到 " + Bounty.MAX_STARS + " 星。");
+        }
+        Participant player = requirePlayer(before, playerId);
+        if (player.role() != ParticipantRole.HUMAN_ACTIVE) throw new IllegalStateException("只有挑战中的人类有悬赏星级。");
+        if (player.lifeSequence() != expectedLifeSequence) throw new IllegalStateException("玩家生命已改变，请重新申请。");
+        var life = player.threat().forLife(expectedLifeSequence);
+        if (stars == HumanThreat.UNLOCKED && !life.locked()) throw new IllegalStateException("这名玩家的悬赏没有锁定。");
+        Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
+        players.put(playerId, player.withThreat(life.lockedAt(expectedLifeSequence, stars)));
+        return proposal(eventId, "ADMIN_BOUNTY_LOCK", before, before.phase(), before.remainingPhaseNanos(),
                 players, before.result(), false, true);
     }
 

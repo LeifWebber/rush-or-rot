@@ -1,5 +1,6 @@
 package dev.hardrush.core.lobby.workshop;
 
+import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import java.util.*;
 
@@ -298,9 +299,9 @@ public final class PublishBookText {
         int end = lines.size();
         while (end > first && lines.get(end - 1).isBlank()) end--;
         var description = String.join("\n", lines.subList(first, end));
-        if (codePoints(description) > PackManifest.MAX_DESCRIPTION) {
-            description = truncate(description, PackManifest.MAX_DESCRIPTION).stripTrailing();
-            notes.add("简介太长，只保留前 " + PackManifest.MAX_DESCRIPTION + " 个字");
+        if (codePoints(description) > PackLook.MAX_DESCRIPTION) {
+            description = truncate(description, PackLook.MAX_DESCRIPTION).stripTrailing();
+            notes.add("简介太长，只保留前 " + PackLook.MAX_DESCRIPTION + " 个字");
         }
         return new ParsedDescription(description.isEmpty() ? null : description, notes);
     }

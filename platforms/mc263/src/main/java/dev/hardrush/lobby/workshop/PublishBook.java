@@ -111,7 +111,7 @@ final class PublishBook {
         intro.add("书名就是大厅名");
         intro.add("填别的名字会改名");
         if (draft.name().length() > PublishBookText.SIGN_TITLE_LENGTH) intro.add("名字较长：签名填开头几个字即保持原名");
-        return PublishBookText.pages(String.join("\n", intro), draft.authors(), draft.description());
+        return PublishBookText.pages(String.join("\n", intro), draft.authors(), draft.look().description());
     }
 
     private static List<Problem> blocking(List<Problem> problems) {

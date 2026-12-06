@@ -64,7 +64,8 @@ public final class AdminCommandGameTest {
                 "hardrush admin pause", "hardrush admin resume 继续", "hardrush admin cooldown all-monsters clear",
                 "hardrush admin cooldown Monster 30", "hardrush admin unlock Monster all",
                 "hardrush admin unlock Monster Tester 原因", "hardrush admin shelter Tester end",
-                "hardrush admin pull Tester", "hardrush admin disqualify Tester"}) {
+                "hardrush admin pull Tester", "hardrush admin disqualify Tester", "hardrush admin bounty Tester 5",
+                "hardrush admin bounty all-humans 1 调试", "hardrush admin bounty Tester unlock"}) {
             parses(test, dispatcher, player, command, false);
             parses(test, dispatcher, reader, command, false);
             parses(test, dispatcher, admin, command, true);
@@ -86,6 +87,7 @@ public final class AdminCommandGameTest {
         for (String command : new String[]{"hardrush admin grant-revival Tester 3 测试补偿",
                 "hardrush retry-world 测试原因", "hardrush config next-mode normal 测试原因",
                 "hardrush admin give Tester totem 0", "hardrush admin give Tester totem all", "hardrush admin timer -1",
+                "hardrush admin bounty Tester 0", "hardrush admin bounty Tester 6",
                 // Ending a round or a season cannot be undone, so their reasons are mandatory.
                 "hardrush admin abort", "hardrush admin season new"}) {
             parses(test, dispatcher, owner, command, false);
@@ -426,6 +428,14 @@ public final class AdminCommandGameTest {
         test.assertTrue(output.last().contains("没有对应的击败锁定"), "Nothing to lift is refused");
         run.accept("hardrush admin shelter Human end");
         test.assertTrue(output.last().contains("没有初入荒野"), "An opening entrant has no shelter to end");
+        run.accept("hardrush admin bounty Human 4 调试");
+        test.assertValueEqual(now.apply(human).threat().lockedStars(), 4, "The bounty is locked");
+        run.accept("hardrush admin bounty First 3");
+        test.assertTrue(output.last().contains("只有挑战中的人类"), "A monster has no bounty");
+        run.accept("hardrush admin bounty Human unlock");
+        test.assertFalse(now.apply(human).threat().locked(), "The lock is lifted");
+        run.accept("hardrush admin bounty Human unlock");
+        test.assertTrue(output.last().contains("没有锁定"), "Nothing to lift is refused");
         run.accept("hardrush admin skip");
         test.assertTrue(output.last().contains("abort"), "A running race has nothing to skip and points to abort");
         run.accept("hardrush admin timer 10");
@@ -452,6 +462,11 @@ public final class AdminCommandGameTest {
                         && audits.stream().anyMatch(a -> a.action().equals("RESUME"))
                         && audits.stream().anyMatch(a -> a.action().equals("DEPLOY_COOLDOWN"))
                         && audits.stream().anyMatch(a -> a.action().equals("HUNT_UNLOCK")), "Every adjustment is audited");
+                test.assertValueEqual(audits.stream().filter(a -> a.action().equals("BOUNTY_LOCK")).count(), 2L,
+                        "Locking and lifting a bounty are both audited");
+                var page = text(dev.hardrush.admin.AdminPages.audit("本轮管理审计", "current", audits, 1, "main", actor -> "Admin",
+                        session.snapshot().orElseThrow()));
+                test.assertTrue(page.contains("锁定悬赏（Human 悬赏 ★☆☆☆☆→★★★★☆）"), "The audit page tells whose bounty moved and how: " + page);
                 execute(dispatcher, admin, "hardrush admin take First coins all");
                 pumpUntil(test, callbacks, () -> !session.mutationPending());
                 test.assertValueEqual(now.apply(first).wallet().coins(), 0, "A named clear empties the wallet");
@@ -495,7 +510,23 @@ public final class AdminCommandGameTest {
             for (var p : round.participants().values()) {
                 dialogs.add(dev.hardrush.admin.AdminPages.player(round, round, p, true, p.id().equals(human)));
             }
+            dialogs.add(dev.hardrush.admin.AdminPages.bounty(round, round.participants().get(human)));
         }
+        test.assertTrue(labels(dev.hardrush.admin.AdminPages.player(live, live, players.get(human), true, false)).contains("悬赏星级…")
+                && !labels(dev.hardrush.admin.AdminPages.player(live, live, players.get(monster), true, false)).contains("悬赏星级…"),
+                "Only a racing human offers its bounty");
+        test.assertFalse(labels(dev.hardrush.admin.AdminPages.bounty(live, players.get(human))).contains("解除锁定"), "Nothing to lift yet");
+        var lockedPlayers = new java.util.LinkedHashMap<>(players);
+        lockedPlayers.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, 0,
+                dev.hardrush.core.round.MonsterRole.ZOMBIE, dev.hardrush.core.round.MonsterDimension.OVERWORLD, 0, 0, Map.of(),
+                dev.hardrush.core.round.MonsterWallet.EMPTY, 0, false, new dev.hardrush.core.round.HumanThreat(1, 0, 0, java.util.Set.of(), 5)));
+        var locked = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.NONE, 5, 0, lockedPlayers, false, true, null);
+        var lockedPage = dev.hardrush.admin.AdminPages.bounty(locked, lockedPlayers.get(human));
+        test.assertTrue(labels(lockedPage).contains("解除锁定") && text(lockedPage).contains("★★★★★（已锁定）"),
+                "A locked bounty can be lifted: " + text(lockedPage));
+        test.assertTrue(text(dev.hardrush.admin.AdminPages.player(locked, locked, lockedPlayers.get(human), true, false))
+                .contains("悬赏 ★★★★★ · 威胁 0 · 已锁定 · 头号悬赏"), "The player page shows the lock");
+        dialogs.add(lockedPage);
         var waiting = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.WAITING, PauseReason.NOT_RUNNING, 0, 0,
                 Map.of(human, new Participant(human, "Human", ParticipantRole.LOBBY, true, false, 0, -1, 0, false)), false, false, null);
         dialogs.add(dev.hardrush.admin.AdminPages.main(main(waiting, Optional.empty(), false)));

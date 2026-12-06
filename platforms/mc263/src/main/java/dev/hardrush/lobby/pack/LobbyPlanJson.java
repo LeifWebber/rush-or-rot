@@ -38,12 +38,12 @@ public final class LobbyPlanJson {
         var authors = new JsonArray();
         manifest.authors().forEach(authors::add);
         json.add("authors", authors);
-        if (manifest.description() != null) json.addProperty("description", manifest.description());
         json.addProperty("version", manifest.version());
         json.addProperty("created", manifest.created());
         json.addProperty("mod_version", manifest.modVersion());
         json.addProperty("data_version", manifest.dataVersion());
         json.add("bounds", box(manifest.bounds()));
+        lookToJson(manifest.look(), json);
         if (environment != null) json.add("environment", environmentToJson(environment));
         json.add("plan", planToJson(plan));
         return json;
@@ -81,6 +81,39 @@ public final class LobbyPlanJson {
         }
     }
 
+    /**
+     * Writes {@code look} into {@code json} as {@code icon: {item, glint}} and {@code description}; a part that is
+     * unset is left out, so a pack without a look reads exactly as packs did before it had one.
+     */
+    public static void lookToJson(PackLook look, JsonObject json) {
+        if (look.icon() != null || look.glint()) {
+            var icon = new JsonObject();
+            if (look.icon() != null) icon.addProperty("item", look.icon());
+            icon.addProperty("glint", look.glint());
+            json.add("icon", icon);
+        }
+        if (look.description() != null) json.addProperty("description", look.description());
+    }
+
+    /**
+     * The {@code icon} and {@code description} of {@code json}: a {@code pack.json}, an installation's {@code pack}
+     * or a pack source's {@code lobby.json}. Missing parts are unset. {@link PackLook#problems} is the caller's to check.
+     */
+    public static PackLook lookFromJson(JsonObject json) throws PackException {
+        try {
+            String item = null;
+            boolean glint = false;
+            if (json.has("icon") && !json.get("icon").isJsonNull()) {
+                var icon = object(json.get("icon"), "icon");
+                item = optionalString(icon, "item");
+                glint = icon.has("glint") && bool(icon.get("glint"), "icon.glint");
+            }
+            return new PackLook(item, glint, description(json));
+        } catch (Malformed | RuntimeException e) {
+            throw broken(e);
+        }
+    }
+
     /** The header only; callers check {@link PackManifest#problems} before reading the plan. */
     public static PackManifest manifestFromJson(JsonObject json) throws PackException {
         try {
@@ -91,7 +124,7 @@ public final class LobbyPlanJson {
                     json.has("version") ? integer(json.get("version"), "version") : 0,
                     optionalString(json, "created"), optionalString(json, "mod_version"),
                     json.has("data_version") ? integer(json.get("data_version"), "data_version") : 0,
-                    json.has("bounds") ? box(json.get("bounds"), "bounds") : null, description(json));
+                    json.has("bounds") ? box(json.get("bounds"), "bounds") : null, lookFromJson(json));
         } catch (Malformed | RuntimeException e) {
             throw broken(e);
         }
@@ -99,14 +132,14 @@ public final class LobbyPlanJson {
 
     /**
      * The optional {@code description}; absent or null is none. Its own cap is wider than {@link #MAX_STRING}: anything this
-     * reads is still within twice {@link PackManifest#MAX_DESCRIPTION} chars, and {@link PackManifest#problems} judges the code points.
+     * reads is still within twice {@link PackLook#MAX_DESCRIPTION} chars, and {@link PackLook#problems} judges the code points.
      */
     private static String description(JsonObject json) throws Malformed {
         if (!json.has("description") || json.get("description").isJsonNull()) return null;
         var element = json.get("description");
         if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) throw new Malformed("description 应当是字符串");
         var s = element.getAsString();
-        if (s.length() > 2 * PackManifest.MAX_DESCRIPTION) throw new Malformed("description 太长");
+        if (s.length() > 2 * PackLook.MAX_DESCRIPTION) throw new Malformed("description 太长");
         return s;
     }
 
@@ -130,6 +163,7 @@ public final class LobbyPlanJson {
         installation.pack().authors().forEach(authors::add);
         pack.add("authors", authors);
         pack.addProperty("sha256", installation.pack().sha256());
+        lookToJson(installation.pack().look(), pack);
         json.add("pack", pack);
         json.add("bounds", box(installation.plan().bounds()));
         json.add("plan", planToJson(installation.plan()));
@@ -150,7 +184,8 @@ public final class LobbyPlanJson {
             var authors = new ArrayList<String>();
             for (var a : list(p, "authors")) authors.add(string(a, "authors"));
             pack = new LobbyInstallation.Pack(string(p.get("id"), "pack.id"), string(p.get("name"), "pack.name"),
-                    integer(p.get("version"), "pack.version"), authors, string(p.get("sha256"), "pack.sha256"));
+                    integer(p.get("version"), "pack.version"), authors, string(p.get("sha256"), "pack.sha256"),
+                    lookFromJson(p));
             bounds = box(json.get("bounds"), "bounds");
             var stateName = string(json.get("state"), "state");
             state = Arrays.stream(LobbyInstallation.State.values()).filter(s -> s.name().equals(stateName)).findFirst()

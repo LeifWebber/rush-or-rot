@@ -2,8 +2,13 @@ package dev.hardrush.view;
 
 import dev.hardrush.disguise.MonsterDisguise;
 import dev.hardrush.lobby.CampHonourDisplay;
+import dev.hardrush.lobby.LobbyInteractions;
 import dev.hardrush.monster.MonsterBowDisplay;
+import dev.hardrush.record.TabListRuntime;
+import dev.hardrush.revival.TotemDrops;
+import dev.hardrush.revival.TotemTab;
 import java.util.List;
+import java.util.function.Function;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -31,12 +36,41 @@ public final class ObserverView {
     }
 
     /**
-     * What {@code observer}'s client is shown beyond any packet of the shared world, as packets that tell a client
-     * that has only the server's own state the same: the camp's packet-only honour teams. A server-side replay's
-     * snapshot rebuilds a client from the server's state alone, each packet passed through {@link #rewrite}, and adds
-     * these after it. Server thread; it only reads, and sends nothing.
+     * One part of what {@code observer}'s client is shown beyond any packet of the shared world, as packets that tell a
+     * client that has only the server's own state the same. {@code subject} names it for a log line.
      */
-    public static List<Packet<?>> restatement(ServerPlayer observer) {
-        return CampHonourDisplay.restatement(observer);
+    public record Restatement(String subject, Function<ServerPlayer, List<Packet<?>>> packets) {}
+
+    private static final List<Restatement> RESTATEMENTS = List.of(
+            new Restatement("地上图腾的发光队伍", TotemDrops::restatement),
+            new Restatement("营地庭院的角色模型", observer -> camp(observer, camp -> camp.roleModels().restatement(observer))),
+            new Restatement("营地颁奖台", observer -> camp(observer, camp -> camp.podium().restatement(observer))),
+            new Restatement("营地档案馆雕像", observer -> camp(observer, camp -> camp.archive().restatement(observer))),
+            new Restatement("追猎展示页", observer -> camp(observer, camp -> camp.projections().restatement(observer))),
+            new Restatement("标签页的复生次数", TotemTab::restatement),
+            new Restatement("标签页页眉页脚", TabListRuntime::restatement),
+            // Last, so they also win over any team the snapshot put the same names in.
+            new Restatement("营地荣誉队伍", CampHonourDisplay::restatement));
+
+    /**
+     * Everything {@code observer}'s client is shown beyond any packet of the shared world, part by part, each read on
+     * its own ({@link Restatement#packets}): the floor totems' glow team; the camp's courtyard models, podium, archive
+     * statues and hunt display (entities, and their teams, that exist in packets only); the revival charges in the
+     * player list and its header and footer; and the camp's honour teams. A server-side replay's snapshot rebuilds a
+     * client from the server's state alone, each packet passed through {@link #rewrite}, and adds these after it.
+     * Each part stands alone: the entities have IDs of their own, which no shared entity has, and the teams and the
+     * objective names no other team or objective uses, so the order only keeps each part's own (its entities before
+     * its team, as sent live), and one part failing leaves the others whole. Read them on the server thread; reading
+     * only reads, and sends nothing.
+     *
+     * <p>What is not here and why: the tracking compass's needle and the vaults' per-player states are sent again every
+     * second while they last, so a replay shows them again within a second of a chunk's start (a jump replays the
+     * chunk from its snapshot up to the chosen moment); the locator bar's waypoints and a spectator's camera are never
+     * recorded at all (Arcade Replay drops those packets).
+     */
+    public static List<Restatement> restatements() { return RESTATEMENTS; }
+
+    private static List<Packet<?>> camp(ServerPlayer observer, Function<LobbyInteractions, List<Packet<?>>> part) {
+        return LobbyInteractions.get(observer.level().getServer()).map(part).orElse(List.of());
     }
 }

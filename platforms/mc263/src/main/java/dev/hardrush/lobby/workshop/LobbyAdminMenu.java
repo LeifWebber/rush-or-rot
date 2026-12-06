@@ -5,6 +5,7 @@ import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.LobbyAdmin;
 import dev.hardrush.lobby.pack.LobbyAdmin.PackSummary;
 import dev.hardrush.lobby.pack.LobbyInstall;
+import dev.hardrush.lobby.pack.PackIcons;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.world.LobbyWorld;
 import java.util.ArrayList;
@@ -29,8 +30,6 @@ final class LobbyAdminMenu {
     }
 
     private static final int WARNINGS_SHOWN = 3;
-    /** The description on the pack page: lines of so many characters, at most so many; in the list, its first line cut to so many. */
-    private static final int DESCRIPTION_WIDTH = 24, DESCRIPTION_LINES = 8, LIST_DESCRIPTION = 20;
 
     private LobbyAdminMenu() {}
 
@@ -58,14 +57,16 @@ final class LobbyAdminMenu {
         switch (view.page) {
             case TOP -> top(workshop, server, out);
             case LIBRARY -> {
-                for (var pack : library.packs()) out.add(packButton(pack));
+                for (var entry : PackShelf.order(library.packs())) out.add(packButton(entry));
                 if (library.packs().isEmpty())
                     out.add(new Button(Items.CLOCK, library.loading() ? "读取中…" : "大厅包库是空的", "info", "",
                             library.loading() ? List.of() : List.of("把 .hrlobby 文件放进服务端的 hardrush/lobby/packs 文件夹")));
                 out.add(new Button(Items.ARROW, "返回", "back", ""));
             }
             case PACK -> {
-                out.add(new Button(Items.FILLED_MAP, title(selected), "info", "", details(selected)));
+                var look = selected.manifest().map(m -> m.look()).orElse(dev.hardrush.core.lobby.plan.PackLook.NONE);
+                out.add(new Button(selected.installable() ? PackIcons.item(look) : Items.BARRIER, title(selected), "info", "", details(selected))
+                        .glowing(selected.installable() && look.glint()));
                 var refusal = installRefusal(server, selected);
                 out.add(refusal == null ? new Button(Items.ENDER_PEARL, "安装", "install", selected.fileName())
                         : Button.disabled("安装", refusal));
@@ -94,7 +95,8 @@ final class LobbyAdminMenu {
         var current = lobby.installation();
         if (current.isPresent()) {
             var pack = current.get().pack();
-            out.add(new Button(Items.CAMPFIRE, "当前大厅：" + pack.name() + " v" + pack.version() + "（" + authors(pack.authors()) + "）", "info", ""));
+            out.add(new Button(PackIcons.item(pack.look()), "当前大厅：" + pack.name() + " v" + pack.version() + "（" + authors(pack.authors()) + "）",
+                    "info", "", PackShelf.description(pack.look())).glowing(pack.look().glint()));
         } else out.add(new Button(Items.CLOCK, "当前大厅：还没准备好", "info", ""));
 
         var progress = LobbyAdmin.progress(server);
@@ -132,27 +134,25 @@ final class LobbyAdminMenu {
         };
     }
 
-    private static Button packButton(PackSummary pack) {
+    private static Button packButton(PackShelf.Entry entry) {
+        var pack = entry.pack();
         var lore = new ArrayList<String>();
         pack.manifest().ifPresent(m -> {
+            lore.addAll(PackShelf.summary(m.look()));
             lore.add("版本：v" + m.version() + " · 作者：" + authors(m.authors()));
-            if (m.description() != null) lore.add("简介：" + cut(m.description().lines().filter(l -> !l.isBlank()).findFirst().orElse("").strip(), LIST_DESCRIPTION));
         });
         lore.add("文件：" + pack.fileName() + " · " + size(pack.size()));
         if (pack.installable()) lore.add("可以安装");
         else for (var problem : pack.problems()) lore.add("不能安装：" + problem);
         if (!pack.fallbacks().isEmpty()) lore.add("会放临时设施：" + names(pack));
-        return new Button(pack.installable() ? Items.FILLED_MAP : Items.BARRIER, title(pack), "pack", pack.fileName(), lore);
+        return PackShelf.button(entry, "pack", lore);
     }
 
     private static List<String> details(PackSummary pack) {
         var lines = new ArrayList<String>();
         pack.manifest().ifPresent(m -> {
+            lines.addAll(PackShelf.description(m.look()));
             lines.add("作者：" + authors(m.authors()));
-            if (m.description() != null) {
-                lines.add("简介：");
-                lines.addAll(wrapped(m.description(), DESCRIPTION_WIDTH, DESCRIPTION_LINES));
-            }
             lines.add("版本：v" + m.version() + " · 创建于 " + m.created());
             lines.add("制作时的模组版本：" + m.modVersion());
         });
@@ -172,34 +172,13 @@ final class LobbyAdminMenu {
         return null;
     }
 
-    private static String title(PackSummary pack) {
-        return pack.manifest().map(m -> m.name() + " v" + m.version()).orElse(pack.fileName());
-    }
+    private static String title(PackSummary pack) { return PackShelf.title(pack); }
 
     private static String names(PackSummary pack) {
         return String.join("、", pack.fallbacks().stream().map(f -> f.displayName()).toList());
     }
 
-    /** {@code text} in lines of at most {@code width} characters, its own line breaks kept; at most {@code max} lines, the last ending in "…" when cut. */
-    private static List<String> wrapped(String text, int width, int max) {
-        var lines = new ArrayList<String>();
-        for (var paragraph : text.split("\n", -1)) {
-            int[] points = paragraph.codePoints().toArray();
-            if (points.length == 0) lines.add("");
-            for (int i = 0; i < points.length; i += width) lines.add(new String(points, i, Math.min(width, points.length - i)));
-        }
-        if (lines.size() <= max) return lines;
-        var out = new ArrayList<>(lines.subList(0, max));
-        out.set(max - 1, out.get(max - 1) + "…");
-        return out;
-    }
-
-    /** {@code text} cut to {@code max} characters, with "…" when cut. */
-    private static String cut(String text, int max) {
-        return text.codePointCount(0, text.length()) <= max ? text : text.substring(0, text.offsetByCodePoints(0, max)) + "…";
-    }
-
-    private static String authors(List<String> authors) { return authors.isEmpty() ? "佚名" : String.join("、", authors); }
+    private static String authors(List<String> authors) { return PackShelf.authors(authors); }
 
     private static String size(long bytes) {
         return bytes >= 1 << 20 ? String.format("%.1f MB", bytes / (double) (1 << 20)) : Math.max(1, bytes >> 10) + " KB";

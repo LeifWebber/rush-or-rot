@@ -2,6 +2,8 @@ package dev.hardrush.admin;
 
 import dev.hardrush.core.admin.AdminAction;
 import dev.hardrush.permission.HardRushPermissions;
+import dev.hardrush.core.round.Bounty;
+import dev.hardrush.core.round.HumanThreat;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.core.round.RoundSnapshot;
@@ -215,6 +217,13 @@ public final class AdminPanel {
                 var p = Optional.ofNullable(snapshot(player)).map(r -> r.participants().get(id));
                 if (p.isPresent()) send(player, AdminPages.disqualify(p.get())); else back.run();
             }, back);
+            case "bounty" -> uuid(rest).ifPresentOrElse(id -> {
+                var session = session(player);
+                var view = session == null ? null : session.view().orElse(null);
+                var p = view == null ? null : view.participants().get(id);
+                if (p != null && AdminPages.bounty(view, id).isPresent()) send(player, AdminPages.bounty(view, p));
+                else playerPage(player, id);
+            }, back);
             case "dq-yes" -> uuid(rest).ifPresentOrElse(id -> dev.hardrush.participation.ParticipationControl.administrativeExit(
                     source, id.toString(), reason, ParticipantRole.DISQUALIFIED, () -> playerPage(player, id)), back);
             case "do" -> perform(player, source, rest, values, reason);
@@ -236,6 +245,8 @@ public final class AdminPanel {
             case "coins-take" -> commands.adjust(source, target, AdminCommands.Item.COINS, -count, reason, refresh);
             case "totem-clear" -> commands.takeAll(source, target, AdminCommands.Item.TOTEM, reason, refresh);
             case "coins-clear" -> commands.takeAll(source, target, AdminCommands.Item.COINS, reason, refresh);
+            case "bounty-lock" -> commands.bounty(source, target, (int) number(values, "stars", 1, Bounty.MAX_STARS), reason, refresh);
+            case "bounty-unlock" -> commands.bounty(source, target, HumanThreat.UNLOCKED, reason, refresh);
             case "cooldown" -> commands.cooldown(source, target, 0, reason, refresh);
             case "unlock" -> commands.unlock(source, target, null, reason, refresh);
             case "shelter" -> commands.shelter(source, target, reason, refresh);

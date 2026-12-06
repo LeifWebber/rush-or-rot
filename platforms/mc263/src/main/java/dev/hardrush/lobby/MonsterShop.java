@@ -327,7 +327,8 @@ public final class MonsterShop {
             }
             if (!revival) {
                 // Always on the shelf, last: struck out with the reason until the buyer may take it.
-                var shelf = TotemShelf.of(TotemTrade.availability(round, buyer.id()), round.witchTotemStock());
+                var shelf = TotemShelf.of(TotemTrade.availability(round, buyer.id()), round.witchTotemStock(),
+                        LobbyWorld.stay(player.level().getServer(), LobbyFunction.ALTAR_PAD));
                 totem = new MerchantOffer(coins(TotemTrade.PRICE), Optional.empty(), dev.hardrush.revival.RevivalTotems.offered(shelf.lore()),
                         shelf.soldOut() ? 1 : 0, 1, TotemTrade.PRICE, 0);
                 built.add(totem);

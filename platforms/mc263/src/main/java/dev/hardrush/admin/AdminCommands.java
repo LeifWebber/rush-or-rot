@@ -14,6 +14,8 @@ import dev.hardrush.core.book.SafeBookText;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.hunt.LateShelter;
 import dev.hardrush.core.record.*;
+import dev.hardrush.core.round.Bounty;
+import dev.hardrush.core.round.HumanThreat;
 import dev.hardrush.core.round.MonsterCoins;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
@@ -104,6 +106,13 @@ public final class AdminCommands {
                 .then(Commands.argument("target", StringArgumentType.word()).suggests(targets(p -> p.role().isActiveHuman()))
                     .then(reasoned(Commands.literal("end"),
                         (c, r) -> shelter(c.getSource(), StringArgumentType.getString(c, "target"), r, null)))))
+            .then(Commands.literal("bounty").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN))
+                .then(Commands.argument("target", StringArgumentType.word()).suggests(targets(p -> p.role().isActiveHuman()))
+                    .then(reasoned(Commands.literal("unlock"),
+                        (c, r) -> bounty(c.getSource(), StringArgumentType.getString(c, "target"), HumanThreat.UNLOCKED, r, null)))
+                    .then(reasoned(Commands.argument("stars", IntegerArgumentType.integer(1, Bounty.MAX_STARS)),
+                        (c, r) -> bounty(c.getSource(), StringArgumentType.getString(c, "target"),
+                            IntegerArgumentType.getInteger(c, "stars"), r, null)))))
             .then(Commands.literal("pull").requires(HardRushPermissions.require(HardRushPermissions.OP_ADMIN))
                 .then(Commands.argument("player", StringArgumentType.word())
                     .suggests((c, b) -> {
@@ -429,6 +438,32 @@ public final class AdminCommands {
             if (player != null) dev.hardrush.lobby.RevivalAltar.liftBlessing(player);
             tell(server, p, "管理员结束了你的庇护，现在可以被追猎");
         }, who -> "管理员结束了 " + who + " 的庇护", after);
+        return 1;
+    }
+
+    /**
+     * Locks each target's bounty at {@code stars} for its current life, or lifts the lock with {@link HumanThreat#UNLOCKED};
+     * unlocking a group skips whoever holds no lock.
+     */
+    public int bounty(CommandSourceStack source, String input, int stars, String reason, Runnable after) {
+        var round = liveSession(source, after);
+        if (round == null || !checked(source, reason, after)) return 0;
+        if (!Bounty.enabled(round.rules())) return failure(source, "本轮没有悬赏星级。", after);
+        boolean unlock = stars == HumanThreat.UNLOCKED;
+        var targets = resolve(source, round, input,
+                p -> p.role().isActiveHuman() && (!unlock || p.threat().forLife(p.lifeSequence()).locked()),
+                unlock ? "这名玩家的悬赏没有锁定。" : "只有挑战中的人类有悬赏星级。", after);
+        if (targets == null) return 0;
+        var session = session(source);
+        String actor = actor(source).identity();
+        batch(source, input, targets, (p, done) -> session.adminBountyLock(round.roundId(), p.id(), p.lifeSequence(), stars,
+                actor, reason, done), p -> {
+            if (!unlock) { tell(source.getServer(), p, "管理员把你的悬赏锁定为 " + Notices.key(Bounty.starText(stars))); return; }
+            var now = session.snapshot().orElse(round);
+            tell(source.getServer(), p, "管理员解除了你的悬赏锁定 · 现在是 "
+                    + Notices.key(Bounty.starText(Bounty.standing(now.rules(), now.participants(), p.id()).stars())));
+        }, who -> unlock ? "管理员解除了 " + who + " 的悬赏锁定"
+                : "管理员把 " + who + " 的悬赏锁定为 " + Notices.key(Bounty.starText(stars)), after);
         return 1;
     }
 

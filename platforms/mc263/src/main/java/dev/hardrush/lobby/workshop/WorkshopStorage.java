@@ -139,9 +139,9 @@ public final class WorkshopStorage {
             json.add("entry", entry);
         }
         json.add("credits", creditsToJson(draft.credits()));
-        if (draft.description() == null) json.add("description", JsonNull.INSTANCE); else json.addProperty("description", draft.description());
         json.addProperty("new_lobby", draft.newLobby());
         json.addProperty("state", draft.state().name());
+        LobbyPlanJson.lookToJson(draft.look(), json);
         return json;
     }
 
@@ -157,7 +157,6 @@ public final class WorkshopStorage {
             JsonElement bottom = json.get("bottom_y");
             JsonElement entryJson = json.get("entry");
             JsonElement packId = json.get("pack_id");
-            JsonElement description = json.get("description");
             JsonElement newLobby = json.get("new_lobby");
             dev.hardrush.core.lobby.plan.Point entry = null;
             if (entryJson != null && !entryJson.isJsonNull()) {
@@ -170,8 +169,8 @@ public final class WorkshopStorage {
                     participants, json.get("published_version").getAsInt(),
                     packId == null || packId.isJsonNull() ? null : packId.getAsString(), center.get(0).getAsInt(), center.get(1).getAsInt(),
                     json.get("border_diameter").getAsInt(), bottom == null || bottom.isJsonNull() ? null : bottom.getAsInt(), entry,
-                    creditsFromJson(json.get("credits")), description == null || description.isJsonNull() ? null : description.getAsString(),
-                    newLobby != null && !newLobby.isJsonNull() && newLobby.getAsBoolean(), Draft.State.valueOf(json.get("state").getAsString()));
+                    creditsFromJson(json.get("credits")), newLobby != null && !newLobby.isJsonNull() && newLobby.getAsBoolean(),
+                    Draft.State.valueOf(json.get("state").getAsString()), LobbyPlanJson.lookFromJson(json));
         } catch (RuntimeException malformed) {
             throw new PackException("draft.json 格式错误：" + malformed.getMessage());
         }

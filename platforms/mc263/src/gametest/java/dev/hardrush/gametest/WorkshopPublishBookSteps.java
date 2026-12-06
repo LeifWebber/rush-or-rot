@@ -93,9 +93,9 @@ final class WorkshopPublishBookSteps {
                     workshop(f).editPublishBook(f.b.player, pages("甲", PublishBookText.DESCRIPTION_HEADER + "\nB 写的简介"));
                     var both = workshop(f).draft("draft2").orElseThrow();
                     test.assertValueEqual(both.authors(), List.of("甲", "乙"), "B changed only the description: A's credits stay");
-                    test.assertValueEqual(both.description(), "B 写的简介", "…and B's description is saved");
+                    test.assertValueEqual(both.look().description(), "B 写的简介", "…and B's description is saved");
                     workshop(f).editPublishBook(f.a.player, pages("甲\n乙"));
-                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().description(), "B 写的简介",
+                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().look().description(), "B 写的简介",
                             "A closing their book again, its description untouched, keeps B's");
                     deop(f, f.b);
                     workshop(f).leave(f.a.player, null);
@@ -113,7 +113,7 @@ final class WorkshopPublishBookSteps {
                     test.assertTrue(refusal.filter(r -> r.contains("挡着发布")).isPresent(), "Signing with blocking problems is refused: " + refusal);
                     var draft = workshop(f).draft("draft2").orElseThrow();
                     test.assertValueEqual(draft.authors(), List.of("甲", "乙"), "…the credits are saved");
-                    test.assertValueEqual(draft.description(), "空白的简介", "…and so is the description");
+                    test.assertValueEqual(draft.look().description(), "空白的简介", "…and so is the description");
                     test.assertValueEqual(draft.name(), name, "…but the title renames nothing");
                     test.assertTrue(workshop(f).publishState("draft2").isEmpty(), "…and nothing is published");
                 })
@@ -145,13 +145,13 @@ final class WorkshopPublishBookSteps {
                     var pages = pages(book);
                     test.assertTrue(pages.size() >= 3 && pages.getFirst().contains(s.name), "Page 1 explains, naming the lobby: " + pages);
                     test.assertTrue(PublishBookText.fits(pages.getFirst()), "…on one page the client shows whole: " + pages.getFirst());
-                    test.assertValueEqual(pages.subList(1, pages.size()), PublishBookText.pages("", draft.authors(), draft.description()).subList(1, pages.size()),
+                    test.assertValueEqual(pages.subList(1, pages.size()), PublishBookText.pages("", draft.authors(), draft.look().description()).subList(1, pages.size()),
                             "Then the credits and the description");
                     var read = PublishBookText.parse(pages);
                     test.assertValueEqual(read.authors(), draft.authors(), "…reading back as the draft's credits");
-                    // No description yet: both are null, which assertValueEqual cannot compare.
-                    test.assertTrue(java.util.Objects.equals(read.description(), draft.description()),
-                            "…and description: " + read.description() + " / " + draft.description());
+                    // Either may be null (no description yet), which assertValueEqual cannot compare.
+                    test.assertTrue(java.util.Objects.equals(read.description(), draft.look().description()),
+                            "…and description: " + read.description() + " / " + draft.look().description());
                     // A builder who is no administrator is asked to find one.
                     var refusal = workshop(f).enter(f.b.player, "draft1");
                     test.assertTrue(refusal.isEmpty(), "B enters draft1: " + refusal.orElse(""));
@@ -162,7 +162,7 @@ final class WorkshopPublishBookSteps {
                             List.of("改掉的说明页", PublishBookText.AUTHORS_HEADER + "\n" + s.signedAuthors, PublishBookText.DESCRIPTION_HEADER + "\n书里写的简介"),
                             Optional.empty()));
                 })
-                .thenWaitUntil(() -> f.await("书里写的简介".equals(workshop(f).draft("draft1").orElseThrow().description()), "The closed book is saved"))
+                .thenWaitUntil(() -> f.await("书里写的简介".equals(workshop(f).draft("draft1").orElseThrow().look().description()), "The closed book is saved"))
                 .thenIdle(2)
                 .thenExecute(() -> {
                     var draft = workshop(f).draft("draft1").orElseThrow();
@@ -180,7 +180,7 @@ final class WorkshopPublishBookSteps {
                     f.a.player.connection.handleEditBook(new ServerboundEditBookPacket(Toolkit.CHECKLIST_SLOT,
                             List.of("说明页", PublishBookText.AUTHORS_HEADER + "\n" + s.signedAuthors, "签名发布的简介"), Optional.of(s.name)));
                 })
-                .thenWaitUntil(() -> f.await("签名发布的简介".equals(workshop(f).draft("draft1").orElseThrow().description()), "The signature reaches the workshop"))
+                .thenWaitUntil(() -> f.await("签名发布的简介".equals(workshop(f).draft("draft1").orElseThrow().look().description()), "The signature reaches the workshop"))
                 .thenIdle(1)
                 .thenExecute(() -> {
                     test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().name(), s.name, "Signing the same name keeps it");
@@ -197,7 +197,7 @@ final class WorkshopPublishBookSteps {
                     test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().name(), s.name, "…and renames nothing");
                     // The book's edits while it runs are kept for the next publish, not this one.
                     workshop(f).editPublishBook(f.a.player, pages(f.a.profile.name() + "\n外援", "下次的简介"));
-                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().description(), "下次的简介", "Edits are saved while publishing");
+                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look().description(), "下次的简介", "Edits are saved while publishing");
                 })
                 .thenWaitUntil(() -> f.await(done(f), "The signed draft is published"))
                 .thenExecute(() -> {
@@ -205,7 +205,8 @@ final class WorkshopPublishBookSteps {
                     var contents = read(workshop(f).publishedFile("draft1").orElseThrow());
                     test.assertValueEqual(contents.manifest().name(), s.name, "The pack is named as signed");
                     test.assertValueEqual(contents.manifest().authors(), List.of(f.a.profile.name(), "外援"), "The pack credits the book's names");
-                    test.assertValueEqual(contents.manifest().description(), "签名发布的简介", "…and carries the description it was signed with");
+                    test.assertValueEqual(contents.manifest().look().description(), "签名发布的简介", "…and carries the description it was signed with");
+                    test.assertValueEqual(contents.manifest().look().icon(), "minecraft:cherry_sapling", "…beside the icon set on the draft's page");
                     s.signed = workshop(f).publishedFile("draft1").orElseThrow();
                     // Signing another title renames the draft and the pack.
                     var refusal = workshop(f).signPublishBook(f.a.player, "签名营地", pages(f.a.profile.name(), "下次的简介"));
@@ -219,7 +220,7 @@ final class WorkshopPublishBookSteps {
                     test.assertTrue(!file.equals(s.signed), "A new version is written");
                     var contents = read(file);
                     test.assertValueEqual(contents.manifest().name(), "签名营地", "The pack carries the signed name");
-                    test.assertValueEqual(contents.manifest().description(), "下次的简介", "…and the description edited meanwhile");
+                    test.assertValueEqual(contents.manifest().look().description(), "下次的简介", "…and the description edited meanwhile");
                     // Any other book and quill stays vanilla: signing it makes a written book.
                     var plain = new ItemStack(Items.WRITABLE_BOOK);
                     plain.set(DataComponents.WRITABLE_BOOK_CONTENT, new WritableBookContent(List.of(Filterable.passThrough("普通的一页"))));

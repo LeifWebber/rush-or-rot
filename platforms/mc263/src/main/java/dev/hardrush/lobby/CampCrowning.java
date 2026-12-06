@@ -1,5 +1,7 @@
 package dev.hardrush.lobby;
 
+import dev.hardrush.core.lobby.plan.LobbyFunction;
+import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.record.HonourRoll;
 import dev.hardrush.notice.ClientEffects;
 import dev.hardrush.notice.Notices;
@@ -8,6 +10,7 @@ import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.world.LobbyWorld;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -26,7 +29,9 @@ import org.slf4j.LoggerFactory;
 /**
  * The champion's coronation in camp (issue #131): the first time the reigning champion stands in camp after winning, a
  * dragon egg spins across their screen as a totem would ({@link ClientEffects#totemPop}) to the challenge-complete chime,
- * while everyone else in camp hears a bell and reads who took the podium. Once per title: a ledger in the records keeps
+ * while everyone else in camp hears a bell and reads who took the podium, and everyone in camp, the champion too, sees
+ * lightning strike every {@link LobbyFunction#PODIUM} point, where their statue now stands. Once per title, a defence
+ * included: a ledger in the records keeps
  * each (round, champion) played, so neither a reconnect nor a restart plays it again.
  *
  * <p>There is no single "back in camp" event (a login, the celebration's evacuation and a revival all arrive
@@ -167,8 +172,13 @@ public final class CampCrowning {
         ClientEffects.totemPop(champion, new ItemStack(Items.DRAGON_EGG));
         ClientEffects.sound(champion, SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.PLAYERS, 1f, 1f);
         String line = Notices.name(champion.getScoreboardName()) + " 登上了冠军台";
+        var lobby = LobbyWorld.open(server);
+        var podiums = lobby.ready() ? lobby.plan().points(LobbyFunction.PODIUM) : List.<Point>of();
         for (var other : server.getPlayerList().getPlayers()) {
-            if (other == champion || !LobbyWorld.isLobby(other.level())) continue;
+            if (!LobbyWorld.isLobby(other.level())) continue;
+            // Only the client draws the bolt and plays its thunder: no fire, no damage, nothing struck.
+            for (var podium : podiums) ClientEffects.lightning(other, LobbyWorld.position(podium));
+            if (other == champion) continue;
             // The native bell's ring, where each listener stands: the whole camp hears it alike.
             ClientEffects.sound(other, SoundEvents.BELL_BLOCK, SoundSource.BLOCKS, 1f, 1f);
             Notices.hint(other, line);

@@ -15,6 +15,7 @@ import dev.hardrush.core.lobby.plan.PackEnvironment;
 import dev.hardrush.world.DraftLevel;
 import dev.hardrush.world.LobbyDimension;
 import dev.hardrush.world.LobbyWorld;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -302,6 +303,9 @@ final class WorkshopDraftScopeSteps {
                     test.assertTrue(clock.startsWith("时间：午夜"), "The clock tells the time: " + clock);
                     serverUnchanged(test, f, s);
                     f.b.player.closeContainer();
+                });
+        sleepSkipsOnlyTheDraftsNight(test, f, s, sequence);
+        sequence.thenExecute(() -> {
                     // Leaving takes the 2 levels away, on the server and on the client.
                     s.events = f.b.client.packets().size();
                     workshop(f).leave(f.b.player, null);
@@ -355,6 +359,112 @@ final class WorkshopDraftScopeSteps {
                     workshop(f).leave(f.b.player, null);
                 })
                 .thenWaitUntil(() -> f.await(tables(f.b.player) == 1, "B is back in camp"));
+    }
+
+    /** What the sleeping steps change and put back: a builder's place, slot, held item and respawn point. */
+    private record Sleeper(HumanEntryGameTest.Fixture.Peer peer, Vec3 position, float yRot, float xRot, int slot, int bedSlot,
+                           net.minecraft.world.item.ItemStack held, ServerPlayer.RespawnConfig respawn) {
+        static Sleeper of(HumanEntryGameTest.Fixture.Peer peer) {
+            var player = peer.player;
+            var inventory = player.getInventory();
+            // A hotbar slot holding no workshop tool: a tool in the main hand would take the click on the bed.
+            int bedSlot = 0;
+            while (bedSlot < 8 && Toolkit.kind(inventory.getItem(bedSlot)).isPresent()) bedSlot++;
+            return new Sleeper(peer, player.position(), player.getYRot(), player.getXRot(), inventory.getSelectedSlot(), bedSlot,
+                    inventory.getItem(bedSlot).copy(), player.getRespawnConfig());
+        }
+        void restore(ServerLevel level) {
+            var player = peer.player;
+            player.getInventory().setItem(bedSlot, held);
+            player.getInventory().setSelectedSlot(slot);
+            player.setRespawnPosition(respawn, false);
+            player.teleportTo(level, position.x, position.y, position.z, java.util.Set.of(), yRot, xRot, true);
+            peer.acknowledge();
+        }
+    }
+
+    /**
+     * Everyone in a draft lies down at night: vanilla's sleep skips the draft's night only (LobbyLevel.clockManager),
+     * while the overworld's day, the camp's and any round world's run on as they would have. Both builders stand in
+     * draft2, whose day is stopped at midnight; the steps start its day, lay both in a bed of their own, wait for
+     * vanilla's wake-up and put the draft, the blocks and the builders back as they were.
+     */
+    private static void sleepSkipsOnlyTheDraftsNight(GameTestHelper test, HumanEntryGameTest.Fixture f, State s, GameTestSequence sequence) {
+        var sleepers = new ArrayList<Sleeper>();
+        var blocks = new java.util.HashMap<BlockPos, net.minecraft.world.level.block.state.BlockState>();
+        var clocks = new java.util.HashMap<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, Long>();
+        // Saved draft clock, its day running, the bed pair's foot cells, and the server tick the sleep began at.
+        long[] saved = new long[2];
+        boolean[] running = new boolean[1];
+        BlockPos[] beds = new BlockPos[2];
+        sequence.thenExecute(() -> {
+                    // Read when the step runs: the sequence is built before anyone has entered draft2.
+                    var draft = (DraftLevel) s.draft;
+                    test.assertTrue(f.a.player.level() == draft && f.b.player.level() == draft && draft.players().size() == 2,
+                            "Both builders, and nobody else, are in draft2: " + draft.players());
+                    sleepers.add(Sleeper.of(f.a));
+                    sleepers.add(Sleeper.of(f.b));
+                    saved[0] = draft.dayClock().map(c -> draft.clockManager().getInstance(c).totalTicks()).orElseThrow();
+                    running[0] = LobbyEnvironment.dayCycleRunning(draft);
+                    // A floor with two beds beside B, the blocks there kept to put back.
+                    var origin = f.b.player.blockPosition().offset(6, 0, 6);
+                    for (int x = -2; x <= 2; x++) for (int y = -1; y <= 2; y++) for (int z = -2; z <= 2; z++) {
+                        var pos = origin.offset(x, y, z);
+                        blocks.put(pos, draft.getBlockState(pos));
+                        draft.setBlockAndUpdate(pos, (y == -1 ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+                    }
+                    beds[0] = origin.offset(-1, 0, 1);
+                    beds[1] = origin.offset(1, 0, 1);
+                    for (var foot : beds) ProtectionGameTest.placeBed(draft, foot, net.minecraft.core.Direction.NORTH);
+                    // Vanilla's skip moves the clock only while the level's advance_time is on; night, so beds take sleepers.
+                    LobbyEnvironment.setDayCycle(draft, true);
+                    LobbyEnvironment.setTime(draft, dev.hardrush.core.lobby.workshop.DraftDayCycle.Marker.MIDNIGHT);
+                    for (var sleeper : sleepers) {
+                        var player = sleeper.peer().player;
+                        player.getInventory().setItem(sleeper.bedSlot(), net.minecraft.world.item.ItemStack.EMPTY);
+                        player.getInventory().setSelectedSlot(sleeper.bedSlot());
+                        player.teleportTo(draft, origin.getX() + .5, origin.getY(), origin.getZ() + 2.5, java.util.Set.of(), 180, 30, true);
+                        sleeper.peer().acknowledge();
+                    }
+                })
+                .thenIdle(1)
+                .thenExecute(() -> {
+                    // Read when the step runs: the sequence is built before anyone has entered draft2.
+                    var draft = (DraftLevel) s.draft;
+                    test.assertTrue(LobbyEnvironment.timeOfDay(draft) >= 13000, "The draft is at night: " + LobbyEnvironment.timeOfDay(draft));
+                    for (int i = 0; i < 2; i++) {
+                        var player = sleepers.get(i).peer().player;
+                        player.connection.handleUseItemOn(new net.minecraft.network.protocol.game.ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,
+                                new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(beds[i]), net.minecraft.core.Direction.UP, beds[i], false), 0));
+                        test.assertTrue(player.isSleeping(), player.getScoreboardName() + " lies down in the draft's bed");
+                    }
+                    for (var level : f.server.getAllLevels())
+                        if (level != draft) clocks.put(level.dimension(), clock(level));
+                    saved[1] = f.server.getTickCount();
+                })
+                // Vanilla wakes everyone once all have slept long enough (ServerLevel.tick, SleepStatus).
+                .thenWaitUntil(() -> f.await(sleepers.stream().noneMatch(sleeper -> sleeper.peer().player.isSleeping()), "Vanilla wakes both builders"))
+                .thenExecute(() -> {
+                    // Read when the step runs: the sequence is built before anyone has entered draft2.
+                    var draft = (DraftLevel) s.draft;
+                    int time = LobbyEnvironment.timeOfDay(draft);
+                    test.assertTrue(time < 1000, "The draft's night was skipped to the morning: " + time);
+                    long elapsed = f.server.getTickCount() - saved[1];
+                    for (var level : f.server.getAllLevels()) {
+                        var before = clocks.get(level.dimension());
+                        if (level == draft || before == null) continue;
+                        long moved = clock(level) - before;
+                        test.assertTrue(moved >= 0 && moved <= elapsed + 1, level.dimension().identifier() + "'s day runs on without the draft's skip: "
+                                + before + " → " + clock(level) + " over " + elapsed + " ticks");
+                    }
+                    // Put it all back: the draft's clock and stopped day, the blocks, the builders.
+                    draft.dayClock().ifPresent(c -> draft.clockManager().setTotalTicks(c, saved[0]));
+                    LobbyEnvironment.setDayCycle(draft, running[0]);
+                    blocks.forEach((pos, state) -> draft.setBlock(pos, state, net.minecraft.world.level.block.Block.UPDATE_CLIENTS));
+                    for (var sleeper : sleepers) sleeper.restore(draft);
+                    test.assertValueEqual(LobbyEnvironment.timeOfDay(draft), 18000, "The draft is back at midnight");
+                    test.assertValueEqual(LobbyEnvironment.dayCycleRunning(draft), running[0], "…its day as it was");
+                });
     }
 
     /** Deletes one of draft2's saved environment files while it is unloaded, as if it had been lost. */

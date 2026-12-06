@@ -36,33 +36,36 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
      * One button; {@code lore} lines appear under the label (a disabled button says why there). {@code head}, when not
      * null, is the profile a {@link Items#PLAYER_HEAD} shows, skin included. {@code glint} gives the icon the enchanted
      * shimmer, to mark the current choice. {@code shiftAction}, when not null, is what a shift-click (sneak click) on it
-     * does, with the same value; on any other button a shift-click does nothing, as before.
+     * does, with the same value; on any other button a shift-click does nothing, as before. {@code dim} shows the label
+     * in grey, for an entry that is still usable but not the one to pick (an older version).
      */
     public record Button(Item item, String label, String action, String value, List<String> lore, ResolvableProfile head,
-            boolean glint, String shiftAction) {
+            boolean glint, String shiftAction, boolean dim) {
         public Button {
             Objects.requireNonNull(item); Objects.requireNonNull(label);
             Objects.requireNonNull(action); Objects.requireNonNull(value);
             lore = List.copyOf(lore);
         }
-        public Button(Item item, String label, String action, String value, List<String> lore) { this(item, label, action, value, lore, null, false, null); }
+        public Button(Item item, String label, String action, String value, List<String> lore) { this(item, label, action, value, lore, null, false, null, false); }
         public Button(Item item, String label, String action, String value) { this(item, label, action, value, List.of()); }
         /** A player's head with their skin. */
         public static Button head(ResolvableProfile profile, String label, String action, String value, List<String> lore) {
-            return new Button(Items.PLAYER_HEAD, label, action, value, lore, Objects.requireNonNull(profile), false, null);
+            return new Button(Items.PLAYER_HEAD, label, action, value, lore, Objects.requireNonNull(profile), false, null, false);
         }
         /** A greyed-out button that does nothing; {@code reason} tells why. */
         public static Button disabled(String label, String reason) {
             return new Button(Items.STAINED_GLASS_PANE.pick(net.minecraft.world.item.DyeColor.GRAY), label, "info", "", List.of(reason));
         }
         /** The same button, shimmering when {@code on}. */
-        public Button glowing(boolean on) { return new Button(item, label, action, value, lore, head, on, shiftAction); }
+        public Button glowing(boolean on) { return new Button(item, label, action, value, lore, head, on, shiftAction, dim); }
+        /** The same button with its label in grey when {@code on}. */
+        public Button dimmed(boolean on) { return new Button(item, label, action, value, lore, head, glint, shiftAction, on); }
         /** The same button, doing {@code action} (with the same value) on a shift-click. */
         public Button onShift(String action) {
-            return new Button(item, label, this.action, value, lore, head, glint, Objects.requireNonNull(action));
+            return new Button(item, label, this.action, value, lore, head, glint, Objects.requireNonNull(action), dim);
         }
         /** What {@link Spec#act} is handed for a shift-click: this button with its shift action. */
-        private Button shifted() { return new Button(item, label, shiftAction, value, lore, head, glint, null); }
+        private Button shifted() { return new Button(item, label, shiftAction, value, lore, head, glint, null, dim); }
     }
 
     /** What a menu shows and does. Called on the server thread only. */
@@ -71,6 +74,11 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
         boolean valid(ServerPlayer owner);
         List<Button> buttons(ServerPlayer owner);
         void act(ServerPlayer owner, Button button);
+        /**
+         * A plain click on a stack in the owner's own inventory, below the chest. Nothing moves: the menu only learns
+         * which item was clicked (a copy). Returns whether the page used it; most pages do not.
+         */
+        default boolean pick(ServerPlayer owner, ItemStack item) { return false; }
     }
 
     /**
@@ -153,6 +161,14 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
         }
         // A shift-click (QUICK_MOVE) only reaches a button that has a shift action; navigation ignores it.
         boolean shift = input == ContainerInput.QUICK_MOVE;
+        if (input == ContainerInput.PICKUP && button >= 0 && button <= 1 && slot >= 54 && slot < slots.size()) {
+            // The owner's own inventory: the page may take the clicked item as a choice; the stack stays where it is.
+            var stack = slots.get(slot).getItem();
+            if (!stack.isEmpty() && throttle.accept(playerId, "ui:pick") && spec.pick(owner, stack.copy())
+                    && owner.containerMenu == this && stillValid(owner)) rebuild();
+            if (owner.containerMenu == this) sendAllDataToRemote();
+            return;
+        }
         if (input != ContainerInput.PICKUP && !shift || button < 0 || button > 1 || slot < 0 || slot >= 54) {
             sendAllDataToRemote();
             return;
@@ -218,6 +234,7 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
             int slot = index - start;
             actions.put(slot, button);
             var icon = icon(button.item(), button.label(), button.lore());
+            if (button.dim()) icon.set(DataComponents.CUSTOM_NAME, Component.literal(button.label()).withStyle(ChatFormatting.GRAY));
             if (button.head() != null) icon.set(DataComponents.PROFILE, button.head());
             if (button.glint()) icon.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
             getContainer().setItem(slot, icon);

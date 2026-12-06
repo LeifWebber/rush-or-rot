@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / '.local' / 'lobby-pack'
 ID = re.compile(r'[a-z0-9_-]{1,32}')
 BUILDINGS = ('build.schem', 'build.litematic', 'build.nbt')
-# PackManifest.MAX_AUTHORS, MAX_AUTHOR_LENGTH and MAX_DESCRIPTION (code points).
+# PackManifest.MAX_AUTHORS and MAX_AUTHOR_LENGTH, PackLook.MAX_DESCRIPTION (code points). The gametest build checks the rest.
 MAX_AUTHORS, MAX_AUTHOR_LENGTH, MAX_DESCRIPTION = 32, 32, 1000
 TIMEOUT_SECONDS = 15 * 60
 LOG_LIMIT = 300 * 1024 * 1024

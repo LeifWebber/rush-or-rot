@@ -9,6 +9,7 @@ import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.core.lobby.plan.ZoneShape;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
+import dev.hardrush.lobby.pack.EntityBindings;
 import dev.hardrush.lobby.pack.MarkerScan;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.notice.Notices;
@@ -35,7 +36,6 @@ import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Interaction;
@@ -191,7 +191,11 @@ public final class Toolkit {
         return true;
     }
 
-    /** A right-click on an entity. Consumed for marker armor stands, and for any entity under the wand. */
+    /**
+     * A right-click on an entity. Consumed for marker armor stands, and for any entity under the wand: one a pack can
+     * carry opens the binding menu, any other is refused on the spot (issue #168) rather than at publishing, unless it
+     * already carries {@code hardrush.*} tags (an older draft, a command): then the menu offers only their removal.
+     */
     public static boolean interact(ServerPlayer player, ServerboundInteractPacket packet) {
         if (!PlayerProfiles.building(player)) return false;
         var entity = player.level().getEntity(packet.entityId());
@@ -201,6 +205,7 @@ public final class Toolkit {
         if (!marker && !wand) return false;
         if (packet.hand() != InteractionHand.MAIN_HAND || !reachable(player, entity.position())) return true;
         if (marker) markerClick(player, (ArmorStand) entity);
+        else if (!EntityBindings.bindable(entity) && entity.entityTags().stream().noneMatch(MarkerTags::ours)) Notices.refuse(player, UNBINDABLE);
         else WandMenus.entity(player, entity);
         return true;
     }
@@ -237,6 +242,8 @@ public final class Toolkit {
         player.inventoryMenu.sendAllDataToRemote();
         return true;
     }
+    /** The wand on an entity installing would drop ({@link EntityBindings#bindable}); one already bound can only be unbound. */
+    static final String UNBINDABLE = "这种实体进不了大厅包，不能绑定", UNBIND_ONLY = "这种实体进不了大厅包，只能解绑";
 
     static boolean reachable(ServerPlayer player, net.minecraft.world.phys.Vec3 at) {
         return player.getEyePosition().distanceToSqr(at) <= REACH * REACH;
@@ -393,7 +400,7 @@ public final class Toolkit {
     static int bindRides(Entity around, LobbyFunction f) {
         int bound = 0;
         for (var entity : around.level().getEntities((Entity) null, around.getBoundingBox().inflate(BATCH_RADIUS),
-                e -> LobbyInteractive.seatType(e) && e.entityTags().stream().noneMatch(t -> t.startsWith(MarkerTags.PREFIX)))) {
+                e -> EntityBindings.takes(e, Binding.SEAT) && e.entityTags().stream().noneMatch(t -> t.startsWith(MarkerTags.PREFIX)))) {
             entity.addTag(MarkerTags.FUNCTION + f.id());
             bound++;
         }
@@ -428,26 +435,6 @@ public final class Toolkit {
         TypedEntityData.of(EntityTypes.INTERACTION, data).loadInto(box);
         level.addFreshEntity(box);
         return box;
-    }
-
-    /**
-     * Functions an entity can carry: seat ones on seat entities (cushions, boats, rafts, plain minecarts), click ones on
-     * anything, text ones on text displays only. Seats come first.
-     */
-    static List<LobbyFunction> entityFunctions(Entity entity) {
-        var out = new ArrayList<LobbyFunction>();
-        if (LobbyInteractive.seatType(entity))
-            for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.SEAT)) out.add(f);
-        for (var f : LobbyFunction.values()) {
-            if (f.bindings().contains(Binding.CLICK) || f.bindings().contains(Binding.TEXT) && entity instanceof Display.TextDisplay) out.add(f);
-        }
-        return out;
-    }
-
-    /** How {@code f} binds to {@code entity}: the binding the entity's tag will read as ({@link MarkerTags#parseTrigger}). */
-    static Binding entityBinding(Entity entity, LobbyFunction f) {
-        return LobbyInteractive.seatType(entity) && f.bindings().contains(Binding.SEAT) ? Binding.SEAT
-                : f.bindings().contains(Binding.CLICK) ? Binding.CLICK : Binding.TEXT;
     }
 
     /**

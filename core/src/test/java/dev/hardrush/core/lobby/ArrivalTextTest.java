@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.hardrush.core.lobby.ArrivalText.Death;
 import dev.hardrush.core.lobby.ArrivalText.Title;
+import dev.hardrush.core.lobby.plan.Stay;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -64,8 +65,18 @@ class ArrivalTextTest {
     }
 
     @Test void theAltarsSecondsComeFromThePlatform() {
-        assertEquals("站上祭坛 **7** 秒，重返人间", ArrivalText.altar(7));
-        assertEquals("站上祭坛 **7** 秒，重返人间", ArrivalText.death(Death.OTHER, false, "", true, true, 7).subtitle());
+        assertEquals("站上祭坛 **7** 秒，重返人间", ArrivalText.altar(Stay.STAND, 7));
+        assertEquals("站上祭坛 **7** 秒，重返人间", ArrivalText.death(Death.OTHER, false, "", true, true, Stay.STAND, 7).subtitle());
+    }
+
+    @Test void theAltarIsWordedForHowTheCampBuiltIt() {
+        assertEquals("站上祭坛 **4** 秒，重返人间", ArrivalText.altar(Stay.STAND, 4));
+        assertEquals("躺上祭坛的床 **4** 秒，重返人间", ArrivalText.altar(Stay.LIE, 4));
+        assertEquals("坐上祭坛的席位 **4** 秒，重返人间", ArrivalText.altar(Stay.SIT, 4));
+        assertEquals("在祭坛待满 **4** 秒，重返人间", ArrivalText.altar(Stay.ANY, 4));
+        for (var stay : Stay.values())
+            assertEquals(ArrivalText.altar(stay, 4), ArrivalText.death(Death.OTHER, false, "", true, true, stay, 4).subtitle(),
+                    "The title points to the altar the same way: " + stay);
     }
 
     @Test void monsterLinesWithoutATitle() {
@@ -90,6 +101,6 @@ class ArrivalTextTest {
     }
 
     private static Title death(Death death, boolean kept, boolean totem, boolean coins) {
-        return ArrivalText.death(death, kept, "**Carol**", totem, coins, 4);
+        return ArrivalText.death(death, kept, "**Carol**", totem, coins, Stay.STAND, 4);
     }
 }

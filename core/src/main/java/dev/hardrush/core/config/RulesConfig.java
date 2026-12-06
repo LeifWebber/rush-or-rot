@@ -84,8 +84,9 @@ public record RulesConfig(
             Double limit = copy.get(limitKey);
             // The highest price must still fit the trade's two payment slots, one native emerald stack each.
             boolean flat = offerLimitedBy(limitKey).filter(dev.hardrush.core.round.ShopOffer::flatPrice).isPresent();
-            if (limit == null || value * (flat ? 1 : Math.pow(2, limit - 1)) > 128) {
-                throw new IllegalArgumentException("怪物币最高价不能超过 128，且需配置购买上限: " + key);
+            int max = dev.hardrush.core.round.MonsterCoins.MAX_PRICE;
+            if (limit == null || value * (flat ? 1 : Math.pow(2, limit - 1)) > max) {
+                throw new IllegalArgumentException("怪物币最高价不能超过 " + max + "，且需配置购买上限: " + key);
             }
         });
         var starters = java.util.stream.IntStream.rangeClosed(1, 5).mapToObj(star -> "coin.starter.star" + star).toList();

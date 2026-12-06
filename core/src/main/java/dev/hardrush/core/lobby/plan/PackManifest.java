@@ -4,23 +4,26 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 /**
- * The header of a {@code .hrlobby} pack ({@code pack.json} without its plan). Nullable fields are reported by {@link #problems},
- * except {@code description}, where null means the pack has none.
+ * The header of a {@code .hrlobby} pack ({@code pack.json} without its plan). Nullable fields are reported by {@link #problems};
+ * {@code look} null reads as {@link PackLook#NONE}.
  */
 public record PackManifest(int format, String id, String name, List<String> authors, int version, String created,
-                           String modVersion, int dataVersion, Box bounds, String description) {
+                           String modVersion, int dataVersion, Box bounds, PackLook look) {
     public static final int FORMAT = 1;
     public static final Pattern ID = Pattern.compile("[a-z0-9_-]{1,32}");
     public static final int MAX_NAME = 64, MAX_AUTHORS = 32;
     /** In code points, like {@link #MAX_NAME}. */
-    public static final int MAX_AUTHOR_LENGTH = 32, MAX_DESCRIPTION = 1000;
+    public static final int MAX_AUTHOR_LENGTH = 32;
     /** Far beyond any real lineage; keeps a stranger's pack from carrying a version the next publish overflows. */
     public static final int MAX_VERSION = 1_000_000;
     public static final String EXTENSION = ".hrlobby";
     /** Vanilla's world limits: {@code Level.MAX_LEVEL_SIZE} horizontally, {@code DimensionType.MIN_Y..MAX_Y} vertically. */
     public static final int MAX_HORIZONTAL_COORDINATE = 30_000_000, MIN_Y = -2032, MAX_Y = 2031;
 
-    public PackManifest { authors = authors == null ? List.of() : List.copyOf(authors); }
+    public PackManifest {
+        authors = authors == null ? List.of() : List.copyOf(authors);
+        if (look == null) look = PackLook.NONE;
+    }
 
     /** Reasons to refuse this pack, in Chinese; empty when acceptable. */
     public List<String> problems(int maxHorizontalSize, int serverDataVersion) {
@@ -35,9 +38,9 @@ public record PackManifest(int format, String id, String name, List<String> auth
             if (author == null || author.isBlank()) problems.add("作者名字不能是空的");
             else if (codePoints(author) > MAX_AUTHOR_LENGTH) problems.add("作者名字太长，最多 " + MAX_AUTHOR_LENGTH + " 个字：" + author);
         }
-        if (description != null && codePoints(description) > MAX_DESCRIPTION) problems.add("大厅包简介太长，最多 " + MAX_DESCRIPTION + " 个字");
         if (version < 1) problems.add("大厅包版本号必须从 1 开始，现在是 " + version);
         else if (version > MAX_VERSION) problems.add("大厅包版本号太大：最多 " + MAX_VERSION + "，现在是 " + version);
+        problems.addAll(look.problems());
         if (dataVersion > serverDataVersion)
             problems.add("大厅包来自更新的游戏版本（数据版本 " + dataVersion + "），本服务端是 " + serverDataVersion + "，请先升级服务端");
         if (bounds == null) problems.add("大厅包缺少范围");

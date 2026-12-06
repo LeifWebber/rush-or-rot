@@ -22,7 +22,7 @@ import net.minecraft.nbt.Tag;
  */
 public final class TileSanitizer {
     /** Whole pack, checked after every tile is sanitized; passengers count as entities. */
-    static final int MAX_BLOCK_ENTITIES = 4096, MAX_ENTITIES = 1024;
+    public static final int MAX_BLOCK_ENTITIES = 4096, MAX_ENTITIES = 1024;
 
     /** Removed from the template, which leaves air when placed in a fresh dimension. */
     static final Set<String> BANNED_BLOCKS = Set.of(
@@ -32,8 +32,9 @@ public final class TileSanitizer {
             "minecraft:sculk_shrieker", "minecraft:moving_piston", "minecraft:nether_portal", "minecraft:barrier");
     /**
      * Keys every kept entity keeps, from 26.3's {@code Entity.saveWithoutId}: where it stands and faces, its name, how
-     * it shows, its tags ({@code hardrush.*} bindings live there) and its riders. Everything else of {@code Entity}
-     * goes: motion, fire, air, frozen ticks, portal cooldown, custom {@code data}, a scoreboard {@code Team}.
+     * it shows, its tags ({@code hardrush.*} bindings live there; {@code Run.tags} drops our other ones) and its riders.
+     * Everything else of {@code Entity} goes: motion, fire, air, frozen ticks, portal cooldown, custom {@code data}, a
+     * scoreboard {@code Team}.
      */
     private static final Set<String> COMMON_KEYS = Set.of("id", "Pos", "Rotation", "UUID", "CustomName", "CustomNameVisible",
             "Silent", "NoGravity", "Glowing", "Invulnerable", "Tags", "Passengers");
@@ -44,13 +45,17 @@ public final class TileSanitizer {
      * class's {@code addAdditionalSaveData} in 26.3; one not listed is dropped, whatever a pack writes.
      */
     private static final Map<String, Set<String>> ENTITY_KEYS = entityKeys();
-    /** Kept: decorations, and vehicles that only look the part (their chests are emptied, see {@link #CONTAINER}). */
-    public static final Set<String> ALLOWED_ENTITIES = ENTITY_KEYS.keySet();
+    /**
+     * The entity types a pack may carry, and nothing more: decorations, and vehicles that only look the part (their
+     * chests are emptied, see {@link #CONTAINER}). Which of them can carry a function is {@link EntityBindings}'s; what
+     * a draft keeps when its mobs are cleared is the workshop's.
+     */
+    public static final Set<String> PACKABLE_ENTITIES = ENTITY_KEYS.keySet();
     /**
      * How many riders may stack on a kept entity: a cushion with a mannequin on it is one. Deeper ones go, with
      * whatever rides them.
      */
-    static final int MAX_RIDER_DEPTH = 4;
+    public static final int MAX_RIDER_DEPTH = 4;
     /**
      * Allowed entities that hang on a block ({@code BlockAttachedEntity}): their place is their {@code block_pos}, so
      * they never ride anything. One found among passengers is removed.
@@ -199,7 +204,7 @@ public final class TileSanitizer {
 
     private static Set<String> leashable() {
         var ids = new HashSet<String>();
-        for (var id : ALLOWED_ENTITIES) if (id.endsWith("_boat") || id.endsWith("_raft")) ids.add(id);
+        for (var id : PACKABLE_ENTITIES) if (id.endsWith("_boat") || id.endsWith("_raft")) ids.add(id);
         return Set.copyOf(ids);
     }
 
@@ -433,7 +438,7 @@ public final class TileSanitizer {
          * {@code depth}: how many vehicles it rides, 0 for one standing on its own.
          */
         boolean keep(CompoundTag nbt, String id, int depth) {
-            if (!ALLOWED_ENTITIES.contains(id)) {
+            if (!PACKABLE_ENTITIES.contains(id)) {
                 removedEntities += withPassengers(nbt); removedIds.add(id);
                 return false;
             }
@@ -458,6 +463,7 @@ public final class TileSanitizer {
             var own = ENTITY_KEYS.get(id);
             for (var key : List.copyOf(nbt.keySet()))
                 if (!COMMON_KEYS.contains(key) && !own.contains(key)) nbt.remove(key);
+            tags(nbt);
             passengers(nbt, depth);
             text(nbt, "CustomName");
             if (id.equals("minecraft:text_display")) text(nbt, "text");
@@ -475,6 +481,18 @@ public final class TileSanitizer {
             boolean frame = PackMapIO.FRAMES.contains(id);
             for (var key : List.of("Item", "item"))
                 nbt.getCompound(key).ifPresent(stack -> nbt.put(key, item(stack, frame && key.equals("Item"))));
+        }
+
+        /**
+         * Of our {@code hardrush.*} tags, only lobby bindings ({@link MarkerTags#lobbyBinding}) stay, in every mode: a
+         * draft rebuilds its plan from them, and installing checks them against the pack's plan
+         * ({@code PlanWorldChecks.reconcile}). The rest is the mod's own bookkeeping in a match world (a monster form's
+         * mount, a summon's owner), which a captured entity may still carry and the mod would act on. Other tags stay.
+         * Not counted in the report: the tags are invisible and their entity stays as it looks.
+         */
+        void tags(CompoundTag nbt) {
+            var tags = nbt.getListOrEmpty("Tags");
+            tags.removeIf(t -> t.asString().filter(tag -> MarkerTags.ours(tag) && !MarkerTags.lobbyBinding(tag)).isPresent());
         }
 
         /**

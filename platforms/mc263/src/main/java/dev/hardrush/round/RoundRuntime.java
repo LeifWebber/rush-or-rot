@@ -92,7 +92,6 @@ public final class RoundRuntime {
     private static final Map<MinecraftServer, CompletableFuture<Void>> RELEASES = new IdentityHashMap<>();
     private static final Map<MinecraftServer, ReplayPort> RECORDINGS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, CompletableFuture<Void>> REPLAY_FLUSHES = new IdentityHashMap<>();
-    private static final Map<MinecraftServer, TabListRuntime> TABS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, dev.hardrush.record.TabRecord> TAB_RECORDS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, HistoryBookService> BOOKS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, Map<UUID, BookAttempt>> BOOK_ATTEMPTS = new IdentityHashMap<>();
@@ -173,7 +172,7 @@ public final class RoundRuntime {
             // Formal round worlds use ordinary survival rules, including their spawn; only the camp is sealed.
             ProtectionRuntime.configure(server, level -> session.snapshot().isPresent()
                     && (LobbyWorld.isLobby(level) || level == server.overworld()));
-            TABS.put(server, new TabListRuntime());
+            TabListRuntime.configure(server);
             TAB_RECORDS.put(server, new dev.hardrush.record.TabRecord(server, () -> session.leaderboard(1, 0).thenApply(board -> board.isEmpty()
                     ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(board.getFirst().round().challengeMillis()))));
             dev.hardrush.lobby.CampCrowning.configure(server, new dev.hardrush.lobby.CampCrowning.Ledger() {
@@ -570,11 +569,10 @@ public final class RoundRuntime {
             dev.hardrush.storage.FullCheckpointRuntime.close(server);
             ProtectionRuntime.unconfigure(server);
             LobbyRuntime.unconfigure(server);
-            var tab = TABS.get(server); if (tab != null) tab.close();
+            TabListRuntime.unconfigure(server);
             dev.hardrush.lobby.PlayerFeedback.close(server);
             dev.hardrush.hunt.HuntBossBars.close(server);
             CelebrationRuntime.unconfigure(server);
-            TABS.remove(server);
             TAB_RECORDS.remove(server);
             dev.hardrush.lobby.CampCrowning.unconfigure(server);
             BOOKS.remove(server);
@@ -801,7 +799,7 @@ public final class RoundRuntime {
 
     private static void refreshTab(MinecraftServer server, boolean immediate) {
         var session = SESSIONS.get(server);
-        var tab = TABS.get(server);
+        var tab = TabListRuntime.get(server).orElse(null);
         var record = TAB_RECORDS.get(server);
         if (session != null && tab != null) session.view().ifPresent(round ->
                 tab.refresh(server, round, session.endEntrants(), session.problem(),

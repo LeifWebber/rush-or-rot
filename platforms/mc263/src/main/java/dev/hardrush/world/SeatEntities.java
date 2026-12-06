@@ -1,5 +1,6 @@
 package dev.hardrush.world;
 
+import dev.hardrush.core.lobby.plan.Binding;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerTags;
 import dev.hardrush.core.lobby.plan.Seat;
@@ -43,9 +44,14 @@ public final class SeatEntities {
         return nearestSeat(entity, seats, tolerance).filter(seat -> nearestEntity(level, function, seat, tolerance).orElse(null) == entity);
     }
 
-    /** A seat entity carrying {@code function}'s tag. */
+    /**
+     * A seat entity whose tags bind it as one of {@code function}'s seats, read as click triggers and text displays are
+     * ({@link MarkerTags#trigger}): exactly one function tag and no other {@code hardrush.*} tag. False for a function
+     * that is never a seat, rather than building a spec it cannot have.
+     */
     public static boolean tagged(Entity entity, LobbyFunction function) {
-        return dev.hardrush.protection.LobbyInteractive.seatType(entity) && entity.entityTags().contains(MarkerTags.FUNCTION + function.id());
+        return dev.hardrush.protection.LobbyInteractive.seatType(entity)
+                && MarkerTags.trigger(entity.entityTags(), true).filter(s -> s.function() == function && s.binding() == Binding.SEAT).isPresent();
     }
 
     private static Optional<Entity> nearestEntity(ServerLevel level, LobbyFunction function, Seat.Ride seat, double tolerance) {

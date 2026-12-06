@@ -19,11 +19,14 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
 import net.minecraft.network.protocol.game.ClientboundTakeItemEntityPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -31,13 +34,14 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Victims' heads in the camp (猎杀成功与阵亡播报 3.4) on real fixture bodies and a real {@link RoundSession} whose commits
+ * Victims' heads in the camp (猎杀成功与阵亡播报 3.4), and the monster coins thrown beside them, on real fixture bodies and a real {@link RoundSession} whose commits
  * this test lets through; only which body is a camp monster is scripted. One sequence, because the camp's services are
  * configured per server.
  */
@@ -49,7 +53,7 @@ public final class CampTrophyGameTest {
     private static final int FAR = 4000;
 
     @GameTest(maxTicks = 2400)
-    public void headsAreProjectedThrownAndTaken(GameTestHelper test) {
+    public void headsAndCoinsAreProjectedThrownAndTaken(GameTestHelper test) {
         if (HardRushProperties.competitionEnabled()) { test.succeed(); return; }
         var f = new Fixture(test);
         TestTeardown.atEnd(test, f::close);
@@ -125,6 +129,55 @@ public final class CampTrophyGameTest {
             refs.floor.playerTouch(f.taker.player());
         }).thenWaitUntil(f::settled).thenExecute(() -> {
             test.assertTrue(refs.floor.isRemoved() && f.held(f.taker).equals(List.of(refs.head)), "Its owner may take it back");
+            var donor = f.p(f.donor);
+            f.session.adminCoins(f.id, donor.id(), donor.lifeSequence(), donor.wallet().coins(), 335 - donor.wallet().coins(), "gametest",
+                    "怪物币袋", reply -> test.assertTrue(reply.success(), "The grant is accepted: " + reply.message()));
+        }).thenWaitUntil(f::settled).thenExecute(() -> {
+            // Above the highest price, every full ten is bagged; the loose rest still pays any one trade.
+            f.tick();
+            test.assertValueEqual(f.coinsShown(f.donor), List.of(135, 20), "335 coins: 135 loose and 20 bags");
+            var bag = f.coinStack(f.donor, CampKit::isCoinBag);
+            test.assertValueEqual(bag.get(DataComponents.ITEM_MODEL), Identifier.withDefaultNamespace("green_bundle"), "Drawn as the native green bundle");
+            test.assertTrue(bag.getMaxStackSize() == 64 && !CampKit.isCoin(bag) && bag.getHoverName().getString().equals("一袋怪物币"),
+                    "A stackable bag, never taken for loose coins");
+            test.assertTrue(lore(bag).contains("每袋 10 枚 · 共 335 枚") && lore(f.coinStack(f.donor, CampKit::isCoin)).contains("共 335 枚"),
+                    "Both name the true balance: " + lore(bag));
+            f.select(f.donor, CampKit::isCoinBag);
+            test.assertValueEqual(HeldItemHints.of(f.donor.player()), Optional.of("在庭院右键女巫，购买出击增强"), "A bag is for the witch too");
+            steady(f, "Coins and bags");
+
+            // Q throws one bag: ten coins.
+            f.select(f.donor, CampKit::isCoinBag);
+            f.throwOne(f.donor);
+            test.assertTrue(f.session.mutationPending(), "The drop commits first");
+        }).thenWaitUntil(f::settled).thenExecute(() -> {
+            test.assertValueEqual(f.p(f.donor).wallet().coins(), 325, "One bag left the record");
+            f.tick();
+            test.assertValueEqual(f.coinsShown(f.donor), List.of(135, 19), "The rest is bagged again");
+            refs.floor = f.onlyCoins();
+            test.assertTrue(CampKit.isCoinBag(refs.floor.getItem()) && refs.floor.getItem().getCount() == 1, "A bag lies there");
+            refs.floor.setPickUpDelay(0);
+            refs.floor.playerTouch(f.taker.player());
+        }).thenWaitUntil(f::settled).thenExecute(() -> {
+            test.assertTrue(refs.floor.isRemoved() && f.p(f.taker).wallet().coins() == 10, "Taken: ten coins for the taker");
+            test.assertValueEqual(f.coinsShown(f.taker), List.of(10, 0), "Shown loose");
+            test.assertTrue(f.told(f.donor, f.taker.name() + " 捡走了你丢出的 10 枚怪物币"), "The thrower is told");
+
+            // Ctrl+Q throws the whole stack of bags.
+            f.select(f.donor, CampKit::isCoinBag);
+            f.key(f.donor);
+        }).thenWaitUntil(f::settled).thenExecute(() -> {
+            test.assertValueEqual(f.p(f.donor).wallet().coins(), 135, "Nineteen bags left the record");
+            f.tick();
+            test.assertValueEqual(f.coinsShown(f.donor), List.of(135, 0), "No bag is left");
+            refs.floor = f.onlyCoins();
+            test.assertTrue(CampKit.isCoinBag(refs.floor.getItem()) && refs.floor.getItem().getCount() == 19, "Nineteen bags lie there");
+            refs.floor.setPickUpDelay(0);
+            refs.floor.playerTouch(f.donor.player());
+        }).thenWaitUntil(f::settled).thenExecute(() -> {
+            test.assertValueEqual(f.p(f.donor).wallet().coins(), 325, "Its thrower may take them back");
+            f.tick();
+            test.assertValueEqual(f.coinsShown(f.donor), List.of(135, 19), "Bagged again");
 
             // Unregistered on the ground, as after a restart: touching one gives nothing, and the sweep takes it.
             var stray = f.ground(refs.head);
@@ -246,11 +299,12 @@ public final class CampTrophyGameTest {
         f.tick();
         int coins = 0, keys = 0, others = 0;
         for (var stack : contents(player)) {
-            if (CampKit.isCoin(stack)) coins += stack.getCount();
+            if (CampKit.coinValue(stack) > 0) coins += CampKit.coinValue(stack);
             else if (CampKit.is(stack) && !CampKit.isTrophy(stack)) keys += stack.getCount();
             else if (stack.is(Items.STONE) || stack.is(Items.DIRT)) others++;
         }
         test.assertTrue(coins == 192 && keys == 1 && others == 4 + CampKit.RESERVED_SLOTS, "All have room: " + coins + "/" + keys + "/" + others);
+        test.assertValueEqual(f.coinsShown(f.donor), List.of(132, 6), "Coins above the highest price come bagged");
         test.assertFalse(f.shown(f.donor).isEmpty(), "With as many heads as still fit");
         steady(f, "The rebuilt kit");
 
@@ -291,6 +345,9 @@ public final class CampTrophyGameTest {
         var stacks = new ArrayList<ItemStack>();
         for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) stacks.add(player.getInventory().getItem(slot).copy());
         return stacks;
+    }
+    private static String lore(ItemStack stack) {
+        return stack.getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines().stream().map(Component::getString).toList().toString();
     }
     private static List<UUID> ids(List<Trophy> trophies) { return trophies.stream().map(Trophy::id).toList(); }
     private static MonsterWallet wallet(int coins, Map<ShopOffer, Integer> order) {
@@ -439,12 +496,38 @@ public final class CampTrophyGameTest {
             }
             throw new IllegalStateException("No head on the hotbar");
         }
+        /** Loose coins and bags shown, the coins the loose ones and the bags each count. */
+        List<Integer> coinsShown(TestClient c) {
+            int loose = 0, bags = 0;
+            for (var stack : contents(c.player())) {
+                if (CampKit.isCoin(stack)) loose += stack.getCount();
+                if (CampKit.isCoinBag(stack)) bags += stack.getCount();
+            }
+            return List.of(loose, bags);
+        }
+        ItemStack coinStack(TestClient c, java.util.function.Predicate<ItemStack> which) {
+            return contents(c.player()).stream().filter(which).findFirst().orElseThrow();
+        }
+        void select(TestClient c, java.util.function.Predicate<ItemStack> which) {
+            var inventory = c.player().getInventory();
+            for (int slot = 0; slot < 9; slot++) if (which.test(inventory.getItem(slot))) { inventory.setSelectedSlot(slot); return; }
+            throw new IllegalStateException("Not on the hotbar");
+        }
+        ItemEntity onlyCoins() {
+            var coins = level.getEntities(EntityTypeTest.forClass(ItemEntity.class), item -> CampKit.coinValue(item.getItem()) > 0);
+            test.assertValueEqual(coins.size(), 1, "One coin stack on the ground");
+            return coins.getFirst();
+        }
+        void throwOne(TestClient c) {
+            c.player().connection.handlePlayerAction(new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.DROP_ITEM,
+                    BlockPos.ZERO, Direction.DOWN));
+        }
         void drop(TestClient c, ItemStack stack) {
             c.player().getInventory().setSelectedSlot(8);
             c.player().getInventory().setItem(8, stack);
             key(c);
         }
-        private void key(TestClient c) {
+        void key(TestClient c) {
             c.player().connection.handlePlayerAction(new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.DROP_ALL_ITEMS,
                     BlockPos.ZERO, Direction.DOWN));
         }

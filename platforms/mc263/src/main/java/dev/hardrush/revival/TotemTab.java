@@ -8,6 +8,7 @@ import java.util.function.ToIntFunction;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.numbers.FixedFormat;
+import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundResetScorePacket;
 import net.minecraft.network.protocol.game.ClientboundSetDisplayObjectivePacket;
 import net.minecraft.network.protocol.game.ClientboundSetObjectivePacket;
@@ -197,8 +198,7 @@ public final class TotemTab {
                 // Adding an objective the client already has would disconnect it, so only while it has none.
                 view.added = true;
                 view.round = roundId;
-                connection.send(new ClientboundSetObjectivePacket(objective, ClientboundSetObjectivePacket.METHOD_ADD));
-                connection.send(new ClientboundSetDisplayObjectivePacket(DisplaySlot.LIST, objective));
+                introduction().forEach(connection::send);
             }
             for (var it = view.scores.keySet().iterator(); it.hasNext(); ) {
                 var owner = it.next();
@@ -208,10 +208,35 @@ public final class TotemTab {
             }
             for (var entry : wanted.entrySet()) {
                 if (entry.getValue().equals(view.scores.get(entry.getKey()))) continue;
-                connection.send(new ClientboundSetScorePacket(entry.getKey(), OBJECTIVE, entry.getValue(), Optional.empty(),
-                        Optional.of(new FixedFormat(badge(entry.getValue())))));
+                connection.send(score(entry.getKey(), entry.getValue()));
                 view.scores.put(entry.getKey(), entry.getValue());
             }
         }
+    }
+
+    /** Our objective as a client that has none is given it: added, then shown in the list slot. */
+    private List<Packet<?>> introduction() {
+        return List.of(new ClientboundSetObjectivePacket(objective, ClientboundSetObjectivePacket.METHOD_ADD),
+                new ClientboundSetDisplayObjectivePacket(DisplaySlot.LIST, objective));
+    }
+
+    /** {@code owner}'s count, shown as its {@link #badge}. */
+    private static ClientboundSetScorePacket score(String owner, int count) {
+        return new ClientboundSetScorePacket(owner, OBJECTIVE, count, Optional.empty(), Optional.of(new FixedFormat(badge(count))));
+    }
+
+    /**
+     * The packets that bring a client that has only the server's own scoreboard to what {@code observer}'s client is
+     * shown of the revival charges right now: our objective in the list slot with every count this connection was last
+     * sent, once it has the objective; empty otherwise, when the list slot is the server scoreboard's own. Server thread;
+     * it only reads, and sends nothing.
+     */
+    public static List<Packet<?>> restatement(ServerPlayer observer) {
+        var tab = INSTANCES.get(observer.level().getServer());
+        var view = tab == null ? null : tab.views.get(observer.connection);
+        if (view == null || !view.added) return List.of();
+        var packets = new ArrayList<Packet<?>>(tab.introduction());
+        view.scores.forEach((owner, count) -> packets.add(score(owner, count)));
+        return packets;
     }
 }

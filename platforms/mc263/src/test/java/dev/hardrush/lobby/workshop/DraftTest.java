@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.Cell;
+import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.lobby.workshop.DraftCredits;
@@ -91,20 +92,20 @@ class DraftTest {
     }
 
     @Test
-    void creditsDescriptionAndNewLobbyDefaultAndValidate() {
+    void creditsLookAndNewLobbyDefaultAndValidate() {
         var draft = Draft.create("draft1", "营地", "空白", 128);
         assertSame(DraftCredits.FOLLOW, draft.credits());
-        assertNull(draft.description());
+        assertEquals(PackLook.NONE, draft.look());
         assertFalse(draft.newLobby());
-        var longest = "字".repeat(PackManifest.MAX_DESCRIPTION);
-        assertEquals(longest, draft.withDescription(longest).description());
-        assertThrows(IllegalArgumentException.class, () -> draft.withDescription(longest + "字"));
+        var longest = "字".repeat(PackLook.MAX_DESCRIPTION);
+        assertEquals(longest, draft.withLook(PackLook.NONE.withDescription(longest)).look().description());
+        assertThrows(IllegalArgumentException.class, () -> draft.withLook(PackLook.NONE.withDescription(longest + "字")));
         assertThrows(NullPointerException.class, () -> draft.withCredits(null));
-        var set = draft.withCredits(DraftCredits.seeded(List.of("原作者"))).withDescription("简介").withNewLobby(true);
+        var set = draft.withCredits(DraftCredits.seeded(List.of("原作者"))).withLook(PackLook.NONE.withDescription("简介")).withNewLobby(true);
         var moved = set.ready().withName("新名").withBorder(1, 2, 64).withBottomY(3).withEntry(new Point(0, 64, 0, 0))
                 .withParticipant(UUID.randomUUID(), "A");
         assertEquals(set.credits(), moved.credits(), "other changes keep the new fields");
-        assertEquals("简介", moved.description());
+        assertEquals("简介", moved.look().description());
         assertTrue(moved.newLobby());
     }
 
@@ -133,24 +134,25 @@ class DraftTest {
     void newFieldsRoundTripAndOldFilesReadAsDefaults() throws PackException {
         var draft = Draft.create("draft1", "营地", "空白", 128).ready()
                 .withCredits(new DraftCredits(List.of("Alex", "外援"), Set.of(new UUID(0, 1), new UUID(0, 2))))
-                .withDescription("第一行\n  第二行").withNewLobby(true);
+                .withLook(new PackLook("minecraft:bundle", true, "第一行\n  第二行")).withNewLobby(true);
         var json = WorkshopStorage.toJson(draft);
         assertEquals(draft, WorkshopStorage.fromJson(json));
         assertTrue(json.get("credits").isJsonObject());
         var follow = WorkshopStorage.toJson(Draft.create("draft2", "营地", "空白", 128));
         assertTrue(follow.get("credits").isJsonNull());
-        assertTrue(follow.get("description").isJsonNull());
+        assertFalse(follow.has("description"));
         assertFalse(follow.get("new_lobby").getAsBoolean());
         var old = WorkshopStorage.toJson(draft);
         old.remove("credits");
         old.remove("description");
+        old.remove("icon");
         old.remove("new_lobby");
         var read = WorkshopStorage.fromJson(old);
         assertSame(DraftCredits.FOLLOW, read.credits());
-        assertNull(read.description());
+        assertEquals(PackLook.NONE, read.look());
         assertFalse(read.newLobby());
         var tooLong = WorkshopStorage.toJson(draft);
-        tooLong.addProperty("description", "字".repeat(PackManifest.MAX_DESCRIPTION + 1));
+        tooLong.addProperty("description", "字".repeat(PackLook.MAX_DESCRIPTION + 1));
         assertThrows(PackException.class, () -> WorkshopStorage.fromJson(tooLong));
     }
 }
