@@ -16,8 +16,10 @@ import net.minecraft.world.item.Items;
  * right after that one, its label grey and marked old, its shimmer off. Packs that could not be read come last.
  */
 final class PackShelf {
-    /** Characters per lore line before a description wraps. */
-    static final int LORE_WIDTH = 28;
+    /** The description on a pack's own page: lines of so many characters, at most so many. */
+    static final int DESCRIPTION_WIDTH = 24, DESCRIPTION_LINES = 8;
+    /** The description in a list: its first line, cut to so many characters. */
+    static final int SUMMARY_WIDTH = 20;
 
     /** One library pack in shelf order; {@code newest} is the newest version of its id when this is an older one, else 0. */
     record Entry(PackSummary pack, int newest) {
@@ -62,15 +64,37 @@ final class PackShelf {
         return pack.manifest().map(m -> m.name() + " v" + m.version()).orElse(pack.fileName());
     }
 
-    /** The description wrapped for lore; empty when there is none. */
+    /** The first line of the description for a list's lore, at most {@link #SUMMARY_WIDTH} characters; empty when there is none. */
+    static List<String> summary(PackLook look) {
+        var text = look.description();
+        if (text == null) return List.of();
+        var first = text.lines().filter(line -> !line.isBlank()).findFirst().orElse("").strip();
+        return first.isEmpty() ? List.of() : List.of(cut(first, SUMMARY_WIDTH));
+    }
+
+    /**
+     * The whole description for a pack's own page: its own line breaks kept, lines wrapped at {@link #DESCRIPTION_WIDTH}
+     * characters, at most {@link #DESCRIPTION_LINES} lines, the last ending in "…" when cut; empty when there is none.
+     */
     static List<String> description(PackLook look) {
         var text = look.description();
         if (text == null) return List.of();
         var lines = new ArrayList<String>();
-        int[] points = text.codePoints().toArray();
-        for (int i = 0; i < points.length; i += LORE_WIDTH)
-            lines.add(new String(points, i, Math.min(LORE_WIDTH, points.length - i)));
-        return lines;
+        for (var paragraph : text.split("\n", -1)) {
+            int[] points = paragraph.codePoints().toArray();
+            if (points.length == 0) lines.add("");
+            for (int i = 0; i < points.length; i += DESCRIPTION_WIDTH)
+                lines.add(new String(points, i, Math.min(DESCRIPTION_WIDTH, points.length - i)));
+        }
+        if (lines.size() <= DESCRIPTION_LINES) return lines;
+        var out = new ArrayList<>(lines.subList(0, DESCRIPTION_LINES));
+        out.set(DESCRIPTION_LINES - 1, out.get(DESCRIPTION_LINES - 1) + "…");
+        return out;
+    }
+
+    /** {@code text} cut to {@code max} characters, with "…" when cut. */
+    private static String cut(String text, int max) {
+        return text.codePointCount(0, text.length()) <= max ? text : text.substring(0, text.offsetByCodePoints(0, max)) + "…";
     }
 
     static String authors(List<String> authors) { return authors.isEmpty() ? "佚名" : String.join("、", authors); }

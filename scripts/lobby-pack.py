@@ -37,6 +37,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / '.local' / 'lobby-pack'
 ID = re.compile(r'[a-z0-9_-]{1,32}')
 BUILDINGS = ('build.schem', 'build.litematic', 'build.nbt')
+# PackManifest.MAX_AUTHORS and MAX_AUTHOR_LENGTH, PackLook.MAX_DESCRIPTION (code points). The gametest build checks the rest.
+MAX_AUTHORS, MAX_AUTHOR_LENGTH, MAX_DESCRIPTION = 32, 32, 1000
 TIMEOUT_SECONDS = 15 * 60
 LOG_LIMIT = 300 * 1024 * 1024
 STORAGE_LINE = 'Isolated GameTest storage: '
@@ -75,6 +77,20 @@ def check_source(source):
     authors = header.get('authors', [])
     if authors is not None and (not isinstance(authors, list) or not all(isinstance(a, str) for a in authors)):
         raise SourceError('lobby.json 的 authors 应当是字符串数组')
+    # The mod's limits (PackManifest), counted in code points as Python's len does.
+    if authors is not None:
+        if len(authors) > MAX_AUTHORS:
+            raise SourceError(f'lobby.json 的 authors 最多 {MAX_AUTHORS} 位，现在 {len(authors)} 位')
+        for author in authors:
+            if not author.strip():
+                raise SourceError('lobby.json 的 authors 里有空白的名字')
+            if len(author) > MAX_AUTHOR_LENGTH:
+                raise SourceError(f'lobby.json 的 authors 里“{author}”太长，最多 {MAX_AUTHOR_LENGTH} 个字')
+    description = header.get('description')
+    if description is not None and not isinstance(description, str):
+        raise SourceError('lobby.json 的 description 应当是字符串')
+    if description is not None and len(description) > MAX_DESCRIPTION:
+        raise SourceError(f'lobby.json 的 description 太长，最多 {MAX_DESCRIPTION} 个字，现在 {len(description)} 个')
     version = header.get('version')
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         raise SourceError('lobby.json 的 version 应当是从 1 开始的整数')

@@ -3,6 +3,7 @@ package dev.hardrush.lobby.pack.imports;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.hardrush.core.lobby.plan.ArchiveStands;
 import dev.hardrush.core.lobby.plan.Binding;
 import dev.hardrush.core.lobby.plan.BlockStateString;
 import dev.hardrush.core.lobby.plan.BuildManifest;
@@ -196,8 +197,9 @@ public final class BuildManifestJson {
     private static MarkerSpec spec(LobbyFunction function, Binding binding, JsonObject o) throws Malformed {
         if (binding != Binding.ZONE) {
             if (o.has("shape") || o.has("materials") || o.has("box")) throw new Malformed("只有区域（zone）标记才能带 shape、materials、box");
-            return MarkerSpec.simple(function, binding);
+            return MarkerSpec.simple(function, binding).withRank(rank(function, o));
         }
+        if (o.has("rank")) throw new Malformed("只有档案展位（" + LobbyFunction.ARCHIVE_SLOT.id() + "）才能带 rank");
         if (!o.has("shape")) throw new Malformed("区域标记需要 shape：flood 或 box");
         var name = string(o.get("shape"), "shape");
         var shape = Arrays.stream(ZoneShape.values()).filter(s -> s.tagName().equals(name)).findFirst()
@@ -220,6 +222,18 @@ public final class BuildManifestJson {
                 yield MarkerSpec.box(function, xyz[0], xyz[1], xyz[2], materials);
             }
         };
+    }
+
+    /** An archive stand's {@code rank} (design 4.6), 0 when left out. */
+    private static int rank(LobbyFunction function, JsonObject o) throws Malformed {
+        if (!o.has("rank")) return 0;
+        if (!ArchiveStands.ranked(function)) throw new Malformed("只有档案展位（" + LobbyFunction.ARCHIVE_SLOT.id() + "）才能带 rank");
+        var e = o.get("rank");
+        var expected = "rank 应当是 1–" + ArchiveStands.MAX_RANK + " 的整数";
+        if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber()) throw new Malformed(expected);
+        int rank = integer(e, "rank");
+        if (rank < 1 || rank > ArchiveStands.MAX_RANK) throw new Malformed(expected + "：" + rank);
+        return rank;
     }
 
     /** A zone's {@code materials}: a flood's extra floor blocks, or the only blocks a box keeps as floor. */

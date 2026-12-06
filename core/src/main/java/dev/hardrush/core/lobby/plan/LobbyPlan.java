@@ -6,11 +6,14 @@ import java.util.*;
  * The runtime layout of an installed lobby, in absolute world coordinates. Immutable; every query is by
  * {@link LobbyFunction}. {@link LobbyFunction#ALTAR_LIGHT} lives only in {@code altarLights}; vault blocks are
  * {@code triggers} whose {@code blockId} is {@code minecraft:vault}. {@code seats} are kept by function like zones,
- * and a bed is never a seat of two functions at once.
+ * and a bed is never a seat of two functions at once. {@code archiveRanks} holds the archive stands an author gave a rank
+ * (design 4.6), each one of the {@link LobbyFunction#ARCHIVE_SLOT} points; two stands of one rank are the validator's
+ * to refuse, not the constructor's, so a pack holding them still reads and is refused with a reason.
  */
 public record LobbyPlan(Box bounds, List<Trigger> triggers, List<Model> models,
                         Map<LobbyFunction, List<Point>> points, Map<LobbyFunction, List<Zone>> zones,
-                        List<Cell> altarLights, List<TextSlot> texts, Map<LobbyFunction, List<Seat>> seats) {
+                        List<Cell> altarLights, List<TextSlot> texts, Map<LobbyFunction, List<Seat>> seats,
+                        Map<Point, Integer> archiveRanks) {
     private static final Comparator<Point> DISPLAY_ORDER =
             Comparator.comparingDouble(Point::y).thenComparingDouble(Point::z).thenComparingDouble(Point::x);
 
@@ -37,6 +40,18 @@ public record LobbyPlan(Box bounds, List<Trigger> triggers, List<Model> models,
         }
         for (var m : models) requireBinding(m.function(), "model", Binding.MODEL);
         for (var t : texts) requireBinding(t.function(), "text", Binding.TEXT);
+        archiveRanks = Map.copyOf(archiveRanks);
+        var stands = new HashSet<>(points.getOrDefault(LobbyFunction.ARCHIVE_SLOT, List.of()));
+        archiveRanks.forEach((stand, rank) -> {
+            if (!stands.contains(stand)) throw new IllegalArgumentException("rank for a point that is no archive stand: " + stand);
+            if (rank < 1 || rank > ArchiveStands.MAX_RANK) throw new IllegalArgumentException("archive rank out of range: " + rank);
+        });
+    }
+
+    /** A plan without ranked archive stands. */
+    public LobbyPlan(Box bounds, List<Trigger> triggers, List<Model> models, Map<LobbyFunction, List<Point>> points,
+                     Map<LobbyFunction, List<Zone>> zones, List<Cell> altarLights, List<TextSlot> texts, Map<LobbyFunction, List<Seat>> seats) {
+        this(bounds, triggers, models, points, zones, altarLights, texts, seats, Map.of());
     }
 
     public List<Point> points(LobbyFunction f) { return points.getOrDefault(f, List.of()); }
@@ -73,18 +88,20 @@ public record LobbyPlan(Box bounds, List<Trigger> triggers, List<Model> models,
                 + (f == LobbyFunction.ALTAR_LIGHT ? altarLights.size() : 0);
     }
     public int displayCapacity() { return points(LobbyFunction.DISPLAY_SLOT).size(); }
+    /** The archive stands in the order they are filled ({@link ArchiveStands#order}). */
+    public List<Point> archiveStands() { return ArchiveStands.order(points(LobbyFunction.ARCHIVE_SLOT), archiveRanks); }
     /** This plan plus stand-in facilities. */
     public LobbyPlan withAdditions(List<Trigger> moreTriggers, List<Model> moreModels) {
         var t = new ArrayList<>(triggers); t.addAll(moreTriggers);
         var m = new ArrayList<>(models); m.addAll(moreModels);
-        return new LobbyPlan(bounds, t, m, points, zones, altarLights, texts, seats);
+        return new LobbyPlan(bounds, t, m, points, zones, altarLights, texts, seats, archiveRanks);
     }
     /** This plan with {@code f}'s seats replaced. */
     public LobbyPlan withSeats(LobbyFunction f, List<Seat> replaced) {
         var s = new EnumMap<LobbyFunction, List<Seat>>(LobbyFunction.class);
         s.putAll(seats);
         s.put(f, replaced);
-        return new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, s);
+        return new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, s, archiveRanks);
     }
 
     private static <T> Map<LobbyFunction, List<T>> byFunction(Map<LobbyFunction, List<T>> source, Binding binding, String what) {

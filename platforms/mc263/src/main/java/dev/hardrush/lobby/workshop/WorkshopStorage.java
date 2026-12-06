@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import dev.hardrush.core.lobby.workshop.DraftCredits;
 import dev.hardrush.lobby.pack.LobbyPlanJson;
 import dev.hardrush.lobby.pack.LobbyStorage;
 import dev.hardrush.lobby.pack.PackException;
@@ -137,6 +138,8 @@ public final class WorkshopStorage {
             entry.add(draft.entry().x()); entry.add(draft.entry().y()); entry.add(draft.entry().z()); entry.add(draft.entry().yaw());
             json.add("entry", entry);
         }
+        json.add("credits", creditsToJson(draft.credits()));
+        json.addProperty("new_lobby", draft.newLobby());
         json.addProperty("state", draft.state().name());
         LobbyPlanJson.lookToJson(draft.look(), json);
         return json;
@@ -154,6 +157,7 @@ public final class WorkshopStorage {
             JsonElement bottom = json.get("bottom_y");
             JsonElement entryJson = json.get("entry");
             JsonElement packId = json.get("pack_id");
+            JsonElement newLobby = json.get("new_lobby");
             dev.hardrush.core.lobby.plan.Point entry = null;
             if (entryJson != null && !entryJson.isJsonNull()) {
                 var a = entryJson.getAsJsonArray();
@@ -165,9 +169,34 @@ public final class WorkshopStorage {
                     participants, json.get("published_version").getAsInt(),
                     packId == null || packId.isJsonNull() ? null : packId.getAsString(), center.get(0).getAsInt(), center.get(1).getAsInt(),
                     json.get("border_diameter").getAsInt(), bottom == null || bottom.isJsonNull() ? null : bottom.getAsInt(), entry,
+                    creditsFromJson(json.get("credits")), newLobby != null && !newLobby.isJsonNull() && newLobby.getAsBoolean(),
                     Draft.State.valueOf(json.get("state").getAsString()), LobbyPlanJson.lookFromJson(json));
         } catch (RuntimeException malformed) {
             throw new PackException("draft.json 格式错误：" + malformed.getMessage());
         }
+    }
+
+    /** Never-edited credits are JSON null; edited ones keep their lines and who the editor saw. */
+    private static JsonElement creditsToJson(DraftCredits credits) {
+        if (credits.lines() == null) return JsonNull.INSTANCE;
+        var json = new JsonObject();
+        var lines = new JsonArray();
+        credits.lines().forEach(lines::add);
+        json.add("lines", lines);
+        var known = new JsonArray();
+        credits.known().stream().map(UUID::toString).sorted().forEach(known::add);
+        json.add("known", known);
+        return json;
+    }
+
+    /** Absent (drafts from before credits) or null is {@link DraftCredits#FOLLOW}. */
+    private static DraftCredits creditsFromJson(JsonElement element) {
+        if (element == null || element.isJsonNull()) return DraftCredits.FOLLOW;
+        var json = element.getAsJsonObject();
+        var lines = new ArrayList<String>();
+        for (var line : json.getAsJsonArray("lines")) lines.add(line.getAsString());
+        var known = new ArrayList<UUID>();
+        for (var id : json.getAsJsonArray("known")) known.add(UUID.fromString(id.getAsString()));
+        return new DraftCredits(lines, Set.copyOf(known));
     }
 }

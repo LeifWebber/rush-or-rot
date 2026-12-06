@@ -90,7 +90,8 @@ final class WorkshopToolSteps {
 
     private static final class State {
         PackBiomes farBiomes;
-        String firstTarget;
+        /** The seats-only camp's pack: draft1's first publish, under a new id at v1. */
+        Path seatsOnly;
         WorkshopGameTest.Body before;
         BlockPos oldLectern;
         final List<Object[]> assembly = new ArrayList<>();
@@ -103,10 +104,9 @@ final class WorkshopToolSteps {
         net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot;
         Path pack;
         LobbyPlan far;
-        /** The library before the failing publish; the first published pack; the id "publish as a new lobby" offered. */
+        /** The library before the failing publish; the published camp. */
         Set<String> library;
         Path first;
-        String newId;
         /** Issue 151: the four pictures hung in the far draft; every map id seen so far; the two installs of its pack. */
         final List<byte[]> pictures = new ArrayList<>();
         final Set<Integer> mapIds = new java.util.HashSet<>();
@@ -264,6 +264,32 @@ final class WorkshopToolSteps {
                     checkNot(test, s.volume.entityTags().stream().anyMatch(t -> t.startsWith(MarkerTags.MATERIAL)), "…and drops it again: " + s.volume.entityTags());
                     emptyBoxIsReportedAtItsMarker(test, f);
                     f.a.player.getInventory().setItem(0, ItemStack.EMPTY);
+                    // Design 4.6: sneaking turns an archive stand's rank, skipping the ranks the draft's other stands hold.
+                    var archive = new ArrayList<ArmorStand>();
+                    for (int dx : new int[] {-2, 0, 2})
+                        archive.add(MarkerStands.spawn(draft(f, "draft1"), MarkerSpec.simple(LobbyFunction.ARCHIVE_SLOT, Binding.POINT),
+                                SITE.getX() + dx + .5, SITE.getY() + 1, SITE.getZ() + 1.5, 180));
+                    var west = archive.get(0);
+                    var middle = archive.get(1);
+                    f.a.player.setShiftKeyDown(true);
+                    interact(f, west);
+                    check(test, west.entityTags().contains("hardrush.rank.1"), "The first sneak-click gives the first place: " + west.entityTags());
+                    check(test, "【档案展位】第 1 名".equals(west.getCustomName().getString()) && west.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).is(Items.GOLD_BLOCK),
+                            "…which its name and gold head show: " + west.getCustomName().getString());
+                    interact(f, middle);
+                    check(test, middle.entityTags().contains("hardrush.rank.2"), "The first place is taken, so the next stand gets the second: " + middle.entityTags());
+                    interact(f, west);
+                    check(test, west.entityTags().contains("hardrush.rank.3") && west.entityTags().stream().filter(t -> t.startsWith(MarkerTags.RANK)).count() == 1,
+                            "Turning on skips the taken second place: " + west.entityTags());
+                    f.a.player.setShiftKeyDown(false);
+                    interact(f, west);
+                    check(test, west.entityTags().contains("hardrush.rank.3"), "A plain click only describes the stand");
+                    var plan = MarkerScan.preview(draft(f, "draft1"), new Box(cell(SITE.offset(-8, -8, -8)), cell(SITE.offset(8, 8, 8))), 256).plan();
+                    test.assertValueEqual(plan.archiveRanks().size(), 2, "The scan reads both ranks");
+                    var order = plan.archiveStands().stream().map(p -> p.x()).toList();
+                    test.assertValueEqual(order, List.of(SITE.getX() + 2.5, SITE.getX() + .5, SITE.getX() - 1.5),
+                            "The unranked stand fills the free first place, the ranked ones keep theirs");
+                    archive.forEach(Entity::discard);
                     // Issue #162: the wand binds a block as a flood zone of any function that takes zones.
                     f.a.player.getInventory().setSelectedSlot(Toolkit.WAND_SLOT);
                     useOn(f, SITE.offset(-2, 0, -2));
@@ -344,13 +370,19 @@ final class WorkshopToolSteps {
                     check(test, workshop(f).publish(f.a.player, "draft1").isPresent(), "Builders who are no workshop administrators cannot publish");
                     op(f, f.a, PermissionLevel.OWNERS);
                     s.library = library(f);
+                    // The draft was made from the current lobby, the camp the mod ships: its id stays the mod's, so
+                    // the draft starts a lobby of its own rather than every server's default-v<n+1> (#147).
+                    var lobby = LobbyWorld.open(f.server).installation().orElseThrow().pack();
+                    check(test, dev.hardrush.lobby.pack.BundledPacks.ships(lobby.id()), "The installed camp is the mod's: " + lobby.id());
+                    check(test, workshop(f).draft("draft1").orElseThrow().packId() == null, "A draft from the mod's camp continues no pack");
+                    check(test, workshop(f).nextPublishFile("draft1").isEmpty(), "…so its first publish makes up a new id");
+                    check(test, workshop(f).setNewLobby(f.a.player, "draft1", true).isPresent(), "…and there is nothing to switch to a new lobby");
                     check(test, workshop(f).publish(f.a.player, "draft1").isEmpty(), "Publishing starts");
                 })
                 .thenWaitUntil(() -> f.await(state(f, "draft1").startsWith("FAILED"), "Publishing without an assembly zone fails"))
                 .thenExecute(() -> {
                     check(test, state(f, "draft1").contains("集结区"), "The missing assembly is named: " + state(f, "draft1"));
                     test.assertValueEqual(library(f), s.library, "Nothing was written");
-                    workshop(f).dismissPublish("draft1");
                     // Issue #160: seats alone make an assembly. Two beds, a cushion and a boat on a floor of their own.
                     var level = draft(f, "draft1");
                     for (int x = -1; x <= 7; x++) for (int z = -2; z <= 2; z++) {
@@ -400,10 +432,17 @@ final class WorkshopToolSteps {
                             "…that tells how many it seats: " + problems);
                     check(test, workshop(f).publish(f.a.player, "draft1").isEmpty(), "Publishing the seats-only camp starts");
                 })
-                .thenWaitUntil(() -> f.await(state(f, "draft1").startsWith("CONFIRM") || state(f, "draft1").startsWith("FAILED"), "The seats-only camp is packed"))
+                .thenWaitUntil(() -> f.await(state(f, "draft1").startsWith("DONE") || state(f, "draft1").startsWith("FAILED"), "The seats-only camp is published"))
                 .thenExecute(() -> {
-                    check(test, state(f, "draft1").startsWith("CONFIRM"), "A camp whose assembly is seats alone is publishable: " + state(f, "draft1"));
-                    workshop(f).dismissPublish("draft1");
+                    check(test, state(f, "draft1").startsWith("DONE"), "A camp whose assembly is seats alone is publishable: " + state(f, "draft1"));
+                    // Publishing writes at once: no confirmation in between.
+                    s.seatsOnly = workshop(f).publishedFile("draft1").orElseThrow();
+                    var lobby = LobbyWorld.open(f.server).installation().orElseThrow().pack();
+                    var name = s.seatsOnly.getFileName().toString();
+                    check(test, name.matches("[a-z0-9-]+-[0-9a-f]{4}-v1\\.hrlobby") && !name.startsWith(lobby.id() + "-v"), "A new id from version 1: " + name);
+                    var published = workshop(f).draft("draft1").orElseThrow();
+                    test.assertValueEqual(published.packId() + "-v" + published.publishedVersion() + ".hrlobby", name, "draft.json records the pack and its version");
+                    test.assertValueEqual(workshop(f).nextPublishFile("draft1").orElse(""), published.packId() + "-v2.hrlobby", "The next publish continues it");
                     f.a.player.getInventory().setSelectedSlot(0);
                     var level = draft(f, "draft1");
                     for (var a : s.assembly) {
@@ -426,28 +465,18 @@ final class WorkshopToolSteps {
                     checkNot(test, old.isEmpty(), "The old lectern has its rules marker");
                     for (var marker : old) f.a.player.attack(marker);
                     check(test, old.stream().allMatch(Entity::isRemoved), "A creative hit removes the marker");
+                    lookThroughMenu(test, f);
                     check(test, workshop(f).publish(f.a.player, "draft1").isEmpty(), "Publishing starts again");
                 })
-                .thenWaitUntil(() -> f.await(state(f, "draft1").startsWith("CONFIRM"), "Publishing waits for the authors"))
+                .thenWaitUntil(() -> f.await(state(f, "draft1").startsWith("DONE") || state(f, "draft1").startsWith("FAILED"), "Published"))
                 .thenExecute(() -> {
-                    // The draft was made from the current lobby, the camp the mod ships: its id stays the mod's, so
-                    // the draft starts a lobby of its own rather than every server's default-v<n+1> (#147).
-                    var lobby = LobbyWorld.open(f.server).installation().orElseThrow().pack();
-                    check(test, dev.hardrush.lobby.pack.BundledPacks.ships(lobby.id()), "The installed camp is the mod's: " + lobby.id());
-                    s.firstTarget = workshop(f).publishTarget("draft1").orElse("");
-                    check(test, s.firstTarget.matches("[a-z0-9-]+-[0-9a-f]{4}-v1\\.hrlobby") && !s.firstTarget.startsWith(lobby.id() + "-v"),
-                            "A new id from version 1 is offered: " + s.firstTarget);
-                    lookThroughMenu(test, f);
-                    check(test, workshop(f).confirmPublish(f.a.player, "draft1").isEmpty(), "Confirmed");
-                })
-                .thenWaitUntil(() -> f.await(state(f, "draft1").startsWith("DONE"), "Published"))
-                .thenExecute(() -> {
-                    var lobby = LobbyWorld.open(f.server).installation().orElseThrow().pack();
+                    check(test, state(f, "draft1").startsWith("DONE"), "The camp is published again: " + state(f, "draft1"));
                     s.first = workshop(f).publishedFile("draft1").orElseThrow();
                     var added = new java.util.HashSet<>(library(f));
                     added.removeAll(s.library);
-                    test.assertValueEqual(added, Set.of(s.first.getFileName().toString()), "One pack written");
-                    test.assertValueEqual(s.first.getFileName().toString(), s.firstTarget, "Written under the name the confirmation showed");
+                    test.assertValueEqual(added, Set.of(s.seatsOnly.getFileName().toString(), s.first.getFileName().toString()), "One pack written each time");
+                    var seatsId = s.seatsOnly.getFileName().toString().substring(0, s.seatsOnly.getFileName().toString().lastIndexOf("-v"));
+                    test.assertValueEqual(s.first.getFileName().toString(), seatsId + "-v2.hrlobby", "The second publish is the new lobby's next version");
                     var contents = read(s.first);
                     var rules = contents.plan().triggers(LobbyFunction.RULES).stream().map(t -> t.block()).toList();
                     check(test, rules.contains(new Cell(NEW_LECTERN.getX(), NEW_LECTERN.getY(), NEW_LECTERN.getZ())), "The new lectern is a rules trigger: " + rules);
@@ -463,9 +492,8 @@ final class WorkshopToolSteps {
                     check(test, contents.manifest().authors().contains(f.a.player.getScoreboardName()), "The builder is an author");
                     test.assertValueEqual(contents.manifest().look(), LOOK, "The pack carries the icon, shimmer and description set on the draft's page");
                     var published = workshop(f).draft("draft1").orElseThrow();
-                    test.assertValueEqual(published.packId() + "-v" + published.publishedVersion() + ".hrlobby", s.firstTarget,
+                    test.assertValueEqual(published.packId() + "-v" + published.publishedVersion() + ".hrlobby", s.first.getFileName().toString(),
                             "draft.json records the pack and its version");
-                    workshop(f).dismissPublish("draft1");
                     // Content a save brings along: deep ground below the bottom height and a far building outside the range.
                     var level = draft(f, "draft1");
                     level.setBlockAndUpdate(new BlockPos(0, 40, 0), Blocks.STONE.defaultBlockState());
@@ -511,13 +539,9 @@ final class WorkshopToolSteps {
                     var clearing = workshop(f).clearMobs(f.a.player, n -> {});
                     check(test, clearing.filter(r -> r.contains("正在发布")).isPresent(), "Clearing mobs waits for the publish: " + clearing);
                 })
-                .thenWaitUntil(() -> f.await(state(f, "draft3").startsWith("CONFIRM") || state(f, "draft3").startsWith("FAILED"), "The save is packed"))
+                .thenWaitUntil(() -> f.await(state(f, "draft3").startsWith("DONE") || state(f, "draft3").startsWith("FAILED"), "The save is published"))
                 .thenExecute(() -> {
-                    check(test, state(f, "draft3").startsWith("CONFIRM"), "The imported camp is publishable: " + state(f, "draft3"));
-                    workshop(f).confirmPublish(f.a.player, "draft3");
-                })
-                .thenWaitUntil(() -> f.await(state(f, "draft3").startsWith("DONE"), "The save is published"))
-                .thenExecute(() -> {
+                    check(test, state(f, "draft3").startsWith("DONE"), "The imported camp is publishable: " + state(f, "draft3"));
                     // A save brings no pack id: the first publish makes one up from the draft's name (#147).
                     var file = workshop(f).publishedFile("draft3").orElseThrow();
                     check(test, file.getFileName().toString().matches("camp-save-[0-9a-f]{4}-v1\\.hrlobby"), "A new id from the name: " + file.getFileName());
@@ -542,7 +566,6 @@ final class WorkshopToolSteps {
                     }
                     check(test, lectern, "The camp inside the range is in the pack");
                     check(test, floor, "The floor the bottom height was set on is in the pack");
-                    workshop(f).dismissPublish("draft3");
                     workshop(f).leave(f.a.player, null);
                     // Design 19.2: a building file becomes a draft centred on the origin at Y 64.
                     var sample = SampleFiles.schemV2();
@@ -571,7 +594,8 @@ final class WorkshopToolSteps {
                     s.far = shift(first.plan(), bounds);
                     var tiles = new java.util.HashMap<dev.hardrush.lobby.pack.TileKey, net.minecraft.nbt.CompoundTag>();
                     first.tiles().forEach((k, t) -> tiles.put(new dev.hardrush.lobby.pack.TileKey(k.x() + FAR_TILES, k.y(), k.z()), t));
-                    var manifest = new PackManifest(m.format(), "far", "远处的营地", m.authors(), 1, m.created(), m.modVersion(), m.dataVersion(), bounds, m.look());
+                    // Its author built nothing here; it keeps the camp's icon and says what it is.
+                    var manifest = new PackManifest(m.format(), "far", "远处的营地", FAR_AUTHORS, 1, m.created(), m.modVersion(), m.dataVersion(), bounds, FAR_LOOK);
                     // …at midnight on the moon's second day, in a thunderstorm, snowy plains but for one cell of cherry
                     // grove at the bottom corner (issue 146).
                     int cellX = (bounds.min().x() >> 4) * 4, cellZ = (bounds.min().z() >> 4) * 4;
@@ -588,14 +612,17 @@ final class WorkshopToolSteps {
                 .thenWaitUntil(() -> f.await(listed(f, "far-v1.hrlobby"), "The library lists the far pack"))
                 .thenExecute(() -> {
                     op(f, f.a, PermissionLevel.OWNERS);
-                    check(test, workshop(f).create(f.a.player, new Workshop.Seed.Pack("far-v1.hrlobby")).isEmpty(), "A draft from the far pack starts");
+                    check(test, workshop(f).create(f.a.player, new Workshop.Seed.Pack("far-v1.hrlobby", false)).isEmpty(), "A revision of the far pack starts");
                     test.assertValueEqual(workshop(f).draft("draft5").orElseThrow().name(), "远处的营地", "The draft is named after the pack, not its file");
                 })
                 .thenWaitUntil(() -> f.await(ready(f, "draft5"), "The far pack is a draft"))
                 .thenExecute(() -> {
                     var draft = workshop(f).draft("draft5").orElseThrow();
-                    test.assertValueEqual(draft.packId() + " v" + draft.publishedVersion(), "far v1", "A draft from a library pack continues it");
-                    test.assertValueEqual(draft.look(), LOOK, "…with its icon, shimmer and description");
+                    test.assertValueEqual(draft.packId() + " v" + draft.publishedVersion(), "far v1", "A revision of a library pack continues it");
+                    test.assertValueEqual(draft.name(), "远处的营地", "…still named as the pack once read");
+                    check(test, !draft.newLobby(), "…as its next version");
+                    test.assertValueEqual(draft.credits().lines(), FAR_AUTHORS, "…crediting the pack's authors first");
+                    test.assertValueEqual(draft.look(), FAR_LOOK, "…with its icon, shimmer and description");
                     var bounds = s.far.bounds();
                     var range = draft.range(bounds.min().y(), bounds.max().y());
                     check(test, range.contains(bounds.min()) && range.contains(bounds.max()),
@@ -615,15 +642,16 @@ final class WorkshopToolSteps {
                     hangMaps(test, f, s, (LobbyLevel) draft(f, "draft5"));
                     check(test, workshop(f).publish(f.a.player, "draft5").isEmpty(), "Publishing the far draft starts");
                 })
-                .thenWaitUntil(() -> f.await(state(f, "draft5").startsWith("CONFIRM") || state(f, "draft5").startsWith("FAILED"), "The far draft is packed"))
+                .thenWaitUntil(() -> f.await(state(f, "draft5").startsWith("DONE") || state(f, "draft5").startsWith("FAILED"), "The far draft is published"))
                 .thenExecute(() -> {
-                    check(test, state(f, "draft5").startsWith("CONFIRM"), "The far draft is publishable: " + state(f, "draft5"));
-                    workshop(f).confirmPublish(f.a.player, "draft5");
-                })
-                .thenWaitUntil(() -> f.await(state(f, "draft5").startsWith("DONE"), "The far draft is published"))
-                .thenExecute(() -> {
+                    check(test, state(f, "draft5").startsWith("DONE"), "The far draft is publishable: " + state(f, "draft5"));
                     var file = workshop(f).publishedFile("draft5").orElseThrow();
                     test.assertValueEqual(file.getFileName().toString(), "far-v2.hrlobby", "The library pack's next version");
+                    // The authors are the draft's credits, a name that never built in it included; the description goes along.
+                    var draft = workshop(f).draft("draft5").orElseThrow();
+                    test.assertValueEqual(read(file).manifest().authors(), draft.authors(), "The pack credits the draft's authors");
+                    check(test, read(file).manifest().authors().containsAll(FAR_AUTHORS), "…the original author first among them: " + read(file).manifest().authors());
+                    test.assertValueEqual(read(file).manifest().look(), FAR_LOOK, "The pack carries the draft's icon, shimmer and description");
                     test.assertValueEqual(read(file).plan(), s.far, "Republishing keeps the far lobby's plan");
                     test.assertValueEqual(read(file).environment(), FAR_ENVIRONMENT, "…its time and weather");
                     test.assertValueEqual(read(file).biomes(), s.farBiomes, "…and its biomes");
@@ -639,34 +667,33 @@ final class WorkshopToolSteps {
                     framed.sort(null);
                     test.assertValueEqual(framed, List.of(0, 0, 1, 2, 3), "The pack's frames name pictures by index, never by this server's map ids");
                     s.pack = file;
-                    workshop(f).dismissPublish("draft5");
                 })
                 .thenWaitUntil(() -> f.await(listed(f, "far-v2.hrlobby"), "The library lists the far pack's second version"))
                 .thenExecute(() -> {
                     libraryOnNewDraftPage(test, f);
-                    check(test, workshop(f).publish(f.a.player, "draft5").isEmpty(), "Publishing the far draft again starts");
+                    test.assertValueEqual(workshop(f).nextPublishFile("draft5").orElse(""), "far-v3.hrlobby", "Continuing is the default");
+                    // The draft page's switch: the next publish starts a new lobby with a new id from v1.
+                    check(test, workshop(f).setNewLobby(f.b.player, "draft5", true).filter(r -> r.contains("管理员")).isPresent(),
+                            "Only workshop administrators switch to a new lobby");
+                    check(test, !workshop(f).draft("draft5").orElseThrow().newLobby(), "…a refusal changes nothing");
+                    check(test, workshop(f).setNewLobby(f.a.player, "draft5", true).isEmpty(), "Switched to a new lobby");
+                    check(test, workshop(f).nextPublishFile("draft5").isEmpty(), "A new lobby's file is made up when it is written");
+                    check(test, workshop(f).setNewLobby(f.a.player, "draft5", false).isEmpty(), "Switched back");
+                    test.assertValueEqual(workshop(f).nextPublishFile("draft5").orElse(""), "far-v3.hrlobby", "Switching back continues the pack");
+                    check(test, workshop(f).setNewLobby(f.a.player, "draft5", true).isEmpty(), "Switched to a new lobby again");
+                    check(test, workshop(f).publish(f.a.player, "draft5").isEmpty(), "Publishing the far draft as a new lobby starts");
+                    check(test, workshop(f).setNewLobby(f.a.player, "draft5", false).filter(r -> r.contains("正在发布")).isPresent(),
+                            "The switch waits while publishing");
                 })
-                .thenWaitUntil(() -> f.await(state(f, "draft5").startsWith("CONFIRM") || state(f, "draft5").startsWith("FAILED"), "The far draft is packed again"))
+                .thenWaitUntil(() -> f.await(state(f, "draft5").startsWith("DONE") || state(f, "draft5").startsWith("FAILED"), "The far draft is published as a new lobby"))
                 .thenExecute(() -> {
-                    check(test, state(f, "draft5").startsWith("CONFIRM"), "The far draft is publishable again: " + state(f, "draft5"));
-                    test.assertValueEqual(workshop(f).publishTarget("draft5").orElse(""), "far-v3.hrlobby", "Continuing is the default");
-                    // The confirm page's switch: a new lobby with a new id from v1, the same id however often it is flipped.
-                    workshop(f).togglePublishAsNew(f.a.player, "draft5");
-                    s.newId = workshop(f).publishTarget("draft5").orElse("");
-                    // The draft is named after the pack (远处的营地), which has no letters for an id: the stand-in "lobby" takes them.
-                    check(test, s.newId.matches("lobby-[0-9a-f]{4}-v1\\.hrlobby"), "A new lobby gets a new id: " + s.newId);
-                    workshop(f).togglePublishAsNew(f.a.player, "draft5");
-                    test.assertValueEqual(workshop(f).publishTarget("draft5").orElse(""), "far-v3.hrlobby", "Flipping back continues the pack");
-                    workshop(f).togglePublishAsNew(f.a.player, "draft5");
-                    test.assertValueEqual(workshop(f).publishTarget("draft5").orElse(""), s.newId, "The new id is made up once");
-                    workshop(f).confirmPublish(f.a.player, "draft5");
-                })
-                .thenWaitUntil(() -> f.await(state(f, "draft5").startsWith("DONE"), "The far draft is published as a new lobby"))
-                .thenExecute(() -> {
-                    test.assertValueEqual(workshop(f).publishedFile("draft5").orElseThrow().getFileName().toString(), s.newId, "Written under the new id");
+                    check(test, state(f, "draft5").startsWith("DONE"), "The far draft is publishable again: " + state(f, "draft5"));
+                    var newFile = workshop(f).publishedFile("draft5").orElseThrow().getFileName().toString();
+                    // The id is made up from the name, 远处的营地, which spells as nothing but the fallback.
+                    check(test, newFile.matches("lobby-[0-9a-f]{4}-v1\\.hrlobby"), "A new lobby gets a new id from v1: " + newFile);
                     var draft = workshop(f).draft("draft5").orElseThrow();
-                    test.assertValueEqual(draft.packId() + "-v" + draft.publishedVersion() + ".hrlobby", s.newId, "The draft continues the new lobby");
-                    workshop(f).dismissPublish("draft5");
+                    test.assertValueEqual(draft.packId() + "-v" + draft.publishedVersion() + ".hrlobby", newFile, "The draft continues the new lobby");
+                    check(test, !draft.newLobby(), "…as its next version from now on");
                     // Issue 151: the pack with the pictures, installed twice side by side and made into a draft.
                     for (int i = 0; i < 2; i++) {
                         Path directory;
@@ -681,7 +708,8 @@ final class WorkshopToolSteps {
                     }
                     var before = new java.util.HashSet<String>();
                     for (var d : workshop(f).drafts()) before.add(d.id());
-                    check(test, workshop(f).create(f.a.player, new Workshop.Seed.Pack(s.pack.getFileName().toString())).isEmpty(), "A draft from the pack with pictures starts");
+                    check(test, workshop(f).create(f.a.player, new Workshop.Seed.Pack(s.pack.getFileName().toString(), true)).isEmpty(),
+                            "A new lobby built on the pack with pictures starts");
                     for (var d : workshop(f).drafts()) if (!before.contains(d.id())) s.fromMaps = d.id();
                     op(f, f.a, PermissionLevel.GAMEMASTERS);
                 })
@@ -693,6 +721,13 @@ final class WorkshopToolSteps {
                     f.await(s.installed.get(0) != null && s.installed.get(1) != null && ready(f, s.fromMaps), "The pack with pictures is installed twice and a draft");
                 })
                 .thenExecute(() -> {
+                    // Built on a pack, not a revision of it: it may still switch to continuing, but credits only its builders.
+                    var blueprint = workshop(f).draft(s.fromMaps).orElseThrow();
+                    test.assertValueEqual(blueprint.packId() + " v" + blueprint.publishedVersion(), "far v2", "A new lobby built on a pack knows the pack");
+                    test.assertValueEqual(blueprint.name(), "远处的营地", "…and is named as the pack");
+                    check(test, blueprint.newLobby() && blueprint.continuedPackId() == null, "…and starts a new id with its first publish");
+                    check(test, blueprint.credits().lines() == null && blueprint.authors().isEmpty(), "…crediting nobody but its builders: " + blueprint.authors());
+                    test.assertValueEqual(blueprint.look(), FAR_LOOK, "…and keeps the pack's icon, shimmer and description");
                     for (var outcome : s.installed) {
                         if (!(outcome instanceof LobbyInstall.Outcome.Installed done)) throw new AssertionError("The pack with pictures installs: " + outcome);
                         var level = done.handle().asLevel();
@@ -839,6 +874,8 @@ final class WorkshopToolSteps {
                 seats);
     }
 
+    private static final List<String> FAR_AUTHORS = List.of("远方的作者");
+    private static final String FAR_DESCRIPTION = "远处的营地\n第二行简介";
     private static final PackEnvironment FAR_ENVIRONMENT = new PackEnvironment(24000 + 18000, false, PackEnvironment.Weather.THUNDER, false);
     /** The biome id of a biome cell (4×4×4 blocks), by absolute cell coordinates. */
     private static String biome(net.minecraft.world.level.chunk.ChunkAccess chunk, int cellX, int cellY, int cellZ) {
@@ -913,6 +950,8 @@ final class WorkshopToolSteps {
     /** What draft1 is given on its page, and every pack made from it carries. */
     private static final dev.hardrush.core.lobby.plan.PackLook LOOK =
             new dev.hardrush.core.lobby.plan.PackLook("minecraft:cherry_sapling", true, "云海之上的营地");
+    /** The far pack's look: draft1's icon and shimmer, its own description. */
+    private static final dev.hardrush.core.lobby.plan.PackLook FAR_LOOK = LOOK.withDescription(FAR_DESCRIPTION);
 
     private static boolean listed(HumanEntryGameTest.Fixture f, String fileName) {
         return dev.hardrush.lobby.pack.LobbyAdmin.library(f.server).packs().stream()
@@ -920,15 +959,16 @@ final class WorkshopToolSteps {
     }
 
     /**
-     * Draft1's look set the way a builder does on its page: a click on an item in the own inventory makes it the
-     * icon (and the item stays), the shimmer button flips, the description goes through the anvil.
+     * Draft1's look set the way a builder does: on its page a click on an item in the own inventory makes it the
+     * icon (and the item stays) and the shimmer button flips; the description is written in the publish book, which
+     * the page has no button for. A must be building in draft1 as a workshop administrator.
      */
     private static void lookThroughMenu(GameTestHelper test, HumanEntryGameTest.Fixture f) {
         var player = f.a.player;
         workshop(f).openMenu(player);
         click(test, f, workshop(f).draft("draft1").orElseThrow().name());
-        check(test, labels(player).contains("图标") && labels(player).contains("图标光效：关") && labels(player).contains("简介：未填写"),
-                "The draft's page offers icon, shimmer and description: " + labels(player));
+        check(test, labels(player).contains("图标") && labels(player).contains("图标光效：关"), "The draft's page offers icon and shimmer: " + labels(player));
+        checkNot(test, labels(player).stream().anyMatch(l -> l.startsWith("简介")), "…but no description button: " + labels(player));
         var inventory = player.getInventory();
         int free = -1;
         for (int i = 9; i < 36 && free < 0; i++) if (inventory.getItem(i).isEmpty()) free = i;
@@ -944,13 +984,10 @@ final class WorkshopToolSteps {
         click(test, f, "图标光效：关");
         check(test, workshop(f).draft("draft1").orElseThrow().look().glint(), "The shimmer button turns it on");
         check(test, labels(player).contains("图标光效：开"), "…and says so");
-        click(test, f, "简介：未填写");
-        check(test, player.containerMenu instanceof dev.hardrush.lobby.AnvilPrompt, "The description button opens an anvil");
-        player.connection.handleRenameItem(new net.minecraft.network.protocol.game.ServerboundRenameItemPacket(" " + LOOK.description() + " "));
-        player.containerMenu.clicked(net.minecraft.world.inventory.AnvilMenu.RESULT_SLOT, 0, ContainerInput.PICKUP, player);
-        test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look(), LOOK, "Taking the result sets the description");
-        check(test, ButtonMenu.isMenu(player) && labels(player).contains("简介"), "…and comes back to the draft's page");
         player.closeContainer();
+        var draft = workshop(f).draft("draft1").orElseThrow();
+        workshop(f).editPublishBook(player, dev.hardrush.core.lobby.workshop.PublishBookText.pages("", draft.authors(), LOOK.description()));
+        test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look(), LOOK, "Closing the publish book sets the description beside icon and shimmer");
     }
 
     /** The new-draft page lists each pack under its own name and icon, an older version after its newest, greyed. */
@@ -968,7 +1005,8 @@ final class WorkshopToolSteps {
             check(test, newest.hasFoil() && !older.hasFoil(), "Only the newest shimmers");
             check(test, older.getHoverName().getStyle().getColor() != null, "The older one's name is grey");
             var lore = newest.get(DataComponents.LORE);
-            check(test, lore != null && lore.lines().getFirst().getString().equals(LOOK.description()), "The description leads the lore: " + lore);
+            // Only the description's first line, as a list shows it.
+            check(test, lore != null && lore.lines().getFirst().getString().equals("远处的营地"), "The description's first line leads the lore: " + lore);
         }
         check(test, labels.stream().noneMatch(l -> l.endsWith(".hrlobby")), "No pack is listed by its file name: " + labels);
         player.closeContainer();

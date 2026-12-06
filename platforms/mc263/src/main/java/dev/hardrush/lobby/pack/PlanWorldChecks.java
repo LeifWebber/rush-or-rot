@@ -118,7 +118,7 @@ public final class PlanWorldChecks {
         for (var entity : candidates)
             if (!planned.contains(entity) && entity.entityTags().stream().anyMatch(MarkerTags::ours)) strip(entity).ifPresent(warnings::add);
         if (!dropped) return new Reconciled(plan, warnings);
-        return new Reconciled(new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), texts, seats), warnings);
+        return new Reconciled(new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), texts, seats, plan.archiveRanks()), warnings);
     }
     /**
      * The nearest entity at {@code at} bound to {@code f} as {@code binding}, as {@link EntityBindings#bound} reads it, that
