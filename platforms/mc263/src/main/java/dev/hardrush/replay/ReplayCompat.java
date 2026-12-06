@@ -34,8 +34,9 @@ import org.slf4j.LoggerFactory;
  * the recorder builds itself (the player's rejoin, nearby entities' pairing data), and the replay viewer rebuilds the
  * scene from it whenever the timeline jumps. So every packet a player recorder writes is shown to its player here
  * first, exactly as {@code DisguiseConnectionMixin} shows the live ones (issue #153), and every snapshot ends with what
- * its player's client is shown that no packet of the server's own state carries (the camp's honour teams). The filmed player itself is
- * written as its own client shows it, in the skin of its monster form (issue #154). On top of that, and never shown to a
+ * its player's client is shown that no packet of the server's own state carries (packet-only entities and teams:
+ * {@link ObserverView#restatement}). The filmed player itself is written as its own client shows it, in the skin of its
+ * monster form (issue #154). On top of that, and never shown to a
  * client, a player disguised as a monster carries their name above its head in the footage (issue #155). The round's
  * moments are marked on the recordings' timelines ({@link ReplayTimeline}, issue #156).
  *
@@ -88,13 +89,16 @@ public final class ReplayCompat {
 
     /**
      * Ends a player recorder's snapshot with what its player's client is shown beyond the server's state
-     * ({@link ObserverView#restatement}): the camp's honour teams, which the snapshot's rejoin cannot send, as it lists
-     * the server's own teams only, and whose names the rejoin's team packets lose for this player ({@link #recorded}).
-     * Without this, a viewer jumping into a chunk would see the honoured names in no team at all. Coming last, they also
-     * win over any team the snapshot put the same name in, as a client moves a name to the team it is added to last.
-     * Off the server thread nothing is added: there the camp's bookkeeping is not safe to read.
+     * ({@link ObserverView#restatement}): entities and teams that exist in packets only, which the snapshot's rejoin and
+     * entity pairing cannot send, as they list the server's own teams and tracked entities only. These are the floor
+     * totems' glow team, the camp's courtyard models and podium with their gold teams, and the camp's honour teams, whose
+     * names the rejoin's team packets lose for this player ({@link #recorded}). Without this, a viewer jumping into a
+     * chunk would see no courtyard models or podium, no gold outline on floor totems, and the honoured names in no team
+     * at all. Coming last, the honour teams also win over any team the snapshot put the same name in, as a client moves
+     * a name to the team it is added to last. Off the server thread nothing is added: there the owners' bookkeeping is
+     * not safe to read.
      *
-     * <p>Never throws: a failure only leaves the honours out of this snapshot, and is logged.
+     * <p>Never throws: a failure only leaves these packets out of this snapshot, and is logged.
      */
     private static void completeSnapshot(ReplayPlayerRecorderSnapshotEvent event) {
         try {
@@ -103,7 +107,7 @@ public final class ReplayCompat {
             if (owner == null) return;
             for (var packet : ObserverView.restatement(owner)) recorder.record(packet);
         } catch (RuntimeException | LinkageError failure) {
-            failed("录像快照中的营地荣誉队伍", failure);
+            failed("录像快照中仅存在于数据包的实体和队伍", failure);
         }
     }
 

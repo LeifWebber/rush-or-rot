@@ -2,7 +2,10 @@ package dev.hardrush.view;
 
 import dev.hardrush.disguise.MonsterDisguise;
 import dev.hardrush.lobby.CampHonourDisplay;
+import dev.hardrush.lobby.LobbyInteractions;
 import dev.hardrush.monster.MonsterBowDisplay;
+import dev.hardrush.revival.TotemDrops;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.server.level.ServerPlayer;
@@ -32,11 +35,21 @@ public final class ObserverView {
 
     /**
      * What {@code observer}'s client is shown beyond any packet of the shared world, as packets that tell a client
-     * that has only the server's own state the same: the camp's packet-only honour teams. A server-side replay's
-     * snapshot rebuilds a client from the server's state alone, each packet passed through {@link #rewrite}, and adds
-     * these after it. Server thread; it only reads, and sends nothing.
+     * that has only the server's own state the same: the floor totems' glow team, the camp's courtyard models and
+     * podium (entities and teams that exist in packets only) and its honour teams. A server-side replay's snapshot
+     * rebuilds a client from the server's state alone, each packet passed through {@link #rewrite}, and adds these
+     * after it. Each part stands alone: the entities have IDs of their own, which no shared entity has, and the teams
+     * names no other team uses, so the order only keeps each part's own (its entities before its team, as sent live).
+     * Server thread; it only reads, and sends nothing.
      */
     public static List<Packet<?>> restatement(ServerPlayer observer) {
-        return CampHonourDisplay.restatement(observer);
+        var packets = new ArrayList<Packet<?>>(TotemDrops.restatement(observer));
+        LobbyInteractions.get(observer.level().getServer()).ifPresent(camp -> {
+            packets.addAll(camp.roleModels().restatement(observer));
+            packets.addAll(camp.podium().restatement(observer));
+        });
+        // Last, so they also win over any team the snapshot put the same names in.
+        packets.addAll(CampHonourDisplay.restatement(observer));
+        return packets;
     }
 }

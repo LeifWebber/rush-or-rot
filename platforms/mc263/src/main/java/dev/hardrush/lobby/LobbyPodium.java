@@ -143,6 +143,22 @@ public final class LobbyPodium {
         return viewer == null ? List.of() : viewer.ids().boxed().toList();
     }
 
+    /**
+     * The packets that bring a client that has only the server's own state to what {@code observer}'s client is shown
+     * of the podium right now, none of which the world holds: each stand's champion model, or egg and label, as shown
+     * now, then the gold team of the champion models. Empty while this exact connection shows no podium. Server thread;
+     * it only reads, and sends nothing.
+     */
+    public List<Packet<?>> restatement(ServerPlayer observer) {
+        var viewer = current(observer);
+        if (viewer == null) return List.of();
+        var packets = new ArrayList<Packet<?>>();
+        for (var stand : viewer.stands) stand.entities().forEach(entity -> CampMannequins.pairing(entity, packets::add));
+        // After the models, as live (dress): a client finds an entity's team by its UUID when it draws it.
+        if (viewer.goldTeam != null) packets.add(ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(viewer.goldTeam, true));
+        return packets;
+    }
+
     void tick(MinecraftServer server) {
         router.requireThread();
         var lobby = LobbyWorld.open(server);

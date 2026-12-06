@@ -1,0 +1,30 @@
+package dev.hardrush.lobby;
+
+import dev.hardrush.gametest.TestProperties;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+
+/**
+ * What the camp shows a viewer in packets only, in ServerReplay's footage (the campReplay suite, which alone runs the
+ * production camp beside the locked ServerReplay): the honours, the courtyard models and the podium. Inert elsewhere,
+ * and never touches an Arcade class itself, so the baseline loads it without ServerReplay installed.
+ */
+public final class CampReplayGameTest {
+    @GameTest(maxTicks = 12000)
+    public void snapshotsKeepTheHonoursTheViewerSees(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.CAMP_REPLAY)) { test.succeed(); return; }
+        CampHonourReplayScenario.snapshotsKeepTheHonoursTheViewerSees(test);
+    }
+
+    @GameTest(maxTicks = 12000)
+    public void snapshotsKeepTheCourtyardModelsTheViewerSees(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.CAMP_REPLAY)) { test.succeed(); return; }
+        CampModelReplayScenario.snapshotsKeepTheCourtyardModelsTheViewerSees(test);
+    }
+
+    @GameTest(maxTicks = 12000)
+    public void snapshotsKeepThePodiumTheViewerSees(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.CAMP_REPLAY)) { test.succeed(); return; }
+        CampModelReplayScenario.snapshotsKeepThePodiumTheViewerSees(test);
+    }
+}

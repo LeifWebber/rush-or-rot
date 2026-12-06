@@ -22,6 +22,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
+import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -620,9 +621,27 @@ public final class TotemDrops {
         informed.keySet().retainAll(server.getPlayerList().getPlayers().stream().map(ServerPlayer::getUUID).toList());
         for (var player : server.getPlayerList().getPlayers()) {
             if (informed.get(player.getUUID()) == player.connection) continue;
-            player.connection.send(ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(team, true));
+            player.connection.send(introduction());
             informed.put(player.getUUID(), player.connection);
         }
+    }
+
+    /**
+     * The glow team as a client that has none is sent it: created with every floor totem outlined so far. An informed
+     * client has since been sent each later member ({@link #member}), and none ever leaves before the round does, so
+     * this is also everything an informed client holds of the team.
+     */
+    private Packet<?> introduction() { return ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(team, true); }
+
+    /**
+     * The packets that bring a client that has only the server's own teams to what {@code observer}'s client is shown
+     * of the glow team right now (the server scoreboard never holds it): the team with all its members, once this
+     * connection has been sent it for the current round; empty otherwise. Server thread; it only reads, and sends nothing.
+     */
+    public static List<Packet<?>> restatement(ServerPlayer observer) {
+        var drops = INSTANCES.get(observer.level().getServer());
+        if (drops == null || drops.informed.get(observer.getUUID()) != observer.connection) return List.of();
+        return List.of(drops.introduction());
     }
 
     /** Puts a floor totem into the glow team, telling everyone who already has the team. */

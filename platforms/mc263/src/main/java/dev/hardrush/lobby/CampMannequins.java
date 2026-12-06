@@ -62,14 +62,22 @@ final class CampMannequins {
         lastNativeId = entity.getId();
     }
 
-    /** Everything a client needs to draw {@code entity}: the spawn, its non-default data and what a mannequin wears. */
+    /** Sends a client everything it needs to draw {@code entity} ({@link #pairing}); a later restyle sends only what it changes. */
     static void spawn(Entity entity, Consumer<Packet<? super ClientGamePacketListener>> send) {
+        pairing(entity, send);
+        entity.getEntityData().packDirty(); // Everything is sent.
+    }
+
+    /**
+     * Everything a client needs to draw {@code entity} as it is now: the spawn, its non-default data and what a mannequin
+     * wears. Only reads the entity.
+     */
+    static void pairing(Entity entity, Consumer<? super Packet<? super ClientGamePacketListener>> send) {
         // Not the (entity, data, BlockPos) form: that one sends the block's integer corner, meant for hanging entities.
         send.accept(new ClientboundAddEntityPacket(entity.getId(), entity.getUUID(), entity.getX(), entity.getY(), entity.getZ(),
                 entity.getXRot(), entity.getYRot(), entity.getType(), 0, Vec3.ZERO, entity.getYHeadRot()));
         var values = entity.getEntityData().getNonDefaultValues();
         if (values != null) send.accept(new ClientboundSetEntityDataPacket(entity.getId(), values));
-        entity.getEntityData().packDirty(); // Everything is sent; a later restyle sends only what it changes.
         if (entity instanceof Mannequin model) {
             var worn = new ArrayList<Pair<EquipmentSlot, ItemStack>>();
             for (var slot : SLOTS) if (!model.getItemBySlot(slot).isEmpty()) worn.add(Pair.of(slot, model.getItemBySlot(slot).copy()));

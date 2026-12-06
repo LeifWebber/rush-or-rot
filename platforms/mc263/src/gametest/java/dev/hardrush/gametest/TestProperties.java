@@ -10,7 +10,7 @@ public final class TestProperties {
     public static final String ALTAR_SEATS = "hardrush.test.altarSeats";
     public static final String CAMP_SEATS = "hardrush.test.campSeats";
     public static final String CAMP_HONOUR_DISPLAY = "hardrush.test.campHonourDisplay";
-    public static final String CAMP_HONOUR_REPLAY = "hardrush.test.campHonourReplay";
+    public static final String CAMP_REPLAY = "hardrush.test.campReplay";
     public static final String CELEBRATION = "hardrush.test.celebration";
     public static final String CELEBRATION_RECORD = "hardrush.test.celebrationRecord";
     public static final String CAMP_CEREMONY = "hardrush.test.campCeremony";
