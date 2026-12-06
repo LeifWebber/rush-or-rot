@@ -54,7 +54,6 @@ public final class CelebrationRuntime {
     private final Map<UUID, Integer> titledAt = new HashMap<>();
     /** Players whose record beat has played (or who have none to see). */
     private final Set<UUID> beaten = new HashSet<>();
-    /** Where the round's record break is read from; a test seam, the session otherwise. */
     /** What this round's clear did to the records; null until the read lands. */
     private RecordBreak recordBreak;
     private boolean recordReading;
