@@ -7,6 +7,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.hardrush.core.lobby.plan.*;
+import dev.hardrush.core.round.PlayerSkin;
 import java.util.*;
 
 /**
@@ -17,7 +18,7 @@ import java.util.*;
 public final class LobbyPlanJson {
     /** Cells in one floor zone. */
     static final int MAX_CELLS = 4096 * 4;
-    /** Entries in any other list: triggers, models, points, zones, lights, texts, seats, authors. */
+    /** Entries in any other list: triggers, models, points, zones, lights, texts, seats, authors and co-authors. */
     static final int MAX_ITEMS = 4096;
     private static final int MAX_STRING = 256;
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
@@ -35,9 +36,7 @@ public final class LobbyPlanJson {
         json.addProperty("format", manifest.format());
         json.addProperty("id", manifest.id());
         json.addProperty("name", manifest.name());
-        var authors = new JsonArray();
-        manifest.authors().forEach(authors::add);
-        json.add("authors", authors);
+        creditsToJson(manifest.credits(), json);
         json.addProperty("version", manifest.version());
         json.addProperty("created", manifest.created());
         json.addProperty("mod_version", manifest.modVersion());
@@ -117,16 +116,102 @@ public final class LobbyPlanJson {
     /** The header only; callers check {@link PackManifest#problems} before reading the plan. */
     public static PackManifest manifestFromJson(JsonObject json) throws PackException {
         try {
-            var authors = new ArrayList<String>();
-            if (json.has("authors")) for (var a : array(json.get("authors"), "authors", MAX_ITEMS)) authors.add(string(a, "authors"));
             return new PackManifest(json.has("format") ? integer(json.get("format"), "format") : 0,
-                    optionalString(json, "id"), optionalString(json, "name"), authors,
+                    optionalString(json, "id"), optionalString(json, "name"), credits(json),
                     json.has("version") ? integer(json.get("version"), "version") : 0,
                     optionalString(json, "created"), optionalString(json, "mod_version"),
                     json.has("data_version") ? integer(json.get("data_version"), "data_version") : 0,
                     json.has("bounds") ? box(json.get("bounds"), "bounds") : null, lookFromJson(json));
         } catch (Malformed | RuntimeException e) {
             throw broken(e);
+        }
+    }
+
+    // ---- credits ----
+
+    /**
+     * Writes {@code credits} into {@code json} as {@code authors} and, when there are any, {@code coauthors}: each
+     * credit an object of {@code name} and, when known, {@code account}, {@code uuid} and {@code skin}.
+     */
+    public static void creditsToJson(PackCredits credits, JsonObject json) {
+        json.add("authors", creditsToJson(credits.authors()));
+        if (!credits.coauthors().isEmpty()) json.add("coauthors", creditsToJson(credits.coauthors()));
+    }
+
+    private static JsonArray creditsToJson(List<Credit> credits) {
+        var array = new JsonArray();
+        for (var credit : credits) {
+            var o = new JsonObject();
+            o.addProperty("name", credit.name());
+            if (credit.account() != null) o.addProperty("account", credit.account());
+            if (credit.id() != null) o.addProperty("uuid", credit.id().toString());
+            if (credit.skin() != null) {
+                var skin = new JsonObject();
+                skin.addProperty("value", credit.skin().value());
+                if (credit.skin().signature() != null) skin.addProperty("signature", credit.skin().signature());
+                o.add("skin", skin);
+            }
+            array.add(o);
+        }
+        return array;
+    }
+
+    /**
+     * The {@code authors} and {@code coauthors} of {@code json}: a {@code pack.json}, an installation's {@code pack},
+     * a draft's credits or a pack source's {@code lobby.json}. Either may be missing (nobody). An element may be a
+     * string, a name that is also the account ({@link Credit#named}): how packs credited people before co-authors, and
+     * how {@code lobby.json} may. A stranger's pack is not refused for a broken {@code uuid} or {@code skin}: they are
+     * dropped. {@link PackManifest#problems} is the caller's to check.
+     */
+    public static PackCredits creditsFromJson(JsonObject json) throws PackException {
+        try {
+            return credits(json);
+        } catch (Malformed | RuntimeException e) {
+            throw broken(e);
+        }
+    }
+
+    private static PackCredits credits(JsonObject json) throws Malformed {
+        return new PackCredits(credits(json, "authors"), credits(json, "coauthors"));
+    }
+
+    private static List<Credit> credits(JsonObject json, String key) throws Malformed {
+        if (!json.has(key) || json.get(key).isJsonNull()) return List.of();
+        var out = new ArrayList<Credit>();
+        for (var element : array(json.get(key), key, MAX_ITEMS)) {
+            if (element.isJsonPrimitive()) { out.add(Credit.named(string(element, key))); continue; }
+            var o = object(element, key);
+            out.add(new Credit(string(o.get("name"), key + ".name"), optionalString(o, "account"), uuid(o.get("uuid")), skin(o.get("skin"))));
+        }
+        return out;
+    }
+
+    /** A credit's {@code uuid}; null when absent or not one. */
+    private static UUID uuid(JsonElement element) {
+        if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) return null;
+        try {
+            return UUID.fromString(element.getAsString());
+        } catch (IllegalArgumentException broken) {
+            return null;
+        }
+    }
+
+    /**
+     * A credit's {@code skin}: {@code {value, signature}}, the signature optional; null when absent or unusable, as
+     * {@link PlayerSkin} judges it (its length limits among others).
+     */
+    private static PlayerSkin skin(JsonElement element) {
+        if (element == null || !element.isJsonObject()) return null;
+        var o = element.getAsJsonObject();
+        var value = o.get("value");
+        var signature = o.get("signature");
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) return null;
+        boolean signed = signature != null && !signature.isJsonNull();
+        if (signed && (!signature.isJsonPrimitive() || !signature.getAsJsonPrimitive().isString())) return null;
+        try {
+            return new PlayerSkin(value.getAsString(), signed ? signature.getAsString() : null);
+        } catch (IllegalArgumentException unusable) {
+            return null;
         }
     }
 
@@ -159,9 +244,7 @@ public final class LobbyPlanJson {
         pack.addProperty("id", installation.pack().id());
         pack.addProperty("name", installation.pack().name());
         pack.addProperty("version", installation.pack().version());
-        var authors = new JsonArray();
-        installation.pack().authors().forEach(authors::add);
-        pack.add("authors", authors);
+        creditsToJson(installation.pack().credits(), pack);
         pack.addProperty("sha256", installation.pack().sha256());
         lookToJson(installation.pack().look(), pack);
         json.add("pack", pack);
@@ -181,10 +264,8 @@ public final class LobbyPlanJson {
             seq = integer(json.get("seq"), "seq");
             dimension = string(json.get("dimension"), "dimension");
             var p = object(json.get("pack"), "pack");
-            var authors = new ArrayList<String>();
-            for (var a : list(p, "authors")) authors.add(string(a, "authors"));
             pack = new LobbyInstallation.Pack(string(p.get("id"), "pack.id"), string(p.get("name"), "pack.name"),
-                    integer(p.get("version"), "pack.version"), authors, string(p.get("sha256"), "pack.sha256"),
+                    integer(p.get("version"), "pack.version"), credits(p), string(p.get("sha256"), "pack.sha256"),
                     lookFromJson(p));
             bounds = box(json.get("bounds"), "bounds");
             var stateName = string(json.get("state"), "state");

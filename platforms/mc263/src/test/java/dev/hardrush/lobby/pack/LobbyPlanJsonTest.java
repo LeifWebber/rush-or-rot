@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.hardrush.core.lobby.plan.Credit;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import org.junit.jupiter.api.Test;
 
 final class LobbyPlanJsonTest {
@@ -54,7 +56,7 @@ final class LobbyPlanJsonTest {
 
     @Test void packLookRoundTripsAndIsLeftOutWhenUnset() throws PackException {
         var m = manifest();
-        var looked = new dev.hardrush.core.lobby.plan.PackManifest(m.format(), m.id(), m.name(), m.authors(), m.version(), m.created(),
+        var looked = new dev.hardrush.core.lobby.plan.PackManifest(m.format(), m.id(), m.name(), m.credits(), m.version(), m.created(),
                 m.modVersion(), m.dataVersion(), m.bounds(), new dev.hardrush.core.lobby.plan.PackLook("minecraft:cherry_sapling", true, "樱花林里的营地"));
         var text = new String(json(looked, plan()), java.nio.charset.StandardCharsets.UTF_8);
         assertTrue(text.contains("\"item\": \"minecraft:cherry_sapling\""), text);
@@ -76,7 +78,7 @@ final class LobbyPlanJsonTest {
 
     @Test void descriptionRoundTripsAndMayBeLongerThanOtherStrings() throws PackException {
         var m = manifest();
-        var described = new dev.hardrush.core.lobby.plan.PackManifest(m.format(), m.id(), m.name(), m.authors(), m.version(), m.created(),
+        var described = new dev.hardrush.core.lobby.plan.PackManifest(m.format(), m.id(), m.name(), m.credits(), m.version(), m.created(),
                 m.modVersion(), m.dataVersion(), m.bounds(), new dev.hardrush.core.lobby.plan.PackLook(null, false, "樱花树下的大厅\n第二行 有空格"));
         var text = new String(json(described, plan()), java.nio.charset.StandardCharsets.UTF_8);
         assertEquals(described, LobbyPlanJson.manifestFromJson(LobbyPlanJson.parse(text)));
@@ -96,9 +98,50 @@ final class LobbyPlanJsonTest {
         assertThrows(PackException.class, () -> LobbyPlanJson.manifestFromJson(huge));
     }
 
+    @Test void creditsReadStringsAndObjectsAndDropBrokenIdentities() throws PackException {
+        var plain = LobbyPlanJson.parse(new String(json(manifest(), plan()), java.nio.charset.StandardCharsets.UTF_8));
+        // Every credit an object; optional parts left out.
+        assertEquals("{\"name\":\"LeifWebber\",\"account\":\"LeifWebber\"}", plain.getAsJsonArray("authors").get(0).toString());
+        assertFalse(plain.has("coauthors"), "no co-authors, no key");
+        var o = LobbyPlanJson.parse("""
+                {"authors": ["Steve", "Steve Builder", {"name": "小叶", "account": "LeifWebber", "uuid": "not-a-uuid",
+                   "skin": {"value": "", "signature": "x"}}],
+                 "coauthors": [{"name": "阿明", "uuid": "00000000-0000-0001-0000-000000000002", "skin": {"value": "dGV4"}},
+                   {"name": "坏皮肤", "skin": {"value": "%s"}}, {"name": "怪签名", "skin": {"value": "dGV4", "signature": 3}}]}
+                """.formatted("x".repeat(dev.hardrush.core.round.PlayerSkin.MAX_BYTES + 1)));
+        var credits = LobbyPlanJson.creditsFromJson(o);
+        assertEquals(java.util.List.of(Credit.named("Steve"), new Credit("Steve Builder", null, null, null), new Credit("小叶", "LeifWebber", null, null)),
+                credits.authors(), "a string is the name and, when it can be, the account; a broken uuid or skin is dropped");
+        assertEquals(new Credit("阿明", null, new java.util.UUID(1, 2), new dev.hardrush.core.round.PlayerSkin("dGV4", null)), credits.coauthors().get(0));
+        assertNull(credits.coauthors().get(1).skin(), "too long a skin is dropped");
+        assertNull(credits.coauthors().get(2).skin());
+        // Round trip with every field, and the manifest refuses what is not a name.
+        var full = new PackCredits(java.util.List.of(new Credit("小叶", "LeifWebber", new java.util.UUID(1, 2), new dev.hardrush.core.round.PlayerSkin("dGV4", "c2ln"))),
+                java.util.List.of(Credit.named("Bea")));
+        var written = new JsonObject();
+        LobbyPlanJson.creditsToJson(full, written);
+        assertEquals(full, LobbyPlanJson.creditsFromJson(LobbyPlanJson.parse(LobbyPlanJson.write(written))));
+        assertThrows(PackException.class, () -> LobbyPlanJson.creditsFromJson(LobbyPlanJson.parse("{\"authors\": [{\"account\": \"a\"}]}")));
+        assertThrows(PackException.class, () -> LobbyPlanJson.creditsFromJson(LobbyPlanJson.parse("{\"authors\": [3]}")));
+        assertThrows(PackException.class, () -> LobbyPlanJson.creditsFromJson(LobbyPlanJson.parse("{\"coauthors\": \"Bea\"}")));
+    }
+
+    @Test void thirtyTwoCreditsWithSkinsFitTheManifestCap() {
+        var skin = new dev.hardrush.core.round.PlayerSkin("v".repeat(dev.hardrush.core.round.PlayerSkin.MAX_BYTES), "s".repeat(dev.hardrush.core.round.PlayerSkin.MAX_BYTES));
+        var credits = java.util.stream.IntStream.range(0, 32).mapToObj(i -> new Credit("名".repeat(32), "Player" + i, new java.util.UUID(0, i), skin)).toList();
+        var m = manifest();
+        var crowded = new dev.hardrush.core.lobby.plan.PackManifest(m.format(), m.id(), m.name(), new PackCredits(credits.subList(0, 8), credits.subList(8, 32)),
+                m.version(), m.created(), m.modVersion(), m.dataVersion(), m.bounds(), m.look());
+        // The longest skins PlayerSkin accepts (real ones are about 3 KB) still leave 400 KB of the cap for the plan.
+        assertTrue(json(crowded, plan()).length < PackFile.MAX_MANIFEST_BYTES * 3 / 5, String.valueOf(json(crowded, plan()).length));
+    }
+
     @Test void installationRoundTripsThroughCurrentJson() throws PackException {
         var installation = new LobbyInstallation(3, "hardrush:lobby_3",
-                new LobbyInstallation.Pack("default", "默认营地", 2, java.util.List.of("HardRush", "粉丝"), "ab".repeat(32),
+                new LobbyInstallation.Pack("default", "默认营地", 2, new dev.hardrush.core.lobby.plan.PackCredits(
+                        java.util.List.of(new dev.hardrush.core.lobby.plan.Credit("小叶", "LeifWebber", new java.util.UUID(1, 2),
+                                new dev.hardrush.core.round.PlayerSkin("dGV4dHVyZXM=", "c2ln"))),
+                        java.util.List.of(dev.hardrush.core.lobby.plan.Credit.named("粉丝"))), "ab".repeat(32),
                         new dev.hardrush.core.lobby.plan.PackLook("minecraft:bundle", true, "云海之上的营地")),
                 plan(), LobbyInstallation.State.COMPLETE);
         var text = LobbyPlanJson.write(LobbyPlanJson.installationToJson(installation));

@@ -97,5 +97,8 @@ final class PackShelf {
         return text.codePointCount(0, text.length()) <= max ? text : text.substring(0, text.offsetByCodePoints(0, max)) + "…";
     }
 
-    static String authors(List<String> authors) { return authors.isEmpty() ? "佚名" : String.join("、", authors); }
+    /** Who a pack credits, by the names they are shown as, authors before co-authors; "佚名" for nobody. */
+    static String authors(dev.hardrush.core.lobby.plan.PackCredits credits) {
+        return credits.isEmpty() ? "佚名" : String.join("、", credits.names());
+    }
 }

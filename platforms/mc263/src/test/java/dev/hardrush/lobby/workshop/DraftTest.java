@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.Cell;
+import dev.hardrush.core.lobby.plan.Credit;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Point;
@@ -55,7 +57,7 @@ class DraftTest {
     @Test
     void draftJsonKeepsEntryBottomAndRange() throws PackException {
         var draft = Draft.create("draft2", "名字", "存档 a", 256).ready()
-                .withParticipant(UUID.randomUUID(), "A").withBorder(3, 4, 64).withBottomY(60)
+                .withParticipant(UUID.randomUUID(), "A", new dev.hardrush.core.round.PlayerSkin("dGV4dHVyZXM=", null)).withBorder(3, 4, 64).withBottomY(60)
                 .withEntry(new Point(1.5, 65, -2.5, 90)).withPack("cherry-sanctum", 2);
         assertEquals(draft, WorkshopStorage.fromJson(WorkshopStorage.toJson(draft)));
         var bare = Draft.create("draft3", "空", "空白", 128);
@@ -101,9 +103,9 @@ class DraftTest {
         assertEquals(longest, draft.withLook(PackLook.NONE.withDescription(longest)).look().description());
         assertThrows(IllegalArgumentException.class, () -> draft.withLook(PackLook.NONE.withDescription(longest + "字")));
         assertThrows(NullPointerException.class, () -> draft.withCredits(null));
-        var set = draft.withCredits(DraftCredits.seeded(List.of("原作者"))).withLook(PackLook.NONE.withDescription("简介")).withNewLobby(true);
+        var set = draft.withCredits(DraftCredits.seeded(PackCredits.authors(List.of("原作者")))).withLook(PackLook.NONE.withDescription("简介")).withNewLobby(true);
         var moved = set.ready().withName("新名").withBorder(1, 2, 64).withBottomY(3).withEntry(new Point(0, 64, 0, 0))
-                .withParticipant(UUID.randomUUID(), "A");
+                .withParticipant(UUID.randomUUID(), "A", null);
         assertEquals(set.credits(), moved.credits(), "other changes keep the new fields");
         assertEquals("简介", moved.look().description());
         assertTrue(moved.newLobby());
@@ -122,18 +124,24 @@ class DraftTest {
     }
 
     @Test
-    void authorsApplyTheCreditsToTheParticipants() {
+    void creditsApplyToTheParticipants() {
         UUID alex = new UUID(0, 1), bea = new UUID(0, 2), cy = new UUID(0, 3);
-        var draft = Draft.create("draft1", "营地", "空白", 128).ready().withParticipant(alex, "Alex").withParticipant(bea, "Bea");
-        assertEquals(List.of("Alex", "Bea"), draft.authors());
-        var edited = draft.withCredits(DraftCredits.edited(List.of("Alex", "外援"), List.of(alex, bea))).withParticipant(cy, "Cy");
-        assertEquals(List.of("Alex", "外援", "Cy"), edited.authors());
+        var skin = new dev.hardrush.core.round.PlayerSkin("dGV4dHVyZXM=", null);
+        var draft = Draft.create("draft1", "营地", "空白", 128).ready().withParticipant(alex, "Alex", skin).withParticipant(bea, "Bea", null);
+        assertEquals(List.of(new Credit("Alex", "Alex", alex, skin)), draft.credited().authors(), "the first to enter is the author");
+        assertEquals(List.of("Bea"), draft.credited().coauthors().stream().map(Credit::name).toList());
+        var edited = draft.withCredits(DraftCredits.edited(PackCredits.authors(List.of("Alex", "外援")), List.of(alex, bea))).withParticipant(cy, "Cy", null);
+        assertEquals(List.of("Alex", "外援", "Cy"), edited.credited().names());
+        assertEquals(List.of("Cy"), edited.credited().coauthors().stream().map(Credit::name).toList(), "a newcomer is a co-author");
+        // Entering again without a skin (an offline login) keeps the one known.
+        assertEquals(skin, draft.withParticipant(alex, "Alex", null).participants().getFirst().skin());
     }
 
     @Test
     void newFieldsRoundTripAndOldFilesReadAsDefaults() throws PackException {
         var draft = Draft.create("draft1", "营地", "空白", 128).ready()
-                .withCredits(new DraftCredits(List.of("Alex", "外援"), Set.of(new UUID(0, 1), new UUID(0, 2))))
+                .withCredits(new DraftCredits(new PackCredits(List.of(new Credit("小叶", "LeifWebber", new UUID(0, 1),
+                        new dev.hardrush.core.round.PlayerSkin("dGV4dHVyZXM=", "c2ln"))), List.of(Credit.named("外援"))), Set.of(new UUID(0, 1), new UUID(0, 2))))
                 .withLook(new PackLook("minecraft:bundle", true, "第一行\n  第二行")).withNewLobby(true);
         var json = WorkshopStorage.toJson(draft);
         assertEquals(draft, WorkshopStorage.fromJson(json));
@@ -151,6 +159,17 @@ class DraftTest {
         assertSame(DraftCredits.FOLLOW, read.credits());
         assertEquals(PackLook.NONE, read.look());
         assertFalse(read.newLobby());
+        // Credits from before co-authors: each line an author. Credits nobody can read are followed again.
+        var lines = WorkshopStorage.toJson(draft);
+        lines.add("credits", com.google.gson.JsonParser.parseString("{\"lines\": [\"Alex\", \"外 援\"], \"known\": []}"));
+        assertEquals(new DraftCredits(new PackCredits(List.of(Credit.named("Alex"), new Credit("外 援", null, null, null)), List.of()), Set.of()),
+                WorkshopStorage.fromJson(lines).credits());
+        var garbled = WorkshopStorage.toJson(draft);
+        garbled.add("credits", com.google.gson.JsonParser.parseString("[1, 2]"));
+        assertSame(DraftCredits.FOLLOW, WorkshopStorage.fromJson(garbled).credits());
+        // A participant from before skins were kept has none.
+        var oldParticipant = WorkshopStorage.toJson(draft.withParticipant(new UUID(0, 5), "E", null));
+        assertNull(WorkshopStorage.fromJson(oldParticipant).participants().getFirst().skin());
         var tooLong = WorkshopStorage.toJson(draft);
         tooLong.addProperty("description", "字".repeat(PackLook.MAX_DESCRIPTION + 1));
         assertThrows(PackException.class, () -> WorkshopStorage.fromJson(tooLong));

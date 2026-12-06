@@ -2,6 +2,7 @@ package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.plan.ArchiveStands;
 import dev.hardrush.core.lobby.plan.Binding;
+import dev.hardrush.core.lobby.plan.CreditStands;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
@@ -324,7 +325,7 @@ public final class Toolkit {
         var points = new ArrayList<Point>();
         Point self = null;
         for (var m : markers) {
-            var at = new Point(m.stand().getX(), m.stand().getY(), m.stand().getZ(), m.stand().getYRot());
+            var at = m.at();
             points.add(at);
             if (m.spec().rank() != 0) ranks.put(at, m.spec().rank());
             if (m.stand() == stand) self = at;
@@ -334,10 +335,15 @@ public final class Toolkit {
                 + " · 潜行右键可指定第 1–" + ArchiveStands.MAX_RANK + " 名";
     }
 
-    private record ArchiveMarker(ArmorStand stand, MarkerSpec spec) {}
+    private record StandMarker(ArmorStand stand, MarkerSpec spec) {
+        Point at() { return new Point(stand.getX(), stand.getY(), stand.getZ(), stand.getYRot()); }
+    }
 
     /** The loaded archive stand markers of the draft {@code player} builds in, or of the area around them outside one. */
-    private static List<ArchiveMarker> archiveMarkers(ServerPlayer player) {
+    private static List<StandMarker> archiveMarkers(ServerPlayer player) { return markers(player, ArchiveStands::ranked); }
+
+    /** The loaded markers of the functions {@code which} accepts, in the draft {@code player} builds in or around them outside one. */
+    private static List<StandMarker> markers(ServerPlayer player, java.util.function.Predicate<LobbyFunction> which) {
         var level = (ServerLevel) player.level();
         var draft = Workshop.get(level.getServer()).flatMap(w -> w.buildingIn(player)).orElse(null);
         net.minecraft.world.phys.AABB box;
@@ -346,11 +352,29 @@ public final class Toolkit {
             box = new net.minecraft.world.phys.AABB(range.min().x(), range.min().y(), range.min().z(),
                     range.max().x() + 1, range.max().y() + 1, range.max().z() + 1);
         } else box = player.getBoundingBox().inflate(64);
-        var out = new ArrayList<ArchiveMarker>();
+        var out = new ArrayList<StandMarker>();
         for (var stand : level.getEntitiesOfClass(ArmorStand.class, box, MarkerStands::is))
-            if (MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok && ArchiveStands.ranked(ok.spec().function()))
-                out.add(new ArchiveMarker(stand, ok.spec()));
+            if (MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok && which.test(ok.spec().function()))
+                out.add(new StandMarker(stand, ok.spec()));
         return out;
+    }
+
+    /**
+     * Who stands on the credit stand {@code stand} by the draft's credits as they are now (design 作者展位 4), placed
+     * among the loaded stands of its function as the lobby will place them ({@link CreditStands#order}); null
+     * outside a draft.
+     */
+    static String creditText(ServerPlayer player, ArmorStand stand, LobbyFunction function) {
+        var draft = Workshop.get(player.level().getServer()).flatMap(w -> w.buildingIn(player)).orElse(null);
+        if (draft == null) return null;
+        var points = new ArrayList<Point>();
+        Point self = null;
+        for (var m : markers(player, f -> f == function)) {
+            points.add(m.at());
+            if (m.stand() == stand) self = m.at();
+        }
+        var credit = self == null ? null : CreditStands.at(function, points, self, draft.credited());
+        return credit == null ? "按当前署名，这里空着" : "按当前署名，这里会站：" + credit.name() + "（" + CreditStands.role(function) + "）";
     }
 
     /** Sets a box zone marker's size tag. */
@@ -386,6 +410,10 @@ public final class Toolkit {
                     default -> {
                         lines.add("站立点：玩家会站在这里，面朝盔甲架的朝向");
                         if (ArchiveStands.ranked(spec.function())) lines.add("名次：" + rankText(player, stand, spec));
+                        if (CreditStands.FUNCTIONS.contains(spec.function())) {
+                            var credit = creditText(player, stand, spec.function());
+                            if (credit != null) lines.add(credit);
+                        }
                     }
                 }
             }

@@ -134,13 +134,15 @@ public final class PlayerFeedback {
     private static final double FACILITY_TIP_RANGE_SQR = 16;
     /** A facility near a player: its function, and the seat of it that is nearest (issue #161), or null for any other place. */
     private record Facility(LobbyFunction function, Point at, dev.hardrush.core.lobby.plan.Seat seat) {}
-    /** The nearest facility with a tip within range: trigger anchors, model points, podiums, archive stands and altar pads and seats. */
+    /** The nearest facility with a tip within range: trigger anchors, model points, podiums, archive and credit stands and altar pads and seats. */
     private static java.util.Optional<Facility> nearestFacility(ServerPlayer player, LobbyPlan plan) {
         var places = new java.util.ArrayList<Facility>();
         plan.triggers().forEach(t -> places.add(new Facility(t.function(), t.anchor(), null)));
         plan.models().forEach(m -> places.add(new Facility(m.function(), m.point(), null)));
         plan.points(LobbyFunction.PODIUM).forEach(p -> places.add(new Facility(LobbyFunction.PODIUM, p, null)));
         plan.points(LobbyFunction.ARCHIVE_SLOT).forEach(p -> places.add(new Facility(LobbyFunction.ARCHIVE_SLOT, p, null)));
+        for (var stand : dev.hardrush.core.lobby.plan.CreditStands.FUNCTIONS)
+            plan.points(stand).forEach(p -> places.add(new Facility(stand, p, null)));
         plan.zones(LobbyFunction.ALTAR_PAD).forEach(z -> places.add(new Facility(LobbyFunction.ALTAR_PAD, z.anchor(), null)));
         plan.seats(LobbyFunction.ALTAR_PAD).forEach(s -> places.add(new Facility(LobbyFunction.ALTAR_PAD, s.anchor(), s)));
         Facility nearest = null; double best = FACILITY_TIP_RANGE_SQR;
@@ -173,6 +175,8 @@ public final class PlayerFeedback {
             // Taught the same way whether the champion or the egg stands there.
             case PODIUM -> Notices.key("颁奖台") + " · 现任冠军的位置，右键冠军查看他夺冠那一轮的成绩";
             case ARCHIVE_SLOT -> Notices.key("档案区") + " · 默认是最快通关榜，右键模型查看他的生涯";
+            case AUTHOR_SLOT -> Notices.key("作者展位") + " · 本地图的作者，右键模型看大厅介绍";
+            case COAUTHOR_SLOT -> Notices.key("共同作者展位") + " · 本地图的共同作者，右键模型看大厅介绍";
             case ARCHIVE_PREV, ARCHIVE_NEXT -> "右键翻到上一轮或下一轮 · 档案区大家一起看";
             case ARCHIVE_INDEX -> "右键打开历届轮次，选一轮让档案区换成那一轮";
             default -> null;

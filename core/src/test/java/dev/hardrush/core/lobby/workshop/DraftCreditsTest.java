@@ -2,52 +2,95 @@ package dev.hardrush.core.lobby.workshop;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.hardrush.core.lobby.plan.Credit;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.workshop.DraftCredits.Contributor;
+import dev.hardrush.core.round.PlayerSkin;
 import java.util.*;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class DraftCreditsTest {
-    private static final Contributor ALEX = new Contributor(new UUID(0, 1), "Alex"), BEA = new Contributor(new UUID(0, 2), "Bea"),
-            CY = new Contributor(new UUID(0, 3), "Cy");
+    private static final PlayerSkin SKIN = new PlayerSkin("skin", "sig"), NEWER = new PlayerSkin("newer", null);
+    private static final Contributor ALEX = new Contributor(new UUID(0, 1), "Alex", SKIN), BEA = new Contributor(new UUID(0, 2), "Bea", null),
+            CY = new Contributor(new UUID(0, 3), "Cy", null);
 
-    @Test
-    void followCreditsEveryParticipant() {
-        assertEquals(List.of("Alex", "Bea"), DraftCredits.FOLLOW.authors(List.of(ALEX, BEA)));
-        assertEquals(List.of(), DraftCredits.FOLLOW.authors(List.of()));
-        assertEquals(List.of("Alex"), DraftCredits.FOLLOW.authors(List.of(ALEX, new Contributor(new UUID(0, 9), "Alex"))), "one name once");
+    private static List<String> names(List<Credit> credits) { return credits.stream().map(Credit::name).toList(); }
+    private static PackCredits credits(List<String> authors, List<String> coauthors) {
+        return new PackCredits(authors.stream().map(Credit::parseLine).toList(), coauthors.stream().map(Credit::parseLine).toList());
     }
 
     @Test
-    void seededCreditsKeepTheOriginalAuthorsFirst() {
-        var credits = DraftCredits.seeded(List.of("原作者", "Bea"));
-        assertEquals(List.of("原作者", "Bea", "Alex"), credits.authors(List.of(BEA, ALEX)));
+    void followMakesTheFirstParticipantTheAuthor() {
+        var credits = DraftCredits.FOLLOW.resolve(List.of(ALEX, BEA, CY));
+        assertEquals(List.of(new Credit("Alex", "Alex", ALEX.id(), SKIN)), credits.authors());
+        assertEquals(List.of("Bea", "Cy"), names(credits.coauthors()));
+        assertEquals(BEA.id(), credits.coauthors().getFirst().id());
+        assertEquals(PackCredits.EMPTY, DraftCredits.FOLLOW.resolve(List.of()));
+        assertEquals(1, DraftCredits.FOLLOW.resolve(List.of(ALEX, new Contributor(new UUID(0, 9), "Alex", null))).size(), "one name once");
     }
 
     @Test
-    void anEditedOutParticipantStaysOutWhileNewcomersAreAdded() {
-        var credits = DraftCredits.edited(List.of("Alex", "外援"), List.of(ALEX.id(), BEA.id()));
-        assertEquals(List.of("Alex", "外援"), credits.authors(List.of(ALEX, BEA)));
-        assertEquals(List.of("Alex", "外援", "Cy"), credits.authors(List.of(ALEX, BEA, CY)));
-        assertEquals(List.of(), DraftCredits.edited(List.of(), List.of(ALEX.id())).authors(List.of(ALEX)), "removing everyone credits no one");
+    void seededCreditsKeepTheirPlacesAndPlayers() {
+        var original = new Credit("原作者", "Origin", new UUID(1, 1), SKIN);
+        var seeded = DraftCredits.seeded(new PackCredits(List.of(original), List.of(Credit.named("bea"))));
+        var resolved = seeded.resolve(List.of(BEA, ALEX, new Contributor(original.id(), "Renamed", null)));
+        assertEquals(List.of(original), resolved.authors());
+        assertEquals(List.of("bea", "Alex"), names(resolved.coauthors()), "Bea is the credited bea; the original author is credited by id");
+    }
+
+    @Test
+    void anEditedOutParticipantStaysOutWhileNewcomersBecomeCoauthors() {
+        var edited = DraftCredits.edited(credits(List.of("Alex"), List.of("外援")), List.of(ALEX.id(), BEA.id()));
+        assertEquals(credits(List.of("Alex"), List.of("外援")), edited.resolve(List.of(ALEX, BEA)));
+        var withCy = edited.resolve(List.of(ALEX, BEA, CY));
+        assertEquals(List.of("外援", "Cy"), names(withCy.coauthors()));
+        assertEquals(PackCredits.EMPTY, DraftCredits.edited(PackCredits.EMPTY, List.of(ALEX.id())).resolve(List.of(ALEX)), "removing everyone credits no one");
     }
 
     @Test
     void atMostTheAuthorLimit() {
         var lines = IntStream.range(0, PackManifest.MAX_AUTHORS).mapToObj(i -> "p" + i).toList();
-        assertEquals(lines, DraftCredits.seeded(lines).authors(List.of(ALEX)));
+        var resolved = DraftCredits.seeded(credits(lines.subList(0, 2), lines.subList(2, lines.size()))).resolve(List.of(ALEX));
+        assertEquals(lines, resolved.names());
+    }
+
+    @Test
+    void reconcilingKeepsThePlayerOfAnUnchangedLine() {
+        var before = new PackCredits(List.of(new Credit("小叶", "LeifWebber", ALEX.id(), SKIN)), List.of(new Credit("Bea", "Bea", BEA.id(), null)));
+        var read = credits(List.of("小叶 @LeifWebber", "Bea"), List.of("叶子 @LeifWebber"));
+        var reconciled = DraftCredits.reconcile(read, before);
+        assertEquals(new Credit("小叶", "LeifWebber", ALEX.id(), SKIN), reconciled.authors().get(0));
+        assertEquals(BEA.id(), reconciled.authors().get(1).id(), "moved to another group, still the same line");
+        assertNull(reconciled.coauthors().getFirst().id(), "a changed name is somebody to look up again");
+    }
+
+    @Test
+    void participantsAreFoundByAccount() {
+        var credits = new PackCredits(List.of(Credit.parseLine("小A @alex"), new Credit("Bea", "Bea", BEA.id(), SKIN)), List.of(Credit.named("Stranger")));
+        var matched = DraftCredits.matchParticipants(credits, List.of(ALEX, new Contributor(BEA.id(), "Bea", NEWER)));
+        assertEquals(new Credit("小A", "alex", ALEX.id(), SKIN), matched.authors().get(0), "case does not matter");
+        assertEquals(NEWER, matched.authors().get(1).skin(), "a known participant takes their latest skin");
+        assertNull(matched.coauthors().getFirst().id());
+        var noSkin = DraftCredits.matchParticipants(new PackCredits(List.of(new Credit("Bea", "Bea", BEA.id(), SKIN)), List.of()), List.of(BEA));
+        assertEquals(SKIN, noSkin.authors().getFirst().skin(), "an offline entry keeps the skin we had");
+    }
+
+    @Test
+    void identitiesFoundOnPublishAreKept() {
+        var edited = DraftCredits.edited(credits(List.of("阿明 @AMing2024"), List.of()), List.of());
+        var published = new PackCredits(List.of(new Credit("阿明", "AMing2024", CY.id(), SKIN)), List.of());
+        assertEquals(CY.id(), edited.withIdentities(published).credits().authors().getFirst().id());
+        assertSame(DraftCredits.FOLLOW, DraftCredits.FOLLOW.withIdentities(published));
     }
 
     @Test
     void componentsAreCopied() {
-        var lines = new ArrayList<>(List.of("Alex"));
         var known = new HashSet<>(Set.of(ALEX.id()));
-        var credits = new DraftCredits(lines, known);
-        lines.add("Bea");
+        var credits = new DraftCredits(PackCredits.EMPTY, known);
         known.clear();
-        assertEquals(List.of("Alex"), credits.lines());
         assertEquals(Set.of(ALEX.id()), credits.known());
-        assertNull(DraftCredits.FOLLOW.lines());
+        assertNull(DraftCredits.FOLLOW.credits());
     }
 }

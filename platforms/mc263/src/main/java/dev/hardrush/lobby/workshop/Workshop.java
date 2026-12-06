@@ -1,6 +1,7 @@
 package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.HardRushProperties;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import dev.hardrush.core.lobby.workshop.DraftCredits;
 import dev.hardrush.core.lobby.workshop.PublishBookText;
 import dev.hardrush.dialog.DialogClicks;
@@ -288,7 +289,7 @@ public final class Workshop {
         // The pack the draft continues; a library pack's is read with it, in tickImports.
         String packId = null;
         int packVersion = 0;
-        List<String> packAuthors = List.of();
+        PackCredits packCredits = PackCredits.EMPTY;
         boolean newLobby = false;
         switch (seed) {
             case Seed.CurrentLobby current -> {
@@ -301,7 +302,7 @@ public final class Workshop {
                 if (!BundledPacks.ships(installed.pack().id())) {
                     packId = installed.pack().id();
                     packVersion = installed.pack().version();
-                    packAuthors = installed.pack().authors();
+                    packCredits = installed.pack().credits();
                     newLobby = current.newLobby();
                 }
                 loader = DraftImport.pack(LobbyInstall.Source.file(copy), HardRushProperties.lobbyMaxSize());
@@ -337,7 +338,7 @@ public final class Workshop {
         }
         var draft = Draft.create(id, name, source, HardRushProperties.lobbyMaxSize());
         // A library pack is only known once read: until then the draft carries the choice alone (tickImports).
-        draft = packId != null ? continuing(draft, packId, packVersion, packAuthors, newLobby) : draft.withNewLobby(newLobby);
+        draft = packId != null ? continuing(draft, packId, packVersion, packCredits, newLobby) : draft.withNewLobby(newLobby);
         drafts.put(id, draft);
         importers.put(id, actor.getUUID());
         persist(draft);
@@ -364,7 +365,7 @@ public final class Workshop {
         if (level == null) return Optional.of("草稿正在保存，稍后再试");
         if (!profiles.startBuilding(player, level, entryPoint(draft))) return Optional.of("现在不能进入工坊");
         Toolkit.give(player, checks.publishBook(this, id, player));
-        var updated = draft.withParticipant(player.getUUID(), player.getScoreboardName());
+        var updated = draft.withParticipant(player.getUUID(), player.getScoreboardName(), dev.hardrush.record.PlayerSkins.of(player));
         if (updated != draft) { drafts.put(id, updated); persist(updated); }
         LOGGER.info("{} 进入草稿 {}", player.getScoreboardName(), id);
         return Optional.empty();
@@ -579,7 +580,7 @@ public final class Workshop {
             LOGGER.info("{} 把草稿 {} 从「{}」改名为「{}」", actor.getScoreboardName(), id, draft.name(), name);
         }
         if (last != null) StatusBars.hideEverywhere(server, last.bar);
-        publishes.put(id, new PublishJob(named, actor.getUUID(), level, HardRushProperties.lobbyMaxSize(), packs(), io));
+        publishes.put(id, new PublishJob(named, actor.getUUID(), level, HardRushProperties.lobbyMaxSize(), packs(), io, CreditLookup.of(server)));
         LOGGER.info("{} 开始发布草稿 {}", actor.getScoreboardName(), id);
         return Optional.empty();
     }
@@ -588,7 +589,7 @@ public final class Workshop {
      * What a publish book showed its holder when they opened it: the credits and description as an unchanged book
      * reads back ({@link #shown}), and who had taken part in the draft then.
      */
-    private record BookOpening(String draftId, List<String> authors, Set<UUID> participants, String description) {}
+    private record BookOpening(String draftId, PackCredits credits, Set<UUID> participants, String description) {}
 
     /**
      * {@code player} right-clicked the publish book as a book and quill, so their client opens it now: what it shows
@@ -599,12 +600,17 @@ public final class Workshop {
         var draft = buildingIn(player).orElse(null);
         if (draft == null || !HardRushPermissions.isWorkshopAdmin(player)) { bookOpenings.remove(player.getUUID()); return; }
         var shown = shown(draft);
-        bookOpenings.put(player.getUUID(), new BookOpening(draft.id(), shown.authors(), Set.copyOf(participantIds(draft)), shown.description()));
+        bookOpenings.put(player.getUUID(), new BookOpening(draft.id(), shown.credits(), Set.copyOf(participantIds(draft)), shown.description()));
     }
 
-    /** The credits and description of {@code draft}'s publish book as reading it back unchanged gives them. */
+    /**
+     * The credits and description of {@code draft}'s publish book as reading it back unchanged gives them, each
+     * credit still the player it was ({@link DraftCredits#reconcile}).
+     */
     private static PublishBookText.Parsed shown(Draft draft) {
-        return PublishBookText.parse(PublishBookText.pages("", draft.authors(), draft.look().description()));
+        var credited = draft.credited();
+        var read = PublishBookText.parse(PublishBookText.pages("", credited, draft.look().description()));
+        return new PublishBookText.Parsed(DraftCredits.reconcile(read.credits(), credited), read.description(), read.notes());
     }
 
     private static List<UUID> participantIds(Draft draft) { return draft.participants().stream().map(Draft.Participant::id).toList(); }
@@ -624,10 +630,12 @@ public final class Workshop {
         var opening = bookOpenings.get(player.getUUID());
         if (opening == null || !opening.draftId().equals(draft.id())) {
             var shown = shown(draft);
-            opening = new BookOpening(draft.id(), shown.authors(), Set.copyOf(participantIds(draft)), shown.description());
+            opening = new BookOpening(draft.id(), shown.credits(), Set.copyOf(participantIds(draft)), shown.description());
         }
         var updated = draft;
-        if (!parsed.authors().equals(opening.authors())) updated = updated.withCredits(DraftCredits.edited(parsed.authors(), opening.participants()));
+        // Who each unchanged line was stays who it is: the book never shows UUIDs.
+        var credits = DraftCredits.reconcile(parsed.credits(), opening.credits());
+        if (!credits.equals(opening.credits())) updated = updated.withCredits(DraftCredits.edited(credits, opening.participants()));
         if (!Objects.equals(parsed.description(), opening.description())) updated = updated.withLook(updated.look().withDescription(parsed.description()));
         if (!updated.equals(draft)) {
             drafts.put(draft.id(), updated);
@@ -693,11 +701,11 @@ public final class Workshop {
 
     /**
      * {@code draft} continuing the pack {@code packId} at {@code version}: as its next version, crediting the pack's
-     * authors before the draft's builders, or as a new lobby built on it.
+     * authors and co-authors as they were, the draft's builders after them as co-authors, or as a new lobby built on it.
      */
-    private static Draft continuing(Draft draft, String packId, int version, List<String> authors, boolean newLobby) {
+    private static Draft continuing(Draft draft, String packId, int version, PackCredits credits, boolean newLobby) {
         var updated = draft.withPack(packId, version).withNewLobby(newLobby);
-        return newLobby ? updated : updated.withCredits(DraftCredits.seeded(authors));
+        return newLobby ? updated : updated.withCredits(DraftCredits.seeded(credits));
     }
 
     /** The light check found the draft's first central landing: builders arrive there from now on. */
@@ -793,9 +801,10 @@ public final class Workshop {
             if (job.stage() == PublishJob.Stage.DONE) {
                 var published = job.published();
                 var file = published.file().getFileName().toString();
-                // The draft continues what it was just published as, a new lobby's id included.
+                // The draft continues what it was just published as, a new lobby's id included, and remembers whom the
+                // credits turned out to be, so the next publish need not look them up again.
                 draft(id).ifPresent(d -> {
-                    var updated = d.withPack(published.packId(), published.version());
+                    var updated = d.withPack(published.packId(), published.version()).withCredits(d.credits().withIdentities(job.credits()));
                     drafts.put(id, updated);
                     persist(updated);
                 });
@@ -804,6 +813,9 @@ public final class Workshop {
                     var message = Notices.format("草稿 " + Notices.key(name) + " 已发布为 " + Notices.key(file) + " ").copy().append(installLink(file));
                     if (!job.warnings().isEmpty())
                         message.append(Notices.format("\n提醒（不影响发布）：\n· " + String.join("\n· ", PublishJob.shown(job.warnings()))));
+                    var unfound = job.unfound();
+                    if (!unfound.isEmpty())
+                        message.append(Notices.format("\n这些署名没找到对应的玩家，会显示默认皮肤：" + String.join("、", unfound)));
                     publisher.sendSystemMessage(message);
                 }
             } else if (publisher != null) {
@@ -846,7 +858,7 @@ public final class Workshop {
             var pack = content.manifest();
             if (pack != null && ready.packId() == null) {
                 ready = BundledPacks.ships(pack.id()) ? ready.withNewLobby(false)
-                        : continuing(ready, pack.id(), pack.version(), pack.authors(), ready.newLobby());
+                        : continuing(ready, pack.id(), pack.version(), pack.credits(), ready.newLobby());
             }
             // Its icon and description come along too, unless a builder already chose them while it was importing.
             if (pack != null && ready.look().equals(dev.hardrush.core.lobby.plan.PackLook.NONE)) {

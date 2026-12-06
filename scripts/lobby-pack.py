@@ -39,6 +39,8 @@ ID = re.compile(r'[a-z0-9_-]{1,32}')
 BUILDINGS = ('build.schem', 'build.litematic', 'build.nbt')
 # PackManifest.MAX_AUTHORS and MAX_AUTHOR_LENGTH, PackLook.MAX_DESCRIPTION (code points). The gametest build checks the rest.
 MAX_AUTHORS, MAX_AUTHOR_LENGTH, MAX_DESCRIPTION = 32, 32, 1000
+# Credit.MAX_ACCOUNT_LENGTH: vanilla's longest player name.
+MAX_ACCOUNT_LENGTH = 16
 TIMEOUT_SECONDS = 15 * 60
 LOG_LIMIT = 300 * 1024 * 1024
 STORAGE_LINE = 'Isolated GameTest storage: '
@@ -55,6 +57,28 @@ def source_directory(target):
     if ID.fullmatch(target):
         return ROOT / 'lobby-packs' / target
     return Path(target).expanduser().resolve()
+
+
+def check_credit(key, credit):
+    """One credit of lobby.json: a name, or an object as pack.json has it ({"name", "account", "uuid", "skin"}, all but name optional)."""
+    if isinstance(credit, str):
+        name, account = credit, None
+    elif isinstance(credit, dict):
+        unknown = set(credit) - {'name', 'account', 'uuid', 'skin'}
+        if unknown:
+            raise SourceError(f'lobby.json 的 {key} 里有不认识的字段：{"、".join(sorted(unknown))}')
+        name, account = credit.get('name'), credit.get('account')
+        if not isinstance(name, str):
+            raise SourceError(f'lobby.json 的 {key} 里每位都要有字符串 name')
+        if account is not None and (not isinstance(account, str) or not account or len(account) > MAX_ACCOUNT_LENGTH
+                                    or any(c.isspace() for c in account)):
+            raise SourceError(f'lobby.json 的 {key} 里“{name}”的 account 不合法：不能有空白，最多 {MAX_ACCOUNT_LENGTH} 个字')
+    else:
+        raise SourceError(f'lobby.json 的 {key} 的每一项应当是名字字符串或带 name 的对象')
+    if not name.strip():
+        raise SourceError(f'lobby.json 的 {key} 里有空白的名字')
+    if len(name) > MAX_AUTHOR_LENGTH:
+        raise SourceError(f'lobby.json 的 {key} 里“{name}”太长，最多 {MAX_AUTHOR_LENGTH} 个字')
 
 
 def check_source(source):
@@ -74,18 +98,20 @@ def check_source(source):
         raise SourceError('lobby.json 应当是一个 JSON 对象')
     if not isinstance(header.get('name'), str) or not header['name'].strip():
         raise SourceError('lobby.json 的 name 应当是非空字符串')
-    authors = header.get('authors', [])
-    if authors is not None and (not isinstance(authors, list) or not all(isinstance(a, str) for a in authors)):
-        raise SourceError('lobby.json 的 authors 应当是字符串数组')
-    # The mod's limits (PackManifest), counted in code points as Python's len does.
-    if authors is not None:
-        if len(authors) > MAX_AUTHORS:
-            raise SourceError(f'lobby.json 的 authors 最多 {MAX_AUTHORS} 位，现在 {len(authors)} 位')
-        for author in authors:
-            if not author.strip():
-                raise SourceError('lobby.json 的 authors 里有空白的名字')
-            if len(author) > MAX_AUTHOR_LENGTH:
-                raise SourceError(f'lobby.json 的 authors 里“{author}”太长，最多 {MAX_AUTHOR_LENGTH} 个字')
+    # authors and coauthors as pack.json has them (PackManifest, LobbyPlanJson): each a name, or an object with a name
+    # and optionally the player's account; counted together, in code points as Python's len does.
+    credits = []
+    for key in ('authors', 'coauthors'):
+        group = header.get(key, [])
+        if group is None:
+            continue
+        if not isinstance(group, list):
+            raise SourceError(f'lobby.json 的 {key} 应当是数组')
+        for credit in group:
+            check_credit(key, credit)
+        credits.extend(group)
+    if len(credits) > MAX_AUTHORS:
+        raise SourceError(f'lobby.json 的 authors 和 coauthors 合计最多 {MAX_AUTHORS} 位，现在 {len(credits)} 位')
     description = header.get('description')
     if description is not None and not isinstance(description, str):
         raise SourceError('lobby.json 的 description 应当是字符串')

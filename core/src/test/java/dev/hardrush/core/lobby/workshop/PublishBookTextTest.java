@@ -2,6 +2,8 @@ package dev.hardrush.core.lobby.workshop;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.hardrush.core.lobby.plan.Credit;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import java.util.*;
@@ -12,14 +14,15 @@ class PublishBookTextTest {
     @Test
     void pagesReadBackAsWritten() {
         var authors = List.of("Alex", "小明", "Bea");
-        var parsed = PublishBookText.parse(PublishBookText.pages("说明", authors, "一段简介\n\n第二段"));
-        assertEquals(authors, parsed.authors());
+        var parsed = PublishBookText.parse(PublishBookText.pages("说明", PackCredits.authors(authors), "一段简介\n\n第二段"));
+        assertEquals(authors, parsed.credits().names());
         assertEquals("一段简介\n\n第二段", parsed.description());
         assertEquals(List.of(), parsed.notes());
-        var pages = PublishBookText.pages("说明", authors, null);
-        assertEquals(List.of("说明", PublishBookText.AUTHORS_HEADER + "\nAlex\n小明\nBea", PublishBookText.DESCRIPTION_HEADER + "\n"), pages);
+        var pages = PublishBookText.pages("说明", PackCredits.authors(authors), null);
+        assertEquals(List.of("说明", PublishBookText.AUTHORS_HEADER + "\n" + PublishBookText.AUTHORS_EXAMPLE + "\nAlex\n小明\nBea\n"
+                + PublishBookText.COAUTHORS_HEADER, PublishBookText.DESCRIPTION_HEADER + "\n"), pages);
         assertNull(PublishBookText.parse(pages).description());
-        assertEquals(List.of(), PublishBookText.parse(PublishBookText.pages("说明", List.of(), null)).authors());
+        assertEquals(List.of(), PublishBookText.parse(PublishBookText.pages("说明", PackCredits.EMPTY, null)).credits().names());
     }
 
     @Test
@@ -46,21 +49,21 @@ class PublishBookTextTest {
         for (int i = 0; paragraphs.stream().mapToInt(String::length).sum() < PackLook.MAX_DESCRIPTION - 120; i++)
             paragraphs.add(i % 3 == 0 ? "" : ("第 " + i + " 段：" + "风吹过营地的旗子，".repeat(1 + i % 5)).strip());
         var description = String.join("\n", paragraphs).strip();
-        var pages = PublishBookText.pages("说明", List.of("Alex"), description);
+        var pages = PublishBookText.pages("说明", PackCredits.authors(List.of("Alex")), description);
         assertTrue(pages.size() > 4, "the description spans pages: " + pages.size());
         assertAllFit(pages);
         assertTrue(pages.get(2).startsWith(PublishBookText.DESCRIPTION_HEADER), "only the first description page carries the header");
         for (var page : pages.subList(3, pages.size())) assertFalse(page.startsWith("【"), page);
         var parsed = PublishBookText.parse(pages);
         assertEquals(description, parsed.description());
-        assertEquals(List.of("Alex"), parsed.authors());
+        assertEquals(List.of("Alex"), parsed.credits().names());
         assertEquals(List.of(), parsed.notes());
     }
 
     @Test
     void aParagraphLongerThanAPageIsCutWhereTheClientWraps() {
         var description = "字".repeat(PackLook.MAX_DESCRIPTION);
-        var pages = PublishBookText.pages("说明", List.of(), description);
+        var pages = PublishBookText.pages("说明", PackCredits.authors(List.of()), description);
         assertAllFit(pages);
         assertTrue(pages.size() > 4, "the paragraph runs over pages: " + pages.size());
         var parsed = PublishBookText.parse(pages);
@@ -68,14 +71,14 @@ class PublishBookTextTest {
         assertEquals(List.of(), parsed.notes());
         // Words wrap at spaces, and pages end where lines wrap: no word is cut.
         var words = String.join(" ", Collections.nCopies(150, "word"));
-        var english = PublishBookText.pages("说明", List.of(), words);
+        var english = PublishBookText.pages("说明", PackCredits.authors(List.of()), words);
         assertAllFit(english);
         assertTrue(english.size() > 4);
         for (var page : english.subList(3, english.size())) assertTrue(page.startsWith("word"), page);
         assertEquals(words, PublishBookText.parse(english).description());
         // Characters outside the Basic Multilingual Plane are never split.
         var emoji = "😀".repeat(PackLook.MAX_DESCRIPTION);
-        var emojiPages = PublishBookText.pages("说明", List.of(), emoji);
+        var emojiPages = PublishBookText.pages("说明", PackCredits.authors(List.of()), emoji);
         assertAllFit(emojiPages);
         for (var page : emojiPages) assertFalse(Character.isLowSurrogate(page.charAt(0)), "a page never starts inside a pair");
         assertEquals(emoji, PublishBookText.parse(emojiPages).description());
@@ -85,7 +88,7 @@ class PublishBookTextTest {
     void creditsOfTheMostAuthorsWithTheLongestNamesSpanPagesWhole() {
         var authors = IntStream.range(0, PackManifest.MAX_AUTHORS)
                 .mapToObj(i -> (i % 2 == 0 ? "名" : "W").repeat(PackManifest.MAX_AUTHOR_LENGTH - 2) + String.format("%02d", i)).toList();
-        var pages = PublishBookText.pages("说明", authors, "简介");
+        var pages = PublishBookText.pages("说明", PackCredits.authors(authors), "简介");
         assertAllFit(pages);
         int descriptionPage = pages.size() - 1;
         assertTrue(pages.get(descriptionPage).startsWith(PublishBookText.DESCRIPTION_HEADER));
@@ -93,37 +96,37 @@ class PublishBookTextTest {
         assertTrue(pages.get(1).startsWith(PublishBookText.AUTHORS_HEADER));
         var lines = new ArrayList<String>();
         for (var page : pages.subList(2, descriptionPage)) {
-            assertFalse(page.startsWith("【"), "a credits page after the first has no header: " + page);
-            lines.addAll(List.of(page.split("\n")));
+            assertFalse(page.startsWith("【") && !page.startsWith(PublishBookText.COAUTHORS_HEADER), "a credits page after the first has no authors' header: " + page);
+            for (var line : page.split("\n")) if (!line.equals(PublishBookText.COAUTHORS_HEADER)) lines.add(line);
         }
         assertTrue(authors.containsAll(lines), "a name is never cut across pages");
         var parsed = PublishBookText.parse(pages);
-        assertEquals(authors, parsed.authors());
+        assertEquals(authors, parsed.credits().names());
         assertEquals("简介", parsed.description());
     }
 
     @Test
     void withoutTheDescriptionHeaderPageTwoIsTheCredits() {
         var parsed = PublishBookText.parse(List.of("说明", "Alex\nBea", "简介第一页", "接着写"));
-        assertEquals(List.of("Alex", "Bea"), parsed.authors());
+        assertEquals(List.of("Alex", "Bea"), parsed.credits().names());
         assertEquals("简介第一页接着写", parsed.description());
         // The header is looked for on the first non-blank line of each page from page 2.
         parsed = PublishBookText.parse(List.of("【简介】在说明页上", PublishBookText.AUTHORS_HEADER + "\nAlex", "Bea", "\n  【简介】\n正文", "续页"));
-        assertEquals(List.of("Alex", "Bea"), parsed.authors());
+        assertEquals(List.of("Alex", "Bea"), parsed.credits().names());
         assertEquals("正文续页", parsed.description());
         parsed = PublishBookText.parse(List.of("说明", PublishBookText.DESCRIPTION_HEADER + "\n只有简介"));
-        assertEquals(List.of(), parsed.authors());
+        assertEquals(List.of(), parsed.credits().names());
         assertEquals("只有简介", parsed.description());
-        assertEquals(new PublishBookText.Parsed(List.of(), null, List.of()), PublishBookText.parse(List.of()));
-        assertEquals(new PublishBookText.Parsed(List.of(), null, List.of()), PublishBookText.parse(List.of("说明")));
+        assertEquals(new PublishBookText.Parsed(PackCredits.EMPTY, null, List.of()), PublishBookText.parse(List.of()));
+        assertEquals(new PublishBookText.Parsed(PackCredits.EMPTY, null, List.of()), PublishBookText.parse(List.of("说明")));
     }
 
     @Test
     void theIntroIsCutToOnePage() {
         var intro = String.join("\n", Collections.nCopies(20, "一行"));
-        var pages = PublishBookText.pages(intro, List.of("Alex"), null);
+        var pages = PublishBookText.pages(intro, PackCredits.authors(List.of("Alex")), null);
         assertAllFit(pages);
-        assertEquals(List.of("Alex"), PublishBookText.parse(pages).authors());
+        assertEquals(List.of("Alex"), PublishBookText.parse(pages).credits().names());
     }
 
     @Test
@@ -145,11 +148,11 @@ class PublishBookTextTest {
 
     @Test
     void onlyALeadingHeaderIsDropped() {
-        var parsed = PublishBookText.parseAuthors("\n  \n【随便写的页眉】\nAlex\n【不是页眉】\n");
-        assertEquals(List.of("Alex", "【不是页眉】"), parsed.authors());
+        var parsed = PublishBookText.parseCredits("\n  \n【随便写的页眉】\nAlex\n【不是页眉】\n");
+        assertEquals(List.of("Alex", "【不是页眉】"), parsed.credits().names());
         assertEquals(List.of(), parsed.notes());
-        assertEquals(List.of("Alex"), PublishBookText.parseAuthors("Alex").authors(), "a page without the header keeps its first line");
-        assertEquals(List.of(), PublishBookText.parseAuthors(PublishBookText.AUTHORS_HEADER).authors());
+        assertEquals(List.of("Alex"), PublishBookText.parseCredits("Alex").credits().names(), "a page without the header keeps its first line");
+        assertEquals(List.of(), PublishBookText.parseCredits(PublishBookText.AUTHORS_HEADER).credits().names());
         assertEquals("正文", PublishBookText.parseDescription(List.of("正文")).description());
         assertEquals("正文\n【还在】", PublishBookText.parseDescription(List.of("\n【页眉】\n正文\n【还在】")).description());
     }
@@ -157,26 +160,26 @@ class PublishBookTextTest {
     @Test
     void namesAreStrippedDeduplicatedAndCut() {
         var longName = "名".repeat(PackManifest.MAX_AUTHOR_LENGTH + 5);
-        var parsed = PublishBookText.parseAuthors("  Alex  \nBea\nAlex\n\n" + longName);
-        assertEquals(List.of("Alex", "Bea", "名".repeat(PackManifest.MAX_AUTHOR_LENGTH)), parsed.authors());
+        var parsed = PublishBookText.parseCredits("  Alex  \nBea\nAlex\n\n" + longName);
+        assertEquals(List.of("Alex", "Bea", "名".repeat(PackManifest.MAX_AUTHOR_LENGTH)), parsed.credits().names());
         assertEquals(1, parsed.notes().size());
         // Cut by code points: a name of emoji keeps whole characters.
         var emoji = "😀".repeat(PackManifest.MAX_AUTHOR_LENGTH + 1);
-        assertEquals("😀".repeat(PackManifest.MAX_AUTHOR_LENGTH), PublishBookText.parseAuthors(emoji).authors().getFirst());
+        assertEquals("😀".repeat(PackManifest.MAX_AUTHOR_LENGTH), PublishBookText.parseCredits(emoji).credits().names().getFirst());
     }
 
     @Test
     void atMostTheAuthorLimitIsKept() {
         var names = IntStream.range(0, PackManifest.MAX_AUTHORS + 3).mapToObj(i -> "p" + i).toList();
-        var parsed = PublishBookText.parseAuthors(String.join("\n", names));
-        assertEquals(names.subList(0, PackManifest.MAX_AUTHORS), parsed.authors());
+        var parsed = PublishBookText.parseCredits(String.join("\n", names));
+        assertEquals(names.subList(0, PackManifest.MAX_AUTHORS), parsed.credits().names());
         assertEquals(1, parsed.notes().size());
-        assertEquals(List.of(), PublishBookText.parseAuthors(String.join("\n", names.subList(0, PackManifest.MAX_AUTHORS))).notes());
+        assertEquals(List.of(), PublishBookText.parseCredits(String.join("\n", names.subList(0, PackManifest.MAX_AUTHORS))).notes());
     }
 
     @Test
     void controlCharactersAndSectionSignsAreRemoved() {
-        assertEquals(List.of("Alex", "Bea"), PublishBookText.parseAuthors("A§l\u0000ex\r\n\tBea\u007f").authors());
+        assertEquals(List.of("Alex", "Bea"), PublishBookText.parseCredits("A§l\u0000ex\r\n\tBea\u007f").credits().names());
         assertEquals("c红色\n下一行", PublishBookText.parseDescription(List.of("§c红色\r\n下一行\u0001")).description());
     }
 
@@ -238,5 +241,36 @@ class PublishBookTextTest {
     void aSignedTitleIsCutToTheNameLimit() {
         var title = "名".repeat(PackManifest.MAX_NAME + 5);
         assertEquals("名".repeat(PackManifest.MAX_NAME), PublishBookText.signedName(title, "旧大厅"));
+    }
+
+    @Test
+    void authorsAndCoauthorsReadBackWithTheirNicknames() {
+        var credits = new PackCredits(List.of(new Credit("小叶", "LeifWebber", new UUID(0, 1), null), Credit.named("Alex")),
+                List.of(Credit.named("Steve_Builder"), Credit.parseLine("阿明 @AMing2024"), new Credit("没有玩家名", null, null, null)));
+        var pages = PublishBookText.pages("说明", credits, null);
+        assertEquals(PublishBookText.AUTHORS_HEADER + "\n" + PublishBookText.AUTHORS_EXAMPLE + "\n小叶 @LeifWebber\nAlex\n"
+                + PublishBookText.COAUTHORS_HEADER + "\nSteve_Builder\n阿明 @AMing2024\n没有玩家名", pages.get(1));
+        var read = PublishBookText.parse(pages).credits();
+        assertEquals(List.of(new Credit("小叶", "LeifWebber", null, null), new Credit("Alex", "Alex", null, null)), read.authors(), "ids are not in the book");
+        assertEquals(List.of(Credit.named("Steve_Builder"), new Credit("阿明", "AMing2024", null, null), new Credit("没有玩家名", "没有玩家名", null, null)),
+                read.coauthors());
+    }
+
+    @Test
+    void creditsWithoutTheCoauthorsHeaderAreAllAuthors() {
+        var read = PublishBookText.parseCredits(PublishBookText.AUTHORS_HEADER + "\nAlex\nBea").credits();
+        assertEquals(List.of("Alex", "Bea"), read.names());
+        assertEquals(List.of(), read.coauthors());
+        // Moving a line under the other header moves the person; the example may be deleted or left.
+        read = PublishBookText.parseCredits(PublishBookText.AUTHORS_HEADER + "\n" + PublishBookText.COAUTHORS_HEADER + "\nAlex").credits();
+        assertEquals(List.of(), read.authors());
+        assertEquals(List.of("Alex"), read.coauthors().stream().map(Credit::name).toList());
+        // A book written before co-authors: its header is dropped, everything else is an author.
+        read = PublishBookText.parseCredits("【署名】一行一位，删掉就不署名\nAlex\nBea").credits();
+        assertEquals(List.of("Alex", "Bea"), read.authors().stream().map(Credit::name).toList());
+        // The same person twice is credited once, as the first line has them.
+        read = PublishBookText.parseCredits(PublishBookText.AUTHORS_HEADER + "\nAlex\n" + PublishBookText.COAUTHORS_HEADER + "\nAlex\nBea").credits();
+        assertEquals(List.of("Alex"), read.authors().stream().map(Credit::name).toList());
+        assertEquals(List.of("Bea"), read.coauthors().stream().map(Credit::name).toList());
     }
 }

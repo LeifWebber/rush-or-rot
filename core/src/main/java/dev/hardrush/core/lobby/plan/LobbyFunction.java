@@ -58,7 +58,14 @@ public enum LobbyFunction {
     /** Opens the list of settled rounds; picking one puts it on the archive's stands. */
     ARCHIVE_INDEX("archive_index", "档案目录", Set.of(CLICK), 0, Integer.MAX_VALUE, false, Fallback.NONE, null),
     /** Same block rule as {@link #STATUS}: says what the archive's stands show. */
-    ARCHIVE_TITLE("archive_title", "档案标题牌", Set.of(TEXT), 0, 8, false, Fallback.NONE, null);
+    ARCHIVE_TITLE("archive_title", "档案标题牌", Set.of(TEXT), 0, 8, false, Fallback.NONE, null),
+    /**
+     * Optional: where the pack's authors stand as figures, facing the point's yaw, filled in {@link CreditStands#order}
+     * (design 作者展位 3.1). A stand beyond the authors stays empty.
+     */
+    AUTHOR_SLOT("author_slot", "作者展位", Set.of(POINT), 0, 8, false, Fallback.NONE, null),
+    /** Like {@link #AUTHOR_SLOT}, for the co-authors. */
+    COAUTHOR_SLOT("coauthor_slot", "共同作者展位", Set.of(POINT), 0, 32, false, Fallback.NONE, null);
 
     private static final Map<String, LobbyFunction> BY_ID = new HashMap<>();
     static { for (var f : values()) BY_ID.put(f.id, f); }

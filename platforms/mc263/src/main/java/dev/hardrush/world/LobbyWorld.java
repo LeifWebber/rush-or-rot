@@ -226,8 +226,8 @@ public final class LobbyWorld {
         ready = true;
         var pack = next.pack();
         texts.forget();
-        texts.set(LobbyFunction.CREDITS, new LobbyTexts.Content(LobbyCredits.signLines(pack.name(), pack.version(), pack.authors()),
-                LobbyCredits.display(pack.name(), pack.version(), pack.authors())));
+        texts.set(LobbyFunction.CREDITS, new LobbyTexts.Content(LobbyCredits.signLines(pack.name(), pack.version(), pack.credits()),
+                LobbyCredits.display(pack.name(), pack.version(), pack.credits())));
         LOGGER.info("大厅已就绪：{} v{}（{}，第 {} 代布局）", pack.name(), pack.version(), next.dimension(), generation);
         if (oldLevel == null || oldLevel == level) return;
         for (var player : List.copyOf(oldLevel.players())) {

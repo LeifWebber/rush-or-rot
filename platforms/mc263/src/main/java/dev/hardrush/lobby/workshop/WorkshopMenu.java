@@ -201,7 +201,7 @@ final class WorkshopMenu {
             }
             var m = pack.manifest().orElseThrow();
             var lore = new ArrayList<>(PackShelf.summary(m.look()));
-            lore.add("作者：" + PackShelf.authors(m.authors()));
+            lore.add("作者：" + PackShelf.authors(m.credits()));
             lore.add("文件：" + pack.fileName());
             lore.add("复制这个大厅包的建筑和标记");
             out.add(PackShelf.button(entry, "create-pack", lore));

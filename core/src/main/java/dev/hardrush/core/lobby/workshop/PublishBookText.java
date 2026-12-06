@@ -1,13 +1,16 @@
 package dev.hardrush.core.lobby.workshop;
 
+import dev.hardrush.core.lobby.plan.Credit;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import java.util.*;
 
 /**
  * The pages of the book a workshop administrator signs to publish a draft ({@link #pages}): page 1 is the server's
- * explanation, then one or more pages of credits (one author a line, the first page headed {@link #AUTHORS_HEADER}),
- * then one or more pages of the pack's description (the first page headed {@link #DESCRIPTION_HEADER}). Reading
+ * explanation, then one or more pages of credits (one person a line, {@link Credit#line}: the authors under
+ * {@link #AUTHORS_HEADER} and its {@link #AUTHORS_EXAMPLE}, the co-authors under {@link #COAUTHORS_HEADER}), then one or
+ * more pages of the pack's description (the first page headed {@link #DESCRIPTION_HEADER}). Reading
  * ({@link #parse}) drops the headers again. A page break in the credits stands for a line break, one in the
  * description for nothing at all: the text runs on from page to page, as a player typing past a full page goes on
  * on the next one, so a paragraph longer than a page reads back whole.
@@ -16,9 +19,14 @@ import java.util.*;
  * wraps them ({@link #lines}), with a line to spare.
  */
 public final class PublishBookText {
-    public static final String AUTHORS_HEADER = "【署名】一行一位，删掉就不署名";
+    public static final String AUTHORS_HEADER = "【作者】一行一位，删掉就不署名";
+    /** Part of the authors' header: how to give a nickname. Dropped when read. */
+    public static final String AUTHORS_EXAMPLE = "想显示昵称：小叶 @玩家名";
+    public static final String COAUTHORS_HEADER = "【共同作者】一行一位";
     public static final String DESCRIPTION_HEADER = "【简介】写给装这个大厅的人看";
     private static final String HEADER_MARK = "【";
+    /** What a credits line starts with to head the authors, and the co-authors. */
+    private static final String AUTHORS_MARK = "【作者】", COAUTHORS_MARK = "【共同作者】";
     /** What a page must start with (its first non-blank line) to begin the description. */
     private static final String DESCRIPTION_MARK = "【简介】";
     /**
@@ -43,19 +51,18 @@ public final class PublishBookText {
      * The whole book: {@code intro} on page 1 (cut to fit one page: reading takes page 2 on as credits), the credits,
      * then the description (null for none). At most {@link #MAX_PAGES}.
      */
-    public static List<String> pages(String intro, List<String> authors, String description) {
+    public static List<String> pages(String intro, PackCredits credits, String description) {
         var pages = new ArrayList<String>();
         pages.add(paginate(List.of(intro.split("\n", -1)), true).getFirst());
-        pages.addAll(paginate(withHeader(AUTHORS_HEADER, authors), false));
+        var lines = new ArrayList<String>();
+        lines.add(AUTHORS_HEADER);
+        lines.add(AUTHORS_EXAMPLE);
+        credits.authors().forEach(c -> lines.add(c.line()));
+        lines.add(COAUTHORS_HEADER);
+        credits.coauthors().forEach(c -> lines.add(c.line()));
+        pages.addAll(paginate(lines, false));
         pages.addAll(flow(DESCRIPTION_HEADER + "\n" + (description == null ? "" : description)));
         return List.copyOf(pages.subList(0, Math.min(pages.size(), MAX_PAGES)));
-    }
-
-    private static List<String> withHeader(String header, List<String> lines) {
-        var out = new ArrayList<String>(lines.size() + 1);
-        out.add(header);
-        out.addAll(lines);
-        return out;
     }
 
     /**
@@ -211,9 +218,12 @@ public final class PublishBookText {
 
     // ---- Reading -------------------------------------------------------------------------------------------------
 
-    /** What the book says; {@code description} null when it says nothing, {@code notes} Chinese sentences on what was changed. */
-    public record Parsed(List<String> authors, String description, List<String> notes) {
-        public Parsed { authors = List.copyOf(authors); notes = List.copyOf(notes); }
+    /**
+     * What the book says: the credits as typed (no ids or skins, {@link DraftCredits#reconcile} finds them again);
+     * {@code description} null when it says nothing, {@code notes} Chinese sentences on what was changed.
+     */
+    public record Parsed(PackCredits credits, String description, List<String> notes) {
+        public Parsed { notes = List.copyOf(notes); }
     }
 
     /**
@@ -234,11 +244,11 @@ public final class PublishBookText {
             credits = pages.subList(1, description);
             text = pages.subList(description, pages.size());
         }
-        var authors = parseAuthors(String.join("\n", credits));
+        var read = parseCredits(String.join("\n", credits));
         var parsed = parseDescription(text);
-        var notes = new ArrayList<>(authors.notes());
+        var notes = new ArrayList<>(read.notes());
         notes.addAll(parsed.notes());
-        return new Parsed(authors.authors(), parsed.description(), notes);
+        return new Parsed(read.credits(), parsed.description(), notes);
     }
 
     private static String firstLine(String page) {
@@ -248,40 +258,52 @@ public final class PublishBookText {
     }
 
     /** What the credits pages say. */
-    public record ParsedAuthors(List<String> authors, List<String> notes) {
-        public ParsedAuthors { authors = List.copyOf(authors); notes = List.copyOf(notes); }
+    public record ParsedCredits(PackCredits credits, List<String> notes) {
+        public ParsedCredits { notes = List.copyOf(notes); }
     }
 
-    /** What the description pages say; {@code description} null when they say nothing. */
+    /** What the description pages say; {@code description} null when it says nothing. */
     public record ParsedDescription(String description, List<String> notes) {
         public ParsedDescription { notes = List.copyOf(notes); }
     }
 
-    /** Reads the credits pages, joined: one author a line, blank lines and the header dropped, each name cut to length, no repeats. */
-    public static ParsedAuthors parseAuthors(String page) {
+    /**
+     * Reads the credits pages, joined: one person a line ({@link Credit#parseLine}), blank lines, the headers and the
+     * example dropped, each name cut to length, no repeats, at most {@link PackManifest#MAX_AUTHORS} with authors
+     * first. The lines after the line starting {@link #COAUTHORS_MARK} are the co-authors, every other line an author
+     * (so a book without that header credits only authors). Without a line starting {@link #AUTHORS_MARK} the credits
+     * are read as books before co-authors were: a first line starting with {@link #HEADER_MARK} is their header.
+     */
+    public static ParsedCredits parseCredits(String pages) {
         var notes = new ArrayList<String>();
         var lines = new ArrayList<String>();
-        for (var line : filter(page == null ? "" : page).split("\n", -1)) {
+        for (var line : filter(pages == null ? "" : pages).split("\n", -1)) {
             line = line.strip();
             if (!line.isEmpty()) lines.add(line);
         }
-        if (!lines.isEmpty() && lines.getFirst().startsWith(HEADER_MARK)) lines.removeFirst();
-        var authors = new LinkedHashSet<String>();
+        boolean headed = lines.stream().anyMatch(l -> l.startsWith(AUTHORS_MARK));
+        if (!headed && !lines.isEmpty() && lines.getFirst().startsWith(HEADER_MARK) && !lines.getFirst().startsWith(COAUTHORS_MARK))
+            lines.removeFirst();
+        var authors = new ArrayList<Credit>();
+        var coauthors = new ArrayList<Credit>();
+        var into = authors;
         for (var line : lines) {
-            if (codePoints(line) > PackManifest.MAX_AUTHOR_LENGTH) {
-                var cut = truncate(line, PackManifest.MAX_AUTHOR_LENGTH).strip();
+            if (line.startsWith(COAUTHORS_MARK)) { into = coauthors; continue; }
+            if (line.startsWith(AUTHORS_MARK) || line.equals(AUTHORS_EXAMPLE)) continue;
+            var credit = Credit.parseLine(line);
+            if (codePoints(credit.name()) > PackManifest.MAX_AUTHOR_LENGTH) {
+                var cut = truncate(credit.name(), PackManifest.MAX_AUTHOR_LENGTH).strip();
                 notes.add("署名“" + cut + "…”太长，只保留前 " + PackManifest.MAX_AUTHOR_LENGTH + " 个字");
-                line = cut;
+                credit = new Credit(cut, credit.account(), null, null);
             }
-            authors.add(line);
+            into.add(credit);
         }
-        var result = new ArrayList<>(authors);
-        if (result.size() > PackManifest.MAX_AUTHORS) {
+        var distinct = DraftCredits.distinct(new PackCredits(authors, coauthors), Integer.MAX_VALUE);
+        int total = distinct.size();
+        if (total > PackManifest.MAX_AUTHORS)
             notes.add("署名最多 " + PackManifest.MAX_AUTHORS + " 位，只保留前 " + PackManifest.MAX_AUTHORS + " 位，去掉了 "
-                    + (result.size() - PackManifest.MAX_AUTHORS) + " 位");
-            result = new ArrayList<>(result.subList(0, PackManifest.MAX_AUTHORS));
-        }
-        return new ParsedAuthors(result, notes);
+                    + (total - PackManifest.MAX_AUTHORS) + " 位");
+        return new ParsedCredits(DraftCredits.distinct(distinct), notes);
     }
 
     /**
