@@ -37,6 +37,7 @@ public final class PublishBlockers {
             case BOUNDS -> f.isEmpty() ? "范围有误" : f + "超出范围";
             case SANITIZED -> f + "内容会被清洗";
             case CAPACITY -> f + "数量偏少";
+            case CROWDED -> f + "摆得太密";
         };
     }
 

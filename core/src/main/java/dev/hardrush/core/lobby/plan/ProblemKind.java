@@ -18,5 +18,7 @@ public enum ProblemKind {
     /** Content that installing will strip. */
     SANITIZED,
     /** Too few display slots for a comfortable round. */
-    CAPACITY
+    CAPACITY,
+    /** Stands set so close that the plaques over their figures get in each other's way. */
+    CROWDED
 }
