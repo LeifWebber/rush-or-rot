@@ -38,6 +38,7 @@ public final class PublishBlockers {
             case SANITIZED -> f + "内容会被清洗";
             case CAPACITY -> f + "数量偏少";
             case RANK -> f + "名次有误";
+            case CROWDED -> f + "摆得太密";
         };
     }
 

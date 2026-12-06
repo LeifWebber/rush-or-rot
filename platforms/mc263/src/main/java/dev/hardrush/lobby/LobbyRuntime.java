@@ -1282,15 +1282,16 @@ public final class LobbyRuntime {
             }
             if (lived != null && lived.role() == ParticipantRole.MONSTER_LOBBY) freedFromLocks(observer, b, live, lived);
             var seen = seenBy(lived, looks, hunters, live.rules(), standings);
+            int reserve = lived != null && lived.role() == ParticipantRole.MONSTER_LOBBY ? MONSTER_DETAIL_LINES : LobbyProjections.DETAIL_LINES;
             // Only who stands where rebuilds the page; names, stars, glow and gear change on the standing models.
             if (old == null || old.player != observer || old.connection != observer.connection || !old.targets.equals(targets) || view.isEmpty()) {
                 // Dropped trailing seats can take the observer's page away; it then lands on the new last page.
                 int page = Math.min(view.map(LobbyProjections.View::page).orElse(0), LobbyProjections.pages(targets.size(),
                         dev.hardrush.world.LobbyWorld.open(server).plan().displayCapacity()) - 1);
-                projections.show(observer, r.roundId(), targets, seen, page, (actor, selected) -> beginDeployment(actor, b, selected),
+                projections.show(observer, r.roundId(), targets, seen, reserve, page, (actor, selected) -> beginDeployment(actor, b, selected),
                         (actor, selected) -> dev.hardrush.observe.Observation.watch(actor, selected.target()));
                 b.displays.put(observer.getUUID(), new Display(observer, observer.connection, List.copyOf(targets)));
-            } else projections.decorate(observer, seen);
+            } else projections.decorate(observer, seen, reserve);
             if (server.getTickCount() % 5 == 0) {
                 var p = r.participants().get(observer.getUUID());
                 if (p != null && p.role().isExcluded()) projections.aimed(observer).ifPresent(selected -> LobbyInteractions.get(server).orElseThrow()
@@ -1399,8 +1400,15 @@ public final class LobbyRuntime {
     private static final int DEAD_MODEL_TICKS = 40;
 
     /**
-     * What each huntable model shows: name, bounty stars and whereabouts, the human's worn gear, and for the top
-     * bounty a glow and the ominous banner of a raid captain in place of its helmet.
+     * Detail lines a camp monster's plaques keep free under the names: the whereabouts and the two lines of the hunt it
+     * most often sees (how many are after the human, and whether the human is wary of it). Anyone else sees only the
+     * whereabouts ({@link LobbyProjections#DETAIL_LINES}).
+     */
+    private static final int MONSTER_DETAIL_LINES = 3;
+
+    /**
+     * What each huntable model shows: on its plaque the name and bounty stars, and close by the biome the human is in;
+     * the human's worn gear; and for the top bounty a glow and the ominous banner of a raid captain in place of its helmet.
      */
     private static Map<UUID, LobbyProjections.Look> looks(MinecraftServer server, Binding b, RoundSnapshot r,
                                                          List<LobbyProjections.Target> targets, Map<UUID, Bounty.Standing> standings) {
@@ -1410,8 +1418,9 @@ public final class LobbyRuntime {
             if (target.state() == LobbyProjections.State.SHELTERED) {
                 // 初入荒野: whose and until when, nothing that would help choose; the clock ticks on the standing model.
                 var p = r.participants().get(target.originalProfile().id());
-                looks.put(target.originalProfile().id(), new LobbyProjections.Look(Component.literal(target.originalProfile().name()
-                        + " · " + LateShelter.NAME + " " + LateShelter.clock(LateShelter.remainingNanos(r.rules(), live(b, p)))), false, Map.of()));
+                looks.put(target.originalProfile().id(), new LobbyProjections.Look(new BoothPlaque.Text(List.of(
+                        Component.literal(target.originalProfile().name()), LobbyProjections.unavailable(LateShelter.NAME + " "
+                                + LateShelter.clock(LateShelter.remainingNanos(r.rules(), live(b, p))))), List.of()), false, Map.of()));
                 continue;
             }
             if (target.state() != LobbyProjections.State.AVAILABLE) continue;
@@ -1430,10 +1439,11 @@ public final class LobbyRuntime {
                 gear.put(net.minecraft.world.entity.EquipmentSlot.HEAD, net.minecraft.world.entity.raid.Raid.getOminousBannerInstance(
                         player.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BANNER_PATTERN)));
             } else name.append(target.originalProfile().name());
-            if (standing != null) name.append(Component.literal(" · ")).append(Component.literal(
+            var headline = new ArrayList<Component>(List.of(name));
+            if (standing != null) headline.add(Component.literal(
                     dev.hardrush.core.round.Bounty.starText(standing.stars())).withStyle(starColor(standing.stars())));
-            name.append(" · ").append(targetLocation(b, player));
-            looks.put(id, new LobbyProjections.Look(name, standing != null && standing.leader(), gear));
+            looks.put(id, new LobbyProjections.Look(new BoothPlaque.Text(headline, List.of(whereabouts(b, player))),
+                    standing != null && standing.leader(), gear));
         }
         b.gear.keySet().retainAll(targets.stream().filter(t -> t.state() == LobbyProjections.State.AVAILABLE)
                 .map(t -> t.originalProfile().id()).toList());
@@ -1448,8 +1458,9 @@ public final class LobbyRuntime {
     }
 
     /**
-     * What one camp monster sees on the target models (docs/plan/击败锁定与怪物平衡.md §1, §6): how many monsters are
-     * after each human, and who is still wary of it after beating it. Anyone else sees the shared looks.
+     * What one camp monster sees on the target models (docs/plan/击败锁定与怪物平衡.md §1, §6), each a detail line of
+     * its own: how many monsters are after each human, and who is still wary of it after beating it. Anyone else sees
+     * the shared looks.
      */
     private static Map<UUID, LobbyProjections.Look> seenBy(Participant monster, Map<UUID, LobbyProjections.Look> looks,
                                                            Map<UUID, Integer> hunters, RulesConfig rules, Map<UUID, Bounty.Standing> standings) {
@@ -1458,20 +1469,21 @@ public final class LobbyRuntime {
         var seen = new HashMap<UUID, LobbyProjections.Look>();
         looks.forEach((id, look) -> {
             if (creeper && belowCreeperStars(standings, id)) {
-                var name = look.name().copy().append(Component.literal(" · 苦力怕只追三星以上").withStyle(net.minecraft.ChatFormatting.GRAY));
-                seen.put(id, new LobbyProjections.Look(name, look.glowing(), look.gear()));
+                seen.put(id, new LobbyProjections.Look(look.plaque().withDetails(List.of(
+                        Component.literal("苦力怕只追三星以上").withStyle(net.minecraft.ChatFormatting.GRAY))), look.glowing(), look.gear()));
                 return;
             }
             int hunting = hunters.getOrDefault(id, 0);
             long locked = monster.huntLockNanos(id);
             if (hunting == 0 && locked == 0) { seen.put(id, look); return; }
-            var name = look.name().copy();
+            var lines = new ArrayList<Component>();
             int cap = HuntPressure.concurrentHunters(standings.getOrDefault(id, Bounty.Standing.NONE).stars());
-            if (hunting >= cap) name.append(Component.literal(" · 满员 " + cap + "/" + cap
-                    + (hunting > cap ? " · " + (hunting - cap) + " 只在排队" : "")).withStyle(net.minecraft.ChatFormatting.GRAY));
-            else if (hunting > 0) name.append(Component.literal(" · " + hunting + "/" + cap + " 只怪物在追").withStyle(net.minecraft.ChatFormatting.GRAY));
-            if (locked > 0) name.append(Component.literal(" · 提防你 " + seconds(locked) + " 秒").withStyle(net.minecraft.ChatFormatting.RED));
-            seen.put(id, new LobbyProjections.Look(name, look.glowing() && locked == 0, look.gear()));
+            if (hunting >= cap) {
+                lines.add(Component.literal("满员 " + cap + "/" + cap).withStyle(net.minecraft.ChatFormatting.GRAY));
+                if (hunting > cap) lines.add(Component.literal((hunting - cap) + " 只在排队").withStyle(net.minecraft.ChatFormatting.GRAY));
+            } else if (hunting > 0) lines.add(Component.literal(hunting + "/" + cap + " 只怪物在追").withStyle(net.minecraft.ChatFormatting.GRAY));
+            if (locked > 0) lines.add(Component.literal("提防你 " + seconds(locked) + " 秒").withStyle(net.minecraft.ChatFormatting.RED));
+            seen.put(id, new LobbyProjections.Look(look.plaque().withDetails(lines), look.glowing() && locked == 0, look.gear()));
         });
         return seen;
     }
@@ -1516,15 +1528,20 @@ public final class LobbyRuntime {
         return gear;
     }
 
-    private static Component targetLocation(Binding b, ServerPlayer player) {
-        String dimensionName = switch (dimension(b, player.level())) {
-            case "overworld" -> "主世界"; case "nether" -> "下界"; case "end" -> "末地";
-            default -> "未知维度";
+    /**
+     * The biome a human is in, coloured by its dimension: green in the Overworld, red in the Nether, purple in the End.
+     * Every Nether and End biome is named for its dimension already, so the colour says at a glance who has gone on.
+     */
+    private static Component whereabouts(Binding b, ServerPlayer player) {
+        var colour = switch (dimension(b, player.level())) {
+            case "overworld" -> net.minecraft.ChatFormatting.GREEN; case "nether" -> net.minecraft.ChatFormatting.RED;
+            case "end" -> net.minecraft.ChatFormatting.LIGHT_PURPLE;
+            default -> net.minecraft.ChatFormatting.GRAY;
         };
         var biome = player.level().getBiome(player.blockPosition()).unwrapKey()
-                .map(key -> Component.translatableWithFallback(key.identifier().toLanguageKey("biome"), key.identifier().toString()))
+                .<Component>map(key -> Component.translatableWithFallback(key.identifier().toLanguageKey("biome"), key.identifier().toString()))
                 .orElseGet(() -> Component.literal("未知群系"));
-        return Component.literal(dimensionName + " · ").append(biome);
+        return Component.empty().append(biome).withStyle(colour);
     }
     private static String dimension(Binding b, ServerLevel level) {
         for (var kind : MonsterDimension.values()) if (level == level(b, kind)) return kind.name().toLowerCase(Locale.ROOT);
