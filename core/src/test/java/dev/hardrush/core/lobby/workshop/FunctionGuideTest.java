@@ -1,0 +1,88 @@
+package dev.hardrush.core.lobby.workshop;
+
+import static dev.hardrush.core.lobby.plan.LobbyFunction.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.hardrush.core.lobby.BookLayout;
+import dev.hardrush.core.lobby.plan.Binding;
+import dev.hardrush.core.lobby.plan.LobbyFunction;
+import dev.hardrush.core.lobby.plan.MarkerSpec;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+class FunctionGuideTest {
+    /** Every marker the toolbox can hand out: each function in each of its forms, zones as both shapes. */
+    private static List<MarkerSpec> markers() {
+        var out = new ArrayList<MarkerSpec>();
+        for (var f : LobbyFunction.values())
+            for (var b : f.bindings()) {
+                if (b == Binding.ZONE) { out.add(MarkerSpec.flood(f, Set.of())); out.add(MarkerSpec.box(f, 2, 2, 2)); }
+                else out.add(MarkerSpec.simple(f, b));
+            }
+        return out;
+    }
+
+    @Test void everyFunctionIsInExactlyOneGroup() {
+        var seen = EnumSet.noneOf(LobbyFunction.class);
+        for (var g : FunctionGuide.Group.values())
+            for (var f : g.functions) {
+                assertTrue(seen.add(f), f.id() + " is in two groups");
+                assertEquals(g, FunctionGuide.Group.of(f));
+            }
+        assertEquals(EnumSet.allOf(LobbyFunction.class), seen);
+    }
+
+    @Test void theCourtyardKeepsItsLandingAndBoothsTogether() {
+        var courtyard = FunctionGuide.Group.COURTYARD.functions;
+        assertTrue(courtyard.containsAll(List.of(COURTYARD, LANDING_MONSTER, DISPLAY_SLOT, PAGE_PREV, PAGE_NEXT)));
+        assertEquals(FunctionGuide.Group.ALTAR, FunctionGuide.Group.of(LANDING_ALTAR));
+    }
+
+    @Test void everyLineIsPlainAndNarrow() {
+        for (var g : FunctionGuide.Group.values()) assertTrue(g.summary.length() <= FunctionGuide.LINE, g.summary);
+        for (var spec : markers())
+            for (var line : FunctionGuide.lore(spec)) {
+                assertTrue(line.length() <= FunctionGuide.LINE, line.length() + " characters: " + line);
+                assertFalse(line.contains("**") || line.contains("[[") || line.contains("{{"), "No markup: " + line);
+            }
+    }
+
+    @Test void thePurposeComesFirstAndFitsTheActionBar() {
+        for (var f : LobbyFunction.values()) {
+            var purpose = FunctionGuide.purpose(f);
+            assertFalse(purpose.isBlank(), f.id());
+            assertTrue(purpose.length() <= 30, purpose);
+            assertTrue(FunctionGuide.tips(f).size() <= 2, f.id());
+        }
+        var lore = FunctionGuide.lore(MarkerSpec.simple(LANDING_MONSTER, Binding.POINT));
+        assertEquals(FunctionGuide.purpose(LANDING_MONSTER), lore.getFirst());
+        assertTrue(lore.stream().anyMatch(l -> l.contains("【怪物庭院】")), "The landing points at the courtyard: " + lore);
+    }
+
+    @Test void countsFollowTheFunctionRules() {
+        assertEquals("必需 · 1–16 个", FunctionGuide.count(LANDING_MONSTER));
+        assertEquals("必需 · 至少 1 个", FunctionGuide.count(COURTYARD));
+        assertEquals("可选 · 最多 16 个", FunctionGuide.count(LANDING_ALTAR));
+        assertEquals("可选", FunctionGuide.count(ARCHIVE_INDEX));
+        assertEquals("必需 · 不放时安装会补一个临时讲台", FunctionGuide.count(RULES));
+        assertEquals("必需 · 不放时安装会补一个临时宝库", FunctionGuide.count(OMINOUS_VAULT));
+    }
+
+    @Test void zonesNameTheirShape() {
+        assertEquals("连片区域", FunctionGuide.formName(MarkerSpec.flood(COURTYARD, Set.of())));
+        assertEquals("方框区域", FunctionGuide.formName(MarkerSpec.box(COURTYARD, 1, 1, 1)));
+        assertEquals("点", FunctionGuide.formName(MarkerSpec.simple(LANDING_MONSTER, Binding.POINT)));
+        assertTrue(FunctionGuide.lore(MarkerSpec.box(COURTYARD, 2, 2, 2)).contains("空手右键标记调整大小"));
+    }
+
+    @Test void manualPagesFitABookPage() {
+        var pages = WorkshopManualText.pages();
+        for (var page : pages) assertTrue(BookLayout.wrappedLines(page) <= BookLayout.PAGE_LINES, BookLayout.wrappedLines(page) + " lines: " + page);
+        // Every area has its page, by the toolbox's own name for it.
+        for (var g : FunctionGuide.Group.values())
+            assertTrue(pages.stream().anyMatch(p -> p.startsWith(g.label)), g.label);
+    }
+}

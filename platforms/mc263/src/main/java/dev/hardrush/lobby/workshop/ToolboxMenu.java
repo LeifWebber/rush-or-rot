@@ -1,10 +1,9 @@
 package dev.hardrush.lobby.workshop;
 
-import dev.hardrush.core.lobby.plan.Binding;
-import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.core.lobby.workshop.DraftDayCycle;
+import dev.hardrush.core.lobby.workshop.FunctionGuide.Group;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.MarkerStands;
@@ -24,50 +23,24 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 
 /**
- * The toolbox chest (design 4.4 item 1, 11.4, 19.1, 19.2): marker items by category, the light check's list, walking
+ * The toolbox chest (design 4.4 item 1, 11.4, 19.1, 19.2): marker items by area of the lobby, the manual, the light check's list, walking
  * preview, the draft's time and weather (issue 145), the build range and the import helpers, pasting a building file,
  * and leaving.
  */
 final class ToolboxMenu {
-    /** Marker item categories, by binding. */
-    enum Category {
-        ZONES("区域", Items.WOOL.lime()), LANDINGS("落点与展位", Items.COMPASS), CLICKS("点击设施", Items.LECTERN),
-        BLOCKS("方块设施", Items.VAULT), TEXTS("文字", Items.OAK_SIGN);
-
-        final String label;
-        final net.minecraft.world.item.Item icon;
-        Category(String label, net.minecraft.world.item.Item icon) { this.label = label; this.icon = icon; }
-
-        static Category of(Binding binding) {
-            return switch (binding) {
-                case ZONE -> ZONES; case POINT, MODEL -> LANDINGS; case CLICK -> CLICKS; case BLOCK, SEAT -> BLOCKS; case TEXT -> TEXTS;
-            };
-        }
-        /** Point and model markers follow the click to an edge or corner ({@code MarkerStands.placement}). */
-        static final String BETWEEN_BLOCKS = "点方块顶面靠边或靠角的地方，会放在两格或四格中间";
-
-        static List<String> hint(Binding binding) {
-            return switch (binding) {
-                case POINT -> List.of("放在玩家要站的地方，朝向就是玩家的朝向", BETWEEN_BLOCKS);
-                case MODEL -> List.of("放在模型要站的地方，模组在这里显示角色模型", BETWEEN_BLOCKS);
-                case CLICK -> List.of("放在方块上：右键那个方块触发", "也可以用绑定杖直接点方块");
-                case BLOCK -> List.of("放在指定类型的方块上");
-                case TEXT -> List.of("放在告示牌上，模组把文字写进去");
-                case SEAT -> List.of("放在床上：躺上这张床就算在场", "坐垫、船和矿车用绑定杖直接点它们");
-                case ZONE -> List.of();
-            };
-        }
-        /** The binding's hint, plus what the function itself asks of a builder. */
-        static List<String> hint(LobbyFunction function, Binding binding) {
-            if (function != LobbyFunction.LANDING_CENTRAL) return hint(binding);
-            var lines = new ArrayList<>(hint(binding));
-            lines.add("进营地的玩家正好落在这一格，不会散开");
-            lines.add("多放几个：玩家轮流落在各个中央落点");
-            return List.copyOf(lines);
-        }
+    /** The toolbox's marker pages are the lobby's areas ({@link Group}); each shows its marker at a glance. */
+    static net.minecraft.world.item.Item icon(Group group) {
+        return switch (group) {
+            case ENTRY -> Items.WOOL.lime();
+            case COURTYARD -> Items.ROTTEN_FLESH;
+            case ALTAR -> Items.CRYING_OBSIDIAN;
+            case NOTICES -> Items.LECTERN;
+            case HONOURS -> Items.DRAGON_EGG;
+            case CREDITS -> Items.NAME_TAG;
+        };
     }
 
-    private enum Page { MAIN, CATEGORY, CHECKLIST, ENVIRONMENT, PASTE, PASTE_CONFIRM }
+    private enum Page { MAIN, GROUP, CHECKLIST, ENVIRONMENT, PASTE, PASTE_CONFIRM }
 
     /** Weather buttons: vanilla items that read as the weather. */
     private static net.minecraft.world.item.Item icon(PackEnvironment.Weather weather) {
@@ -76,7 +49,7 @@ final class ToolboxMenu {
 
     private static final class View {
         Page page = Page.MAIN;
-        Category category;
+        Group group;
         String file;
     }
 
@@ -99,7 +72,8 @@ final class ToolboxMenu {
         var out = new ArrayList<Button>();
         switch (view.page) {
             case MAIN -> {
-                for (var c : Category.values()) out.add(new Button(c.icon, "标记：" + c.label, "category", c.name(), List.of("点击查看并领取标记物品")));
+                for (var g : Group.values()) out.add(new Button(icon(g), "标记：" + g.label, "group", g.name(), List.of(g.summary, "点击查看并领取标记物品")));
+                out.add(new Button(Items.KNOWLEDGE_BOOK, "工坊手册", "manual", "", List.of("营地是怎么运转的，哪些标记要配合着放")));
                 var result = workshop.checks().result(draft.id()).orElse(null);
                 // The icon is what hotbar slot 7 holds (PublishBook): a book and quill only for an administrator who can sign it.
                 boolean signable = result != null && result.errors() == 0 && HardRushPermissions.isWorkshopAdmin(player);
@@ -125,8 +99,8 @@ final class ToolboxMenu {
                 out.add(new Button(Items.STICK, "领取绑定杖", "wand", ""));
                 out.add(new Button(Items.OAK_DOOR, "离开工坊，回到营地", "leave", ""));
             }
-            case CATEGORY -> {
-                out.addAll(Toolkit.markerButtons(view.category));
+            case GROUP -> {
+                out.addAll(Toolkit.markerButtons(view.group));
                 out.add(new Button(Items.ARROW, "返回", "back", ""));
             }
             case CHECKLIST -> {
@@ -186,7 +160,8 @@ final class ToolboxMenu {
 
     private static void act(Workshop workshop, ServerPlayer player, View view, Button button) {
         switch (button.action()) {
-            case "category" -> { view.category = Category.valueOf(button.value()); view.page = Page.CATEGORY; }
+            case "group" -> { view.group = Group.valueOf(button.value()); view.page = Page.GROUP; }
+            case "manual" -> { player.closeContainer(); WorkshopManual.open(player); }
             case "checklist" -> view.page = Page.CHECKLIST;
             case "environment" -> view.page = Page.ENVIRONMENT;
             case "time" -> {

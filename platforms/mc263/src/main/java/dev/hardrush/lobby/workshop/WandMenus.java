@@ -4,6 +4,7 @@ import dev.hardrush.core.lobby.plan.Binding;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
+import dev.hardrush.core.lobby.workshop.FunctionGuide;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.EntityBindings;
@@ -63,7 +64,8 @@ final class WandMenus {
                             return out;
                         }
                         for (var offer : Toolkit.blockOffers(level, target))
-                            out.add(new Button(MarkerStands.icon(offer.spec().function()), offer.label(), "bind", offer.key(), offer.form().lore()));
+                            out.add(new Button(MarkerStands.icon(offer.spec().function()), offer.label(), "bind", offer.key(),
+                                    withPurpose(offer.spec().function(), offer.form().lore())));
                         if (dev.hardrush.protection.LobbyInteractive.bed(state))
                             for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.SEAT))
                                 out.add(new Button(Items.BED.red(), "批量：附近 " + Toolkit.BATCH_RADIUS + " 格内没绑定的床都绑定为【" + f.displayName() + "】席位",
@@ -79,7 +81,7 @@ final class WandMenus {
                     }
                     default -> {
                         for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.CLICK))
-                            out.add(new Button(MarkerStands.icon(f), "点击范围绑定为【" + f.displayName() + "】", "click", f.id()));
+                            out.add(new Button(MarkerStands.icon(f), "点击范围绑定为【" + f.displayName() + "】", "click", f.id(), List.of(FunctionGuide.purpose(f))));
                         out.add(new Button(Items.ARROW, "返回", "back", ""));
                     }
                 }
@@ -124,6 +126,14 @@ final class WandMenus {
         });
     }
 
+    /** A binding choice's description: what the function is for, then how this form binds it. */
+    private static List<String> withPurpose(LobbyFunction function, List<String> how) {
+        var lines = new ArrayList<String>();
+        lines.add(FunctionGuide.purpose(function));
+        lines.addAll(how);
+        return lines;
+    }
+
     // ---- Wand on an entity ---------------------------------------------------------------------------------------
 
     static void entity(ServerPlayer player, Entity entity) {
@@ -150,11 +160,11 @@ final class WandMenus {
                     var f = offer.function();
                     var binding = offer.binding();
                     out.add(new Button(MarkerStands.icon(f), "绑定为【" + f.displayName() + "】" + (binding == Binding.SEAT ? "席位" : ""), "bind", f.id(),
-                            List.of(switch (binding) {
+                            withPurpose(f, List.of(switch (binding) {
                                 case SEAT -> "骑乘类席位：坐上它就算在【" + f.displayName() + "】";
                                 case CLICK -> "右键这个实体触发";
                                 default -> "模组会把文字写进这个展示实体";
-                            })));
+                            }))));
                 }
                 if (EntityBindings.takes(entity, Binding.SEAT))
                     for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.SEAT))

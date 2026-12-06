@@ -5,6 +5,8 @@ import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
 import dev.hardrush.core.lobby.plan.Point;
+import dev.hardrush.core.lobby.workshop.FunctionGuide;
+import dev.hardrush.notice.ItemText;
 import java.util.HashSet;
 import java.util.Optional;
 import net.minecraft.core.Direction;
@@ -58,12 +60,12 @@ public final class MarkerStands {
         return spawn(level, spec, cell.getX() + .5, cell.getY(), cell.getZ() + .5, yaw);
     }
 
-    /** An armor stand item that vanilla places as this marker. */
+    /** An armor stand item that vanilla places as this marker, describing what it is for and how to place it. */
     public static ItemStack item(MarkerSpec spec) {
         var stack = new ItemStack(Items.ARMOR_STAND);
         stack.set(DataComponents.ENTITY_DATA, TypedEntityData.of(EntityTypes.ARMOR_STAND, data(spec)));
         stack.set(DataComponents.ITEM_NAME, Component.literal(name(spec) + "标记"));
-        return stack;
+        return ItemText.lore(stack, FunctionGuide.lore(spec));
     }
 
     /** The marker a toolbox item places, when {@code stack} is one. */
