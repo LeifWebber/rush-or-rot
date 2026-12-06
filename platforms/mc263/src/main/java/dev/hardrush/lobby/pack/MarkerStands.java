@@ -1,8 +1,13 @@
 package dev.hardrush.lobby.pack;
 
+import dev.hardrush.core.lobby.plan.Binding;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
+import dev.hardrush.core.lobby.plan.Point;
+import java.util.HashSet;
+import java.util.Optional;
+import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.ByteTag;
@@ -19,6 +24,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.TypedEntityData;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Marker armor stands (design 4.1). Spawning and the toolbox item share one entity-data definition and the same vanilla
@@ -59,6 +65,33 @@ public final class MarkerStands {
         stack.set(DataComponents.ITEM_NAME, Component.literal(name(spec) + "标记"));
         return stack;
     }
+
+    /** The marker a toolbox item places, when {@code stack} is one. */
+    public static Optional<MarkerSpec> spec(ItemStack stack) {
+        var data = stack.get(DataComponents.ENTITY_DATA);
+        if (data == null || data.type() != EntityTypes.ARMOR_STAND) return Optional.empty();
+        var tags = new HashSet<String>();
+        for (var tag : data.getUnsafe().getListOrEmpty("Tags")) tag.asString().ifPresent(tags::add);
+        if (!tags.contains(MarkerTags.MARKER)) return Optional.empty();
+        return MarkerTags.parseMarker(tags) instanceof MarkerTags.Ok ok ? Optional.of(ok.spec()) : Optional.empty();
+    }
+
+    /**
+     * Where a marker item lands when used on a block, given the spot vanilla's {@code ArmorStandItem} picked
+     * ({@code centre}, the bottom centre of the placing cell). A point or model marker set on a block's top face
+     * follows the click to the block's centre, an edge or a corner ({@link Point#snapToHalfBlock}), so a booth can stand
+     * in the middle of a 2×2 plinth; everything else (block-bound markers, zones, side faces, other items) keeps
+     * {@code centre}. Vanilla then checks the stand's box there, so a spot between blocks needs all of them clear.
+     */
+    public static Vec3 placement(ItemStack stack, Direction face, Vec3 click, Vec3 centre) {
+        if (face != Direction.UP) return centre;
+        var spec = spec(stack).orElse(null);
+        if (spec == null || !standing(spec.binding())) return centre;
+        return new Vec3(Point.snapToHalfBlock(click.x), centre.y, Point.snapToHalfBlock(click.z));
+    }
+
+    /** Bindings that mark a spot to stand on rather than a block: these may sit between blocks. */
+    public static boolean standing(Binding binding) { return binding == Binding.POINT || binding == Binding.MODEL; }
 
     /** A marker armor stand, whatever its other tags say. */
     public static boolean is(net.minecraft.world.entity.Entity entity) {
@@ -143,6 +176,9 @@ public final class MarkerStands {
             case ARCHIVE_NEXT -> Items.INK_SAC;
             case ARCHIVE_INDEX -> Items.BOOKSHELF;
             case ARCHIVE_TITLE -> Items.BIRCH_SIGN;
+            // The author signed the book; the co-authors wrote pages of it (design 作者展位 4).
+            case AUTHOR_SLOT -> Items.WRITTEN_BOOK;
+            case COAUTHOR_SLOT -> Items.PAPER;
         };
     }
 }

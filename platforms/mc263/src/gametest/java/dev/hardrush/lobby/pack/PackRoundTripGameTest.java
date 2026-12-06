@@ -351,7 +351,7 @@ public final class PackRoundTripGameTest {
         for (var tile : tiles.values()) dryRun = dryRun.plus(TileSanitizer.sanitize(tile.copy(), SanitizeMode.INSTALL));
         test.assertValueEqual(dryRun.installWarnings(), List.of("安装时将清空 1 个容器的物品：minecraft:oak_chest_boat"), "Publish warnings");
 
-        var manifest = new PackManifest(PackManifest.FORMAT, "decorations", "装饰往返", List.of("gametest"), 1,
+        var manifest = new PackManifest(PackManifest.FORMAT, "decorations", "装饰往返", dev.hardrush.core.lobby.plan.PackCredits.authors(List.of("gametest")), 1,
                 "2026-12-06T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds, null);
         var file = directory.resolve(manifest.fileName());
         PackFile.write(file, manifest, scan.plan(), tiles);
@@ -429,6 +429,67 @@ public final class PackRoundTripGameTest {
         spawned.discard();
         item.discard();
         test.succeed();
+    }
+
+    /**
+     * Point and model marker items follow the click on a block's top face to its centre, an edge or the corner of a
+     * 2×2 plinth, where vanilla always takes the centre; block-bound markers, side faces and plain armor stands keep
+     * vanilla's spot, a corner needs all four blocks above the plinth clear, and the standing check asks all four.
+     */
+    @GameTest
+    public void standingMarkersSnapToEdgesAndCornersOfTheClickedBlock(GameTestHelper test) {
+        var level = test.getLevel();
+        var plinth = test.absolutePos(new BlockPos(1, 0, 1));
+        for (int dx = 0; dx <= 1; dx++) for (int dz = 0; dz <= 1; dz++) level.setBlockAndUpdate(plinth.offset(dx, 0, dz), Blocks.STONE.defaultBlockState());
+        int x = plinth.getX(), y = plinth.getY() + 1, z = plinth.getZ();
+        Player player = test.makeMockPlayer(GameType.CREATIVE);
+        var booth = MarkerStands.item(MarkerSpec.simple(DISPLAY_SLOT, Binding.POINT));
+
+        var corner = place(test, player, booth, plinth, Direction.UP, x + .95, z + .95);
+        test.assertValueEqual(corner == null ? null : corner.position(), new Vec3(x + 1, y, z + 1), "A click near the corner: where the four blocks meet");
+        var at = new Point(corner.getX(), corner.getY(), corner.getZ(), corner.getYRot());
+        test.assertValueEqual(PlanWorldChecks.standing(level, DISPLAY_SLOT, at, Severity.ERROR), Optional.<Problem>empty(), "Every block under it is floor");
+        level.setBlockAndUpdate(plinth.offset(1, 0, 1), Blocks.AIR.defaultBlockState());
+        test.assertTrue(PlanWorldChecks.standing(level, DISPLAY_SLOT, at, Severity.ERROR).isPresent(), "One of the four blocks gone: it cannot be stood on");
+        level.setBlockAndUpdate(plinth.offset(1, 0, 1), Blocks.STONE.defaultBlockState());
+        corner.discard();
+
+        var edge = place(test, player, booth, plinth, Direction.UP, x + .5, z + .9);
+        test.assertValueEqual(edge == null ? null : edge.position(), new Vec3(x + .5, y, z + 1), "A click near the edge: between two blocks");
+        edge.discard();
+        var centre = place(test, player, booth, plinth, Direction.UP, x + .7, z + .3);
+        test.assertValueEqual(centre == null ? null : centre.position(), new Vec3(x + .5, y, z + .5), "Anywhere else: the block's centre");
+        centre.discard();
+        var model = place(test, player, MarkerStands.item(MarkerSpec.simple(ROLE_ZOMBIE, Binding.MODEL)), plinth, Direction.UP, x + .05, z + .95);
+        test.assertValueEqual(model == null ? null : model.position(), new Vec3(x, y, z + 1), "Model markers snap too");
+        model.discard();
+
+        var rules = place(test, player, MarkerStands.item(MarkerSpec.simple(RULES, Binding.CLICK)), plinth, Direction.UP, x + .95, z + .95);
+        test.assertValueEqual(rules == null ? null : rules.position(), new Vec3(x + .5, y, z + .5), "A marker binding a block stays on it");
+        rules.discard();
+        var plain = place(test, player, new ItemStack(Items.ARMOR_STAND), plinth, Direction.UP, x + .95, z + .95);
+        test.assertValueEqual(plain == null ? null : plain.position(), new Vec3(x + .5, y, z + .5), "A plain armor stand is vanilla's");
+        plain.discard();
+        var side = place(test, player, booth, plinth, Direction.NORTH, x + .95, z);
+        test.assertValueEqual(side == null ? null : side.position(), new Vec3(x + .5, y - 1, z - .5), "A side face places in front of it, centred");
+        side.discard();
+
+        level.setBlockAndUpdate(plinth.offset(1, 1, 1), Blocks.STONE.defaultBlockState());
+        test.assertTrue(place(test, player, booth, plinth, Direction.UP, x + .95, z + .95) == null, "A corner with one block above taken is refused");
+        test.succeed();
+    }
+
+    /** Uses {@code stack} on {@code face} of {@code block} at the horizontal click {@code (cx, cz)}; the stand it placed, if any. */
+    private static ArmorStand place(GameTestHelper test, Player player, ItemStack stack, BlockPos block, Direction face, double cx, double cz) {
+        var level = test.getLevel();
+        var before = Set.copyOf(level.getEntitiesOfClass(ArmorStand.class, new AABB(block).inflate(3)));
+        player.setItemInHand(InteractionHand.MAIN_HAND, stack.copy());
+        double cy = face == Direction.UP ? block.getY() + 1 : block.getY() + .5;
+        var hit = new BlockHitResult(new Vec3(cx, cy, cz), face, block, false);
+        player.getItemInHand(InteractionHand.MAIN_HAND).useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hit));
+        var placed = level.getEntitiesOfClass(ArmorStand.class, new AABB(block).inflate(3), e -> !before.contains(e));
+        test.assertTrue(placed.size() <= 1, "At most one stand per click: " + placed);
+        return placed.isEmpty() ? null : placed.getFirst();
     }
 
     /**
@@ -672,7 +733,7 @@ public final class PackRoundTripGameTest {
         var tiles = new LinkedHashMap<TileKey, CompoundTag>();
         for (var key : keys) PackCapture.capture(source, key, bounds, OptionalInt.empty()).ifPresent(tile -> tiles.put(key, tile));
         test.assertValueEqual(tiles.size(), 6, "The two upper tiles over z < 0 hold nothing and are left out");
-        var manifest = new PackManifest(PackManifest.FORMAT, "roundtrip", "往返测试", List.of("gametest"), 1,
+        var manifest = new PackManifest(PackManifest.FORMAT, "roundtrip", "往返测试", dev.hardrush.core.lobby.plan.PackCredits.authors(List.of("gametest")), 1,
                 "2026-11-14T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds, null);
         var file = directory.resolve(manifest.fileName());
         PackFile.write(file, manifest, plan, tiles);

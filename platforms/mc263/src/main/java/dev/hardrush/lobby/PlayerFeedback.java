@@ -32,6 +32,7 @@ public final class PlayerFeedback {
     private static final java.util.Map<ServerPlayer, Long> FROZEN_SINCE = new java.util.WeakHashMap<>();
     private PlayerFeedback() {}
     public static void close(MinecraftServer server) {
+        PLACES.remove(server);
         var bar = BARS.remove(server);
         if (bar != null) StatusBars.hideEverywhere(server, bar);
     }
@@ -116,7 +117,7 @@ public final class PlayerFeedback {
             if (dev.hardrush.celebration.CelebrationRuntime.winner(player))
                 hints.offer("celebration", LobbyHints.Priority.FACILITY, "跳进末地传送门即可结束庆祝", now + 300);
             if (lobby.ready() && LobbyWorld.isLobby(player.level()) && PlayerProfiles.verifiedLobbyBody(player)) {
-                nearestFacility(player, lobby.plan()).ifPresent(facility -> {
+                nearestFacility(player, lobby).ifPresent(facility -> {
                     var function = facility.function();
                     boolean altarReady = function == LobbyFunction.ALTAR_PAD && holdsTotem;
                     String tip = function.id() + (altarReady ? ":totem" : "");
@@ -134,21 +135,42 @@ public final class PlayerFeedback {
     private static final double FACILITY_TIP_RANGE_SQR = 16;
     /** A facility near a player: its function, and the seat of it that is nearest (issue #161), or null for any other place. */
     private record Facility(LobbyFunction function, Point at, dev.hardrush.core.lobby.plan.Seat seat) {}
-    /** The nearest facility with a tip within range: trigger anchors, model points, podiums, archive stands and altar pads and seats. */
-    private static java.util.Optional<Facility> nearestFacility(ServerPlayer player, LobbyPlan plan) {
+    /**
+     * The nearest facility with a tip within range: trigger anchors, model points, podiums, archive stands, the credit
+     * stands somebody stands on (an empty one shows nothing to explain) and altar pads and seats.
+     */
+    private static java.util.Optional<Facility> nearestFacility(ServerPlayer player, LobbyWorld lobby) {
+        var cached = PLACES.get(player.level().getServer());
+        if (cached == null || cached.generation() != lobby.planGeneration()) {
+            cached = new Places(lobby.planGeneration(), places(lobby));
+            PLACES.put(player.level().getServer(), cached);
+        }
+        Facility nearest = null; double best = FACILITY_TIP_RANGE_SQR;
+        for (var place : cached.places()) {
+            double distance = player.position().distanceToSqr(LobbyWorld.position(place.at()));
+            if (distance <= best) { nearest = place; best = distance; }
+        }
+        return java.util.Optional.ofNullable(nearest);
+    }
+
+    /** Every place of a lobby with a facility tip, for {@link #nearestFacility}; fixed while its plan generation lasts. */
+    private record Places(int generation, java.util.List<Facility> places) {}
+    private static final java.util.Map<MinecraftServer, Places> PLACES = new java.util.IdentityHashMap<>();
+
+    /** The places of {@code lobby} that have a tip; a new installation bumps the generation, its credits included. */
+    private static java.util.List<Facility> places(LobbyWorld lobby) {
+        var plan = lobby.plan();
+        var credits = lobby.installation().map(i -> i.pack().credits()).orElse(dev.hardrush.core.lobby.plan.PackCredits.EMPTY);
         var places = new java.util.ArrayList<Facility>();
         plan.triggers().forEach(t -> places.add(new Facility(t.function(), t.anchor(), null)));
         plan.models().forEach(m -> places.add(new Facility(m.function(), m.point(), null)));
         plan.points(LobbyFunction.PODIUM).forEach(p -> places.add(new Facility(LobbyFunction.PODIUM, p, null)));
         plan.points(LobbyFunction.ARCHIVE_SLOT).forEach(p -> places.add(new Facility(LobbyFunction.ARCHIVE_SLOT, p, null)));
+        for (var stand : dev.hardrush.core.lobby.plan.CreditStands.FUNCTIONS)
+            dev.hardrush.core.lobby.plan.CreditStands.filled(stand, plan.points(stand), credits).forEach(p -> places.add(new Facility(stand, p, null)));
         plan.zones(LobbyFunction.ALTAR_PAD).forEach(z -> places.add(new Facility(LobbyFunction.ALTAR_PAD, z.anchor(), null)));
         plan.seats(LobbyFunction.ALTAR_PAD).forEach(s -> places.add(new Facility(LobbyFunction.ALTAR_PAD, s.anchor(), s)));
-        Facility nearest = null; double best = FACILITY_TIP_RANGE_SQR;
-        for (var place : places) {
-            double distance = player.position().distanceToSqr(LobbyWorld.position(place.at()));
-            if (distance <= best && facilityTip(place.function(), false, place.seat()) != null) { nearest = place; best = distance; }
-        }
-        return java.util.Optional.ofNullable(nearest);
+        return places.stream().filter(place -> facilityTip(place.function(), false, place.seat()) != null).toList();
     }
 
     /**
@@ -173,6 +195,8 @@ public final class PlayerFeedback {
             // Taught the same way whether the champion or the egg stands there.
             case PODIUM -> Notices.key("颁奖台") + " · 现任冠军的位置，右键冠军查看他夺冠那一轮的成绩";
             case ARCHIVE_SLOT -> Notices.key("档案区") + " · 默认是最快通关榜，右键模型查看他的生涯";
+            case AUTHOR_SLOT -> Notices.key("作者展位") + " · 本地图的作者，右键模型看大厅介绍";
+            case COAUTHOR_SLOT -> Notices.key("共同作者展位") + " · 本地图的共同作者，右键模型看大厅介绍";
             case ARCHIVE_PREV, ARCHIVE_NEXT -> "右键翻到上一轮或下一轮 · 档案区大家一起看";
             case ARCHIVE_INDEX -> "右键打开历届轮次，选一轮让档案区换成那一轮";
             default -> null;

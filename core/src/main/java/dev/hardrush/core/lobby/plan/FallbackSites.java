@@ -35,8 +35,9 @@ public final class FallbackSites {
     /** Every cell already taken by a landing, display slot, model, trigger, text slot or altar light. */
     public static List<Cell> occupied(LobbyPlan plan) {
         var taken = new ArrayList<Cell>();
-        plan.points().values().forEach(points -> points.forEach(p -> taken.add(p.cell())));
-        plan.models().forEach(m -> taken.add(m.point().cell()));
+        // A point between blocks (a booth on a 2×2 plinth) takes every block a body standing there overlaps.
+        plan.points().values().forEach(points -> points.forEach(p -> taken.addAll(p.footprint())));
+        plan.models().forEach(m -> taken.addAll(m.point().footprint()));
         plan.triggers().forEach(t -> taken.add(t.block() != null ? t.block() : t.anchor().cell()));
         plan.texts().forEach(t -> taken.add(t.sign() != null ? t.sign() : t.anchor().cell()));
         taken.addAll(plan.altarLights());

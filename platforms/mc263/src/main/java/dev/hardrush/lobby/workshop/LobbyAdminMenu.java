@@ -95,7 +95,7 @@ final class LobbyAdminMenu {
         var current = lobby.installation();
         if (current.isPresent()) {
             var pack = current.get().pack();
-            out.add(new Button(PackIcons.item(pack.look()), "当前大厅：" + pack.name() + " v" + pack.version() + "（" + authors(pack.authors()) + "）",
+            out.add(new Button(PackIcons.item(pack.look()), "当前大厅：" + pack.name() + " v" + pack.version() + "（" + authors(pack.credits()) + "）",
                     "info", "", PackShelf.description(pack.look())).glowing(pack.look().glint()));
         } else out.add(new Button(Items.CLOCK, "当前大厅：还没准备好", "info", ""));
 
@@ -139,7 +139,7 @@ final class LobbyAdminMenu {
         var lore = new ArrayList<String>();
         pack.manifest().ifPresent(m -> {
             lore.addAll(PackShelf.summary(m.look()));
-            lore.add("版本：v" + m.version() + " · 作者：" + authors(m.authors()));
+            lore.add("版本：v" + m.version() + " · 作者：" + authors(m.credits()));
         });
         lore.add("文件：" + pack.fileName() + " · " + size(pack.size()));
         if (pack.installable()) lore.add("可以安装");
@@ -152,7 +152,7 @@ final class LobbyAdminMenu {
         var lines = new ArrayList<String>();
         pack.manifest().ifPresent(m -> {
             lines.addAll(PackShelf.description(m.look()));
-            lines.add("作者：" + authors(m.authors()));
+            lines.add("作者：" + authors(m.credits()));
             lines.add("版本：v" + m.version() + " · 创建于 " + m.created());
             lines.add("制作时的模组版本：" + m.modVersion());
         });
@@ -178,7 +178,7 @@ final class LobbyAdminMenu {
         return String.join("、", pack.fallbacks().stream().map(f -> f.displayName()).toList());
     }
 
-    private static String authors(List<String> authors) { return PackShelf.authors(authors); }
+    private static String authors(dev.hardrush.core.lobby.plan.PackCredits credits) { return PackShelf.authors(credits); }
 
     private static String size(long bytes) {
         return bytes >= 1 << 20 ? String.format("%.1f MB", bytes / (double) (1 << 20)) : Math.max(1, bytes >> 10) + " KB";

@@ -62,4 +62,12 @@ class FallbackSitesTest {
         assertEquals(-90f, FallbackSites.facing(cell, new Point(5.5, 65, .5, 0)), 1e-4, "east");
         assertEquals(180f, Math.abs(FallbackSites.facing(cell, new Point(.5, 65, -4.5, 0))), 1e-4, "north");
     }
+
+    @Test void aPointBetweenBlocksTakesEveryBlockItsBodyOverlaps() {
+        var draft = new LobbyPlanTest.Draft();
+        draft.point(LobbyFunction.PODIUM, -30, 65, 10);
+        var taken = FallbackSites.occupied(draft.build());
+        for (var cell : List.of(new Cell(-31, 65, 9), new Cell(-30, 65, 9), new Cell(-31, 65, 10), new Cell(-30, 65, 10)))
+            assertTrue(taken.contains(cell), cell.toString());
+    }
 }

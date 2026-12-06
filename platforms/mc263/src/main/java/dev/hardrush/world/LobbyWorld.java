@@ -153,7 +153,7 @@ public final class LobbyWorld {
             // A lobby whose landings cannot be stood on (say, region files lost) is not opened; its dimension is kept.
             for (var purpose : new Landing[]{Landing.CENTRAL, Landing.MONSTER})
                 if (LandingRules.candidates(reopening.plan(), purpose).stream()
-                        .noneMatch(p -> RoundWorldBundle.safeStanding(reopenHandle.asLevel(), BlockPos.containing(position(p)))))
+                        .noneMatch(p -> RoundWorldBundle.safeStanding(reopenHandle.asLevel(), p)))
                     throw new IllegalStateException("已安装的大厅落点不安全，保留维度等待修复：" + purpose);
             activate(reopening, reopenHandle, reopenChunks, player -> Landing.CENTRAL);
             reopening = null; reopenHandle = null; reopenChunks = null;
@@ -227,8 +227,8 @@ public final class LobbyWorld {
         ready = true;
         var pack = next.pack();
         texts.forget();
-        texts.set(LobbyFunction.CREDITS, new LobbyTexts.Content(LobbyCredits.signLines(pack.name(), pack.version(), pack.authors()),
-                LobbyCredits.display(pack.name(), pack.version(), pack.authors())));
+        texts.set(LobbyFunction.CREDITS, new LobbyTexts.Content(LobbyCredits.signLines(pack.name(), pack.version(), pack.credits()),
+                LobbyCredits.display(pack.name(), pack.version(), pack.credits())));
         LOGGER.info("大厅已就绪：{} v{}（{}，第 {} 代布局）", pack.name(), pack.version(), next.dimension(), generation);
         if (oldLevel == null || oldLevel == level) return;
         for (var player : List.copyOf(oldLevel.players())) {
@@ -329,7 +329,7 @@ public final class LobbyWorld {
         if (level == null || plan == null) return false;
         return LandingRules.candidates(plan, purpose).stream().anyMatch(this::safe);
     }
-    private boolean safe(Point point) { return RoundWorldBundle.safeStanding(level, BlockPos.containing(position(point))); }
+    private boolean safe(Point point) { return RoundWorldBundle.safeStanding(level, point); }
     /** The safe landing the next placement for {@code purpose} uses; candidates take turns, skipping unsafe ones. */
     public Optional<Point> landing(Landing purpose) {
         var candidates = LandingRules.candidates(plan(), purpose);

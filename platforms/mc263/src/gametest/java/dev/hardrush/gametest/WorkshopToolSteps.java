@@ -490,7 +490,7 @@ final class WorkshopToolSteps {
                                 && ride.anchor().cell().equals(cell(seat.blockPosition())) && ride.capacity() == (seat == s.boat ? 2 : 1)),
                                 "The cushion seats one and the boat two: " + seats);
                     check(test, contents.plan().zones(LobbyFunction.ASSEMBLY).size() > 0, "…beside the assembly's zones");
-                    check(test, contents.manifest().authors().contains(f.a.player.getScoreboardName()), "The builder is an author");
+                    check(test, contents.manifest().credits().names().contains(f.a.player.getScoreboardName()), "The builder is an author");
                     test.assertValueEqual(contents.manifest().look(), LOOK, "The pack carries the icon, shimmer and description set on the draft's page");
                     var published = workshop(f).draft("draft1").orElseThrow();
                     test.assertValueEqual(published.packId() + "-v" + published.publishedVersion() + ".hrlobby", s.first.getFileName().toString(),
@@ -596,7 +596,7 @@ final class WorkshopToolSteps {
                     var tiles = new java.util.HashMap<dev.hardrush.lobby.pack.TileKey, net.minecraft.nbt.CompoundTag>();
                     first.tiles().forEach((k, t) -> tiles.put(new dev.hardrush.lobby.pack.TileKey(k.x() + FAR_TILES, k.y(), k.z()), t));
                     // Its author built nothing here; it keeps the camp's icon and says what it is.
-                    var manifest = new PackManifest(m.format(), "far", "远处的营地", FAR_AUTHORS, 1, m.created(), m.modVersion(), m.dataVersion(), bounds, FAR_LOOK);
+                    var manifest = new PackManifest(m.format(), "far", "远处的营地", dev.hardrush.core.lobby.plan.PackCredits.authors(FAR_AUTHORS), 1, m.created(), m.modVersion(), m.dataVersion(), bounds, FAR_LOOK);
                     // …at midnight on the moon's second day, in a thunderstorm, snowy plains but for one cell of cherry
                     // grove at the bottom corner (issue 146).
                     int cellX = (bounds.min().x() >> 4) * 4, cellZ = (bounds.min().z() >> 4) * 4;
@@ -622,7 +622,7 @@ final class WorkshopToolSteps {
                     test.assertValueEqual(draft.packId() + " v" + draft.publishedVersion(), "far v1", "A revision of a library pack continues it");
                     test.assertValueEqual(draft.name(), "远处的营地", "…still named as the pack once read");
                     check(test, !draft.newLobby(), "…as its next version");
-                    test.assertValueEqual(draft.credits().lines(), FAR_AUTHORS, "…crediting the pack's authors first");
+                    test.assertValueEqual(draft.credits().credits().names(), FAR_AUTHORS, "…crediting the pack's authors first");
                     test.assertValueEqual(draft.look(), FAR_LOOK, "…with its icon, shimmer and description");
                     var bounds = s.far.bounds();
                     var range = draft.range(bounds.min().y(), bounds.max().y());
@@ -650,8 +650,8 @@ final class WorkshopToolSteps {
                     test.assertValueEqual(file.getFileName().toString(), "far-v2.hrlobby", "The library pack's next version");
                     // The authors are the draft's credits, a name that never built in it included; the description goes along.
                     var draft = workshop(f).draft("draft5").orElseThrow();
-                    test.assertValueEqual(read(file).manifest().authors(), draft.authors(), "The pack credits the draft's authors");
-                    check(test, read(file).manifest().authors().containsAll(FAR_AUTHORS), "…the original author first among them: " + read(file).manifest().authors());
+                    test.assertValueEqual(read(file).manifest().credits().names(), draft.credited().names(), "The pack credits the draft's authors");
+                    check(test, read(file).manifest().credits().names().containsAll(FAR_AUTHORS), "…the original author first among them: " + read(file).manifest().credits().names());
                     test.assertValueEqual(read(file).manifest().look(), FAR_LOOK, "The pack carries the draft's icon, shimmer and description");
                     test.assertValueEqual(read(file).plan(), s.far, "Republishing keeps the far lobby's plan");
                     test.assertValueEqual(read(file).environment(), FAR_ENVIRONMENT, "…its time and weather");
@@ -727,7 +727,7 @@ final class WorkshopToolSteps {
                     test.assertValueEqual(blueprint.packId() + " v" + blueprint.publishedVersion(), "far v2", "A new lobby built on a pack knows the pack");
                     test.assertValueEqual(blueprint.name(), "远处的营地", "…and is named as the pack");
                     check(test, blueprint.newLobby() && blueprint.continuedPackId() == null, "…and starts a new id with its first publish");
-                    check(test, blueprint.credits().lines() == null && blueprint.authors().isEmpty(), "…crediting nobody but its builders: " + blueprint.authors());
+                    check(test, blueprint.credits().credits() == null && blueprint.credited().names().isEmpty(), "…crediting nobody but its builders: " + blueprint.credited().names());
                     test.assertValueEqual(blueprint.look(), FAR_LOOK, "…and keeps the pack's icon, shimmer and description");
                     for (var outcome : s.installed) {
                         if (!(outcome instanceof LobbyInstall.Outcome.Installed done)) throw new AssertionError("The pack with pictures installs: " + outcome);
@@ -987,7 +987,7 @@ final class WorkshopToolSteps {
         check(test, labels(player).contains("图标光效：开"), "…and says so");
         player.closeContainer();
         var draft = workshop(f).draft("draft1").orElseThrow();
-        workshop(f).editPublishBook(player, dev.hardrush.core.lobby.workshop.PublishBookText.pages("", draft.authors(), LOOK.description()));
+        workshop(f).editPublishBook(player, dev.hardrush.core.lobby.workshop.PublishBookText.pages("", draft.credited(), LOOK.description()));
         test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look(), LOOK, "Closing the publish book sets the description beside icon and shimmer");
     }
 

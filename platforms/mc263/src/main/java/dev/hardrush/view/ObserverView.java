@@ -46,6 +46,7 @@ public final class ObserverView {
             new Restatement("营地庭院的角色模型", observer -> camp(observer, camp -> camp.roleModels().restatement(observer))),
             new Restatement("营地颁奖台", observer -> camp(observer, camp -> camp.podium().restatement(observer))),
             new Restatement("营地档案馆雕像", observer -> camp(observer, camp -> camp.archive().restatement(observer))),
+            new Restatement("营地作者展位", observer -> camp(observer, camp -> camp.credits().restatement(observer))),
             new Restatement("追猎展示页", observer -> camp(observer, camp -> camp.projections().restatement(observer))),
             new Restatement("标签页的复生次数", TotemTab::restatement),
             new Restatement("标签页页眉页脚", TabListRuntime::restatement),
@@ -55,7 +56,7 @@ public final class ObserverView {
     /**
      * Everything {@code observer}'s client is shown beyond any packet of the shared world, part by part, each read on
      * its own ({@link Restatement#packets}): the floor totems' glow team; the camp's courtyard models, podium, archive
-     * statues and hunt display (entities, and their teams, that exist in packets only); the revival charges in the
+     * statues, credit stands and hunt display (entities, and their teams, that exist in packets only); the revival charges in the
      * player list and its header and footer; and the camp's honour teams. A server-side replay's snapshot rebuilds a
      * client from the server's state alone, each packet passed through {@link #rewrite}, and adds these after it.
      * Each part stands alone: the entities have IDs of their own, which no shared entity has, and the teams and the

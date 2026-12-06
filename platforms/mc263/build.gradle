@@ -256,6 +256,8 @@ def gameTestSuites = [
     lobbyAdmin       : [competition: true, mode: 'normal', filter: 'lobby_admin_game_test*', storage: 'lobby-admin'],
     // The camp archive (issue #131) on a pack installed on the spot, then rolled back; it replaces the production lobby too.
     lobbyArchive     : [competition: true, mode: 'normal', filter: 'lobby_archive_game_test*', storage: 'lobby-archive'],
+    // The camp's credit stands (design 作者展位 3) on a pack installed on the spot, then rolled back; it replaces the production lobby too.
+    creditBooths     : [competition: true, mode: 'normal', filter: 'credit_booth_game_test*', storage: 'credit-booths'],
     // In-place revival by a held revival totem binds the combat runtime to the test world, so it never runs beside
     // other fixtures.
     totemSave        : [filter: 'totem_save_game_test*'],
