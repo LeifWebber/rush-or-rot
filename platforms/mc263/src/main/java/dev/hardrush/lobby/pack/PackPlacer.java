@@ -1,6 +1,8 @@
 package dev.hardrush.lobby.pack;
 
 import dev.hardrush.core.lobby.plan.Box;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
@@ -8,6 +10,7 @@ import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntitySpawnRequest;
 import net.minecraft.world.entity.EntityType;
@@ -35,17 +38,19 @@ public final class PackPlacer {
 
     /**
      * Places {@code tile} at its origin. Content outside {@code bounds} is skipped: a read pack only guarantees that
-     * tiles intersect the bounds. Returns whether anything was placed.
+     * tiles intersect the bounds. Returns every entity it spawned, riders included: an entity stands at its own
+     * {@code pos}, which may lie outside the bounds while the cell it was cut by is inside, so only this list finds them
+     * all ({@link PlanWorldChecks#reconcile}).
      */
-    public static boolean place(ServerLevel level, TileKey key, CompoundTag tile, Box bounds) {
+    public static List<Entity> place(ServerLevel level, TileKey key, CompoundTag tile, Box bounds) {
         var template = PackTiles.load(level.registryAccess().lookupOrThrow(Registries.BLOCK), tile);
         var origin = new BlockPos(key.originX(), key.originY(), key.originZ());
         var box = new BoundingBox(bounds.min().x(), bounds.min().y(), bounds.min().z(), bounds.max().x(), bounds.max().y(), bounds.max().z());
         // The template would load each entity without its passengers (StructureTemplate.placeEntities uses the
         // non-recursive EntityType.create), so entities are placed below instead.
         var settings = new StructurePlaceSettings().setKnownShape(true).setIgnoreEntities(true).setBoundingBox(box);
-        boolean blocks = template.placeInWorld(level, origin, origin, settings, level.getRandom(), FLAGS);
-        return placeEntities(level, origin, tile, box) | blocks;
+        template.placeInWorld(level, origin, origin, settings, level.getRandom(), FLAGS);
+        return placeEntities(level, origin, tile, box);
     }
 
     /**
@@ -54,8 +59,8 @@ public final class PackPlacer {
      * entity hangs. Passengers stand at their vehicle's spot until it first positions them; their saved {@code Pos}
      * is the captured world's.
      */
-    private static boolean placeEntities(ServerLevel level, BlockPos origin, CompoundTag tile, BoundingBox box) {
-        boolean placed = false;
+    private static List<Entity> placeEntities(ServerLevel level, BlockPos origin, CompoundTag tile, BoundingBox box) {
+        var placed = new ArrayList<Entity>();
         for (var element : tile.getListOrEmpty("entities")) {
             if (!(element instanceof CompoundTag entry)) continue;
             var nbt = entry.getCompound("nbt").orElse(null);
@@ -75,7 +80,7 @@ public final class PackPlacer {
                 entity.setYBodyRot(entity.getYRot());
                 entity.setYHeadRot(entity.getYRot());
                 level.addFreshEntityWithPassengers(entity);
-                placed = true;
+                entity.getSelfAndPassengers().forEach(placed::add);
             } catch (RuntimeException e) {
                 // As the template does: one entity that fails to load does not stop the rest.
                 LOGGER.warn("大厅包里的实体 {} 放置失败", tag.getStringOr("id", "?"), e);

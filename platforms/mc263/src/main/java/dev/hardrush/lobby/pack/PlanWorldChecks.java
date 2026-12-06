@@ -65,54 +65,71 @@ public final class PlanWorldChecks {
      * and seat entities are recorded in the plan but found by tag at runtime:
      * <ol>
      * <li>plan to world: each binding keeps only if its entity is really there, at its recorded position, its tags
-     * binding it to that function ({@link MarkerTags#trigger}), of a type the sanitizer keeps. The rest (bound to an
-     * entity installing removed, or a pack that does not match its tiles) are dropped, so counting afterwards sees a
-     * missing function and gives it a stand-in.</li>
-     * <li>world to plan: every other entity in the bounds loses all its {@code hardrush.*} tags and stays as decoration,
-     * so nothing the plan does not name is clicked, written into or sat on as a function in the live camp.</li>
+     * binding it to that function ({@link MarkerTags#trigger}), of a type the sanitizer keeps. One entity stands for one
+     * binding at most: of two records at one spot, the second takes the second entity there, or with none left counts as
+     * gone. The rest (bound to an entity installing removed, or a pack that does not match its tiles) are dropped, so
+     * counting afterwards sees a missing function and gives it a stand-in.</li>
+     * <li>world to plan: every other entity the install put into the dimension, riders included, loses all its
+     * {@code hardrush.*} tags and stays as decoration, so nothing the plan does not name is clicked, written into or sat
+     * on as a function in the live camp.</li>
      * </ol>
+     * {@code placed} is what {@link PackPlacer#place} returned. It, not a box query, is what gets stripped: an entity
+     * stands at its own {@code pos}, which may lie past the bounds (and past the chunks the install loaded) while the
+     * cell it was cut by is inside. The dimension is the install's own, so its loaded entities are added for good measure.
+     * <p>
      * The pairing runs at {@link SeatEntities#PLACED}, where a pack's own entity stands exactly on its anchor; an extra
      * entity can only outbid it from the same spot. Stripping after it leaves the live camp's looser pairing
      * ({@link SeatEntities#LIVE}) nothing but the plan's own entities to choose from: an unrecorded cushion beside a
      * recorded one can no longer take its seat once the boat has drifted.
      */
-    public static Reconciled reconcile(ServerLevel level, LobbyPlan plan) {
+    public static Reconciled reconcile(ServerLevel level, LobbyPlan plan, Collection<Entity> placed) {
         var warnings = new ArrayList<Problem>();
         var planned = Collections.newSetFromMap(new IdentityHashMap<Entity, Boolean>());
+        boolean dropped = false;
         var triggers = new ArrayList<Trigger>();
         for (var t : plan.triggers()) {
-            var entity = t.block() == null ? bound(level, t.function(), t.anchor(), Binding.CLICK) : Optional.<Entity>empty();
-            if (t.block() == null && entity.isEmpty()) warnings.add(gone(t.function(), t.anchor()));
+            var entity = t.block() == null ? bound(level, t.function(), t.anchor(), Binding.CLICK, planned) : Optional.<Entity>empty();
+            if (t.block() == null && entity.isEmpty()) { warnings.add(gone(t.function(), t.anchor())); dropped = true; }
             else { entity.ifPresent(planned::add); triggers.add(t); }
         }
         var texts = new ArrayList<TextSlot>();
         for (var t : plan.texts()) {
-            var entity = t.sign() == null ? bound(level, t.function(), t.anchor(), Binding.TEXT) : Optional.<Entity>empty();
-            if (t.sign() == null && entity.isEmpty()) warnings.add(gone(t.function(), t.anchor()));
+            var entity = t.sign() == null ? bound(level, t.function(), t.anchor(), Binding.TEXT, planned) : Optional.<Entity>empty();
+            if (t.sign() == null && entity.isEmpty()) { warnings.add(gone(t.function(), t.anchor())); dropped = true; }
             else { entity.ifPresent(planned::add); texts.add(t); }
         }
+        // SeatEntities pairs seats by its own one-to-one rule, the one the live camp uses too.
         var seats = new EnumMap<LobbyFunction, List<Seat>>(LobbyFunction.class);
-        plan.seats().forEach((f, list) -> {
+        for (var e : plan.seats().entrySet()) {
+            var f = e.getKey();
+            var list = e.getValue();
             var kept = new ArrayList<Seat>();
             for (var seat : list) {
                 var entity = seat instanceof Seat.Ride ride ? SeatEntities.entity(level, f, ride, list, SeatEntities.PLACED) : Optional.<Entity>empty();
-                if (seat instanceof Seat.Ride ride && entity.isEmpty()) warnings.add(gone(f, ride.anchor()));
+                if (seat instanceof Seat.Ride ride && entity.isEmpty()) { warnings.add(gone(f, ride.anchor())); dropped = true; }
                 else { entity.ifPresent(planned::add); kept.add(seat); }
             }
             seats.put(f, kept);
-        });
-        boolean dropped = !warnings.isEmpty();
-        for (var entity : level.getEntities((Entity) null, aabb(plan.bounds()), e -> !planned.contains(e) && e.entityTags().stream().anyMatch(MarkerTags::ours)))
-            strip(entity).ifPresent(warnings::add);
+        }
+        var seen = Collections.newSetFromMap(new IdentityHashMap<Entity, Boolean>());
+        var candidates = new ArrayList<Entity>();
+        for (var entity : placed) for (var e : entity.getSelfAndPassengers().toList()) if (seen.add(e)) candidates.add(e);
+        for (var e : level.getAllEntities()) if (seen.add(e)) candidates.add(e);
+        for (var entity : candidates)
+            if (!planned.contains(entity) && entity.entityTags().stream().anyMatch(MarkerTags::ours)) strip(entity).ifPresent(warnings::add);
         if (!dropped) return new Reconciled(plan, warnings);
         return new Reconciled(new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), texts, seats), warnings);
     }
-    /** The nearest entity at {@code at} bound to {@code f} as {@code binding}, as {@link EntityBindings#bound} reads it. */
-    private static Optional<Entity> bound(ServerLevel level, LobbyFunction f, Point at, Binding binding) {
+    /**
+     * The nearest entity at {@code at} bound to {@code f} as {@code binding}, as {@link EntityBindings#bound} reads it, that
+     * no earlier record took ({@code taken}). None when {@code f} cannot be bound so at all: a pack's plan may name a
+     * block-only function (a vault) in a trigger without a block, which then counts as gone like any other.
+     */
+    private static Optional<Entity> bound(ServerLevel level, LobbyFunction f, Point at, Binding binding, Set<Entity> taken) {
+        if (!f.bindings().contains(binding)) return Optional.empty();
         var box = new AABB(at.x(), at.y(), at.z(), at.x(), at.y(), at.z()).inflate(ANCHOR_TOLERANCE);
-        var spec = Optional.of(MarkerSpec.simple(f, binding));
-        return level.getEntities((Entity) null, box, e -> distanceSqr(e, at) <= ANCHOR_TOLERANCE * ANCHOR_TOLERANCE
-                        && EntityBindings.bound(e).equals(spec)).stream()
+        return level.getEntities((Entity) null, box, e -> !taken.contains(e) && distanceSqr(e, at) <= ANCHOR_TOLERANCE * ANCHOR_TOLERANCE
+                        && EntityBindings.bound(e).filter(spec -> spec.function() == f && spec.binding() == binding).isPresent()).stream()
                 .min(Comparator.<Entity>comparingDouble(e -> distanceSqr(e, at)).thenComparingInt(Entity::getId));
     }
     private static double distanceSqr(Entity e, Point at) { return e.position().distanceToSqr(at.x(), at.y(), at.z()); }
@@ -137,9 +154,6 @@ public final class PlanWorldChecks {
         var c = new Cell(entity.getBlockX(), entity.getBlockY(), entity.getBlockZ());
         return Optional.of(Problem.warning(ProblemKind.MARKER, known.size() == 1 ? known.getFirst() : null, c, "绑定为" + names + "的实体（"
                 + c.x() + " " + c.y() + " " + c.z() + "）不在大厅包记录的功能里，已去掉它的功能标签，只作装饰保留"));
-    }
-    private static AABB aabb(Box b) {
-        return new AABB(b.min().x(), b.min().y(), b.min().z(), b.max().x() + 1, b.max().y() + 1, b.max().z() + 1);
     }
 
     /** A function with a block requirement (vaults, the altar light) bound to the wrong block or block state. */
