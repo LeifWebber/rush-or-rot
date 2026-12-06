@@ -356,7 +356,30 @@ class RoundSnapshotCodecMigrationTest {
      * Only for a round where nobody owns a head.
      */
     static byte[] encodeV22(RoundSnapshot snapshot) {
-        return asSchemaTwentyTwo(asSchemaTwentyThree(asSchemaTwentyFour(RoundSnapshotCodec.encode(snapshot))), snapshot.joinOrder().size());
+        return currentAsV22(RoundSnapshotCodec.encode(snapshot), snapshot.joinOrder().size());
+    }
+
+    /**
+     * A current encoding rewritten in the schema-22 layout, of a round without heads, human kills or bounty locks
+     * where {@code entered} participants entered play. A schema bump adds its step here only.
+     */
+    static byte[] currentAsV22(byte[] current, int entered) {
+        return asSchemaTwentyTwo(asSchemaTwentyThree(asSchemaTwentyFour(asSchemaTwentyFive(current))), entered);
+    }
+
+    /** The v26 bounty lock count, written after the v25 human kill scores and before the v21 heads. */
+    static final int BOUNTY_LOCKS = 4;
+
+    /** {@code v26}, of a round without heads where no bounty is locked, without its empty v26 count. */
+    static byte[] asSchemaTwentyFive(byte[] v26) {
+        int at = v26.length - TROPHY_TAIL - BOUNTY_LOCKS;
+        assertEquals(0, ByteBuffer.wrap(v26).getLong(v26.length - TROPHY_TAIL), "Only a round without heads");
+        assertEquals(0, ByteBuffer.wrap(v26).getInt(at), "Only a round where no bounty is locked");
+        byte[] v25 = new byte[v26.length - BOUNTY_LOCKS];
+        System.arraycopy(v26, 0, v25, 0, at);
+        System.arraycopy(v26, at + BOUNTY_LOCKS, v25, at, v26.length - at - BOUNTY_LOCKS);
+        ByteBuffer.wrap(v25).putInt(4, 25);
+        return v25;
     }
 
     /** The v25 human kill score count, written after the v24 counts and before the v21 heads. */

@@ -16,7 +16,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 25;
+    static final int SCHEMA = 26;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -149,6 +149,11 @@ public final class RoundSnapshotCodec {
                     .filter(entry -> entry.getValue().threat().humanKillPoints() > 0).toList();
             out.writeInt(slayers.size());
             for (var entry : slayers) { writeUuid(out, entry.getKey()); out.writeInt(entry.getValue().threat().humanKillPoints()); }
+            // Schema 26: the bounties an administrator locked, completing the threat written above.
+            var locks = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+                    .filter(entry -> entry.getValue().threat().locked()).toList();
+            out.writeInt(locks.size());
+            for (var entry : locks) { writeUuid(out, entry.getKey()); out.writeInt(entry.getValue().threat().lockedStars()); }
             out.flush();
             if (bytes.size() > limit) throw new IllegalArgumentException("Snapshot exceeds size limit");
             // Schema 21: the heads, last and outside that limit, bounded by their number instead.
@@ -500,6 +505,24 @@ public final class RoundSnapshotCodec {
                     if (points <= 0) throw new IOException("Human kill score of a life that scored none");
                     var t = p.threat();
                     players.put(playerId, p.withThreat(new HumanThreat(t.lifeSequence(), t.monsterKills(), points, t.milestones())));
+                }
+            }
+            // Schemas 1–25 had no bounty locks.
+            if (schema >= 26) {
+                int locks = in.readInt();
+                if (locks < 0 || locks > players.size()) throw new IOException("Invalid bounty lock count");
+                var seen = new java.util.HashSet<UUID>();
+                for (int i = 0; i < locks; i++) {
+                    UUID playerId = readUuid(in);
+                    Participant p = players.get(playerId);
+                    if (p == null || !seen.add(playerId)) throw new IOException("Bounty lock for an unknown or repeated participant");
+                    int stars = in.readInt();
+                    if (stars == HumanThreat.UNLOCKED) throw new IOException("Bounty lock that locks nothing");
+                    var t = p.threat();
+                    try {
+                        players.put(playerId, p.withThreat(new HumanThreat(t.lifeSequence(), t.monsterKills(), t.humanKillPoints(),
+                                t.milestones(), stars)));
+                    } catch (IllegalArgumentException invalid) { throw new IOException("Invalid bounty lock", invalid); }
                 }
             }
             // Schemas 1–20 predate trophies: nobody owns a head.

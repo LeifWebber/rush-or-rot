@@ -41,12 +41,14 @@ public final class BountyRuntime {
         int monsterKills;
         int humanKillPoints;
         int milestones;
+        int lock;
         final Set<Integer> lowTiersTold = new HashSet<>();
         final Map<Integer, Long> toldAt = new HashMap<>();
         Seen(int life) { this.life = life; }
 
         void record(HumanThreat threat) {
             monsterKills = threat.monsterKills(); humanKillPoints = threat.humanKillPoints(); milestones = threat.milestones().size();
+            lock = threat.lockedStars();
         }
 
         /** What the human did since last seen that raised its threat, as the lead of a star notice. */
@@ -138,6 +140,8 @@ public final class BountyRuntime {
             var player = server.getPlayerList().getPlayer(id);
             boolean listening = player != null && participant.online() && !PlayerProfiles.isLocked(player);
             String reason = seen.reason(threat);
+            // An administrator's lock is told by the command itself; the board only takes it as the new baseline.
+            boolean relocked = threat.lockedStars() != seen.lock;
             if (listening) {
                 if (standing.leader() && !seen.leader) {
                     // Becoming the top bounty again within the interval (a rival dropping in and out) stays quiet.
@@ -148,7 +152,7 @@ public final class BountyRuntime {
                     }
                 } else if (!standing.leader() && seen.leader) {
                     Notices.hint(player, "你不再是头号悬赏");
-                } else if (standing.stars() > seen.stars && tierWorthTelling(seen, standing.stars(), now)) {
+                } else if (!relocked && standing.stars() > seen.stars && tierWorthTelling(seen, standing.stars(), now)) {
                     Notices.hint(player, reason + "悬赏升至 " + Notices.key(Bounty.starText(standing.stars())));
                 }
             }
@@ -204,6 +208,8 @@ public final class BountyRuntime {
         var participant = round.participants().get(player.getUUID());
         if (participant == null || participant.role() != ParticipantRole.HUMAN_ACTIVE) return Optional.empty();
         var standing = Bounty.standing(round.rules(), round.participants(), player.getUUID());
-        return Optional.of("你的悬赏 " + Bounty.starText(standing.stars()) + (standing.leader() ? " · 头号悬赏" : ""));
+        boolean locked = participant.threat().forLife(participant.lifeSequence()).locked();
+        return Optional.of("你的悬赏 " + Bounty.starText(standing.stars()) + (locked ? "（管理员锁定）" : "")
+                + (standing.leader() ? " · 头号悬赏" : ""));
     }
 }
