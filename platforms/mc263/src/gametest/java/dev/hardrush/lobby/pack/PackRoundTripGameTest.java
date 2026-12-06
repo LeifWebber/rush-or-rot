@@ -359,6 +359,96 @@ public final class PackRoundTripGameTest {
                 .thenSucceed();
     }
 
+    /** Issue #165: room for boxes of the largest size, over many chunk sections. */
+    private static final Box BIG = new Box(new Cell(-72, 56, -72), new Cell(72, 140, 72));
+
+    /**
+     * Issue #165: boxes with materials over many chunk sections, the largest among them. Every floor, the light check's
+     * and publishing's, is the one a plain cell-by-cell search finds (overflow included); an empty box is reported at
+     * its marker and only there; and a publish scan stepped without a time budget searches the boxes over several steps
+     * and ends just as one run in a single call. The times go to the log; nothing depends on them.
+     */
+    @GameTest(maxTicks = 60000)
+    public void bigBoxesWithMaterialsMatchACellByCellSearchAndPublishInSteps(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        var source = open(server);
+        var warm = new ChunkWarmup(source.asLevel(), BIG);
+        TestTeardown.atEnd(test, source::delete);
+        TestTeardown.atEnd(test, warm::close);
+        test.startSequence()
+                .thenWaitUntil(() -> test.assertTrue(warm.tick(), "The void dimension and its entity sections are loaded: " + warm.pending()))
+                .thenExecute(() -> {
+                    var level = source.asLevel();
+                    for (int x = BIG.min().x(); x <= BIG.max().x(); x++)
+                        for (int z = BIG.min().z(); z <= BIG.max().z(); z++) level.setBlock(new BlockPos(x, 64, z), Blocks.STONE.defaultBlockState(), 2);
+                    // Sparse emerald and gold above the floor, so most sections hold neither and a few hold one or two.
+                    var random = new Random(165);
+                    for (int i = 0; i < 120; i++)
+                        level.setBlock(new BlockPos(random.nextInt(-70, 71), random.nextInt(65, 136), random.nextInt(-70, 71)),
+                                (i % 3 == 0 ? Blocks.GOLD_BLOCK : Blocks.EMERALD_BLOCK).defaultBlockState(), 2);
+                    var specs = new LinkedHashMap<Cell, MarkerSpec>();
+                    specs.put(new Cell(0, 65, 0), MarkerSpec.box(ASSEMBLY, MarkerTags.MAX_BOX, MarkerTags.MAX_BOX, MarkerTags.MAX_BOX, Set.of("minecraft:emerald_block")));
+                    specs.put(new Cell(-20, 65, 30), MarkerSpec.box(COURTYARD, 40, 50, 30, Set.of("minecraft:gold_block", "minecraft:emerald_block")));
+                    specs.put(new Cell(3, 65, -5), MarkerSpec.box(ALTAR_PAD, MarkerTags.MAX_BOX, MarkerTags.MAX_BOX, MarkerTags.MAX_BOX, Set.of("minecraft:lime_wool")));
+                    specs.put(new Cell(0, 65, 7), MarkerSpec.box(ASSEMBLY, MarkerTags.MAX_BOX, 0, MarkerTags.MAX_BOX, Set.of("minecraft:stone")));
+                    specs.forEach((c, spec) -> MarkerStands.spawn(level, spec, c.x() + .5, c.y(), c.z() + .5, 0));
+
+                    var expected = new LinkedHashMap<Cell, FloodFill.Result>();
+                    specs.forEach((c, spec) -> expected.put(c, cellByCell(level, Zone.box(c, spec.boxX(), spec.boxY(), spec.boxZ()).box(), spec.materials())));
+                    test.assertTrue(expected.get(new Cell(0, 65, 0)).cells().size() > 10, "The largest box finds the scattered emerald: " + expected.get(new Cell(0, 65, 0)).cells().size());
+                    test.assertTrue(expected.get(new Cell(3, 65, -5)).cells().isEmpty(), "No lime wool anywhere");
+                    test.assertTrue(expected.get(new Cell(0, 65, 7)).overflow(), "The stone floor is more than a box may hold");
+                    specs.forEach((c, spec) -> test.assertValueEqual(MarkerScan.previewFloor(level, BIG, c, spec), expected.get(c), "The light check's floor at " + c));
+
+                    long started = System.nanoTime();
+                    var preview = MarkerScan.preview(level, BIG, MAX_SIZE);
+                    long previewNanos = System.nanoTime() - started;
+                    started = System.nanoTime();
+                    var whole = MarkerScan.scan(level, BIG, OptionalInt.empty(), MAX_SIZE);
+                    long scanNanos = System.nanoTime() - started;
+                    var stepped = MarkerScan.begin(level, BIG, OptionalInt.empty(), MAX_SIZE);
+                    int steps = 1;
+                    while (!stepped.step(0)) steps++;
+                    test.assertTrue(steps > stepped.total() + 2, "The box searches take steps of their own: " + steps + " steps, " + stepped.total() + " columns");
+                    test.assertValueEqual(stepped.result().plan(), whole.plan(), "The stepped scan finds the same plan");
+                    test.assertValueEqual(stepped.result().problems(), whole.problems(), "The stepped scan reports the same problems");
+                    test.assertValueEqual(stepped.result().contentBounds(), whole.contentBounds(), "The stepped scan finds the same bounds");
+                    for (var plan : List.of(whole.plan(), preview.plan())) {
+                        test.assertValueEqual(Set.copyOf(plan.zones(ASSEMBLY)), Set.of(new Zone.Floor(expected.get(new Cell(0, 65, 0)).cells()),
+                                new Zone.Floor(expected.get(new Cell(0, 65, 7)).cells())), "Both assembly boxes");
+                        test.assertValueEqual(plan.zones(COURTYARD), List.<Zone>of(new Zone.Floor(expected.get(new Cell(-20, 65, 30)).cells())), "The courtyard box");
+                        test.assertValueEqual(plan.zones(ALTAR_PAD), List.<Zone>of(new Zone.Floor(Set.of())), "The empty box still binds the altar");
+                    }
+                    var empty = new Cell(3, 65, -5);
+                    for (var problems : List.of(whole.problems(), preview.problems())) {
+                        var zone = problems.stream().filter(p -> p.kind() == ProblemKind.ZONE && p.function() == ALTAR_PAD).toList();
+                        test.assertTrue(zone.size() == 1 && empty.equals(zone.getFirst().where()) && zone.getFirst().message().contains("方框区域是空的")
+                                && zone.getFirst().message().contains("minecraft:lime_wool"), "The empty box is reported once, at its marker: " + zone);
+                        test.assertTrue(problems.stream().noneMatch(p -> p.kind() == ProblemKind.MISSING && p.function() == ALTAR_PAD),
+                                "…and the altar is not missing on top of it: " + problems);
+                        test.assertTrue(problems.stream().anyMatch(p -> p.kind() == ProblemKind.ZONE && new Cell(0, 65, 7).equals(p.where())
+                                && p.message().contains(String.valueOf(FloodFill.LIMIT))), "The stone box overflows: " + problems);
+                    }
+                    com.mojang.logging.LogUtils.getLogger().info("[issue-165] {} boxes with materials: light check {} ms, publish scan in one call {} ms, stepped in {} steps",
+                            specs.size(), previewNanos / 1_000_000.0, scanNanos / 1_000_000.0, steps);
+                })
+                .thenSucceed();
+    }
+
+    /** The plainest box search: every searched cell inside {@link #BIG}, layer by layer, by z, then x, read from the level. */
+    private static FloodFill.Result cellByCell(ServerLevel level, Box box, Set<String> materials) {
+        var cells = new LinkedHashSet<Cell>();
+        for (int y = box.min().y() - 1; y <= box.max().y(); y++)
+            for (int z = box.min().z(); z <= box.max().z(); z++)
+                for (int x = box.min().x(); x <= box.max().x(); x++) {
+                    var c = new Cell(x, y, z);
+                    if (!BIG.contains(c) || !materials.contains(MarkerScan.blockId(level.getBlockState(pos(c))))) continue;
+                    if (cells.size() == FloodFill.LIMIT) return new FloodFill.Result(cells, true);
+                    cells.add(c);
+                }
+        return new FloodFill.Result(cells, false);
+    }
+
     private static RuntimeLevelHandle open(net.minecraft.server.MinecraftServer server) {
         var config = new RuntimeLevelConfig().setGenerator(new VoidChunkGenerator(server))
                 .setDimensionType(BuiltinDimensionTypes.OVERWORLD).setDifficulty(Difficulty.PEACEFUL)

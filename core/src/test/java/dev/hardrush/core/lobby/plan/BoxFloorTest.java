@@ -60,6 +60,79 @@ class BoxFloorTest {
         assertEquals(21 * 21, whole.cells().size());
     }
 
+    /** Issue #165: gold scattered sparsely over a box spanning several cubes on every axis, negative ones included. */
+    void sparseGold(long seed) {
+        var random = new Random(seed);
+        for (int i = 0; i < 20; i++)
+            blocks.put(new Cell(random.nextInt(-40, 41), random.nextInt(40, 90), random.nextInt(-40, 41)), "minecraft:gold_block");
+        // Two cubes thick with gold, so a small limit overflows inside a cube that is not skipped.
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) blocks.put(new Cell(x, 64, z), "minecraft:gold_block");
+    }
+    /** The cubes holding gold, the way a chunk section's palette answers: exactly when one of its blocks is gold. */
+    BoxFloor.Materials goldByCube(int[] reads) {
+        var cubes = new HashSet<Cell>();
+        blocks.forEach((c, id) -> { if (id.equals("minecraft:gold_block")) cubes.add(new Cell(c.x() >> 4, c.y() >> 4, c.z() >> 4)); });
+        return new BoxFloor.Materials() {
+            @Override public boolean matches(int x, int y, int z) {
+                reads[0]++;
+                return "minecraft:gold_block".equals(blocks.get(new Cell(x, y, z)));
+            }
+            @Override public boolean mayMatch(int cx, int cy, int cz) { return cubes.contains(new Cell(cx, cy, cz)); }
+        };
+    }
+
+    @Test void skippingCubesThatCannotMatchChangesNothing() {
+        sparseGold(165);
+        var box = Zone.box(new Cell(-3, 50, 5), 37, 30, 37).box();
+        for (int limit : new int[] {FloodFill.LIMIT, 100, 40}) {
+            int[] reads = {0};
+            var plain = BoxFloor.select(world, box, Set.of("minecraft:gold_block"), limit);
+            var skipping = BoxFloor.select(box, goldByCube(reads), limit);
+            assertEquals(plain, skipping, "Limit " + limit);
+            if (limit == FloodFill.LIMIT) {
+                assertFalse(plain.overflow());
+                assertTrue(plain.cells().size() >= 256, "The thick gold lies in the box: " + plain.cells().size());
+                assertTrue(reads[0] < BoxFloor.searched(box).sizeX() * BoxFloor.searched(box).sizeY() * BoxFloor.searched(box).sizeZ() / 2,
+                        "Cubes without gold are never read: " + reads[0]);
+            } else assertTrue(plain.overflow(), "Limit " + limit + " overflows");
+        }
+    }
+
+    @Test void aCubeRuledOutIsNotRead() {
+        sparseGold(7);
+        var box = Zone.box(new Cell(8, 64, 8), 20, 2, 20).box();
+        var result = BoxFloor.select(box, new BoxFloor.Materials() {
+            @Override public boolean matches(int x, int y, int z) { return "minecraft:gold_block".equals(blocks.get(new Cell(x, y, z))); }
+            @Override public boolean mayMatch(int cx, int cy, int cz) { return !(cx == 0 && cz == 0); }
+        }, FloodFill.LIMIT);
+        assertTrue(result.cells().stream().noneMatch(c -> c.x() >> 4 == 0 && c.z() >> 4 == 0), "Nothing from the ruled-out cube");
+        assertTrue(result.cells().stream().anyMatch(c -> c.x() >> 4 != 0 || c.z() >> 4 != 0), "Everything else still: " + result.cells());
+    }
+
+    @Test void aSearchAdvancedRowByRowEndsAsSelectDoes() {
+        sparseGold(42);
+        var box = Zone.box(new Cell(0, 60, 0), 30, 20, 30).box();
+        for (int limit : new int[] {FloodFill.LIMIT, 60}) {
+            var search = new BoxFloor.Search(box, null, goldByCube(new int[1]), limit);
+            int rows = 1;
+            while (!search.advance()) rows++;
+            assertTrue(search.advance(), "Done stays done");
+            assertEquals(BoxFloor.select(world, box, Set.of("minecraft:gold_block"), limit), search.result(), "Limit " + limit);
+            assertTrue(rows > 1, "Several rows");
+        }
+        assertThrows(IllegalStateException.class, () -> new BoxFloor.Search(box, null, (x, y, z) -> false, 1).result());
+    }
+
+    @Test void cellsOutsideTheBoundNeverMatch() {
+        sparseGold(3);
+        var box = Zone.box(new Cell(0, 60, 0), 30, 20, 30).box();
+        var within = new Box(new Cell(-5, 0, -100), new Cell(12, 70, 100));
+        var all = BoxFloor.select(world, box, Set.of("minecraft:gold_block"), FloodFill.LIMIT).cells();
+        var clipped = BoxFloor.select(box, within, goldByCube(new int[1]), FloodFill.LIMIT).cells();
+        assertEquals(all.stream().filter(within::contains).collect(Collectors.toSet()), clipped);
+        assertEquals(Set.of(), BoxFloor.select(box, new Box(new Cell(100, 0, 100), new Cell(101, 1, 101)), goldByCube(new int[1]), 1).cells());
+    }
+
     @Test void noMatchingBlockGivesAnEmptyFloor() {
         lectureHall();
         var result = BoxFloor.select(world, Zone.box(new Cell(0, 64, 0), 6, 4, 6).box(), Set.of("minecraft:lime_wool"), FloodFill.LIMIT);

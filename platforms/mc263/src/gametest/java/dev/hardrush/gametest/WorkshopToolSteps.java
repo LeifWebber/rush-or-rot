@@ -23,6 +23,7 @@ import dev.hardrush.core.lobby.plan.Zone;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
+import dev.hardrush.core.lobby.plan.ProblemKind;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.pack.LobbyInstall;
@@ -232,6 +233,7 @@ final class WorkshopToolSteps {
                             "The box picks the gold under it: " + floor.cells());
                     interact(f, s.volume);
                     checkNot(test, s.volume.entityTags().stream().anyMatch(t -> t.startsWith(MarkerTags.MATERIAL)), "…and drops it again: " + s.volume.entityTags());
+                    emptyBoxIsReportedAtItsMarker(test, f);
                     f.a.player.getInventory().setItem(0, ItemStack.EMPTY);
                     // Issue #162: the wand binds a block as a flood zone of any function that takes zones.
                     f.a.player.getInventory().setSelectedSlot(Toolkit.WAND_SLOT);
@@ -774,6 +776,38 @@ final class WorkshopToolSteps {
         return chunk.getNoiseBiome(cellX, cellY, cellZ).unwrapKey().orElseThrow().identifier().toString();
     }
     private static ServerLevel draft(HumanEntryGameTest.Fixture f, String id) { return workshop(f).level(id).orElseThrow(); }
+
+    /**
+     * Issue #165: a box whose material is nowhere in it is reported by the light check at its marker, which is what
+     * colours the marker red ({@code WorkshopChecks.Result.flagged} holds every problem's place), and not a second
+     * time without a place. A box reaching into chunks that are not loaded is not called empty. Touches no player state.
+     */
+    private static void emptyBoxIsReportedAtItsMarker(GameTestHelper test, HumanEntryGameTest.Fixture f) {
+        var level = draft(f, "draft1");
+        var x = SITE.getX() + .5; var y = SITE.getY() + 1; var z = SITE.getZ() - 5.5;
+        var marker = MarkerStands.spawn(level, MarkerSpec.box(LobbyFunction.COURTYARD, 2, 1, 2, Set.of("minecraft:emerald_block")), x, y, z, 0);
+        var at = cell(marker.blockPosition());
+        var problems = workshop(f).checkNow("draft1").orElseThrow();
+        var here = problems.stream().filter(p -> at.equals(p.where())).toList();
+        check(test, here.size() == 1 && here.getFirst().kind() == ProblemKind.ZONE && here.getFirst().severity() == Severity.ERROR
+                && here.getFirst().message().contains("方框区域是空的") && here.getFirst().message().contains("minecraft:emerald_block")
+                && here.getFirst().message().contains(at.x() + " " + at.y() + " " + at.z()), "The empty box is reported at its marker: " + here);
+        checkNot(test, problems.stream().anyMatch(p -> p.kind() == ProblemKind.ZONE && p.where() == null), "…and not again without a place: " + problems);
+        marker.discard();
+
+        var wide = MarkerStands.spawn(level, MarkerSpec.box(LobbyFunction.COURTYARD, 60, 1, 60, Set.of("minecraft:emerald_block")), x, y, z, 0);
+        boolean unloaded = false;
+        for (int cx = (at.x() - 60) >> 4; cx <= (at.x() + 60) >> 4; cx++)
+            for (int cz = (at.z() - 60) >> 4; cz <= (at.z() + 60) >> 4; cz++)
+                unloaded |= level.getChunkSource().getChunkNow(cx, cz) == null;
+        // Test logins load no chunks of their own, so only the forced work site is loaded; were all loaded, there is nothing to see.
+        if (unloaded) {
+            var partly = workshop(f).checkNow("draft1").orElseThrow();
+            checkNot(test, partly.stream().anyMatch(p -> p.kind() == ProblemKind.ZONE && (at.equals(p.where()) || p.where() == null)),
+                    "A box partly in unloaded chunks is not called empty: " + partly);
+        }
+        wide.discard();
+    }
     /** Forces (or releases) the camp's chunks and the work site's, as a client standing there would keep them. */
     private static void force(HumanEntryGameTest.Fixture f, String id, boolean on) {
         var level = draft(f, id);

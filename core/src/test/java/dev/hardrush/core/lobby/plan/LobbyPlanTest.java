@@ -205,6 +205,15 @@ class LobbyPlanTest {
         draft.zone(COURTYARD, new Zone.Floor(Set.of()));
         assertEquals(List.of(ProblemKind.ZONE), kinds(draft.problems()));
     }
+    /** Issue #165: a scan reports empty floors at their markers itself; the validator neither repeats them nor calls the function missing. */
+    @Test void emptyZonesAlreadyReportedAreNotReportedAgain() {
+        var draft = new Draft();
+        draft.zone(COURTYARD, new Zone.Floor(Set.of()));
+        assertEquals(List.of(), LobbyPlanValidator.validate(draft.build(), 256, true));
+        draft.zones.put(ASSEMBLY, new ArrayList<>(List.of(new Zone.Floor(Set.of()))));
+        assertEquals(List.of(), LobbyPlanValidator.validate(draft.build(), 256, true), "The empty zone still counts as the assembly");
+        assertEquals(List.of(ProblemKind.ZONE, ProblemKind.ZONE), kinds(LobbyPlanValidator.validate(draft.build(), 256, false)));
+    }
     @Test void assemblyMustNotOverlapAltarPadOrCourtyard() {
         var draft = new Draft();
         draft.zone(COURTYARD, Zone.box(new Cell(0, 64, -12), 1, 1, 1));

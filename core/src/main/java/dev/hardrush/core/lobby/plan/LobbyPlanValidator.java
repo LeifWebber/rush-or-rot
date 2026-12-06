@@ -16,9 +16,18 @@ public final class LobbyPlanValidator {
     private static final List<LobbyFunction> KEEP_CLEAR = List.of(ASSEMBLY, ALTAR_PAD);
 
     public static List<Problem> validate(LobbyPlan plan, int maxHorizontalSize) {
+        return validate(plan, maxHorizontalSize, false);
+    }
+
+    /**
+     * {@code floorsReported}: the caller resolved every floor zone from the world and has already reported each empty
+     * one where its marker stands, so the plan's empty floors are not reported a second time here without a place.
+     * They still count toward their function, so a function bound only by an empty zone is not also reported missing.
+     */
+    public static List<Problem> validate(LobbyPlan plan, int maxHorizontalSize, boolean floorsReported) {
         var problems = new ArrayList<Problem>();
         counts(plan, problems);
-        zones(plan, problems);
+        zones(plan, floorsReported, problems);
         bounds(plan, maxHorizontalSize, problems);
         seatsOnly(plan, problems);
         seatsApart(plan, problems);
@@ -109,8 +118,9 @@ public final class LobbyPlanValidator {
         return f.min() == 0 ? "最多 " + f.max() + " 个" : "需要 " + f.min() + "–" + f.max() + " 个";
     }
 
-    private static void zones(LobbyPlan plan, List<Problem> problems) {
-        for (var entry : plan.zones().entrySet())
+    private static void zones(LobbyPlan plan, boolean floorsReported, List<Problem> problems) {
+        // The fallback for hand-written plans, which have no marker to point at.
+        if (!floorsReported) for (var entry : plan.zones().entrySet())
             for (var zone : entry.getValue())
                 if (zone instanceof Zone.Floor floor && floor.isEmpty())
                     problems.add(Problem.error(ZONE, entry.getKey(), null, "【" + entry.getKey().displayName() + "】有一块区域是空的：连片标记下面没有地板，或方框里没有所选材质的方块"));
