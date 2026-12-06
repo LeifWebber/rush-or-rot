@@ -6,8 +6,8 @@ import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.round.PlayerSkin;
 import dev.hardrush.lobby.pack.LobbyInstallation;
-import dev.hardrush.lobby.workshop.CreditLookup;
 import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.player.ProfileLookup;
 import dev.hardrush.record.PlayerSkins;
 import dev.hardrush.world.LobbyWorld;
 import java.nio.charset.StandardCharsets;
@@ -45,7 +45,7 @@ import net.minecraft.world.phys.Vec3;
  * into the book, or to the credited player.
  *
  * <p>Skins: the one the credited player was last seen with online, else the latest looked up by UUID when the server
- * started or the lobby was installed ({@link CreditSkinLookup}), else the one the pack recorded at publish, else the
+ * started or the lobby was installed ({@link ProfileLookup#byId}), else the one the pack recorded at publish, else the
  * default; any of them only when a client can be sent it ({@link PlayerSkins#sendable}).
  *
  * <p>Right-clicking a statue opens the lobby's introduction; a left click is swallowed.
@@ -216,17 +216,18 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
     }
 
     /**
-     * Asks for the latest skin of everyone on a stand who has a UUID, one after another on the credit lookups' own
-     * thread ({@link CreditLookup#ask}), each given {@link CreditLookup#EACH_SECONDS}; a skin found is put on at the
-     * next tick unless the player has been seen online since. A failure keeps the one the pack recorded.
+     * Asks for the latest skin of everyone on a stand who has a UUID, one after another on the profile lookups' own
+     * thread ({@link ProfileLookup#byId}), each given {@link ProfileLookup#EACH_SECONDS}; a skin found is put on at the
+     * next tick, behind one the player has been seen online with ({@link #refresh}). A failure keeps the one the pack
+     * recorded.
      */
     private void lookUp(MinecraftServer server) {
         var ids = booths.stream().map(b -> b.credit.id()).filter(Objects::nonNull).distinct().toList();
-        var lookup = CreditSkinLookup.of(server);
-        if (ids.isEmpty() || lookup == CreditSkinLookup.NONE) return;
+        var lookup = ProfileLookup.of(server);
+        if (ids.isEmpty() || !lookup.enabled()) return;
         long asked = lookups;
         for (var id : ids) {
-            CreditLookup.ask(() -> lookup.find(id), id).thenAccept(found -> found.ifPresent(skin ->
+            lookup.byId(id).thenAccept(found -> found.map(ProfileLookup.Found::skin).ifPresent(skin ->
                     server.execute(() -> { if (!closed && asked == lookups) fetched.put(id, skin); })));
         }
     }

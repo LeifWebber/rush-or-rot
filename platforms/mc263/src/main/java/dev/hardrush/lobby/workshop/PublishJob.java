@@ -10,6 +10,7 @@ import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.core.lobby.workshop.DraftCredits;
 import dev.hardrush.lobby.pack.MarkerScan;
 import dev.hardrush.lobby.pack.PackBuild;
+import dev.hardrush.player.ProfileLookup;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -38,8 +39,8 @@ import net.minecraft.world.BossEvent;
  *
  * <p>Credits (design 作者展位 2.3): the draft's participants are found among them at once
  * ({@link DraftCredits#matchParticipants}); whoever is left without a UUID but has a player name is looked up
- * ({@link CreditLookup#findAll}) while the draft loads and is scanned, and the write waits for that, at most
- * {@link CreditLookup#TOTAL_SECONDS}. Anybody still not found is credited all the same, without a skin
+ * ({@link ProfileLookup#byNames}) while the draft loads and is scanned, and the write waits for that, at most
+ * {@link ProfileLookup#TOTAL_SECONDS}. Anybody still not found is credited all the same, without a skin
  * ({@link #unfound}); a player found under two lines keeps only the first, authors first ({@link DraftCredits#published}).
  */
 final class PublishJob {
@@ -70,21 +71,21 @@ final class PublishJob {
     /** The credits as the draft's participants identify them, then as the lookup found the rest ({@link #write}). */
     private PackCredits credits;
     /** The lookup of every credit {@link #credits} could not identify, by lower-cased account. */
-    private final CompletableFuture<Map<String, CreditLookup.Found>> lookups;
+    private final CompletableFuture<Map<String, ProfileLookup.Found>> lookups;
     /** The version to try first; a version the library already holds is skipped. */
     private final int firstVersion;
     /** The pack library, where the ids and versions already taken are read from. */
     private final Path packs;
     private final Executor io;
 
-    PublishJob(Draft draft, UUID publisher, ServerLevel level, int maxSize, Path packs, Executor io, CreditLookup lookup) {
+    PublishJob(Draft draft, UUID publisher, ServerLevel level, int maxSize, Path packs, Executor io, ProfileLookup lookup) {
         this.packs = packs;
         this.io = io;
         this.draftId = draft.id();
         this.publisher = publisher;
         this.name = draft.name();
         this.credits = DraftCredits.matchParticipants(draft.credited(), draft.contributors());
-        this.lookups = CreditLookup.findAll(lookup, credits.all().stream()
+        this.lookups = lookup.byNames(credits.all().stream()
                 .filter(c -> c.id() == null && Credit.isPlayerName(c.account())).map(Credit::account).toList());
         this.look = draft.look();
         var continued = draft.continuedPackId();
@@ -220,7 +221,7 @@ final class PublishJob {
     }
 
     /** {@code credits} with whom the lookup found filled in. */
-    private static List<Credit> identify(List<Credit> credits, Map<String, CreditLookup.Found> found) {
+    private static List<Credit> identify(List<Credit> credits, Map<String, ProfileLookup.Found> found) {
         return credits.stream().map(c -> {
             var player = c.id() != null || c.account() == null ? null : found.get(c.account().toLowerCase(java.util.Locale.ROOT));
             return player == null ? c : c.withIdentity(player.id(), player.skin() != null ? player.skin() : c.skin());
