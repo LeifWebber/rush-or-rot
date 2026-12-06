@@ -1,6 +1,7 @@
 package dev.hardrush.core.round;
 
 import dev.hardrush.core.config.RulesConfig;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -9,6 +10,8 @@ import java.util.UUID;
  * Bounty stars: each human life's threat read against fixed thresholds that follow the speedrun's stages, so a
  * human is only five stars when actually far along, however the others fare. Stars set the damage weight monsters
  * earn coins at, and how hard the human is pressed ({@code HuntPressure}). Only the top bounty is relative.
+ * An administrator may lock a life's stars ({@link HumanThreat#lockedStars()}); every reader of stars goes through
+ * {@link #stars(RulesConfig, Participant)} or the standings, so a lock reaches all of them.
  * See docs/plan/悬赏分档与追猎强度.md.
  */
 public final class Bounty {
@@ -73,27 +76,39 @@ public final class Bounty {
     }
 
     /**
-     * Every active human's standing. Stars are absolute; the top bounty is the highest threat among online
-     * humans, ties included, once that threat reaches {@link #LEADER_MIN_STARS}. An absent human can be
-     * neither hunted nor shown, so it never takes the top.
+     * Every active human's standing. Stars are absolute, or locked by an administrator; the top bounty is the
+     * highest (stars, threat) among online humans, ties included, once it reaches {@link #LEADER_MIN_STARS}. Without
+     * locks that is simply the highest threat, stars rising with threat; a lock ranks by the stars it shows. An absent
+     * human can be neither hunted nor shown, so it never takes the top.
      */
     public static Map<UUID, Standing> standings(RulesConfig rules, Map<UUID, Participant> participants) {
         var standings = new LinkedHashMap<UUID, Standing>();
         if (!enabled(rules)) return standings;
-        int top = 0;
-        for (var p : participants.values()) if (p.online() && p.role() == ParticipantRole.HUMAN_ACTIVE) top = Math.max(top, threat(rules, p));
         for (var p : participants.values()) {
             if (p.role() != ParticipantRole.HUMAN_ACTIVE) continue;
             int threat = threat(rules, p);
-            int stars = stars(rules, threat);
-            boolean leader = p.online() && threat == top && stars >= LEADER_MIN_STARS;
-            standings.put(p.id(), new Standing(threat, stars, leader));
+            standings.put(p.id(), new Standing(threat, stars(rules, p), false));
         }
+        var top = standings.entrySet().stream().filter(e -> participants.get(e.getKey()).online())
+                .map(Map.Entry::getValue).max(RANK).orElse(null);
+        if (top == null || top.stars() < LEADER_MIN_STARS) return standings;
+        standings.replaceAll((id, s) -> participants.get(id).online() && RANK.compare(s, top) == 0
+                ? new Standing(s.threat(), s.stars(), true) : s);
         return standings;
     }
 
+    private static final Comparator<Standing> RANK =
+            Comparator.comparingInt(Standing::stars).thenComparingInt(Standing::threat);
+
     public static Standing standing(RulesConfig rules, Map<UUID, Participant> participants, UUID player) {
         return standings(rules, participants).getOrDefault(player, Standing.NONE);
+    }
+
+    /** A participant's stars: its life's lock, or what its threat reaches. One star for anyone not an active human. */
+    public static int stars(RulesConfig rules, Participant player) {
+        if (!enabled(rules) || player.role() != ParticipantRole.HUMAN_ACTIVE) return 1;
+        var life = player.threat().forLife(player.lifeSequence());
+        return life.locked() ? life.lockedStars() : stars(rules, threat(rules, player));
     }
 
     /** Stars for a threat value. */

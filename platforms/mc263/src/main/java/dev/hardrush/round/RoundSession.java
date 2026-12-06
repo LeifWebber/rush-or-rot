@@ -5,6 +5,8 @@ import dev.hardrush.core.api.MonotonicClock;
 import dev.hardrush.core.config.Difficulty;
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.config.RulesConfig;
+import dev.hardrush.core.round.Bounty;
+import dev.hardrush.core.round.HumanThreat;
 import dev.hardrush.core.round.Refusal;
 import dev.hardrush.core.round.RoundEngine;
 import dev.hardrush.core.round.RoundPhase;
@@ -456,8 +458,8 @@ public final class RoundSession implements AutoCloseable {
         if (damageMilli <= 0 || engine == null || stopping || state != State.OPEN || competitionLocked()
                 || !engine.committed().roundId().equals(roundId)) return;
         var view = engine.view();
-        int weight = dev.hardrush.core.round.Bounty.permille(view.rules(),
-                dev.hardrush.core.round.Bounty.standing(view.rules(), view.participants(), victim).stars());
+        int weight = Bounty.permille(view.rules(),
+                Bounty.standing(view.rules(), view.participants(), victim).stars());
         var run = new DamageRun(roundId, owner, life, sortie, victim);
         var open = openRuns.get(run);
         var key = open != null && open.bountyPermille() == weight ? open
@@ -1054,6 +1056,15 @@ public final class RoundSession implements AutoCloseable {
                 reply, "初入荒野已结束；本轮成绩标记待核验。", "SHELTER_END", r -> adminValue(r) + participantValue(r, playerId));
     }
 
+    /** Locks an active human's bounty at {@code stars} for this life, or lifts the lock with {@link HumanThreat#UNLOCKED}. */
+    public void adminBountyLock(UUID roundId, UUID playerId, int lifeSequence, int stars, String actor, String reason,
+            Consumer<Reply> reply) {
+        requestAdminTransition(actor, reason, false,
+                () -> engine.proposeAdminBountyLock(UUID.randomUUID(), roundId, playerId, lifeSequence, stars),
+                reply, (stars == HumanThreat.UNLOCKED ? "悬赏锁定已解除" : "悬赏已锁定为 " + Bounty.starText(stars))
+                        + "；本轮成绩标记待核验。", "BOUNTY_LOCK", r -> adminValue(r) + participantValue(r, playerId));
+    }
+
     public void adminPhaseTimer(UUID roundId, long remainingNanos, String actor, String reason, Consumer<Reply> reply) {
         requestAdminTransition(actor, reason, false,
                 () -> engine.proposeAdminPhaseTimer(UUID.randomUUID(), roundId, remainingNanos),
@@ -1073,7 +1084,8 @@ public final class RoundSession implements AutoCloseable {
         if (p == null) return ",player=" + playerId;
         return ",player=" + playerId + ",role=" + p.role() + ",life=" + p.lifeSequence() + ",revivalCharges=" + p.revivalCharges()
                 + ",coins=" + p.wallet().coins() + ",deployCooldownNanos=" + p.monsterCooldownNanos()
-                + ",huntLocks=" + p.huntLocks().size() + ",shelterWaived=" + p.shelterWaived();
+                + ",huntLocks=" + p.huntLocks().size() + ",shelterWaived=" + p.shelterWaived()
+                + ",bountyStars=" + Bounty.stars(round.rules(), p) + ",bountyLock=" + p.threat().forLife(p.lifeSequence()).lockedStars();
     }
 
     /** This only restores database availability. Native effects and competition remain quarantined. */
@@ -1621,7 +1633,7 @@ public final class RoundSession implements AutoCloseable {
 
     private static boolean counts(RoundSnapshot round, UUID playerId, int lifeSequence, String advancement) {
         var player = round.participants().get(playerId);
-        return dev.hardrush.core.round.Bounty.enabled(round.rules()) && dev.hardrush.core.round.Bounty.MILESTONES.containsKey(advancement)
+        return Bounty.enabled(round.rules()) && Bounty.MILESTONES.containsKey(advancement)
                 && (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE)
                 && player != null && player.role() == ParticipantRole.HUMAN_ACTIVE && player.lifeSequence() == lifeSequence
                 && !player.threat().forLife(lifeSequence).milestones().contains(advancement);

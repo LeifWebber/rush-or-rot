@@ -86,6 +86,26 @@ class AdminAdjustmentTest {
         assertThrows(IllegalStateException.class, () -> engine.proposeAdminDeployCooldown(UUID.randomUUID(), round, human, 1, 0));
     }
 
+    @Test void aHumansBountyCanBeLockedAndReleased() {
+        var engine = live(0);
+        accept(engine, engine.proposeAdminBountyLock(UUID.randomUUID(), round, human, 1, 4));
+        var locked = engine.view().participants().get(human);
+        assertEquals(4, locked.threat().lockedStars());
+        assertEquals(new Bounty.Standing(0, 4, true), Bounty.standing(RULES, engine.view().participants(), human));
+        assertTrue(engine.view().timingUncertain());
+        assertEquals(engine.committed(), RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(engine.committed())));
+        accept(engine, engine.proposeAdminBountyLock(UUID.randomUUID(), round, human, 1, HumanThreat.UNLOCKED));
+        assertEquals(1, Bounty.standing(RULES, engine.view().participants(), human).stars());
+        assertThrows(IllegalStateException.class, () -> engine.proposeAdminBountyLock(UUID.randomUUID(), round, human, 1,
+                HumanThreat.UNLOCKED), "Nothing to release");
+        assertThrows(IllegalStateException.class, () -> engine.proposeAdminBountyLock(UUID.randomUUID(), round, monster, 1, 3),
+                "A monster has no bounty");
+        assertThrows(IllegalStateException.class, () -> engine.proposeAdminBountyLock(UUID.randomUUID(), round, human, 2, 3),
+                "A stale life is refused");
+        assertThrows(IllegalArgumentException.class, () -> engine.proposeAdminBountyLock(UUID.randomUUID(), round, human, 1, 6));
+        assertFalse(engine.pending());
+    }
+
     @Test void endingAMidRoundEntrantsShelterLetsMonstersChooseItAndSurvivesTheCodec() {
         var engine = live(0);
         var sheltered = engine.view().participants().get(late);
