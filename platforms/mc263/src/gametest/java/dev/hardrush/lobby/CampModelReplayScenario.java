@@ -113,7 +113,12 @@ final class CampModelReplayScenario {
      * a later snapshot has none of them.
      */
     static void snapshotsKeepTheArchiveTheViewerSees(GameTestHelper test) {
-        Function<ServerPlayer, List<Integer>> shown = player -> camp(player.level().getServer()).archive().view(player);
+        // The statues and the plaques over them: neither is in the world.
+        Function<ServerPlayer, List<Integer>> shown = player -> {
+            var archive = camp(player.level().getServer()).archive();
+            return archive.view(player).stream().flatMap(id -> java.util.stream.Stream.concat(java.util.stream.Stream.of(id),
+                    archive.plaque(player, id).stream().boxed())).toList();
+        };
         var emptied = new AtomicBoolean();
         TestTeardown.atEnd(test, () -> LobbyInteractions.get(test.getLevel().getServer()).ifPresent(router -> router.archive().useSource(null)));
         film(test, "ReplayArchive", NO_TEAM, shown,
@@ -121,7 +126,7 @@ final class CampModelReplayScenario {
                     test.assertTrue(camp(server).archive().active(), "The production camp has archive stands");
                     camp(server).archive().useSource(new Board(List.of(fastest(1, "ArchiveA"), fastest(2, "ArchiveB"))));
                 },
-                (server, client) -> test.assertValueEqual(shown.apply(client.player()).size(), 2, "The viewer is shown both statues"),
+                (server, client) -> test.assertValueEqual(camp(server).archive().view(client.player()).size(), 2, "The viewer is shown both statues"),
                 (server, client) -> {
                     if (!emptied.getAndSet(true)) camp(server).archive().useSource(new Board(List.of()));
                     return camp(server).archive().standing(client.player())
@@ -134,8 +139,13 @@ final class CampModelReplayScenario {
      * place included; once the page is taken from that client, a later snapshot has none of them.
      */
     static void snapshotsKeepTheHuntDisplayTheViewerSees(GameTestHelper test) {
-        Function<ServerPlayer, List<Integer>> shown = player -> camp(player.level().getServer()).projections().view(player)
-                .map(view -> view.entities().stream().map(LobbyProjections.Selection::entityId).toList()).orElse(List.of());
+        // The models and the plaques over them: neither is in the world.
+        Function<ServerPlayer, List<Integer>> shown = player -> {
+            var projections = camp(player.level().getServer()).projections();
+            return projections.view(player).map(view -> view.entities().stream().map(LobbyProjections.Selection::entityId)
+                    .flatMap(id -> java.util.stream.Stream.concat(java.util.stream.Stream.of(id), projections.plaque(player, id).stream().boxed()))
+                    .toList()).orElse(List.of());
+        };
         var quarry = new GameProfile(UUID.randomUUID(), "HuntA");
         film(test, "ReplayDisplay", NO_TEAM, shown,
                 (server, client) -> {
@@ -143,9 +153,10 @@ final class CampModelReplayScenario {
                     var targets = List.of(new LobbyProjections.Target(quarry, 1, LobbyProjections.State.AVAILABLE),
                             new LobbyProjections.Target(new GameProfile(UUID.randomUUID(), "HuntB"), 2, LobbyProjections.State.AWAY));
                     camp.projections().show(client.player(), camp.round(), targets, 0, (actor, selected) -> { }, (actor, selected) -> { });
-                    // A look changed in place after the page went out: the client now holds the new name, glow and gear.
+                    // A look changed in place after the page went out: the client now holds the new plaque, glow and gear.
                     camp.projections().decorate(client.player(), Map.of(quarry.id(), new LobbyProjections.Look(
-                            net.minecraft.network.chat.Component.literal("HuntA · 悬赏"), true, Map.of(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD)))));
+                            BoothPlaque.Text.of(net.minecraft.network.chat.Component.literal("HuntA · 悬赏")), true,
+                            Map.of(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD)))));
                 },
                 (server, client) -> {
                     var ids = shown.apply(client.player());

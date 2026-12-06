@@ -1,38 +1,44 @@
 package dev.hardrush.lobby.workshop;
 
-import dev.hardrush.core.lobby.plan.PackLook;
-import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.workshop.WorkshopRoster;
 import dev.hardrush.lobby.AnvilPrompt;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
+import dev.hardrush.lobby.pack.BundledPacks;
 import dev.hardrush.lobby.pack.LobbyAdmin;
 import dev.hardrush.lobby.pack.PackIcons;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.permission.HardRushPermissions;
+import dev.hardrush.world.LobbyWorld;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Items;
 
 /**
  * The workshop chest (design 12), opened by the camp's {@link WorkshopTable} or {@code /hardrush lobby}: the draft
- * list, a draft's page (enter, rename, publish, delete), its publish page and the new-draft page. Renaming happens in
- * an {@link AnvilPrompt}, which comes back to the draft's page. Buttons a player may not
- * use are greyed out with the reason in their lore.
+ * list, a draft's page (enter, rename, the pack's icon and its shimmer, delete, how to publish, the last publish and
+ * whether the next one continues the draft's pack or starts a new lobby), the new-draft page and, for a pack a new draft may continue, the choice
+ * between revising it and building a new lobby on it. Publishing itself is signing the publish book inside the draft
+ * ({@link Workshop#signPublishBook}), whose pages also hold the pack's credits and description. Renaming happens in an
+ * {@link AnvilPrompt}, which comes back to the draft's page; on the draft's page, clicking an item in one's own
+ * inventory makes it the icon.
+ * Buttons a player may not use are greyed out with the reason in their lore.
  * The pack library, install and roll-back live in {@link LobbyAdminMenu}; the builder and administrator lists in
  * {@link RosterMenu}. Builders open it; what only workshop administrators may do is checked again on every click.
  */
 final class WorkshopMenu {
-    private enum Page { LIST, DRAFT, CONFIRM_DELETE, NEW, PUBLISH }
+    private enum Page { LIST, DRAFT, CONFIRM_DELETE, NEW, LINEAGE }
 
     /** Per opened menu: which page it shows. */
     private static final class View {
         Page page = Page.LIST;
         String selected;
+        /** On {@link Page#LINEAGE}: the pack a new draft is made from, {@link #CURRENT} or a library file name. */
+        String lineage;
     }
+    private static final String CURRENT = "current";
 
     private WorkshopMenu() {}
 
@@ -66,9 +72,10 @@ final class WorkshopMenu {
         if (!workshop.loaded())
             return List.of(new Button(Items.CLOCK, workshop.failure().orElse("工坊正在读取…"), "info", ""));
         var selected = view.selected == null ? null : workshop.draft(view.selected).orElse(null);
-        if (selected == null && view.page != Page.LIST && view.page != Page.NEW) view.page = Page.LIST;
+        if (selected == null && view.page != Page.LIST && view.page != Page.NEW && view.page != Page.LINEAGE) view.page = Page.LIST;
+        if (view.page == Page.LINEAGE && view.lineage == null) view.page = Page.NEW;
         // A page only administrators reach falls back when the role is gone.
-        if ((view.page == Page.PUBLISH || view.page == Page.CONFIRM_DELETE) && !HardRushPermissions.isWorkshopAdmin(player)) view.page = Page.DRAFT;
+        if (view.page == Page.CONFIRM_DELETE && !HardRushPermissions.isWorkshopAdmin(player)) view.page = Page.DRAFT;
         var out = new ArrayList<Button>();
         switch (view.page) {
             case LIST -> {
@@ -96,28 +103,27 @@ final class WorkshopMenu {
                 out.add(new Button(Items.NAME_TAG, "重命名", "rename", selected.id(),
                         List.of("在铁砧界面输入新名字，不耗经验", "发布时它就是大厅包的名字")));
                 lookButtons(selected, out);
-                var job = workshop.publishJob(selected.id()).orElse(null);
                 boolean admin = HardRushPermissions.isWorkshopAdmin(player);
-                if (!admin) out.add(Button.disabled("发布", Workshop.NEEDS_ADMIN));
-                else if (job != null) out.add(new Button(Items.WRITTEN_BOOK, "发布：" + job.progress(), "publish-page", selected.id()));
-                else if (selected.state() != Draft.State.READY) out.add(Button.disabled("发布", "草稿还在导入"));
-                else out.add(new Button(Items.WRITTEN_BOOK, "发布", "publish", selected.id(),
-                        List.of(selected.packId() == null ? "检查整个范围、打包成新的大厅包"
-                                        : "检查整个范围、打包成 " + selected.packId() + "-v" + (selected.publishedVersion() + 1) + PackManifest.EXTENSION,
-                                "写入前会让你确认作者")));
+                publishButtons(workshop, player, selected, refusal, admin, out);
                 out.add(admin ? new Button(Items.LAVA_BUCKET, "删除草稿", "delete", selected.id())
                         : Button.disabled("删除草稿", Workshop.NEEDS_ADMIN));
                 out.add(new Button(Items.ARROW, "返回", "back", ""));
             }
-            case PUBLISH -> publishPage(workshop, player, selected, out);
             case CONFIRM_DELETE -> {
                 out.add(new Button(Items.PAPER, "删除「" + selected.name() + "」？", "info", "",
                         List.of("草稿里的建筑会永久删除，不能恢复", "正在里面建造的人会回到营地")));
                 out.add(new Button(Items.TNT, "确认删除", "delete-confirm", selected.id()));
                 out.add(new Button(Items.ARROW, "取消", "back", ""));
             }
+            case LINEAGE -> {
+                var from = CURRENT.equals(view.lineage) ? "当前大厅" : "包库：" + view.lineage;
+                out.add(new Button(Items.PAPER, "从" + from + "新建", "info", "", List.of("先选这份草稿发布成什么，草稿页还能改")));
+                out.add(new Button(Items.WRITABLE_BOOK, "改版：发布成它的下一版", "create-lineage", "revise", List.of("沿用它的包 id，署名先带上原作者")));
+                out.add(new Button(Items.MAP, "以它为蓝本做新大厅", "create-lineage", "new", List.of("新的包 id，从 v1 开始")));
+                out.add(new Button(Items.ARROW, "返回", "back", ""));
+            }
             case NEW -> {
-                out.add(new Button(Items.CAMPFIRE, "从当前大厅", "create", "current", List.of("复制现在正式大厅的建筑和标记")));
+                out.add(new Button(Items.CAMPFIRE, "从当前大厅", "create", CURRENT, List.of("复制现在正式大厅的建筑和标记")));
                 out.add(new Button(Items.STONE, "空白", "create", "blank", List.of("只有中央一块 5×5 石台")));
                 libraryButtons(player, out);
                 boolean admin = HardRushPermissions.isWorkshopAdmin(player);
@@ -136,58 +142,39 @@ final class WorkshopMenu {
         return out;
     }
 
-    private static void publishPage(Workshop workshop, ServerPlayer player, Draft draft, List<Button> out) {
+    /**
+     * The draft page's publishing part: how to publish (sign the book inside the draft), the last publish, and for
+     * administrators of a draft with a pack, whether the next publish continues it or starts a new lobby.
+     */
+    private static void publishButtons(Workshop workshop, ServerPlayer player, Draft draft, String enterRefusal, boolean admin, List<Button> out) {
+        if (!admin) out.add(Button.disabled("发布", Workshop.NEEDS_ADMIN));
+        else {
+            var label = "发布：进草稿在书上签名";
+            var lore = new ArrayList<>(List.of("验收清单没有问题时，快捷栏第 7 格变成书与笔", "翻开可改署名和简介，签名即发布", "签名时填的书名就是大厅名"));
+            var description = PackShelf.summary(draft.look());
+            lore.add(description.isEmpty() ? "现在的简介：还没写" : "现在的简介：" + description.getFirst());
+            out.add(enterRefusal == null ? new Button(Items.WRITABLE_BOOK, label, "enter", draft.id(), lore)
+                    : Button.disabled(label, enterRefusal));
+        }
         var job = workshop.publishJob(draft.id()).orElse(null);
-        if (job == null) {
-            out.add(new Button(Items.PAPER, "没有进行中的发布", "info", ""));
-            out.add(new Button(Items.ARROW, "返回", "back", ""));
-            return;
-        }
-        out.add(new Button(Items.CLOCK, "发布「" + draft.name() + "」：" + job.progress(), "info", ""));
-        switch (job.stage()) {
-            case CONFIRM -> {
-                for (var p : draft.participants()) {
-                    boolean in = !job.excluded.contains(p.id());
-                    out.add(new Button(in ? Items.PLAYER_HEAD : Items.SKELETON_SKULL, (in ? "作者：" : "不署名：") + p.name(), "author",
-                            p.id().toString(), List.of(in ? "点击从作者里去掉" : "点击加回作者")));
-                }
-                out.add(packButton(job, draft));
-                var look = draft.look();
-                var lore = new ArrayList<>(PackShelf.description(look));
-                if (lore.isEmpty()) lore.add("没有简介");
-                lore.add("放弃发布后可以在草稿页修改");
-                out.add(new Button(PackIcons.item(look), "将以这个图标和简介发布", "info", "", lore).glowing(look.glint()));
-                if (!job.warnings().isEmpty()) out.add(new Button(Items.GLOWSTONE_DUST,
-                        "提醒 " + job.warnings().size() + " 条（不影响发布）", "info", "", wrap(PublishJob.shown(job.warnings()))));
-                out.add(new Button(Items.WRITABLE_BOOK, "确认发布", "publish-confirm", draft.id()));
-                out.add(new Button(Items.BARRIER, "放弃", "publish-dismiss", draft.id()));
-            }
-            case FAILED -> {
-                out.add(new Button(Items.BARRIER, "没能发布，问题 " + job.errors().size() + " 条", "info", "", wrap(PublishJob.shown(job.errors()))));
-                out.add(new Button(Items.ARROW, "知道了", "publish-dismiss", draft.id()));
-            }
+        if (job != null) switch (job.stage()) {
             case DONE -> {
-                var file = job.written();
-                out.add(new Button(Items.EMERALD, "已发布为 " + file.getFileName(), "info", "", List.of("在 hardrush/lobby/packs 里")));
-                out.add(new Button(Items.BEACON, "现在安装", "install", draft.id(), List.of("换成这个大厅；本轮回到准备阶段时切换")));
-                out.add(new Button(Items.ARROW, "完成", "publish-dismiss", draft.id()));
+                out.add(new Button(Items.EMERALD, "上次发布：" + job.written().getFileName(), "info", "", List.of("在 hardrush/lobby/packs 里")));
+                if (admin) out.add(new Button(Items.BEACON, "现在安装", "install", draft.id(), List.of("换成这个大厅；本轮回到准备阶段时切换")));
             }
-            default -> out.add(new Button(Items.ARROW, "返回", "back", ""));
+            case FAILED -> out.add(new Button(Items.BARRIER, "上次发布失败", "info", "", wrap(PublishJob.shown(job.errors()))));
+            default -> out.add(new Button(Items.CLOCK, "发布中：" + job.progress(), "info", ""));
+        }
+        if (admin && draft.packId() != null) {
+            out.add(draft.newLobby()
+                    ? new Button(Items.NAME_TAG, "作为新大厅：下次发布换新 id，从 v1 开始", "new-lobby-off", draft.id(),
+                            List.of("点击改回沿用 " + draft.packId()))
+                    : new Button(Items.FILLED_MAP, "沿用：下次发布为 " + workshop.nextPublishFile(draft.id()).orElse(draft.packId()), "new-lobby-on", draft.id(),
+                            List.of("点击改为作为新大厅发布（新 id，从 v1 开始）")));
         }
     }
 
-    /** What the confirmed publish will write; for a draft that continues a pack, also the switch to a new lobby. */
-    private static Button packButton(PublishJob job, Draft draft) {
-        var file = job.expectedFileName();
-        if (!job.continuesPack()) return new Button(Items.NAME_TAG, "将发布为 " + file, "info", "", List.of("首次发布，按草稿名生成包 id"));
-        return job.asNew()
-                ? new Button(Items.NAME_TAG, "作为新大厅发布：" + file, "publish-as-new", draft.id(),
-                        List.of("新的包 id，从 v1 开始", "点击改回沿用 " + draft.packId()))
-                : new Button(Items.FILLED_MAP, "沿用：发布为 " + file, "publish-as-new", draft.id(),
-                        List.of("接着 " + draft.packId() + " 的版本往下发布", "点击改为作为新大厅发布（新 id，从 v1 开始）"));
-    }
-
-    /** The draft's icon, its shimmer and its description: what the pack shows in the menus once published. */
+    /** The draft's icon and its shimmer: how the pack shows in the menus once published. Its description is written in the publish book. */
     private static void lookButtons(Draft draft, List<Button> out) {
         var look = draft.look();
         out.add(new Button(PackIcons.item(look), "图标", "info", "", List.of(
@@ -197,11 +184,6 @@ final class WorkshopMenu {
                 look.icon() == null ? "现在：默认的收纳袋" : "现在：" + look.icon())).glowing(look.glint()));
         out.add(new Button(Items.EXPERIENCE_BOTTLE, look.glint() ? "图标光效：开" : "图标光效：关", "glint", draft.id(),
                 List.of("点击切换", "开启后图标带附魔光泽")).glowing(look.glint()));
-        var lore = new ArrayList<>(PackShelf.description(look));
-        lore.add("在铁砧界面输入，最多 " + PackLook.MAX_DESCRIPTION + " 字，不耗经验");
-        if (look.description() != null) lore.add("潜行点击：删除简介");
-        var describe = new Button(Items.OAK_SIGN, look.description() == null ? "简介：未填写" : "简介", "describe", draft.id(), lore);
-        out.add(look.description() == null ? describe : describe.onShift("describe-clear"));
     }
 
     /** The pack library as starting points: each pack with its own icon, older versions after their newest. */
@@ -218,7 +200,7 @@ final class WorkshopMenu {
                 continue;
             }
             var m = pack.manifest().orElseThrow();
-            var lore = new ArrayList<>(PackShelf.description(m.look()));
+            var lore = new ArrayList<>(PackShelf.summary(m.look()));
             lore.add("作者：" + PackShelf.authors(m.authors()));
             lore.add("文件：" + pack.fileName());
             lore.add("复制这个大厅包的建筑和标记");
@@ -250,20 +232,21 @@ final class WorkshopMenu {
         return dev.hardrush.round.RoundRuntime.enteringWorkshopRefusal(player).orElse(null);
     }
 
-    private static void describe(Workshop workshop, ServerPlayer player, String id) {
-        var draft = workshop.draft(id).orElse(null);
-        if (draft == null) return;
-        var current = draft.look().description();
-        AnvilPrompt.open(player, Component.literal("大厅包简介"), current == null ? "" : current, "点击确认简介", new AnvilPrompt.Spec() {
-            @Override public boolean valid(ServerPlayer owner) {
-                return Workshop.get(owner.level().getServer()).orElse(null) == workshop && HardRushPermissions.isWorkshopBuilder(owner)
-                        && workshop.draft(id).isPresent();
-            }
-            @Override public void submit(ServerPlayer owner, String text) {
-                workshop.describe(owner, id, text).ifPresent(reason -> Notices.refuse(owner, reason));
-                openDraft(workshop, owner, id);
-            }
-        });
+    private static void create(Workshop workshop, ServerPlayer player, View view, Workshop.Seed seed) {
+        workshop.create(player, seed).ifPresent(reason -> Notices.refuse(player, reason));
+        view.lineage = null;
+        view.page = Page.LIST;
+    }
+
+    /**
+     * Whether a draft from {@code source} ({@link #CURRENT} or a library file) may continue its pack: any pack but
+     * those the mod ships (issue 147). A library file is judged by its name, {@code <id>-v<version>.hrlobby}.
+     */
+    private static boolean continuable(ServerPlayer player, String source) {
+        if (CURRENT.equals(source))
+            return LobbyWorld.open(player.level().getServer()).installation().map(i -> !BundledPacks.ships(i.pack().id())).orElse(false);
+        int version = source.lastIndexOf("-v");
+        return version <= 0 || !BundledPacks.ships(source.substring(0, version));
     }
 
     private static void rename(Workshop workshop, ServerPlayer player, String id) {
@@ -285,7 +268,11 @@ final class WorkshopMenu {
         switch (button.action()) {
             case "draft" -> { view.selected = button.value(); view.page = Page.DRAFT; }
             case "new" -> view.page = Page.NEW;
-            case "back" -> view.page = view.page == Page.CONFIRM_DELETE || view.page == Page.PUBLISH ? Page.DRAFT : Page.LIST;
+            case "back" -> view.page = switch (view.page) {
+                case CONFIRM_DELETE -> Page.DRAFT;
+                case LINEAGE -> Page.NEW;
+                default -> Page.LIST;
+            };
             case "admin" -> { if (HardRushPermissions.isWorkshopAdmin(player)) LobbyAdminMenu.open(workshop, player); }
             case "roster" -> {
                 if (HardRushPermissions.isWorkshopAdmin(player))
@@ -298,23 +285,14 @@ final class WorkshopMenu {
                 else player.closeContainer();
             }
             case "rename" -> rename(workshop, player, button.value());
-            case "describe" -> describe(workshop, player, button.value());
-            case "describe-clear" -> workshop.describe(player, button.value(), "").ifPresent(reason -> Notices.refuse(player, reason));
             case "glint" -> workshop.toggleGlint(player, button.value()).ifPresent(reason -> Notices.refuse(player, reason));
             case "delete" -> view.page = Page.CONFIRM_DELETE;
             case "delete-confirm" -> {
                 workshop.delete(player, button.value()).ifPresent(reason -> Notices.refuse(player, reason));
                 view.page = Page.LIST;
             }
-            case "publish" -> {
-                var refusal = workshop.publish(player, button.value());
-                if (refusal.isPresent()) Notices.refuse(player, refusal.get()); else view.page = Page.PUBLISH;
-            }
-            case "publish-page" -> view.page = Page.PUBLISH;
-            case "author" -> workshop.toggleAuthor(player, view.selected, UUID.fromString(button.value()));
-            case "publish-as-new" -> workshop.togglePublishAsNew(player, button.value());
-            case "publish-confirm" -> workshop.confirmPublish(player, button.value()).ifPresent(reason -> Notices.refuse(player, reason));
-            case "publish-dismiss" -> { workshop.dismissPublish(button.value()); view.page = Page.DRAFT; }
+            case "new-lobby-on", "new-lobby-off" ->
+                    workshop.setNewLobby(player, button.value(), button.action().equals("new-lobby-on")).ifPresent(reason -> Notices.refuse(player, reason));
             case "install" -> {
                 var job = workshop.publishJob(button.value()).orElse(null);
                 if (job == null || job.written() == null || !HardRushPermissions.isWorkshopAdmin(player)) return;
@@ -322,13 +300,29 @@ final class WorkshopMenu {
                 if (result.accepted()) Notices.hint(player, result.message()); else Notices.refuse(player, result.message());
             }
             case "create", "create-pack", "create-import" -> {
-                var seed = switch (button.action()) {
-                    case "create-pack" -> new Workshop.Seed.Pack(button.value());
-                    case "create-import" -> new Workshop.Seed.Import(button.value());
-                    default -> button.value().equals("blank") ? new Workshop.Seed.Blank() : new Workshop.Seed.CurrentLobby();
+                // A pack the draft may continue asks first whether it is a revision or a new lobby built on it.
+                var lineage = switch (button.action()) {
+                    case "create-pack" -> button.value();
+                    case "create" -> CURRENT.equals(button.value()) ? CURRENT : null;
+                    default -> null;
                 };
-                workshop.create(player, seed).ifPresent(reason -> Notices.refuse(player, reason));
-                view.page = Page.LIST;
+                if (lineage != null && continuable(player, lineage)) {
+                    view.lineage = lineage;
+                    view.page = Page.LINEAGE;
+                    return;
+                }
+                var seed = switch (button.action()) {
+                    case "create-pack" -> new Workshop.Seed.Pack(button.value(), true);
+                    case "create-import" -> new Workshop.Seed.Import(button.value());
+                    default -> button.value().equals("blank") ? new Workshop.Seed.Blank() : new Workshop.Seed.CurrentLobby(true);
+                };
+                create(workshop, player, view, seed);
+            }
+            case "create-lineage" -> {
+                if (view.lineage == null) { view.page = Page.NEW; return; }
+                boolean newLobby = button.value().equals("new");
+                create(workshop, player, view, CURRENT.equals(view.lineage) ? new Workshop.Seed.CurrentLobby(newLobby)
+                        : new Workshop.Seed.Pack(view.lineage, newLobby));
             }
             default -> { }
         }

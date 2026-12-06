@@ -36,7 +36,7 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = {"handlePunch", "handlePaddleBoat",
             "handlePlaceRecipe", "handleContainerButtonClick", "handleSetCreativeModeSlot",
             "handlePlayerAbilities",
-            "handleSetBeaconPacket", "handleEditBook", "handleSignUpdate",
+            "handleSetBeaconPacket", "handleSignUpdate",
             "handlePickItemFromBlock", "handlePickItemFromEntity", "handleBundleItemSelectedPacket",
             "handleContainerSlotStateChanged", "handleSetCommandBlock", "handleSetCommandMinecart",
             "handleSetStructureBlock", "handleSetTestBlock", "handleTestInstanceBlockAction", "handleSetJigsawBlock",
@@ -44,6 +44,18 @@ public abstract class PlayerIsolationNetworkMixin {
             at = @At("HEAD"), cancellable = true)
     private void hardrush$holdGameplay(CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && PlayerProfiles.sealed(player)) ci.cancel();
+    }
+
+    // Book edits are read on the network thread and applied on the server thread, after their text is filtered, by
+    // updateBookContents (closed) or signBook (signed): they are held there, on the same terms as the gates above
+    // (sealed bodies; a frozen competition). The client already shows its own edit, so the inventory is sent again.
+    // Runs before PublishBookMixin: a held player neither edits nor signs the workshop's publish book.
+    @Inject(method = {"updateBookContents", "signBook"}, at = @At("HEAD"), cancellable = true)
+    private void hardrush$holdBook(CallbackInfo ci) {
+        if (PlayerProfiles.sealed(player) || CombatRuntime.competitionFrozen(player.level())) {
+            player.inventoryMenu.sendAllDataToRemote();
+            ci.cancel();
+        }
     }
 
     // A sealed body steers nothing; a rider on a camp boat is put back where the boat stands (ProtectionRuntime.holdVehicle).
@@ -232,7 +244,7 @@ public abstract class PlayerIsolationNetworkMixin {
     // Celebration allows movement and closing a menu, while sealing all new competitive actions.
     @Inject(method = {"handleAttack", "handlePunch",
             "handlePlaceRecipe", "handleContainerButtonClick", "handleSetCreativeModeSlot",
-            "handleSelectTrade", "handleSetBeaconPacket", "handleEditBook", "handleSignUpdate",
+            "handleSelectTrade", "handleSetBeaconPacket", "handleSignUpdate",
             "handlePickItemFromBlock", "handlePickItemFromEntity", "handleBundleItemSelectedPacket",
             "handleContainerSlotStateChanged", "handleSetCommandBlock", "handleSetCommandMinecart",
             "handleSetStructureBlock", "handleSetTestBlock", "handleTestInstanceBlockAction", "handleSetJigsawBlock",

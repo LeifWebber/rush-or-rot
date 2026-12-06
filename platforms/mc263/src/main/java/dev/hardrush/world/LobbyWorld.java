@@ -254,7 +254,7 @@ public final class LobbyWorld {
             profiles.placeInLobby(player, purpose);
             return;
         }
-        var spot = scatteredLanding(purpose);
+        var spot = landingSpot(purpose);
         var p = spot.position();
         player.teleportTo(level, p.x, p.y, p.z, Set.of(), spot.yaw(), 0, true);
         player.setDeltaMovement(Vec3.ZERO);
@@ -334,16 +334,18 @@ public final class LobbyWorld {
     /** Where a placement lands, and the facing that goes with it. */
     public record LandingSpot(Vec3 position, float yaw) {}
     /**
-     * Vanilla's respawn scatter around a purpose landing, so arrivals do not stack: the lobby's own
-     * {@code respawn_radius} on the landing's layer, limited to the purpose's zone and to open floor. Keeps
-     * the exact landing otherwise. Advances the purpose's rotation, so the next arrival tries another landing.
+     * Where the next {@code purpose} arrival stands. Advances the purpose's rotation, so the next arrival tries
+     * another landing. The central landing is exact ({@link LandingRules#scatters}); the others get vanilla's
+     * respawn scatter around the landing, so arrivals do not stack: the lobby's own {@code respawn_radius} on the
+     * landing's layer, limited to the purpose's zone and to open floor, keeping the exact landing when nothing fits.
      */
-    public LandingSpot scatteredLanding(Landing purpose) {
+    public LandingSpot landingSpot(Landing purpose) {
         var candidates = LandingRules.candidates(plan(), purpose);
         if (candidates.isEmpty()) throw new IllegalStateException("大厅缺少落点：" + purpose);
         // Without a safe landing, keep the first one: callers check safeLanding before teleporting.
         var chosen = landing(purpose).orElse(candidates.getFirst());
         rotation.put(purpose, (candidates.indexOf(chosen) + 1) % candidates.size());
+        if (!LandingRules.scatters(purpose)) return new LandingSpot(position(chosen), chosen.yaw());
         var exact = BlockPos.containing(position(chosen));
         var feet = NativeScatter.first(exact, NativeScatter.radius(level, exact), column -> {
             var standing = new BlockPos(column.getX(), exact.getY(), column.getZ());

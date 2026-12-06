@@ -96,38 +96,45 @@ class LandingRulesTest {
         var draft = new LobbyPlanTest.Draft();
         draft.point(LobbyFunction.PODIUM, -30.5, 65, 10.5);
         var plan = draft.build();
-        var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
-        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -31, 65, 10), "The podium's own block");
-        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -32, 65, 11), "Right beside it");
-        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
+        assertFalse(LandingRules.clearOfFacilities(plan, -31, 65, 10), "The podium's own block");
+        assertFalse(LandingRules.clearOfFacilities(plan, -32, 65, 11), "Right beside it");
+        assertTrue(LandingRules.clearOfFacilities(plan, -34, 65, 10), "Two blocks off is free");
     }
 
     @Test void scattersKeepOffSeats() {
         var draft = new LobbyPlanTest.Draft();
         draft.seats.put(LobbyFunction.ASSEMBLY, List.of(new Seat.Ride(new Point(-30.5, 65, 10.5, 0), 1), new Seat.Bed(new Cell(-30, 65, 20))));
         var plan = draft.build();
-        var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
-        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -31, 65, 10), "The cushion's own block");
-        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -30, 65, 21), "The bed's foot half");
-        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
+        assertFalse(LandingRules.clearOfFacilities(plan, -31, 65, 10), "The cushion's own block");
+        assertFalse(LandingRules.clearOfFacilities(plan, -30, 65, 21), "The bed's foot half");
+        assertTrue(LandingRules.clearOfFacilities(plan, -34, 65, 10), "Two blocks off is free");
     }
 
     @Test void scattersKeepRoomAroundAnAltarSeat() {
         var draft = new LobbyPlanTest.Draft();
         draft.seats.put(LobbyFunction.ALTAR_PAD, List.of(new Seat.Bed(new Cell(-30, 65, 10))));
         var plan = draft.build();
-        var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
-        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -32, 65, 10), "Two blocks from a bed of rebirth, as from a pad");
-        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -33, 65, 10), "Three blocks off is free");
+        assertFalse(LandingRules.clearOfFacilities(plan, -32, 65, 10), "Two blocks from a bed of rebirth, as from a pad");
+        assertTrue(LandingRules.clearOfFacilities(plan, -33, 65, 10), "Three blocks off is free");
     }
 
     @Test void scattersKeepOffArchiveStandsToo() {
         var draft = new LobbyPlanTest.Draft();
         draft.point(LobbyFunction.ARCHIVE_SLOT, -30.5, 65, 10.5);
         var plan = draft.build();
+        assertFalse(LandingRules.clearOfFacilities(plan, -31, 65, 10), "The stand's own block");
+        assertTrue(LandingRules.clearOfFacilities(plan, -34, 65, 10), "Two blocks off is free");
+    }
+
+    /** The central landing is exactly where the builder put it: a landing in a house never spills outside. */
+    @Test void centralLandingNeverScatters() {
+        var plan = new LobbyPlanTest.Draft().build();
         var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
-        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -31, 65, 10), "The stand's own block");
-        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
+        var cell = chosen.cell();
+        assertFalse(LandingRules.scatters(Landing.CENTRAL));
+        assertTrue(LandingRules.clearOfFacilities(plan, cell.x() + 3, cell.y(), cell.z()), "Open floor beside it");
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, cell.x() + 3, cell.y(), cell.z()), "Still not a central arrival");
+        for (var purpose : List.of(Landing.MONSTER, Landing.ALTAR, Landing.RESTORE_READY)) assertTrue(LandingRules.scatters(purpose), purpose.toString());
     }
 
     @Test void scattersKeepOffEveryBlockOfASlotBetweenBlocks() {
@@ -135,10 +142,9 @@ class LandingRulesTest {
         var draft = new LobbyPlanTest.Draft();
         draft.point(LobbyFunction.DISPLAY_SLOT, -30, 65, 10);
         var plan = draft.build();
-        var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
-        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -31, 65, 9), "The plinth block farthest from the point's own cell");
-        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -32, 65, 8), "Diagonally beside that block");
-        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -33, 65, 9), "Two blocks off is free");
+        assertFalse(LandingRules.clearOfFacilities(plan, -31, 65, 9), "The plinth block farthest from the point's own cell");
+        assertFalse(LandingRules.clearOfFacilities(plan, -32, 65, 8), "Diagonally beside that block");
+        assertTrue(LandingRules.clearOfFacilities(plan, -33, 65, 9), "Two blocks off is free");
     }
 
     @Test void anAltarScatterBetweenBlocksSpreadsEvenlyAroundIt() {

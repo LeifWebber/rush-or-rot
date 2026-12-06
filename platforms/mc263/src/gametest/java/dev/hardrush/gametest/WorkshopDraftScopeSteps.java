@@ -65,6 +65,8 @@ final class WorkshopDraftScopeSteps {
     private static final String TEAM = "hardrush_scope_team";
     private static final String PORTAL_TAG = "hardrush_scope_portal";
     private static final Identifier TEMPLATE = Identifier.fromNamespaceAndPath("hardrush", "draft_scope_probe");
+    private static final Vec3i TEMPLATE_SIZE = new Vec3i(2, 2, 2);
+    private static final Identifier VANILLA_TEMPLATE = Identifier.withDefaultNamespace("igloo/top");
 
     private static final class State {
         ServerLevel lobby, draft;
@@ -243,15 +245,29 @@ final class WorkshopDraftScopeSteps {
                     local.getCommandBlock().performCommand(s.draft);
                     test.assertTrue(s.draft.getBlockState(block.above(3)).is(Blocks.GOLD_BLOCK), "A command block works in the draft");
                     test.assertValueEqual(probes(s.lobby), 0, "…but cannot reach another dimension");
-                    // A structure block saves no template for a builder.
+                    // A builder's structure block saves into the draft's own templates, never the server's.
                     var structure = block.above(5);
                     test.assertTrue(s.draft.getBlockEntity(structure) instanceof StructureBlockEntity, "B placed a structure block");
                     f.b.player.connection.handleSetStructureBlock(new ServerboundSetStructureBlockPacket(structure, StructureBlockEntity.UpdateType.SAVE_AREA,
-                            StructureMode.SAVE, TEMPLATE.toString(), new BlockPos(0, -5, 0), new Vec3i(2, 2, 2), Mirror.NONE, Rotation.NONE, "",
+                            StructureMode.SAVE, TEMPLATE.toString(), new BlockPos(0, -5, 0), TEMPLATE_SIZE, Mirror.NONE, Rotation.NONE, "",
                             false, false, false, true, 1f, 0L));
-                    test.assertTrue(f.server.getStructureTemplateManager().get(TEMPLATE).isEmpty(), "No template saved from the draft");
+                    var saved = s.draft.getStructureTemplateManager().get(TEMPLATE);
+                    test.assertTrue(saved.isPresent() && saved.get().getSize().equals(TEMPLATE_SIZE), "B's structure block saves a template in the draft");
+                    test.assertTrue(java.nio.file.Files.isRegularFile(draftTemplateFile(f, TEMPLATE)), "…written to the draft's own folder");
+                    test.assertTrue(f.server.getStructureTemplateManager().get(TEMPLATE).isEmpty(), "…not among the server's templates");
                     test.assertFalse(java.nio.file.Files.exists(f.server.getWorldPath(LevelResource.GENERATED_DIR)
-                            .resolve(TEMPLATE.getNamespace()).resolve("structure").resolve(TEMPLATE.getPath() + ".nbt")), "…nor written out");
+                            .resolve(TEMPLATE.getNamespace()).resolve("structure").resolve(TEMPLATE.getPath() + ".nbt")), "…nor in the world's folder");
+                    workshop(f).level("draft1").ifPresent(other ->
+                            test.assertTrue(other.getStructureTemplateManager().get(TEMPLATE).isEmpty(), "Another draft does not see it"));
+                    // Even under a vanilla name what a draft saves stays in it; here kept in memory, as a powered structure block does.
+                    var vanilla = f.server.getStructureTemplateManager().get(VANILLA_TEMPLATE).orElseThrow().getSize();
+                    test.assertFalse(vanilla.equals(TEMPLATE_SIZE), "The vanilla template differs from the draft's copy");
+                    test.assertTrue(StructureBlockEntity.saveStructure(s.draft, VANILLA_TEMPLATE, block, TEMPLATE_SIZE, true, "", false, List.of()),
+                            "A draft saves under a vanilla name");
+                    test.assertValueEqual(s.draft.getStructureTemplateManager().get(VANILLA_TEMPLATE).orElseThrow().getSize(), TEMPLATE_SIZE,
+                            "…which the draft then loads");
+                    test.assertValueEqual(f.server.getStructureTemplateManager().get(VANILLA_TEMPLATE).orElseThrow().getSize(), vanilla,
+                            "…while every other world keeps vanilla's");
                     // A real 2-level operator in the same draft is not bound by any of it.
                     packet(f.a.player, "execute in " + s.lobby.dimension().identifier() + " run " + probe(s.lobby));
                 })
@@ -338,10 +354,20 @@ final class WorkshopDraftScopeSteps {
                             || draft.getGameRules().get(GameRules.GLOBAL_SOUND_EVENTS), "A lost rules file brings back the draft's own rules, not vanilla's");
                     test.assertTrue(draft.getGameRules().get(GameRules.MOB_GRIEFING), "…mob griefing on as vanilla has it");
                     packet(f.b.player, "gamerule mob_griefing false");
+                    // The template B saved is read back from the draft's folder; the one only kept in memory is gone.
+                    test.assertTrue(draft.getStructureTemplateManager().get(TEMPLATE).isPresent(), "The draft's saved template is kept");
+                    test.assertValueEqual(draft.getStructureTemplateManager().get(VANILLA_TEMPLATE).orElseThrow().getSize(),
+                            f.server.getStructureTemplateManager().get(VANILLA_TEMPLATE).orElseThrow().getSize(), "…the unsaved one is not");
+                    packet(f.b.player, "place template " + TEMPLATE + " ~ ~10 ~");
                 })
                 .thenIdle(2)
                 .thenExecute(() -> {
-                    test.assertFalse(((DraftLevel) f.b.player.level()).getGameRules().get(GameRules.MOB_GRIEFING), "B turns mob griefing off");
+                    var draft = (DraftLevel) f.b.player.level();
+                    var placed = f.b.player.blockPosition().above(10);
+                    test.assertTrue(draft.getBlockState(placed).is(Blocks.COMMAND_BLOCK), "/place template puts down the draft's own template");
+                    for (var pos : BlockPos.betweenClosed(placed, placed.offset(TEMPLATE_SIZE).offset(-1, -1, -1)))
+                        draft.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+                    test.assertFalse(draft.getGameRules().get(GameRules.MOB_GRIEFING), "B turns mob griefing off");
                     workshop(f).leave(f.b.player, null);
                 })
                 .thenWaitUntil(() -> f.await(tables(f.b.player) == 1 && workshop(f).level("draft2").isEmpty()
@@ -468,6 +494,12 @@ final class WorkshopDraftScopeSteps {
     }
 
     /** Deletes one of draft2's saved environment files while it is unloaded, as if it had been lost. */
+    /** Where draft2 keeps a template it saved: its dimension's own {@code generated/}, laid out like the world's. */
+    private static java.nio.file.Path draftTemplateFile(HumanEntryGameTest.Fixture f, Identifier id) {
+        return LobbyDimension.folder(f.server.getWorldPath(LevelResource.ROOT), LobbyDimension.workshopKey("draft2"))
+                .resolve("generated").resolve(id.getNamespace()).resolve("structure").resolve(id.getPath() + ".nbt");
+    }
+
     private static void deleteDraftFile(GameTestHelper test, HumanEntryGameTest.Fixture f, String name) {
         try (var files = java.nio.file.Files.walk(f.server.getWorldPath(LevelResource.ROOT))) {
             var found = files.filter(path -> path.getFileName().toString().equals(name)

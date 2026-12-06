@@ -1,6 +1,7 @@
 package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.plan.PackIds;
+import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
@@ -14,7 +15,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalInt;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -26,16 +26,15 @@ import net.minecraft.world.BossEvent;
 
 /**
  * Publishing a draft (design 11.5), spread over ticks: {@link PackBuild} loads, scans, checks and captures the draft's
- * build range; then the job waits for the publisher to confirm the authors and writes
- * {@code hardrush/lobby/packs/<id>-v<version>.hrlobby} on the IO thread. The id is the draft's {@link Draft#packId}
- * at its next version, or, for a draft without one or when the publisher chose "publish as a new lobby", an id made
- * up once per job from the draft's name at version 1.
- * Any failure, or the draft being deleted, ends the job and drops its chunk tickets.
+ * build range; then {@code hardrush/lobby/packs/<id>-v<version>.hrlobby} is written on the IO thread at once. What
+ * the pack says is taken from the draft when the job starts: its name, {@link Draft#authors}, look (icon, glint and description) and the id
+ * it continues ({@link Draft#continuedPackId}, at its next version), or for a draft without one, an id made up from
+ * its name at version 1. Any failure, or the draft being deleted, ends the job and drops its chunk tickets. A finished
+ * job keeps only its outcome (the problems as text and the file written), not the build and its captured blocks.
  */
 final class PublishJob {
-    enum Stage { LOADING, SCANNING, CAPTURING, CONFIRM, WRITING, DONE, FAILED }
+    enum Stage { LOADING, SCANNING, CAPTURING, WRITING, DONE, FAILED }
     static final long LOAD_TIMEOUT_NANOS = TimeUnit.MINUTES.toNanos(5);
-    static final long CONFIRM_TIMEOUT_NANOS = TimeUnit.MINUTES.toNanos(10);
     /** Problems listed at most, then "还有 N 条". */
     static final int SHOWN_PROBLEMS = 10;
 
@@ -46,41 +45,49 @@ final class PublishJob {
     final UUID publisher;
     final ServerBossEvent bar = new ServerBossEvent(UUID.randomUUID(), Component.literal("发布"), BossEvent.BossBarColor.BLUE,
             BossEvent.BossBarOverlay.PROGRESS);
-    private final PackBuild build;
-    private long stageStarted = System.nanoTime();
+    /** Null once the job has finished ({@link #finish}). */
+    private PackBuild build;
     private Stage stage = Stage.LOADING;
+    /** What {@link #warnings} and {@link #errors} say once the job has finished and dropped {@link #build}. */
+    private List<String> finishedWarnings = List.of(), finishedErrors = List.of();
     /** The job's own failures: timeouts and the write. The build's are read from it. */
     private final List<String> failures = new ArrayList<>();
-    /** Participants the publisher struck from the authors. */
-    final Set<UUID> excluded = new HashSet<>();
     private CompletableFuture<Published> writing;
     private Published written;
-    /** The draft's pack id and its last version; null when the draft has none yet. */
-    private final String inheritedId;
-    private final int lastVersion;
-    /** Made up once, so toggling "publish as a new lobby" back and forth keeps showing the same id. */
-    private final String freshId;
-    private boolean asNew;
+    /** What the manifest says, as the draft was when the job started. */
+    private final String name, packId;
+    private final PackLook look;
+    private final List<String> authors;
+    /** The version to try first; a version the library already holds is skipped. */
+    private final int firstVersion;
     /** The pack library, where the ids and versions already taken are read from. */
     private final Path packs;
+    private final Executor io;
 
-    PublishJob(Draft draft, UUID publisher, ServerLevel level, int maxSize, Path packs) {
+    PublishJob(Draft draft, UUID publisher, ServerLevel level, int maxSize, Path packs, Executor io) {
         this.packs = packs;
+        this.io = io;
         this.draftId = draft.id();
         this.publisher = publisher;
-        this.inheritedId = draft.packId();
-        this.lastVersion = draft.publishedVersion();
-        this.freshId = freshId(draft.name(), packs);
+        this.name = draft.name();
+        this.authors = draft.authors();
+        this.look = draft.look();
+        var continued = draft.continuedPackId();
+        this.packId = continued != null ? continued : freshId(draft.name(), packs);
+        this.firstVersion = continued != null ? draft.publishedVersion() + 1 : 1;
         var range = draft.range(level.getMinY(), level.getMinY() + level.getHeight() - 1);
         var bottomY = draft.bottomY() == null ? OptionalInt.empty() : OptionalInt.of(draft.bottomY());
         this.build = new PackBuild(level, range, bottomY, maxSize);
     }
 
     Stage stage() { return stage; }
+    boolean finished() { return stage == Stage.DONE || stage == Stage.FAILED; }
     List<String> warnings() {
+        if (build == null) return finishedWarnings;
         return build.problems().stream().filter(p -> p.severity() == Severity.WARNING).map(Problem::message).toList();
     }
     List<String> errors() {
+        if (build == null) return finishedErrors;
         var errors = new ArrayList<String>();
         build.errors().stream().map(PublishJob::describe).forEach(errors::add);
         if (build.limit() != null) errors.add(build.limit());
@@ -91,22 +98,21 @@ final class PublishJob {
     Path written() { return written == null ? null : written.file(); }
     Published published() { return written; }
 
-    /** The draft has a pack id, so the publisher may choose to continue it or start a new lobby. */
-    boolean continuesPack() { return inheritedId != null; }
-    /** The publisher chose to publish as a new lobby, with a new id from version 1. */
-    boolean asNew() { return asNew; }
-    void toggleAsNew() {
-        if (stage == Stage.CONFIRM && continuesPack()) asNew = !asNew;
-    }
-    /** The pack id this job writes. */
-    String packId() { return continuesPack() && !asNew ? inheritedId : freshId; }
     /**
-     * The version this job writes: the draft's next, or the first after it the library does not hold yet (another
-     * draft of the same pack got there first). A file appearing between this and the write moves it on once more.
+     * The file the draft's next publish writes when it continues a pack: {@link Draft#continuedPackId} at the first
+     * version after the draft's that the library does not hold yet (another draft of the same pack may have got there
+     * first). Null when the next publish makes up a new id from the name. A file appearing in between moves the write
+     * on once more.
      */
-    int version() {
-        int version = continuesPack() && !asNew ? lastVersion + 1 : 1;
-        while (version <= PackManifest.MAX_VERSION && Files.exists(packs.resolve(fileName(packId(), version)))) version++;
+    static String nextFileName(Draft draft, Path packs) {
+        var continued = draft.continuedPackId();
+        return continued == null ? null : fileName(continued, firstFree(packs, continued, draft.publishedVersion() + 1));
+    }
+
+    /** The first version from {@code from} that the library does not hold; past {@link PackManifest#MAX_VERSION} when none is left. */
+    private static int firstFree(Path packs, String packId, int from) {
+        int version = from;
+        while (version <= PackManifest.MAX_VERSION && Files.exists(packs.resolve(fileName(packId, version)))) version++;
         return version;
     }
     private static String fileName(String packId, int version) { return packId + "-v" + version + PackManifest.EXTENSION; }
@@ -131,9 +137,7 @@ final class PublishJob {
             if (!taken.contains(id) || attempt >= 64) return id;
         }
     }
-    /** The file name this job expects to write. */
-    String expectedFileName() { return fileName(packId(), version()); }
-    MarkerScan.ScanResult scan() { return build.scan(); }
+    MarkerScan.ScanResult scan() { return build == null ? null : build.scan(); }
 
     /** Advances one step. */
     void tick() {
@@ -148,16 +152,15 @@ final class PublishJob {
                     case LOADING -> { }
                     case SCANNING -> stage = Stage.SCANNING;
                     case CAPTURING -> stage = Stage.CAPTURING;
-                    case CAPTURED -> next(Stage.CONFIRM);
+                    case CAPTURED -> write();
                     case FAILED -> fail(null);
                 }
             }
-            case CONFIRM -> { if (System.nanoTime() - stageStarted > CONFIRM_TIMEOUT_NANOS) fail("等待确认超过 10 分钟，发布已取消"); }
             case WRITING -> {
                 if (!writing.isDone()) return;
                 try {
                     written = writing.join();
-                    next(Stage.DONE);
+                    finish(Stage.DONE);
                 } catch (RuntimeException e) {
                     var cause = e.getCause() == null ? e : e.getCause();
                     fail("写入大厅包失败：" + cause.getMessage());
@@ -167,22 +170,18 @@ final class PublishJob {
         }
     }
 
-    /** Writes the pack with the participants not {@link #excluded} as authors. */
-    void confirm(Draft draft, Executor io) {
-        if (stage != Stage.CONFIRM) throw new IllegalStateException("not waiting for confirmation");
-        var authors = draft.participants().stream().filter(p -> !excluded.contains(p.id())).map(Draft.Participant::name)
-                .limit(PackManifest.MAX_AUTHORS).toList();
+    /** Writes the captured pack on the IO thread. */
+    private void write() {
         var captured = build.captured();
-        var packId = packId();
-        int firstVersion = version();
         var created = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
         next(Stage.WRITING);
         writing = CompletableFuture.supplyAsync(() -> {
             try {
                 // The library may already hold this version (another draft of the same pack); never overwrite it.
-                for (int version = firstVersion; ; version++) {
-                    if (version > PackManifest.MAX_VERSION) throw new java.io.IOException("版本号已到上限 " + PackManifest.MAX_VERSION + "，请改为“作为新大厅发布”");
-                    var manifest = captured.manifest(packId, draft.name(), authors, version, created, draft.look());
+                for (int version = firstFree(packs, packId, firstVersion); ; version = firstFree(packs, packId, version + 1)) {
+                    if (version > PackManifest.MAX_VERSION)
+                        throw new java.io.IOException("版本号已到上限 " + PackManifest.MAX_VERSION + "，请在草稿页改为作为新大厅发布");
+                    var manifest = captured.manifest(packId, name, authors, version, created, look);
                     var file = packs.resolve(manifest.fileName());
                     if (Files.exists(file)) continue;
                     captured.write(file, manifest);
@@ -195,15 +194,13 @@ final class PublishJob {
     }
 
     void cancel() {
-        build.close();
-        if (stage != Stage.DONE) stage = Stage.FAILED;
+        if (!finished()) finish(Stage.FAILED);
     }
 
     /** For the bar and the menu. */
     String progress() {
         return switch (stage) {
             case LOADING, SCANNING, CAPTURING -> build.progress();
-            case CONFIRM -> "等待确认作者";
             case WRITING -> "写入文件";
             case DONE -> "完成";
             case FAILED -> "失败";
@@ -213,7 +210,7 @@ final class PublishJob {
     float fraction() {
         return switch (stage) {
             case LOADING, SCANNING, CAPTURING -> build.fraction();
-            case CONFIRM, WRITING -> .95f;
+            case WRITING -> .95f;
             case DONE, FAILED -> 1f;
         };
     }
@@ -233,12 +230,24 @@ final class PublishJob {
 
     private void fail(String reason) {
         if (reason != null) failures.add(reason);
-        build.close();
-        next(Stage.FAILED);
+        finish(Stage.FAILED);
     }
 
-    private void next(Stage stage) {
-        this.stage = stage;
-        stageStarted = System.nanoTime();
+    /**
+     * Ends the job: its problems are kept as text, the build is closed (its chunk tickets dropped) and let go with
+     * what it captured, and so is the write's future. A write still running on the IO thread after a cancel finishes
+     * on its own.
+     */
+    private void finish(Stage stage) {
+        if (build != null) {
+            finishedWarnings = warnings();
+            finishedErrors = errors();
+            build.close();
+            build = null;
+        }
+        writing = null;
+        next(stage);
     }
+
+    private void next(Stage stage) { this.stage = stage; }
 }

@@ -163,6 +163,8 @@ public final class LobbyAdminGameTest {
                         && dev.hardrush.record.DeskScreens.page(f.a.client.packets()).contains("现任冠军"), "The stand-in lectern opens the record desk"))
                 .thenWaitUntil(() -> f.await(f.eggAt(f.a, f.podiumAt) && f.eggAt(f.b, f.podiumAt), "Both peers see the podium"))
                 .thenExecute(() -> f.checkEmptyPodium(f.podiumAt))
+                // The record under the champion's name shows only close by: both peers step in front of the podium.
+                .thenExecute(() -> { for (var peer : List.of(f.a, f.b)) f.teleport(peer, LobbyWorld.position(f.podiumAt).add(0, 0, 2)); })
                 .thenExecute(() -> f.crown(f.firstChampion(0)))
                 .thenWaitUntil(() -> f.await(f.models(f.a).size() == 1 && f.models(f.b).size() == 1, "The champion stands on the podium"))
                 .thenExecute(f::checkChampion)
@@ -344,7 +346,7 @@ public final class LobbyAdminGameTest {
             points.put(LobbyFunction.PODIUM, List.of(podiumAt));
             var changed = new LobbyPlan(bounds, triggers, plan.models(), points, plan.zones(), plan.altarLights(), texts, plan.seats());
             var m = base.manifest();
-            var manifest = new PackManifest(m.format(), "admin-test", PACK_NAME, AUTHORS, 2, m.created(), m.modVersion(), PackTiles.currentDataVersion(), bounds, null);
+            var manifest = new PackManifest(m.format(), "admin-test", PACK_NAME, AUTHORS, 2, m.created(), m.modVersion(), PackTiles.currentDataVersion(), bounds, m.look());
             pack = LobbyWorld.open(server).storage().packs().resolve(manifest.fileName());
             try {
                 PackFile.write(pack, manifest, changed, PackCapture.captureAll(level, bounds, OptionalInt.empty()));
@@ -362,11 +364,10 @@ public final class LobbyAdminGameTest {
             test.assertValueEqual(lobby.installation().orElseThrow().pack().name(), name, "Switched to " + name);
             test.assertFalse(lobby.key().equals(oldKey), "A new dimension");
             test.assertValueEqual(readCurrent(this), lobby.installation().orElseThrow(), "current.json names the live lobby");
-            var central = LobbyWorld.position(LandingRules.candidates(lobby.plan(), Landing.CENTRAL).getFirst());
             for (var peer : List.of(a, b)) {
                 test.assertTrue(peer.player.level() == lobby.holdingLevel(), peer.profile.name() + " was moved into the new lobby");
-                // Vanilla's scatter picks any column of the respawn_radius (10) square: a corner is ~14.2 blocks away.
-                test.assertTrue(peer.player.position().distanceTo(central) < 15,peer.profile.name() + " stands by the central landing: " + peer.player.position());
+                test.assertTrue(LobbyPlanFixtures.atCentralLanding(lobby.plan(), peer.player.position()),
+                        peer.profile.name() + " stands on a central landing: " + peer.player.position());
                 test.assertTrue(PlayerProfiles.canMoveInLobby(peer.player), peer.profile.name() + " can still move");
             }
         }
@@ -520,7 +521,10 @@ public final class LobbyAdminGameTest {
                         "The kill item in the main hand, not the sword: " + worn);
                 test.assertTrue(worn.stream().anyMatch(p -> p.getFirst() == net.minecraft.world.entity.EquipmentSlot.HEAD && p.getSecond().is(Items.DIAMOND_HELMET)),
                         "The helmet worn at the blow");
-                test.assertTrue(shown(peer, EntityTypes.BLOCK_DISPLAY).isEmpty() && shown(peer, EntityTypes.TEXT_DISPLAY).isEmpty(), "The egg is gone");
+                test.assertTrue(shown(peer, EntityTypes.BLOCK_DISPLAY).isEmpty(), "The egg is gone");
+                var plaque = LobbyInteractions.get(peer.player.level().getServer()).orElseThrow().podium().plaque(peer.player, model.getId()).orElseThrow();
+                test.assertValueEqual(shown(peer, EntityTypes.TEXT_DISPLAY).stream().map(ClientboundAddEntityPacket::getId).toList(), List.of(plaque),
+                        "The egg's plaque went with it; the only words are the champion's plaque");
                 test.assertTrue(peer.player.level().getEntity(model.getId()) == null, "The model is packets only");
             }
             championModel = models(a).getFirst().getId();

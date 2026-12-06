@@ -1,9 +1,11 @@
 package dev.hardrush.lobby.workshop;
 
+import dev.hardrush.core.lobby.plan.ArchiveStands;
 import dev.hardrush.core.lobby.plan.Binding;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
+import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.core.lobby.plan.ZoneShape;
@@ -52,11 +54,12 @@ import net.minecraft.world.level.block.SignBlock;
 
 /**
  * The builder's tools (design 4.4), all vanilla items marked with {@code minecraft:custom_data}: the toolbox (a chest
- * in hotbar slot 9 that opens the workshop's tool chest instead of being placed), the {@link Checklist} (a book in
- * slot 7 naming what blocks publishing), marker items (armor stands vanilla places as markers) and the binding wand
- * (a stick: right-click a block or entity to bind it). Right-clicking a marker
- * armor stand edits it instead of dressing it. The network adapter ({@code WorkshopToolMixin}) routes builders' clicks
- * here; everything else stays vanilla.
+ * in hotbar slot 9 that opens the workshop's tool chest instead of being placed), the {@link PublishBook} in slot 7
+ * (the {@link Checklist} naming what blocks publishing, or for a workshop administrator, once nothing does, a book and
+ * quill they sign to publish), marker items (armor stands vanilla places as markers) and the binding wand (a stick:
+ * right-click a block or entity to bind it). Right-clicking a marker armor stand edits it instead of dressing it. The
+ * network adapters ({@code WorkshopToolMixin}, and {@code PublishBookMixin} for book edits and signatures) route
+ * builders' clicks here; everything else stays vanilla.
  */
 public final class Toolkit {
     static final String TOOL = "hardrush_tool";
@@ -102,7 +105,7 @@ public final class Toolkit {
     }
     static boolean is(ItemStack stack, String kind) { return kind(stack).filter(kind::equals).isPresent(); }
 
-    /** Hands a builder who just arrived the toolbox, the checklist and the wand. */
+    /** Hands a builder who just arrived the toolbox, the publish book and the wand. */
     static void give(ServerPlayer player, ItemStack checklist) {
         player.getInventory().setItem(TOOLBOX_SLOT, toolbox());
         player.getInventory().setItem(CHECKLIST_SLOT, checklist.copy());
@@ -111,9 +114,10 @@ public final class Toolkit {
     }
 
     /**
-     * Keeps every builder's toolbox and checklist: taken back out of any other container they have open, dropped copies
-     * vanish, a builder without one gets it back in its slot after {@link #RESTORE_TICKS}, and a checklist that no
-     * longer reads like {@code checklist} (the latest check) is rewritten in place.
+     * Keeps every builder's toolbox and publish book: taken back out of any other container they have open, dropped
+     * copies vanish, a builder without one gets it back in its slot after {@link #RESTORE_TICKS}, and a book that no
+     * longer reads like {@code checklist} (the {@link PublishBook} for this builder now, after any edit they saved) is
+     * rewritten in place, whatever item it has become.
      */
     static void keep(ServerPlayer player, java.util.Map<Missing, Integer> missing, ItemStack checklist) {
         var menu = player.containerMenu;
@@ -153,12 +157,15 @@ public final class Toolkit {
 
     // ---- Network entry points (server thread) -------------------------------------------------------------------
 
-    /** A right-click in the air. Consumed when it was the toolbox or the checklist. */
+    /**
+     * A right-click in the air. Consumed when it was the toolbox or the publish book; the client opens a book and
+     * quill by itself, so that one only notes what the book shows now.
+     */
     public static boolean useItem(ServerPlayer player, InteractionHand hand) {
         if (!PlayerProfiles.building(player)) return false;
         var held = player.getItemInHand(hand);
         if (is(held, TOOLBOX)) openToolbox(player);
-        else if (is(held, CHECKLIST)) useChecklist(player);
+        else if (is(held, CHECKLIST)) useChecklist(player, held);
         else return false;
         return true;
     }
@@ -177,9 +184,10 @@ public final class Toolkit {
         // A tool in the main hand owns the click; the off-hand packet that follows must not place anything either.
         if (main != null && packet.hand() != InteractionHand.MAIN_HAND) return true;
         var kind = main != null ? main : held;
+        var stack = main != null ? player.getMainHandItem() : player.getItemInHand(packet.hand());
         var pos = hit.getBlockPos();
         if (kind.equals(TOOLBOX)) openToolbox(player);
-        else if (kind.equals(CHECKLIST)) useChecklist(player);
+        else if (kind.equals(CHECKLIST)) useChecklist(player, stack);
         else if (kind.equals(WAND) && reachable(player, net.minecraft.world.phys.Vec3.atCenterOf(pos)))
             WandMenus.block(player, pos);
         return true;
@@ -204,6 +212,38 @@ public final class Toolkit {
         return true;
     }
 
+    /**
+     * The client closed a book in {@code slot} without signing it; vanilla applies that on the server thread. Consumed
+     * when the slot holds the publish book, whatever it reads now: a tool never takes the pages. Inside a draft the
+     * pages are saved as the draft's credits and description ({@link Workshop#editPublishBook}), and the book is
+     * rewritten from the draft on the next tick.
+     */
+    public static boolean editBook(ServerPlayer player, int slot, List<String> pages) {
+        if (!is(player.getInventory().getItem(slot), CHECKLIST)) return false;
+        var workshop = Workshop.get(player.level().getServer()).orElse(null);
+        if (workshop != null && PlayerProfiles.building(player)) workshop.editPublishBook(player, pages);
+        // The client already shows its own edit; the server's book is what counts.
+        player.inventoryMenu.sendAllDataToRemote();
+        return true;
+    }
+
+    /**
+     * The client signed the book in {@code slot}; vanilla applies that on the server thread. Consumed when the slot
+     * holds the publish book, which never becomes a written book: inside a draft the signature publishes it
+     * ({@link Workshop#signPublishBook}), and the player is told whether it started.
+     */
+    public static boolean signBook(ServerPlayer player, int slot, String title, List<String> pages) {
+        if (!is(player.getInventory().getItem(slot), CHECKLIST)) return false;
+        var workshop = Workshop.get(player.level().getServer()).orElse(null);
+        if (workshop == null || !PlayerProfiles.building(player)) Notices.refuse(player, "只能在工坊里签名发布");
+        else {
+            var refusal = workshop.signPublishBook(player, title, pages);
+            if (refusal.isPresent()) Notices.refuse(player, refusal.get());
+            else Notices.hint(player, "已签名，开始发布 " + Notices.key(workshop.buildingIn(player).map(Draft::name).orElse("")) + " · 完成后聊天栏会通知");
+        }
+        player.inventoryMenu.sendAllDataToRemote();
+        return true;
+    }
     /** The wand on an entity installing would drop ({@link EntityBindings#bindable}); one already bound can only be unbound. */
     static final String UNBINDABLE = "这种实体进不了大厅包，不能绑定", UNBIND_ONLY = "这种实体进不了大厅包，只能解绑";
 
@@ -213,9 +253,16 @@ public final class Toolkit {
 
     // ---- Marker armor stands -------------------------------------------------------------------------------------
 
-    /** Design 4.4 item 4: a block in hand toggles a zone's materials, an empty hand sizes a box, a description for the rest. */
+    /**
+     * Design 4.4 item 4: a block in hand toggles a zone's materials, an empty hand sizes a box, sneaking turns an archive
+     * stand's rank (4.6), a description for the rest.
+     */
     static void markerClick(ServerPlayer player, ArmorStand stand) {
         var parsed = MarkerTags.parseMarker(stand.entityTags());
+        if (parsed instanceof MarkerTags.Ok ok && ArchiveStands.ranked(ok.spec().function()) && player.isShiftKeyDown()) {
+            turnRank(player, stand, ok.spec());
+            return;
+        }
         if (parsed instanceof MarkerTags.Ok ok && ok.spec().binding() == Binding.ZONE) {
             var spec = ok.spec();
             var held = player.getMainHandItem();
@@ -251,6 +298,61 @@ public final class Toolkit {
                 + (now.isEmpty() ? (spec.shape() == ZoneShape.BOX ? "不限材质，整个方框都算" : "无") : String.join("、", now)));
     }
 
+    /**
+     * Design 4.6: the archive stand's next rank, after none (placed by position) the first, after the last none again,
+     * skipping the ranks other archive stands of the draft hold (those loaded now, as the light check sees them).
+     */
+    static void turnRank(ServerPlayer player, ArmorStand stand, MarkerSpec spec) {
+        var taken = new java.util.HashSet<Integer>();
+        for (var other : archiveMarkers(player))
+            if (other.stand() != stand) taken.add(other.spec().rank());
+        int rank = spec.rank();
+        do rank = (rank + 1) % (ArchiveStands.MAX_RANK + 1); while (rank != 0 && taken.contains(rank));
+        var turned = spec.withRank(rank);
+        for (var tag : Set.copyOf(stand.entityTags())) if (tag.startsWith(MarkerTags.RANK)) stand.removeTag(tag);
+        if (rank != 0) stand.addTag(MarkerTags.RANK + rank);
+        MarkerStands.restyle(stand, turned);
+        Notices.hint(player, Notices.key(LobbyFunction.ARCHIVE_SLOT.displayName()) + "：" + rankText(player, stand, turned));
+    }
+
+    /** How the archive stand {@code stand} is placed: its rank and what stands there, or where position puts it now. */
+    static String rankText(ServerPlayer player, ArmorStand stand, MarkerSpec spec) {
+        if (spec.rank() != 0)
+            return "第 " + spec.rank() + " 名 · 最快榜第 " + spec.rank() + " 名和轮次页第 " + spec.rank() + " 位站这里";
+        var markers = archiveMarkers(player);
+        var ranks = new java.util.HashMap<Point, Integer>();
+        var points = new ArrayList<Point>();
+        Point self = null;
+        for (var m : markers) {
+            var at = new Point(m.stand().getX(), m.stand().getY(), m.stand().getZ(), m.stand().getYRot());
+            points.add(at);
+            if (m.spec().rank() != 0) ranks.put(at, m.spec().rank());
+            if (m.stand() == stand) self = at;
+        }
+        int place = self == null ? -1 : ArchiveStands.order(points, ranks).indexOf(self);
+        return "自动 · 按高度和位置排" + (place < 0 ? "" : "，目前排第 " + (place + 1) + " 位")
+                + " · 潜行右键可指定第 1–" + ArchiveStands.MAX_RANK + " 名";
+    }
+
+    private record ArchiveMarker(ArmorStand stand, MarkerSpec spec) {}
+
+    /** The loaded archive stand markers of the draft {@code player} builds in, or of the area around them outside one. */
+    private static List<ArchiveMarker> archiveMarkers(ServerPlayer player) {
+        var level = (ServerLevel) player.level();
+        var draft = Workshop.get(level.getServer()).flatMap(w -> w.buildingIn(player)).orElse(null);
+        net.minecraft.world.phys.AABB box;
+        if (draft != null) {
+            var range = draft.range(level.getMinY(), level.getMinY() + level.getHeight() - 1);
+            box = new net.minecraft.world.phys.AABB(range.min().x(), range.min().y(), range.min().z(),
+                    range.max().x() + 1, range.max().y() + 1, range.max().z() + 1);
+        } else box = player.getBoundingBox().inflate(64);
+        var out = new ArrayList<ArchiveMarker>();
+        for (var stand : level.getEntitiesOfClass(ArmorStand.class, box, MarkerStands::is))
+            if (MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok && ArchiveStands.ranked(ok.spec().function()))
+                out.add(new ArchiveMarker(stand, ok.spec()));
+        return out;
+    }
+
     /** Sets a box zone marker's size tag. */
     static void resizeBox(ArmorStand stand, int x, int y, int z) {
         for (var tag : Set.copyOf(stand.entityTags())) if (tag.startsWith(MarkerTags.BOX)) stand.removeTag(tag);
@@ -284,7 +386,10 @@ public final class Toolkit {
                             : "方框区域：宽 " + (spec.boxX() * 2 + 1) + "、高 " + (spec.boxY() + 1) + "、深 " + (spec.boxZ() * 2 + 1) + " · 空手右键调整"
                                 + (spec.materials().isEmpty() ? " · 手持方块右键可只算某些材质"
                                         : " · 只算 " + String.join("、", spec.materials().stream().map(Toolkit::shortId).toList())));
-                    default -> lines.add("站立点：玩家会站在这里，面朝盔甲架的朝向");
+                    default -> {
+                        lines.add("站立点：玩家会站在这里，面朝盔甲架的朝向");
+                        if (ArchiveStands.ranked(spec.function())) lines.add("名次：" + rankText(player, stand, spec));
+                    }
                 }
             }
         }
@@ -480,8 +585,15 @@ public final class Toolkit {
         if (workshop != null) ToolboxMenu.open(workshop, player);
     }
 
-    static void useChecklist(ServerPlayer player) {
-        Workshop.get(player.level().getServer()).ifPresent(workshop -> Checklist.use(workshop, player));
+    /**
+     * The publish book right-clicked: the checklist's written book acts; the book and quill is the client's to open,
+     * which it does right after this packet, so what it shows is remembered ({@link Workshop#openedPublishBook}).
+     */
+    static void useChecklist(ServerPlayer player, ItemStack book) {
+        var workshop = Workshop.get(player.level().getServer()).orElse(null);
+        if (workshop == null) return;
+        if (book.is(Items.WRITABLE_BOOK)) workshop.openedPublishBook(player);
+        else Checklist.use(workshop, player);
     }
 
     /** The marker items of one toolbox category, in function order. */
@@ -498,7 +610,7 @@ public final class Toolkit {
                                     "手持方块右键标记：只算方框里这些材质的方块")));
                 } else {
                     out.add(new Button(MarkerStands.icon(f), MarkerStands.name(MarkerSpec.simple(f, binding)) + MarkerTags.bindingName(binding),
-                            "marker", f.id() + ":" + binding.tagName(), ToolboxMenu.Category.hint(binding)));
+                            "marker", f.id() + ":" + binding.tagName(), ToolboxMenu.Category.hint(f, binding)));
                 }
             }
         }

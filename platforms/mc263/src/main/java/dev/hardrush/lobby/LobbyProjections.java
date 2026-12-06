@@ -5,10 +5,11 @@ import dev.hardrush.core.lobby.LobbyContext;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.player.ClientLevelLoad;
 import dev.hardrush.world.LobbyWorld;
-import dev.hardrush.world.mixin.MannequinAccessor;
 import java.util.*;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
@@ -27,8 +28,9 @@ import net.minecraft.world.phys.Vec3;
  * Per-connection, packet-only FULL mannequins. Never added to a world, player list or tracker.
  *
  * <p>Two layers: a {@link Target} is who stands in a slot and whether it can be hunted, and changing it rebuilds
- * the page; a {@link Look} is what the model shows (name line, glow, worn gear) and is updated in place, only
- * the parts that changed, so live gear and bounty never make the models flicker.
+ * the page; a {@link Look} is what the model shows (its plaque, glow, worn gear) and is updated in place, only
+ * the parts that changed, so live gear and bounty never make the models flicker. What a model says floats over it on
+ * a {@link BoothPlaque}; the mannequin's own name tag stays off.
  */
 public final class LobbyProjections {
     /** {@code SHELTERED}: a late entrant's first minutes (初入荒野); it can be watched but not hunted yet. */
@@ -38,18 +40,20 @@ public final class LobbyProjections {
         public Target { Objects.requireNonNull(originalProfile); Objects.requireNonNull(state); if (life < 1) throw new IllegalArgumentException("life"); }
     }
     /** Presentation of a slot. {@code gear} holds display copies keyed by slot; a missing slot is shown empty. */
-    public record Look(Component name, boolean glowing, Map<EquipmentSlot, ItemStack> gear) {
+    public record Look(BoothPlaque.Text plaque, boolean glowing, Map<EquipmentSlot, ItemStack> gear) {
         public static final List<EquipmentSlot> SLOTS = List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS,
                 EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND);
-        public Look { Objects.requireNonNull(name); gear = Map.copyOf(gear); }
-        /** The bare look of a target nobody decorated: its name and, when it cannot be hunted, why. */
+        public Look { Objects.requireNonNull(plaque); gear = Map.copyOf(gear); }
+        /** The bare look of a target nobody decorated: its name and, when it cannot be hunted, why, read from afar. */
         public static Look plain(Target target) {
             var name = Component.literal(target.originalProfile.name());
-            if (target.state != State.AVAILABLE) name.append(" · " + stateText(target.state));
-            return new Look(name, false, Map.of());
+            return new Look(target.state == State.AVAILABLE ? BoothPlaque.Text.of(name)
+                    : new BoothPlaque.Text(List.of(name, unavailable(stateText(target.state))), List.of()), false, Map.of());
         }
         ItemStack worn(EquipmentSlot slot) { return gear.getOrDefault(slot, ItemStack.EMPTY); }
     }
+    /** Why a model cannot be hunted, under its name: grey, as nothing to act on. */
+    public static Component unavailable(String why) { return Component.literal(why).withStyle(ChatFormatting.GRAY); }
     public static String stateText(State state) {
         return switch (state) {
             case AWAY -> "离线"; case DEAD -> "已阵亡";
@@ -60,9 +64,11 @@ public final class LobbyProjections {
     public record Selection(UUID round, UUID target, int life, long generation, int entityId) {}
     public record View(long generation, int page, int pages, List<Selection> entities) {}
     private static final class Model {
-        final Mannequin entity; final Target target; final Selection selection;
+        final Mannequin entity; final Target target; final Selection selection; final BoothPlaque plaque;
         Look shown;
-        Model(Mannequin entity, Target target, Selection selection) { this.entity = entity; this.target = target; this.selection = selection; }
+        Model(Mannequin entity, Target target, Selection selection, BoothPlaque plaque) {
+            this.entity = entity; this.target = target; this.selection = selection; this.plaque = plaque;
+        }
         Mannequin entity() { return entity; }
         Selection selection() { return selection; }
     }
@@ -73,14 +79,20 @@ public final class LobbyProjections {
         final long generation; final int page; final int pages; final List<Target> targets; final Map<Integer, Model> models;
         final BiConsumer<ServerPlayer, Selection> action, watch;
         Map<UUID, Look> looks;
+        /** Detail lines every plaque on the page keeps free, so the names in a row stay level. */
+        int reserve;
         Page(ServerPlayer owner, UUID round, long generation, int page, int pages,
              List<Target> targets, Map<Integer, Model> models, BiConsumer<ServerPlayer, Selection> action,
-             BiConsumer<ServerPlayer, Selection> watch, Map<UUID, Look> looks) {
+             BiConsumer<ServerPlayer, Selection> watch, Map<UUID, Look> looks, int reserve) {
             this.owner = owner; connection = owner.connection; epoch = ClientLevelLoad.epoch(owner);
             this.round = round; this.generation = generation; this.page = page;
             this.pages = pages; this.targets = targets; this.models = models; this.action = action; this.watch = watch; this.looks = looks;
+            this.reserve = reserve;
         }
+        IntStream ids() { return models.values().stream().flatMapToInt(m -> IntStream.of(m.entity.getId(), m.plaque.id())); }
     }
+    /** Detail lines a plaque keeps free when its owner says nothing else: the target's whereabouts. */
+    public static final int DETAIL_LINES = 1;
     private final LobbyInteractions router;
     private final Map<UUID, Page> pages = new HashMap<>();
     private long generation;
@@ -96,18 +108,24 @@ public final class LobbyProjections {
     /** Right-click runs {@code action} (hunt); left-click runs {@code watch} (ride the target's camera). */
     public View show(ServerPlayer observer, UUID round, List<Target> targets, int page,
                      BiConsumer<ServerPlayer, Selection> action, BiConsumer<ServerPlayer, Selection> watch) {
-        return show(observer, round, targets, Map.of(), page, action, watch);
+        return show(observer, round, targets, Map.of(), DETAIL_LINES, page, action, watch);
     }
-    /** Builds the page with each model already wearing its look; later looks go through {@link #decorate}. */
-    public View show(ServerPlayer observer, UUID round, List<Target> targets, Map<UUID, Look> looks, int page,
+    /**
+     * Builds the page with each model already wearing its look, every plaque keeping {@code reserve} detail lines free;
+     * later looks go through {@link #decorate}.
+     */
+    public View show(ServerPlayer observer, UUID round, List<Target> targets, Map<UUID, Look> looks, int reserve, int page,
                      BiConsumer<ServerPlayer, Selection> action, BiConsumer<ServerPlayer, Selection> watch) {
         router.requireThread(); looks = Map.copyOf(looks); Objects.requireNonNull(action); Objects.requireNonNull(watch); targets = List.copyOf(targets);
+        if (reserve < 0) throw new IllegalArgumentException("Negative reserve");
         if (router.validate(observer, round, LobbyContext.DISPLAY, observer.getEyePosition()) != LobbyInteractions.Result.ACCEPTED)
             throw new IllegalStateException("Display not available to this connection");
         if (targets.stream().map(t -> t.originalProfile.id()).distinct().count() != targets.size()) throw new IllegalArgumentException("Duplicate target UUID");
         // Slots are ordered by (y, z, x); a page holds one target per slot.
         var slots = LobbyWorld.open(observer.level().getServer()).plan().points(LobbyFunction.DISPLAY_SLOT);
         int capacity = slots.size();
+        var widths = BoothPlaque.lineWidths(slots);
+        var eye = observer.getEyePosition();
         int count = pages(targets.size(), capacity);
         if (page < 0 || page >= count) throw new IllegalArgumentException("Invalid page");
         var previous = pages.get(observer.getUUID());
@@ -126,31 +144,32 @@ public final class LobbyProjections {
             model.setNoGravity(true); model.setSilent(true);
             // Authenticated profile is never taken from MonsterSkin's rewritten player-info packets.
             model.setComponent(DataComponents.PROFILE, ResolvableProfile.createResolved(target.originalProfile));
-            model.setCustomNameVisible(true);
-            // Without this a vanilla client draws the default "Mannequin" label under the target's name.
-            ((MannequinAccessor) model).hardrush$setHideDescription(true);
+            CampMannequins.quiet(model);
             var look = lookOf(looks, target);
-            model.setCustomName(look.name());
             model.setGlowingTag(look.glowing());
             for (var equipment : Look.SLOTS) model.setItemSlot(equipment, look.worn(equipment).copy());
             var selection = new Selection(round, target.originalProfile.id(), target.life, next, id);
-            var built = new Model(model, target, selection);
+            var plaque = BoothPlaque.over(observer.level(), slot, widths[index % capacity], look.plaque(), reserve, eye);
+            var built = new Model(model, target, selection, plaque);
             built.shown = look;
             models.put(id, built);
         }
         // Build the entire immutable mapping first. There is no target remap window.
-        var display = new Page(observer, round, next, page, count, targets, Map.copyOf(models), action, watch, looks);
+        var display = new Page(observer, round, next, page, count, targets, Map.copyOf(models), action, watch, looks, reserve);
         for (var model : models.values()) {
             pairing(model, observer.connection::send);
-            model.entity.getEntityData().packDirty(); // Everything is sent; later looks send only what they change.
+            // Everything is sent; later looks send only what they change.
+            model.entity.getEntityData().packDirty();
+            model.plaque.entity().getEntityData().packDirty();
         }
         pages.put(observer.getUUID(), display);
         return view(observer).orElseThrow();
     }
 
     /**
-     * Everything a client needs to draw {@code model} as it is shown now: the spawn, its non-default data (name, glow)
-     * and the gear of its look. Only reads the model; {@link #decorate} keeps entity and look in step.
+     * Everything a client needs to draw {@code model} as it is shown now: the spawn, its non-default data (glow), the
+     * gear of its look, then its plaque as its viewer reads it now. Only reads the model; {@link #decorate} keeps entity
+     * and look in step.
      */
     private static void pairing(Model model, Consumer<? super Packet<? super ClientGamePacketListener>> send) {
         var entity = model.entity;
@@ -162,13 +181,14 @@ public final class LobbyProjections {
         for (var equipment : Look.SLOTS) if (!model.shown.worn(equipment).isEmpty())
             worn.add(com.mojang.datafixers.util.Pair.of(equipment, model.shown.worn(equipment).copy()));
         if (!worn.isEmpty()) send.accept(new ClientboundSetEquipmentPacket(entity.getId(), worn));
+        model.plaque.pairing(send);
     }
 
     /**
      * The packets that bring a client that has only the server's own state to what {@code observer}'s client is shown
-     * of the hunt display right now, none of which the world holds: every model of this exact connection's page, with
-     * the look it was last sent ({@link #pairing}, as {@link #show} sends it). Empty while this connection shows no page.
-     * Server thread; it only reads, and sends nothing.
+     * of the hunt display right now, none of which the world holds: every model of this exact connection's page and its
+     * plaque, with the look it was last sent ({@link #pairing}, as {@link #show} sends it). Empty while this connection
+     * shows no page. Server thread; it only reads, and sends nothing.
      */
     public List<Packet<?>> restatement(ServerPlayer observer) {
         router.requireThread();
@@ -188,23 +208,32 @@ public final class LobbyProjections {
         if (current == null) return Optional.empty();
         int next = current.page + delta;
         if (next < 0 || next >= current.pages) return Optional.empty();
-        return Optional.of(show(observer, current.round, current.targets, current.looks, next, current.action, current.watch));
+        return Optional.of(show(observer, current.round, current.targets, current.looks, current.reserve, next, current.action, current.watch));
     }
 
-    /**
-     * Updates the looks of this connection's current page in place: a changed name or glow sends the entity's
-     * changed data, changed gear sends only the slots that differ. Unchanged models send nothing.
-     */
+    /** {@link #decorate(ServerPlayer, Map, int)}, keeping the page's reserved detail lines. */
     public void decorate(ServerPlayer observer, Map<UUID, Look> looks) {
         router.requireThread();
         var page = current(observer);
+        if (page != null) decorate(observer, looks, page.reserve);
+    }
+
+    /**
+     * Updates the looks of this connection's current page in place: a changed plaque or reserve sends the plaque's
+     * changed data, a changed glow the model's, changed gear only the slots that differ. Unchanged models send nothing.
+     */
+    public void decorate(ServerPlayer observer, Map<UUID, Look> looks, int reserve) {
+        router.requireThread();
+        if (reserve < 0) throw new IllegalArgumentException("Negative reserve");
+        var page = current(observer);
         if (page == null) return;
         page.looks = Map.copyOf(looks);
+        page.reserve = reserve;
         for (var model : page.models.values()) {
             var look = lookOf(page.looks, model.target);
-            if (look.name().equals(model.shown.name()) && look.glowing() == model.shown.glowing() && sameGear(look, model.shown)) continue;
+            model.plaque.say(look.plaque(), reserve, observer.connection::send);
+            if (look.glowing() == model.shown.glowing() && sameGear(look, model.shown)) { model.shown = look; continue; }
             var entity = model.entity;
-            if (!look.name().equals(model.shown.name())) entity.setCustomName(look.name());
             if (look.glowing() != model.shown.glowing()) entity.setGlowingTag(look.glowing());
             var data = entity.getEntityData().packDirty();
             if (data != null) observer.connection.send(new ClientboundSetEntityDataPacket(entity.getId(), data));
@@ -228,6 +257,22 @@ public final class LobbyProjections {
     private static boolean sameGear(Look a, Look b) {
         for (var equipment : Look.SLOTS) if (!ItemStack.matches(a.worn(equipment), b.worn(equipment))) return false;
         return true;
+    }
+
+    /** The plaque over model {@code entityId} on this exact connection's current page. */
+    public OptionalInt plaque(ServerPlayer observer, int entityId) {
+        router.requireThread();
+        var page = current(observer);
+        var model = page == null ? null : page.models.get(entityId);
+        return model == null ? OptionalInt.empty() : OptionalInt.of(model.plaque.id());
+    }
+
+    /** What the plaque over model {@code entityId} says on this exact connection, details included however far it stands. */
+    public Optional<BoothPlaque.Text> said(ServerPlayer observer, int entityId) {
+        router.requireThread();
+        var page = current(observer);
+        var model = page == null ? null : page.models.get(entityId);
+        return model == null ? Optional.empty() : Optional.of(model.plaque.text());
     }
 
     public Optional<View> view(ServerPlayer observer) {
@@ -294,12 +339,18 @@ public final class LobbyProjections {
         if (page == null || page.owner != observer) return;
         pages.remove(observer.getUUID());
         if (page.connection == observer.connection && page.connection.isAcceptingMessages())
-            page.connection.send(new ClientboundRemoveEntitiesPacket(page.models.keySet().stream().mapToInt(Integer::intValue).toArray()));
+            page.connection.send(new ClientboundRemoveEntitiesPacket(page.ids().toArray()));
     }
+    /** Drops pages their viewers may no longer see, and shows or hides each plaque's details as its viewer walks. */
     void tick() {
         for (var page : List.copyOf(pages.values())) {
-            if (router.validate(page.owner, page.round, LobbyContext.DISPLAY, page.owner.getEyePosition()) != LobbyInteractions.Result.ACCEPTED)
+            if (router.validate(page.owner, page.round, LobbyContext.DISPLAY, page.owner.getEyePosition()) != LobbyInteractions.Result.ACCEPTED) {
                 remove(page.owner);
+                continue;
+            }
+            if (current(page.owner) != page) continue;
+            var eye = page.owner.getEyePosition();
+            for (var model : page.models.values()) model.plaque.approach(eye, page.connection::send);
         }
     }
     public void clear() { router.requireThread(); for (var page : List.copyOf(pages.values())) remove(page.owner); }
