@@ -34,10 +34,9 @@ import org.slf4j.LoggerFactory;
  * the recorder builds itself (the player's rejoin, nearby entities' pairing data), and the replay viewer rebuilds the
  * scene from it whenever the timeline jumps. So every packet a player recorder writes is shown to its player here
  * first, exactly as {@code DisguiseConnectionMixin} shows the live ones (issue #153), and every snapshot ends with what
- * its player's client is shown that no packet of the server's own state carries (packet-only entities and teams:
- * {@link ObserverView#restatement}). The filmed player itself is written as its own client shows it, in the skin of its
- * monster form (issue #154). On top of that, and never shown to a
- * client, a player disguised as a monster carries their name above its head in the footage (issue #155). The round's
+ * its player's client is shown that no packet of the server's own state carries (packet-only entities, teams and
+ * player-list text: {@link ObserverView#restatements}). The filmed player itself is written as its own client shows
+ * it, in the skin of its monster form (issue #154). On top of that, and never shown to a client, a player disguised as a monster carries their name above its head in the footage (issue #155). The round's
  * moments are marked on the recordings' timelines ({@link ReplayTimeline}, issue #156).
  *
  * <p>Loaded only from the replay mixins and from {@link #install}, which HardRush calls only where
@@ -89,25 +88,32 @@ public final class ReplayCompat {
 
     /**
      * Ends a player recorder's snapshot with what its player's client is shown beyond the server's state
-     * ({@link ObserverView#restatement}): entities and teams that exist in packets only, which the snapshot's rejoin and
-     * entity pairing cannot send, as they list the server's own teams and tracked entities only. These are the floor
-     * totems' glow team, the camp's courtyard models and podium with their gold teams, and the camp's honour teams, whose
-     * names the rejoin's team packets lose for this player ({@link #recorded}). Without this, a viewer jumping into a
-     * chunk would see no courtyard models or podium, no gold outline on floor totems, and the honoured names in no team
-     * at all. Coming last, the honour teams also win over any team the snapshot put the same name in, as a client moves
-     * a name to the team it is added to last. Off the server thread nothing is added: there the owners' bookkeeping is
-     * not safe to read.
+     * ({@link ObserverView#restatements}), which the snapshot's rejoin and entity pairing cannot send, as they list only
+     * the server's own teams, objectives and tracked entities: the floor totems' glow team; the camp's courtyard models,
+     * podium, archive statues and hunt display, with their gold teams; the revival charges in the player list and the
+     * list's header and footer; and the camp's honour teams, whose names the rejoin's team packets lose for this player
+     * ({@link #recorded}). Without this, a viewer jumping into a chunk would see none of those models, no gold outline on
+     * floor totems, no charges or round text in the player list, and the honoured names in no team at all. Coming last,
+     * the honour teams also win over any team the snapshot put the same name in, as a client moves a name to the team it
+     * is added to last. Off the server thread nothing is added: there the owners' bookkeeping is not safe to read.
      *
-     * <p>Never throws: a failure only leaves these packets out of this snapshot, and is logged.
+     * <p>Never throws, and each part stands alone: a part that fails is left out of this snapshot, and logged, while
+     * every other part is still recorded.
      */
     private static void completeSnapshot(ReplayPlayerRecorderSnapshotEvent event) {
         try {
             var recorder = event.getRecorder();
             var owner = owner(recorder);
             if (owner == null) return;
-            for (var packet : ObserverView.restatement(owner)) recorder.record(packet);
+            for (var part : ObserverView.restatements()) {
+                try {
+                    for (var packet : part.packets().apply(owner)) recorder.record(packet);
+                } catch (RuntimeException | LinkageError failure) {
+                    failed("录像快照中的" + part.subject(), failure);
+                }
+            }
         } catch (RuntimeException | LinkageError failure) {
-            failed("录像快照中仅存在于数据包的实体和队伍", failure);
+            failed("录像快照中仅存在于数据包的内容", failure);
         }
     }
 
