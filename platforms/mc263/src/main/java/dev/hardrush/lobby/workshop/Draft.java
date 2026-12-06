@@ -5,6 +5,7 @@ import dev.hardrush.core.lobby.plan.Cell;
 import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Point;
+import dev.hardrush.core.lobby.workshop.DraftCredits;
 import dev.hardrush.world.LobbyDimension;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,12 +27,15 @@ import java.util.UUID;
  * @param bottomY         blocks below it are left out when publishing (imported saves); null when unset
  * @param entry           where builders arrive: the first central landing marker the light check saw, else the
  *                        import's guess; null for {@link Workshop#DEFAULT_ENTRY}
+ * @param credits         who the next publish credits ({@link #authors})
+ * @param newLobby        whether the next publish starts a new lobby (a fresh id at v1) instead of continuing {@code packId}
  * @param look            the icon and description the next publish gives the pack: inherited from the pack a draft
- *                        was made from, set on the draft's page; never null
+ *                        was made from; the icon and glint are set on the draft's page, the description in the publish
+ *                        book; never null
  */
 public record Draft(String id, String name, String source, List<Participant> participants, int publishedVersion,
-                    String packId, int borderCenterX, int borderCenterZ, int borderDiameter, Integer bottomY, Point entry, State state,
-                    PackLook look) {
+                    String packId, int borderCenterX, int borderCenterZ, int borderDiameter, Integer bottomY, Point entry,
+                    DraftCredits credits, boolean newLobby, State state, PackLook look) {
     /** {@code IMPORTING} until the draft's world is complete; such a draft cannot be entered. */
     public enum State { IMPORTING, READY }
     public record Participant(UUID id, String name) {
@@ -40,7 +44,7 @@ public record Draft(String id, String name, String source, List<Participant> par
 
     public Draft {
         if (!LobbyDimension.DRAFT_ID.matcher(id).matches()) throw new IllegalArgumentException("草稿 id 不合法：" + id);
-        Objects.requireNonNull(name); Objects.requireNonNull(source); Objects.requireNonNull(state);
+        Objects.requireNonNull(name); Objects.requireNonNull(source); Objects.requireNonNull(credits); Objects.requireNonNull(state);
         // The name is the pack name of the next publish, so it obeys the pack's rules.
         if (name.isBlank()) throw new IllegalArgumentException("草稿名不能为空");
         if (name.codePointCount(0, name.length()) > PackManifest.MAX_NAME) throw new IllegalArgumentException("草稿名最多 " + PackManifest.MAX_NAME + " 个字");
@@ -55,24 +59,43 @@ public record Draft(String id, String name, String source, List<Participant> par
     }
 
     public static Draft create(String id, String name, String source, int diameter) {
-        return new Draft(id, name, source, List.of(), 0, null, 0, 0, diameter, null, null, State.IMPORTING, PackLook.NONE);
+        return new Draft(id, name, source, List.of(), 0, null, 0, 0, diameter, null, null, DraftCredits.FOLLOW, false, State.IMPORTING, PackLook.NONE);
     }
 
     /** {@code name} becomes the pack name on the next publish. */
     public Draft withName(String name) {
-        return new Draft(id, name, source, participants, publishedVersion, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state, look);
+        return new Draft(id, name, source, participants, publishedVersion, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry,
+                credits, newLobby, state, look);
     }
     /** {@code look} goes into the pack on the next publish. */
     public Draft withLook(PackLook look) {
-        return new Draft(id, name, source, participants, publishedVersion, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state, look);
+        return new Draft(id, name, source, participants, publishedVersion, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry,
+                credits, newLobby, state, look);
     }
     /**
      * The pack this draft continues and its last version: what it was made from, or what it was just published as.
-     * The next publish defaults to {@code packId-v(version + 1)}.
+     * The next publish defaults to {@code packId-v(version + 1)}, so this also clears {@link #newLobby}.
      */
     public Draft withPack(String packId, int version) {
-        return new Draft(id, name, source, participants, version, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state, look);
+        return new Draft(id, name, source, participants, version, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry,
+                credits, false, state, look);
     }
+    public Draft withCredits(DraftCredits credits) {
+        return new Draft(id, name, source, participants, publishedVersion, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry,
+                credits, newLobby, state, look);
+    }
+    public Draft withNewLobby(boolean newLobby) {
+        return new Draft(id, name, source, participants, publishedVersion, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry,
+                credits, newLobby, state, look);
+    }
+
+    /** The authors the next publish credits: {@link #credits} applied to the participants. */
+    public List<String> authors() {
+        return credits.authors(participants.stream().map(p -> new DraftCredits.Contributor(p.id(), p.name())).toList());
+    }
+
+    /** The pack id the next publish continues, null when it makes up a new one (no pack yet, or {@link #newLobby}). */
+    public String continuedPackId() { return newLobby ? null : packId; }
     public Draft ready() { return with(participants, publishedVersion, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, State.READY); }
     public Draft withBorder(int centerX, int centerZ, int diameter) {
         return with(participants, publishedVersion, centerX, centerZ, diameter, bottomY, entry, state);
@@ -104,6 +127,7 @@ public record Draft(String id, String name, String source, List<Participant> par
 
     private Draft with(List<Participant> participants, int publishedVersion, int centerX, int centerZ, int diameter,
                        Integer bottomY, Point entry, State state) {
-        return new Draft(id, name, source, participants, publishedVersion, packId, centerX, centerZ, diameter, bottomY, entry, state, look);
+        return new Draft(id, name, source, participants, publishedVersion, packId, centerX, centerZ, diameter, bottomY, entry,
+                credits, newLobby, state, look);
     }
 }

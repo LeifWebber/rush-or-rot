@@ -12,6 +12,8 @@ public record PackManifest(int format, String id, String name, List<String> auth
     public static final int FORMAT = 1;
     public static final Pattern ID = Pattern.compile("[a-z0-9_-]{1,32}");
     public static final int MAX_NAME = 64, MAX_AUTHORS = 32;
+    /** In code points, like {@link #MAX_NAME}. */
+    public static final int MAX_AUTHOR_LENGTH = 32;
     /** Far beyond any real lineage; keeps a stranger's pack from carrying a version the next publish overflows. */
     public static final int MAX_VERSION = 1_000_000;
     public static final String EXTENSION = ".hrlobby";
@@ -30,8 +32,12 @@ public record PackManifest(int format, String id, String name, List<String> auth
         if (id == null || !ID.matcher(id).matches())
             problems.add("大厅包 id 不合法：" + id + "，只能用 1–32 个小写字母、数字、下划线或连字符");
         if (name == null || name.isBlank()) problems.add("大厅包缺少名称");
-        else if (name.codePointCount(0, name.length()) > MAX_NAME) problems.add("大厅包名称太长，最多 " + MAX_NAME + " 个字");
+        else if (codePoints(name) > MAX_NAME) problems.add("大厅包名称太长，最多 " + MAX_NAME + " 个字");
         if (authors.size() > MAX_AUTHORS) problems.add("作者太多：最多 " + MAX_AUTHORS + " 个，现在 " + authors.size() + " 个");
+        for (var author : authors) {
+            if (author == null || author.isBlank()) problems.add("作者名字不能是空的");
+            else if (codePoints(author) > MAX_AUTHOR_LENGTH) problems.add("作者名字太长，最多 " + MAX_AUTHOR_LENGTH + " 个字：" + author);
+        }
         if (version < 1) problems.add("大厅包版本号必须从 1 开始，现在是 " + version);
         else if (version > MAX_VERSION) problems.add("大厅包版本号太大：最多 " + MAX_VERSION + "，现在是 " + version);
         problems.addAll(look.problems());
@@ -52,6 +58,8 @@ public record PackManifest(int format, String id, String name, List<String> auth
                 && Math.abs((long) box.min().z()) <= MAX_HORIZONTAL_COORDINATE && Math.abs((long) box.max().z()) <= MAX_HORIZONTAL_COORDINATE
                 && box.min().y() >= MIN_Y && box.max().y() <= MAX_Y;
     }
+
+    private static int codePoints(String s) { return s.codePointCount(0, s.length()); }
 
     private static String shown(Cell c) { return c.x() + " " + c.y() + " " + c.z(); }
 

@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
@@ -25,7 +24,8 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Packet-only player statues for the camp's podium and archive: a mannequin in a recorded skin, standing still on a plan
- * point under a name and a line of text, never added to the world. Each viewer gets their own entity IDs.
+ * point, never added to the world. What it says floats over it on a {@link BoothPlaque}; the mannequin's own name tag
+ * and the line under it stay off. Each viewer gets their own entity IDs.
  */
 final class CampMannequins {
     /** The worn slots, in {@link dev.hardrush.core.record.FinisherLook}'s order. */
@@ -40,8 +40,7 @@ final class CampMannequins {
      * A statue on {@code point}, facing its yaw with its head tilted by {@code pitch} (negative looks up, as for a
      * player); {@code gear} holds one stack per {@link #SLOTS} entry.
      */
-    static Mannequin statue(Level level, Point point, float pitch, ResolvableProfile profile, Component name, Component subtitle,
-            List<ItemStack> gear) {
+    static Mannequin statue(Level level, Point point, float pitch, ResolvableProfile profile, List<ItemStack> gear) {
         var model = new Mannequin(EntityTypes.MANNEQUIN, level);
         claim(model);
         model.setPos(LobbyWorld.position(point));
@@ -49,12 +48,16 @@ final class CampMannequins {
         model.setXRot(pitch);
         model.setNoGravity(true); model.setSilent(true);
         model.setComponent(DataComponents.PROFILE, profile);
-        model.setCustomName(name);
-        model.setCustomNameVisible(true);
-        ((MannequinAccessor) model).hardrush$setDescription(subtitle);
+        quiet(model);
         for (int i = 0; i < SLOTS.size(); i++) model.setItemSlot(SLOTS.get(i), gear.get(i).copy());
         return model;
     }
+
+    /**
+     * Turns off a model's own words: without a custom name a vanilla client draws no name tag, and without this it
+     * still draws the default "Mannequin" line where a description would go.
+     */
+    static void quiet(Mannequin model) { ((MannequinAccessor) model).hardrush$setHideDescription(true); }
 
     /** Takes the next native entity ID for a packet-only entity just made. */
     static void claim(Entity entity) {

@@ -205,6 +205,15 @@ class BuildManifestJsonTest {
         assertEquals(dev.hardrush.core.lobby.plan.Binding.SEAT, altar.spec().binding());
     }
 
+    /** Design 4.6: an archive stand may carry its rank; the marker placed from it reads back the same. */
+    @Test void archiveStandsTakeARank() throws PackException {
+        var stand = parse(marker("{\"function\": \"archive_slot\", \"as\": \"point\", \"at\": [4, 2, 6], \"yaw\": 180, \"rank\": 2}")).markers().get(1);
+        assertEquals(MarkerSpec.simple(LobbyFunction.ARCHIVE_SLOT, dev.hardrush.core.lobby.plan.Binding.POINT).withRank(2), stand.spec());
+        assertEquals(new MarkerTags.Ok(stand.spec()), MarkerTags.parseMarker(MarkerTags.format(stand.spec())));
+        var auto = parse(marker("{\"function\": \"archive_slot\", \"as\": \"point\", \"at\": [4, 2, 6]}")).markers().get(1);
+        assertEquals(0, auto.spec().rank());
+    }
+
     @Test void markerRefusalsNameTheEntryAndItsFunction() {
         // Each refusal: the second entry, with what is wrong.
         var cases = List.of(
@@ -232,7 +241,12 @@ class BuildManifestJsonTest {
                 List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"box\", \"at\": [0, 0, 0]}", "方框区域需要 box"),
                 List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"box\", \"box\": [1, 1], \"at\": [0, 0, 0]}", "box 应当是 [宽, 高, 深]"),
                 List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"box\", \"box\": [1, 65, 1], \"at\": [0, 0, 0]}", "0–64"),
-                List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"box\", \"box\": [1, -1, 1], \"at\": [0, 0, 0]}", "0–64"));
+                List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"box\", \"box\": [1, -1, 1], \"at\": [0, 0, 0]}", "0–64"),
+                List.of("{\"function\": \"podium\", \"as\": \"point\", \"at\": [0, 0, 0], \"rank\": 1}", "只有档案展位（archive_slot）才能带 rank"),
+                List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"flood\", \"at\": [0, 0, 0], \"rank\": 1}", "只有档案展位（archive_slot）才能带 rank"),
+                List.of("{\"function\": \"archive_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"rank\": 6}", "rank 应当是 1–5 的整数"),
+                List.of("{\"function\": \"archive_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"rank\": 0}", "rank 应当是 1–5 的整数"),
+                List.of("{\"function\": \"archive_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"rank\": \"1\"}", "rank 应当是 1–5 的整数"));
         for (var c : cases) {
             var message = refused(marker(c.get(0)));
             assertTrue(message.startsWith("建筑清单 camp.hardrush.json 有误：第 2 条标记"), message);

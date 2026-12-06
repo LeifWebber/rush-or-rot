@@ -19,6 +19,7 @@ class LobbyPlanTest {
         final List<Cell> altarLights = new ArrayList<>();
         final List<TextSlot> texts = new ArrayList<>();
         final Map<LobbyFunction, List<Seat>> seats = new EnumMap<>(LobbyFunction.class);
+        final Map<Point, Integer> archiveRanks = new HashMap<>();
 
         Draft() {
             zone(ASSEMBLY, Zone.box(new Cell(0, 64, -16), 3, 2, 3));
@@ -38,7 +39,7 @@ class LobbyPlanTest {
             var cell = new Cell(x, 65, 1);
             triggers.add(new Trigger(f, cell, id, new Point(x + .5, 65, 1.5, 0)));
         }
-        LobbyPlan build() { return new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats); }
+        LobbyPlan build() { return new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats, archiveRanks); }
         List<Problem> problems() { return LobbyPlanValidator.validate(build(), 256); }
     }
 
@@ -249,5 +250,45 @@ class LobbyPlanTest {
         var problems = draft.problems();
         assertEquals(List.of(ProblemKind.CAPACITY), kinds(problems));
         assertEquals(Severity.WARNING, problems.getFirst().severity());
+    }
+
+    /** Design 4.6: a rank two stands share blocks publishing at the second; one no stand can reach only warns. */
+    @Test void archiveRanks() {
+        var draft = new Draft();
+        for (int i = 0; i < 3; i++) draft.point(ARCHIVE_SLOT, -20.5 + 3 * i, 65, 10.5);
+        var stands = draft.points.get(ARCHIVE_SLOT);
+        draft.archiveRanks.put(stands.get(2), 1);
+        assertEquals(List.of(), draft.problems());
+        assertEquals(stands.get(2), draft.build().archiveStands().getFirst());
+
+        draft.archiveRanks.put(stands.get(0), 1);
+        var problems = draft.problems();
+        assertEquals(List.of(ProblemKind.RANK), kinds(problems));
+        assertEquals(Severity.ERROR, problems.getFirst().severity());
+        assertNotNull(problems.getFirst().where());
+
+        draft.archiveRanks.put(stands.get(0), 5);
+        problems = draft.problems();
+        assertEquals(List.of(ProblemKind.RANK), kinds(problems));
+        assertEquals(Severity.WARNING, problems.getFirst().severity());
+    }
+    @Test void onlyArchiveStandsAreRanked() {
+        var draft = new Draft();
+        draft.archiveRanks.put(draft.points.get(DISPLAY_SLOT).getFirst(), 1);
+        assertThrows(IllegalArgumentException.class, draft::build);
+    }
+    @Test void crowdedStandsAreAReminderOncePerFunction() {
+        var draft = new Draft();
+        draft.points.put(ARCHIVE_SLOT, new ArrayList<>(List.of(new Point(0.5, 65, 30.5, 0), new Point(2.0, 65, 30.5, 0),
+                new Point(3.5, 65, 30.5, 0), new Point(5.0, 66, 30.5, 0))));
+        var problems = draft.problems();
+        assertEquals(List.of(ProblemKind.CROWDED), kinds(problems), "Crowded stands are publishable, with one reminder");
+        assertEquals(Severity.WARNING, problems.getFirst().severity());
+        assertEquals(ARCHIVE_SLOT, problems.getFirst().function());
+        assertEquals("【档案展位】有 2 对相邻的挨得不到 2 格（最近的在（2 65 30）），头顶的文字会挤在一起，建议拉开或错开一格高度",
+                problems.getFirst().message(), "The stand a block higher is no neighbour");
+        assertEquals("【档案展位】摆得太密", PublishBlockers.label(problems.getFirst()));
+        draft.points.put(ARCHIVE_SLOT, new ArrayList<>(List.of(new Point(0.5, 65, 30.5, 0), new Point(2.5, 65, 30.5, 0))));
+        assertEquals(List.of(), draft.problems(), "Two blocks apart is room enough");
     }
 }

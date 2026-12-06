@@ -12,6 +12,7 @@ public interface DisplayAccessor {
     @Invoker("setTransformationInterpolationDuration") void hardrush$setTransformationInterpolationDuration(int ticks);
     @Invoker("setTransformationInterpolationDelay") void hardrush$setTransformationInterpolationDelay(int ticks);
     @Invoker("setBillboardConstraints") void hardrush$setBillboardConstraints(Display.BillboardConstraints constraints);
+    @Invoker("setBrightnessOverride") void hardrush$setBrightnessOverride(net.minecraft.util.Brightness brightness);
     /** The transformation that synced data describes, as a client would read it. */
     @Invoker("createTransformation") static Transformation hardrush$createTransformation(SynchedEntityData data) {
         throw new AssertionError("Mixin invoker");

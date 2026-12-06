@@ -515,9 +515,9 @@ public final class PersonalHuntGameTest {
                     var prior = before.participants().get(changed.id());
                     if (prior != null && prior.role().isMonster() && changed.role() == ParticipantRole.HUMAN_ACTIVE) {
                         refresh(); int id = model(d, changed.id().equals(a.id()) ? a : c);
-                        test.assertTrue(d.client.packets(ClientboundSetEntityDataPacket.class).stream()
-                                .filter(data -> data.id()==id).flatMap(data -> data.packedItems().stream())
-                                .anyMatch(data -> data.value().toString().contains("正在复生")), "Committed revival is RESTORING before profile/online admission, never AWAY");
+                        var said = LobbyInteractions.get(server).orElseThrow().projections().said(d.player, id).orElseThrow();
+                        test.assertTrue(said.headline().stream().anyMatch(line -> line.getString().equals("正在复生")),
+                                "Committed revival is RESTORING before profile/online admission, never AWAY: " + said);
                         restoringShows++;
                     }
                 }
@@ -668,6 +668,17 @@ public final class PersonalHuntGameTest {
                                 && profile.partialProfile().equals(p.player.getGameProfile())),"Full original authenticated profile reaches mannequin");
             }
             test.assertTrue(ProtectionRuntime.protectedEntity(c.player),"Model inputs execute with production protection");
+            // The plaque: the name and stars from afar; close by only the biome, coloured by its dimension, never the dimension's name.
+            var router=LobbyInteractions.get(server).orElseThrow();
+            for(var p:List.of(a,b)) {
+                var said=router.projections().said(c.player,model(c,p)).orElseThrow();
+                test.assertTrue(said.headline().getFirst().getString().contains(p.player.getGameProfile().name()),"The name heads the plaque: "+said);
+                test.assertValueEqual(said.headline().get(1).getString(),stars(p),"The stars under the name");
+                var biome=said.details().getFirst();
+                var colour=p==a?net.minecraft.ChatFormatting.GREEN:net.minecraft.ChatFormatting.RED;
+                test.assertValueEqual(biome.getStyle().getColor(),net.minecraft.network.chat.TextColor.fromLegacyFormat(colour),"The biome in its dimension's colour: "+biome);
+                test.assertFalse(biome.getString().contains("主世界")||biome.getString().contains("下界 ·")||biome.getString().contains(" · "),"No dimension name: "+biome.getString());
+            }
         }
         /** The target's current bounty stars as the hunt bar shows them. */
         String stars(Peer target) {
@@ -676,8 +687,8 @@ public final class PersonalHuntGameTest {
         }
         void assertAway() {
             int id=model(c,a);
-            test.assertTrue(c.client.packets(ClientboundSetEntityDataPacket.class).stream()
-                    .filter(data -> data.id()==id).flatMap(data -> data.packedItems().stream()).anyMatch(data -> data.value().toString().contains("离线")),"Disconnected human retains an away display");
+            var said=LobbyInteractions.get(server).orElseThrow().projections().said(c.player,id).orElseThrow();
+            test.assertTrue(said.headline().stream().anyMatch(line -> line.getString().equals("离线")),"Disconnected human retains an away display: "+said);
         }
         void commitRace(GameTestSequence s,boolean terrain) {
             var baseline=new int[2]; var found=new Vec3[1];

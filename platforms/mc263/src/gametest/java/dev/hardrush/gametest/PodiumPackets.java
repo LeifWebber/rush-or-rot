@@ -1,11 +1,9 @@
 package dev.hardrush.gametest;
 
 import dev.hardrush.lobby.LobbyInteractions;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
@@ -44,16 +42,12 @@ final class PodiumPackets {
                 .flatMap(p -> p.packedItems().stream()).<Object>map(SynchedEntityData.DataValue::value).toList();
     }
 
-    /** The words among the synced values of the shown model of {@code champion}: its name and the line under it. */
+    /** The lines of the plaque over the shown model of {@code champion}: its name and, close by, the line under it. */
     static List<String> texts(ServerPlayer player, TestClient client, UUID champion) {
         var model = models(player, client).stream().filter(p -> profile(client, p.getId()).map(champion::equals).orElse(false)).findFirst();
         if (model.isEmpty()) return List.of();
-        var out = new ArrayList<String>();
-        for (var value : data(client, model.get().getId())) {
-            if (value instanceof Optional<?> optional && optional.orElse(null) instanceof Component text) out.add(text.getString());
-            if (value instanceof Component text) out.add(text.getString());
-        }
-        return out;
+        var plaque = LobbyInteractions.get(player.level().getServer()).orElseThrow().podium().plaque(player, model.get().getId());
+        return plaque.isPresent() ? PlaquePackets.lines(client, plaque.getAsInt()) : List.of();
     }
 
     /** The player whose skin model {@code id} was last sent with. */

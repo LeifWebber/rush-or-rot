@@ -31,11 +31,35 @@ public final class LobbyPlanValidator {
         bounds(plan, maxHorizontalSize, problems);
         seatsOnly(plan, problems);
         seatsApart(plan, problems);
+        archiveRanks(plan, problems);
+        crowded(plan, problems);
         int slots = plan.displayCapacity();
         if (slots > 0 && slots < COMFORTABLE_DISPLAY_SLOTS)
             problems.add(Problem.warning(CAPACITY, DISPLAY_SLOT, null,
                     "【" + DISPLAY_SLOT.displayName() + "】只有 " + slots + " 个，建议至少 " + COMFORTABLE_DISPLAY_SLOTS + " 个，人多时目标会分好几页"));
         return List.copyOf(problems);
+    }
+
+    /**
+     * Design 4.6: two stands of one rank leave it unclear who stands where, so that is an error at each of them after
+     * the first; a rank beyond the number of stands is never reached and only warned about.
+     */
+    private static void archiveRanks(LobbyPlan plan, List<Problem> problems) {
+        var stands = plan.points(ARCHIVE_SLOT);
+        var holders = new TreeMap<Integer, List<Point>>();
+        for (var stand : stands) {
+            var rank = plan.archiveRanks().get(stand);
+            if (rank != null) holders.computeIfAbsent(rank, k -> new ArrayList<>()).add(stand);
+        }
+        var name = "【" + ARCHIVE_SLOT.displayName() + "】";
+        holders.forEach((rank, list) -> {
+            for (var stand : list.subList(1, list.size()))
+                problems.add(Problem.error(RANK, ARCHIVE_SLOT, stand.cell(), name + "有 " + list.size() + " 个都是第 " + rank
+                        + " 名，同一个名次只能给一个展位；潜行右键标记可以改名次"));
+            if (rank > stands.size())
+                problems.add(Problem.warning(RANK, ARCHIVE_SLOT, list.getFirst().cell(), name + "一共只有 " + stands.size()
+                        + " 个，第 " + rank + " 名的展位会排到最后"));
+        });
     }
 
     /** Functions whose absence installing covers with a stand-in facility. */
@@ -111,6 +135,21 @@ public final class LobbyPlanValidator {
                 problems.add(Problem.error(MARKER, b.getKey(), c, whose + "重合在（" + c.x() + " " + c.y() + " " + c.z()
                         + "）：两个能坐的实体叠在了一起，只能留一个"));
             }
+    }
+
+    /**
+     * Stands so close side by side that the plaques over their figures meet even wrapped: publishable, but the names
+     * may be hard to read. One warning per function, placed at its closest pair.
+     */
+    private static void crowded(LobbyPlan plan, List<Problem> problems) {
+        for (var f : BoothSpacing.FUNCTIONS) {
+            var pairs = BoothSpacing.crowded(plan.points(f));
+            if (pairs.isEmpty()) continue;
+            var c = pairs.getFirst().b().cell();
+            problems.add(Problem.warning(CROWDED, f, c, "【" + f.displayName() + "】有 " + pairs.size() + " 对相邻的挨得不到 "
+                    + (int) BoothSpacing.CROWDED + " 格（最近的在（" + c.x() + " " + c.y() + " " + c.z()
+                    + "）），头顶的文字会挤在一起，建议拉开或错开一格高度"));
+        }
     }
 
     private static String range(LobbyFunction f) {
