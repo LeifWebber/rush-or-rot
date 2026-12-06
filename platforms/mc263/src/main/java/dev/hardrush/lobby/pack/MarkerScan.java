@@ -284,8 +284,8 @@ public final class MarkerScan {
             }
             var parsed = EntityBindings.parse(entity);
             if (parsed.isEmpty()) {
-                // Decorations installing keeps belong to the content even when they float away from any block.
-                if (EntityBindings.bindable(entity)) include(at.cell());
+                // What installing keeps belongs to the content even when it floats away from any block.
+                if (TileSanitizer.packable(entity.getType())) include(at.cell());
                 return;
             }
             include(at.cell());
@@ -298,7 +298,8 @@ public final class MarkerScan {
                     // Installing drops the entity, and the binding with it; say so now.
                     if (!EntityBindings.bindable(entity))
                         markerError(function, at.cell(), List.of("【" + function.displayName() + "】绑在了 "
-                                + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()) + " 上，安装时会被移除；请改绑到盔甲架、展示实体或点击范围上"));
+                                + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()) + " 上，"
+                                + (EntityBindings.mob(entity) ? "生物会走动，不能绑定功能" : "安装时会被移除") + "；请改绑到盔甲架、展示实体或点击范围上"));
                     else if (!EntityBindings.takes(entity, binding))
                         markerError(function, at.cell(), List.of("【" + function.displayName() + "】是文字功能，只能绑定在告示牌或 text_display 实体上"));
                     else switch (binding) {

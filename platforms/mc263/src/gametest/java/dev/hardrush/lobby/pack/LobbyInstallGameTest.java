@@ -290,8 +290,8 @@ public final class LobbyInstallGameTest {
     }
 
     /**
-     * The only 【规则】 bound to a villager (written straight into a pack, past publishing): installing removes the
-     * villager, so the binding must count as missing and get its lectern stand-in, not stay in the plan pointing at
+     * The only 【规则】 bound to an end crystal (written straight into a pack, past publishing): installing removes the
+     * crystal, so the binding must count as missing and get its lectern stand-in, not stay in the plan pointing at
      * nothing.
      */
     @GameTest(maxTicks = 60000)
@@ -310,7 +310,7 @@ public final class LobbyInstallGameTest {
             var tiles = new HashMap<>(contents.tiles());
             var tile = tiles.get(tileKey).copy();
             var nbt = new CompoundTag();
-            nbt.putString("id", "minecraft:villager");
+            nbt.putString("id", "minecraft:end_crystal");
             var tags = new ListTag();
             tags.add(StringTag.valueOf(MarkerTags.FUNCTION + LobbyFunction.RULES.id()));
             nbt.put("Tags", tags);
@@ -350,7 +350,7 @@ public final class LobbyInstallGameTest {
                     try {
                         var level = done.handle().asLevel();
                         var plan = done.installation().plan();
-                        test.assertTrue(done.sanitized().removedIds().contains("minecraft:villager"), "The villager is removed: " + done.sanitized());
+                        test.assertTrue(done.sanitized().removedIds().contains("minecraft:end_crystal"), "The crystal is removed: " + done.sanitized());
                         test.assertTrue(done.fallbacks().functions().contains(LobbyFunction.RULES), "The rules get a stand-in: " + done.fallbacks().functions());
                         var rules = plan.triggers(LobbyFunction.RULES);
                         test.assertValueEqual(rules.size(), 1, "Only the stand-in is recorded: " + rules);
@@ -616,7 +616,7 @@ public final class LobbyInstallGameTest {
         return found.orElseThrow();
     }
 
-    /** Publishing refuses the same binding up front: a villager is not on the entity whitelist. */
+    /** Publishing refuses the same binding up front: a villager goes into the pack, but carries no function. */
     @GameTest
     public void publishingRefusesTriggersOnEntitiesInstallingRemoves(GameTestHelper test) {
         var level = test.getLevel();
@@ -628,7 +628,7 @@ public final class LobbyInstallGameTest {
         var area = new Box(new Cell(at.getX() - 1, at.getY() - 1, at.getZ() - 1), new Cell(at.getX() + 1, at.getY() + 2, at.getZ() + 1));
         var scan = MarkerScan.scan(level, area, OptionalInt.empty(), MAX_SIZE);
         test.assertTrue(scan.problems().stream().anyMatch(p -> p.kind() == ProblemKind.MARKER && p.severity() == Severity.ERROR
-                && p.function() == LobbyFunction.RULES && p.message().contains("minecraft:villager") && p.message().contains("安装时会被移除")),
+                && p.function() == LobbyFunction.RULES && p.message().contains("minecraft:villager") && p.message().contains("生物会走动")),
                 "The villager binding is an error: " + scan.problems());
         test.assertTrue(scan.plan() == null || scan.plan().triggers(LobbyFunction.RULES).isEmpty(), "…and not a trigger");
         villager.discard();

@@ -48,7 +48,7 @@ import net.minecraft.world.phys.AABB;
  * {@link WorkshopToolSteps}: a broken manifest discards its draft with the reason, a good one brings every binding form,
  * connected fences, sign text and its environment into a new draft, a paste (which leaves the environment out) with {@code update_shapes} off leaves the fences loose, and a
  * paste with it on over blocks already in the draft updates only what it placed. A building carrying entities brings its
- * cushion and boat but not its villager, and its manifest binds the cushion as a seat (issue 166). Operator A starts and ends at level 2,
+ * cushion and boat but not its end crystal, and its manifest binds the cushion as a seat (issue 166). Operator A starts and ends at level 2,
  * outside any draft.
  */
 final class WorkshopManifestSteps {
@@ -257,7 +257,7 @@ final class WorkshopManifestSteps {
                 .thenWaitUntil(() -> f.await(settled(f, s.seated, PLACED), "The building with entities is loaded with them"))
                 .thenExecute(() -> {
                     var done = chat(f).stream().filter(l -> l.contains("已建好")).findFirst().orElse("");
-                    check(test, done.contains("保留了 2 个实体") && done.contains("大厅包不收的实体已丢弃：minecraft:villager ×1"),
+                    check(test, done.contains("保留了 2 个实体") && done.contains("大厅包不收的实体已丢弃：minecraft:end_crystal ×1"),
                             "The notice counts the entities kept and names the one dropped: " + done);
                     check(test, done.contains("已按清单放置 1 个标记"), "…and the cushion the manifest bound: " + done);
                     var level = draft(f, s.seated);
@@ -271,7 +271,7 @@ final class WorkshopManifestSteps {
                             "The manifest bound it; its own binding went and its plain tag stayed");
                     var boats = level.getEntities(net.minecraft.world.entity.EntityTypes.OAK_BOAT, all, e -> true);
                     check(test, boats.size() == 1 && boats.getFirst().blockPosition().equals(pos(local(PLACED, 4, 1, 2))), "The boat came along: " + boats);
-                    check(test, level.getEntities(net.minecraft.world.entity.EntityTypes.VILLAGER, all, e -> true).isEmpty(), "The villager did not");
+                    check(test, level.getEntities(net.minecraft.world.entity.EntityTypes.END_CRYSTAL, all, e -> true).isEmpty(), "The end crystal did not");
                     // Publishing finds the cushion as the assembly's seat.
                     var scan = MarkerScan.scan(level, box, java.util.OptionalInt.empty(), 512);
                     var seats = scan.plan() == null ? List.<dev.hardrush.core.lobby.plan.Seat>of() : scan.plan().seats(LobbyFunction.ASSEMBLY);
@@ -292,7 +292,7 @@ final class WorkshopManifestSteps {
     /**
      * {@link SampleFiles#manifestBuilding} with entities, as WorldEdit writes them into a v2 schematic (no Offset, so
      * world and local positions agree): a cushion on the floor at {@link #SEATED_CUSHION} with a stale binding of its
-     * own and a plain tag, an oak boat at (4, 1, 2) and a villager at (0, 1, 3), which lobby packs do not take.
+     * own and a plain tag, an oak boat at (4, 1, 2) and an end crystal at (0, 1, 3), which lobby packs do not take.
      */
     private static net.minecraft.nbt.CompoundTag seatedBuilding() {
         var root = SampleFiles.manifestBuilding().tag();
@@ -305,7 +305,7 @@ final class WorkshopManifestSteps {
         cushion.put("Tags", tags);
         entities.add(cushion);
         entities.add(seatedEntity("minecraft:oak_boat", 4.5, 1, 2.5));
-        entities.add(seatedEntity("minecraft:villager", .5, 1, 3.5));
+        entities.add(seatedEntity("minecraft:end_crystal", .5, 1, 3.5));
         root.put("Entities", entities);
         return root;
     }

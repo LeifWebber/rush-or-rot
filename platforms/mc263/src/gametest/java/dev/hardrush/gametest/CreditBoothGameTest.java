@@ -6,10 +6,10 @@ import dev.hardrush.core.lobby.plan.*;
 import dev.hardrush.core.round.PlayerSkin;
 import dev.hardrush.core.round.RoundPhase;
 import dev.hardrush.lobby.CreditBooths;
-import dev.hardrush.lobby.CreditSkinLookup;
 import dev.hardrush.lobby.LobbyInteractions;
 import dev.hardrush.lobby.pack.*;
 import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.player.ProfileLookup;
 import dev.hardrush.round.RoundRuntime;
 import dev.hardrush.view.ObserverView;
 import dev.hardrush.world.LobbyWorld;
@@ -72,14 +72,15 @@ public final class CreditBoothGameTest {
     public void creditStandsShowThePacksAuthors(GameTestHelper test) {
         if (!Boolean.getBoolean(TestProperties.CREDIT_BOOTHS)) { test.succeed(); return; }
         var f = new Fixture(test);
-        TestTeardown.atEnd(test, () -> CreditSkinLookup.override(null));
+        TestTeardown.atEnd(test, () -> ProfileLookup.override(null));
         var sequence = test.startSequence().thenWaitUntil(() -> f.await(LobbyWorld.open(f.server).ready()
                 && RoundRuntime.snapshot(f.server).filter(r -> r.phase() == RoundPhase.WAITING).isPresent(), "Lobby ready"));
         f.a.login(sequence); f.b.login(sequence);
         sequence.thenExecute(() -> {
                     test.assertTrue(f.booths().occupants().isEmpty(), "The built-in camp has no credit stands");
                     // Never Mojang: only the first co-author's UUID has a newer skin.
-                    CreditSkinLookup.override(id -> id.equals(f.coauthorId) ? Optional.of(FRESH) : Optional.empty());
+                    ProfileLookup.override(new ProfileLookup.Resolver(null,
+                            id -> id.equals(f.coauthorId) ? Optional.of(new ProfileLookup.Found(id, FRESH)) : Optional.empty()));
                 })
                 .thenExecute(f::openScratch)
                 .thenWaitUntil(() -> f.await(f.scratchChunks.tick(), "Scratch dimension loaded"))

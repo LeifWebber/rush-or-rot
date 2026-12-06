@@ -94,7 +94,7 @@ final class ToolboxMenu {
                         List.of(draft.bottomY() == null ? "现在：未设置，所有高度都会发布" : "现在：低于 Y " + draft.bottomY() + " 的方块不发布",
                                 "导入的存档常带着整片地下，用它排除")));
                 if (draft.bottomY() != null) out.add(new Button(Items.BEDROCK, "取消底部高度", "bottom", "clear"));
-                out.add(new Button(Items.IRON_SWORD, "清除生物", "clear-mobs", "", List.of("移除范围内已加载的生物、掉落物等", "能进大厅包的装饰实体保留：盔甲架、展示框、坐垫、船等", "拴绳结也保留，拴着的船不会松开")));
+                out.add(new Button(Items.IRON_SWORD, "清除生物", "clear-mobs", "", List.of("移除范围内已加载的生物、掉落物等", "生物也会移除，哪怕它能进大厅包", "装饰实体保留：盔甲架、展示框、坐垫、船等", "拴绳结也保留，拴着的船不会松开")));
                 out.add(new Button(Items.STRUCTURE_BLOCK, "贴入建筑文件", "paste-list", "", List.of("把 hardrush/workshop/import 里的建筑文件贴到这里")));
                 out.add(new Button(Items.STICK, "领取绑定杖", "wand", ""));
                 out.add(new Button(Items.OAK_DOOR, "离开工坊，回到营地", "leave", ""));

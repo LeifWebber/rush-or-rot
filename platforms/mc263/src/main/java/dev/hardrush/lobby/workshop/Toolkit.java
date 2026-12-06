@@ -221,7 +221,7 @@ public final class Toolkit {
         if (!marker && !wand) return false;
         if (packet.hand() != InteractionHand.MAIN_HAND || !reachable(player, entity.position())) return true;
         if (marker) markerClick(player, (ArmorStand) entity);
-        else if (!EntityBindings.bindable(entity) && entity.entityTags().stream().noneMatch(MarkerTags::ours)) Notices.refuse(player, UNBINDABLE);
+        else if (!EntityBindings.bindable(entity) && entity.entityTags().stream().noneMatch(MarkerTags::ours)) Notices.refuse(player, unbindable(entity));
         else WandMenus.entity(player, entity);
         return true;
     }
@@ -258,8 +258,12 @@ public final class Toolkit {
         player.inventoryMenu.sendAllDataToRemote();
         return true;
     }
-    /** The wand on an entity installing would drop ({@link EntityBindings#bindable}); one already bound can only be unbound. */
-    static final String UNBINDABLE = "这种实体进不了大厅包，不能绑定", UNBIND_ONLY = "这种实体进不了大厅包，只能解绑";
+    /**
+     * The wand on an entity that cannot carry a function ({@link EntityBindings#bindable}): one installing would drop,
+     * or a mob, which stays but walks away from its spot. One already bound can only be unbound.
+     */
+    static String unbindable(Entity entity) { return EntityBindings.mob(entity) ? "生物会走动，不能绑定功能" : "这种实体进不了大厅包，不能绑定"; }
+    static String unbindOnly(Entity entity) { return EntityBindings.mob(entity) ? "生物会走动，只能解绑" : "这种实体进不了大厅包，只能解绑"; }
 
     static boolean reachable(ServerPlayer player, net.minecraft.world.phys.Vec3 at) {
         return player.getEyePosition().distanceToSqr(at) <= REACH * REACH;

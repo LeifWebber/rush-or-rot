@@ -184,7 +184,8 @@ final class WorkshopToolSteps {
                 .thenExecute(() -> {
                     click(test, f, "移除绑定 【战绩】");
                     check(test, s.statue.entityTags().isEmpty(), "Unbound again: " + s.statue.entityTags());
-                    // Issue #168: an entity installing would drop gets no binding menu, and is told why at once.
+                    // Issue #168: an entity that cannot carry a function gets no binding menu, and is told why at once. A
+                    // cow goes into the pack but walks away from any anchor.
                     var cow = java.util.Objects.requireNonNull(EntityTypes.COW.create(draft(f, "draft1"), net.minecraft.world.entity.EntitySpawnReason.COMMAND));
                     cow.setNoAi(true);
                     cow.snapTo(SITE.getX() + 1.5, SITE.getY() + 1, SITE.getZ() + 1.5, 0, 0);
@@ -192,7 +193,7 @@ final class WorkshopToolSteps {
                     interact(f, cow);
                     checkNot(test, ButtonMenu.isMenu(f.a.player), "The wand on a cow opens no menu: " + labels(f.a.player));
                     var told = dev.hardrush.lobby.LobbyInteractions.get(f.server).orElseThrow().hints(f.a.player).current(System.nanoTime() / 1_000_000).orElse("");
-                    check(test, told.contains("进不了大厅包"), "…and says why: " + told);
+                    check(test, told.contains("生物会走动"), "…and says why: " + told);
                     check(test, cow.entityTags().stream().noneMatch(t -> t.startsWith(MarkerTags.PREFIX)), "The cow carries no binding: " + cow.entityTags());
                     // Old tags on such an entity (an older draft, a command): the wand offers their removal and nothing else.
                     cow.addTag(MarkerTags.FUNCTION + LobbyFunction.RULES.id());
