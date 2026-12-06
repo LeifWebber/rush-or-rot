@@ -1,6 +1,7 @@
 package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.plan.Binding;
+import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.core.lobby.workshop.DraftDayCycle;
@@ -52,6 +53,14 @@ final class ToolboxMenu {
                 case SEAT -> List.of("放在床上：躺上这张床就算在场", "坐垫、船和矿车用绑定杖直接点它们");
                 case ZONE -> List.of();
             };
+        }
+        /** The binding's hint, plus what the function itself asks of a builder. */
+        static List<String> hint(LobbyFunction function, Binding binding) {
+            if (function != LobbyFunction.LANDING_CENTRAL) return hint(binding);
+            var lines = new ArrayList<>(hint(binding));
+            lines.add("进营地的玩家正好落在这一格，不会散开");
+            lines.add("多放几个：玩家轮流落在各个中央落点");
+            return List.copyOf(lines);
         }
     }
 

@@ -90,12 +90,37 @@ public final class LandingRules {
     }
 
     /**
+     * Whether arrivals for {@code purpose} spread around the chosen landing. The central landing does not: it is
+     * exactly where the builder put it, so a landing inside a house never spills through the wall; a lobby spreads
+     * its arrivals by placing several central landings, which take turns. The others spread only inside what the
+     * builder drew (the courtyard, the assembly) or right beside the landing (the altar steps).
+     */
+    public static boolean scatters(Landing purpose) {
+        return purpose != Landing.CENTRAL;
+    }
+
+    /**
      * Whether a scatter around {@code chosen} may stand a {@code purpose} arrival in block {@code (x, y, z)}
-     * (the feet block). Every purpose keeps clear of facilities, seats, target slots, podiums, archive stands and the altar plinth; only the
-     * restore landing may enter the assembly zone (and then wholly inside it), so an arrival never prepares
-     * or cancels by accident.
+     * (the feet block); never for a purpose that does not {@link #scatters scatter}. Every purpose keeps clear of
+     * facilities ({@link #clearOfFacilities}); only the restore landing may enter the assembly zone (and then wholly
+     * inside it), so an arrival never prepares or cancels by accident.
      */
     public static boolean scatterAllowed(LobbyPlan plan, Landing purpose, Point chosen, int x, int y, int z) {
+        if (!scatters(purpose) || !clearOfFacilities(plan, x, y, z)) return false;
+        if (purpose != Landing.RESTORE_READY && !clearOfAssembly(plan, x, y, z)) return false;
+        return switch (purpose) {
+            case CENTRAL -> false;
+            case MONSTER -> inZone(plan, LobbyFunction.COURTYARD, x, y, z);
+            case ALTAR -> Math.abs(x - chosen.cell().x()) <= 2 && Math.abs(z - chosen.cell().z()) <= 2;
+            case RESTORE_READY -> whollyInAssembly(plan, x, y, z);
+        };
+    }
+
+    /**
+     * Inside the bounds' interior and clear of facilities, seats, target slots, podiums, archive stands and the
+     * altar plinth, on a nearby layer.
+     */
+    static boolean clearOfFacilities(LobbyPlan plan, int x, int y, int z) {
         var bounds = plan.bounds();
         if (x <= bounds.min().x() || x >= bounds.max().x() || z <= bounds.min().z() || z >= bounds.max().z()) return false;
         for (var t : plan.triggers()) {
@@ -111,13 +136,7 @@ public final class LandingRules {
             if (zone instanceof Zone.Floor floor && floor.floor().stream().anyMatch(c -> near(c, x, y, z, 2))) return false;
         // An altar of seats (a bed of rebirth, say) keeps the same room around it as a pad.
         for (var seat : plan.seats(LobbyFunction.ALTAR_PAD)) if (near(seat.cell(), x, y, z, 2)) return false;
-        if (purpose != Landing.RESTORE_READY && !clearOfAssembly(plan, x, y, z)) return false;
-        return switch (purpose) {
-            case CENTRAL -> !inZone(plan, LobbyFunction.COURTYARD, x, y, z);
-            case MONSTER -> inZone(plan, LobbyFunction.COURTYARD, x, y, z);
-            case ALTAR -> Math.abs(x - chosen.cell().x()) <= 2 && Math.abs(z - chosen.cell().z()) <= 2;
-            case RESTORE_READY -> whollyInAssembly(plan, x, y, z);
-        };
+        return true;
     }
 
     private static boolean whollyInAssembly(LobbyPlan plan, int x, int y, int z) {
