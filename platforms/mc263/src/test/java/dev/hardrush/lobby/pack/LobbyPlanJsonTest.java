@@ -20,6 +20,31 @@ final class LobbyPlanJsonTest {
         assertTrue(text.contains("\"type\": \"box\""), text);
     }
 
+    /** Design 4.6: the ranked archive stands, and only they, are written; a plan without any reads as before. */
+    @Test void archiveRanksRoundTrip() throws PackException {
+        var base = plan();
+        var first = new dev.hardrush.core.lobby.plan.Point(-2.5, 65, 4.5, 180);
+        var second = new dev.hardrush.core.lobby.plan.Point(-4.5, 64, 4.5, 180);
+        var auto = new dev.hardrush.core.lobby.plan.Point(-0.5, 64, 4.5, 180);
+        var points = new java.util.EnumMap<>(base.points());
+        points.put(dev.hardrush.core.lobby.plan.LobbyFunction.ARCHIVE_SLOT, java.util.List.of(auto, second, first));
+        var plan = new dev.hardrush.core.lobby.plan.LobbyPlan(base.bounds(), base.triggers(), base.models(), points, base.zones(),
+                base.altarLights(), base.texts(), base.seats(), java.util.Map.of(first, 1, second, 2));
+        var text = LobbyPlanJson.write(LobbyPlanJson.planToJson(plan));
+        var read = LobbyPlanJson.planFromJson(LobbyPlanJson.parse(text), BOUNDS);
+        assertEquals(plan, read);
+        assertEquals(java.util.List.of(first, second, auto), read.archiveStands());
+        assertEquals(2, LobbyPlanJson.planToJson(plan).getAsJsonArray("archive_ranks").size());
+        assertFalse(LobbyPlanJson.planToJson(base).has("archive_ranks"));
+        // A rank out of range, or for a point that is no stand, is a broken pack, not a crash.
+        var json = LobbyPlanJson.planToJson(plan);
+        json.getAsJsonArray("archive_ranks").get(0).getAsJsonObject().addProperty("rank", 6);
+        reject(json);
+        json = LobbyPlanJson.planToJson(plan);
+        json.getAsJsonArray("archive_ranks").get(0).getAsJsonObject().add("point", JsonParser.parseString("[9.5, 64, 9.5, 0]"));
+        reject(json);
+    }
+
     @Test void packRoundTripsManifestAndPlan() throws PackException {
         var json = LobbyPlanJson.parse(new String(json(manifest(), plan()), java.nio.charset.StandardCharsets.UTF_8));
         var manifest = LobbyPlanJson.manifestFromJson(json);
