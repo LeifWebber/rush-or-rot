@@ -8,8 +8,10 @@ import dev.hardrush.world.LobbyWorld;
 import dev.hardrush.world.mixin.MannequinAccessor;
 import java.util.*;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -139,19 +141,42 @@ public final class LobbyProjections {
         // Build the entire immutable mapping first. There is no target remap window.
         var display = new Page(observer, round, next, page, count, targets, Map.copyOf(models), action, watch, looks);
         for (var model : models.values()) {
-            var entity = model.entity;
-            // Not the (entity, data, BlockPos) form: that one sends the block's integer corner, meant for hanging entities.
-            observer.connection.send(new ClientboundAddEntityPacket(entity.getId(), entity.getUUID(), entity.getX(), entity.getY(),
-                    entity.getZ(), entity.getXRot(), entity.getYRot(), entity.getType(), 0, Vec3.ZERO, entity.getYHeadRot()));
-            observer.connection.send(new ClientboundSetEntityDataPacket(entity.getId(), Objects.requireNonNull(entity.getEntityData().getNonDefaultValues())));
-            entity.getEntityData().packDirty(); // Everything is sent; later looks send only what they change.
-            var worn = new ArrayList<com.mojang.datafixers.util.Pair<EquipmentSlot, ItemStack>>();
-            for (var equipment : Look.SLOTS) if (!model.shown.worn(equipment).isEmpty())
-                worn.add(com.mojang.datafixers.util.Pair.of(equipment, model.shown.worn(equipment).copy()));
-            if (!worn.isEmpty()) observer.connection.send(new ClientboundSetEquipmentPacket(entity.getId(), worn));
+            pairing(model, observer.connection::send);
+            model.entity.getEntityData().packDirty(); // Everything is sent; later looks send only what they change.
         }
         pages.put(observer.getUUID(), display);
         return view(observer).orElseThrow();
+    }
+
+    /**
+     * Everything a client needs to draw {@code model} as it is shown now: the spawn, its non-default data (name, glow)
+     * and the gear of its look. Only reads the model; {@link #decorate} keeps entity and look in step.
+     */
+    private static void pairing(Model model, Consumer<? super Packet<? super ClientGamePacketListener>> send) {
+        var entity = model.entity;
+        // Not the (entity, data, BlockPos) form: that one sends the block's integer corner, meant for hanging entities.
+        send.accept(new ClientboundAddEntityPacket(entity.getId(), entity.getUUID(), entity.getX(), entity.getY(),
+                entity.getZ(), entity.getXRot(), entity.getYRot(), entity.getType(), 0, Vec3.ZERO, entity.getYHeadRot()));
+        send.accept(new ClientboundSetEntityDataPacket(entity.getId(), Objects.requireNonNull(entity.getEntityData().getNonDefaultValues())));
+        var worn = new ArrayList<com.mojang.datafixers.util.Pair<EquipmentSlot, ItemStack>>();
+        for (var equipment : Look.SLOTS) if (!model.shown.worn(equipment).isEmpty())
+            worn.add(com.mojang.datafixers.util.Pair.of(equipment, model.shown.worn(equipment).copy()));
+        if (!worn.isEmpty()) send.accept(new ClientboundSetEquipmentPacket(entity.getId(), worn));
+    }
+
+    /**
+     * The packets that bring a client that has only the server's own state to what {@code observer}'s client is shown
+     * of the hunt display right now, none of which the world holds: every model of this exact connection's page, with
+     * the look it was last sent ({@link #pairing}, as {@link #show} sends it). Empty while this connection shows no page.
+     * Server thread; it only reads, and sends nothing.
+     */
+    public List<Packet<?>> restatement(ServerPlayer observer) {
+        router.requireThread();
+        var page = current(observer);
+        if (page == null) return List.of();
+        var packets = new ArrayList<Packet<?>>();
+        for (var model : page.models.values()) pairing(model, packets::add);
+        return packets;
     }
     /** How many pages {@code targets} span at {@code capacity} slots per page; never fewer than one. */
     public static int pages(int targets, int capacity) { return Math.max(1, (targets + capacity - 1) / capacity); }

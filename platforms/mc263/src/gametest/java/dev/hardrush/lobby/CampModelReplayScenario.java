@@ -88,7 +88,7 @@ final class CampModelReplayScenario {
         var champion = UUID.randomUUID();
         var dethroned = new AtomicBoolean();
         film(test, "ReplayPodium", LobbyPodium.TEAM_PREFIX, shown,
-                server -> {
+                (server, client) -> {
                     var look = new FinisherLook(champion, Arrays.asList(null, null, null, null, null, null),
                             dev.hardrush.record.ItemLooks.encode(new ItemStack(Items.DIAMOND_SWORD), server.registryAccess()));
                     var stand = new ChampionStand(champion(champion, "Podium"), Optional.of(look));
@@ -108,6 +108,86 @@ final class CampModelReplayScenario {
                 });
     }
 
+    /**
+     * The archive's statues are in every snapshot as the viewer's client shows them; once the board on show is empty,
+     * a later snapshot has none of them.
+     */
+    static void snapshotsKeepTheArchiveTheViewerSees(GameTestHelper test) {
+        Function<ServerPlayer, List<Integer>> shown = player -> camp(player.level().getServer()).archive().view(player);
+        var emptied = new AtomicBoolean();
+        TestTeardown.atEnd(test, () -> LobbyInteractions.get(test.getLevel().getServer()).ifPresent(router -> router.archive().useSource(null)));
+        film(test, "ReplayArchive", NO_TEAM, shown,
+                (server, client) -> {
+                    test.assertTrue(camp(server).archive().active(), "The production camp has archive stands");
+                    camp(server).archive().useSource(new Board(List.of(fastest(1, "ArchiveA"), fastest(2, "ArchiveB"))));
+                },
+                (server, client) -> test.assertValueEqual(shown.apply(client.player()).size(), 2, "The viewer is shown both statues"),
+                (server, client) -> {
+                    if (!emptied.getAndSet(true)) camp(server).archive().useSource(new Board(List.of()));
+                    return camp(server).archive().standing(client.player())
+                            .filter(stands -> stands.stream().allMatch(Optional::isEmpty)).isPresent();
+                });
+    }
+
+    /**
+     * The hunt display's models are in every snapshot with the look the viewer's client was last sent, a look changed in
+     * place included; once the page is taken from that client, a later snapshot has none of them.
+     */
+    static void snapshotsKeepTheHuntDisplayTheViewerSees(GameTestHelper test) {
+        Function<ServerPlayer, List<Integer>> shown = player -> camp(player.level().getServer()).projections().view(player)
+                .map(view -> view.entities().stream().map(LobbyProjections.Selection::entityId).toList()).orElse(List.of());
+        var quarry = new GameProfile(UUID.randomUUID(), "HuntA");
+        film(test, "ReplayDisplay", NO_TEAM, shown,
+                (server, client) -> {
+                    var camp = camp(server);
+                    var targets = List.of(new LobbyProjections.Target(quarry, 1, LobbyProjections.State.AVAILABLE),
+                            new LobbyProjections.Target(new GameProfile(UUID.randomUUID(), "HuntB"), 2, LobbyProjections.State.AWAY));
+                    camp.projections().show(client.player(), camp.round(), targets, 0, (actor, selected) -> { }, (actor, selected) -> { });
+                    // A look changed in place after the page went out: the client now holds the new name, glow and gear.
+                    camp.projections().decorate(client.player(), Map.of(quarry.id(), new LobbyProjections.Look(
+                            net.minecraft.network.chat.Component.literal("HuntA · 悬赏"), true, Map.of(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD)))));
+                },
+                (server, client) -> {
+                    var ids = shown.apply(client.player());
+                    test.assertTrue(ids.stream().anyMatch(id -> ItemStack.matches(gear(client.packets(), id).getOrDefault(EquipmentSlot.MAINHAND, ItemStack.EMPTY),
+                            new ItemStack(Items.IRON_SWORD))) && ids.stream().anyMatch(id -> glows(data(client.packets(), id))),
+                            "The viewer's client holds the changed look");
+                },
+                (server, client) -> {
+                    camp(server).projections().remove(client.player());
+                    return camp(server).projections().view(client.player()).isEmpty();
+                });
+    }
+
+    /** A prefix no team has: the archive and the hunt display have no team. */
+    private static final String NO_TEAM = "hardrush_replay_no_team:";
+
+    /** The fastest-clear board {@code entries}, and nothing else of the records. */
+    private record Board(List<dev.hardrush.core.record.LeaderboardEntry> entries) implements LobbyArchive.Source {
+        @Override public java.util.concurrent.CompletionStage<List<dev.hardrush.core.record.LeaderboardEntry>> fastest(int limit) {
+            return CompletableFuture.completedFuture(entries.subList(0, Math.min(limit, entries.size())));
+        }
+        @Override public java.util.concurrent.CompletionStage<Optional<dev.hardrush.core.record.ArchiveRound>> round(
+                dev.hardrush.core.lobby.ArchivePages.Seek seek) { return CompletableFuture.completedFuture(Optional.empty()); }
+        @Override public java.util.concurrent.CompletionStage<List<dev.hardrush.core.record.RoundListing>> rounds(int limit, int offset) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        @Override public java.util.concurrent.CompletionStage<List<dev.hardrush.core.record.Season>> pastSeasons() {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        @Override public java.util.concurrent.CompletionStage<List<dev.hardrush.core.record.LeaderboardEntry>> fastest(int season, int limit) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        @Override public java.util.concurrent.CompletionStage<List<dev.hardrush.core.record.RoundListing>> rounds(int season, int limit, int offset) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+    }
+
+    private static dev.hardrush.core.record.LeaderboardEntry fastest(int rank, String name) {
+        var player = UUID.randomUUID();
+        return new dev.hardrush.core.record.LeaderboardEntry(rank, player, name, null, champion(player, name).round());
+    }
+
     private interface Check { void run(MinecraftServer server, TestClient client); }
     private interface Withdrawal { boolean run(MinecraftServer server, TestClient client); }
 
@@ -118,7 +198,7 @@ final class CampModelReplayScenario {
      * after which a new chunk's snapshot spawns none of the ids shown before, and restates the teams the client holds now.
      */
     private static void film(GameTestHelper test, String name, String teamPrefix, Function<ServerPlayer, List<Integer>> shown,
-            java.util.function.Consumer<MinecraftServer> setup, Check check, Withdrawal withdraw) {
+            Check setup, Check check, Withdrawal withdraw) {
         var server = test.getLevel().getServer();
         test.assertTrue(ReplayMixinPlugin.active(), "The compatibility layer is active beside the locked ServerReplay");
         var client = new TestClient(server, new GameProfile(UUID.randomUUID(), name));
@@ -141,7 +221,7 @@ final class CampModelReplayScenario {
                 .thenExecute(client::acknowledge)
                 .thenWaitUntil(() -> test.assertTrue(client.player() != null && PlayerProfiles.canMoveInLobby(client.player())
                         && LobbyWorld.isLobby((ServerLevel) client.player().level()), "The viewer stands in camp"))
-                .thenExecute(() -> { if (setup != null) setup.accept(server); })
+                .thenExecute(() -> { if (setup != null) setup.run(server, client); })
                 .thenWaitUntil(() -> {
                     var ids = shown.apply(client.player());
                     test.assertTrue(!ids.isEmpty() && ids.stream().allMatch(id -> lastSpawn(client.packets(), id) != null),
