@@ -21,6 +21,7 @@
     "PlayerLevelLoadMixin",
     "PlayerLevelChangeMixin",
     "WorkshopToolMixin",
+    "WorkshopMarkerPlacementMixin",
     "PublishBookMixin"
   ],
   "injectors": {

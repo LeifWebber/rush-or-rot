@@ -700,6 +700,15 @@ public final class RoundWorldBundle implements AutoCloseable {
         return new TeleportTransition(destination, Vec3.atBottomCenterOf(spawn), Vec3.ZERO, 0, 0,
                 original.missingRespawnBlock(), false, java.util.Set.of(), original.postTeleportTransition());
     }
+    /**
+     * {@link #safeStanding(ServerLevel, BlockPos)} for a lobby point, which may sit between blocks (a booth in the
+     * middle of a 2×2 plinth): every block a body standing there overlaps ({@link dev.hardrush.core.lobby.plan.Point#footprint})
+     * has to be safe on its own, so a spot half over a gap or against a wall is refused.
+     */
+    public static boolean safeStanding(ServerLevel level, dev.hardrush.core.lobby.plan.Point feet) {
+        for (var c : feet.footprint()) if (!safeStanding(level, new BlockPos(c.x(), c.y(), c.z()))) return false;
+        return true;
+    }
     public static boolean safeStanding(ServerLevel level, BlockPos feet) {
         if (level.getChunkSource().getChunkNow(feet.getX() >> 4, feet.getZ() >> 4) == null
                 || !level.isInsideBuildHeight(feet.below()) || !level.isInsideBuildHeight(feet.above())
