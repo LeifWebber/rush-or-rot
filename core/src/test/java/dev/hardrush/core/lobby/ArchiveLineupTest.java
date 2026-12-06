@@ -3,7 +3,6 @@ package dev.hardrush.core.lobby;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.hardrush.core.config.RulesConfig;
-import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.record.ArchiveRound;
 import dev.hardrush.core.record.FinisherLook;
 import dev.hardrush.core.record.LeaderboardEntry;
@@ -19,7 +18,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
-/** The archive's stands (issue #131): their order, who stands on them for the board and for a round, and the title. */
+/** The archive's stands (issue #131): who stands on them for the board and for a round, and the title. */
 class ArchiveLineupTest {
     private static final long MINUTE = 60_000_000_000L;
 
@@ -42,21 +41,6 @@ class ArchiveLineupTest {
 
     private static List<String> names(ArchiveLineup.Lineup lineup) {
         return lineup.figures().stream().map(ArchiveLineup.Figure::name).toList();
-    }
-
-    @Test void standsFillFromTheHighestThenNearestTheMiddle() {
-        var low = new Point(0.5, 64, 0.5, 0);
-        var highEdge = new Point(-3.5, 66, 0.5, 0);
-        var highMiddle = new Point(0.5, 66, 0.5, 0);
-        var mid = new Point(3.5, 65, 0.5, 0);
-        var lowFar = new Point(6.5, 64, 0.5, 0);
-        var order = ArchiveLineup.order(List.of(low, highEdge, mid, lowFar, highMiddle));
-        assertEquals(List.of(highMiddle, highEdge, mid, low, lowFar), order);
-        // Ties at the same distance are settled by position, whatever the listing order.
-        var left = new Point(-1.5, 64, 0.5, 0);
-        var right = new Point(2.5, 64, 0.5, 0);
-        assertEquals(ArchiveLineup.order(List.of(left, right)), ArchiveLineup.order(List.of(right, left)));
-        assertEquals(List.of(), ArchiveLineup.order(List.of()));
     }
 
     @Test void theBoardPutsItsFirstPlacesOnTheStands() {

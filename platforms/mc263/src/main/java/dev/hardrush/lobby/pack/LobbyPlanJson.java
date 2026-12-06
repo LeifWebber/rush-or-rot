@@ -242,6 +242,16 @@ public final class LobbyPlanJson {
             });
             json.add("seats", seats);
         }
+        // Optional too (design 4.6): the ranked archive stands, each the stand's point and its rank, in stand order.
+        if (!plan.archiveRanks().isEmpty()) {
+            var ranks = new JsonArray();
+            for (var stand : plan.points(LobbyFunction.ARCHIVE_SLOT)) {
+                var rank = plan.archiveRanks().get(stand);
+                if (rank == null) continue;
+                var o = new JsonObject(); o.add("point", point(stand)); o.addProperty("rank", rank); ranks.add(o);
+            }
+            json.add("archive_ranks", ranks);
+        }
         return json;
     }
 
@@ -284,7 +294,12 @@ public final class LobbyPlanJson {
                 for (var e : array(entry.getValue(), "seats", MAX_ITEMS)) list.add(seat(e));
                 seats.put(entry.getKey(), list);
             }
-            return new LobbyPlan(bounds, triggers, models, points, zones, lights, texts, seats);
+            var ranks = new HashMap<Point, Integer>();
+            for (var e : list(json, "archive_ranks")) {
+                var o = object(e, "archive_ranks");
+                ranks.put(point(o.get("point"), "point"), integer(o.get("rank"), "rank"));
+            }
+            return new LobbyPlan(bounds, triggers, models, points, zones, lights, texts, seats, ranks);
         } catch (Malformed | RuntimeException e) {
             throw broken(e);
         }

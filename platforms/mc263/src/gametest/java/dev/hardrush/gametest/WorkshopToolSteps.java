@@ -264,6 +264,32 @@ final class WorkshopToolSteps {
                     checkNot(test, s.volume.entityTags().stream().anyMatch(t -> t.startsWith(MarkerTags.MATERIAL)), "…and drops it again: " + s.volume.entityTags());
                     emptyBoxIsReportedAtItsMarker(test, f);
                     f.a.player.getInventory().setItem(0, ItemStack.EMPTY);
+                    // Design 4.6: sneaking turns an archive stand's rank, skipping the ranks the draft's other stands hold.
+                    var archive = new ArrayList<ArmorStand>();
+                    for (int dx : new int[] {-2, 0, 2})
+                        archive.add(MarkerStands.spawn(draft(f, "draft1"), MarkerSpec.simple(LobbyFunction.ARCHIVE_SLOT, Binding.POINT),
+                                SITE.getX() + dx + .5, SITE.getY() + 1, SITE.getZ() + 1.5, 180));
+                    var west = archive.get(0);
+                    var middle = archive.get(1);
+                    f.a.player.setShiftKeyDown(true);
+                    interact(f, west);
+                    check(test, west.entityTags().contains("hardrush.rank.1"), "The first sneak-click gives the first place: " + west.entityTags());
+                    check(test, "【档案展位】第 1 名".equals(west.getCustomName().getString()) && west.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).is(Items.GOLD_BLOCK),
+                            "…which its name and gold head show: " + west.getCustomName().getString());
+                    interact(f, middle);
+                    check(test, middle.entityTags().contains("hardrush.rank.2"), "The first place is taken, so the next stand gets the second: " + middle.entityTags());
+                    interact(f, west);
+                    check(test, west.entityTags().contains("hardrush.rank.3") && west.entityTags().stream().filter(t -> t.startsWith(MarkerTags.RANK)).count() == 1,
+                            "Turning on skips the taken second place: " + west.entityTags());
+                    f.a.player.setShiftKeyDown(false);
+                    interact(f, west);
+                    check(test, west.entityTags().contains("hardrush.rank.3"), "A plain click only describes the stand");
+                    var plan = MarkerScan.preview(draft(f, "draft1"), new Box(cell(SITE.offset(-8, -8, -8)), cell(SITE.offset(8, 8, 8))), 256).plan();
+                    test.assertValueEqual(plan.archiveRanks().size(), 2, "The scan reads both ranks");
+                    var order = plan.archiveStands().stream().map(p -> p.x()).toList();
+                    test.assertValueEqual(order, List.of(SITE.getX() + 2.5, SITE.getX() + .5, SITE.getX() - 1.5),
+                            "The unranked stand fills the free first place, the ranked ones keep theirs");
+                    archive.forEach(Entity::discard);
                     // Issue #162: the wand binds a block as a flood zone of any function that takes zones.
                     f.a.player.getInventory().setSelectedSlot(Toolkit.WAND_SLOT);
                     useOn(f, SITE.offset(-2, 0, -2));
