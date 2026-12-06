@@ -15,6 +15,7 @@ import dev.hardrush.notice.Notices;
 import dev.hardrush.notice.StatusBars;
 import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.player.ProfileLookup;
 import dev.hardrush.world.LobbyDimension;
 import dev.hardrush.world.LobbyWorld;
 import java.io.IOException;
@@ -583,7 +584,7 @@ public final class Workshop {
             LOGGER.info("{} 把草稿 {} 从「{}」改名为「{}」", actor.getScoreboardName(), id, draft.name(), name);
         }
         if (last != null) StatusBars.hideEverywhere(server, last.bar);
-        publishes.put(id, new PublishJob(named, actor.getUUID(), level, HardRushProperties.lobbyMaxSize(), packs(), io, CreditLookup.of(server)));
+        publishes.put(id, new PublishJob(named, actor.getUUID(), level, HardRushProperties.lobbyMaxSize(), packs(), io, ProfileLookup.of(server)));
         LOGGER.info("{} 开始发布草稿 {}", actor.getScoreboardName(), id);
         return Optional.empty();
     }
