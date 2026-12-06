@@ -478,8 +478,9 @@ public final class Workshop {
     }
 
     /**
-     * Removes every loaded non-player entity inside the build range that installing would drop anyway (design 19.1):
-     * saves bring their animals and mobs. What {@link #keptByClearMobs} names stays. Returns how many went.
+     * Removes every loaded non-player entity inside the build range but the decorations (design 19.1): saves bring
+     * their animals and mobs, and dropped items and the like. Mobs go too, though a pack carries them: the button is for
+     * clearing them. What {@link #keptByClearMobs} names stays. Returns how many went.
      */
     public Optional<String> clearMobs(ServerPlayer player, java.util.function.IntConsumer removedCount) {
         var draft = buildingIn(player).orElse(null);
@@ -497,7 +498,7 @@ public final class Workshop {
         return Optional.empty();
     }
     /**
-     * What a draft keeps when its mobs are cleared: whatever a pack can carry ({@code TileSanitizer.PACKABLE_ENTITIES}),
+     * What a draft keeps when its mobs are cleared: the decorations a pack carries ({@code TileSanitizer.DECORATIONS}),
      * and leash knots besides (issue #168). A pack holds no knot, since vanilla never saves one ({@code EntityTypes.LEASH_KNOT}
      * is noSave), and installing ties a boat to its fence again from the boat's own {@code leash}. A draft's knot is
      * alive though: with it gone, the boat's next {@code Leashable.tickLeash} finds its holder removed and drops the
@@ -505,7 +506,7 @@ public final class Workshop {
      */
     private static boolean keptByClearMobs(net.minecraft.world.entity.Entity entity) {
         return entity.getType() == net.minecraft.world.entity.EntityTypes.LEASH_KNOT
-                || dev.hardrush.lobby.pack.TileSanitizer.PACKABLE_ENTITIES.contains(
+                || dev.hardrush.lobby.pack.TileSanitizer.DECORATIONS.contains(
                         net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString());
     }
     private static List<net.minecraft.world.entity.Entity> toList(Iterable<net.minecraft.world.entity.Entity> entities) {

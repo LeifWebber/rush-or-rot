@@ -34,4 +34,10 @@ public abstract class ProtectionLivingMixin {
     private void collision(Entity other, CallbackInfo ci) {
         if (ProtectionRuntime.protectedEntity((Entity)(Object)this) || ProtectionRuntime.protectedEntity(other)) ci.cancel();
     }
+    /** The camp's beds are seats for players ({@code SeatAccess}); a villager from the pack does not lie down in one. */
+    @Inject(method="startSleeping", at=@At("HEAD"), cancellable=true)
+    private void sleep(net.minecraft.core.BlockPos bed, CallbackInfoReturnable<Boolean> ci) {
+        var self = (LivingEntity)(Object)this;
+        if (!(self instanceof net.minecraft.world.entity.player.Player) && ProtectionRuntime.protectedEntity(self)) ci.setReturnValue(false);
+    }
 }
