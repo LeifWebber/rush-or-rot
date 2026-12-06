@@ -164,7 +164,7 @@ public final class LobbyRoleModels {
 
     private static final List<LobbyFunction> NATIVE_MODELS = List.of(LobbyFunction.ROLE_ZOMBIE, LobbyFunction.ROLE_SKELETON,
             LobbyFunction.MERCHANT);
-    private static final String CREEPER_TEAM_PREFIX = "hardrush_creeper_booth_";
+    static final String CREEPER_TEAM_PREFIX = "hardrush_creeper_booth_";
     private static final int BUNDLE_LIMIT = 4000;
     /**
      * The chains wrap the creeper's own body ({@code CreeperModel}: 8 x 12 x 4 pixels between its legs and head), so
@@ -263,12 +263,37 @@ public final class LobbyRoleModels {
             for (var function : NATIVE_MODELS) for (var placed : plan.models(function)) display.add(nativeModel(observer, function, placed.point()));
             for (var point : points) display.add(nativeModel(observer, LobbyFunction.ROLE_CREEPER, point));
             displays.put(observer.getUUID(), display);
-            for (var model : display.models.values()) {
-                name(model, open, display.creeper);
-                spawn(model.mob, display.connection::send);
-            }
+            for (var model : display.models.values()) name(model, open, display.creeper);
+            spawnModels(display, display.connection::send);
             dress(display, CreeperState.NATIVE, now, display.connection::send);
         }
+    }
+
+    /**
+     * The packets that bring a client that has only the server's own state to what {@code observer}'s client is shown
+     * of the courtyard models right now, none of which the world holds: every model, chain, lock and falling piece this
+     * exact connection shows, as it shows them now, then the gold team of paid booths. Empty while this connection shows
+     * none ({@link #current}). Server thread; it only reads, and sends nothing.
+     */
+    public List<Packet<?>> restatement(ServerPlayer observer) {
+        var display = current(observer);
+        if (display == null) return List.of();
+        var packets = new ArrayList<Packet<?>>();
+        spawnModels(display, packets::add);
+        // Each piece's data is its current pose; the creepers' data their current glow, charge and swell.
+        spawnLinks(display, packets::add);
+        display.fallen.forEach(piece -> spawn(piece, packets::add));
+        // After the creepers, as live: a client finds an entity's team by its UUID when it draws it, in either order.
+        if (display.goldTeam != null) packets.add(ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(display.goldTeam, true));
+        return packets;
+    }
+
+    private static void spawnModels(Viewer display, Consumer<Packet<? super ClientGamePacketListener>> send) {
+        for (var model : display.models.values()) spawn(model.mob, send);
+    }
+
+    private static void spawnLinks(Viewer display, Consumer<Packet<? super ClientGamePacketListener>> send) {
+        display.links().forEach(link -> spawn(link.display, send));
     }
 
     /** The booth keeps its creeper through every state; only the chains, the gold glow and the charge around it change. */
@@ -310,7 +335,7 @@ public final class LobbyRoleModels {
             // A spent ticket chains the creeper again at once; only the unlock is animated.
             for (var model : creepers) display.shackles.add(new Shackles(model, shackle(display.owner, model.point),
                     nextStruggle(display.owner, now)));
-            display.links().forEach(link -> spawn(link.display, send));
+            spawnLinks(display, send);
         }
         for (var model : creepers) {
             model.mob.setGlowingTag(state.paid());
