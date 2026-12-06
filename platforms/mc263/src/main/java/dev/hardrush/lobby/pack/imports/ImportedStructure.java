@@ -1,7 +1,9 @@
 package dev.hardrush.lobby.pack.imports;
 
 import dev.hardrush.lobby.pack.PackException;
+import dev.hardrush.lobby.pack.PackTiles;
 import dev.hardrush.lobby.pack.TileKey;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.nbt.CompoundTag;
@@ -16,6 +18,20 @@ public record ImportedStructure(int dataVersion, int sizeX, int sizeY, int sizeZ
     public ImportedStructure {
         tiles = Map.copyOf(tiles);
         notes = List.copyOf(notes);
+    }
+
+    /**
+     * {@link #placedAt}, each tile then upgraded to this game's data version ({@link PackTiles#upgrade}) and its entities
+     * settled ({@link FileEntities#settle}): what the sanitizer gets, in {@link TileKey#ORDER}.
+     */
+    public List<Map.Entry<TileKey, CompoundTag>> upgradedAt(int originX, int originY, int originZ) {
+        var out = new ArrayList<Map.Entry<TileKey, CompoundTag>>();
+        for (var entry : placedAt(originX, originY, originZ).entrySet()) {
+            var tile = PackTiles.upgrade(entry.getValue(), dataVersion);
+            FileEntities.settle(tile);
+            out.add(Map.entry(entry.getKey(), tile));
+        }
+        return out;
     }
 
     /**

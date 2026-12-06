@@ -135,9 +135,7 @@ final class DraftImport {
                 if (outside.isPresent()) throw new PackException(mistake + outside.get());
             }
             var at = origin.apply(structure);
-            var placed = structure.placedAt(at.x(), at.y(), at.z());
-            var tiles = new ArrayList<Map.Entry<TileKey, CompoundTag>>();
-            for (var entry : placed.entrySet()) tiles.add(Map.entry(entry.getKey(), PackTiles.upgrade(entry.getValue(), structure.dataVersion())));
+            var tiles = structure.upgradedAt(at.x(), at.y(), at.z());
             // After the DataFixer, before anything is placed: what vanilla would quietly turn into air.
             var unknown = PaletteCheck.unknownStates(tiles.stream().map(Map.Entry::getValue).toList());
             // The building's entities (issue 166) enter the world only through the sanitizer, as a pack's do.

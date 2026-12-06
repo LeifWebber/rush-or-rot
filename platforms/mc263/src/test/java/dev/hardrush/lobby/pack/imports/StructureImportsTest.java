@@ -137,11 +137,14 @@ class StructureImportsTest {
      * Every entity of the tiles keyed by its {@code id} and first plain tag (each sample names them apart), at world
      * position = tile origin + entry. Checks the entry is as {@code PackCapture} writes one: inside its tile, its data's
      * {@code Pos} (riders' too) and {@code block_pos} the entry's, no {@code UUID}. The returned data has its leash cells
-     * made world ones and its {@code Pos} removed.
+     * made world ones and its {@code Pos} removed. Read as the sanitizer gets them ({@link FileEntities#settle}), short
+     * of the DataFixer, which leaves current data as it is.
      */
     static Map<String, Placed> entities(Map<TileKey, CompoundTag> tiles) {
         var out = new TreeMap<String, Placed>();
-        tiles.forEach((key, tile) -> {
+        tiles.forEach((key, original) -> {
+            var tile = original.copy();
+            FileEntities.settle(tile);
             for (var tag : tile.getListOrEmpty("entities")) {
                 var entry = (CompoundTag) tag;
                 var pos = entry.getListOrEmpty("pos");
@@ -215,7 +218,8 @@ class StructureImportsTest {
         list.add(templateEntity(1.5, 1, 1.5, 1, 1, 1, cushion));
         var painting = entity("painting", 100.5, 65.5, 201.0625, "painting");
         painting.putIntArray("block_pos", new int[] {100, 66, 201});
-        list.add(templateEntity(.5, 1.5, 1.0625, 0, 1, 1, painting));
+        // As StructureTemplate.fillEntityList writes it: the entry's blockPos is the block it hangs from.
+        list.add(templateEntity(.5, 1.5, 1.0625, 0, 2, 1, painting));
         var boat = entity("minecraft:oak_boat", 100.5, 65, 202.5, "boat");
         boat.putIntArray("leash", new int[] {102, 66, 202});
         var rider = entity("minecraft:armor_stand", 100.5, 65.6, 202.5, "hardrush.marker", "hardrush.fn.rules", "rider");
@@ -256,12 +260,13 @@ class StructureImportsTest {
     }
 
     /**
-     * A v2 schematic as WorldEdit writes one (Offset −5, 7, 9 is its minimum corner in the world, entity positions are
-     * the world's), and one entity as the specification has it, relative to the schematic.
+     * A v2 schematic as WorldEdit writes one: {@code WEOffsetX/Y/Z} in its {@code Metadata}, Offset (−5, 7, 9) its
+     * minimum corner in the world, every entity position the world's. Read as such, the whole file at once.
      */
     @Test
-    void spongeV2Entities() throws Exception {
+    void spongeV2WorldEditEntities() throws Exception {
         var sample = SampleFiles.schemV2();
+        worldEdit(sample.tag());
         var list = new ListTag();
         var cushion = spongeV2Entity(entity("minecraft:cushion", -3.5, 8, 9.5, "hardrush.fn.assembly", "cushion"));
         cushion.putIntArray("block_pos", new int[] {-4, 8, 9});
@@ -272,11 +277,12 @@ class StructureImportsTest {
         var boat = spongeV2Entity(entity("minecraft:oak_boat", -4.5, 7, 10.5, "boat"));
         boat.putIntArray("leash", new int[] {-2, 7, 11});
         list.add(boat);
-        list.add(spongeV2Entity(entity("minecraft:armor_stand", 2.5, 0, 1.5, "relative")));
+        // Would read as inside the schematic as it stands, too: a per-entity guess could take it either way.
+        list.add(spongeV2Entity(entity("minecraft:armor_stand", -2.5, 7, 10.5, "stand")));
         list.add(spongeV2Entity(entity("minecraft:armor_stand", 50, 0, 0, "outside")));
         sample.tag().put("Entities", list);
 
-        var result = convert("entities-v2.schem", sample);
+        var result = convert("entities-we.schem", sample);
         assertConverted(sample, result);
         assertEquals(List.of(DROPPED_ONE), result.notes());
         var entities = entities(result.tiles());
@@ -286,7 +292,42 @@ class StructureImportsTest {
         assertPlaced(entities, "minecraft:painting/painting", 3.5, 1.5, 2.0625, new Cell(3, 1, 2));
         assertPlaced(entities, "minecraft:oak_boat/boat", .5, 0, 1.5, new Cell(0, 0, 1));
         assertArrayEquals(new int[] {3, 0, 2}, entities.get("minecraft:oak_boat/boat").nbt().getIntArray("leash").orElseThrow());
-        assertPlaced(entities, "minecraft:armor_stand/relative", 2.5, 0, 1.5, new Cell(2, 0, 1));
+        assertPlaced(entities, "minecraft:armor_stand/stand", 2.5, 0, 1.5, new Cell(2, 0, 1));
+    }
+
+    /**
+     * A v2 schematic as the specification has it (no WorldEdit metadata): every entity {@code Pos} relative to the
+     * schematic, the offset not applied, even where subtracting it would land inside too.
+     */
+    @Test
+    void spongeV2SpecificationEntities() throws Exception {
+        var sample = SampleFiles.schemV2();
+        sample.tag().putIntArray("Offset", new int[] {-1, 0, 0});
+        var list = new ListTag();
+        list.add(spongeV2Entity(entity("minecraft:armor_stand", .5, 0, .5, "first")));
+        list.add(spongeV2Entity(entity("minecraft:armor_stand", 2.5, 1, 1.5, "second")));
+        var boat = spongeV2Entity(entity("minecraft:oak_boat", 1.5, 0, 2.5, "boat"));
+        boat.putIntArray("leash", new int[] {3, 0, 2});
+        list.add(boat);
+        sample.tag().put("Entities", list);
+
+        var result = convert("entities-spec.schem", sample);
+        assertConverted(sample, result);
+        var entities = entities(result.tiles());
+        assertEquals(3, entities.size(), entities.keySet().toString());
+        assertPlaced(entities, "minecraft:armor_stand/first", .5, 0, .5, new Cell(0, 0, 0));
+        assertPlaced(entities, "minecraft:armor_stand/second", 2.5, 1, 1.5, new Cell(2, 1, 1));
+        assertPlaced(entities, "minecraft:oak_boat/boat", 1.5, 0, 2.5, new Cell(1, 0, 2));
+        assertArrayEquals(new int[] {3, 0, 2}, entities.get("minecraft:oak_boat/boat").nbt().getIntArray("leash").orElseThrow());
+    }
+
+    /** What {@code SpongeSchematicV2Writer} adds: the clipboard origin's offset from the minimum, in {@code Metadata}. */
+    private static void worldEdit(CompoundTag root) {
+        var metadata = new CompoundTag();
+        metadata.putInt("WEOffsetX", 0);
+        metadata.putInt("WEOffsetY", -1);
+        metadata.putInt("WEOffsetZ", 2);
+        root.put("Metadata", metadata);
     }
 
     /** v2 flattens the data beside {@code Id} and {@code Pos}. */
@@ -378,6 +419,7 @@ class StructureImportsTest {
     @Test
     void placedAtMovesEntitiesAcrossTiles() throws Exception {
         var sample = SampleFiles.schemV2();
+        worldEdit(sample.tag());
         var list = new ListTag();
         var painting = spongeV2Entity(entity("minecraft:painting", -1.5, 8.5, 11.0625, "painting"));
         painting.putIntArray("block_pos", new int[] {-2, 8, 11});
@@ -408,9 +450,198 @@ class StructureImportsTest {
     void entityRemarksCountWhatTheSanitizerDropped() {
         var before = Map.of("minecraft:cushion", 2, "minecraft:villager", 1, "minecraft:zombie", 3);
         var after = Map.of("minecraft:cushion", 2);
-        assertEquals(List.of("保留了 2 个实体", "大厅包不收的实体已丢弃：minecraft:villager ×1、minecraft:zombie ×3"), FileEntities.remarks(before, after));
+        assertEquals(List.of("保留了 2 个实体", "大厅包不收的实体已丢弃：minecraft:zombie ×3、minecraft:villager ×1"), FileEntities.remarks(before, after));
         assertEquals(List.of("保留了 1 个实体"), FileEntities.remarks(Map.of("minecraft:oak_boat", 1), Map.of("minecraft:oak_boat", 1)));
         assertEquals(List.of(), FileEntities.remarks(Map.of(), Map.of()));
+    }
+
+    /** A bare vanilla template: 3×3×3, one stone, {@code entities} as given, at {@code dataVersion}. */
+    private static CompoundTag template(int dataVersion, ListTag entities) {
+        var palette = new ListTag();
+        var stone = new CompoundTag();
+        stone.putString("Name", "minecraft:stone");
+        palette.add(stone);
+        var block = new CompoundTag();
+        block.put("pos", intList(0, 0, 0));
+        block.putInt("state", 0);
+        var blocks = new ListTag();
+        blocks.add(block);
+        var root = new CompoundTag();
+        root.put("size", intList(3, 3, 3));
+        root.put("palette", palette);
+        root.put("blocks", blocks);
+        root.put("entities", entities);
+        root.putInt("DataVersion", dataVersion);
+        return root;
+    }
+
+    private ImportedStructure convertTemplate(String name, int dataVersion, ListTag entities) throws Exception {
+        return StructureImports.read(SampleFiles.write(dir, name, template(dataVersion, entities)), LIMITS);
+    }
+
+    private static int entityCount(Map<TileKey, CompoundTag> tiles) {
+        return FileEntities.census(tiles.values()).values().stream().mapToInt(Integer::intValue).sum();
+    }
+
+    /** A chain of {@code riders} armor stands riding {@code root}, each on the one before. */
+    private static CompoundTag withRiders(CompoundTag root, int riders) {
+        var vehicle = root;
+        for (int i = 0; i < riders; i++) {
+            var rider = new CompoundTag();
+            rider.putString("id", "minecraft:armor_stand");
+            var list = new ListTag();
+            list.add(rider);
+            vehicle.put("Passengers", list);
+            vehicle = rider;
+        }
+        return root;
+    }
+
+    /**
+     * The conversion copies at most {@link FileEntities#MAX_NODES} entities, riders counted, and stops before the rest,
+     * a rider tree cut where the budget ends; what it left is noted.
+     */
+    @Test
+    void entitiesPastTheBudgetAreNotCopied() throws Exception {
+        var list = new ListTag();
+        for (int i = 0; i < FileEntities.MAX_NODES - 2; i++) list.add(templateEntity(.5, 0, .5, 0, 0, 0, entity("minecraft:armor_stand", .5, 0, .5)));
+        // Root and first rider fit; the second rider goes, with the two riding it.
+        list.add(templateEntity(.5, 0, .5, 0, 0, 0, withRiders(entity("minecraft:oak_boat", .5, 0, .5), 4)));
+        for (int i = 0; i < 5; i++) list.add(templateEntity(.5, 0, .5, 0, 0, 0, entity("minecraft:armor_stand", .5, 0, .5)));
+        var result = convertTemplate("crowd.nbt", SampleFiles.DATA_VERSION, list);
+        assertEquals(FileEntities.MAX_NODES, entityCount(result.tiles()));
+        assertEquals(List.of("实体超出数量上限（" + FileEntities.MAX_NODES + " 个），已丢弃 8 个"), result.notes());
+    }
+
+    /** Riders stacked higher than the sanitizer keeps are not copied either; the count includes what rode them. */
+    @Test
+    void ridersStackedTooHighAreNotCopied() throws Exception {
+        var list = new ListTag();
+        list.add(templateEntity(.5, 0, .5, 0, 0, 0, withRiders(entity("minecraft:oak_boat", .5, 0, .5), FileEntities.MAX_DEPTH + 2)));
+        var result = convertTemplate("tower.nbt", SampleFiles.DATA_VERSION, list);
+        assertEquals(FileEntities.MAX_DEPTH + 1, entityCount(result.tiles()));
+        assertEquals(List.of("叠得超过 " + FileEntities.MAX_DEPTH + " 层的乘客已丢弃 2 个"), result.notes());
+    }
+
+    /**
+     * A two-high painting saved from the world with the template's corner at (100, 64, 200): it hangs from (1, 1, 1), its
+     * centre is a block higher. The entry's {@code blockPos} says where it hangs, so it does even when its data has no
+     * {@code Pos} to work the cell out from.
+     */
+    @Test
+    void aTallPaintingHangsWhereTheTemplateSays() throws Exception {
+        var list = new ListTag();
+        var tall = entity("minecraft:painting", 101.5, 66, 201.03125, "tall");
+        tall.putIntArray("block_pos", new int[] {101, 65, 201});
+        list.add(templateEntity(1.5, 2, 1.03125, 1, 1, 1, tall));
+        var bare = entity("minecraft:painting", 0, 0, 0, "bare");
+        bare.remove("Pos");
+        bare.putIntArray("block_pos", new int[] {101, 65, 201});
+        list.add(templateEntity(1.5, 2, 1.03125, 1, 1, 1, bare));
+        // A blockPos outside the template is no help: the cell comes from the data as before.
+        var stray = entity("minecraft:painting", 101.5, 66, 200.03125, "stray");
+        stray.putIntArray("block_pos", new int[] {101, 65, 200});
+        list.add(templateEntity(1.5, 2, .03125, 1, 9, 0, stray));
+        var entities = entities(convertTemplate("paintings.nbt", SampleFiles.DATA_VERSION, list).tiles());
+        assertPlaced(entities, "minecraft:painting/tall", 1.5, 2, 1.03125, new Cell(1, 1, 1));
+        assertPlaced(entities, "minecraft:painting/bare", 1.5, 2, 1.03125, new Cell(1, 1, 1));
+        assertPlaced(entities, "minecraft:painting/stray", 1.5, 2, .03125, new Cell(1, 1, 0));
+    }
+
+    /**
+     * A leash whose shift leaves the int range goes rather than wrapping around onto a cell of the building; a {@code Pos}
+     * that is no number gives no shift, so the leash goes too while the entity stays at its entry.
+     */
+    @Test
+    void leashesShiftedPastTheIntRangeGo() throws Exception {
+        var list = new ListTag();
+        // x: Integer.MIN_VALUE shifted by 2 − 2³¹ would wrap to 2, inside the template.
+        var wrapped = entity("minecraft:oak_boat", 1.5 + (Integer.MAX_VALUE - 1), 1, 1.5, "wrapped");
+        wrapped.putIntArray("leash", new int[] {Integer.MIN_VALUE, 1, 1});
+        list.add(templateEntity(1.5, 1, 1.5, 1, 1, 1, wrapped));
+        var nan = entity("minecraft:oak_boat", Double.NaN, 1, 1.5, "nan");
+        nan.putIntArray("leash", new int[] {2, 1, 1});
+        list.add(templateEntity(.5, 1, .5, 0, 1, 0, nan));
+        var far = entity("minecraft:oak_boat", 1.5, 1, 1.5, "far");
+        far.putIntArray("leash", new int[] {Integer.MAX_VALUE, 1, 1});
+        list.add(templateEntity(1.5, 1, 1.5, 1, 1, 1, far));
+        var entities = entities(convertTemplate("leashes.nbt", SampleFiles.DATA_VERSION, list).tiles());
+        assertEquals(3, entities.size(), entities.keySet().toString());
+        for (var name : List.of("minecraft:oak_boat/wrapped", "minecraft:oak_boat/nan", "minecraft:oak_boat/far"))
+            assertFalse(entities.get(name).nbt().contains("leash"), name);
+        assertPlaced(entities, "minecraft:oak_boat/nan", .5, 1, .5, new Cell(0, 1, 0));
+    }
+
+    /**
+     * An entity of a template from before 1.11 (data version 510): its id is {@code ArmorStand}, which the DataFixer
+     * maps only spelled that way. Upgraded, it and its rider come out under their current ids, and the bindings come off
+     * both while other tags stay.
+     */
+    @Test
+    void oldEntityIdsUpgradeBeforeTheyAreNamespaced() throws Exception {
+        var stand = entity("ArmorStand", 100.5, 64, 200.5, "hardrush.fn.rules", "stand");
+        var rider = entity("ArmorStand", 100.5, 64, 200.5, "hardrush.marker", "rider");
+        var riders = new ListTag();
+        riders.add(rider);
+        stand.put("Passengers", riders);
+        var list = new ListTag();
+        list.add(templateEntity(.5, 0, .5, 0, 0, 0, stand));
+        var tiles = convertTemplate("old.nbt", 510, list).upgradedAt(0, 0, 0);
+        var nbt = onlyEntity(tiles);
+        assertEquals("minecraft:armor_stand", nbt.getStringOr("id", ""));
+        assertEquals(List.of("stand"), tagList(nbt));
+        var upgradedRider = nbt.getListOrEmpty("Passengers").getCompoundOrEmpty(0);
+        assertEquals("minecraft:armor_stand", upgradedRider.getStringOr("id", ""));
+        assertEquals(List.of("rider"), tagList(upgradedRider));
+    }
+
+    /**
+     * Before 1.9 (data version 135) an entity named its vehicle in {@code Riding}; the DataFixer turns that around into a
+     * vehicle with riders. Bindings come off the tree as it comes out, the former vehicle's included.
+     */
+    @Test
+    void oldRidingBecomesRidersWithoutBindings() throws Exception {
+        var top = entity("ArmorStand", 100.5, 64, 200.5, "hardrush.fn.status", "top");
+        var bottom = entity("Pig", 100.5, 64, 200.5, "hardrush.fn.assembly", "bottom");
+        top.put("Riding", bottom);
+        var list = new ListTag();
+        list.add(templateEntity(.5, 0, .5, 0, 0, 0, top));
+        var tiles = convertTemplate("riding.nbt", 100, list).upgradedAt(0, 0, 0);
+        var vehicle = onlyEntity(tiles);
+        assertEquals("minecraft:pig", vehicle.getStringOr("id", ""));
+        assertEquals(List.of("bottom"), tagList(vehicle));
+        assertFalse(vehicle.contains("Riding"));
+        var passenger = vehicle.getListOrEmpty("Passengers").getCompoundOrEmpty(0);
+        assertEquals("minecraft:armor_stand", passenger.getStringOr("id", ""));
+        assertEquals(List.of("top"), tagList(passenger));
+        assertFalse(passenger.contains("Riding"));
+    }
+
+    private static CompoundTag onlyEntity(List<Map.Entry<TileKey, CompoundTag>> tiles) {
+        var all = new ArrayList<CompoundTag>();
+        for (var tile : tiles) for (var e : tile.getValue().getListOrEmpty("entities")) all.add(((CompoundTag) e).getCompoundOrEmpty("nbt"));
+        assertEquals(1, all.size(), all.toString());
+        return all.getFirst();
+    }
+
+    private static List<String> tagList(CompoundTag nbt) {
+        return nbt.getListOrEmpty("Tags").stream().map(t -> t.asString().orElse("")).toList();
+    }
+
+    /** The notice names at most a few kinds, most dropped first, printable and cut short; the rest are summed up. */
+    @Test
+    void entityRemarksStayShortWhateverTheFileNames() {
+        var before = new TreeMap<String, Integer>();
+        for (int i = 0; i < 10; i++) before.put("mod:kind" + i, i + 1);
+        var longId = "evil:\u0007" + "x".repeat(100) + "\n";
+        before.put(longId, 20);
+        var lines = FileEntities.remarks(before, Map.of());
+        assertEquals(2, lines.size(), lines.toString());
+        var line = lines.get(1);
+        assertTrue(line.startsWith("大厅包不收的实体已丢弃：evil:" + "x".repeat(FileEntities.SHOWN_ID_LENGTH - 5) + "… ×20、mod:kind9 ×10、"), line);
+        assertFalse(line.contains("\u0007") || line.contains("\n"), line);
+        // Eight named (the long one and kinds 9 to 3), kinds 2, 1 and 0 summed up: 3 + 2 + 1.
+        assertTrue(line.endsWith("mod:kind3 ×4，另有 3 种共 6 个"), line);
     }
 
     @Test

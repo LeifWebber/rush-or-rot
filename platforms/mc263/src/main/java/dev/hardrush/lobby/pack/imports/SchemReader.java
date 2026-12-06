@@ -74,7 +74,7 @@ final class SchemReader {
         }
 
         var entities = new FileEntities(assembler, w, h, l);
-        var offset = root.getIntArray("Offset").filter(o -> o.length == 3).orElse(new int[3]);
+        var offset = !v3 && worldEdit(root) ? root.getIntArray("Offset").filter(o -> o.length == 3).orElse(new int[3]) : new int[3];
         for (var tag : root.getListOrEmpty("Entities")) {
             if (!(tag instanceof CompoundTag entity)) { entities.drop(); continue; }
             readEntity(entity, v3, offset, entities);
@@ -86,28 +86,32 @@ final class SchemReader {
     }
 
     /**
+     * Whether a v2 file was written by WorldEdit, which alone stores {@code WEOffsetX/Y/Z} in its {@code Metadata}
+     * ({@code SpongeSchematicV2Writer}). Its entity positions differ from the specification's, so the whole file is
+     * read one way or the other, never entity by entity.
+     */
+    private static boolean worldEdit(CompoundTag root) {
+        var metadata = root.getCompoundOrEmpty("Metadata");
+        return metadata.getInt("WEOffsetX").isPresent() && metadata.getInt("WEOffsetY").isPresent() && metadata.getInt("WEOffsetZ").isPresent();
+    }
+
+    /**
      * An entity object: {@code Id} and {@code Pos} (doubles), its data flattened beside them (v2) or under {@code Data}
      * (v3). Both specifications put {@code Pos} relative to the schematic's {@code [0, 0, 0]}, without the offset;
-     * WorldEdit, which writes most files, keeps that for v3 but writes v2's as the world position it copied from, whose
-     * minimum corner it stores as {@code Offset} ({@code WriterUtil.encodeEntity} with {@code positionIsRelative} false;
-     * its v2 reader takes the position as is, in a clipboard whose minimum is {@code Offset}). So a v2 position is
-     * taken relative to {@code Offset}, and as the specification says only when that falls outside the schematic and
-     * the bare one does not.
+     * WorldEdit keeps that for v3 but writes v2's as the world position it copied from ({@code WriterUtil.encodeEntity}
+     * with {@code positionIsRelative} false), whose minimum corner it stores as {@code Offset}. {@code offset}: what to
+     * subtract, that corner for a WorldEdit v2 file ({@link #worldEdit}), zero for any other.
      */
     private static void readEntity(CompoundTag entity, boolean v3, int[] offset, FileEntities entities) {
         var pos = entity.getListOrEmpty("Pos");
         var id = entity.getStringOr("Id", "");
         if (pos.size() != 3 || id.isEmpty()) { entities.drop(); return; }
-        double x = pos.getDoubleOr(0, Double.NaN), y = pos.getDoubleOr(1, Double.NaN), z = pos.getDoubleOr(2, Double.NaN);
-        CompoundTag nbt;
-        if (v3) nbt = entity.getCompoundOrEmpty("Data").copy();
-        else {
-            nbt = entity.copy();
-            nbt.remove("Id");
-            if (entities.inside(x - offset[0], y - offset[1], z - offset[2]) || !entities.inside(x, y, z)) {
-                x -= offset[0]; y -= offset[1]; z -= offset[2];
-            }
-        }
+        // Doubles minus ints: no wrap-around, and NaN or infinity stays outside the building.
+        double x = pos.getDoubleOr(0, Double.NaN) - offset[0], y = pos.getDoubleOr(1, Double.NaN) - offset[1], z = pos.getDoubleOr(2, Double.NaN) - offset[2];
+        // A view sharing the file's tags, not a copy: FileEntities copies what it keeps, within its limits.
+        var source = v3 ? entity.getCompoundOrEmpty("Data") : entity;
+        var nbt = new CompoundTag();
+        for (var key : source.keySet()) if (v3 || !key.equals("Id")) nbt.put(key, source.get(key));
         nbt.putString("id", id);
         entities.add(x, y, z, nbt);
     }

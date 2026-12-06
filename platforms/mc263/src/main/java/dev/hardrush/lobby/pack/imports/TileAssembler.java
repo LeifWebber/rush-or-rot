@@ -104,15 +104,22 @@ final class TileAssembler {
 
     /**
      * Moves a leash tied to a block ({@code Leashable}'s {@code leash} as a cell, an int array) by the given amount, on
-     * the entity and every rider. A leash held by an entity ({@code {UUID}}) is left alone; the sanitizer drops it.
+     * the entity and every rider (old data's {@code Riding} included, which the DataFixer turns into a vehicle). A leash
+     * held by an entity ({@code {UUID}}) is left alone; the sanitizer drops it. One that would leave the int range goes:
+     * wrapped around, it could land on any cell, a fence of the building among them.
      */
-    static void shiftLeash(CompoundTag nbt, int dx, int dy, int dz) {
+    static void shiftLeash(CompoundTag nbt, long dx, long dy, long dz) {
         if (nbt.get("leash") instanceof IntArrayTag leash && leash.size() == 3) {
             var at = leash.getAsIntArray();
-            nbt.putIntArray("leash", new int[] {at[0] + dx, at[1] + dy, at[2] + dz});
+            long x = at[0] + dx, y = at[1] + dy, z = at[2] + dz;
+            if (fits(x) && fits(y) && fits(z)) nbt.putIntArray("leash", new int[] {(int) x, (int) y, (int) z});
+            else nbt.remove("leash");
         }
         for (var rider : nbt.getListOrEmpty("Passengers")) if (rider instanceof CompoundTag r) shiftLeash(r, dx, dy, dz);
+        if (nbt.get("Riding") instanceof CompoundTag mount) shiftLeash(mount, dx, dy, dz);
     }
+
+    private static boolean fits(long v) { return v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE; }
 
     Map<TileKey, CompoundTag> build() {
         var sorted = new TreeMap<TileKey, Tile>(TileKey.ORDER);

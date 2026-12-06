@@ -22,7 +22,7 @@ import net.minecraft.nbt.Tag;
  */
 public final class TileSanitizer {
     /** Whole pack, checked after every tile is sanitized; passengers count as entities. */
-    static final int MAX_BLOCK_ENTITIES = 4096, MAX_ENTITIES = 1024;
+    public static final int MAX_BLOCK_ENTITIES = 4096, MAX_ENTITIES = 1024;
 
     /** Removed from the template, which leaves air when placed in a fresh dimension. */
     static final Set<String> BANNED_BLOCKS = Set.of(
@@ -55,7 +55,7 @@ public final class TileSanitizer {
      * How many riders may stack on a kept entity: a cushion with a mannequin on it is one. Deeper ones go, with
      * whatever rides them.
      */
-    static final int MAX_RIDER_DEPTH = 4;
+    public static final int MAX_RIDER_DEPTH = 4;
     /**
      * Allowed entities that hang on a block ({@code BlockAttachedEntity}): their place is their {@code block_pos}, so
      * they never ride anything. One found among passengers is removed.
