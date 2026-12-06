@@ -93,6 +93,7 @@
       "dev.hardrush.lobby.CampTrophyGameTest",
       "dev.hardrush.lobby.CampHonourGameTest",
       "dev.hardrush.lobby.CampHonourDisplayGameTest",
+      "dev.hardrush.lobby.CampHonourReplayGameTest",
       "dev.hardrush.lobby.CampCeremonyGameTest",
       "dev.hardrush.lobby.WitchGuideGameTest",
       "dev.hardrush.revival.RevivalTotemGameTest",

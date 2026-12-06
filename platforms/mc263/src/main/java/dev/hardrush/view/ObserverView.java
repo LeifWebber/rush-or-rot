@@ -3,6 +3,7 @@ package dev.hardrush.view;
 import dev.hardrush.disguise.MonsterDisguise;
 import dev.hardrush.lobby.CampHonourDisplay;
 import dev.hardrush.monster.MonsterBowDisplay;
+import java.util.List;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -27,5 +28,15 @@ public final class ObserverView {
         // disguised body's packets alone: a disguise is never outlined).
         var disguised = MonsterBowDisplay.rewrite(observer, MonsterDisguise.rewrite(observer, packet));
         return CampHonourDisplay.rewrite(observer, disguised);
+    }
+
+    /**
+     * What {@code observer}'s client is shown beyond any packet of the shared world, as packets that tell a client
+     * that has only the server's own state the same: the camp's packet-only honour teams. A server-side replay's
+     * snapshot rebuilds a client from the server's state alone, each packet passed through {@link #rewrite}, and adds
+     * these after it. Server thread; it only reads, and sends nothing.
+     */
+    public static List<Packet<?>> restatement(ServerPlayer observer) {
+        return CampHonourDisplay.restatement(observer);
     }
 }

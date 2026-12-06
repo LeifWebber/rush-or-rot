@@ -10,6 +10,10 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import net.casual.arcade.events.GlobalEventHandler;
+import net.casual.arcade.events.phase.BuiltInEventPhases;
+import net.casual.arcade.events.threading.ThreadingTarget;
+import net.casual.arcade.replay.events.player.ReplayPlayerRecorderSnapshotEvent;
 import net.casual.arcade.replay.io.ReplayFormat;
 import net.casual.arcade.replay.recorder.ReplayRecorder;
 import net.casual.arcade.replay.recorder.player.ReplayPlayerRecorder;
@@ -29,7 +33,8 @@ import org.slf4j.LoggerFactory;
  * more than that client receives: every new chunk of a Flashback replay opens with a snapshot of the surroundings that
  * the recorder builds itself (the player's rejoin, nearby entities' pairing data), and the replay viewer rebuilds the
  * scene from it whenever the timeline jumps. So every packet a player recorder writes is shown to its player here
- * first, exactly as {@code DisguiseConnectionMixin} shows the live ones (issue #153). The filmed player itself is
+ * first, exactly as {@code DisguiseConnectionMixin} shows the live ones (issue #153), and every snapshot ends with what
+ * its player's client is shown that no packet of the server's own state carries (the camp's honour teams). The filmed player itself is
  * written as its own client shows it, in the skin of its monster form (issue #154). On top of that, and never shown to a
  * client, a player disguised as a monster carries their name above its head in the footage (issue #155). The round's
  * moments are marked on the recordings' timelines ({@link ReplayTimeline}, issue #156).
@@ -50,6 +55,11 @@ public final class ReplayCompat {
     public static void install() {
         // MonsterDisguise isolates its listeners: a recorder that fails here never breaks the refresh that called us.
         MonsterDisguise.onSelfSkinRefreshed(ReplayCompat::refilmSelf);
+        // Arcade's own event, at the end of every snapshot a player recorder takes: its first, when started on a player
+        // already in game, and the one opening each later chunk. Run where the snapshot is taken, so what is recorded
+        // here lands inside it.
+        GlobalEventHandler.Server.register(ReplayPlayerRecorderSnapshotEvent.class, 1000, BuiltInEventPhases.DEFAULT,
+                ThreadingTarget.UseCurrentThread, ReplayCompat::completeSnapshot);
         // Issue #156: the round's moments as markers on the recordings' timelines.
         ReplayTimeline.install();
     }
@@ -73,6 +83,27 @@ public final class ReplayCompat {
         } catch (RuntimeException | LinkageError failure) {
             failed("录像写入的数据包", failure);
             return packet;
+        }
+    }
+
+    /**
+     * Ends a player recorder's snapshot with what its player's client is shown beyond the server's state
+     * ({@link ObserverView#restatement}): the camp's honour teams, which the snapshot's rejoin cannot send, as it lists
+     * the server's own teams only, and whose names the rejoin's team packets lose for this player ({@link #recorded}).
+     * Without this, a viewer jumping into a chunk would see the honoured names in no team at all. Coming last, they also
+     * win over any team the snapshot put the same name in, as a client moves a name to the team it is added to last.
+     * Off the server thread nothing is added: there the camp's bookkeeping is not safe to read.
+     *
+     * <p>Never throws: a failure only leaves the honours out of this snapshot, and is logged.
+     */
+    private static void completeSnapshot(ReplayPlayerRecorderSnapshotEvent event) {
+        try {
+            var recorder = event.getRecorder();
+            var owner = owner(recorder);
+            if (owner == null) return;
+            for (var packet : ObserverView.restatement(owner)) recorder.record(packet);
+        } catch (RuntimeException | LinkageError failure) {
+            failed("录像快照中的营地荣誉队伍", failure);
         }
     }
 
