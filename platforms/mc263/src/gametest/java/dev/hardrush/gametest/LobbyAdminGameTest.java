@@ -344,7 +344,7 @@ public final class LobbyAdminGameTest {
             points.put(LobbyFunction.PODIUM, List.of(podiumAt));
             var changed = new LobbyPlan(bounds, triggers, plan.models(), points, plan.zones(), plan.altarLights(), texts, plan.seats());
             var m = base.manifest();
-            var manifest = new PackManifest(m.format(), "admin-test", PACK_NAME, AUTHORS, 2, m.created(), m.modVersion(), PackTiles.currentDataVersion(), bounds);
+            var manifest = new PackManifest(m.format(), "admin-test", PACK_NAME, AUTHORS, 2, m.created(), m.modVersion(), PackTiles.currentDataVersion(), bounds, m.description());
             pack = LobbyWorld.open(server).storage().packs().resolve(manifest.fileName());
             try {
                 PackFile.write(pack, manifest, changed, PackCapture.captureAll(level, bounds, OptionalInt.empty()));

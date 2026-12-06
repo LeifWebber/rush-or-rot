@@ -38,6 +38,7 @@ public final class LobbyPlanJson {
         var authors = new JsonArray();
         manifest.authors().forEach(authors::add);
         json.add("authors", authors);
+        if (manifest.description() != null) json.addProperty("description", manifest.description());
         json.addProperty("version", manifest.version());
         json.addProperty("created", manifest.created());
         json.addProperty("mod_version", manifest.modVersion());
@@ -90,10 +91,23 @@ public final class LobbyPlanJson {
                     json.has("version") ? integer(json.get("version"), "version") : 0,
                     optionalString(json, "created"), optionalString(json, "mod_version"),
                     json.has("data_version") ? integer(json.get("data_version"), "data_version") : 0,
-                    json.has("bounds") ? box(json.get("bounds"), "bounds") : null);
+                    json.has("bounds") ? box(json.get("bounds"), "bounds") : null, description(json));
         } catch (Malformed | RuntimeException e) {
             throw broken(e);
         }
+    }
+
+    /**
+     * The optional {@code description}; absent or null is none. Its own cap is wider than {@link #MAX_STRING}: anything this
+     * reads is still within twice {@link PackManifest#MAX_DESCRIPTION} chars, and {@link PackManifest#problems} judges the code points.
+     */
+    private static String description(JsonObject json) throws Malformed {
+        if (!json.has("description") || json.get("description").isJsonNull()) return null;
+        var element = json.get("description");
+        if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) throw new Malformed("description 应当是字符串");
+        var s = element.getAsString();
+        if (s.length() > 2 * PackManifest.MAX_DESCRIPTION) throw new Malformed("description 太长");
+        return s;
     }
 
     /** The plan of an already accepted manifest; {@code bounds} lives in the header, not in {@code plan}. */

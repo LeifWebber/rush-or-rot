@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class PackFormatTest {
     static final Box BOUNDS = new Box(new Cell(-24, 63, -16), new Cell(39, 70, 31));
     static PackManifest manifest(int format, String id, String name, List<String> authors, int version, int dataVersion, Box bounds) {
-        return new PackManifest(format, id, name, authors, version, "2026-11-13T08:00:00Z", "1.0.0", dataVersion, bounds);
+        return new PackManifest(format, id, name, authors, version, "2026-11-13T08:00:00Z", "1.0.0", dataVersion, bounds, null);
     }
 
     @Test void validManifest() {
@@ -29,6 +29,17 @@ class PackFormatTest {
         assertEquals(1, manifest(1, "a", "n", List.of(), 1, 0, BOUNDS).problems(63, 0).size());
         assertEquals(1, manifest(1, "a", "n", List.of(), 1, 0, null).problems(256, 0).size());
         assertEquals(List.of(), manifest(1, "a", "n", null, 1, 0, BOUNDS).authors());
+        for (var author : Arrays.asList("", "  ", "名".repeat(33)))
+            assertEquals(1, manifest(1, "a", "n", List.of("ok", author), 1, 0, BOUNDS).problems(256, 0).size(), author);
+        assertEquals(List.of(), manifest(1, "a", "n", List.of("名".repeat(32), "😀".repeat(32)), 1, 0, BOUNDS).problems(256, 0));
+    }
+    @Test void descriptionIsOptionalAndCapped() {
+        assertEquals(List.of(), withDescription(null).problems(256, 0));
+        assertEquals(List.of(), withDescription("字".repeat(1000)).problems(256, 0));
+        assertEquals(List.of("大厅包简介太长，最多 1000 个字"), withDescription("字".repeat(1001)).problems(256, 0));
+    }
+    private static PackManifest withDescription(String description) {
+        return new PackManifest(1, "a", "n", List.of(), 1, "2026-11-13T08:00:00Z", "1.0.0", 0, BOUNDS, description);
     }
     @Test void boundsMustLieInTheWorld() {
         // int arithmetic made this box 0 wide, which passed the horizontal limit.

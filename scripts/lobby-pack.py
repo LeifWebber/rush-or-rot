@@ -75,6 +75,9 @@ def check_source(source):
     authors = header.get('authors', [])
     if authors is not None and (not isinstance(authors, list) or not all(isinstance(a, str) for a in authors)):
         raise SourceError('lobby.json 的 authors 应当是字符串数组')
+    description = header.get('description')
+    if description is not None and not isinstance(description, str):
+        raise SourceError('lobby.json 的 description 应当是字符串')
     version = header.get('version')
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         raise SourceError('lobby.json 的 version 应当是从 1 开始的整数')

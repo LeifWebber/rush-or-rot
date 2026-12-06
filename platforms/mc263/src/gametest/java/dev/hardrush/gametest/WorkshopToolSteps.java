@@ -511,7 +511,7 @@ final class WorkshopToolSteps {
                     s.far = shift(first.plan(), bounds);
                     var tiles = new java.util.HashMap<dev.hardrush.lobby.pack.TileKey, net.minecraft.nbt.CompoundTag>();
                     first.tiles().forEach((k, t) -> tiles.put(new dev.hardrush.lobby.pack.TileKey(k.x() + FAR_TILES, k.y(), k.z()), t));
-                    var manifest = new PackManifest(m.format(), "far", "远处的营地", m.authors(), 1, m.created(), m.modVersion(), m.dataVersion(), bounds);
+                    var manifest = new PackManifest(m.format(), "far", "远处的营地", m.authors(), 1, m.created(), m.modVersion(), m.dataVersion(), bounds, m.description());
                     // …at midnight on the moon's second day, in a thunderstorm, snowy plains but for one cell of cherry
                     // grove at the bottom corner (issue 146).
                     int cellX = (bounds.min().x() >> 4) * 4, cellZ = (bounds.min().z() >> 4) * 4;

@@ -4,9 +4,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.Cell;
+import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Point;
+import dev.hardrush.core.lobby.workshop.DraftCredits;
 import dev.hardrush.lobby.pack.PackException;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -85,5 +88,69 @@ class DraftTest {
         assertEquals("xin-camp-0a1b", forked.packId());
         assertEquals(1, forked.publishedVersion());
         assertThrows(IllegalArgumentException.class, () -> draft.withPack("Not An Id", 1));
+    }
+
+    @Test
+    void creditsDescriptionAndNewLobbyDefaultAndValidate() {
+        var draft = Draft.create("draft1", "营地", "空白", 128);
+        assertSame(DraftCredits.FOLLOW, draft.credits());
+        assertNull(draft.description());
+        assertFalse(draft.newLobby());
+        var longest = "字".repeat(PackManifest.MAX_DESCRIPTION);
+        assertEquals(longest, draft.withDescription(longest).description());
+        assertThrows(IllegalArgumentException.class, () -> draft.withDescription(longest + "字"));
+        assertThrows(NullPointerException.class, () -> draft.withCredits(null));
+        var set = draft.withCredits(DraftCredits.seeded(List.of("原作者"))).withDescription("简介").withNewLobby(true);
+        var moved = set.ready().withName("新名").withBorder(1, 2, 64).withBottomY(3).withEntry(new Point(0, 64, 0, 0))
+                .withParticipant(UUID.randomUUID(), "A");
+        assertEquals(set.credits(), moved.credits(), "other changes keep the new fields");
+        assertEquals("简介", moved.description());
+        assertTrue(moved.newLobby());
+    }
+
+    @Test
+    void newLobbyDropsThePackIdUntilPublished() {
+        var draft = Draft.create("draft1", "樱花圣所", "包库", 128).ready().withPack("cherry-sanctum", 1);
+        assertEquals("cherry-sanctum", draft.continuedPackId());
+        var fork = draft.withNewLobby(true);
+        assertNull(fork.continuedPackId());
+        assertEquals("cherry-sanctum", fork.packId(), "the old id stays for people to see");
+        var published = fork.withPack("ying-hua-0a1b", 1);
+        assertFalse(published.newLobby(), "after publishing as a new lobby the draft continues that new id");
+        assertEquals("ying-hua-0a1b", published.continuedPackId());
+    }
+
+    @Test
+    void authorsApplyTheCreditsToTheParticipants() {
+        UUID alex = new UUID(0, 1), bea = new UUID(0, 2), cy = new UUID(0, 3);
+        var draft = Draft.create("draft1", "营地", "空白", 128).ready().withParticipant(alex, "Alex").withParticipant(bea, "Bea");
+        assertEquals(List.of("Alex", "Bea"), draft.authors());
+        var edited = draft.withCredits(DraftCredits.edited(List.of("Alex", "外援"), List.of(alex, bea))).withParticipant(cy, "Cy");
+        assertEquals(List.of("Alex", "外援", "Cy"), edited.authors());
+    }
+
+    @Test
+    void newFieldsRoundTripAndOldFilesReadAsDefaults() throws PackException {
+        var draft = Draft.create("draft1", "营地", "空白", 128).ready()
+                .withCredits(new DraftCredits(List.of("Alex", "外援"), Set.of(new UUID(0, 1), new UUID(0, 2))))
+                .withDescription("第一行\n  第二行").withNewLobby(true);
+        var json = WorkshopStorage.toJson(draft);
+        assertEquals(draft, WorkshopStorage.fromJson(json));
+        assertTrue(json.get("credits").isJsonObject());
+        var follow = WorkshopStorage.toJson(Draft.create("draft2", "营地", "空白", 128));
+        assertTrue(follow.get("credits").isJsonNull());
+        assertTrue(follow.get("description").isJsonNull());
+        assertFalse(follow.get("new_lobby").getAsBoolean());
+        var old = WorkshopStorage.toJson(draft);
+        old.remove("credits");
+        old.remove("description");
+        old.remove("new_lobby");
+        var read = WorkshopStorage.fromJson(old);
+        assertSame(DraftCredits.FOLLOW, read.credits());
+        assertNull(read.description());
+        assertFalse(read.newLobby());
+        var tooLong = WorkshopStorage.toJson(draft);
+        tooLong.addProperty("description", "字".repeat(PackManifest.MAX_DESCRIPTION + 1));
+        assertThrows(PackException.class, () -> WorkshopStorage.fromJson(tooLong));
     }
 }

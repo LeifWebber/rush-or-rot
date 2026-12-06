@@ -84,7 +84,7 @@ public final class LobbyPackBuildGameTest {
         private final int maxSize = HardRushProperties.lobbyMaxSize();
         private final long started = System.nanoTime();
         private Stage stage = Stage.HOLDING;
-        private String id, name;
+        private String id, name, description;
         private List<String> authors;
         private int version;
         private Path building;
@@ -252,6 +252,8 @@ public final class LobbyPackBuildGameTest {
                 if (!list.isJsonArray()) throw new SourceException(SOURCE_MANIFEST + " 的 authors 应当是字符串数组");
                 for (var author : list.getAsJsonArray()) authors.add(string(author, "authors"));
             }
+            var text = json.get("description");
+            description = text == null || text.isJsonNull() ? null : string(text, "description");
             var number = json.get("version");
             if (number == null || !number.isJsonPrimitive() || !number.getAsJsonPrimitive().isNumber())
                 throw new SourceException(SOURCE_MANIFEST + " 的 version 应当是整数");
@@ -259,7 +261,7 @@ public final class LobbyPackBuildGameTest {
             catch (ArithmeticException e) { throw new SourceException(SOURCE_MANIFEST + " 的 version 应当是整数"); }
             // The real bounds come from the scan, which checks them itself; a one-block stand-in leaves only the header's own problems.
             var header = new PackManifest(PackManifest.FORMAT, id, name, authors, version, "", "", PackTiles.currentDataVersion(),
-                    new Box(new Cell(0, 0, 0), new Cell(0, 0, 0)));
+                    new Box(new Cell(0, 0, 0), new Cell(0, 0, 0)), description);
             var wrong = header.problems(maxSize, PackTiles.currentDataVersion());
             if (!wrong.isEmpty()) throw new SourceException(SOURCE_MANIFEST + "：" + String.join("；", wrong));
             var found = BUILDINGS.stream().map(source::resolve).filter(p -> Files.exists(p, LinkOption.NOFOLLOW_LINKS)).toList();
@@ -286,7 +288,7 @@ public final class LobbyPackBuildGameTest {
         /** Writes and reads back the pack on another thread (2.3 steps 3–4); a pack that does not read back is removed. */
         private void write(PackBuild.Captured captured) {
             var created = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
-            var manifest = captured.manifest(id, name, authors, version, created);
+            var manifest = captured.manifest(id, name, authors, description, version, created);
             var target = out.resolve(manifest.fileName());
             stage = Stage.WRITING;
             writing = CompletableFuture.supplyAsync(() -> {
