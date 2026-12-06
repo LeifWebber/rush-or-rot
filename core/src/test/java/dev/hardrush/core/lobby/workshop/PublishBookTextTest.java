@@ -70,4 +70,31 @@ class PublishBookTextTest {
         var exact = PublishBookText.parseDescription(List.of("字".repeat(PackManifest.MAX_DESCRIPTION)));
         assertEquals(List.of(), exact.notes());
     }
+
+    @Test
+    void aSignedTitleNamesTheLobby() {
+        assertEquals("新大厅", PublishBookText.signedName("  新大厅 ", "旧大厅"));
+        assertEquals("旧大厅", PublishBookText.signedName("旧大厅", "旧大厅"), "signing the same name keeps it");
+        assertEquals("旧大厅", PublishBookText.signedName("  ", "旧大厅"), "a blank title keeps the name");
+        assertEquals("旧大厅", PublishBookText.signedName("§\u0001", "旧大厅"), "a title of nothing but filtered characters is blank");
+        assertEquals("c红色", PublishBookText.signedName("§c红色", "旧大厅"), "section signs go as vanilla drops them, not the code after them");
+    }
+
+    @Test
+    void aPrefixOfANameTooLongToSignKeepsIt() {
+        var longName = "一个名字长到签名框装不下的大厅叫这个";
+        assertTrue(longName.codePointCount(0, longName.length()) > PublishBookText.SIGN_TITLE_LENGTH);
+        var prefix = longName.substring(0, PublishBookText.SIGN_TITLE_LENGTH);
+        assertEquals(longName, PublishBookText.signedName(prefix, longName), "the title field's prefix keeps the long name");
+        assertEquals(longName, PublishBookText.signedName("一个名字", longName), "any prefix does");
+        assertEquals("别的名字", PublishBookText.signedName("别的名字", longName), "a different title renames");
+        // A name that fits the title field is renamed by any other title, its own prefix included.
+        assertEquals("短", PublishBookText.signedName("短", "短名字"));
+    }
+
+    @Test
+    void aSignedTitleIsCutToTheNameLimit() {
+        var title = "名".repeat(PackManifest.MAX_NAME + 5);
+        assertEquals("名".repeat(PackManifest.MAX_NAME), PublishBookText.signedName(title, "旧大厅"));
+    }
 }

@@ -29,6 +29,8 @@ final class LobbyAdminMenu {
     }
 
     private static final int WARNINGS_SHOWN = 3;
+    /** The description on the pack page: lines of so many characters, at most so many; in the list, its first line cut to so many. */
+    private static final int DESCRIPTION_WIDTH = 24, DESCRIPTION_LINES = 8, LIST_DESCRIPTION = 20;
 
     private LobbyAdminMenu() {}
 
@@ -134,6 +136,7 @@ final class LobbyAdminMenu {
         var lore = new ArrayList<String>();
         pack.manifest().ifPresent(m -> {
             lore.add("版本：v" + m.version() + " · 作者：" + authors(m.authors()));
+            if (m.description() != null) lore.add("简介：" + cut(m.description().lines().filter(l -> !l.isBlank()).findFirst().orElse("").strip(), LIST_DESCRIPTION));
         });
         lore.add("文件：" + pack.fileName() + " · " + size(pack.size()));
         if (pack.installable()) lore.add("可以安装");
@@ -146,6 +149,10 @@ final class LobbyAdminMenu {
         var lines = new ArrayList<String>();
         pack.manifest().ifPresent(m -> {
             lines.add("作者：" + authors(m.authors()));
+            if (m.description() != null) {
+                lines.add("简介：");
+                lines.addAll(wrapped(m.description(), DESCRIPTION_WIDTH, DESCRIPTION_LINES));
+            }
             lines.add("版本：v" + m.version() + " · 创建于 " + m.created());
             lines.add("制作时的模组版本：" + m.modVersion());
         });
@@ -171,6 +178,25 @@ final class LobbyAdminMenu {
 
     private static String names(PackSummary pack) {
         return String.join("、", pack.fallbacks().stream().map(f -> f.displayName()).toList());
+    }
+
+    /** {@code text} in lines of at most {@code width} characters, its own line breaks kept; at most {@code max} lines, the last ending in "…" when cut. */
+    private static List<String> wrapped(String text, int width, int max) {
+        var lines = new ArrayList<String>();
+        for (var paragraph : text.split("\n", -1)) {
+            int[] points = paragraph.codePoints().toArray();
+            if (points.length == 0) lines.add("");
+            for (int i = 0; i < points.length; i += width) lines.add(new String(points, i, Math.min(width, points.length - i)));
+        }
+        if (lines.size() <= max) return lines;
+        var out = new ArrayList<>(lines.subList(0, max));
+        out.set(max - 1, out.get(max - 1) + "…");
+        return out;
+    }
+
+    /** {@code text} cut to {@code max} characters, with "…" when cut. */
+    private static String cut(String text, int max) {
+        return text.codePointCount(0, text.length()) <= max ? text : text.substring(0, text.offsetByCodePoints(0, max)) + "…";
     }
 
     private static String authors(List<String> authors) { return authors.isEmpty() ? "佚名" : String.join("、", authors); }

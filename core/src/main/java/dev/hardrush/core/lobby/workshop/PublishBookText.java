@@ -11,6 +11,8 @@ public final class PublishBookText {
     public static final String AUTHORS_HEADER = "【署名】一行一位，删掉就不署名";
     public static final String DESCRIPTION_HEADER = "【简介】写给装这个大厅的人看";
     private static final String HEADER_MARK = "【";
+    /** Vanilla's limit on a signed book's title ({@code WrittenBookContent.TITLE_LENGTH}), in characters. */
+    public static final int SIGN_TITLE_LENGTH = 16;
 
     private PublishBookText() {}
 
@@ -80,6 +82,19 @@ public final class PublishBookText {
             notes.add("简介太长，只保留前 " + PackManifest.MAX_DESCRIPTION + " 个字");
         }
         return new ParsedDescription(description.isEmpty() ? null : description, notes);
+    }
+
+    /**
+     * The lobby name a signature gives a draft now called {@code currentName}: the title as typed, cut to
+     * {@link PackManifest#MAX_NAME}. A blank title, or one that starts a name too long for the title field
+     * ({@link #SIGN_TITLE_LENGTH}), keeps the current name: signing as offered means "as it is".
+     */
+    public static String signedName(String title, String currentName) {
+        var typed = filter(title == null ? "" : title).replace('\n', ' ').strip();
+        if (codePoints(typed) > PackManifest.MAX_NAME) typed = truncate(typed, PackManifest.MAX_NAME).strip();
+        if (typed.isEmpty() || typed.equals(currentName)) return currentName;
+        if (codePoints(currentName) > SIGN_TITLE_LENGTH && currentName.startsWith(typed)) return currentName;
+        return typed;
     }
 
     /** Drops what vanilla's {@code StringUtil.filterText} drops (section signs and control characters) but keeps line breaks. */
