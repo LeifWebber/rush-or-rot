@@ -54,8 +54,9 @@ public final class LobbyMovementGameTest {
                     f.assertLobby();
                     test.assertTrue(f.a.player.level() != f.server.overworld(), "The original overworld is preserved separately");
                     test.assertTrue(f.a.player.level().getChunkSource().getGenerator() instanceof xyz.nucleoid.fantasy.util.VoidChunkGenerator, "The installed lobby is a void world");
-                    // Arrivals scatter like vanilla respawns, onto the path or the lawn; the exact landing is on the path.
                     test.assertTrue(f.a.player.level().getBlockState(BlockPos.containing(LobbyPlanFixtures.outsideAssembly(f.server)).below()).is(Blocks.STONE_BRICKS), "Built camp central floor");
+                    test.assertTrue(LobbyPlanFixtures.atCentralLanding(LobbyWorld.open(f.server).plan(), f.a.player.position()),
+                            "Arrival stands exactly on a central landing: " + f.a.player.position());
                     test.assertTrue(dev.hardrush.world.RoundWorldBundle.safeStanding(f.a.player.level(), f.a.player.blockPosition()), "Arrival stands on the camp floor");
                     f.b.observedFrom = f.b.client.packets().size();
                     f.a.move(.6, 0, 45, 15, true);
@@ -87,10 +88,8 @@ public final class LobbyMovementGameTest {
                 .thenWaitUntil(() -> f.await(LobbyWorld.isLobby(f.a.player.level())
                         && f.a.player.getY() >= LobbyWorld.open(f.server).plan().bounds().min().y(), "A player who falls out of the lobby is put back"))
                 .thenExecute(() -> {
-                    var landing = LobbyPlanFixtures.outsideAssembly(f.server);
-                    // Vanilla's respawn scatter is a square of radius 10: its corners lie about 14.1 blocks out.
                     test.assertTrue(dev.hardrush.world.RoundWorldBundle.safeStanding(f.a.player.level(), f.a.player.blockPosition())
-                            && Math.abs(f.a.player.getY() - landing.y) < .001 && f.a.player.position().distanceTo(landing) < 15,
+                            && LobbyPlanFixtures.atCentralLanding(LobbyWorld.open(f.server).plan(), f.a.player.position()),
                             "The fallen player stands at the central landing again: " + f.a.player.position());
                     test.assertTrue(PlayerProfiles.canMoveInLobby(f.a.player), "Rescue keeps the lobby body");
                     SpatialInputFixtures.enterAssembly(f.a.player);

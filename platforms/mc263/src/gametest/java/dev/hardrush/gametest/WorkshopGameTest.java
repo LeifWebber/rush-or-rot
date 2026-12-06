@@ -277,6 +277,7 @@ public final class WorkshopGameTest {
                     workshop(f).leave(f.a.player, null);
                 });
         WorkshopToolSteps.run(test, f, sequence);
+        WorkshopPublishBookSteps.run(test, f, sequence);
         WorkshopManifestSteps.run(test, f, sequence);
         WorkshopDraftScopeSteps.run(test, f, sequence);
         WorkshopPermissionSteps.run(test, f, sequence);

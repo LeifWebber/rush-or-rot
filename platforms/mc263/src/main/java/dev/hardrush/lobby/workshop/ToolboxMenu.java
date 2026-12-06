@@ -1,6 +1,7 @@
 package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.plan.Binding;
+import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.core.lobby.workshop.DraftDayCycle;
@@ -8,6 +9,7 @@ import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.notice.Notices;
+import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.world.LobbyEnvironment;
 import dev.hardrush.core.lobby.plan.PackEnvironment;
@@ -52,6 +54,14 @@ final class ToolboxMenu {
                 case ZONE -> List.of();
             };
         }
+        /** The binding's hint, plus what the function itself asks of a builder. */
+        static List<String> hint(LobbyFunction function, Binding binding) {
+            if (function != LobbyFunction.LANDING_CENTRAL) return hint(binding);
+            var lines = new ArrayList<>(hint(binding));
+            lines.add("进营地的玩家正好落在这一格，不会散开");
+            lines.add("多放几个：玩家轮流落在各个中央落点");
+            return List.copyOf(lines);
+        }
     }
 
     private enum Page { MAIN, CATEGORY, CHECKLIST, ENVIRONMENT, PASTE, PASTE_CONFIRM }
@@ -88,9 +98,12 @@ final class ToolboxMenu {
             case MAIN -> {
                 for (var c : Category.values()) out.add(new Button(c.icon, "标记：" + c.label, "category", c.name(), List.of("点击查看并领取标记物品")));
                 var result = workshop.checks().result(draft.id()).orElse(null);
-                out.add(new Button(result == null || result.errors() > 0 ? Items.WRITABLE_BOOK : Items.WRITTEN_BOOK,
+                // The icon is what hotbar slot 7 holds (PublishBook): a book and quill only for an administrator who can sign it.
+                boolean signable = result != null && result.errors() == 0 && HardRushPermissions.isWorkshopAdmin(player);
+                out.add(new Button(signable ? Items.WRITABLE_BOOK : Items.WRITTEN_BOOK,
                         result == null ? "验收清单（检查中…）" : result.errors() > 0 ? "验收清单：还缺 " + result.errors() + " 项" : "验收清单：可以发布",
-                        "checklist", "", List.of("只统计附近已加载区域里的标记", "正式发布时会检查整个范围")));
+                        "checklist", "", List.of("只统计附近已加载区域里的标记", "正式发布时会检查整个范围",
+                                "没有挡着发布的问题时，工坊管理员签名第 7 格的书与笔即发布")));
                 boolean walking = player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE;
                 out.add(new Button(walking ? Items.LEATHER_BOOTS : Items.FEATHER, walking ? "步行预览：开（点击回到创造）" : "步行预览：关（点击开始）",
                         "preview", "", List.of("冒险模式、不能飞，检查走位、跳跃和门", "设施不会响应；装进正式大厅后再试玩")));
@@ -116,7 +129,7 @@ final class ToolboxMenu {
             case CHECKLIST -> {
                 var result = workshop.checks().result(draft.id()).orElse(null);
                 if (result == null) out.add(new Button(Items.CLOCK, "正在检查…", "info", ""));
-                else if (result.problems().isEmpty()) out.add(new Button(Items.EMERALD, "附近没有发现问题", "info", "", List.of("工坊管理员可以去草稿页发布")));
+                else if (result.problems().isEmpty()) out.add(new Button(Items.EMERALD, "附近没有发现问题", "info", "", List.of("工坊管理员：快捷栏第 7 格的书与笔签名即发布")));
                 else for (int i = 0; i < result.problems().size(); i++) out.add(problem(result.problems().get(i), i));
                 out.add(new Button(Items.ARROW, "返回", "back", ""));
             }

@@ -23,6 +23,7 @@ import dev.hardrush.world.LobbyWorld;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.stream.IntStream;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ParticleTypes;
@@ -72,6 +73,8 @@ public final class LobbyArchive {
     /** A native client rejects a bundle above 4096 packets. */
     private static final int BUNDLE_LIMIT = 4000;
     private static final int MAX_PAGE = 10_000;
+    /** A statue's plaque keeps room for its one line of record under the name. */
+    private static final int DETAIL_LINES = 1;
 
     static { DialogClicks.register(ACTIONS, LobbyArchive::clicked); }
 
@@ -92,7 +95,7 @@ public final class LobbyArchive {
     }
 
     /** One figure, decoded once per page and copied for every viewer. */
-    private record Statue(ArchiveLineup.Figure figure, ResolvableProfile profile, Component name, Component subtitle, List<ItemStack> gear) {}
+    private record Statue(ArchiveLineup.Figure figure, ResolvableProfile profile, BoothPlaque.Text plaque, List<ItemStack> gear) {}
     /** The page on show: what the records said, decoded; {@code round} is the round's ID on a round's page. */
     private record Shown(ArchiveLineup.Lineup lineup, Optional<UUID> round, List<Statue> statues) {}
     /** A page as read, before decoding: the lineup, and the round's ID on a round's page. */
@@ -102,13 +105,17 @@ public final class LobbyArchive {
 
     private static final class Stand {
         final Point point;
+        /** The line width of this stand's plaque: the room beside it. */
+        final int lineWidth;
         Mannequin model;
+        BoothPlaque plaque;
         Statue statue;
         /** The page version this stand shows; -1 before its first build. */
         long version = -1;
         /** A turn is on its way to this stand: its rebuild carries a puff of smoke. */
         boolean smoke;
-        Stand(Point point) { this.point = point; }
+        Stand(Point point, int lineWidth) { this.point = point; this.lineWidth = lineWidth; }
+        IntStream ids() { return model == null ? IntStream.empty() : IntStream.of(model.getId(), plaque.id()); }
     }
     private static final class Viewer {
         final ServerPlayer owner;
@@ -119,7 +126,8 @@ public final class LobbyArchive {
         final List<Stand> stands = new ArrayList<>();
         Viewer(ServerPlayer owner, UUID round, List<Point> points) {
             this.owner = owner; connection = owner.connection; epoch = ClientLevelLoad.epoch(owner); this.round = round;
-            for (var point : points) stands.add(new Stand(point));
+            var widths = BoothPlaque.lineWidths(points);
+            for (int i = 0; i < points.size(); i++) stands.add(new Stand(points.get(i), widths[i]));
         }
     }
 
@@ -188,6 +196,14 @@ public final class LobbyArchive {
         return viewer == null ? List.of() : viewer.stands.stream().filter(s -> s.model != null).map(s -> s.model.getId()).toList();
     }
 
+    /** The plaque over statue {@code model} on this exact connection, if it shows that statue. */
+    public OptionalInt plaque(ServerPlayer observer, int model) {
+        router.requireThread();
+        var viewer = current(observer);
+        return viewer == null ? OptionalInt.empty() : viewer.stands.stream().filter(s -> s.model != null && s.model.getId() == model)
+                .mapToInt(s -> s.plaque.id()).findFirst();
+    }
+
     // ---- The shared page -----------------------------------------------------------------------------------------
 
     void tick(MinecraftServer server) {
@@ -203,7 +219,7 @@ public final class LobbyArchive {
         if (generation != lobby.planGeneration() || stands.isEmpty()) {
             clear();
             generation = lobby.planGeneration();
-            stands = ArchiveLineup.order(points);
+            stands = lobby.plan().archiveStands();
             wanted++; retryAt = 0;
         }
         int tick = server.getTickCount();
@@ -227,6 +243,8 @@ public final class LobbyArchive {
         boolean hint = tick % 5 == 0;
         for (var viewer : viewers.values()) {
             rebuild(viewer);
+            var eye = viewer.owner.getEyePosition();
+            for (var stand : viewer.stands) if (stand.plaque != null) stand.plaque.approach(eye, viewer.connection::send);
             if (hint) aimed(viewer).ifPresent(statue -> router.hints(viewer.owner).offer("archive", LobbyHints.Priority.TARGET,
                     Notices.key(statue.figure.name()) + " · 右键查看生涯", System.nanoTime() / 1_000_000 + 300));
         }
@@ -294,7 +312,7 @@ public final class LobbyArchive {
         var registries = server.registryAccess();
         var statues = lineup.figures().stream().map(figure -> new Statue(figure,
                 PlayerSkins.profile(figure.playerId(), figure.name(), figure.skin()),
-                Component.literal(figure.name()).withStyle(ChatFormatting.GOLD), Component.literal(figure.subtitle()),
+                BoothPlaque.Text.of(Component.literal(figure.name()).withStyle(ChatFormatting.GOLD), Component.literal(figure.subtitle())),
                 figure.wear().stream().map(text -> ItemLooks.decode(text, registries)).toList())).toList();
         shown = new Shown(lineup, loaded.round(), statues);
         version++;
@@ -360,13 +378,15 @@ public final class LobbyArchive {
             var stand = viewer.stands.get(i);
             if (stand.version == version) continue;
             budget--;
-            if (stand.model != null) removed.add(stand.model.getId());
-            stand.model = null; stand.statue = null;
+            stand.ids().forEach(removed::add);
+            stand.model = null; stand.plaque = null; stand.statue = null;
             if (i < shown.statues.size()) {
                 var statue = shown.statues.get(i);
-                stand.model = CampMannequins.statue(level, stand.point, 0, statue.profile, statue.name, statue.subtitle, statue.gear);
+                stand.model = CampMannequins.statue(level, stand.point, 0, statue.profile, statue.gear);
+                stand.plaque = BoothPlaque.over(level, stand.point, stand.lineWidth, statue.plaque, DETAIL_LINES, viewer.owner.getEyePosition());
                 stand.statue = statue;
                 CampMannequins.spawn(stand.model, added::add);
+                stand.plaque.spawn(added::add);
             }
             if (stand.smoke) { puffs.add(smoke(stand.point)); stand.smoke = false; }
             stand.version = version;
@@ -383,7 +403,7 @@ public final class LobbyArchive {
     /**
      * The packets that bring a client that has only the server's own state to what {@code observer}'s client is shown
      * of the archive right now, none of which the world holds: each statue this exact connection shows, as it was built
-     * ({@link CampMannequins#pairing}, as {@link #rebuild} sends it). A stand still waiting for its rebuild shows the
+     * ({@link CampMannequins#pairing}, as {@link #rebuild} sends it), and its plaque as the viewer reads it now. A stand still waiting for its rebuild shows the
      * statue it was last sent, so that one. Empty while this connection shows none. Server thread; it only reads, and
      * sends nothing.
      */
@@ -392,7 +412,10 @@ public final class LobbyArchive {
         var viewer = current(observer);
         if (viewer == null) return List.of();
         var packets = new ArrayList<Packet<?>>();
-        for (var stand : viewer.stands) if (stand.model != null) CampMannequins.pairing(stand.model, packets::add);
+        for (var stand : viewer.stands) if (stand.model != null) {
+            CampMannequins.pairing(stand.model, packets::add);
+            stand.plaque.pairing(packets::add);
+        }
         return packets;
     }
 
@@ -446,7 +469,7 @@ public final class LobbyArchive {
         if (viewer == null || viewer.owner != observer) return;
         viewers.remove(observer.getUUID());
         if (viewer.connection == observer.connection && viewer.connection.isAcceptingMessages() && LobbyWorld.isLobby(observer.level())) {
-            var ids = viewer.stands.stream().filter(s -> s.model != null).mapToInt(s -> s.model.getId()).toArray();
+            var ids = viewer.stands.stream().flatMapToInt(Stand::ids).toArray();
             if (ids.length > 0) viewer.connection.send(new ClientboundRemoveEntitiesPacket(ids));
         }
     }

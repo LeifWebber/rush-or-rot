@@ -14,8 +14,6 @@ import dev.hardrush.record.PlayerSkins;
 import dev.hardrush.world.LobbyWorld;
 import dev.hardrush.world.mixin.BlockDisplayAccessor;
 import dev.hardrush.world.mixin.DisplayAccessor;
-import dev.hardrush.world.mixin.MannequinAccessor;
-import dev.hardrush.world.mixin.TextDisplayAccessor;
 import java.util.*;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
@@ -48,8 +46,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The camp's podiums (颁奖台): the reigning champion's model on every {@link LobbyFunction#PODIUM} point, sent to each
- * camp viewer as packets and never added to the lobby world, in every phase of the round. Before anyone has won, a
- * dragon egg waits there under "虚位以待".
+ * camp viewer as packets and never added to the lobby world, in every phase of the round, under a {@link BoothPlaque}
+ * with the champion's name and, close by, their record. Before anyone has won, a dragon egg waits there under
+ * "虚位以待".
  *
  * <p>The model stands still, chin up, facing the point's way, and wears the reigning champion's gold outline like the
  * champion in person does ({@link CampHonourDisplay}): the glow bit on the model and a packet-only gold team holding
@@ -69,26 +68,34 @@ public final class LobbyPodium {
     public static final float CHIN_UP = -10;
     /** Packet-only teams colouring each viewer's champion models gold; kept apart from the camp's other teams. */
     public static final String TEAM_PREFIX = "hardrush_podium_";
-    /** The "虚位以待" text floats just over the egg. */
+    /** The "虚位以待" plaque floats just over the egg. */
     private static final double LABEL_HEIGHT = 1.35;
+    /** A podium's plaque keeps room for one line under the name: the champion's record, or who will stand there. */
+    private static final int DETAIL_LINES = 1;
+    private static final BoothPlaque.Text WAITING = BoothPlaque.Text.of(Component.literal("虚位以待").withStyle(ChatFormatting.GOLD),
+            Component.literal("第一个屠龙通关的人将站上颁奖台").withStyle(ChatFormatting.GRAY));
     private static final List<EquipmentSlot> SLOTS = CampMannequins.SLOTS;
 
     /** The champion as the models show it, decoded once per change and copied for each viewer. */
-    private record Crowned(ChampionStand stand, ResolvableProfile profile, Component name, Component subtitle, List<ItemStack> gear) {
+    private record Crowned(ChampionStand stand, ResolvableProfile profile, BoothPlaque.Text plaque, List<ItemStack> gear) {
         /** Same player, name and skin: the model can stay and only change what it says and wears. */
         boolean sameBody(Crowned other) {
             var a = stand.champion(); var b = other.stand.champion();
             return a.playerId().equals(b.playerId()) && a.playerName().equals(b.playerName()) && Objects.equals(a.skin(), b.skin());
         }
     }
-    /** What one podium point shows one viewer: the champion's model, or the egg and its label. */
+    /** What one podium point shows one viewer: the champion's model, or the egg; either under its plaque. */
     private static final class Stand {
         final Point point;
+        /** The line width of this podium's plaque: the room beside it. */
+        final int lineWidth;
         Mannequin model;
         Display.BlockDisplay egg;
-        Display.TextDisplay label;
-        Stand(Point point) { this.point = point; }
-        Stream<Entity> entities() { return Stream.of(model, egg, label).filter(Objects::nonNull); }
+        BoothPlaque plaque;
+        Stand(Point point, int lineWidth) { this.point = point; this.lineWidth = lineWidth; }
+        Stream<Entity> entities() {
+            return Stream.of(model, egg, plaque == null ? null : plaque.entity()).filter(Objects::nonNull);
+        }
     }
     private static final class Viewer {
         final ServerPlayer owner;
@@ -145,9 +152,9 @@ public final class LobbyPodium {
 
     /**
      * The packets that bring a client that has only the server's own state to what {@code observer}'s client is shown
-     * of the podium right now, none of which the world holds: each stand's champion model, or egg and label, as shown
-     * now, then the gold team of the champion models. Empty while this exact connection shows no podium. Server thread;
-     * it only reads, and sends nothing.
+     * of the podium right now, none of which the world holds: each stand's champion model or egg, and its plaque as
+     * shown now, then the gold team of the champion models. Empty while this exact connection shows no podium. Server
+     * thread; it only reads, and sends nothing.
      */
     public List<Packet<?>> restatement(ServerPlayer observer) {
         var viewer = current(observer);
@@ -157,6 +164,15 @@ public final class LobbyPodium {
         // After the models, as live (dress): a client finds an entity's team by its UUID when it draws it.
         if (viewer.goldTeam != null) packets.add(ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(viewer.goldTeam, true));
         return packets;
+    }
+
+    /** The plaque over podium entity {@code under} (the champion's model or the egg) on this exact connection. */
+    public OptionalInt plaque(ServerPlayer observer, int under) {
+        router.requireThread();
+        var viewer = current(observer);
+        return viewer == null ? OptionalInt.empty() : viewer.stands.stream()
+                .filter(s -> s.plaque != null && (s.model != null && s.model.getId() == under || s.egg != null && s.egg.getId() == under))
+                .mapToInt(s -> s.plaque.id()).findFirst();
     }
 
     void tick(MinecraftServer server) {
@@ -174,6 +190,8 @@ public final class LobbyPodium {
         for (var viewer : viewers.values()) {
             List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
             if (viewer.version != version) refresh(viewer, packets::add);
+            var eye = viewer.owner.getEyePosition();
+            for (var stand : viewer.stands) if (stand.plaque != null) stand.plaque.approach(eye, packets::add);
             packets.forEach(viewer.connection::send);
             if (hint) aimed(viewer).ifPresent(stand -> router.hints(viewer.owner).offer("podium", LobbyHints.Priority.TARGET,
                     Notices.key(stand.champion().playerName()) + " · " + stand.cardHint(), System.nanoTime() / 1_000_000 + 300));
@@ -182,7 +200,8 @@ public final class LobbyPodium {
         for (var observer : server.getPlayerList().getPlayers()) {
             if (viewers.containsKey(observer.getUUID()) || !available(observer, round)) continue;
             var viewer = new Viewer(observer, round);
-            for (var point : points) viewer.stands.add(new Stand(point));
+            var widths = BoothPlaque.lineWidths(points);
+            for (int i = 0; i < points.size(); i++) viewer.stands.add(new Stand(points.get(i), widths[i]));
             viewers.put(observer.getUUID(), viewer);
             dress(viewer, observer.connection::send);
         }
@@ -224,15 +243,18 @@ public final class LobbyPodium {
         var champion = stand.champion();
         var gear = stand.wear().stream().map(text -> ItemLooks.decode(text, server.registryAccess())).toList();
         return new Crowned(stand, PlayerSkins.profile(champion.playerId(), champion.playerName(), champion.skin()),
-                Component.literal(champion.playerName()).withStyle(ChatFormatting.GOLD),
-                Component.literal(stand.subtitle()), gear);
+                BoothPlaque.Text.of(Component.literal(champion.playerName()).withStyle(ChatFormatting.GOLD), Component.literal(stand.subtitle())),
+                gear);
     }
 
     /** Brings a viewer to the kept champion: what changed in place for the same body, everything anew otherwise. */
     private void refresh(Viewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
         var before = viewer.shown;
         if (before != null && crowned != null && before.sameBody(crowned)) {
-            for (var stand : viewer.stands) restyle(stand.model, before, crowned, send);
+            for (var stand : viewer.stands) {
+                restyle(stand.model, before, crowned, send);
+                stand.plaque.say(crowned.plaque, DETAIL_LINES, send);
+            }
             viewer.shown = crowned;
             viewer.version = version;
             return;
@@ -240,18 +262,20 @@ public final class LobbyPodium {
         var ids = viewer.ids().toArray();
         if (ids.length > 0) send.accept(new ClientboundRemoveEntitiesPacket(ids));
         ungild(viewer, send);
-        for (var stand : viewer.stands) { stand.model = null; stand.egg = null; stand.label = null; }
+        for (var stand : viewer.stands) { stand.model = null; stand.egg = null; stand.plaque = null; }
         dress(viewer, send);
     }
 
     /** Spawns every stand of a viewer as the kept champion, or the egg when there is none. */
     private void dress(Viewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
         var level = viewer.owner.level();
+        var eye = viewer.owner.getEyePosition();
         for (var stand : viewer.stands) {
             var at = LobbyWorld.position(stand.point);
             if (crowned != null) {
-                stand.model = CampMannequins.statue(level, stand.point, CHIN_UP, crowned.profile, crowned.name, crowned.subtitle, crowned.gear);
+                stand.model = CampMannequins.statue(level, stand.point, CHIN_UP, crowned.profile, crowned.gear);
                 stand.model.setGlowingTag(true);
+                stand.plaque = BoothPlaque.over(level, stand.point, stand.lineWidth, crowned.plaque, DETAIL_LINES, eye);
             } else {
                 var egg = new Display.BlockDisplay(EntityTypes.BLOCK_DISPLAY, level);
                 claim(egg);
@@ -260,13 +284,8 @@ public final class LobbyPodium {
                 // A block display draws its block from the entity's position as corner; this centres the egg on the point.
                 ((DisplayAccessor) egg).hardrush$setTransformation(new Transformation(new Vector3f(-.5f, 0, -.5f),
                         new Quaternionf(), new Vector3f(1, 1, 1), new Quaternionf()));
-                var label = new Display.TextDisplay(EntityTypes.TEXT_DISPLAY, level);
-                claim(label);
-                label.setPos(at.add(0, LABEL_HEIGHT, 0));
-                ((TextDisplayAccessor) label).hardrush$setText(Component.literal("虚位以待").withStyle(ChatFormatting.GOLD)
-                        .append(Component.literal("\n第一个屠龙通关的人将站上颁奖台").withStyle(ChatFormatting.GRAY)));
-                ((DisplayAccessor) label).hardrush$setBillboardConstraints(Display.BillboardConstraints.CENTER);
-                stand.egg = egg; stand.label = label;
+                stand.egg = egg;
+                stand.plaque = new BoothPlaque(level, at.add(0, LABEL_HEIGHT, 0), stand.lineWidth, WAITING, DETAIL_LINES, eye);
             }
             stand.entities().forEach(entity -> spawn(entity, send));
         }
@@ -275,12 +294,8 @@ public final class LobbyPodium {
         viewer.version = version;
     }
 
-    /** The same champion with a new subtitle or outfit: sends only what changed. */
+    /** The same champion in a new outfit: sends only the slots that changed. Their plaque is said anew by the caller. */
     private static void restyle(Mannequin model, Crowned before, Crowned after, Consumer<Packet<? super ClientGamePacketListener>> send) {
-        if (!after.subtitle.equals(before.subtitle)) ((MannequinAccessor) model).hardrush$setDescription(after.subtitle);
-        if (!after.name.equals(before.name)) model.setCustomName(after.name);
-        var data = model.getEntityData().packDirty();
-        if (data != null) send.accept(new ClientboundSetEntityDataPacket(model.getId(), data));
         var changed = new ArrayList<Pair<EquipmentSlot, ItemStack>>();
         for (int i = 0; i < SLOTS.size(); i++) {
             if (ItemStack.matches(before.gear.get(i), after.gear.get(i))) continue;

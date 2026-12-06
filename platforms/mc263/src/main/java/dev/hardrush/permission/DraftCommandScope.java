@@ -13,7 +13,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.BooleanSupplier;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
@@ -34,17 +33,15 @@ import net.minecraft.world.level.portal.TeleportTransition;
  * <li>resolves selectors, names and UUIDs to entities of its own draft only;</li>
  * <li>names no other dimension and cannot be moved into one by an {@code execute} modifier.</li>
  * </ul>
- * Besides commands: nobody but a real operator saves a structure template from a draft, no entity but a player crosses
- * a draft's edge (players are {@code ProtectionRuntime.rejectMove}'s), nothing in a draft uses a portal, and entities
- * loaded in a draft join no scoreboard team. The mixins in this package only ask here.
+ * Besides commands: no entity but a player crosses a draft's edge (players are {@code ProtectionRuntime.rejectMove}'s),
+ * nothing in a draft uses a portal, and entities loaded in a draft join no scoreboard team. Structure templates saved in
+ * a draft stay the draft's own ({@code world/DraftTemplates}). The mixins in this package only ask here.
  */
 public final class DraftCommandScope {
     /** What a refused command says, in the command's own failure colour. */
     public static final String REFUSAL = "工坊里不能使用这个命令";
     private static final SimpleCommandExceptionType OTHER_DIMENSION =
             new SimpleCommandExceptionType(Component.literal("工坊里的命令只能作用于本草稿"));
-    /** Set while a real operator's structure block packet saves, the one save a draft lets through. */
-    private static final ThreadLocal<Boolean> OPERATOR_SAVE = ThreadLocal.withInitial(() -> false);
 
     private DraftCommandScope() {}
 
@@ -160,24 +157,6 @@ public final class DraftCommandScope {
     /** A dimension argument of a restricted source must name its own draft ({@code execute in}, {@code clone from}). */
     public static void requireOwnDimension(CommandSourceStack source, ServerLevel named) throws CommandSyntaxException {
         if (named != source.getLevel() && restricted(source)) throw OTHER_DIMENSION.create();
-    }
-
-    // ---- Structure templates ------------------------------------------------------------------------------------
-
-    /** Runs a structure block packet's save as a real operator's, the one a draft lets through. */
-    public static boolean saveAsOperator(BooleanSupplier save) {
-        boolean outer = OPERATOR_SAVE.get();
-        OPERATOR_SAVE.set(true);
-        try { return save.getAsBoolean(); } finally { OPERATOR_SAVE.set(outer); }
-    }
-
-    /**
-     * Whether a template save from {@code level} is refused. Templates are the server's, shared by every world: a save
-     * from a draft (a redstone-powered structure block too, which only keeps it in memory) would replace what the round
-     * worlds generate or {@code place template} uses.
-     */
-    public static boolean refusesTemplateSave(ServerLevel level) {
-        return LobbyDimension.isWorkshop(level) && !OPERATOR_SAVE.get();
     }
 
     // ---- Crossing a draft's edge ---------------------------------------------------------------------------------
