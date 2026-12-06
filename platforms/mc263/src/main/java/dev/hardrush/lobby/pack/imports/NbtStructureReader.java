@@ -41,9 +41,17 @@ final class NbtStructureReader {
             assembler.put(x, y, z, states[state]);
             block.getCompound("nbt").ifPresent(nbt -> assembler.setBlockEntity(x, y, z, nbt.copy()));
         }
+        // {pos, blockPos, nbt}: pos is relative to the template's corner, nbt holds the world it was saved from.
+        var entities = new FileEntities(assembler, sx, sy, sz);
+        for (var tag : root.getListOrEmpty("entities")) {
+            var entity = tag instanceof CompoundTag c ? c : null;
+            var pos = entity == null ? new ListTag() : entity.getListOrEmpty("pos");
+            var nbt = entity == null ? null : entity.getCompound("nbt").orElse(null);
+            if (pos.size() != 3 || nbt == null) { entities.drop(); continue; }
+            entities.add(pos.getDoubleOr(0, Double.NaN), pos.getDoubleOr(1, Double.NaN), pos.getDoubleOr(2, Double.NaN), nbt);
+        }
         var notes = new ArrayList<String>();
-        int entities = root.getListOrEmpty("entities").size();
-        if (entities > 0) notes.add(StructureImports.ignoredEntities(entities));
+        entities.note(notes);
         return new ImportedStructure(dataVersion, sx, sy, sz, assembler.build(), notes);
     }
 }

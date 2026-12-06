@@ -18,7 +18,10 @@ public record ImportedStructure(int dataVersion, int sizeX, int sizeY, int sizeZ
         notes = List.copyOf(notes);
     }
 
-    /** Moves the whole structure so its minimum corner sits at the world position, and re-cuts it into world-aligned tiles. */
+    /**
+     * Moves the whole structure, blocks and entities, so its minimum corner sits at the world position, and re-cuts it
+     * into world-aligned tiles; an entity goes with the tile holding its {@code blockPos}.
+     */
     public Map<TileKey, CompoundTag> placedAt(int originX, int originY, int originZ) {
         var assembler = new TileAssembler(dataVersion, Long.MAX_VALUE);
         try {
@@ -35,6 +38,15 @@ public record ImportedStructure(int dataVersion, int sizeX, int sizeY, int sizeZ
                     int z = originZ + key.originZ() + pos.getIntOr(2, 0);
                     assembler.put(x, y, z, states[block.getIntOr("state", 0)]);
                     block.getCompound("nbt").ifPresent(nbt -> assembler.setBlockEntity(x, y, z, nbt.copy()));
+                }
+                int dx = originX + key.originX(), dy = originY + key.originY(), dz = originZ + key.originZ();
+                for (var tag : entry.getValue().getListOrEmpty("entities")) {
+                    if (!(tag instanceof CompoundTag entity)) continue;
+                    var nbt = entity.getCompoundOrEmpty("nbt").copy();
+                    ListTag pos = entity.getListOrEmpty("pos"), cell = entity.getListOrEmpty("blockPos");
+                    TileAssembler.shiftLeash(nbt, dx, dy, dz);
+                    assembler.addEntity(dx + pos.getDoubleOr(0, 0), dy + pos.getDoubleOr(1, 0), dz + pos.getDoubleOr(2, 0),
+                            new int[] {dx + cell.getIntOr(0, 0), dy + cell.getIntOr(1, 0), dz + cell.getIntOr(2, 0)}, nbt);
                 }
             }
         } catch (PackException unreachable) {

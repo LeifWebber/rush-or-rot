@@ -27,6 +27,7 @@ import dev.hardrush.lobby.pack.TileKey;
 import dev.hardrush.lobby.pack.TileSanitizer;
 import dev.hardrush.lobby.pack.imports.BuildManifestJson;
 import dev.hardrush.lobby.pack.imports.BuildManifestPlacer;
+import dev.hardrush.lobby.pack.imports.FileEntities;
 import dev.hardrush.lobby.pack.imports.ImportIssue;
 import dev.hardrush.lobby.pack.imports.ImportLimits;
 import dev.hardrush.lobby.pack.imports.ImportedStructure;
@@ -139,10 +140,14 @@ final class DraftImport {
             for (var entry : placed.entrySet()) tiles.add(Map.entry(entry.getKey(), PackTiles.upgrade(entry.getValue(), structure.dataVersion())));
             // After the DataFixer, before anything is placed: what vanilla would quietly turn into air.
             var unknown = PaletteCheck.unknownStates(tiles.stream().map(Map.Entry::getValue).toList());
+            // The building's entities (issue 166) enter the world only through the sanitizer, as a pack's do.
+            var entitiesBefore = FileEntities.census(tiles.stream().map(Map.Entry::getValue).toList());
             for (var tile : tiles) TileSanitizer.sanitize(tile.getValue(), SanitizeMode.DRAFT);
             TileSanitizer.checkTotals(tiles.stream().map(Map.Entry::getValue).toList());
+            var remarks = new ArrayList<>(structure.notes());
+            remarks.addAll(FileEntities.remarks(entitiesBefore, FileEntities.census(tiles.stream().map(Map.Entry::getValue).toList())));
             var bounds = new Box(at, at.offset(structure.sizeX() - 1, structure.sizeY() - 1, structure.sizeZ() - 1));
-            var blocks = tiles(tiles, bounds, null, null, structure.notes(), unknown, null);
+            var blocks = tiles(tiles, bounds, null, null, remarks, unknown, null);
             if (manifest == null) return blocks;
             var declared = manifest.environment();
             var content = manifested(blocks, tiles, manifest, at, mistake, environment);

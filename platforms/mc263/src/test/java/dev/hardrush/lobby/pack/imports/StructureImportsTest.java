@@ -45,7 +45,6 @@ class StructureImportsTest {
     static void forEachBlock(Map<TileKey, CompoundTag> tiles, Cell origin, BlockVisitor visitor) {
         tiles.forEach((key, tile) -> {
             assertEquals(48, tile.getListOrEmpty("size").getIntOr(0, 0));
-            assertTrue(tile.getListOrEmpty("entities").isEmpty());
             for (var tag : tile.getListOrEmpty("blocks")) {
                 var block = (CompoundTag) tag;
                 var pos = block.getListOrEmpty("pos");
@@ -80,7 +79,9 @@ class StructureImportsTest {
         var sample = SampleFiles.nbt();
         var result = convert("house.nbt", sample);
         assertConverted(sample, result);
-        assertEquals(List.of("已忽略 1 个实体"), result.notes());
+        // The sample's one entity has neither a position nor data.
+        assertEquals(List.of(DROPPED_ONE), result.notes());
+        assertTrue(entities(result.tiles()).isEmpty());
     }
 
     @Test
@@ -122,7 +123,294 @@ class StructureImportsTest {
         var sample = SampleFiles.litematic();
         var result = convert("two.litematic", sample);
         assertConverted(sample, result);
-        assertEquals(List.of("已忽略 1 个实体"), result.notes());
+        assertEquals(List.of(DROPPED_ONE), result.notes());
+    }
+
+    // ---- entities (issue 166) ----
+
+    static final String DROPPED_ONE = "建筑范围外或数据不全的 1 个实体已丢弃";
+
+    /** One imported entity in the frame the tiles are read in: its position, template cell and data. */
+    record Placed(List<Double> pos, Cell cell, CompoundTag nbt) {}
+
+    /**
+     * Every entity of the tiles keyed by its {@code id} and first plain tag (each sample names them apart), at world
+     * position = tile origin + entry. Checks the entry is as {@code PackCapture} writes one: inside its tile, its data's
+     * {@code Pos} (riders' too) and {@code block_pos} the entry's, no {@code UUID}. The returned data has its leash cells
+     * made world ones and its {@code Pos} removed.
+     */
+    static Map<String, Placed> entities(Map<TileKey, CompoundTag> tiles) {
+        var out = new TreeMap<String, Placed>();
+        tiles.forEach((key, tile) -> {
+            for (var tag : tile.getListOrEmpty("entities")) {
+                var entry = (CompoundTag) tag;
+                var pos = entry.getListOrEmpty("pos");
+                var cell = entry.getListOrEmpty("blockPos");
+                for (int i = 0; i < 3; i++) assertTrue(cell.getIntOr(i, -1) >= 0 && cell.getIntOr(i, 99) < 48, entry.toString());
+                var nbt = entry.getCompoundOrEmpty("nbt").copy();
+                assertOwnPos(nbt, pos);
+                nbt.getIntArray("block_pos").ifPresent(at -> assertArrayEquals(new int[] {cell.getIntOr(0, 0), cell.getIntOr(1, 0), cell.getIntOr(2, 0)}, at));
+                nbt.remove("block_pos");
+                TileAssembler.shiftLeash(nbt, key.originX(), key.originY(), key.originZ());
+                var name = nbt.getStringOr("id", "") + "/" + nbt.getListOrEmpty("Tags").stream()
+                        .map(t -> t.asString().orElse("")).filter(t -> !t.startsWith("hardrush.")).findFirst().orElse("");
+                assertNull(out.put(name, new Placed(List.of(key.originX() + pos.getDoubleOr(0, 0), key.originY() + pos.getDoubleOr(1, 0), key.originZ() + pos.getDoubleOr(2, 0)),
+                        new Cell(key.originX() + cell.getIntOr(0, 0), key.originY() + cell.getIntOr(1, 0), key.originZ() + cell.getIntOr(2, 0)), nbt)), name);
+            }
+        });
+        return out;
+    }
+
+    private static void assertOwnPos(CompoundTag nbt, ListTag pos) {
+        assertEquals(pos, nbt.getListOrEmpty("Pos"));
+        assertFalse(nbt.contains("UUID"));
+        nbt.remove("Pos");
+        for (var rider : nbt.getListOrEmpty("Passengers")) assertOwnPos((CompoundTag) rider, pos);
+    }
+
+    private static ListTag doubles(double... values) {
+        var list = new ListTag();
+        for (double v : values) list.add(DoubleTag.valueOf(v));
+        return list;
+    }
+
+    private static ListTag strings(String... values) {
+        var list = new ListTag();
+        for (var v : values) list.add(StringTag.valueOf(v));
+        return list;
+    }
+
+    /** Entity data as the game saves it: {@code Pos} in {@code frame}'s coordinates, a UUID, tags. */
+    private static CompoundTag entity(String id, double x, double y, double z, String... tags) {
+        var nbt = new CompoundTag();
+        nbt.putString("id", id);
+        nbt.put("Pos", doubles(x, y, z));
+        nbt.putIntArray("UUID", new int[] {1, 2, 3, 4});
+        nbt.put("Tags", strings(tags));
+        return nbt;
+    }
+
+    private static void assertPlaced(Map<String, Placed> entities, String name, double x, double y, double z, Cell cell) {
+        var placed = entities.get(name);
+        assertNotNull(placed, name + " in " + entities.keySet());
+        assertEquals(List.of(x, y, z), placed.pos(), name);
+        assertEquals(cell, placed.cell(), name);
+    }
+
+    private static List<String> tags(Placed placed) {
+        return placed.nbt().getListOrEmpty("Tags").stream().map(t -> t.asString().orElse("")).toList();
+    }
+
+    /**
+     * A vanilla template saved with its corner at world (100, 64, 200): positions relative to the corner in the entry,
+     * the world in the data. A cushion carrying a binding, a painting hanging from (0, 1, 1), a boat tied to a fence at
+     * (2, 2, 2) with a marker armor stand riding it, and one entity past the template's edge.
+     */
+    @Test
+    void structureTemplateEntities() throws Exception {
+        var sample = SampleFiles.nbt();
+        var list = new ListTag();
+        var cushion = entity("minecraft:cushion", 101.5, 65, 201.5, "hardrush.fn.assembly", "cushion", "hardrush.marker");
+        cushion.putIntArray("block_pos", new int[] {101, 65, 201});
+        list.add(templateEntity(1.5, 1, 1.5, 1, 1, 1, cushion));
+        var painting = entity("painting", 100.5, 65.5, 201.0625, "painting");
+        painting.putIntArray("block_pos", new int[] {100, 66, 201});
+        list.add(templateEntity(.5, 1.5, 1.0625, 0, 1, 1, painting));
+        var boat = entity("minecraft:oak_boat", 100.5, 65, 202.5, "boat");
+        boat.putIntArray("leash", new int[] {102, 66, 202});
+        var rider = entity("minecraft:armor_stand", 100.5, 65.6, 202.5, "hardrush.marker", "hardrush.fn.rules", "rider");
+        var riders = new ListTag();
+        riders.add(rider);
+        boat.put("Passengers", riders);
+        list.add(templateEntity(.5, 1, 2.5, 0, 1, 2, boat));
+        list.add(templateEntity(3.5, 0, 0.5, 3, 0, 0, entity("minecraft:armor_stand", 103.5, 64, 200.5, "outside")));
+        sample.tag().put("entities", list);
+
+        var result = convert("entities.nbt", sample);
+        assertConverted(sample, result);
+        assertEquals(List.of(DROPPED_ONE), result.notes());
+        var entities = entities(result.tiles());
+        assertEquals(Set.of("minecraft:cushion/cushion", "minecraft:painting/painting", "minecraft:oak_boat/boat"), entities.keySet());
+        var placedCushion = entities.get("minecraft:cushion/cushion");
+        assertPlaced(entities, "minecraft:cushion/cushion", 1.5, 1, 1.5, new Cell(1, 1, 1));
+        assertEquals(List.of("cushion"), tags(placedCushion), "Bindings go, other tags stay");
+        // Its cell is its block_pos, made relative like the entry.
+        assertTrue(result.tiles().get(new TileKey(0, 0, 0)).getListOrEmpty("entities").stream()
+                .anyMatch(e -> Arrays.equals(((CompoundTag) e).getCompoundOrEmpty("nbt").getIntArray("block_pos").orElse(null), new int[] {1, 1, 1})));
+        // The painting's template cell is the block it hangs from, not the cell it stands in.
+        assertPlaced(entities, "minecraft:painting/painting", .5, 1.5, 1.0625, new Cell(0, 2, 1));
+        assertPlaced(entities, "minecraft:oak_boat/boat", .5, 1, 2.5, new Cell(0, 1, 2));
+        var placedBoat = entities.get("minecraft:oak_boat/boat").nbt();
+        assertArrayEquals(new int[] {2, 2, 2}, placedBoat.getIntArray("leash").orElseThrow());
+        var placedRider = placedBoat.getListOrEmpty("Passengers").getCompoundOrEmpty(0);
+        assertEquals("minecraft:armor_stand", placedRider.getStringOr("id", ""));
+        assertEquals(List.of("rider"), placedRider.getListOrEmpty("Tags").stream().map(t -> t.asString().orElse("")).toList(), "A rider's bindings go too");
+    }
+
+    private static CompoundTag templateEntity(double x, double y, double z, int bx, int by, int bz, CompoundTag nbt) {
+        var entry = new CompoundTag();
+        entry.put("pos", doubles(x, y, z));
+        entry.put("blockPos", intList(bx, by, bz));
+        entry.put("nbt", nbt);
+        return entry;
+    }
+
+    /**
+     * A v2 schematic as WorldEdit writes one (Offset −5, 7, 9 is its minimum corner in the world, entity positions are
+     * the world's), and one entity as the specification has it, relative to the schematic.
+     */
+    @Test
+    void spongeV2Entities() throws Exception {
+        var sample = SampleFiles.schemV2();
+        var list = new ListTag();
+        var cushion = spongeV2Entity(entity("minecraft:cushion", -3.5, 8, 9.5, "hardrush.fn.assembly", "cushion"));
+        cushion.putIntArray("block_pos", new int[] {-4, 8, 9});
+        list.add(cushion);
+        var painting = spongeV2Entity(entity("minecraft:painting", -1.5, 8.5, 11.0625, "painting"));
+        painting.putIntArray("block_pos", new int[] {-2, 8, 11});
+        list.add(painting);
+        var boat = spongeV2Entity(entity("minecraft:oak_boat", -4.5, 7, 10.5, "boat"));
+        boat.putIntArray("leash", new int[] {-2, 7, 11});
+        list.add(boat);
+        list.add(spongeV2Entity(entity("minecraft:armor_stand", 2.5, 0, 1.5, "relative")));
+        list.add(spongeV2Entity(entity("minecraft:armor_stand", 50, 0, 0, "outside")));
+        sample.tag().put("Entities", list);
+
+        var result = convert("entities-v2.schem", sample);
+        assertConverted(sample, result);
+        assertEquals(List.of(DROPPED_ONE), result.notes());
+        var entities = entities(result.tiles());
+        assertEquals(4, entities.size(), entities.keySet().toString());
+        assertPlaced(entities, "minecraft:cushion/cushion", 1.5, 1, .5, new Cell(1, 1, 0));
+        assertEquals(List.of("cushion"), tags(entities.get("minecraft:cushion/cushion")));
+        assertPlaced(entities, "minecraft:painting/painting", 3.5, 1.5, 2.0625, new Cell(3, 1, 2));
+        assertPlaced(entities, "minecraft:oak_boat/boat", .5, 0, 1.5, new Cell(0, 0, 1));
+        assertArrayEquals(new int[] {3, 0, 2}, entities.get("minecraft:oak_boat/boat").nbt().getIntArray("leash").orElseThrow());
+        assertPlaced(entities, "minecraft:armor_stand/relative", 2.5, 0, 1.5, new Cell(2, 0, 1));
+    }
+
+    /** v2 flattens the data beside {@code Id} and {@code Pos}. */
+    private static CompoundTag spongeV2Entity(CompoundTag nbt) {
+        var entity = nbt.copy();
+        entity.putString("Id", entity.getStringOr("id", ""));
+        entity.remove("id");
+        return entity;
+    }
+
+    /** v3: {@code Pos} relative to the schematic, the data (WorldEdit keeps the world's {@code Pos} in it) under {@code Data}. */
+    private static CompoundTag spongeV3Entity(double x, double y, double z, CompoundTag nbt) {
+        var data = nbt.copy();
+        data.remove("id");
+        var entity = new CompoundTag();
+        entity.putString("Id", nbt.getStringOr("id", ""));
+        entity.put("Pos", doubles(x, y, z));
+        entity.put("Data", data);
+        return entity;
+    }
+
+    @Test
+    void spongeV3Entities() throws Exception {
+        var sample = SampleFiles.schemV3();
+        var list = new ListTag();
+        // Copied from the world with the schematic's minimum corner at (1000, 64, 2000).
+        var painting = entity("minecraft:painting", 1003.5, 65.5, 2002.0625, "painting", "hardrush.as.seat");
+        painting.putIntArray("block_pos", new int[] {1003, 65, 2002});
+        list.add(spongeV3Entity(3.5, 1.5, 2.0625, painting));
+        var boat = entity("minecraft:oak_boat", 1000.5, 64, 2001.5, "boat");
+        boat.putIntArray("leash", new int[] {1003, 64, 2002});
+        list.add(spongeV3Entity(.5, 0, 1.5, boat));
+        // Data without its own Pos: nothing tells which frame its cells are in.
+        var lost = entity("minecraft:painting", 0, 0, 0, "lost");
+        lost.remove("Pos");
+        lost.putIntArray("block_pos", new int[] {1001, 65, 2000});
+        list.add(spongeV3Entity(1.5, 1.5, .0625, lost));
+        var untied = entity("minecraft:oak_boat", 0, 0, 0, "untied");
+        untied.remove("Pos");
+        untied.putIntArray("leash", new int[] {1003, 64, 2002});
+        list.add(spongeV3Entity(2.5, 0, .5, untied));
+        sample.tag().getCompoundOrEmpty("Schematic").put("Entities", list);
+
+        var result = convert("entities-v3.schem", sample);
+        assertConverted(sample, result);
+        assertTrue(result.notes().isEmpty(), result.notes().toString());
+        var entities = entities(result.tiles());
+        assertPlaced(entities, "minecraft:painting/painting", 3.5, 1.5, 2.0625, new Cell(3, 1, 2));
+        assertEquals(List.of("painting"), tags(entities.get("minecraft:painting/painting")));
+        assertPlaced(entities, "minecraft:oak_boat/boat", .5, 0, 1.5, new Cell(0, 0, 1));
+        assertArrayEquals(new int[] {3, 0, 2}, entities.get("minecraft:oak_boat/boat").nbt().getIntArray("leash").orElseThrow());
+        assertPlaced(entities, "minecraft:painting/lost", 1.5, 1.5, .0625, new Cell(1, 1, 0));
+        assertFalse(entities.get("minecraft:oak_boat/untied").nbt().contains("leash"));
+    }
+
+    /**
+     * Region B's Position is (15, 6, 1) and its size (−2, 1, −3): entity positions are relative to that corner, which is
+     * the region's maximum in x and z, so (15, 6, 1) is (5, 1, 4) in the building.
+     */
+    @Test
+    void litematicEntitiesInNegativeRegion() throws Exception {
+        var sample = SampleFiles.litematic();
+        var list = new ListTag();
+        var cushion = entity("minecraft:cushion", -.5, 0, -1.5, "hardrush.fn.assembly", "cushion");
+        cushion.putIntArray("block_pos", new int[] {-1, 0, -2});
+        list.add(cushion);
+        var painting = entity("minecraft:painting", -.5, .5, -.0625, "painting");
+        painting.putIntArray("block_pos", new int[] {-1, 0, 0});
+        list.add(painting);
+        var boat = entity("minecraft:oak_boat", -.5, 0, -2.5, "boat");
+        boat.putIntArray("leash", new int[] {0, 0, -2});
+        list.add(boat);
+        list.add(entity("minecraft:armor_stand", 1.5, 0, .5, "outside"));
+        list.add(new CompoundTag());
+        sample.tag().getCompoundOrEmpty("Regions").getCompoundOrEmpty("Region B").put("Entities", list);
+
+        var result = convert("entities.litematic", sample);
+        assertConverted(sample, result);
+        assertEquals(List.of("建筑范围外或数据不全的 2 个实体已丢弃"), result.notes());
+        var entities = entities(result.tiles());
+        assertEquals(3, entities.size(), entities.keySet().toString());
+        assertPlaced(entities, "minecraft:cushion/cushion", 4.5, 1, 2.5, new Cell(4, 1, 2));
+        assertEquals(List.of("cushion"), tags(entities.get("minecraft:cushion/cushion")));
+        assertPlaced(entities, "minecraft:painting/painting", 4.5, 1.5, 3.9375, new Cell(4, 1, 4));
+        assertPlaced(entities, "minecraft:oak_boat/boat", 4.5, 1, 1.5, new Cell(4, 1, 1));
+        assertArrayEquals(new int[] {5, 1, 2}, entities.get("minecraft:oak_boat/boat").nbt().getIntArray("leash").orElseThrow());
+    }
+
+    @Test
+    void placedAtMovesEntitiesAcrossTiles() throws Exception {
+        var sample = SampleFiles.schemV2();
+        var list = new ListTag();
+        var painting = spongeV2Entity(entity("minecraft:painting", -1.5, 8.5, 11.0625, "painting"));
+        painting.putIntArray("block_pos", new int[] {-2, 8, 11});
+        list.add(painting);
+        var boat = spongeV2Entity(entity("minecraft:oak_boat", -4.5, 7, 10.5, "boat"));
+        boat.putIntArray("leash", new int[] {-2, 7, 11});
+        var riders = new ListTag();
+        riders.add(entity("minecraft:armor_stand", -4.5, 7.5, 10.5, "rider"));
+        boat.put("Passengers", riders);
+        list.add(boat);
+        sample.tag().put("Entities", list);
+        var result = convert("move.schem", sample);
+        var before = entities(result.tiles());
+        var origin = new Cell(-50, 60, -1);
+        var after = entities(result.placedAt(origin.x(), origin.y(), origin.z()));
+        assertEquals(before.keySet(), after.keySet());
+        before.forEach((name, was) -> {
+            var now = after.get(name);
+            assertEquals(List.of(was.pos().get(0) + origin.x(), was.pos().get(1) + origin.y(), was.pos().get(2) + origin.z()), now.pos(), name);
+            assertEquals(was.cell().offset(origin.x(), origin.y(), origin.z()), now.cell(), name);
+        });
+        // Boat at x −49.5 lies in tile −2, the fence it is tied to at x −47 in tile −1: the leash is relative to the boat's tile.
+        assertArrayEquals(new int[] {3 + origin.x(), origin.y(), 2 + origin.z()}, after.get("minecraft:oak_boat/boat").nbt().getIntArray("leash").orElseThrow());
+        assertEquals(1, after.get("minecraft:oak_boat/boat").nbt().getListOrEmpty("Passengers").size());
+    }
+
+    @Test
+    void entityRemarksCountWhatTheSanitizerDropped() {
+        var before = Map.of("minecraft:cushion", 2, "minecraft:villager", 1, "minecraft:zombie", 3);
+        var after = Map.of("minecraft:cushion", 2);
+        assertEquals(List.of("保留了 2 个实体", "大厅包不收的实体已丢弃：minecraft:villager ×1、minecraft:zombie ×3"), FileEntities.remarks(before, after));
+        assertEquals(List.of("保留了 1 个实体"), FileEntities.remarks(Map.of("minecraft:oak_boat", 1), Map.of("minecraft:oak_boat", 1)));
+        assertEquals(List.of(), FileEntities.remarks(Map.of(), Map.of()));
     }
 
     @Test

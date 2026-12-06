@@ -47,7 +47,8 @@ import net.minecraft.world.phys.AABB;
  * Building manifests (design “建筑清单与大厅包构建” 1.7), appended to {@link WorkshopGameTest}'s sequence after
  * {@link WorkshopToolSteps}: a broken manifest discards its draft with the reason, a good one brings every binding form,
  * connected fences, sign text and its environment into a new draft, a paste (which leaves the environment out) with {@code update_shapes} off leaves the fences loose, and a
- * paste with it on over blocks already in the draft updates only what it placed. Operator A starts and ends at level 2,
+ * paste with it on over blocks already in the draft updates only what it placed. A building carrying entities brings its
+ * cushion and boat but not its villager, and its manifest binds the cushion as a seat (issue 166). Operator A starts and ends at level 2,
  * outside any draft.
  */
 final class WorkshopManifestSteps {
@@ -89,7 +90,7 @@ final class WorkshopManifestSteps {
 
     private static final class State {
         Set<String> before;
-        String broken, camp;
+        String broken, camp, seated;
     }
 
     private WorkshopManifestSteps() {}
@@ -108,6 +109,8 @@ final class WorkshopManifestSteps {
                         Files.writeString(folder.resolve("joined.hardrush.json"), JOINED_MANIFEST);
                         SampleFiles.write(folder, "broken.schem", building);
                         Files.writeString(folder.resolve("broken.hardrush.json"), BROKEN_MANIFEST);
+                        SampleFiles.write(folder, "seated.schem", seatedBuilding());
+                        Files.writeString(folder.resolve("seated.hardrush.json"), SEATED_MANIFEST);
                     } catch (IOException e) { throw new UncheckedIOException(e); }
                     op(f, f.a, PermissionLevel.OWNERS);
                     s.before = ids(f);
@@ -241,7 +244,79 @@ final class WorkshopManifestSteps {
                     force(f, s.camp, PASTED, false);
                     force(f, s.camp, JOINED, false);
                     workshop(f).leave(f.a.player, null);
+                    // Issue 166: a building's own seat entities come along, and its manifest binds them. A is not
+                    // entered into this draft, so nothing of A's (slot, hand, place) changes; only the level goes back.
+                    op(f, f.a, PermissionLevel.OWNERS);
+                    s.before = ids(f);
+                    f.a.client.clearPackets();
+                    check(test, workshop(f).create(f.a.player, new Workshop.Seed.Import("seated.schem")).isEmpty(), "Importing the building with entities starts");
+                    s.seated = added(f, s.before);
+                })
+                .thenWaitUntil(() -> f.await(ready(f, s.seated), "The building with entities is a draft"))
+                .thenExecute(() -> force(f, s.seated, PLACED, true))
+                .thenWaitUntil(() -> f.await(settled(f, s.seated, PLACED), "The building with entities is loaded with them"))
+                .thenExecute(() -> {
+                    var done = chat(f).stream().filter(l -> l.contains("已建好")).findFirst().orElse("");
+                    check(test, done.contains("保留了 2 个实体") && done.contains("大厅包不收的实体已丢弃：minecraft:villager ×1"),
+                            "The notice counts the entities kept and names the one dropped: " + done);
+                    check(test, done.contains("已按清单放置 1 个标记"), "…and the cushion the manifest bound: " + done);
+                    var level = draft(f, s.seated);
+                    var box = area(PLACED);
+                    var all = new AABB(box.min().x(), box.min().y(), box.min().z(), box.max().x() + 1, box.max().y() + 1, box.max().z() + 1);
+                    var cushions = level.getEntities(net.minecraft.world.entity.EntityTypes.CUSHION, all, e -> true);
+                    var cushionAt = local(PLACED, SEATED_CUSHION.x(), SEATED_CUSHION.y(), SEATED_CUSHION.z());
+                    check(test, cushions.size() == 1 && cushions.getFirst().blockPosition().equals(pos(cushionAt)),
+                            "The cushion stands where the file has it: " + cushions.stream().map(e -> e.position().toString()).toList());
+                    test.assertValueEqual(cushions.getFirst().entityTags(), Set.of("hardrush.fn.assembly", "cushion"),
+                            "The manifest bound it; its own binding went and its plain tag stayed");
+                    var boats = level.getEntities(net.minecraft.world.entity.EntityTypes.OAK_BOAT, all, e -> true);
+                    check(test, boats.size() == 1 && boats.getFirst().blockPosition().equals(pos(local(PLACED, 4, 1, 2))), "The boat came along: " + boats);
+                    check(test, level.getEntities(net.minecraft.world.entity.EntityTypes.VILLAGER, all, e -> true).isEmpty(), "The villager did not");
+                    // Publishing finds the cushion as the assembly's seat.
+                    var scan = MarkerScan.scan(level, box, java.util.OptionalInt.empty(), 512);
+                    var seats = scan.plan() == null ? List.<dev.hardrush.core.lobby.plan.Seat>of() : scan.plan().seats(LobbyFunction.ASSEMBLY);
+                    check(test, seats.size() == 1 && seats.getFirst() instanceof dev.hardrush.core.lobby.plan.Seat.Ride ride && ride.cell().equals(cushionAt),
+                            "The scan reads the cushion as an assembly seat: " + seats);
+                    force(f, s.seated, PLACED, false);
+                    check(test, workshop(f).delete(f.a.player, s.seated).isEmpty(), "The draft with entities is deleted");
+                    op(f, f.a, PermissionLevel.GAMEMASTERS);
                 });
+    }
+
+    /** Where {@link #seatedBuilding} has its cushion, in local building cells. */
+    private static final Cell SEATED_CUSHION = new Cell(1, 1, 3);
+    private static final String SEATED_MANIFEST = """
+            {"format": 1, "markers": [{"function": "assembly", "as": "seat", "at": [1, 1, 3]}]}
+            """;
+
+    /**
+     * {@link SampleFiles#manifestBuilding} with entities, as WorldEdit writes them into a v2 schematic (no Offset, so
+     * world and local positions agree): a cushion on the floor at {@link #SEATED_CUSHION} with a stale binding of its
+     * own and a plain tag, an oak boat at (4, 1, 2) and a villager at (0, 1, 3), which lobby packs do not take.
+     */
+    private static net.minecraft.nbt.CompoundTag seatedBuilding() {
+        var root = SampleFiles.manifestBuilding().tag();
+        var entities = new net.minecraft.nbt.ListTag();
+        var cushion = seatedEntity("minecraft:cushion", SEATED_CUSHION.x() + .5, SEATED_CUSHION.y(), SEATED_CUSHION.z() + .5);
+        cushion.putIntArray("block_pos", new int[] {SEATED_CUSHION.x(), SEATED_CUSHION.y(), SEATED_CUSHION.z()});
+        var tags = new net.minecraft.nbt.ListTag();
+        tags.add(net.minecraft.nbt.StringTag.valueOf("hardrush.fn.courtyard"));
+        tags.add(net.minecraft.nbt.StringTag.valueOf("cushion"));
+        cushion.put("Tags", tags);
+        entities.add(cushion);
+        entities.add(seatedEntity("minecraft:oak_boat", 4.5, 1, 2.5));
+        entities.add(seatedEntity("minecraft:villager", .5, 1, 3.5));
+        root.put("Entities", entities);
+        return root;
+    }
+
+    private static net.minecraft.nbt.CompoundTag seatedEntity(String id, double x, double y, double z) {
+        var entity = new net.minecraft.nbt.CompoundTag();
+        entity.putString("Id", id);
+        var pos = new net.minecraft.nbt.ListTag();
+        for (double v : new double[] {x, y, z}) pos.add(net.minecraft.nbt.DoubleTag.valueOf(v));
+        entity.put("Pos", pos);
+        return entity;
     }
 
     private record Expected(MarkerSpec spec, double x, double y, double z, float yaw) {}
@@ -280,9 +355,9 @@ final class WorkshopManifestSteps {
 
     private static ServerLevel draft(HumanEntryGameTest.Fixture f, String id) { return workshop(f).level(id).orElseThrow(); }
     /**
-     * Issue #160: {@code "as": "seat"} entries, applied beside the imported building (a building file carries no
-     * entities, so the cushion is placed first, as in a draft): the foot of a bed binds the bed by its head, a cell with
-     * a cushion tags the cushion, and an empty cell is skipped with a notice.
+     * Issue #160: {@code "as": "seat"} entries, applied beside the imported building (the cushion is placed first, as
+     * a builder would in a draft; one that comes in the building file is the seated import's): the foot of a bed binds
+     * the bed by its head, a cell with a cushion tags the cushion, and an empty cell is skipped with a notice.
      */
     private static void checkSeats(GameTestHelper test, ServerLevel level) {
         var base = local(PLACED, 0, 0, -8);
