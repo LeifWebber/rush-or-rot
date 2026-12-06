@@ -363,7 +363,7 @@ final class TileSanitizerTest {
         }
     }
 
-    /** Issue 158: a boat stays tied only to a fence of its own tile, every palette agreeing. */
+    /** Issue 158: a boat or a mob stays tied only to a fence of its own tile, every palette agreeing. */
     @Test void boatsStayTiedToFencesOfTheirTile() {
         var tile = tile();
         tile.remove("palette");
@@ -387,7 +387,10 @@ final class TileSanitizerTest {
                 new Tie("minecraft:oak_boat", new net.minecraft.nbt.IntArrayTag(new int[] {53, 1, 5}), false),
                 new Tie("minecraft:oak_boat", ints(5, 1, 5), false),
                 new Tie("minecraft:oak_boat", uuid, false),
-                new Tie("minecraft:mannequin", new net.minecraft.nbt.IntArrayTag(new int[] {5, 1, 5}), false));
+                new Tie("minecraft:mannequin", new net.minecraft.nbt.IntArrayTag(new int[] {5, 1, 5}), false),
+                // A mob is Leashable too: a horse tied to the fence stays so, one tied to stone does not.
+                new Tie("minecraft:horse", new net.minecraft.nbt.IntArrayTag(new int[] {5, 1, 5}), true),
+                new Tie("minecraft:horse", new net.minecraft.nbt.IntArrayTag(new int[] {7, 1, 5}), false));
         var entities = new ListTag();
         for (var t : ties) {
             var nbt = entityNbt(t.id());
@@ -475,13 +478,13 @@ final class TileSanitizerTest {
         assertEquals(List.of(), SanitizeReport.EMPTY.installWarnings());
     }
 
-    @Test void onlyDecorationEntitiesSurviveWithTrimmedItems() {
+    @Test void onlyPackableEntitiesSurviveWithTrimmedItems() {
         var tile = tile();
         var entities = new ListTag();
-        entities.add(entity(entityNbt("minecraft:zombie")));
+        entities.add(entity(entityNbt("minecraft:wither")));
         entities.add(entity(entityNbt("minecraft:command_block_minecart")));
         var stand = entityNbt("minecraft:armor_stand");
-        var passengers = new ListTag(); passengers.add(entityNbt("minecraft:creeper"));
+        var passengers = new ListTag(); passengers.add(entityNbt("minecraft:warden"));
         stand.put("Passengers", passengers);
         var equipment = new CompoundTag();
         equipment.put("head", stack("minecraft:player_head", "minecraft:profile", StringTag.valueOf("Notch")));
@@ -502,8 +505,8 @@ final class TileSanitizerTest {
         tile.put("entities", entities);
 
         var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
-        assertEquals(3, report.removedEntities(), "the zombie, the minecart and the creeper riding the stand");
-        assertEquals(Set.of("minecraft:zombie", "minecraft:command_block_minecart", "minecraft:creeper"), report.removedIds());
+        assertEquals(3, report.removedEntities(), "the wither, the minecart and the warden riding the stand");
+        assertEquals(Set.of("minecraft:wither", "minecraft:command_block_minecart", "minecraft:warden"), report.removedIds());
         assertEquals(3, entities.size());
         var s = entities.getCompoundOrEmpty(0).getCompoundOrEmpty("nbt");
         assertFalse(s.contains("Passengers"), "no rider left, no empty list");
@@ -716,9 +719,9 @@ final class TileSanitizerTest {
             mannequin.put("Passengers", list(label));
             cushion.put("Passengers", list(mannequin));
             entities.add(entity(cushion));
-            // A boat carrying a zombie that carries an armor stand, a painting, a marker and a second stand.
+            // A boat carrying a warden that carries an armor stand, a painting, a marker and a second stand.
             var boat = entityNbt("minecraft:oak_boat");
-            var zombie = entityNbt("minecraft:zombie");
+            var zombie = entityNbt("minecraft:warden");
             zombie.put("Passengers", list(entityNbt("minecraft:armor_stand")));
             var marker = entityNbt("minecraft:armor_stand");
             marker.put("Tags", strings("hardrush.marker", "hardrush.fn.assembly"));
@@ -741,8 +744,8 @@ final class TileSanitizerTest {
             var ids = riders.compoundStream().map(r -> r.getStringOr("id", "")).toList();
             var stand = List.of("minecraft:armor_stand");
             assertEquals(mode == SanitizeMode.INSTALL ? stand : List.of("minecraft:armor_stand", "minecraft:armor_stand"), ids, mode.name());
-            assertEquals(Set.of("minecraft:zombie", "minecraft:painting"), report.removedIds(), mode.name());
-            // Zombie and its stand, the painting, the rider with no id, and on install the marker.
+            assertEquals(Set.of("minecraft:warden", "minecraft:painting"), report.removedIds(), mode.name());
+            // Warden and its stand, the painting, the rider with no id, and on install the marker.
             assertEquals(mode == SanitizeMode.INSTALL ? 5 : 4, report.removedEntities(), mode.name());
         }
     }
@@ -918,6 +921,74 @@ final class TileSanitizerTest {
         for (int i = 0; i <= TileSanitizer.MAX_ENTITIES; i++) entities.add(entity(entityNbt("minecraft:painting")));
         crowd.put("entities", entities);
         assertTrue(assertThrows(PackException.class, () -> TileSanitizer.checkTotals(List.of(crowd))).getMessage().contains("实体太多"));
+
+        // Mobs have a cap of their own, riders counted: a chicken jockey is two.
+        var herd = tile();
+        var mobs = new ListTag();
+        for (int i = 0; i < TileSanitizer.MAX_MOBS / 2; i++) {
+            var zombie = entityNbt("minecraft:zombie");
+            zombie.put("Passengers", list(entityNbt("minecraft:chicken")));
+            mobs.add(entity(zombie));
+        }
+        herd.put("entities", mobs);
+        TileSanitizer.checkTotals(List.of(herd));
+        var one = tile();
+        one.put("entities", list(entity(entityNbt("minecraft:cow"))));
+        assertTrue(assertThrows(PackException.class, () -> TileSanitizer.checkTotals(List.of(herd, one))).getMessage().contains("生物太多"));
+    }
+
+    /**
+     * A mob keeps how it looks (a villager's profession, a baby's age, a slime's size, a charged creeper) and loses what
+     * it does: trades, inventory, gossip, a fuse, a skeleton trap, its home and loot. It stays; it picks nothing up.
+     */
+    @Test void mobsKeepTheirLookAndLoseWhatTheyDo() {
+        var tile = tile();
+        var villager = entityNbt("minecraft:villager");
+        var data = new CompoundTag(); data.putString("profession", "minecraft:librarian"); data.putInt("level", 3);
+        villager.put("VillagerData", data);
+        villager.putInt("Age", -24000);
+        villager.putInt("Xp", 70);
+        villager.put("Offers", new CompoundTag());
+        villager.put("Inventory", list(stack("minecraft:diamond", "minecraft:lore", new ListTag())));
+        villager.put("Gossips", new ListTag());
+        villager.putBoolean("CanPickUpLoot", true);
+        villager.put("home_pos", ints(1, 2, 3));
+        villager.putInt("home_radius", 5);
+        villager.putString("DeathLootTable", "minecraft:chests/end_city_treasure");
+        var slime = entityNbt("minecraft:slime");
+        slime.putInt("Size", 126);
+        var creeper = entityNbt("minecraft:creeper");
+        creeper.putBoolean("powered", true);
+        creeper.putBoolean("ignited", true);
+        creeper.putShort("Fuse", (short) 1);
+        creeper.putByte("ExplosionRadius", (byte) 100);
+        var horse = entityNbt("minecraft:skeleton_horse");
+        horse.putBoolean("SkeletonTrap", true);
+        var zombie = entityNbt("minecraft:zombie");
+        zombie.putBoolean("IsBaby", true);
+        zombie.putBoolean("CanBreakDoors", true);
+        var equipment = new CompoundTag();
+        equipment.put("head", stack("minecraft:carved_pumpkin", "minecraft:enchantments", new CompoundTag()));
+        zombie.put("equipment", equipment);
+        var entities = new ListTag();
+        for (var nbt : List.of(villager, slime, creeper, horse, zombie)) entities.add(entity(nbt));
+        for (var id : List.of("minecraft:ender_dragon", "minecraft:wither", "minecraft:warden", "minecraft:creaking", "minecraft:copper_golem"))
+            entities.add(entity(entityNbt(id)));
+        tile.put("entities", entities);
+
+        var report = TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        assertEquals(Set.of("minecraft:ender_dragon", "minecraft:wither", "minecraft:warden", "minecraft:creaking", "minecraft:copper_golem"),
+                report.removedIds(), "bosses, the warden, the creaking and the copper golem stay out");
+        assertEquals(5, entities.size());
+        var v = entities.getCompoundOrEmpty(0).getCompoundOrEmpty("nbt");
+        assertEquals(Set.of("id", "VillagerData", "Age", "Xp", "PersistenceRequired"), v.keySet());
+        assertTrue(v.getBooleanOr("PersistenceRequired", false), "a pack's mob is there to stay");
+        assertEquals(3, entities.getCompoundOrEmpty(1).getCompoundOrEmpty("nbt").getIntOr("Size", -1), "no slime bigger than a spawn egg's");
+        assertEquals(Set.of("id", "powered", "PersistenceRequired"), entities.getCompoundOrEmpty(2).getCompoundOrEmpty("nbt").keySet());
+        assertFalse(entities.getCompoundOrEmpty(3).getCompoundOrEmpty("nbt").contains("SkeletonTrap"), "no trap springs in the camp");
+        var z = entities.getCompoundOrEmpty(4).getCompoundOrEmpty("nbt");
+        assertEquals(Set.of("id", "IsBaby", "equipment", "PersistenceRequired"), z.keySet());
+        assertEquals(Set.of("id", "count"), z.getCompoundOrEmpty("equipment").getCompoundOrEmpty("head").keySet(), "equipment is cleaned like a stand's");
     }
 
     private static CompoundTag entityNbt(String id) {

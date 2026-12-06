@@ -130,7 +130,7 @@ final class WandMenus {
         var workshop = Workshop.get(player.level().getServer()).orElse(null);
         if (workshop == null) return;
         var name = entity.getType().getDescription().getString();
-        var title = EntityBindings.bindable(entity) ? "绑定实体 " + name : name + "：" + Toolkit.UNBIND_ONLY;
+        var title = EntityBindings.bindable(entity) ? "绑定实体 " + name : name + "：" + Toolkit.unbindOnly(entity);
         ButtonMenu.open(player, Component.literal(title), workshop.throttle, new Spec(workshop) {
             @Override boolean stillThere(ServerPlayer owner) {
                 return !entity.isRemoved() && entity.level() == owner.level() && Toolkit.reachable(owner, entity.position());
@@ -141,9 +141,10 @@ final class WandMenus {
                 if (!bound.isEmpty()) {
                     var function = bound.stream().filter(t -> t.startsWith(MarkerTags.FUNCTION)).findFirst()
                             .flatMap(t -> LobbyFunction.byId(t.substring(MarkerTags.FUNCTION.length()))).map(f -> "【" + f.displayName() + "】").orElse(String.join(" ", bound));
-                    // An entity installing drops gets here only with old tags (issue #168): unbinding is all it can do.
+                    // An entity that cannot carry a function gets here only with old tags (issue #168): unbinding is all it can do.
                     out.add(new Button(Items.BARRIER, "移除绑定 " + function, "unbind", "",
-                            EntityBindings.bindable(entity) ? List.of() : List.of(Toolkit.UNBIND_ONLY, "发布时会报“安装时会被移除”")));
+                            EntityBindings.bindable(entity) ? List.of() : List.of(Toolkit.unbindOnly(entity),
+                                    EntityBindings.mob(entity) ? "发布时会报错" : "发布时会报“安装时会被移除”")));
                     return out;
                 }
                 for (var offer : EntityBindings.offers(entity)) {

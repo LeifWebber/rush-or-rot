@@ -225,6 +225,7 @@ public final class LobbyInstall {
         // Entity bindings the sanitizer took away count as missing, so required ones get stand-ins too; entities whose
         // tags the plan does not record lose them before any stand-in is placed (issue 167).
         var reconciled = PlanWorldChecks.reconcile(handle.asLevel(), prepared.plan(), placedEntities);
+        dev.hardrush.world.CampMobs.settle(placedEntities);
         var plan = reconciled.plan();
         var problems = check(plan);
         var missing = LobbyPlanValidator.missingWithFallback(problems);
