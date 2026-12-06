@@ -203,7 +203,7 @@ public final class PackRoundTripGameTest {
                         var dryRun = SanitizeReport.EMPTY;
                         for (var tile : tiles.values()) dryRun = dryRun.plus(TileSanitizer.sanitize(tile.copy(), SanitizeMode.INSTALL));
                         test.assertValueEqual(dryRun.removedIds(), Set.of("minecraft:wither"), "Only the wither stays out");
-                        var manifest = new PackManifest(PackManifest.FORMAT, "mobs", "生物往返", List.of("gametest"), 1,
+                        var manifest = new PackManifest(PackManifest.FORMAT, "mobs", "生物往返", dev.hardrush.core.lobby.plan.PackCredits.authors(List.of("gametest")), 1,
                                 "2026-12-06T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds, null);
                         var file = directory.resolve(manifest.fileName());
                         PackFile.write(file, manifest, scan.plan(), tiles);
