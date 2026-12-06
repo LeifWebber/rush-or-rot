@@ -2,6 +2,7 @@ package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.Cell;
+import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.world.LobbyDimension;
@@ -25,9 +26,12 @@ import java.util.UUID;
  * @param bottomY         blocks below it are left out when publishing (imported saves); null when unset
  * @param entry           where builders arrive: the first central landing marker the light check saw, else the
  *                        import's guess; null for {@link Workshop#DEFAULT_ENTRY}
+ * @param look            the icon and description the next publish gives the pack: inherited from the pack a draft
+ *                        was made from, set on the draft's page; never null
  */
 public record Draft(String id, String name, String source, List<Participant> participants, int publishedVersion,
-                    String packId, int borderCenterX, int borderCenterZ, int borderDiameter, Integer bottomY, Point entry, State state) {
+                    String packId, int borderCenterX, int borderCenterZ, int borderDiameter, Integer bottomY, Point entry, State state,
+                    PackLook look) {
     /** {@code IMPORTING} until the draft's world is complete; such a draft cannot be entered. */
     public enum State { IMPORTING, READY }
     public record Participant(UUID id, String name) {
@@ -44,22 +48,30 @@ public record Draft(String id, String name, String source, List<Participant> par
         if (publishedVersion < 0) throw new IllegalArgumentException("发布版本不能为负");
         if (packId != null && !PackManifest.ID.matcher(packId).matches()) throw new IllegalArgumentException("包 id 不合法：" + packId);
         if (borderDiameter < 1) throw new IllegalArgumentException("建造范围直径至少为 1");
+        Objects.requireNonNull(look);
+        // Like the name, the look is the next publish's, so it obeys the pack's rules.
+        var wrong = look.problems();
+        if (!wrong.isEmpty()) throw new IllegalArgumentException(wrong.getFirst());
     }
 
     public static Draft create(String id, String name, String source, int diameter) {
-        return new Draft(id, name, source, List.of(), 0, null, 0, 0, diameter, null, null, State.IMPORTING);
+        return new Draft(id, name, source, List.of(), 0, null, 0, 0, diameter, null, null, State.IMPORTING, PackLook.NONE);
     }
 
     /** {@code name} becomes the pack name on the next publish. */
     public Draft withName(String name) {
-        return new Draft(id, name, source, participants, publishedVersion, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state);
+        return new Draft(id, name, source, participants, publishedVersion, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state, look);
+    }
+    /** {@code look} goes into the pack on the next publish. */
+    public Draft withLook(PackLook look) {
+        return new Draft(id, name, source, participants, publishedVersion, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state, look);
     }
     /**
      * The pack this draft continues and its last version: what it was made from, or what it was just published as.
      * The next publish defaults to {@code packId-v(version + 1)}.
      */
     public Draft withPack(String packId, int version) {
-        return new Draft(id, name, source, participants, version, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state);
+        return new Draft(id, name, source, participants, version, packId, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state, look);
     }
     public Draft ready() { return with(participants, publishedVersion, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, State.READY); }
     public Draft withBorder(int centerX, int centerZ, int diameter) {
@@ -92,6 +104,6 @@ public record Draft(String id, String name, String source, List<Participant> par
 
     private Draft with(List<Participant> participants, int publishedVersion, int centerX, int centerZ, int diameter,
                        Integer bottomY, Point entry, State state) {
-        return new Draft(id, name, source, participants, publishedVersion, packId, centerX, centerZ, diameter, bottomY, entry, state);
+        return new Draft(id, name, source, participants, publishedVersion, packId, centerX, centerZ, diameter, bottomY, entry, state, look);
     }
 }

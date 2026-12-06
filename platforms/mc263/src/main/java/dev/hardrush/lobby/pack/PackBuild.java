@@ -4,6 +4,7 @@ import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.LobbyPlan;
 import dev.hardrush.core.lobby.plan.PackBiomes;
 import dev.hardrush.core.lobby.plan.PackEnvironment;
+import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.PackMaps;
 import dev.hardrush.core.lobby.plan.Problem;
@@ -135,8 +136,9 @@ public final class PackBuild implements AutoCloseable {
      */
     public record Captured(LobbyPlan plan, Box bounds, PackEnvironment environment, PackBiomes biomes, PackMaps maps, Map<TileKey, CompoundTag> tiles) {
         /** The header for this content; {@code created} is an ISO-8601 instant. */
-        public PackManifest manifest(String id, String name, List<String> authors, int version, String created) {
-            return new PackManifest(PackManifest.FORMAT, id, name, authors, version, created, dev.hardrush.ModVersion.current(), PackTiles.currentDataVersion(), bounds);
+        public PackManifest manifest(String id, String name, List<String> authors, int version, String created, PackLook look) {
+            return new PackManifest(PackManifest.FORMAT, id, name, authors, version, created, dev.hardrush.ModVersion.current(),
+                    PackTiles.currentDataVersion(), bounds, look);
         }
 
         /** Writes {@code target} atomically, replacing it if present ({@link PackFile#write}); IO thread. */

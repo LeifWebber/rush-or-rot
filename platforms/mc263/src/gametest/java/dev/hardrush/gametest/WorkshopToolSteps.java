@@ -379,6 +379,7 @@ final class WorkshopToolSteps {
                     s.firstTarget = workshop(f).publishTarget("draft1").orElse("");
                     check(test, s.firstTarget.matches("[a-z0-9-]+-[0-9a-f]{4}-v1\\.hrlobby") && !s.firstTarget.startsWith(lobby.id() + "-v"),
                             "A new id from version 1 is offered: " + s.firstTarget);
+                    lookThroughMenu(test, f);
                     check(test, workshop(f).confirmPublish(f.a.player, "draft1").isEmpty(), "Confirmed");
                 })
                 .thenWaitUntil(() -> f.await(state(f, "draft1").startsWith("DONE"), "Published"))
@@ -402,6 +403,7 @@ final class WorkshopToolSteps {
                                 "The cushion seats one and the boat two: " + seats);
                     check(test, contents.plan().zones(LobbyFunction.ASSEMBLY).size() > 0, "…beside the assembly's zones");
                     check(test, contents.manifest().authors().contains(f.a.player.getScoreboardName()), "The builder is an author");
+                    test.assertValueEqual(contents.manifest().look(), LOOK, "The pack carries the icon, shimmer and description set on the draft's page");
                     var published = workshop(f).draft("draft1").orElseThrow();
                     test.assertValueEqual(published.packId() + "-v" + published.publishedVersion() + ".hrlobby", s.firstTarget,
                             "draft.json records the pack and its version");
@@ -511,7 +513,7 @@ final class WorkshopToolSteps {
                     s.far = shift(first.plan(), bounds);
                     var tiles = new java.util.HashMap<dev.hardrush.lobby.pack.TileKey, net.minecraft.nbt.CompoundTag>();
                     first.tiles().forEach((k, t) -> tiles.put(new dev.hardrush.lobby.pack.TileKey(k.x() + FAR_TILES, k.y(), k.z()), t));
-                    var manifest = new PackManifest(m.format(), "far", "远处的营地", m.authors(), 1, m.created(), m.modVersion(), m.dataVersion(), bounds);
+                    var manifest = new PackManifest(m.format(), "far", "远处的营地", m.authors(), 1, m.created(), m.modVersion(), m.dataVersion(), bounds, m.look());
                     // …at midnight on the moon's second day, in a thunderstorm, snowy plains but for one cell of cherry
                     // grove at the bottom corner (issue 146).
                     int cellX = (bounds.min().x() >> 4) * 4, cellZ = (bounds.min().z() >> 4) * 4;
@@ -523,13 +525,19 @@ final class WorkshopToolSteps {
                     try {
                         PackFile.write(LobbyWorld.open(f.server).storage().packs().resolve(manifest.fileName()), manifest, s.far, FAR_ENVIRONMENT, s.farBiomes, null, tiles);
                     } catch (IOException e) { throw new UncheckedIOException(e); }
+                })
+                // As on the new-draft page: the library has read the pack the button stands for.
+                .thenWaitUntil(() -> f.await(listed(f, "far-v1.hrlobby"), "The library lists the far pack"))
+                .thenExecute(() -> {
                     op(f, f.a, PermissionLevel.OWNERS);
-                    check(test, workshop(f).create(f.a.player, new Workshop.Seed.Pack(manifest.fileName())).isEmpty(), "A draft from the far pack starts");
+                    check(test, workshop(f).create(f.a.player, new Workshop.Seed.Pack("far-v1.hrlobby")).isEmpty(), "A draft from the far pack starts");
+                    test.assertValueEqual(workshop(f).draft("draft5").orElseThrow().name(), "远处的营地", "The draft is named after the pack, not its file");
                 })
                 .thenWaitUntil(() -> f.await(ready(f, "draft5"), "The far pack is a draft"))
                 .thenExecute(() -> {
                     var draft = workshop(f).draft("draft5").orElseThrow();
                     test.assertValueEqual(draft.packId() + " v" + draft.publishedVersion(), "far v1", "A draft from a library pack continues it");
+                    test.assertValueEqual(draft.look(), LOOK, "…with its icon, shimmer and description");
                     var bounds = s.far.bounds();
                     var range = draft.range(bounds.min().y(), bounds.max().y());
                     check(test, range.contains(bounds.min()) && range.contains(bounds.max()),
@@ -574,6 +582,10 @@ final class WorkshopToolSteps {
                     test.assertValueEqual(framed, List.of(0, 0, 1, 2, 3), "The pack's frames name pictures by index, never by this server's map ids");
                     s.pack = file;
                     workshop(f).dismissPublish("draft5");
+                })
+                .thenWaitUntil(() -> f.await(listed(f, "far-v2.hrlobby"), "The library lists the far pack's second version"))
+                .thenExecute(() -> {
+                    libraryOnNewDraftPage(test, f);
                     check(test, workshop(f).publish(f.a.player, "draft5").isEmpty(), "Publishing the far draft again starts");
                 })
                 .thenWaitUntil(() -> f.await(state(f, "draft5").startsWith("CONFIRM") || state(f, "draft5").startsWith("FAILED"), "The far draft is packed again"))
@@ -583,7 +595,8 @@ final class WorkshopToolSteps {
                     // The confirm page's switch: a new lobby with a new id from v1, the same id however often it is flipped.
                     workshop(f).togglePublishAsNew(f.a.player, "draft5");
                     s.newId = workshop(f).publishTarget("draft5").orElse("");
-                    check(test, s.newId.matches("far-v1-[0-9a-f]{4}-v1\\.hrlobby"), "A new lobby gets a new id: " + s.newId);
+                    // The draft is named after the pack (远处的营地), which has no letters for an id: the stand-in "lobby" takes them.
+                    check(test, s.newId.matches("lobby-[0-9a-f]{4}-v1\\.hrlobby"), "A new lobby gets a new id: " + s.newId);
                     workshop(f).togglePublishAsNew(f.a.player, "draft5");
                     test.assertValueEqual(workshop(f).publishTarget("draft5").orElse(""), "far-v3.hrlobby", "Flipping back continues the pack");
                     workshop(f).togglePublishAsNew(f.a.player, "draft5");
@@ -805,6 +818,70 @@ final class WorkshopToolSteps {
 
     private static void interact(HumanEntryGameTest.Fixture f, Entity entity) {
         f.a.player.connection.handleInteract(new ServerboundInteractPacket(entity.getId(), InteractionHand.MAIN_HAND, Vec3.ZERO, false));
+    }
+
+    /** What draft1 is given on its page, and every pack made from it carries. */
+    private static final dev.hardrush.core.lobby.plan.PackLook LOOK =
+            new dev.hardrush.core.lobby.plan.PackLook("minecraft:cherry_sapling", true, "云海之上的营地");
+
+    private static boolean listed(HumanEntryGameTest.Fixture f, String fileName) {
+        return dev.hardrush.lobby.pack.LobbyAdmin.library(f.server).packs().stream()
+                .anyMatch(p -> p.fileName().equals(fileName) && p.installable());
+    }
+
+    /**
+     * Draft1's look set the way a builder does on its page: a click on an item in the own inventory makes it the
+     * icon (and the item stays), the shimmer button flips, the description goes through the anvil.
+     */
+    private static void lookThroughMenu(GameTestHelper test, HumanEntryGameTest.Fixture f) {
+        var player = f.a.player;
+        workshop(f).openMenu(player);
+        click(test, f, workshop(f).draft("draft1").orElseThrow().name());
+        check(test, labels(player).contains("图标") && labels(player).contains("图标光效：关") && labels(player).contains("简介：未填写"),
+                "The draft's page offers icon, shimmer and description: " + labels(player));
+        var inventory = player.getInventory();
+        int free = -1;
+        for (int i = 9; i < 36 && free < 0; i++) if (inventory.getItem(i).isEmpty()) free = i;
+        check(test, free >= 0, "A free inventory slot for the sapling");
+        inventory.setItem(free, new ItemStack(Items.CHERRY_SAPLING, 3));
+        // The chest's 54 slots, then the main inventory (inventory 9–35), then the hotbar.
+        player.containerMenu.clicked(54 + free - 9, 0, ContainerInput.PICKUP, player);
+        test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look().icon(), "minecraft:cherry_sapling", "Clicking an inventory item makes it the icon");
+        test.assertValueEqual(inventory.getItem(free).getCount(), 3, "…and the item stays where it was");
+        check(test, player.containerMenu.getCarried().isEmpty(), "…not on the cursor");
+        check(test, player.containerMenu.getSlot(labels(player).indexOf("图标")).getItem().is(Items.CHERRY_SAPLING), "The icon button shows the new icon");
+        inventory.setItem(free, ItemStack.EMPTY);
+        click(test, f, "图标光效：关");
+        check(test, workshop(f).draft("draft1").orElseThrow().look().glint(), "The shimmer button turns it on");
+        check(test, labels(player).contains("图标光效：开"), "…and says so");
+        click(test, f, "简介：未填写");
+        check(test, player.containerMenu instanceof dev.hardrush.lobby.AnvilPrompt, "The description button opens an anvil");
+        player.connection.handleRenameItem(new net.minecraft.network.protocol.game.ServerboundRenameItemPacket(" " + LOOK.description() + " "));
+        player.containerMenu.clicked(net.minecraft.world.inventory.AnvilMenu.RESULT_SLOT, 0, ContainerInput.PICKUP, player);
+        test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look(), LOOK, "Taking the result sets the description");
+        check(test, ButtonMenu.isMenu(player) && labels(player).contains("简介"), "…and comes back to the draft's page");
+        player.closeContainer();
+    }
+
+    /** The new-draft page lists each pack under its own name and icon, an older version after its newest, greyed. */
+    private static void libraryOnNewDraftPage(GameTestHelper test, HumanEntryGameTest.Fixture f) {
+        var player = f.a.player;
+        workshop(f).openMenu(player);
+        click(test, f, "新建草稿");
+        var labels = labels(player);
+        int v2 = labels.indexOf("远处的营地 v2"), v1 = labels.indexOf("远处的营地 v1（旧版本，最新 v2）");
+        check(test, v2 >= 0 && v1 == v2 + 1, "The newest version first, the older one right after it, marked: " + labels);
+        if (v2 >= 0 && v1 >= 0) {
+            var newest = player.containerMenu.getSlot(v2).getItem();
+            var older = player.containerMenu.getSlot(v1).getItem();
+            check(test, newest.is(Items.CHERRY_SAPLING) && older.is(Items.CHERRY_SAPLING), "Both show the pack's icon");
+            check(test, newest.hasFoil() && !older.hasFoil(), "Only the newest shimmers");
+            check(test, older.getHoverName().getStyle().getColor() != null, "The older one's name is grey");
+            var lore = newest.get(DataComponents.LORE);
+            check(test, lore != null && lore.lines().getFirst().getString().equals(LOOK.description()), "The description leads the lore: " + lore);
+        }
+        check(test, labels.stream().noneMatch(l -> l.endsWith(".hrlobby")), "No pack is listed by its file name: " + labels);
+        player.closeContainer();
     }
 
     /** Clicks the button labelled {@code label} in the open button menu. */

@@ -138,6 +138,7 @@ public final class WorkshopStorage {
             json.add("entry", entry);
         }
         json.addProperty("state", draft.state().name());
+        LobbyPlanJson.lookToJson(draft.look(), json);
         return json;
     }
 
@@ -164,7 +165,7 @@ public final class WorkshopStorage {
                     participants, json.get("published_version").getAsInt(),
                     packId == null || packId.isJsonNull() ? null : packId.getAsString(), center.get(0).getAsInt(), center.get(1).getAsInt(),
                     json.get("border_diameter").getAsInt(), bottom == null || bottom.isJsonNull() ? null : bottom.getAsInt(), entry,
-                    Draft.State.valueOf(json.get("state").getAsString()));
+                    Draft.State.valueOf(json.get("state").getAsString()), LobbyPlanJson.lookFromJson(json));
         } catch (RuntimeException malformed) {
             throw new PackException("draft.json 格式错误：" + malformed.getMessage());
         }

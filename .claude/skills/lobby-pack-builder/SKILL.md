@@ -10,6 +10,7 @@ description: 用 genMC（项目级 MCP `genmc`）建造 HardRush 的准备大厅
 ```
 lobby-packs/<id>/generate.py           生成器：建筑和功能位的唯一来源（文本，可以 diff）
 lobby-packs/<id>/lobby.json            {"name": "…", "authors": ["…"], "version": 1}
+                                       可选："icon": {"item": "minecraft:…", "glint": false}、"description": "≤50 字"
 lobby-packs/<id>/build.schem           由生成器经 genMC 导出，提交进仓库
 lobby-packs/<id>/build.hardrush.json   建筑清单，由生成器写出
 lobby-packs/<id>/preview.png           全景渲染

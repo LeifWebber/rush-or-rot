@@ -70,9 +70,8 @@ public final class LobbyStorage {
         RoundWorldPaths.checkAncestors(staged, false);
         RoundWorldPaths.checkAncestors(copy, false);
         Files.move(staged, copy, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        var p = installation.pack();
         var signed = new LobbyInstallation(installation.seq(), installation.dimension(),
-                new LobbyInstallation.Pack(p.id(), p.name(), p.version(), p.authors(), PackFile.sha256(copy)), installation.plan(), installation.state());
+                installation.pack().withSha256(PackFile.sha256(copy)), installation.plan(), installation.state());
         var json = LobbyPlanJson.write(LobbyPlanJson.installationToJson(signed)).getBytes(StandardCharsets.UTF_8);
         writeAtomically(current(), new java.io.ByteArrayInputStream(json));
         var keep = new HashSet<Integer>();
