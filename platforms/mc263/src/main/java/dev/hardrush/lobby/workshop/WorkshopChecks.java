@@ -1,6 +1,7 @@
 package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.plan.Cell;
+import dev.hardrush.core.lobby.plan.CreditStands;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
@@ -126,7 +127,10 @@ final class WorkshopChecks {
         for (var p : scan.problems()) if (p.where() != null) flagged.add(p.where());
         var counts = new java.util.EnumMap<LobbyFunction, Integer>(LobbyFunction.class);
         for (var f : LobbyFunction.values()) counts.put(f, scan.plan().count(f));
-        var result = new Result(scan.problems(), flagged, counts);
+        // The credit stands against who the next publish credits (design 作者展位 4): warnings, never blocking.
+        var problems = new java.util.ArrayList<>(scan.problems());
+        problems.addAll(CreditStands.warnings(draft.credited(), counts.get(LobbyFunction.AUTHOR_SLOT), counts.get(LobbyFunction.COAUTHOR_SLOT)));
+        var result = new Result(problems, flagged, counts);
         var before = results.put(draft.id(), result);
         // Turning publishable is worth a word to everybody building it; the bar alone turns green quietly.
         if (before != null && before.errors() > 0 && result.errors() == 0)

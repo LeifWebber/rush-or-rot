@@ -16,6 +16,7 @@ public final class TestProperties {
     public static final String CAMP_CEREMONY = "hardrush.test.campCeremony";
     public static final String COMBAT_DEPARTURE = "hardrush.test.combatDeparture";
     public static final String CREEPER_UNLOCK = "hardrush.test.creeperUnlock";
+    public static final String CREDIT_BOOTHS = "hardrush.test.creditBooths";
     public static final String CRASH_BOUNDARY = "hardrush.test.crash.boundary";
     public static final String CRASH_SCENARIO = "hardrush.test.crash.scenario";
     /** Where the edited built-in default lobby pack is written (DefaultLobbyEditGameTest); unset, that test is inert. */

@@ -39,6 +39,7 @@ public final class PublishBlockers {
             case CAPACITY -> f + "数量偏少";
             case RANK -> f + "名次有误";
             case CROWDED -> f + "摆得太密";
+            case CREDITS -> f + "和署名对不上";
         };
     }
 

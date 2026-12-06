@@ -176,6 +176,9 @@ public final class MarkerStands {
             case ARCHIVE_NEXT -> Items.INK_SAC;
             case ARCHIVE_INDEX -> Items.BOOKSHELF;
             case ARCHIVE_TITLE -> Items.BIRCH_SIGN;
+            // The author signed the book; the co-authors wrote pages of it (design 作者展位 4).
+            case AUTHOR_SLOT -> Items.WRITTEN_BOOK;
+            case COAUTHOR_SLOT -> Items.PAPER;
         };
     }
 }

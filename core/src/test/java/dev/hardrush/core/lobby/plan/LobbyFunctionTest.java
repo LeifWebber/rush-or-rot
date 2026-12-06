@@ -15,7 +15,7 @@ class LobbyFunctionTest {
             else assertFalse(f.publishEnforced(), f.id());
         }
         assertEquals(enforced, EnumSet.copyOf(Arrays.stream(values()).filter(LobbyFunction::publishEnforced).toList()));
-        assertEquals(26, values().length);
+        assertEquals(28, values().length);
     }
     @Test void idsAreUniqueAndRoundTrip() {
         var ids = new HashSet<String>();
@@ -41,5 +41,13 @@ class LobbyFunctionTest {
         assertEquals(Set.of(Binding.POINT), ARCHIVE_SLOT.bindings());
         assertEquals(Set.of(Binding.TEXT), ARCHIVE_TITLE.bindings());
         assertEquals(Integer.MAX_VALUE, RULES.max());
+        for (var stand : List.of(AUTHOR_SLOT, COAUTHOR_SLOT)) {
+            assertFalse(stand.required(), stand.id());
+            assertEquals(0, stand.min(), stand.id());
+            assertEquals(Set.of(Binding.POINT), stand.bindings());
+            assertTrue(BoothSpacing.FUNCTIONS.contains(stand), stand.id());
+        }
+        assertEquals(8, AUTHOR_SLOT.max());
+        assertEquals(32, COAUTHOR_SLOT.max());
     }
 }

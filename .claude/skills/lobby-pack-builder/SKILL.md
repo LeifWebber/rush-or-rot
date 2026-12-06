@@ -9,7 +9,7 @@ description: 用 genMC（项目级 MCP `genmc`）建造 HardRush 的准备大厅
 
 ```
 lobby-packs/<id>/generate.py           生成器：建筑和功能位的唯一来源（文本，可以 diff）
-lobby-packs/<id>/lobby.json            {"name": "…", "authors": ["…"], "version": 1}
+lobby-packs/<id>/lobby.json            {"name": "…", "authors": ["…"], "coauthors": ["…"], "version": 1}
                                        可选："icon": {"item": "minecraft:…", "glint": false}、"description": "≤1000 字"
 lobby-packs/<id>/build.schem           由生成器经 genMC 导出，提交进仓库
 lobby-packs/<id>/build.hardrush.json   建筑清单，由生成器写出
@@ -51,7 +51,7 @@ lobby-packs/<id>/out/                  构建产物，不进版本库
 
 颁奖台 `podium` 要位于中央落点附近比较显眼的位置，尽量放到玩家高频经过的地方。
 
-战绩 `history`、档案区（展位 `archive_slot`、翻页 `archive_prev`／`archive_next`、目录 `archive_index`、标题牌 `archive_title`）、可选的状态牌 `status` 和署名牌 `credits` 这些允许放在玩家不高频出现的位置。  
+战绩 `history`、档案区（展位 `archive_slot`、翻页 `archive_prev`／`archive_next`、目录 `archive_index`、标题牌 `archive_title`）、可选的状态牌 `status` 和署名牌 `credits` 这些允许放在玩家不高频出现的位置。作者展位 `author_slot`、共同作者展位 `coauthor_slot` 也可选，只在署名里有对应的人时才放（展位比人多会空着，验收会提醒）。  
 
 ### 每个功能在建筑上要准备什么
 
@@ -71,6 +71,7 @@ lobby-packs/<id>/out/                  构建产物，不进版本库
 | 翻页 | 展位两侧各一个可点击方块 |
 | 祭坛光柱 | `tinted_glass`，最多 4 块。模组复生时把它换成黄色玻璃，靠原版信标打出光柱，所以每块玻璃**正下方要有信标**，信标下面一层是 3×3 的铁块（或金、钻石、绿宝石块），玻璃上方直通天空；底下垫别的方块不会报错，但光柱永远不会亮 |
 | 状态牌、署名牌 | 告示牌方块，文字由模组写 |
+| 作者展位、共同作者展位 | 可选的点位，作者展位最多 8 个、共同作者展位最多 32 个，站着 `lobby.json` 署名里作者／共同作者本人的人物模型，按署名顺序填人，展位先后和档案展位的自动排法相同（高的在前，同高时离中心近的在前）。做成基座，上方留 1×1×2 的空间，朝向访客 |
 
 ### 氛围：时间、天气和群系
 

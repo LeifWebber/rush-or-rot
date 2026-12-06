@@ -446,7 +446,7 @@ public final class LobbyArchiveGameTest {
             points.put(LobbyFunction.ARCHIVE_SLOT, List.copyOf(slots));
             var changed = new LobbyPlan(bounds, triggers, plan.models(), points, plan.zones(), plan.altarLights(), texts, plan.seats());
             var m = base.manifest();
-            var manifest = new PackManifest(m.format(), "archive-test", PACK_NAME, List.of("档案"), 1, m.created(), m.modVersion(),
+            var manifest = new PackManifest(m.format(), "archive-test", PACK_NAME, dev.hardrush.core.lobby.plan.PackCredits.authors(List.of("档案")), 1, m.created(), m.modVersion(),
                     PackTiles.currentDataVersion(), bounds, m.look());
             pack = LobbyWorld.open(server).storage().packs().resolve(manifest.fileName());
             // The same world with every archive binding dropped: the blocks stay, nothing is a stand or a control.
@@ -456,7 +456,7 @@ public final class LobbyArchiveGameTest {
             barePoints.remove(LobbyFunction.ARCHIVE_SLOT);
             var barePlan = new LobbyPlan(bounds, triggers.stream().filter(t -> !archive.contains(t.function())).toList(), plan.models(),
                     barePoints, plan.zones(), plan.altarLights(), texts.stream().filter(t -> !archive.contains(t.function())).toList(), plan.seats());
-            var bareManifest = new PackManifest(m.format(), "archive-test-bare", PACK_NAME + "（无档案区）", List.of("档案"), 1, m.created(),
+            var bareManifest = new PackManifest(m.format(), "archive-test-bare", PACK_NAME + "（无档案区）", dev.hardrush.core.lobby.plan.PackCredits.authors(List.of("档案")), 1, m.created(),
                     m.modVersion(), PackTiles.currentDataVersion(), bounds, m.look());
             bare = LobbyWorld.open(server).storage().packs().resolve(bareManifest.fileName());
             try {

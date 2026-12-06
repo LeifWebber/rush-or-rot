@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
  * The header of a {@code .hrlobby} pack ({@code pack.json} without its plan). Nullable fields are reported by {@link #problems};
  * {@code look} null reads as {@link PackLook#NONE}.
  */
-public record PackManifest(int format, String id, String name, List<String> authors, int version, String created,
+public record PackManifest(int format, String id, String name, PackCredits credits, int version, String created,
                            String modVersion, int dataVersion, Box bounds, PackLook look) {
     public static final int FORMAT = 1;
     public static final Pattern ID = Pattern.compile("[a-z0-9_-]{1,32}");
@@ -21,7 +21,7 @@ public record PackManifest(int format, String id, String name, List<String> auth
     public static final int MAX_HORIZONTAL_COORDINATE = 30_000_000, MIN_Y = -2032, MAX_Y = 2031;
 
     public PackManifest {
-        authors = authors == null ? List.of() : List.copyOf(authors);
+        if (credits == null) credits = PackCredits.EMPTY;
         if (look == null) look = PackLook.NONE;
     }
 
@@ -33,10 +33,12 @@ public record PackManifest(int format, String id, String name, List<String> auth
             problems.add("大厅包 id 不合法：" + id + "，只能用 1–32 个小写字母、数字、下划线或连字符");
         if (name == null || name.isBlank()) problems.add("大厅包缺少名称");
         else if (codePoints(name) > MAX_NAME) problems.add("大厅包名称太长，最多 " + MAX_NAME + " 个字");
-        if (authors.size() > MAX_AUTHORS) problems.add("作者太多：最多 " + MAX_AUTHORS + " 个，现在 " + authors.size() + " 个");
-        for (var author : authors) {
-            if (author == null || author.isBlank()) problems.add("作者名字不能是空的");
-            else if (codePoints(author) > MAX_AUTHOR_LENGTH) problems.add("作者名字太长，最多 " + MAX_AUTHOR_LENGTH + " 个字：" + author);
+        if (credits.size() > MAX_AUTHORS) problems.add("署名太多：作者和共同作者合计最多 " + MAX_AUTHORS + " 位，现在 " + credits.size() + " 位");
+        for (var credit : credits.all()) {
+            if (credit == null || credit.name().isBlank()) problems.add("署名的名字不能是空的");
+            else if (codePoints(credit.name()) > MAX_AUTHOR_LENGTH) problems.add("署名的名字太长，最多 " + MAX_AUTHOR_LENGTH + " 个字：" + credit.name());
+            else if (credit.account() != null && !Credit.isAccount(credit.account()))
+                problems.add("署名“" + credit.name() + "”的玩家名不合法：" + credit.account() + "，不能有空白，最多 " + Credit.MAX_ACCOUNT_LENGTH + " 个字");
         }
         if (version < 1) problems.add("大厅包版本号必须从 1 开始，现在是 " + version);
         else if (version > MAX_VERSION) problems.add("大厅包版本号太大：最多 " + MAX_VERSION + "，现在是 " + version);

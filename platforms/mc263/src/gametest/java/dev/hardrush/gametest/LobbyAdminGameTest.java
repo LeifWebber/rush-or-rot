@@ -65,7 +65,8 @@ import xyz.nucleoid.fantasy.RuntimeLevelConfig;
  */
 public final class LobbyAdminGameTest {
     private static final String PACK_NAME = "测试营地";
-    private static final List<String> AUTHORS = List.of("甲", "乙");
+    private static final dev.hardrush.core.lobby.plan.PackCredits AUTHORS = new dev.hardrush.core.lobby.plan.PackCredits(
+            List.of(dev.hardrush.core.lobby.plan.Credit.named("甲")), List.of(dev.hardrush.core.lobby.plan.Credit.named("乙")));
     /** Round 7 won in 1:02:03.456, as the podium's model says under the champion's name. */
     private static final String PODIUM_SUBTITLE = "第 7 轮 · 1:02:03.456";
 

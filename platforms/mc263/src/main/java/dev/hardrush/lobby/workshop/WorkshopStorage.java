@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import dev.hardrush.core.lobby.workshop.DraftCredits;
 import dev.hardrush.lobby.pack.LobbyPlanJson;
 import dev.hardrush.lobby.pack.LobbyStorage;
@@ -121,6 +123,7 @@ public final class WorkshopStorage {
             var o = new JsonObject();
             o.addProperty("uuid", p.id().toString());
             o.addProperty("name", p.name());
+            if (p.skin() != null) o.add("skin", JsonParser.parseString(dev.hardrush.record.PlayerSkins.json(p.skin())));
             participants.add(o);
         }
         json.add("participants", participants);
@@ -150,7 +153,9 @@ public final class WorkshopStorage {
             var participants = new ArrayList<Draft.Participant>();
             for (var element : json.getAsJsonArray("participants")) {
                 var o = element.getAsJsonObject();
-                participants.add(new Draft.Participant(UUID.fromString(o.get("uuid").getAsString()), o.get("name").getAsString()));
+                var skin = o.get("skin");
+                participants.add(new Draft.Participant(UUID.fromString(o.get("uuid").getAsString()), o.get("name").getAsString(),
+                        skin == null || skin.isJsonNull() ? null : dev.hardrush.record.PlayerSkins.fromJson(skin.toString())));
             }
             var center = json.getAsJsonArray("border_center");
             if (center.size() != 2) throw new IllegalArgumentException("border_center 需要两个数");
@@ -176,27 +181,40 @@ public final class WorkshopStorage {
         }
     }
 
-    /** Never-edited credits are JSON null; edited ones keep their lines and who the editor saw. */
+    /**
+     * Never-edited credits are JSON null; edited or inherited ones keep their {@code authors} and {@code coauthors} as
+     * a pack does ({@link LobbyPlanJson#creditsToJson}) and who the editor saw ({@code known}).
+     */
     private static JsonElement creditsToJson(DraftCredits credits) {
-        if (credits.lines() == null) return JsonNull.INSTANCE;
+        if (credits.credits() == null) return JsonNull.INSTANCE;
         var json = new JsonObject();
-        var lines = new JsonArray();
-        credits.lines().forEach(lines::add);
-        json.add("lines", lines);
+        LobbyPlanJson.creditsToJson(credits.credits(), json);
         var known = new JsonArray();
         credits.known().stream().map(UUID::toString).sorted().forEach(known::add);
         json.add("known", known);
         return json;
     }
 
-    /** Absent (drafts from before credits) or null is {@link DraftCredits#FOLLOW}. */
+    /**
+     * Absent (drafts from before credits) or null is {@link DraftCredits#FOLLOW}. Credits from before co-authors keep
+     * their {@code lines}, each an author. Credits this cannot read are logged and followed again rather than
+     * refusing the whole draft.
+     */
     private static DraftCredits creditsFromJson(JsonElement element) {
         if (element == null || element.isJsonNull()) return DraftCredits.FOLLOW;
-        var json = element.getAsJsonObject();
-        var lines = new ArrayList<String>();
-        for (var line : json.getAsJsonArray("lines")) lines.add(line.getAsString());
-        var known = new ArrayList<UUID>();
-        for (var id : json.getAsJsonArray("known")) known.add(UUID.fromString(id.getAsString()));
-        return new DraftCredits(lines, Set.copyOf(known));
+        try {
+            var json = element.getAsJsonObject();
+            var known = new ArrayList<UUID>();
+            if (json.has("known")) for (var id : json.getAsJsonArray("known")) known.add(UUID.fromString(id.getAsString()));
+            if (json.has("lines")) {
+                var lines = new ArrayList<String>();
+                for (var line : json.getAsJsonArray("lines")) lines.add(line.getAsString());
+                return new DraftCredits(PackCredits.authors(lines), Set.copyOf(known));
+            }
+            return new DraftCredits(LobbyPlanJson.creditsFromJson(json), Set.copyOf(known));
+        } catch (PackException | RuntimeException unreadable) {
+            LOGGER.warn("草稿署名读不懂，改为跟随参与者：{}", unreadable.getMessage());
+            return DraftCredits.FOLLOW;
+        }
     }
 }

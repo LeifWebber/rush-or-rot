@@ -118,8 +118,8 @@ public final class LandingRules {
     }
 
     /**
-     * Inside the bounds' interior and clear of facilities, seats, target slots, podiums, archive stands and the
-     * altar plinth, on a nearby layer.
+     * Inside the bounds' interior and clear of facilities, seats, target slots, podiums, archive and credit stands and
+     * the altar plinth, on a nearby layer.
      */
     static boolean clearOfFacilities(LobbyPlan plan, int x, int y, int z) {
         var bounds = plan.bounds();
@@ -131,7 +131,8 @@ public final class LandingRules {
         for (var m : plan.models()) if (near(m.point(), x, y, z, 1)) return false;
         // A seat's block and its neighbours (a bed's other half among them): nobody lands on a seat or blocks the way to it.
         for (var seat : plan.allSeats()) if (near(seat.cell(), x, y, z, 1)) return false;
-        for (var standing : List.of(LobbyFunction.DISPLAY_SLOT, LobbyFunction.PODIUM, LobbyFunction.ARCHIVE_SLOT))
+        for (var standing : List.of(LobbyFunction.DISPLAY_SLOT, LobbyFunction.PODIUM, LobbyFunction.ARCHIVE_SLOT,
+                LobbyFunction.AUTHOR_SLOT, LobbyFunction.COAUTHOR_SLOT))
             for (var p : plan.points(standing)) if (near(p, x, y, z, 1)) return false;
         for (var zone : plan.zones(LobbyFunction.ALTAR_PAD))
             if (zone instanceof Zone.Floor floor && floor.floor().stream().anyMatch(c -> near(c, x, y, z, 2))) return false;

@@ -65,7 +65,7 @@ final class WorkshopPublishBookSteps {
                     op(f, f.a, PermissionLevel.OWNERS);
                     var participants = before.participants().stream().map(p -> p.name()).toList();
                     test.assertValueEqual(participants, List.of(f.a.profile.name()), "A built in draft2 before");
-                    test.assertValueEqual(before.authors(), participants, "Credits follow the participants until edited");
+                    test.assertValueEqual(before.credited().names(), participants, "Credits follow the participants until edited");
                     // A opens the book; B first enters while it is open; A closes it as it was: B is credited all the
                     // same and the credits still follow the participants.
                     workshop(f).openedPublishBook(f.a.player);
@@ -75,11 +75,11 @@ final class WorkshopPublishBookSteps {
                     workshop(f).editPublishBook(f.a.player, pages(f.a.profile.name()));
                     var unchanged = workshop(f).draft("draft2").orElseThrow();
                     test.assertValueEqual(unchanged.credits(), DraftCredits.FOLLOW, "A book closed as opened leaves the credits following");
-                    test.assertValueEqual(unchanged.authors(), List.of(f.a.profile.name(), f.b.profile.name()), "…so B, who joined meanwhile, is credited");
+                    test.assertValueEqual(unchanged.credited().names(), List.of(f.a.profile.name(), f.b.profile.name()), "…so B, who joined meanwhile, is credited");
                     // Closing the book with A's and B's lines replaced strikes both from the credits.
                     workshop(f).openedPublishBook(f.a.player);
                     workshop(f).editPublishBook(f.a.player, pages("甲"));
-                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().authors(), List.of("甲"), "A struck both out for 甲");
+                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().credited().names(), List.of("甲"), "A struck both out for 甲");
                     // Closing it unchanged changes nothing.
                     var edited = workshop(f).draft("draft2").orElseThrow();
                     workshop(f).openedPublishBook(f.a.player);
@@ -92,7 +92,7 @@ final class WorkshopPublishBookSteps {
                     workshop(f).editPublishBook(f.a.player, pages("甲\n乙"));
                     workshop(f).editPublishBook(f.b.player, pages("甲", PublishBookText.DESCRIPTION_HEADER + "\nB 写的简介"));
                     var both = workshop(f).draft("draft2").orElseThrow();
-                    test.assertValueEqual(both.authors(), List.of("甲", "乙"), "B changed only the description: A's credits stay");
+                    test.assertValueEqual(both.credited().names(), List.of("甲", "乙"), "B changed only the description: A's credits stay");
                     test.assertValueEqual(both.look().description(), "B 写的简介", "…and B's description is saved");
                     workshop(f).editPublishBook(f.a.player, pages("甲\n乙"));
                     test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().look().description(), "B 写的简介",
@@ -112,7 +112,7 @@ final class WorkshopPublishBookSteps {
                     var refusal = workshop(f).signPublishBook(f.a.player, "别的名字", pages("甲\n乙", "【简介】写给装这个大厅的人看\n空白的简介"));
                     test.assertTrue(refusal.filter(r -> r.contains("挡着发布")).isPresent(), "Signing with blocking problems is refused: " + refusal);
                     var draft = workshop(f).draft("draft2").orElseThrow();
-                    test.assertValueEqual(draft.authors(), List.of("甲", "乙"), "…the credits are saved");
+                    test.assertValueEqual(draft.credited().names(), List.of("甲", "乙"), "…the credits are saved");
                     test.assertValueEqual(draft.look().description(), "空白的简介", "…and so is the description");
                     test.assertValueEqual(draft.name(), name, "…but the title renames nothing");
                     test.assertTrue(workshop(f).publishState("draft2").isEmpty(), "…and nothing is published");
@@ -145,10 +145,10 @@ final class WorkshopPublishBookSteps {
                     var pages = pages(book);
                     test.assertTrue(pages.size() >= 3 && pages.getFirst().contains(s.name), "Page 1 explains, naming the lobby: " + pages);
                     test.assertTrue(PublishBookText.fits(pages.getFirst()), "…on one page the client shows whole: " + pages.getFirst());
-                    test.assertValueEqual(pages.subList(1, pages.size()), PublishBookText.pages("", draft.authors(), draft.look().description()).subList(1, pages.size()),
+                    test.assertValueEqual(pages.subList(1, pages.size()), PublishBookText.pages("", draft.credited(), draft.look().description()).subList(1, pages.size()),
                             "Then the credits and the description");
                     var read = PublishBookText.parse(pages);
-                    test.assertValueEqual(read.authors(), draft.authors(), "…reading back as the draft's credits");
+                    test.assertValueEqual(read.credits().names(), draft.credited().names(), "…reading back as the draft's credits");
                     // Either may be null (no description yet), which assertValueEqual cannot compare.
                     test.assertTrue(java.util.Objects.equals(read.description(), draft.look().description()),
                             "…and description: " + read.description() + " / " + draft.look().description());
@@ -166,10 +166,10 @@ final class WorkshopPublishBookSteps {
                 .thenIdle(2)
                 .thenExecute(() -> {
                     var draft = workshop(f).draft("draft1").orElseThrow();
-                    test.assertValueEqual(draft.authors(), List.of(f.a.profile.name(), "外援"), "The closed book's credits are saved");
+                    test.assertValueEqual(draft.credited().names(), List.of(f.a.profile.name(), "外援"), "The closed book's credits are saved");
                     var book = book(f.a);
                     test.assertTrue(book.is(Items.WRITABLE_BOOK) && Toolkit.kind(book).filter("checklist"::equals).isPresent(), "…and the slot keeps the tool: " + book);
-                    test.assertValueEqual(PublishBookText.parse(pages(book)).authors(), draft.authors(), "…rewritten from the draft");
+                    test.assertValueEqual(PublishBookText.parse(pages(book)).credits().names(), draft.credited().names(), "…rewritten from the draft");
                     test.assertFalse(pages(book).getFirst().contains("改掉的说明页"), "…its explanation page the server's own");
                     var other = book(f.b);
                     test.assertTrue(other.is(Items.WRITTEN_BOOK) && other.getHoverName().getString().equals("验收清单：可以发布"),
@@ -204,7 +204,7 @@ final class WorkshopPublishBookSteps {
                     test.assertTrue(workshop(f).publishState("draft1").orElse("").startsWith("DONE"), "Published: " + workshop(f).publishState("draft1"));
                     var contents = read(workshop(f).publishedFile("draft1").orElseThrow());
                     test.assertValueEqual(contents.manifest().name(), s.name, "The pack is named as signed");
-                    test.assertValueEqual(contents.manifest().authors(), List.of(f.a.profile.name(), "外援"), "The pack credits the book's names");
+                    test.assertValueEqual(contents.manifest().credits().names(), List.of(f.a.profile.name(), "外援"), "The pack credits the book's names");
                     test.assertValueEqual(contents.manifest().look().description(), "签名发布的简介", "…and carries the description it was signed with");
                     test.assertValueEqual(contents.manifest().look().icon(), "minecraft:cherry_sapling", "…beside the icon set on the draft's page");
                     s.signed = workshop(f).publishedFile("draft1").orElseThrow();
@@ -256,7 +256,8 @@ final class WorkshopPublishBookSteps {
     private static List<String> pages(String authors, String... description) {
         var pages = new java.util.ArrayList<String>();
         pages.add("说明页");
-        pages.add(PublishBookText.AUTHORS_HEADER + "\n" + authors);
+        // As the server writes it: the example stays, the co-authors' header is gone, so every line is an author.
+        pages.add(PublishBookText.AUTHORS_HEADER + "\n" + PublishBookText.AUTHORS_EXAMPLE + "\n" + authors);
         pages.addAll(List.of(description));
         return pages;
     }
