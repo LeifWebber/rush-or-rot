@@ -3,6 +3,7 @@ package dev.hardrush.gametest;
 import com.mojang.authlib.GameProfile;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.lobby.ArchivePacing;
+import dev.hardrush.core.lobby.PlaqueLayout;
 import dev.hardrush.core.lobby.ArchivePages;
 import dev.hardrush.core.lobby.plan.*;
 import dev.hardrush.core.record.ArchiveRound;
@@ -49,6 +50,7 @@ import net.minecraft.server.dialog.action.StaticAction;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -119,6 +121,14 @@ public final class LobbyArchiveGameTest {
                 .thenWaitUntil(() -> f.await(f.shows(f.ids("Victor", "Ann", "Abe", "Hal", "Hugo")), "The latest round, winner first, on every stand"))
                 .thenWaitUntil(() -> f.await(f.titleReads(List.of("第 4 轮", "胜利", "用时 0:40:00", "共 8 人参赛")), "The title says round 4, won, eight took part"))
                 .thenExecute(f::checkLatestRound)
+                // ---- The plaques: the record close by, only the name from afar, the name never moving ----
+                .thenExecute(f::checkPlaque)
+                .thenExecute(() -> f.teleport(f.a, f.front().add(20, 0, 0)))
+                .thenWaitUntil(() -> f.await(PlaquePackets.lines(f.a.client, f.plaque).equals(List.of("Victor"))
+                        && Math.abs(PlaquePackets.lift(f.a.client, f.plaque) - PlaqueLayout.LINE) < 1e-6, "Far off, only the name, its room kept"))
+                .thenExecute(() -> f.teleport(f.a, f.front()))
+                .thenWaitUntil(() -> f.await(PlaquePackets.lines(f.a.client, f.plaque).equals(List.of("Victor", "胜者 · 0:40:00.000"))
+                        && PlaquePackets.lift(f.a.client, f.plaque) == 0, "Back close, the record fills the room under the name"))
                 .thenIdle(ArchivePacing.TURN_GAP + 2)
                 // ---- 上一轮 again: a failed round ----
                 .thenExecute(() -> f.press(LobbyFunction.ARCHIVE_PREV))
@@ -486,17 +496,10 @@ public final class LobbyArchiveGameTest {
                     .orElseThrow(() -> new AssertionError("No spawn packet for statue " + index));
         }
 
-        /** The words synced for entity {@code id}: its name and the line under it. */
+        /** The lines of the plaque over statue {@code id}: its name and, close by, the line under it. */
         List<String> texts(Peer peer, int id) {
-            var out = new ArrayList<String>();
-            for (var p : peer.client.packets(ClientboundSetEntityDataPacket.class)) {
-                if (p.id() != id) continue;
-                for (var value : p.packedItems().stream().map(SynchedEntityData.DataValue::value).toList()) {
-                    if (value instanceof Optional<?> optional && optional.orElse(null) instanceof Component text) out.add(text.getString());
-                    if (value instanceof Component text) out.add(text.getString());
-                }
-            }
-            return out;
+            var plaque = archive().plaque(peer.player, id);
+            return plaque.isPresent() ? PlaquePackets.lines(peer.client, plaque.getAsInt()) : List.of();
         }
 
         Optional<UUID> profile(Peer peer, int id) {
@@ -541,6 +544,28 @@ public final class LobbyArchiveGameTest {
             }
             test.assertTrue(b.client.packets(ClientboundLevelParticlesPacket.class).stream().anyMatch(p -> p.particle().getType() == ParticleTypes.POOF),
                     "A puff of smoke over the stands for the peer who did not click");
+        }
+
+        /** The plaque over the winner on the first stand, as A reads it close by. */
+        int plaque;
+
+        /**
+         * The winner's words float on a plaque over the first stand, not on the statue's own name tag: a text display just
+         * over its head, the record under the name for a viewer close by, wrapped to the room beside the stand.
+         */
+        void checkPlaque() {
+            int model = archive().view(a.player).getFirst();
+            plaque = archive().plaque(a.player, model).orElseThrow();
+            var spawn = a.client.packets(ClientboundAddEntityPacket.class).stream().filter(p -> p.getId() == plaque).reduce((x, y) -> y).orElseThrow();
+            test.assertValueEqual(spawn.getType(), EntityTypes.TEXT_DISPLAY, "A plaque is a text display");
+            var foot = LobbyWorld.position(slots.getFirst()).add(0, PlaqueLayout.OVER_HEAD, 0);
+            test.assertTrue(new Vec3(spawn.getX(), spawn.getY(), spawn.getZ()).distanceToSqr(foot) < 1e-6, "Just over the statue's head");
+            test.assertValueEqual(PlaquePackets.lines(a.client, plaque), List.of("Victor", "胜者 · 0:40:00.000"), "Name, then the record close by");
+            test.assertTrue(a.client.packets(ClientboundSetEntityDataPacket.class).stream().filter(p -> p.id() == model)
+                    .flatMap(p -> p.packedItems().stream()).map(SynchedEntityData.DataValue::value)
+                    .noneMatch(v -> v instanceof Component || v instanceof Optional<?> o && o.orElse(null) instanceof Component),
+                    "The statue itself carries no name tag and no line under it");
+            test.assertTrue(archive().view(a.player).contains(model) && !archive().view(a.player).contains(plaque), "Only statues take clicks");
         }
 
         /** No winner in a failed round: nobody wears gear or a winner's line. */
