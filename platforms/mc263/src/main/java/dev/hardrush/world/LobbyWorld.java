@@ -126,6 +126,7 @@ public final class LobbyWorld {
             advance();
             if (ready) {
                 rescueFallen();
+                if (server.getTickCount() % CampMobs.RESCUE_INTERVAL == 0) CampMobs.rescue(level, plan.bounds());
                 texts.apply(level, plan, server.getTickCount());
             }
         } catch (RuntimeException error) {
@@ -267,17 +268,25 @@ public final class LobbyWorld {
      * back to the central landing. Spectators fly where they like: administrative spectators and observers are left alone.
      */
     private void rescueFallen() {
-        var bounds = plan.bounds();
-        int floor = bounds.min().y() - FALL_MARGIN;
         for (var player : List.copyOf(level.players())) {
             if (player.isSpectator() || !player.isAlive()) continue;
-            boolean fell = player.getY() < floor;
-            boolean strayed = player.getX() < bounds.min().x() - FLIGHT_MARGIN || player.getX() >= bounds.max().x() + 1 + FLIGHT_MARGIN
-                    || player.getZ() < bounds.min().z() - FLIGHT_MARGIN || player.getZ() >= bounds.max().z() + 1 + FLIGHT_MARGIN
-                    || player.getY() >= bounds.max().y() + 1 + FLIGHT_MARGIN;
-            if (!fell && !strayed) continue;
-            LOGGER.info(fell ? "{} 掉出了大厅，送回中央落点" : "{} 飞出了大厅范围，送回中央落点", player.getScoreboardName());
+            var stray = Stray.of(player, plan.bounds());
+            if (stray == Stray.NO) continue;
+            LOGGER.info(stray == Stray.FELL ? "{} 掉出了大厅，送回中央落点" : "{} 飞出了大厅范围，送回中央落点", player.getScoreboardName());
             relocate(player, Landing.CENTRAL);
+        }
+    }
+
+    /** Whether an entity has left the camp: fallen {@link #FALL_MARGIN} below it, or flown {@link #FLIGHT_MARGIN} past it. */
+    enum Stray {
+        NO, FELL, FLEW;
+
+        static Stray of(net.minecraft.world.entity.Entity entity, dev.hardrush.core.lobby.plan.Box bounds) {
+            if (entity.getY() < bounds.min().y() - FALL_MARGIN) return FELL;
+            boolean flew = entity.getX() < bounds.min().x() - FLIGHT_MARGIN || entity.getX() >= bounds.max().x() + 1 + FLIGHT_MARGIN
+                    || entity.getZ() < bounds.min().z() - FLIGHT_MARGIN || entity.getZ() >= bounds.max().z() + 1 + FLIGHT_MARGIN
+                    || entity.getY() >= bounds.max().y() + 1 + FLIGHT_MARGIN;
+            return flew ? FLEW : NO;
         }
     }
 

@@ -18,8 +18,9 @@ import net.minecraft.world.entity.Entity;
  * ({@code workshop.Toolkit}, {@code workshop.WandMenus}), publishing ({@link MarkerScan}) and installing
  * ({@link PlanWorldChecks#reconcile}) go by.
  * <ul>
- * <li>Only an entity installing keeps ({@link TileSanitizer#PACKABLE_ENTITIES}) can be bound; any other one would lose
- * its binding with itself.</li>
+ * <li>Only a decoration installing keeps ({@link TileSanitizer#DECORATIONS}) can be bound: any other entity would lose
+ * its binding with itself, and a mob, which installing keeps too ({@link TileSanitizer#MOBS}), walks away from the spot
+ * the plan records it at.</li>
  * <li>A function tag reads as {@link MarkerTags#parseTrigger} reads it: as a seat on the kinds of entity players sit
  * on ({@link LobbyInteractive#seatType}), else as a click, else as text. A cushion or boat bound to a click function
  * is a trigger, its right click no longer seating anyone.</li>
@@ -32,9 +33,14 @@ public final class EntityBindings {
     /** A function {@code entity} can be bound to, and the binding its tag would read as. */
     public record Offer(LobbyFunction function, Binding binding) {}
 
-    /** Whether {@code entity} may carry a function at all: whether installing a pack keeps it. */
+    /** Whether {@code entity} may carry a function at all: whether installing a pack keeps it where it stands. */
     public static boolean bindable(Entity entity) {
-        return TileSanitizer.PACKABLE_ENTITIES.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString());
+        return TileSanitizer.DECORATIONS.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString());
+    }
+
+    /** A mob a pack carries: it stays, but carries no function. */
+    public static boolean mob(Entity entity) {
+        return TileSanitizer.MOBS.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString());
     }
 
     /** What {@code entity}'s {@code hardrush.*} tags say; empty when it carries none. Not yet whether it may carry it. */

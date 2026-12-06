@@ -279,6 +279,84 @@ public final class ProtectionGameTest {
      * as in vanilla, and nothing else does: the seats stay put under their riders and in the air, cannot be broken,
      * and their chests stay shut.
      */
+    /**
+     * The mobs a pack brings into the camp are part of the scenery: a zombie's blow and a creeper's blast hurt nobody and
+     * break nothing, a zombie picks up no item lying there (a monster coin would be lost), an idle boat takes no mob in
+     * (it is a seat) and a villager lies down in no bed. The same zombie and boat outside the sealed level do take, so the
+     * test sees the protection and not an idle mob. Every tick a test checks is driven by hand, within one step; the
+     * arena's chunks are forced only so that they are entity-ticking, as a camp's are around its players: a living
+     * entity elsewhere is not pushable ({@code LivingEntity.isPushable}), and no boat would take it in anyway.
+     */
+    @GameTest(maxTicks=200)
+    public void campMobsHurtBreakTakeAndOccupyNothing(GameTestHelper test) {
+        var fixture = new Fixture(test);
+        var chunks = fixture.arena.chunks();
+        test.startSequence().thenWaitUntil(fixture::ready)
+                .thenExecute(() -> {
+                    for (var chunk : chunks) fixture.level.setChunkForced(chunk.x(), chunk.z(), true);
+                    dev.hardrush.gametest.TestTeardown.atEnd(test, () -> { for (var chunk : chunks) fixture.level.setChunkForced(chunk.x(), chunk.z(), false); });
+                })
+                .thenWaitUntil(() -> test.assertTrue(fixture.level.isPositionEntityTicking(BlockPos.containing(fixture.center)), "The arena is entity-ticking"))
+                .thenExecute(() -> campMobs(test, fixture)).thenSucceed();
+    }
+    private static void campMobs(GameTestHelper test, Fixture fixture) {
+        var level = fixture.level;
+        test.assertTrue(level.getGameRules().get(net.minecraft.world.level.gamerules.GameRules.MOB_GRIEFING), "Mobs may grief here by the rules");
+        net.minecraft.world.entity.monster.zombie.Zombie zombie, outsider;
+        net.minecraft.world.entity.monster.Creeper creeper;
+        AbstractBoat boat, freeBoat;
+        net.minecraft.world.entity.animal.pig.Pig pig, freePig;
+        net.minecraft.world.entity.npc.villager.Villager villager;
+        ItemEntity sword, freeSword;
+        var bed = BlockPos.containing(fixture.center.add(7, 0, -1));
+        try (var setup = fixture.empty()) {
+            zombie = fixture.spawn(EntityTypes.ZOMBIE, fixture.center.add(-7, 0, 0));
+            outsider = fixture.spawn(EntityTypes.ZOMBIE, fixture.center.add(-7, 0, 2));
+            for (var z : List.of(zombie, outsider)) z.setCanPickUpLoot(true);
+            sword = loose(level, zombie.position());
+            freeSword = loose(level, outsider.position());
+            boat = fixture.spawn(EntityTypes.OAK_BOAT, fixture.center.add(-3, 0, 0));
+            pig = fixture.spawn(EntityTypes.PIG, fixture.center.add(-3, 0, 0));
+            freeBoat = fixture.spawn(EntityTypes.OAK_BOAT, fixture.center.add(-3, 0, 2));
+            freePig = fixture.spawn(EntityTypes.PIG, fixture.center.add(-3, 0, 2));
+            creeper = fixture.spawn(EntityTypes.CREEPER, fixture.center.add(2, 0, 0));
+            villager = fixture.spawn(EntityTypes.VILLAGER, fixture.center.add(7, 0, 1));
+            placeBed(level, bed.south(), Direction.NORTH);
+            // Outside the sealed level, the zombie takes its sword and the boat its pig.
+            outsider.aiStep();
+            freeBoat.tick();
+        }
+        test.assertTrue(freeSword.isRemoved() && outsider.getMainHandItem().is(Items.DIAMOND_SWORD), "Unsealed, a zombie picks up a sword");
+        test.assertTrue(freePig.getVehicle() == freeBoat, "Unsealed, an idle boat takes in a pig");
+        var victim = fixture.player(3);
+        var floor = BlockPos.containing(creeper.position()).below();
+        try (var ignored = fixture.install()) {
+            zombie.aiStep();
+            test.assertTrue(!sword.isRemoved() && zombie.getMainHandItem().isEmpty(), "A camp zombie picks up nothing");
+            zombie.doHurtTarget(level, victim);
+            test.assertValueEqual(victim.getHealth(), 20f, "A camp zombie's blow hurts nobody");
+            boat.tick();
+            test.assertTrue(!pig.isPassenger(), "A camp boat takes no pig in");
+            test.assertTrue(!villager.startSleeping(bed) && !villager.isSleeping(), "A camp villager does not lie down in a bed");
+            test.assertTrue(!level.getBlockState(bed).getValue(AbstractBedBlock.OCCUPIED), "…and the bed stays free");
+            creeper.ignite();
+            for (int tick = 0; tick < 60 && creeper.isAlive(); tick++) creeper.tick();
+            test.assertTrue(!creeper.isAlive(), "The creeper's fuse ran out");
+            test.assertTrue(level.getBlockState(floor).is(Blocks.STONE), "Its blast breaks nothing");
+            test.assertValueEqual(victim.getHealth(), 20f, "…and hurts nobody");
+        } finally {
+            for (var e : List.<Entity>of(zombie, outsider, sword, freeSword, boat, freeBoat, pig, freePig, villager)) e.discard();
+            fixture.close();
+        }
+    }
+    private static ItemEntity loose(ServerLevel level, Vec3 at) {
+        var item = new ItemEntity(level, at.x, at.y, at.z, new ItemStack(Items.DIAMOND_SWORD));
+        item.setDeltaMovement(Vec3.ZERO);
+        item.setNoPickUpDelay();
+        level.addFreshEntity(item);
+        return item;
+    }
+
     @GameTest(maxTicks=200)
     public void campSeatsSitButStayPutAndKeepTheirChestsShut(GameTestHelper test) {
         var fixture = new Fixture(test);

@@ -4,6 +4,7 @@ import static dev.hardrush.core.lobby.plan.LobbyFunction.*;
 
 import dev.hardrush.core.lobby.plan.*;
 import dev.hardrush.gametest.TestTeardown;
+import dev.hardrush.world.LobbyDimension;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -163,6 +164,132 @@ public final class PackRoundTripGameTest {
                     checkDecorations(test, draft.asLevel(), SanitizeMode.DRAFT);
                 })
                 .thenSucceed();
+    }
+
+    /**
+     * Mobs a builder placed travel with the pack into a fresh lobby dimension, which is peaceful like every camp: a
+     * charged creeper (made there at all only because lobby dimensions allow monsters in peaceful), a baby librarian, a
+     * red sheep and a horse tied to a fence. They keep their look, stay a while later (peaceful removes no monster
+     * there), are told to stay ({@code PersistenceRequired}) and get their spot as their home ({@code CampMobs.settle}; a
+     * tied one its fence, as vanilla has it).
+     * A wither stays out. One that falls out of the lobby is put back at its home; one without a home goes.
+     */
+    @GameTest(maxTicks = 60000)
+    public void mobsTravelIntoAPeacefulLobbyAndStayThere(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        var source = LobbyDimension.openTemporary(server);
+        var target = LobbyDimension.openTemporary(server);
+        var warm = List.of(new ChunkWarmup(source.asLevel(), AREA), new ChunkWarmup(target.asLevel(), AREA));
+        for (var handle : List.of(source, target)) TestTeardown.atEnd(test, handle::delete);
+        for (var w : warm) TestTeardown.atEnd(test, w::close);
+        var spots = new IdentityHashMap<Entity, BlockPos>();
+        test.startSequence()
+                .thenWaitUntil(() -> {
+                    boolean ready = true;
+                    for (var w : warm) ready &= w.tick();
+                    test.assertTrue(ready, "Both lobby dimensions and their entity sections are loaded");
+                })
+                .thenExecute(() -> {
+                    test.assertValueEqual(target.asLevel().getDifficulty(), Difficulty.PEACEFUL, "A fresh lobby dimension is peaceful");
+                    populate(test, source.asLevel());
+                    Path directory = null;
+                    try {
+                        directory = Files.createDirectories(server.getWorldPath(LevelResource.ROOT).resolve("hardrush-test")
+                                .resolve("pack-mobs-" + UUID.randomUUID()));
+                        var scan = MarkerScan.scan(source.asLevel(), AREA, OptionalInt.empty(), MAX_SIZE);
+                        test.assertTrue(scan.plan() != null, "The scan found content: " + scan.problems());
+                        var bounds = scan.contentBounds();
+                        var tiles = PackCapture.captureAll(source.asLevel(), bounds, OptionalInt.empty());
+                        var dryRun = SanitizeReport.EMPTY;
+                        for (var tile : tiles.values()) dryRun = dryRun.plus(TileSanitizer.sanitize(tile.copy(), SanitizeMode.INSTALL));
+                        test.assertValueEqual(dryRun.removedIds(), Set.of("minecraft:wither"), "Only the wither stays out");
+                        var manifest = new PackManifest(PackManifest.FORMAT, "mobs", "生物往返", List.of("gametest"), 1,
+                                "2026-12-06T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds, null);
+                        var file = directory.resolve(manifest.fileName());
+                        PackFile.write(file, manifest, scan.plan(), tiles);
+                        var prepared = PreparedPack.read(LobbyInstall.Source.file(file), PackLimits.forServer(MAX_SIZE), SanitizeMode.INSTALL);
+                        var placed = new ArrayList<Entity>();
+                        for (var tile : prepared.tiles().entrySet()) placed.addAll(PackPlacer.place(target.asLevel(), tile.getKey(), tile.getValue(), bounds));
+                        dev.hardrush.world.CampMobs.settle(placed);
+                        for (var entity : placed) spots.put(entity, entity.blockPosition());
+                    } catch (IOException | PackException e) {
+                        throw new IllegalStateException("Mob round trip failed", e);
+                    } finally {
+                        deleteRecursively(directory);
+                    }
+                    // Ticking, as a camp with players in it does.
+                    target.asLevel().setChunkForced(0, 0, true);
+                    target.asLevel().setChunkForced(-1, 0, true);
+                })
+                .thenIdle(100)
+                .thenExecute(() -> checkMobs(test, target.asLevel(), spots))
+                .thenSucceed();
+    }
+
+    private static final Cell PADDOCK = new Cell(6, STAND, 2);
+
+    private static void populate(GameTestHelper test, ServerLevel level) {
+        for (int x = -2; x <= 8; x++)
+            for (int z = -2; z <= 8; z++) level.setBlock(new BlockPos(x, FLOOR, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+        level.setBlock(pos(PADDOCK), Blocks.OAK_FENCE.defaultBlockState(), 3);
+        // A monster in a peaceful lobby dimension: vanilla's EntityType.create would refuse it.
+        var creeper = EntityTypes.CREEPER.create(level, EntitySpawnReason.SPAWN_ITEM_USE);
+        test.assertTrue(creeper != null, "A lobby dimension lets a builder place a monster in peaceful");
+        // Charged as lightning would: through its save, the one way in from outside.
+        var charged = save(creeper);
+        charged.putBoolean("powered", true);
+        creeper.load(net.minecraft.world.level.storage.TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), charged));
+        put(level, creeper, 0.5, 0.5);
+        var villager = put(level, EntityTypes.VILLAGER.create(level, EntitySpawnReason.SPAWN_ITEM_USE), 2.5, 0.5);
+        villager.setVillagerData(villager.getVillagerData().withProfession(level.registryAccess(), net.minecraft.world.entity.npc.villager.VillagerProfession.LIBRARIAN).withLevel(3));
+        villager.setAge(-24000);
+        villager.setNoAi(true);
+        var sheep = put(level, EntityTypes.SHEEP.create(level, EntitySpawnReason.SPAWN_ITEM_USE), 4.5, 0.5);
+        sheep.setColor(DyeColor.RED);
+        var horse = put(level, EntityTypes.HORSE.create(level, EntitySpawnReason.SPAWN_ITEM_USE), 6.5, 4.5);
+        horse.setLeashedTo(LeashFenceKnotEntity.getOrCreateKnot(level, pos(PADDOCK)), true);
+        put(level, EntityTypes.WITHER.create(level, EntitySpawnReason.COMMAND), 0.5, 6.5).setNoAi(true);
+    }
+
+    private static <T extends Entity> T put(ServerLevel level, T entity, double x, double z) {
+        if (entity == null) throw new IllegalStateException("No entity to put down");
+        entity.snapTo(x, STAND, z, 0, 0);
+        level.addFreshEntity(entity);
+        return entity;
+    }
+
+    private static void checkMobs(GameTestHelper test, ServerLevel level, Map<Entity, BlockPos> spots) {
+        var box = new AABB(-8, FLOOR - 4, -8, 12, FLOOR + 8, 12);
+        var mobs = level.getEntitiesOfClass(net.minecraft.world.entity.Mob.class, box);
+        var creeper = mobs.stream().filter(m -> m instanceof net.minecraft.world.entity.monster.Creeper).map(net.minecraft.world.entity.monster.Creeper.class::cast).findFirst();
+        test.assertTrue(creeper.isPresent() && creeper.get().isPowered(), "The charged creeper is still there in peaceful: " + mobs);
+        var villager = mobs.stream().filter(m -> m instanceof net.minecraft.world.entity.npc.villager.Villager).map(net.minecraft.world.entity.npc.villager.Villager.class::cast).findFirst().orElseThrow();
+        test.assertTrue(villager.getVillagerData().profession().is(net.minecraft.world.entity.npc.villager.VillagerProfession.LIBRARIAN)
+                && villager.getVillagerData().level() == 3 && villager.isBaby(), "The villager keeps its profession, level and youth: " + villager.getVillagerData());
+        test.assertTrue(mobs.stream().anyMatch(m -> m instanceof net.minecraft.world.entity.animal.sheep.Sheep s && s.getColor() == DyeColor.RED), "The sheep is still red");
+        var knot = level.getEntitiesOfClass(LeashFenceKnotEntity.class, box).stream().filter(k -> k.getPos().equals(pos(PADDOCK))).toList();
+        test.assertTrue(knot.size() == 1 && mobs.stream().anyMatch(m -> m.getType() == EntityTypes.HORSE && m.getLeashHolder() == knot.getFirst()),
+                "The horse is tied to its fence again: " + mobs);
+        test.assertTrue(mobs.stream().noneMatch(m -> m.getType() == EntityTypes.WITHER), "No wither");
+        test.assertValueEqual(mobs.size(), 4, "Four mobs, none doubled: " + mobs);
+        for (var mob : mobs) {
+            test.assertTrue(mob.isPersistenceRequired(), mob + " is told to stay");
+            // A tied mob's home is its knot, as vanilla sets it (PathfinderMob.whenLeashedTo).
+            if (mob.isLeashed()) test.assertTrue(mob.hasHome() && mob.getHomePosition().equals(pos(PADDOCK)), mob + " stays by its fence: " + mob.getHomePosition());
+            else test.assertTrue(mob.hasHome() && mob.getHomeRadius() == dev.hardrush.world.CampMobs.HOME_RADIUS
+                    && mob.getHomePosition().equals(spots.get(mob)), mob + " has the spot it was placed at as its home: " + mob.getHomePosition() + " / " + spots.get(mob));
+            test.assertTrue(mob.getItemBySlot(EquipmentSlot.MAINHAND).isEmpty(), mob + " holds nothing");
+        }
+        // Fallen out of the lobby: back home. Gone, for a mob without a home.
+        var bounds = new Box(new Cell(-2, FLOOR, -2), new Cell(8, STAND + 2, 8));
+        var fallen = creeper.get();
+        fallen.teleportTo(0.5, FLOOR - 30, 0.5);
+        var bat = put(level, EntityTypes.BAT.create(level, EntitySpawnReason.SPAWN_ITEM_USE), 0.5, 0.5);
+        // Past the bounds and their flight margin, still in a loaded chunk, where the camp can see it.
+        bat.teleportTo(28.5, STAND, 0.5);
+        dev.hardrush.world.CampMobs.rescue(level, bounds);
+        test.assertTrue(fallen.blockPosition().equals(fallen.getHomePosition()), "The fallen creeper is back home: " + fallen.blockPosition());
+        test.assertTrue(bat.isRemoved(), "A mob without a home that flew off goes");
     }
 
     private static final Cell SHELF = new Cell(1, STAND, 1), CAMPFIRE = new Cell(-1, STAND, 1), FENCE = new Cell(5, STAND, -5);

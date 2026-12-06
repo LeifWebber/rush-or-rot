@@ -1,6 +1,9 @@
 package dev.hardrush.protection.mixin;
 
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import net.minecraft.world.entity.Entity;
 import dev.hardrush.protection.ProtectionRuntime;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
@@ -12,7 +15,9 @@ import org.spongepowered.asm.mixin.injection.At;
  * A boat or raft in a sealed level stays where it was put: neither gravity, water, a bubble column nor a paddling
  * rider moves it. 26.3's {@code AbstractBoat.tick} moves a boat in this one call, and only while the server is its
  * authority (nobody steers it); a steering client's moves arrive as packets, which the network guards drop
- * ({@link ProtectionRuntime#holdVehicle}). Pushes are refused by ProtectionEntityMixin.
+ * ({@link ProtectionRuntime#holdVehicle}). Pushes are refused by ProtectionEntityMixin. Nor does it take in a mob that
+ * walks into it, as an idle boat does: a camp boat is a seat for players ({@code SeatAccess}), and a mob from the pack
+ * sitting in it would keep it from them.
  */
 @Mixin(AbstractBoat.class)
 public abstract class ProtectionBoatMixin {
@@ -22,5 +27,10 @@ public abstract class ProtectionBoatMixin {
         if (!ProtectionRuntime.protectedEntity(boat)) return true;
         boat.setDeltaMovement(Vec3.ZERO);
         return false;
+    }
+    @WrapOperation(method = "tick", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/entity/Entity;startRiding(Lnet/minecraft/world/entity/Entity;)Z"))
+    private boolean boards(Entity rider, Entity boat, Operation<Boolean> original) {
+        return !ProtectionRuntime.protectedEntity(boat) && original.call(rider, boat);
     }
 }
