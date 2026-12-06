@@ -32,8 +32,9 @@ public final class TileSanitizer {
             "minecraft:sculk_shrieker", "minecraft:moving_piston", "minecraft:nether_portal", "minecraft:barrier");
     /**
      * Keys every kept entity keeps, from 26.3's {@code Entity.saveWithoutId}: where it stands and faces, its name, how
-     * it shows, its tags ({@code hardrush.*} bindings live there) and its riders. Everything else of {@code Entity}
-     * goes: motion, fire, air, frozen ticks, portal cooldown, custom {@code data}, a scoreboard {@code Team}.
+     * it shows, its tags ({@code hardrush.*} bindings live there; {@code Run.tags} drops our other ones) and its riders.
+     * Everything else of {@code Entity} goes: motion, fire, air, frozen ticks, portal cooldown, custom {@code data}, a
+     * scoreboard {@code Team}.
      */
     private static final Set<String> COMMON_KEYS = Set.of("id", "Pos", "Rotation", "UUID", "CustomName", "CustomNameVisible",
             "Silent", "NoGravity", "Glowing", "Invulnerable", "Tags", "Passengers");
@@ -458,6 +459,7 @@ public final class TileSanitizer {
             var own = ENTITY_KEYS.get(id);
             for (var key : List.copyOf(nbt.keySet()))
                 if (!COMMON_KEYS.contains(key) && !own.contains(key)) nbt.remove(key);
+            tags(nbt);
             passengers(nbt, depth);
             text(nbt, "CustomName");
             if (id.equals("minecraft:text_display")) text(nbt, "text");
@@ -475,6 +477,18 @@ public final class TileSanitizer {
             boolean frame = PackMapIO.FRAMES.contains(id);
             for (var key : List.of("Item", "item"))
                 nbt.getCompound(key).ifPresent(stack -> nbt.put(key, item(stack, frame && key.equals("Item"))));
+        }
+
+        /**
+         * Of our {@code hardrush.*} tags, only lobby bindings ({@link MarkerTags#lobbyBinding}) stay, in every mode: a
+         * draft rebuilds its plan from them, and installing checks them against the pack's plan
+         * ({@code PlanWorldChecks.reconcile}). The rest is the mod's own bookkeeping in a match world (a monster form's
+         * mount, a summon's owner), which a captured entity may still carry and the mod would act on. Other tags stay.
+         * Not counted in the report: the tags are invisible and their entity stays as it looks.
+         */
+        void tags(CompoundTag nbt) {
+            var tags = nbt.getListOrEmpty("Tags");
+            tags.removeIf(t -> t.asString().filter(tag -> MarkerTags.ours(tag) && !MarkerTags.lobbyBinding(tag)).isPresent());
         }
 
         /**

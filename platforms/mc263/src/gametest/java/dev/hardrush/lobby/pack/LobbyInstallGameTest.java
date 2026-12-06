@@ -368,6 +368,137 @@ public final class LobbyInstallGameTest {
                 .thenSucceed();
     }
 
+    /**
+     * Issue 167: the plan is the one word on what placed entities do. A pack (written by hand, past publishing) whose
+     * tiles carry function tags its plan does not record: a second assembly seat beside a recorded one, a 【规则】
+     * interaction box, a 【状态牌】 text display. Installing keeps them as decoration without any {@code hardrush.*} tag,
+     * warns about each, and the recorded seat keeps its entity even once the unrecorded one is nearer its anchor.
+     */
+    @GameTest(maxTicks = 60000)
+    public void entitiesTheirPlanDoesNotRecordLoseTheirFunctionTags(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        var directory = scratch(server, "lobby-install-unplanned");
+        var storage = new LobbyStorage(directory);
+        var key = testKey();
+        Path pack;
+        Point anchor;
+        Cell cushionCell;
+        try (var in = LobbyInstall.Source.builtIn().open()) {
+            var contents = PackFile.read(in, PackLimits.forServer(MAX_SIZE));
+            var plan = contents.plan();
+            // The central landing's cell has a floor and room to stand: the recorded minecart seat 0.3 blocks east of
+            // the cell's bottom centre, where the unrecorded cushion hangs.
+            cushionCell = plan.points(LobbyFunction.LANDING_CENTRAL).getFirst().cell();
+            anchor = new Point(cushionCell.x() + .8, cushionCell.y(), cushionCell.z() + .5, 0);
+            var tiles = new HashMap<>(contents.tiles());
+            var minecart = tagged("minecraft:minecart", LobbyFunction.ASSEMBLY);
+            minecart.putBoolean("NoGravity", true);
+            addEntity(tiles, minecart, anchor.x(), anchor.y(), anchor.z());
+            var cushion = tagged("minecraft:cushion", LobbyFunction.ASSEMBLY);
+            cushion.put("block_pos", new net.minecraft.nbt.IntArrayTag(new int[] {0, 0, 0}));
+            addEntity(tiles, cushion, cushionCell.x() + .5, cushionCell.y(), cushionCell.z() + .5);
+            var box = tagged("minecraft:interaction", LobbyFunction.RULES);
+            addEntity(tiles, box, anchor.x(), anchor.y(), anchor.z() - 1.5);
+            var display = tagged("minecraft:text_display", LobbyFunction.STATUS);
+            addEntity(tiles, display, anchor.x(), anchor.y() + 1.5, anchor.z());
+            var seats = new EnumMap<LobbyFunction, List<Seat>>(LobbyFunction.class);
+            seats.putAll(plan.seats());
+            var assembly = new ArrayList<>(plan.seats(LobbyFunction.ASSEMBLY));
+            assembly.add(new Seat.Ride(anchor, 1));
+            seats.put(LobbyFunction.ASSEMBLY, assembly);
+            var withSeat = new LobbyPlan(plan.bounds(), plan.triggers(), plan.models(), plan.points(), plan.zones(), plan.altarLights(), plan.texts(), seats);
+            pack = directory.resolve("packs/unplanned.hrlobby");
+            PackFile.write(pack, contents.manifest(), withSeat, tiles);
+        } catch (IOException | PackException e) {
+            throw new IllegalStateException(e);
+        }
+        var install = new LobbyInstall(server, storage, LobbyInstall.Source.file(pack), 1, key, MAX_SIZE, OptionalInt.empty());
+        var outcome = new AtomicReference<LobbyInstall.Outcome>();
+        test.startSequence()
+                .thenWaitUntil(() -> {
+                    if (outcome.get() == null) install.tick(true).ifPresent(outcome::set);
+                    test.assertTrue(outcome.get() != null, "Installing: " + install.placedTiles() + " tiles placed");
+                })
+                .thenExecute(() -> {
+                    if (!(outcome.get() instanceof LobbyInstall.Outcome.Installed done)) throw new AssertionError("The pack installs: " + outcome.get());
+                    try {
+                        var level = done.handle().asLevel();
+                        var plan = done.installation().plan();
+                        var ride = new Seat.Ride(anchor, 1);
+                        test.assertTrue(plan.seats(LobbyFunction.ASSEMBLY).contains(ride), "The recorded seat stays in the plan: " + plan.seats(LobbyFunction.ASSEMBLY));
+                        var minecart = at(test, level, net.minecraft.world.entity.EntityTypes.MINECART, anchor.x(), anchor.y(), anchor.z());
+                        var cushion = at(test, level, net.minecraft.world.entity.EntityTypes.CUSHION, cushionCell.x() + .5, cushionCell.y(), cushionCell.z() + .5);
+                        var box = at(test, level, net.minecraft.world.entity.EntityTypes.INTERACTION, anchor.x(), anchor.y(), anchor.z() - 1.5);
+                        var display = at(test, level, net.minecraft.world.entity.EntityTypes.TEXT_DISPLAY, anchor.x(), anchor.y() + 1.5, anchor.z());
+                        test.assertValueEqual(minecart.entityTags(), Set.of(MarkerTags.FUNCTION + LobbyFunction.ASSEMBLY.id()), "The recorded seat keeps its tag");
+                        var seats = plan.seats(LobbyFunction.ASSEMBLY);
+                        test.assertTrue(dev.hardrush.world.SeatEntities.entity(level, LobbyFunction.ASSEMBLY, ride, seats, dev.hardrush.world.SeatEntities.PLACED)
+                                .orElse(null) == minecart, "The recorded seat pairs with its minecart");
+                        for (var e : List.of(cushion, box, display))
+                            test.assertTrue(e.entityTags().stream().noneMatch(MarkerTags::ours), e.getType() + " stays as decoration, untagged: " + e.entityTags());
+                        test.assertTrue(MarkerTags.trigger(box.entityTags(), false).isEmpty(), "Right-clicking the box triggers nothing");
+                        // The minecart drifts (as a boat settling would) farther from its anchor than the cushion: the
+                        // camp's looser pairing still finds only the recorded one.
+                        double cushionDistance = Math.sqrt(cushion.position().distanceToSqr(anchor.x(), anchor.y(), anchor.z()));
+                        test.assertTrue(cushionDistance < dev.hardrush.world.SeatEntities.LIVE, "The cushion is within the camp's pairing range: " + cushionDistance);
+                        double drift = (cushionDistance + dev.hardrush.world.SeatEntities.LIVE) / 2;
+                        minecart.setPos(anchor.x() + drift, anchor.y(), anchor.z());
+                        test.assertTrue(dev.hardrush.world.SeatEntities.entity(level, LobbyFunction.ASSEMBLY, ride, seats, dev.hardrush.world.SeatEntities.LIVE)
+                                .orElse(null) == minecart, "The nearer unrecorded cushion does not take the seat");
+                        test.assertTrue(dev.hardrush.world.SeatEntities.seat(cushion, LobbyFunction.ASSEMBLY, seats, dev.hardrush.world.SeatEntities.LIVE).isEmpty(),
+                                "The cushion is no seat");
+                        for (var f : List.of(LobbyFunction.ASSEMBLY, LobbyFunction.RULES, LobbyFunction.STATUS))
+                            test.assertTrue(done.warnings().stream().anyMatch(p -> p.kind() == ProblemKind.MARKER && p.function() == f
+                                    && p.message().contains("不在大厅包记录的功能里")), "Stripping 【" + f.displayName() + "】 is reported: " + done.warnings());
+                    } finally {
+                        done.chunks().close();
+                        done.handle().delete();
+                        deleteRecursively(directory);
+                    }
+                })
+                .thenSucceed();
+    }
+    private static CompoundTag tagged(String id, LobbyFunction f) {
+        var nbt = new CompoundTag();
+        nbt.putString("id", id);
+        var tags = new ListTag();
+        tags.add(StringTag.valueOf(MarkerTags.FUNCTION + f.id()));
+        nbt.put("Tags", tags);
+        return nbt;
+    }
+    /** Adds {@code nbt} to the tile holding world position ({@code x}, {@code y}, {@code z}). */
+    private static void addEntity(Map<TileKey, CompoundTag> tiles, CompoundTag nbt, double x, double y, double z) {
+        int bx = (int) Math.floor(x), by = (int) Math.floor(y), bz = (int) Math.floor(z);
+        var tileKey = TileKey.of(bx, by, bz);
+        var original = tiles.get(tileKey);
+        if (original == null) throw new IllegalStateException("The default pack has no tile at " + tileKey);
+        var tile = original.copy();
+        var pos = new ListTag();
+        pos.add(DoubleTag.valueOf(x - tileKey.originX()));
+        pos.add(DoubleTag.valueOf(y - tileKey.originY()));
+        pos.add(DoubleTag.valueOf(z - tileKey.originZ()));
+        var blockPos = new ListTag();
+        blockPos.add(IntTag.valueOf(bx - tileKey.originX()));
+        blockPos.add(IntTag.valueOf(by - tileKey.originY()));
+        blockPos.add(IntTag.valueOf(bz - tileKey.originZ()));
+        var entry = new CompoundTag();
+        entry.put("pos", pos);
+        entry.put("blockPos", blockPos);
+        entry.put("nbt", nbt);
+        var entities = tile.getListOrEmpty("entities").copy();
+        entities.add(entry);
+        tile.put("entities", entities);
+        tiles.put(tileKey, tile);
+    }
+    /** The entity of {@code type} nearest ({@code x}, {@code y}, {@code z}), within half a block. */
+    private static Entity at(GameTestHelper test, net.minecraft.server.level.ServerLevel level, net.minecraft.world.entity.EntityType<?> type,
+            double x, double y, double z) {
+        var found = level.getEntitiesOfClass(Entity.class, new AABB(x, y, z, x, y, z).inflate(.5), e -> e.getType() == type).stream()
+                .min(Comparator.comparingDouble(e -> e.position().distanceToSqr(x, y, z)));
+        test.assertTrue(found.isPresent(), "A " + type + " at " + x + " " + y + " " + z);
+        return found.orElseThrow();
+    }
+
     /** Publishing refuses the same binding up front: a villager is not on the entity whitelist. */
     @GameTest
     public void publishingRefusesTriggersOnEntitiesInstallingRemoves(GameTestHelper test) {

@@ -582,6 +582,39 @@ final class TileSanitizerTest {
         }
     }
 
+    /** Issue 167: our match-world bookkeeping tags never come in with a pack; lobby bindings and foreign tags stay. */
+    @Test void onlyLobbyBindingTagsOfOursStay() {
+        for (var mode : SanitizeMode.values()) {
+            var tile = tile();
+            var cushion = entityNbt("minecraft:cushion");
+            cushion.put("Tags", strings("hardrush.fn.assembly", "hardrush.native-body", "decor"));
+            var stand = entityNbt("minecraft:armor_stand");
+            stand.put("Tags", strings("hardrush.summon-owner=0-0-0-0-1", "hardrush.foo", "hardrush.fn.rules", "team_red"));
+            var marker = entityNbt("minecraft:armor_stand");
+            marker.put("Tags", strings("hardrush.marker", "hardrush.fn.assembly", "hardrush.as.zone", "hardrush.shape.box",
+                    "hardrush.mat.minecraft+stone", "hardrush.box.1.1.1", "hardrush.legacy-kind=x"));
+            var boat = entityNbt("minecraft:oak_boat");
+            boat.put("Tags", strings("hardrush.mount-of=abc"));
+            boat.put("Passengers", list(stand));
+            var entities = new ListTag();
+            entities.add(entity(cushion));
+            entities.add(entity(boat));
+            entities.add(entity(marker));
+            tile.put("entities", entities);
+
+            var report = TileSanitizer.sanitize(tile, mode);
+            assertEquals(strings("hardrush.fn.assembly", "decor"), entities.getCompoundOrEmpty(0).getCompoundOrEmpty("nbt").get("Tags"), mode.name());
+            var b = entities.getCompoundOrEmpty(1).getCompoundOrEmpty("nbt");
+            assertEquals(new ListTag(), b.getListOrEmpty("Tags"), mode.name());
+            assertEquals(strings("hardrush.fn.rules", "team_red"), b.getListOrEmpty("Passengers").getCompoundOrEmpty(0).get("Tags"), "passengers too: " + mode);
+            if (mode == SanitizeMode.DRAFT)
+                assertEquals(strings("hardrush.marker", "hardrush.fn.assembly", "hardrush.as.zone", "hardrush.shape.box", "hardrush.mat.minecraft+stone",
+                        "hardrush.box.1.1.1"), entities.getCompoundOrEmpty(2).getCompoundOrEmpty("nbt").get("Tags"));
+            else assertEquals(2, entities.size(), "markers still go on install");
+            assertEquals(mode == SanitizeMode.INSTALL ? 1 : 0, report.removedEntities(), mode.name());
+        }
+    }
+
     /** Issue 158: decorations and vehicles that only look the part stay; minecarts that act and end crystals go. */
     @Test void decorativeEntitiesAndQuietVehiclesStay() {
         var kept = new ArrayList<>(List.of("minecraft:cushion", "minecraft:mannequin", "minecraft:minecart",
