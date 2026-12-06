@@ -4,6 +4,7 @@ import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.hunt.BellAlarm;
 import dev.hardrush.core.hunt.LateShelter;
+import dev.hardrush.core.lobby.plan.Stay;
 import dev.hardrush.core.round.HuntPressure;
 import dev.hardrush.core.round.MonsterCoins;
 import dev.hardrush.core.round.MonsterWorth;
@@ -20,11 +21,15 @@ public final class RuleBookText {
     public static final String TITLE = "HardRush 规则";
     private RuleBookText() {}
 
-    public static List<String> pages(RulesConfig rules) {
+    /**
+     * {@code assembly} and {@code altar}: how each is stood on, lain in or sat at in the camp's plan, so the pages tell
+     * players what they will find ({@link Stay#ANY} when it is not known).
+     */
+    public static List<String> pages(RulesConfig rules, Stay assembly, Stay altar) {
         boolean hardcore = rules.mode() == GameMode.HARDCORE;
         var pages = new ArrayList<String>();
         pages.add("HardRush\n\n人类击败末影龙即通关，对末影龙打出最后一击的人类是胜者。\n\n本轮模式：" + (hardcore ? "极限挑战" : "普通模式"));
-        pages.add("开局与加入\n\n开局前走进集结区即准备，走出即取消。\n\n挑战开始后，在集结区站 4 秒可以空手中途加入，落在远离出生点的荒野。"
+        pages.add("开局与加入\n\n开局前走进集结区即准备，走出即取消。\n\n挑战开始后，" + assembly.within("集结区", "4 秒") + "可以空手中途加入，落在远离出生点的荒野。"
                 + (LateShelter.enabled(rules) ? "落地后 " + LateShelter.duration(rules) + "内怪物无法追猎你，离线不计时。" : ""));
         pages.add("离线与救场\n\n人类离线时保留资格"
                 + (hardcore ? "，但被玩家打中后 " + dev.hardrush.core.round.CombatDeparture.windowSeconds() + " 秒内断线算作阵亡" : "")
@@ -79,7 +84,7 @@ public final class RuleBookText {
                     + "人类和出击中的怪物都能捡，但放出它的那条命捡不回来。\n\n"
                     + "没有被人击杀或逼出时，掉落会公布坐标。图腾不能丢弃，阵亡时自己的图腾不会掉落。");
             pages.add("复生\n\n把复生图腾拿在手上阵亡时原地复生，消耗 1 个。\n\n"
-                    + "没拿在手上就阵亡，可到营地的祭坛站 4 秒复生，"
+                    + "没拿在手上就阵亡，可" + altar.within("营地祭坛", "4 秒") + "复生，"
                     + (MonsterCoins.enabled(rules) ? "可先用怪物币在女巫处买复生补给。" : "空手出发。")
                     + "落地获得图腾之力庇护：生命恢复 II、伤害吸收 IV、抗火，持续 "
                     + seconds(dev.hardrush.core.round.WitchRecord.BLESSING_MILLIS) + " 秒。");

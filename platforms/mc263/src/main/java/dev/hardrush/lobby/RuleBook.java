@@ -2,6 +2,8 @@ package dev.hardrush.lobby;
 
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.core.lobby.RuleBookText;
+import dev.hardrush.core.lobby.plan.LobbyFunction;
+import dev.hardrush.world.LobbyWorld;
 import dev.hardrush.notice.Notices;
 import java.util.ArrayList;
 import java.util.regex.Pattern;
@@ -30,7 +32,10 @@ public final class RuleBook {
     public static void open(ServerPlayer player, RulesConfig rules) {
         if (player.connection == null) return;
         var pages = new ArrayList<Filterable<Component>>();
-        for (var page : RuleBookText.pages(rules)) pages.add(Filterable.passThrough(page(page)));
+        var server = player.level().getServer();
+        var assembly = LobbyWorld.stay(server, LobbyFunction.ASSEMBLY);
+        var altar = LobbyWorld.stay(server, LobbyFunction.ALTAR_PAD);
+        for (var page : RuleBookText.pages(rules, assembly, altar)) pages.add(Filterable.passThrough(page(page)));
         var book = new ItemStack(Items.WRITTEN_BOOK);
         book.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(Filterable.passThrough(RuleBookText.TITLE), "HardRush", 0, pages, true));
         int slot = player.getInventory().getSelectedSlot();

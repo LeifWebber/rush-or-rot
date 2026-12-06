@@ -122,7 +122,7 @@ class LobbyPlanTest {
         draft.zones.remove(ALTAR_PAD);
         var missing = draft.problems();
         assertEquals(List.of(ProblemKind.MISSING), kinds(missing));
-        assertEquals("缺少【祭坛踏板】：放一个祭坛踏板区域或绑定一个席位", missing.getFirst().message());
+        assertEquals("缺少【复生祭坛】：放一个复生祭坛区域或绑定一个席位", missing.getFirst().message());
         var bed = new Seat.Bed(new Cell(20, 64, -15));
         draft.seats.put(ALTAR_PAD, List.of(bed));
         var plan = draft.build();
@@ -139,7 +139,7 @@ class LobbyPlanTest {
         var problems = draft.problems();
         assertEquals(List.of(ProblemKind.ZONE), kinds(problems));
         assertEquals(ALTAR_PAD, problems.getFirst().function());
-        assertEquals("【祭坛踏板】的席位在【集结区】里，坐上或躺上去会同时触发两边", problems.getFirst().message());
+        assertEquals("【复生祭坛】的席位在【集结区】里，坐上或躺上去会同时触发两边", problems.getFirst().message());
         var cushion = new Draft();
         cushion.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(20.5, 65, -14.5, 0), 1)));
         assertEquals(List.of(ProblemKind.ZONE), kinds(cushion.problems()), "An assembly cushion on the altar pad");
@@ -185,7 +185,7 @@ class LobbyPlanTest {
         across.seats.put(ALTAR_PAD, List.of(new Seat.Ride(new Point(-5.5, 64, 5.5, 0), 1)));
         var crossed = across.problems();
         assertTrue(crossed.stream().anyMatch(p -> p.kind() == ProblemKind.MARKER && p.severity() == Severity.ERROR
-                && p.message().contains("【集结区】和【祭坛踏板】的席位重合")), crossed.toString());
+                && p.message().contains("【集结区】和【复生祭坛】的席位重合")), crossed.toString());
         var row = new Draft();
         row.seats.put(ASSEMBLY, List.of(new Seat.Ride(new Point(3.5, 65, 3.5, 0), 1), new Seat.Ride(new Point(4.5, 65, 3.5, 0), 1),
                 new Seat.Ride(new Point(5.5, 65, 3.5, 0), 1)));

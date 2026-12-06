@@ -64,7 +64,7 @@ public final class CampArrivalsGameTest {
             f.ticks(89);
             test.assertFalse(f.bar(f.monster).contains("祭坛"), "The altar waits for the title to fade");
             f.ticks(1);
-            test.assertValueEqual(f.bar(f.monster), "站上祭坛 " + RevivalAltar.DWELL_TICKS / 20 + " 秒，重返人间", "Then the altar is pointed to");
+            test.assertValueEqual(f.bar(f.monster), f.altarLine(), "Then the altar is pointed to");
             f.ticks(200);
             test.assertValueEqual(f.titles(f.monster).size(), 1, "Told once");
         });
@@ -215,7 +215,7 @@ public final class CampArrivalsGameTest {
             f.ticks(1);
             f.titled(f.alice, "你被猎杀了", "你的装备会在下一次复生保留");
             f.ticks(90);
-            test.assertValueEqual(f.bar(f.alice), "站上祭坛 " + RevivalAltar.DWELL_TICKS / 20 + " 秒，重返人间", "The altar follows the title");
+            test.assertValueEqual(f.bar(f.alice), f.altarLine(), "The altar follows the title");
         });
     }
 
@@ -402,6 +402,14 @@ public final class CampArrivalsGameTest {
                     && sounds(c, SoundEvents.SOUL_ESCAPE.value()) == 0 && sounds(c, SoundEvents.EXPERIENCE_ORB_PICKUP) == 0, message);
         }
         /** The action-bar line given last, whether or not another test's lobby router holds it. */
+        /**
+         * The line pointing a totem holder to the altar, worded for the altar the server has: none in this suite (the
+         * neutral wording) unless another fixture's camp is up. Each wording is ArrivalTextTest's and StayTest's to check.
+         */
+        String altarLine() {
+            return dev.hardrush.core.lobby.ArrivalText.altar(dev.hardrush.world.LobbyWorld.stay(alice.player().level().getServer(),
+                    dev.hardrush.core.lobby.plan.LobbyFunction.ALTAR_PAD), RevivalAltar.DWELL_TICKS / 20).replace("**", "");
+        }
         String bar(TestClient c) {
             var router = LobbyInteractions.get(test.getLevel().getServer());
             if (router.isPresent()) return Notices.format(router.get().hints(c.player()).current(System.nanoTime() / 1_000_000).orElse("")).getString();

@@ -104,6 +104,15 @@ public final class LobbyWorld {
         return service != null && service.ready && service.level == level;
     }
 
+    /**
+     * How the live camp's {@code function} is stood on, lain in or sat at ({@link Stay#of}); {@link Stay#ANY} while no
+     * lobby is ready, so a text is never worded for a plan that is not there yet. Never opens the service.
+     */
+    public static Stay stay(MinecraftServer server, LobbyFunction function) {
+        var service = SERVICES.get(server);
+        return service == null || !service.ready ? Stay.ANY : Stay.of(service.plan, function);
+    }
+
     /** Bumped on every switch to another installed lobby; 0 before the first. Never opens the service. */
     public static int planGeneration(MinecraftServer server) {
         var service = SERVICES.get(server);

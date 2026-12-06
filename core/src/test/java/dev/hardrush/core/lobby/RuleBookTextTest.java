@@ -4,11 +4,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.hardrush.core.config.GameMode;
 import dev.hardrush.core.config.RulesConfig;
+import dev.hardrush.core.lobby.plan.Stay;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class RuleBookTextTest {
-    private static List<String> pages(GameMode mode) { return RuleBookText.pages(RulesConfig.defaults().withMode(mode)); }
+    private static List<String> pages(GameMode mode) { return pages(RulesConfig.defaults().withMode(mode)); }
+    /** The camp's default shape: pads to stand on. */
+    private static List<String> pages(RulesConfig rules) { return RuleBookText.pages(rules, Stay.STAND, Stay.STAND); }
 
     private static String page(List<String> pages, String title) {
         return pages.stream().filter(page -> page.startsWith(title + "\n")).findFirst().orElse(null);
@@ -29,7 +32,7 @@ class RuleBookTextTest {
         assertTrue(totem.contains("阵亡时自己的图腾不会掉落"));
         var revival = page(hardcore, "复生");
         assertTrue(revival.contains("拿在手上阵亡时原地复生，消耗 1 个"));
-        assertTrue(revival.contains("营地的祭坛站 4 秒复生，可先用怪物币在女巫处买复生补给"));
+        assertTrue(revival.contains("营地祭坛站 4 秒复生，可先用怪物币在女巫处买复生补给"));
         assertTrue(page(hardcore, "受害者头颅").contains("复生时自动带走"), "A hunter learns what the head is for");
         assertTrue(revival.contains("持续 90 秒"), "The blessing is 90 seconds before any longer one is bought");
         var coins = page(hardcore, "怪物币");
@@ -56,16 +59,16 @@ class RuleBookTextTest {
         var rules = RulesConfig.defaults();
         rules = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(), rules.generationRule(),
                 values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
-        assertTrue(page(RuleBookText.pages(rules), "图腾去向与幸运").contains("地上的图腾 30 秒没人捡就回到营地"));
+        assertTrue(page(pages(rules), "图腾去向与幸运").contains("地上的图腾 30 秒没人捡就回到营地"));
 
         values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
         values.keySet().removeIf(key -> key.startsWith(dev.hardrush.core.round.MonsterCoins.STARTER));
         var noCoins = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
         assertFalse(dev.hardrush.core.round.MonsterCoins.enabled(noCoins));
-        var withoutCoins = page(RuleBookText.pages(noCoins), "图腾去向与幸运");
+        var withoutCoins = page(pages(noCoins), "图腾去向与幸运");
         assertFalse(withoutCoins.contains("营地") || withoutCoins.contains("女巫"), withoutCoins);
-        assertFalse(page(RuleBookText.pages(noCoins), "救场").contains("女巫"));
+        assertFalse(page(pages(noCoins), "救场").contains("女巫"));
         assertNull(page(pages(GameMode.NORMAL), "图腾去向与幸运"));
     }
 
@@ -85,7 +88,7 @@ class RuleBookTextTest {
         var rules = RulesConfig.defaults();
         rules = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(), rules.generationRule(),
                 values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
-        assertTrue(page(RuleBookText.pages(rules), "挖掘").contains("最长 3 秒"));
+        assertTrue(page(pages(rules), "挖掘").contains("最长 3 秒"));
         assertNull(page(pages(GameMode.NORMAL), "挖掘"));
         assertNull(page(pages(GameMode.NORMAL), "破壁出击"));
     }
@@ -137,18 +140,18 @@ class RuleBookTextTest {
     @Test void paidCreepersGetTheirOwnPageWithTheRoundsPrice() {
         var encoded = RulesConfig.defaults().encode();
         var custom = RulesConfig.decode(encoded.replace("combat.coin.creeperUnlock=30.0", "combat.coin.creeperUnlock=" + Integer.MAX_VALUE));
-        var paidPage = page(RuleBookText.pages(custom), "苦力怕解锁");
+        var paidPage = page(pages(custom), "苦力怕解锁");
         assertTrue(paidPage.contains("付 " + Integer.MAX_VALUE + " 怪物币解锁"));
         assertTrue(paidPage.contains("只追三星以上的人类"));
         assertTrue(wrappedLines(paidPage) <= 14);
-        assertTrue(page(RuleBookText.pages(custom), "角色").endsWith("\n\n苦力怕按住引爆器（打火石）引爆，也能用它点燃原版苦力怕。"));
+        assertTrue(page(pages(custom), "角色").endsWith("\n\n苦力怕按住引爆器（打火石）引爆，也能用它点燃原版苦力怕。"));
 
         var legacy = RulesConfig.decode(encoded.replace("combat.coin.creeperUnlock=30.0\n", ""));
-        assertTrue(RuleBookText.pages(legacy).stream().noneMatch(text -> text.startsWith("苦力怕解锁")));
+        assertTrue(pages(legacy).stream().noneMatch(text -> text.startsWith("苦力怕解锁")));
     }
 
     @Test void theWorthPageNamesInvestmentAndSpoilsOnlyWhenTheRoundHasThem() {
-        var worth = page(RuleBookText.pages(RulesConfig.defaults()), "身价");
+        var worth = page(pages(RulesConfig.defaults()), "身价");
         assertEquals("身价\n\n出击时的经验等级就是身价：从 10 级起，出击带上的怪物币开销和伤害人类都会让它上涨，最高 30 级。\n\n"
                 + "被玩家击杀时掉出经验和铁锭；满 15 级再掉一本附魔书，身价越高还会掉炼药材料。", worth);
         assertTrue(wrappedLines(worth) <= 14, wrappedLines(worth) + " lines: " + worth);
@@ -156,7 +159,7 @@ class RuleBookTextTest {
         var encoded = RulesConfig.defaults().encode();
         for (var key : List.of("coinsPerLevel", "permanentPermille", "levelsPerIron"))
             encoded = encoded.replaceAll("combat\\.worth\\." + key + "=[^\n]*\n", "");
-        var legacy = page(RuleBookText.pages(RulesConfig.decode(encoded)), "身价");
+        var legacy = page(pages(RulesConfig.decode(encoded)), "身价");
         assertEquals("身价\n\n出击时的经验等级就是身价：从 10 级起，伤害人类会上涨，最高 30 级。\n\n被玩家击杀时掉出经验，满 15 级再掉一本附魔书。", legacy);
         assertTrue(wrappedLines(legacy) <= 14);
     }
@@ -209,5 +212,24 @@ class RuleBookTextTest {
             case 'f', 'k', '<', '>' -> 5;
             default -> 6;
         };
+    }
+
+    @Test void theJoinAndRevivalPagesAreWordedForHowTheCampBuiltItsAssemblyAndAltar() {
+        var rules = RulesConfig.defaults().withMode(GameMode.HARDCORE);
+        var stood = RuleBookText.pages(rules, Stay.STAND, Stay.STAND);
+        assertTrue(page(stood, "开局与加入").contains("在集结区站 4 秒可以空手中途加入"));
+        assertTrue(page(stood, "复生").contains("可在营地祭坛站 4 秒复生"));
+        var lain = RuleBookText.pages(rules, Stay.LIE, Stay.LIE);
+        assertTrue(page(lain, "开局与加入").contains("躺上集结区的床 4 秒可以空手中途加入"));
+        assertTrue(page(lain, "复生").contains("可躺上营地祭坛的床 4 秒复生"));
+        var sat = RuleBookText.pages(rules, Stay.SIT, Stay.SIT);
+        assertTrue(page(sat, "开局与加入").contains("坐上集结区的席位 4 秒可以空手中途加入"));
+        assertTrue(page(sat, "复生").contains("可坐上营地祭坛的席位 4 秒复生"));
+        var mixed = RuleBookText.pages(rules, Stay.ANY, Stay.ANY);
+        assertTrue(page(mixed, "开局与加入").contains("在集结区待满 4 秒可以空手中途加入"));
+        assertTrue(page(mixed, "复生").contains("可在营地祭坛待满 4 秒复生"));
+        var apart = RuleBookText.pages(rules, Stay.STAND, Stay.LIE);
+        assertTrue(page(apart, "开局与加入").contains("在集结区站 4 秒") && page(apart, "复生").contains("可躺上营地祭坛的床 4 秒复生"),
+                "The two follow their own plans");
     }
 }
