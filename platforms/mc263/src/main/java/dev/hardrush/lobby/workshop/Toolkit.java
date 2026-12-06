@@ -10,11 +10,13 @@ import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.core.lobby.plan.ZoneShape;
+import dev.hardrush.core.lobby.workshop.FunctionGuide;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.EntityBindings;
 import dev.hardrush.lobby.pack.MarkerScan;
 import dev.hardrush.lobby.pack.MarkerStands;
+import dev.hardrush.notice.ItemText;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.protection.LobbyInteractive;
@@ -49,7 +51,6 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
-import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.component.TypedEntityData;
 import net.minecraft.world.level.block.SignBlock;
 
@@ -93,7 +94,7 @@ public final class Toolkit {
         data.putString(TOOL, kind);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
         stack.set(DataComponents.ITEM_NAME, Component.literal(name));
-        stack.set(DataComponents.LORE, new ItemLore(lore.stream().map(l -> (Component) Component.literal(l)).toList()));
+        ItemText.lore(stack, lore);
         stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         return stack;
     }
@@ -105,6 +106,18 @@ public final class Toolkit {
         return tag.getString(TOOL);
     }
     static boolean is(ItemStack stack, String kind) { return kind(stack).filter(kind::equals).isPresent(); }
+
+    /**
+     * What a workshop item in hand is for, on the action bar over its name ({@code HeldItemHints}): a marker's purpose,
+     * which is also its description's first line, or a tool's first description line.
+     */
+    public static Optional<String> heldHint(ServerPlayer player, ItemStack stack) {
+        var spec = MarkerStands.spec(stack);
+        if (spec.isPresent()) return Optional.of(FunctionGuide.purpose(spec.get().function()));
+        if (kind(stack).isEmpty()) return Optional.empty();
+        var lore = stack.get(DataComponents.LORE);
+        return lore == null || lore.lines().isEmpty() ? Optional.empty() : Optional.of(lore.lines().getFirst().getString());
+    }
 
     /** Hands a builder who just arrived the toolbox, the publish book and the wand. */
     static void give(ServerPlayer player, ItemStack checklist) {
@@ -387,7 +400,7 @@ public final class Toolkit {
         stand.addTag(MarkerTags.BOX + x + "." + y + "." + z);
     }
 
-    /** Chat: what the marker is, how it binds, its block, and what the light check has against it. */
+    /** Chat: what the marker is and is for, how it binds, its block, and what the light check has against it. */
     static void describe(ServerPlayer player, ArmorStand stand) {
         var lines = new ArrayList<String>();
         var level = (ServerLevel) player.level();
@@ -404,6 +417,8 @@ public final class Toolkit {
                         ? coordinate(stand.getX()) + " " + coordinate(stand.getY()) + " " + coordinate(stand.getZ())
                         : at.getX() + " " + at.getY() + " " + at.getZ();
                 lines.add(Notices.key(MarkerStands.name(spec)) + " 绑定形态：" + MarkerTags.bindingName(spec.binding()) + " · 位置 " + where);
+                lines.add("用途：" + FunctionGuide.purpose(spec.function()));
+                for (var tip : FunctionGuide.tips(spec.function())) lines.add("· " + tip);
                 switch (spec.binding()) {
                     case CLICK, BLOCK, TEXT, SEAT -> {
                         var target = MarkerStands.target(level, at);
@@ -564,8 +579,6 @@ public final class Toolkit {
         String bound() { return MarkerStands.name(spec) + form.noun(); }
     }
 
-    static final List<String> FLOOD_LORE = List.of("放在地板上：同一层相连的同材质方块都算", "手持方块右键标记可加入更多材质");
-
     static final List<BlockForm> BLOCK_FORMS = List.of(
             new BlockForm("block", Binding.BLOCK,
                     (f, level, pos) -> f.block().map(r -> { var state = level.getBlockState(pos); return r.matches(MarkerScan.blockId(state), MarkerScan.properties(state)); }).orElse(false),
@@ -584,7 +597,7 @@ public final class Toolkit {
             // Where the toolbox's flood marker would stand: on top of the block, in a cell a player could stand in.
             new BlockForm("flood", Binding.ZONE, (f, level, pos) -> level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty(),
                     f -> newZone(f, ZoneShape.FLOOD), "以这个方块为起点绑定为", "连片区域",
-                    FLOOD_LORE, Toolkit::standOn));
+                    FunctionGuide.placement(MarkerSpec.flood(LobbyFunction.ASSEMBLY, Set.of())), Toolkit::standOn));
 
     /** What the wand offers on the block at {@code pos}, form by form in {@link #BLOCK_FORMS} order, then by function. */
     static List<BlockOffer> blockOffers(ServerLevel level, BlockPos pos) {
@@ -628,25 +641,23 @@ public final class Toolkit {
         else Checklist.use(workshop, player);
     }
 
-    /** The marker items of one toolbox category, in function order. */
-    static List<Button> markerButtons(ToolboxMenu.Category category) {
+    /**
+     * The marker items of one area of the lobby, in the area's order: each function in each of its forms, a zone as
+     * both shapes. A button's description is the item's own ({@link FunctionGuide#lore}).
+     */
+    static List<Button> markerButtons(FunctionGuide.Group group) {
         var out = new ArrayList<Button>();
-        for (var f : LobbyFunction.values()) {
+        for (var f : group.functions)
             for (var binding : f.bindings()) {
-                if (ToolboxMenu.Category.of(binding) != category) continue;
-                if (binding == Binding.ZONE) {
-                    out.add(new Button(MarkerStands.icon(f), MarkerStands.name(newZone(f, ZoneShape.FLOOD)) + "连片区域", "marker",
-                            f.id() + ":flood", FLOOD_LORE));
-                    out.add(new Button(MarkerStands.icon(f), MarkerStands.name(newZone(f, ZoneShape.BOX)) + "方框区域", "marker",
-                            f.id() + ":box", List.of("以标记为底面中心的方框，默认 5×3×5", "空手右键标记调整大小",
-                                    "手持方块右键标记：只算方框里这些材质的方块")));
-                } else {
-                    out.add(new Button(MarkerStands.icon(f), MarkerStands.name(MarkerSpec.simple(f, binding)) + MarkerTags.bindingName(binding),
-                            "marker", f.id() + ":" + binding.tagName(), ToolboxMenu.Category.hint(f, binding)));
-                }
+                var specs = binding == Binding.ZONE ? List.of(newZone(f, ZoneShape.FLOOD), newZone(f, ZoneShape.BOX)) : List.of(MarkerSpec.simple(f, binding));
+                for (var spec : specs)
+                    out.add(new Button(MarkerStands.icon(f), MarkerStands.name(spec) + FunctionGuide.formName(spec), "marker", key(spec), FunctionGuide.lore(spec)));
             }
-        }
         return out;
+    }
+    /** A {@code marker} button's value: the function and the form, as {@link #markerItem} reads it back. */
+    private static String key(MarkerSpec spec) {
+        return spec.function().id() + ":" + (spec.binding() == Binding.ZONE ? spec.shape().tagName() : spec.binding().tagName());
     }
 
     /** The marker item a {@code marker} button hands out. */

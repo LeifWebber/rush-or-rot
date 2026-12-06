@@ -456,6 +456,11 @@ final class WorkshopToolSteps {
                     level.setBlockAndUpdate(NEW_LECTERN, Blocks.LECTERN.defaultBlockState());
                     teleport(f, NEW_LECTERN.getX() + .5, NEW_LECTERN.getY() + 2, NEW_LECTERN.getZ() + 3.5);
                     f.a.player.getInventory().setItem(0, MarkerStands.item(MarkerSpec.simple(LobbyFunction.RULES, Binding.CLICK)));
+                    // Design 工坊标记说明: the marker says what it is for, in hand and in its description alike.
+                    var purpose = dev.hardrush.core.lobby.workshop.FunctionGuide.purpose(LobbyFunction.RULES);
+                    test.assertValueEqual(dev.hardrush.lobby.HeldItemHints.of(f.a.player), java.util.Optional.of(purpose), "A marker in hand says what it is for");
+                    test.assertValueEqual(f.a.player.getMainHandItem().get(net.minecraft.core.component.DataComponents.LORE).lines().getFirst().getString(),
+                            purpose, "…as the first line of its description");
                     // An empty lectern takes the click itself; like a player, sneak to place on it.
                     f.a.player.setShiftKeyDown(true);
                     useOn(f, NEW_LECTERN);

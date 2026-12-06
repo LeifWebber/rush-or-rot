@@ -34,6 +34,7 @@ public final class HeldItemHints {
             dev.hardrush.revival.RevivalTotems::heldHint,
             dev.hardrush.revival.FallenCompass::heldHint,
             dev.hardrush.lobby.workshop.WorkshopTable::heldHint,
+            dev.hardrush.lobby.workshop.Toolkit::heldHint,
             CampHonours::heldHint);
     /**
      * The usage last flashed by each viewer's arbiter; absent while the hand holds nothing special. Kept per arbiter,

@@ -28,6 +28,7 @@ public final class LobbyPlanValidator {
         var problems = new ArrayList<Problem>();
         counts(plan, problems);
         zones(plan, floorsReported, problems);
+        courtyard(plan, problems);
         bounds(plan, maxHorizontalSize, problems);
         seatsOnly(plan, problems);
         seatsApart(plan, problems);
@@ -180,6 +181,48 @@ public final class LobbyPlanValidator {
                     if (nonEmpty(plan, avoid).stream().anyMatch(z -> z.contains(p.x(), p.y(), p.z(), false)))
                         problems.add(Problem.error(ZONE, landing, p.cell(),
                                 "【" + landing.displayName() + "】放在了【" + avoid.displayName() + "】里，玩家一落地就会误触发"));
+    }
+    /**
+     * How far from the courtyard a monster can still click a display slot's figure: vanilla's entity interaction
+     * range in survival and adventure is 3 blocks from the eye to the figure's box, so a spot whose centre is within 3
+     * blocks of the slot always reaches it.
+     */
+    public static final int COURTYARD_REACH = 3;
+
+    /**
+     * Design 工坊标记说明 4: a monster hunts from inside the courtyard, and a search started outside it is cancelled at
+     * once, so a display slot no courtyard spot reaches can never be hunted from (an error, once for all such slots).
+     * A monster landing outside the courtyard works but lands unspread and away from the hunt (a reminder each).
+     */
+    private static void courtyard(LobbyPlan plan, List<Problem> problems) {
+        var courtyard = nonEmpty(plan, COURTYARD);
+        if (courtyard.isEmpty()) return;
+        var far = plan.points(DISPLAY_SLOT).stream().filter(p -> !reachesCourtyard(courtyard, p)).toList();
+        if (!far.isEmpty()) {
+            var c = far.getFirst().cell();
+            problems.add(Problem.error(OUT_OF_COURTYARD, DISPLAY_SLOT, c, "有 " + far.size() + " 个【" + DISPLAY_SLOT.displayName()
+                    + "】离【" + COURTYARD.displayName() + "】超过 " + COURTYARD_REACH + " 格（第一个在（" + c.x() + " " + c.y() + " " + c.z()
+                    + "）），怪物站在庭院里点不到；在庭院外点了，追猎也会立刻取消"));
+        }
+        for (var p : plan.points(LANDING_MONSTER))
+            if (courtyard.stream().noneMatch(z -> z.contains(p.x(), p.y(), p.z(), false)))
+                problems.add(Problem.warning(OUT_OF_COURTYARD, LANDING_MONSTER, p.cell(), "【" + LANDING_MONSTER.displayName() + "】（"
+                        + p.cell().x() + " " + p.cell().y() + " " + p.cell().z() + "）不在【" + COURTYARD.displayName()
+                        + "】里：怪物落地后不会散开，要自己走进庭院才能追猎"));
+    }
+    /** Whether a player standing in {@code courtyard} within {@link #COURTYARD_REACH} of {@code slot}, a block up or down, exists. */
+    private static boolean reachesCourtyard(List<Zone> courtyard, Point slot) {
+        int bx = (int) Math.floor(slot.x()), by = (int) Math.floor(slot.y()), bz = (int) Math.floor(slot.z());
+        for (int dx = -COURTYARD_REACH - 1; dx <= COURTYARD_REACH + 1; dx++)
+            for (int dz = -COURTYARD_REACH - 1; dz <= COURTYARD_REACH + 1; dz++) {
+                double x = bx + dx + .5, z = bz + dz + .5;
+                if (Math.hypot(x - slot.x(), z - slot.z()) > COURTYARD_REACH) continue;
+                for (int dy = -1; dy <= 1; dy++) {
+                    double y = by + dy;
+                    if (courtyard.stream().anyMatch(zone -> zone.contains(x, y, z, false))) return true;
+                }
+            }
+        return false;
     }
     /** Whether a player occupying {@code seat} stands in {@code zone}: at its anchor, or in its block. */
     private static boolean holds(Zone zone, Seat seat) {
