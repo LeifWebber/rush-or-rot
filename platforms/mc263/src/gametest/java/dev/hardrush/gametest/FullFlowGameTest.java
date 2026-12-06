@@ -314,6 +314,9 @@ public final class FullFlowGameTest {
                 })
                 // The default camp's podium reads the champion from the settled round itself, not from a stand-in.
                 .thenWaitUntil(()->f.await(state.crowned(visitor,f.target.profile.id()),"The podium shows the first round's winner"))
+                // From afar the plaque reads only the name; in front of the podium the record shows under it.
+                .thenExecute(()->state.approachChampion(visitor,f.target))
+                .thenWaitUntil(()->f.await(state.recordShown(visitor,f.target),"Close by, the plaque shows the winning round and time"))
                 .thenExecute(()->state.clickChampion(visitor,f.target))
                 .thenWaitUntil(()->f.await(state.showing(visitor.client.packets(),"第 1 轮成绩")&&state.showing(visitor.client.packets(),"LobbyTarget"),
                         "Right-clicking the champion opens that round's real score card"))
@@ -514,9 +517,17 @@ public final class FullFlowGameTest {
         boolean crowned(LobbyRuntimeGameTest.Fixture.Peer peer,UUID champion){
             return PodiumPackets.models(peer.player,peer.client).stream().anyMatch(m->PodiumPackets.profile(peer.client,m.getId()).equals(Optional.of(champion)));
         }
+        /** The peer steps in front of the podium, where its plaque shows the record under the name. */
+        void approachChampion(LobbyRuntimeGameTest.Fixture.Peer peer,LobbyRuntimeGameTest.Fixture.Peer winner){
+            move(peer.player,LobbyWorld.open(f.server).holdingLevel(),LobbyWorld.position(podium()).add(0,-1,-2));
+            peer.client.acknowledge();
+        }
+        boolean recordShown(LobbyRuntimeGameTest.Fixture.Peer peer,LobbyRuntimeGameTest.Fixture.Peer winner){
+            return PodiumPackets.texts(peer.player,peer.client,winner.profile.id()).size()==2;
+        }
         /**
          * The winner stands on the podium as they won: their skin, their name over "第 1 轮 · time", the sword of the
-         * winning blow in hand. The peer then steps in front of it and right-clicks it like a vanilla client.
+         * winning blow in hand. The peer, in front of it, right-clicks it like a vanilla client.
          */
         void clickChampion(LobbyRuntimeGameTest.Fixture.Peer peer,LobbyRuntimeGameTest.Fixture.Peer winner){
             var at=LobbyWorld.position(podium());
@@ -531,8 +542,6 @@ public final class FullFlowGameTest {
                     "The winner's name over the round and its time ("+subtitle+"): "+texts);
             test.assertTrue(PodiumPackets.worn(peer.client,model.getId()).stream().anyMatch(p->p.getFirst()==EquipmentSlot.MAINHAND&&p.getSecond().is(Items.DIAMOND_SWORD)),
                     "The sword of the winning blow in hand");
-            move(peer.player,LobbyWorld.open(f.server).holdingLevel(),at.add(0,-1,-2));
-            peer.client.acknowledge();
             lastDialog=DeskScreens.answers(peer.client.packets());
             peer.player.connection.handleInteract(new ServerboundInteractPacket(model.getId(),InteractionHand.MAIN_HAND,new Vec3(0,1,0),false));
             test.assertValueEqual(LobbyInteractions.get(f.server).orElseThrow().lastResult(peer.player).orElseThrow(),LobbyInteractions.Result.ACCEPTED,"The podium takes the right click");

@@ -32,6 +32,7 @@ public final class LobbyPlanValidator {
         seatsOnly(plan, problems);
         seatsApart(plan, problems);
         archiveRanks(plan, problems);
+        crowded(plan, problems);
         int slots = plan.displayCapacity();
         if (slots > 0 && slots < COMFORTABLE_DISPLAY_SLOTS)
             problems.add(Problem.warning(CAPACITY, DISPLAY_SLOT, null,
@@ -134,6 +135,21 @@ public final class LobbyPlanValidator {
                 problems.add(Problem.error(MARKER, b.getKey(), c, whose + "重合在（" + c.x() + " " + c.y() + " " + c.z()
                         + "）：两个能坐的实体叠在了一起，只能留一个"));
             }
+    }
+
+    /**
+     * Stands so close side by side that the plaques over their figures meet even wrapped: publishable, but the names
+     * may be hard to read. One warning per function, placed at its closest pair.
+     */
+    private static void crowded(LobbyPlan plan, List<Problem> problems) {
+        for (var f : BoothSpacing.FUNCTIONS) {
+            var pairs = BoothSpacing.crowded(plan.points(f));
+            if (pairs.isEmpty()) continue;
+            var c = pairs.getFirst().b().cell();
+            problems.add(Problem.warning(CROWDED, f, c, "【" + f.displayName() + "】有 " + pairs.size() + " 对相邻的挨得不到 "
+                    + (int) BoothSpacing.CROWDED + " 格（最近的在（" + c.x() + " " + c.y() + " " + c.z()
+                    + "）），头顶的文字会挤在一起，建议拉开或错开一格高度"));
+        }
     }
 
     private static String range(LobbyFunction f) {

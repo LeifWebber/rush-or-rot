@@ -7,6 +7,8 @@ import com.google.common.collect.ImmutableMultimap;
 import dev.hardrush.core.lobby.LobbyContext;
 import dev.hardrush.core.config.RulesConfig;
 import dev.hardrush.lobby.LobbyInteractions;
+import dev.hardrush.core.lobby.PlaqueLayout;
+import dev.hardrush.lobby.BoothPlaque;
 import dev.hardrush.lobby.LobbyProjections;
 import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.entity.EntityTypes;
@@ -260,29 +262,57 @@ public final class LobbyFoundationGameTest {
             test.assertValueEqual(selections.size(), 1, "B's own original page remains clickable"); selections.clear();
             shelteredCountdown();
         }
-        /** 初入荒野: a ticking countdown is a look, rewriting one name tag in place; a click still reaches the hunt, which refuses it. */
+        /**
+         * 初入荒野: a ticking countdown is a look, rewriting one plaque in place; a click still reaches the hunt, which
+         * refuses it. The plaque floats over the model, which carries no name tag of its own.
+         */
         void shelteredCountdown() {
             var sheltered = new java.util.ArrayList<>(targets);
             sheltered.set(0, new LobbyProjections.Target(f.a.profile, 1, LobbyProjections.State.SHELTERED));
             aView = router.projections().show(f.a.player, router.round(), sheltered, 0, (p,s) -> selections.add(s));
             int id = aView.entities().getFirst().entityId();
             long generation = aView.generation();
-            java.util.function.Supplier<java.util.List<String>> names = () -> f.a.client.packets(ClientboundSetEntityDataPacket.class).stream()
-                    .filter(p -> p.id() == id).flatMap(p -> p.packedItems().stream())
-                    .filter(d -> d.value() instanceof java.util.Optional<?> o && o.orElse(null) instanceof net.minecraft.network.chat.Component)
-                    .map(d -> ((net.minecraft.network.chat.Component) ((java.util.Optional<?>) d.value()).orElseThrow()).getString()).toList();
-            test.assertTrue(names.get().getLast().endsWith(" · 初入荒野"), "A sheltered model is named for it: " + names.get());
-            router.projections().decorate(f.a.player, java.util.Map.of(f.a.profile.id(), new LobbyProjections.Look(net.minecraft.network.chat.Component.literal(f.a.profile.name() + " · 初入荒野 4:32"), false, java.util.Map.of())));
-            router.projections().decorate(f.a.player, java.util.Map.of(f.a.profile.id(), new LobbyProjections.Look(net.minecraft.network.chat.Component.literal(f.a.profile.name() + " · 初入荒野 4:32"), false, java.util.Map.of())));
-            test.assertValueEqual(names.get().getLast(), f.a.profile.name() + " · 初入荒野 4:32", "The countdown rewrites the name tag");
-            test.assertValueEqual(names.get().stream().filter(n -> n.endsWith("4:32")).count(), 1L, "An unchanged clock sends nothing");
-            router.projections().decorate(f.a.player, java.util.Map.of(f.a.profile.id(), new LobbyProjections.Look(net.minecraft.network.chat.Component.literal(f.a.profile.name() + " · 初入荒野 4:31"), false, java.util.Map.of())));
+            int plaque = router.projections().plaque(f.a.player, id).orElseThrow();
+            var spawned = f.a.client.packets(ClientboundAddEntityPacket.class).stream().filter(p -> p.getId() == plaque).findFirst().orElseThrow();
+            test.assertValueEqual(spawned.getType(), EntityTypes.TEXT_DISPLAY, "A model's words float on a text display");
+            test.assertTrue(f.a.client.packets(ClientboundSetEntityDataPacket.class).stream().filter(p -> p.id() == id)
+                    .flatMap(p -> p.packedItems().stream()).noneMatch(d -> d.value() instanceof net.minecraft.network.chat.Component
+                            || d.value() instanceof java.util.Optional<?> o && o.orElse(null) instanceof net.minecraft.network.chat.Component),
+                    "The model itself has no name tag and no line under it");
+            test.assertValueEqual(PlaquePackets.lines(f.a.client, plaque), List.of(f.a.profile.name(), "初入荒野"), "A sheltered model is named for it, under the name");
+            java.util.function.Function<String, LobbyProjections.Look> clock = time -> new LobbyProjections.Look(new BoothPlaque.Text(List.of(
+                    net.minecraft.network.chat.Component.literal(f.a.profile.name()), LobbyProjections.unavailable("初入荒野 " + time)), List.of()),
+                    false, java.util.Map.of());
+            router.projections().decorate(f.a.player, java.util.Map.of(f.a.profile.id(), clock.apply("4:32")));
+            router.projections().decorate(f.a.player, java.util.Map.of(f.a.profile.id(), clock.apply("4:32")));
+            test.assertValueEqual(PlaquePackets.lines(f.a.client, plaque), List.of(f.a.profile.name(), "初入荒野 4:32"), "The countdown rewrites the plaque");
+            test.assertValueEqual(PlaquePackets.texts(f.a.client, plaque).stream().filter(n -> n.endsWith("4:32")).count(), 1L, "An unchanged clock sends nothing");
+            router.projections().decorate(f.a.player, java.util.Map.of(f.a.profile.id(), clock.apply("4:31")));
             test.assertValueEqual(router.projections().view(f.a.player).orElseThrow().generation(), generation, "Ticking never rebuilds the page");
             test.assertValueEqual(router.projections().view(f.a.player).orElseThrow().entities().getFirst().entityId(), id, "The model keeps its entity");
             moveToModel(f.a, id); click(f.a.player, id);
             test.assertValueEqual(selections.size(), 1, "A sheltered model's click reaches the hunt action, which explains the refusal");
             test.assertTrue(router.projections().sheltered(f.a.player, selections.getFirst()), "The selection is known to be sheltered");
             selections.clear();
+            details();
+        }
+        /**
+         * Details fill the room kept under the name, so the name stays put; more than the room lifts the name instead of
+         * falling onto the head. A stands right in front of the first slot, so a page built now shows them.
+         */
+        void details() {
+            var name = net.minecraft.network.chat.Component.literal(f.a.profile.name());
+            java.util.function.Function<Integer, LobbyProjections.Look> lines = n -> new LobbyProjections.Look(new BoothPlaque.Text(List.of(name),
+                    java.util.stream.IntStream.range(0, n).mapToObj(i -> (net.minecraft.network.chat.Component) net.minecraft.network.chat.Component.literal("D" + i)).toList()),
+                    false, java.util.Map.of());
+            aView = router.projections().show(f.a.player, router.round(), List.of(new LobbyProjections.Target(f.a.profile, 1, LobbyProjections.State.AVAILABLE)),
+                    java.util.Map.of(f.a.profile.id(), lines.apply(1)), 3, 0, (p, s) -> selections.add(s), (p, s) -> { });
+            int plaque = router.projections().plaque(f.a.player, aView.entities().getFirst().entityId()).orElseThrow();
+            test.assertValueEqual(PlaquePackets.lines(f.a.client, plaque), List.of(f.a.profile.name(), "D0"), "Details show close by");
+            test.assertTrue(Math.abs(PlaquePackets.lift(f.a.client, plaque) - 2 * PlaqueLayout.LINE) < 1e-6, "Two of three reserved lines left free");
+            router.projections().decorate(f.a.player, java.util.Map.of(f.a.profile.id(), lines.apply(5)), 3);
+            test.assertValueEqual(PlaquePackets.lines(f.a.client, plaque).size(), 6, "Every detail line shows");
+            test.assertValueEqual(PlaquePackets.lift(f.a.client, plaque), 0f, "Overflowing details rest on the base and lift the name");
         }
         void reconnected() {
             test.assertTrue(router.projections().view(f.a.player).isEmpty(), "Replacement connection starts without a page");
