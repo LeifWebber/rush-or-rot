@@ -771,6 +771,7 @@ public final class Workshop {
             if (o.idle++ == 0) level.save(null, true, false);
             if (o.idle >= IDLE_UNLOAD_TICKS) {
                 o.closing = true;
+                checks.forgetFloors(entry.getKey());
                 o.handle.unload();
             }
         }

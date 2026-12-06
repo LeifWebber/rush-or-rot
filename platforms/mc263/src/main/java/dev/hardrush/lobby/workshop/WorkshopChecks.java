@@ -69,6 +69,17 @@ final class WorkshopChecks {
         return floors.computeIfAbsent(draftId, id -> new FloorCache(PERIOD));
     }
 
+    /**
+     * Drops the floors of every draft not in {@code active}: one nobody builds in is not checked, and its floors (up to
+     * {@code FloodFill.LIMIT} cells a marker) would otherwise stay until the draft is deleted.
+     */
+    void keepFloors(Set<String> active) { floors.keySet().retainAll(active); }
+
+    /** Drops {@code draftId}'s floors, as when its dimension unloads. */
+    void forgetFloors(String draftId) { floors.remove(draftId); }
+
+    boolean hasFloors(String draftId) { return floors.containsKey(draftId); }
+
     void forget(net.minecraft.server.MinecraftServer server, String draftId) {
         results.remove(draftId);
         floors.remove(draftId);
@@ -81,11 +92,15 @@ final class WorkshopChecks {
     void tick(Workshop workshop, int tickCount) {
         var server = workshop.server();
         if (tickCount % PERIOD == 0) {
+            var active = new HashSet<String>();
             for (var draft : workshop.drafts()) {
                 if (workshop.builders(draft.id()).isEmpty()) continue;
                 var level = workshop.level(draft.id()).orElse(null);
-                if (level != null) check(workshop, draft, level, tickCount);
+                if (level == null) continue;
+                active.add(draft.id());
+                check(workshop, draft, level, tickCount);
             }
+            keepFloors(active);
         }
         for (var player : server.getPlayerList().getPlayers()) {
             var draft = workshop.buildingIn(player).orElse(null);
