@@ -23,6 +23,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -120,6 +121,8 @@ public final class Workshop {
     private final Map<String, UUID> pasters = new HashMap<>();
     /** Builders without their toolbox or checklist, and for how many ticks. */
     private final Map<Toolkit.Missing, Integer> missingTools = new HashMap<>();
+    /** What each workshop administrator's publish book showed when they last opened it ({@link #openedPublishBook}). */
+    private final Map<UUID, BookOpening> bookOpenings = new HashMap<>();
 
     private Workshop(MinecraftServer server, PlayerProfiles profiles) {
         this.server = server;
@@ -370,6 +373,7 @@ public final class Workshop {
     /** Sends a builder back to the lobby; {@code reason} is told to them when not null. */
     public void leave(ServerPlayer player, String reason) {
         missingTools.keySet().removeIf(key -> key.player().equals(player.getUUID()));
+        bookOpenings.remove(player.getUUID());
         if (!profiles.stopBuilding(player)) return;
         if (reason != null) Notices.personal(player, reason);
     }
@@ -510,7 +514,13 @@ public final class Workshop {
      * Starts publishing a draft as it is now (workshop administrators); returns why it cannot. The job stays, finished
      * or failed, until the next publish of the draft or its deletion: the draft page shows the last outcome.
      */
-    public Optional<String> publish(ServerPlayer actor, String id) {
+    public Optional<String> publish(ServerPlayer actor, String id) { return publish(actor, id, null); }
+
+    /**
+     * Starts publishing a draft under {@code newName} (null or blank keeps its name), as {@link #publish(ServerPlayer, String)}.
+     * The draft is renamed only once nothing refuses the publish: a refused publish changes nothing.
+     */
+    public Optional<String> publish(ServerPlayer actor, String id, String newName) {
         if (!HardRushPermissions.isWorkshopAdmin(actor)) return Optional.of(NEEDS_ADMIN);
         var draft = drafts.get(id);
         if (draft == null) return Optional.of("草稿不存在了");
@@ -518,41 +528,82 @@ public final class Workshop {
         var last = publishes.get(id);
         if (publishing(id)) return Optional.of("这个草稿正在发布");
         if (pastes.containsKey(id)) return Optional.of("草稿正在贴入建筑，完成后再发布");
+        var name = newName == null ? "" : newName.strip();
+        var named = draft;
+        if (!name.isEmpty() && !name.equals(draft.name())) {
+            try { named = draft.withName(name); }
+            catch (IllegalArgumentException invalid) { return Optional.of(invalid.getMessage()); }
+        }
         var level = openLevel(draft);
         if (level == null) return Optional.of("草稿正在保存，稍后再试");
+        if (named != draft) {
+            drafts.put(id, named);
+            persist(named);
+            LOGGER.info("{} 把草稿 {} 从「{}」改名为「{}」", actor.getScoreboardName(), id, draft.name(), name);
+        }
         if (last != null) StatusBars.hideEverywhere(server, last.bar);
-        publishes.put(id, new PublishJob(draft, actor.getUUID(), level, HardRushProperties.lobbyMaxSize(), packs(), io));
+        publishes.put(id, new PublishJob(named, actor.getUUID(), level, HardRushProperties.lobbyMaxSize(), packs(), io));
         LOGGER.info("{} 开始发布草稿 {}", actor.getScoreboardName(), id);
         return Optional.empty();
     }
 
     /**
-     * A workshop administrator closed the publish book of the draft they build in without signing: page 2 becomes the
-     * draft's credits and pages 3 onwards its description (page 1 is the server's own explanation). Saved for the
-     * next publish even while one runs. Anybody else's book changes nothing. Server thread.
+     * What a publish book showed its holder when they opened it: the credits and description as an unchanged book
+     * reads back ({@link #shown}), and who had taken part in the draft then.
+     */
+    private record BookOpening(String draftId, List<String> authors, Set<UUID> participants, String description) {}
+
+    /**
+     * {@code player} right-clicked the publish book as a book and quill, so their client opens it now: what it shows
+     * is remembered until they open it again or leave the draft, for {@link #editPublishBook} to tell what they
+     * changed. Server thread.
+     */
+    public void openedPublishBook(ServerPlayer player) {
+        var draft = buildingIn(player).orElse(null);
+        if (draft == null || !HardRushPermissions.isWorkshopAdmin(player)) { bookOpenings.remove(player.getUUID()); return; }
+        var shown = shown(draft);
+        bookOpenings.put(player.getUUID(), new BookOpening(draft.id(), shown.authors(), Set.copyOf(participantIds(draft)), shown.description()));
+    }
+
+    /** The credits and description of {@code draft}'s publish book as reading it back unchanged gives them. */
+    private static PublishBookText.Parsed shown(Draft draft) {
+        return PublishBookText.parse(PublishBookText.pages("", draft.authors(), draft.description()));
+    }
+
+    private static List<UUID> participantIds(Draft draft) { return draft.participants().stream().map(Draft.Participant::id).toList(); }
+
+    /**
+     * A workshop administrator closed the publish book of the draft they build in without signing: the credits and
+     * the description pages are read ({@link PublishBookText#parse}; page 1 is the server's own explanation), and only
+     * what the player changed since opening the book ({@link #openedPublishBook}) is saved, so two administrators
+     * editing at once do not undo each other, and credits edited from a book opened before somebody first joined still
+     * add them. Without a record of the opening, the draft as it is now is what was shown. Saved for the next publish
+     * even while one runs. Anybody else's book changes nothing. Server thread.
      */
     public void editPublishBook(ServerPlayer player, List<String> pages) {
         var draft = buildingIn(player).orElse(null);
         if (draft == null || !HardRushPermissions.isWorkshopAdmin(player)) return;
-        var authors = PublishBookText.parseAuthors(pages.size() > 1 ? pages.get(1) : "");
-        var description = PublishBookText.parseDescription(pages.size() > 2 ? pages.subList(2, pages.size()) : List.of());
-        var updated = draft.withDescription(description.description());
-        // Credits as offered stay as they were: the page shows who they name, so reading it back changes nothing.
-        if (!authors.authors().equals(draft.authors()))
-            updated = updated.withCredits(DraftCredits.edited(authors.authors(), draft.participants().stream().map(Draft.Participant::id).toList()));
+        var parsed = PublishBookText.parse(pages);
+        var opening = bookOpenings.get(player.getUUID());
+        if (opening == null || !opening.draftId().equals(draft.id())) {
+            var shown = shown(draft);
+            opening = new BookOpening(draft.id(), shown.authors(), Set.copyOf(participantIds(draft)), shown.description());
+        }
+        var updated = draft;
+        if (!parsed.authors().equals(opening.authors())) updated = updated.withCredits(DraftCredits.edited(parsed.authors(), opening.participants()));
+        if (!Objects.equals(parsed.description(), opening.description())) updated = updated.withDescription(parsed.description());
         if (!updated.equals(draft)) {
             drafts.put(draft.id(), updated);
             persist(updated);
         }
-        var notes = new ArrayList<>(authors.notes());
-        notes.addAll(description.notes());
-        if (!notes.isEmpty()) Notices.personal(player, "发布书已保存 · " + String.join("；", notes));
+        if (!parsed.notes().isEmpty()) Notices.personal(player, "发布书已保存 · " + String.join("；", parsed.notes()));
     }
 
     /**
      * A workshop administrator signed the publish book of the draft they build in: the pages are saved as by
      * {@link #editPublishBook}, the title names the lobby ({@link PublishBookText#signedName}) and publishing starts.
-     * Returns why it does not; the caller tells the player. Server thread.
+     * Returns why it does not; the caller tells the player. A refused signature keeps the pages but not the title.
+     * Server thread.
      */
     public Optional<String> signPublishBook(ServerPlayer player, String title, List<String> pages) {
         editPublishBook(player, pages);
@@ -562,12 +613,7 @@ public final class Workshop {
         var result = checks.result(draft.id()).orElse(null);
         if (result == null) return Optional.of("还在检查，稍等再签名");
         if (!result.blocking().isEmpty()) return Optional.of("还有 " + result.blocking().size() + " 项问题挡着发布，先按验收清单处理");
-        var name = PublishBookText.signedName(title, draft.name());
-        if (!name.equals(draft.name())) {
-            var refusal = rename(player, draft.id(), name);
-            if (refusal.isPresent()) return refusal;
-        }
-        return publish(player, draft.id());
+        return publish(player, draft.id(), PublishBookText.signedName(title, draft.name()));
     }
 
     /**
@@ -811,6 +857,11 @@ public final class Workshop {
     }
 
     private void tickBuilders() {
+        // A book opened elsewhere, or by somebody gone, says nothing about the next edit.
+        bookOpenings.entrySet().removeIf(entry -> {
+            var player = server.getPlayerList().getPlayer(entry.getKey());
+            return player == null || buildingIn(player).filter(d -> d.id().equals(entry.getValue().draftId())).isEmpty();
+        });
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
             var key = profiles.buildingLevel(player).orElse(null);
             if (key == null) continue;

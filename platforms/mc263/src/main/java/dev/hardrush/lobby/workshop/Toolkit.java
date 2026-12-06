@@ -157,7 +157,7 @@ public final class Toolkit {
 
     /**
      * A right-click in the air. Consumed when it was the toolbox or the publish book; the client opens a book and
-     * quill by itself, so that one says nothing here.
+     * quill by itself, so that one only notes what the book shows now.
      */
     public static boolean useItem(ServerPlayer player, InteractionHand hand) {
         if (!PlayerProfiles.building(player)) return false;
@@ -522,10 +522,15 @@ public final class Toolkit {
         if (workshop != null) ToolboxMenu.open(workshop, player);
     }
 
-    /** The publish book right-clicked: the checklist's written book acts, the book and quill is the client's to open. */
+    /**
+     * The publish book right-clicked: the checklist's written book acts; the book and quill is the client's to open,
+     * which it does right after this packet, so what it shows is remembered ({@link Workshop#openedPublishBook}).
+     */
     static void useChecklist(ServerPlayer player, ItemStack book) {
-        if (book.is(Items.WRITABLE_BOOK)) return;
-        Workshop.get(player.level().getServer()).ifPresent(workshop -> Checklist.use(workshop, player));
+        var workshop = Workshop.get(player.level().getServer()).orElse(null);
+        if (workshop == null) return;
+        if (book.is(Items.WRITABLE_BOOK)) workshop.openedPublishBook(player);
+        else Checklist.use(workshop, player);
     }
 
     /** The marker items of one toolbox category, in function order. */

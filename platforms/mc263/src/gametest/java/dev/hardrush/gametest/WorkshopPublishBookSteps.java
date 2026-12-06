@@ -1,11 +1,13 @@
 package dev.hardrush.gametest;
 
+import static dev.hardrush.gametest.WorkshopGameTest.deop;
 import static dev.hardrush.gametest.WorkshopGameTest.enter;
 import static dev.hardrush.gametest.WorkshopGameTest.op;
 import static dev.hardrush.gametest.WorkshopGameTest.workshop;
 
 import dev.hardrush.HardRushProperties;
 import dev.hardrush.core.lobby.plan.Severity;
+import dev.hardrush.core.lobby.workshop.DraftCredits;
 import dev.hardrush.core.lobby.workshop.PublishBookText;
 import dev.hardrush.lobby.pack.PackContents;
 import dev.hardrush.lobby.pack.PackFile;
@@ -34,7 +36,7 @@ import net.minecraft.world.item.component.WritableBookContent;
  * hotbar slot 7 as administrators and builders see it, and vanilla's book packets reaching it: closing and signing it
  * save and publish, it never turns into a plain written book, and other books stay vanilla.
  * Runs after {@link WorkshopToolSteps}: A is a 2-level operator and builder, B a builder, both in camp; draft1 is the
- * published camp, draft2 the blank draft A has entered before.
+ * published camp, draft2 the blank draft A has entered before and B has not.
  */
 final class WorkshopPublishBookSteps {
     private static final int CENTER = 8;
@@ -64,20 +66,39 @@ final class WorkshopPublishBookSteps {
                     var participants = before.participants().stream().map(p -> p.name()).toList();
                     test.assertValueEqual(participants, List.of(f.a.profile.name()), "A built in draft2 before");
                     test.assertValueEqual(before.authors(), participants, "Credits follow the participants until edited");
-                    // Closing the book with A's line deleted strikes A from the credits.
-                    workshop(f).editPublishBook(f.a.player, pages("甲"));
-                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().authors(), List.of("甲"), "A struck themselves out for 甲");
-                    // Closing it unchanged changes nothing.
-                    var edited = workshop(f).draft("draft2").orElseThrow();
-                    workshop(f).editPublishBook(f.a.player, pages("甲"));
-                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow(), edited, "An unchanged book changes nothing");
-                    workshop(f).leave(f.a.player, null);
-                    // Somebody who first joins after the edit is credited all the same.
+                    // A opens the book; B first enters while it is open; A closes it as it was: B is credited all the
+                    // same and the credits still follow the participants.
+                    workshop(f).openedPublishBook(f.a.player);
                     var refusal = workshop(f).enter(f.b.player, "draft2");
                     test.assertTrue(refusal.isEmpty(), "B enters draft2: " + refusal.orElse(""));
                     f.b.acknowledge();
-                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().authors(), List.of("甲", f.b.profile.name()),
-                            "A later builder joins the credits; the struck one stays out");
+                    workshop(f).editPublishBook(f.a.player, pages(f.a.profile.name()));
+                    var unchanged = workshop(f).draft("draft2").orElseThrow();
+                    test.assertValueEqual(unchanged.credits(), DraftCredits.FOLLOW, "A book closed as opened leaves the credits following");
+                    test.assertValueEqual(unchanged.authors(), List.of(f.a.profile.name(), f.b.profile.name()), "…so B, who joined meanwhile, is credited");
+                    // Closing the book with A's and B's lines replaced strikes both from the credits.
+                    workshop(f).openedPublishBook(f.a.player);
+                    workshop(f).editPublishBook(f.a.player, pages("甲"));
+                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().authors(), List.of("甲"), "A struck both out for 甲");
+                    // Closing it unchanged changes nothing.
+                    var edited = workshop(f).draft("draft2").orElseThrow();
+                    workshop(f).openedPublishBook(f.a.player);
+                    workshop(f).editPublishBook(f.a.player, pages("甲"));
+                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow(), edited, "An unchanged book changes nothing");
+                    // Two administrators open the book at once; each saves only what they changed.
+                    op(f, f.b, PermissionLevel.OWNERS);
+                    workshop(f).openedPublishBook(f.a.player);
+                    workshop(f).openedPublishBook(f.b.player);
+                    workshop(f).editPublishBook(f.a.player, pages("甲\n乙"));
+                    workshop(f).editPublishBook(f.b.player, pages("甲", PublishBookText.DESCRIPTION_HEADER + "\nB 写的简介"));
+                    var both = workshop(f).draft("draft2").orElseThrow();
+                    test.assertValueEqual(both.authors(), List.of("甲", "乙"), "B changed only the description: A's credits stay");
+                    test.assertValueEqual(both.description(), "B 写的简介", "…and B's description is saved");
+                    workshop(f).editPublishBook(f.a.player, pages("甲\n乙"));
+                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().description(), "B 写的简介",
+                            "A closing their book again, its description untouched, keeps B's");
+                    deop(f, f.b);
+                    workshop(f).leave(f.a.player, null);
                     workshop(f).leave(f.b.player, null);
                 })
                 .thenWaitUntil(() -> f.await(!PlayerProfiles.building(f.b.player) && PlayerProfiles.canMoveInLobby(f.b.player)
@@ -123,8 +144,14 @@ final class WorkshopPublishBookSteps {
                     test.assertTrue(book.is(Items.WRITABLE_BOOK), "An administrator holds a book and quill once nothing blocks publishing: " + book);
                     var pages = pages(book);
                     test.assertTrue(pages.size() >= 3 && pages.getFirst().contains(s.name), "Page 1 explains, naming the lobby: " + pages);
-                    test.assertValueEqual(pages.get(1), PublishBookText.authorsPage(draft.authors()), "Page 2 holds the credits");
-                    test.assertValueEqual(pages.get(2), PublishBookText.descriptionPage(draft.description()), "Page 3 holds the description");
+                    test.assertTrue(PublishBookText.fits(pages.getFirst()), "…on one page the client shows whole: " + pages.getFirst());
+                    test.assertValueEqual(pages.subList(1, pages.size()), PublishBookText.pages("", draft.authors(), draft.description()).subList(1, pages.size()),
+                            "Then the credits and the description");
+                    var read = PublishBookText.parse(pages);
+                    test.assertValueEqual(read.authors(), draft.authors(), "…reading back as the draft's credits");
+                    // No description yet: both are null, which assertValueEqual cannot compare.
+                    test.assertTrue(java.util.Objects.equals(read.description(), draft.description()),
+                            "…and description: " + read.description() + " / " + draft.description());
                     // A builder who is no administrator is asked to find one.
                     var refusal = workshop(f).enter(f.b.player, "draft1");
                     test.assertTrue(refusal.isEmpty(), "B enters draft1: " + refusal.orElse(""));
@@ -132,7 +159,7 @@ final class WorkshopPublishBookSteps {
                     // Closing the book sends vanilla's packet: page 2 and 3 are saved, page 1 is not read.
                     s.signedAuthors = f.a.profile.name() + "\n外援";
                     f.a.player.connection.handleEditBook(new ServerboundEditBookPacket(Toolkit.CHECKLIST_SLOT,
-                            List.of("改掉的说明页", PublishBookText.AUTHORS_HEADER + "\n" + s.signedAuthors, PublishBookText.descriptionPage("书里写的简介")),
+                            List.of("改掉的说明页", PublishBookText.AUTHORS_HEADER + "\n" + s.signedAuthors, PublishBookText.DESCRIPTION_HEADER + "\n书里写的简介"),
                             Optional.empty()));
                 })
                 .thenWaitUntil(() -> f.await("书里写的简介".equals(workshop(f).draft("draft1").orElseThrow().description()), "The closed book is saved"))
@@ -142,7 +169,7 @@ final class WorkshopPublishBookSteps {
                     test.assertValueEqual(draft.authors(), List.of(f.a.profile.name(), "外援"), "The closed book's credits are saved");
                     var book = book(f.a);
                     test.assertTrue(book.is(Items.WRITABLE_BOOK) && Toolkit.kind(book).filter("checklist"::equals).isPresent(), "…and the slot keeps the tool: " + book);
-                    test.assertValueEqual(pages(book).get(1), PublishBookText.authorsPage(draft.authors()), "…rewritten from the draft");
+                    test.assertValueEqual(PublishBookText.parse(pages(book)).authors(), draft.authors(), "…rewritten from the draft");
                     test.assertFalse(pages(book).getFirst().contains("改掉的说明页"), "…its explanation page the server's own");
                     var other = book(f.b);
                     test.assertTrue(other.is(Items.WRITTEN_BOOK) && other.getHoverName().getString().equals("验收清单：可以发布"),
@@ -165,6 +192,9 @@ final class WorkshopPublishBookSteps {
                             "The signed book is no plain written book but the tool showing the progress: " + book.getHoverName().getString());
                     test.assertTrue(workshop(f).signPublishBook(f.a.player, s.name, pages("外援")).filter(r -> r.contains("正在发布")).isPresent(),
                             "Signing again while it runs is refused");
+                    test.assertTrue(workshop(f).signPublishBook(f.a.player, "不该用的名字", pages("外援")).filter(r -> r.contains("正在发布")).isPresent(),
+                            "Signing another title while it runs is refused");
+                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().name(), s.name, "…and renames nothing");
                     // The book's edits while it runs are kept for the next publish, not this one.
                     workshop(f).editPublishBook(f.a.player, pages(f.a.profile.name() + "\n外援", "下次的简介"));
                     test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().description(), "下次的简介", "Edits are saved while publishing");

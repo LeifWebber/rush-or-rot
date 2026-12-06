@@ -28,7 +28,8 @@ import net.minecraft.world.BossEvent;
  * build range; then {@code hardrush/lobby/packs/<id>-v<version>.hrlobby} is written on the IO thread at once. What
  * the pack says is taken from the draft when the job starts: its name, {@link Draft#authors}, description and the id
  * it continues ({@link Draft#continuedPackId}, at its next version), or for a draft without one, an id made up from
- * its name at version 1. Any failure, or the draft being deleted, ends the job and drops its chunk tickets.
+ * its name at version 1. Any failure, or the draft being deleted, ends the job and drops its chunk tickets. A finished
+ * job keeps only its outcome (the problems as text and the file written), not the build and its captured blocks.
  */
 final class PublishJob {
     enum Stage { LOADING, SCANNING, CAPTURING, WRITING, DONE, FAILED }
@@ -43,8 +44,11 @@ final class PublishJob {
     final UUID publisher;
     final ServerBossEvent bar = new ServerBossEvent(UUID.randomUUID(), Component.literal("发布"), BossEvent.BossBarColor.BLUE,
             BossEvent.BossBarOverlay.PROGRESS);
-    private final PackBuild build;
+    /** Null once the job has finished ({@link #finish}). */
+    private PackBuild build;
     private Stage stage = Stage.LOADING;
+    /** What {@link #warnings} and {@link #errors} say once the job has finished and dropped {@link #build}. */
+    private List<String> finishedWarnings = List.of(), finishedErrors = List.of();
     /** The job's own failures: timeouts and the write. The build's are read from it. */
     private final List<String> failures = new ArrayList<>();
     private CompletableFuture<Published> writing;
@@ -77,9 +81,11 @@ final class PublishJob {
     Stage stage() { return stage; }
     boolean finished() { return stage == Stage.DONE || stage == Stage.FAILED; }
     List<String> warnings() {
+        if (build == null) return finishedWarnings;
         return build.problems().stream().filter(p -> p.severity() == Severity.WARNING).map(Problem::message).toList();
     }
     List<String> errors() {
+        if (build == null) return finishedErrors;
         var errors = new ArrayList<String>();
         build.errors().stream().map(PublishJob::describe).forEach(errors::add);
         if (build.limit() != null) errors.add(build.limit());
@@ -129,7 +135,7 @@ final class PublishJob {
             if (!taken.contains(id) || attempt >= 64) return id;
         }
     }
-    MarkerScan.ScanResult scan() { return build.scan(); }
+    MarkerScan.ScanResult scan() { return build == null ? null : build.scan(); }
 
     /** Advances one step. */
     void tick() {
@@ -152,7 +158,7 @@ final class PublishJob {
                 if (!writing.isDone()) return;
                 try {
                     written = writing.join();
-                    next(Stage.DONE);
+                    finish(Stage.DONE);
                 } catch (RuntimeException e) {
                     var cause = e.getCause() == null ? e : e.getCause();
                     fail("写入大厅包失败：" + cause.getMessage());
@@ -186,8 +192,7 @@ final class PublishJob {
     }
 
     void cancel() {
-        build.close();
-        if (stage != Stage.DONE) stage = Stage.FAILED;
+        if (!finished()) finish(Stage.FAILED);
     }
 
     /** For the bar and the menu. */
@@ -223,8 +228,23 @@ final class PublishJob {
 
     private void fail(String reason) {
         if (reason != null) failures.add(reason);
-        build.close();
-        next(Stage.FAILED);
+        finish(Stage.FAILED);
+    }
+
+    /**
+     * Ends the job: its problems are kept as text, the build is closed (its chunk tickets dropped) and let go with
+     * what it captured, and so is the write's future. A write still running on the IO thread after a cancel finishes
+     * on its own.
+     */
+    private void finish(Stage stage) {
+        if (build != null) {
+            finishedWarnings = warnings();
+            finishedErrors = errors();
+            build.close();
+            build = null;
+        }
+        writing = null;
+        next(stage);
     }
 
     private void next(Stage stage) { this.stage = stage; }

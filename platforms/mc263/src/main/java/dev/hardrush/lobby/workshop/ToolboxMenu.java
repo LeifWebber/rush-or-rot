@@ -8,6 +8,7 @@ import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.notice.Notices;
+import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.world.LobbyEnvironment;
 import dev.hardrush.core.lobby.plan.PackEnvironment;
@@ -88,7 +89,9 @@ final class ToolboxMenu {
             case MAIN -> {
                 for (var c : Category.values()) out.add(new Button(c.icon, "标记：" + c.label, "category", c.name(), List.of("点击查看并领取标记物品")));
                 var result = workshop.checks().result(draft.id()).orElse(null);
-                out.add(new Button(result == null || result.errors() > 0 ? Items.WRITABLE_BOOK : Items.WRITTEN_BOOK,
+                // The icon is what hotbar slot 7 holds (PublishBook): a book and quill only for an administrator who can sign it.
+                boolean signable = result != null && result.errors() == 0 && HardRushPermissions.isWorkshopAdmin(player);
+                out.add(new Button(signable ? Items.WRITABLE_BOOK : Items.WRITTEN_BOOK,
                         result == null ? "验收清单（检查中…）" : result.errors() > 0 ? "验收清单：还缺 " + result.errors() + " 项" : "验收清单：可以发布",
                         "checklist", "", List.of("只统计附近已加载区域里的标记", "正式发布时会检查整个范围",
                                 "没有挡着发布的问题时，工坊管理员签名第 7 格的书与笔即发布")));

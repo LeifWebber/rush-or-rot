@@ -19,8 +19,8 @@ import net.minecraft.world.item.component.WritableBookContent;
 /**
  * The book in a builder's hotbar slot 7 (design 9, 11.5), one {@link Toolkit#CHECKLIST} tool whose look follows the
  * draft and who holds it. While anything blocks publishing it is the {@link Checklist}: a written book naming the
- * problems. Once nothing does, a workshop administrator holds a book and quill: page 1 explains, page 2 is the
- * credits and pages 3 onwards the description, closing it saves them ({@link Workshop#editPublishBook}) and signing it
+ * problems. Once nothing does, a workshop administrator holds a book and quill: page 1 explains, then come the
+ * credits and the description ({@link PublishBookText#pages}), closing it saves them ({@link Workshop#editPublishBook}) and signing it
  * publishes under the title as the lobby's name ({@link Workshop#signPublishBook}). Other builders hold a written
  * book asking an administrator to sign. While the draft publishes, every holder's book shows the progress.
  *
@@ -29,12 +29,6 @@ import net.minecraft.world.item.component.WritableBookContent;
  * pack library.
  */
 final class PublishBook {
-    /**
-     * How much of the name the explanation page shows: vanilla's page holds 14 lines of about 12 Chinese characters,
-     * and a name may have 64.
-     */
-    static final int NAME_SHOWN = 20;
-
     private PublishBook() {}
 
     /** Which book a holder gets. */
@@ -89,7 +83,7 @@ final class PublishBook {
             }
             case SIGNABLE -> {
                 var draft = input.draft();
-                lore.add("右键翻开：第 2 页署名，第 3 页起是简介");
+                lore.add("右键翻开：第 2 页起是署名，再往后是简介");
                 lore.add("签名即发布，书名就是大厅名");
                 warnings(lore, input.problems());
                 lore.add(Checklist.NEARBY);
@@ -102,55 +96,22 @@ final class PublishBook {
     }
 
     /**
-     * The signable book's pages: the explanation (not read back), the credits, then the description cut at line
-     * breaks into pages vanilla can carry.
+     * The signable book's pages ({@link PublishBookText#pages}): this explanation, which is not read back, the credits
+     * and the description. The explanation keeps to one page of {@link PublishBookText#PAGE_LINES} lines at worst
+     * (a long name, a long file, a failed publish), so the name and the file are clipped to two lines each.
      */
     static List<String> pages(Draft draft, String nextFile, boolean lastFailed) {
-        var pages = new ArrayList<String>();
         var intro = new ArrayList<String>();
         intro.add("【发布书】");
-        intro.add("大厅名：" + shortened(draft.name()));
-        intro.add("发布为：" + (nextFile != null ? nextFile : draft.packId() == null ? "首次发布，生成新 id" : "新大厅，生成新 id"));
+        intro.add(PublishBookText.clip("大厅名：" + draft.name(), 2));
+        intro.add(PublishBookText.clip("发布为：" + (nextFile != null ? nextFile : draft.packId() == null ? "首次发布，生成新 id" : "新大厅，生成新 id"), 2));
         if (lastFailed) intro.add("上次发布失败，原因见聊天栏");
         intro.add("");
         intro.add("签名即发布");
         intro.add("书名就是大厅名");
         intro.add("填别的名字会改名");
-        if (draft.name().codePointCount(0, draft.name().length()) > PublishBookText.SIGN_TITLE_LENGTH)
-            intro.add("名字较长：签名填开头几个字即保持原名");
-        pages.add(String.join("\n", intro));
-        // Page 2 is read back alone: whatever does not fit one page is left out (32 authors of 32 characters).
-        pages.add(split(PublishBookText.authorsPage(draft.authors()), WritableBookContent.PAGE_EDIT_LENGTH).getFirst());
-        pages.addAll(split(PublishBookText.descriptionPage(draft.description()), WritableBookContent.PAGE_EDIT_LENGTH));
-        return pages.subList(0, Math.min(pages.size(), WritableBookContent.MAX_PAGES));
-    }
-
-    /**
-     * {@code text} in pieces of at most {@code limit} UTF-16 characters (vanilla's page limit counts {@link String#length}),
-     * broken at line breaks, which are dropped there: reading the pages back joins them with line breaks again. A
-     * single line too long for a page is cut, never inside a surrogate pair.
-     */
-    static List<String> split(String text, int limit) {
-        var out = new ArrayList<String>();
-        var page = new StringBuilder();
-        boolean empty = true;
-        for (var line : text.split("\n", -1)) {
-            if (!empty && page.length() + 1 + line.length() <= limit) { page.append('\n').append(line); continue; }
-            if (!empty) { out.add(page.toString()); page.setLength(0); empty = true; }
-            while (line.length() > limit) {
-                int cut = Character.isHighSurrogate(line.charAt(limit - 1)) ? limit - 1 : limit;
-                out.add(line.substring(0, cut));
-                line = line.substring(cut);
-            }
-            page.append(line);
-            empty = false;
-        }
-        out.add(page.toString());
-        return out;
-    }
-
-    private static String shortened(String name) {
-        return name.codePointCount(0, name.length()) <= NAME_SHOWN ? name : name.substring(0, name.offsetByCodePoints(0, NAME_SHOWN)) + "…";
+        if (draft.name().length() > PublishBookText.SIGN_TITLE_LENGTH) intro.add("名字较长：签名填开头几个字即保持原名");
+        return PublishBookText.pages(String.join("\n", intro), draft.authors(), draft.description());
     }
 
     private static List<Problem> blocking(List<Problem> problems) {
