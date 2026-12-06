@@ -79,11 +79,8 @@ public final class CreditBoothGameTest {
         sequence.thenExecute(() -> {
                     test.assertTrue(f.booths().occupants().isEmpty(), "The built-in camp has no credit stands");
                     // Never Mojang: only the first co-author's UUID has a newer skin.
-                    ProfileLookup.override(new ProfileLookup.Resolver() {
-                        @Override public Optional<ProfileLookup.Found> byId(UUID id) {
-                            return id.equals(f.coauthorId) ? Optional.of(new ProfileLookup.Found(id, FRESH)) : Optional.empty();
-                        }
-                    });
+                    ProfileLookup.override(new ProfileLookup.Resolver(null,
+                            id -> id.equals(f.coauthorId) ? Optional.of(new ProfileLookup.Found(id, FRESH)) : Optional.empty()));
                 })
                 .thenExecute(f::openScratch)
                 .thenWaitUntil(() -> f.await(f.scratchChunks.tick(), "Scratch dimension loaded"))

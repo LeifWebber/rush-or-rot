@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import net.minecraft.server.MinecraftServer;
 import org.slf4j.Logger;
@@ -25,8 +26,8 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The questions behind it ({@link Resolver}) block, and vanilla's also write {@code usercache.json}, which
  * concurrent lookups would race on. So they are only ever asked here: one at a time, on one shared worker thread, each
- * given {@link #EACH_SECONDS}, and a batch by name all together {@link #TOTAL_SECONDS}. Every answer arrives on that
- * thread or a timer's; the caller hands it to the server thread itself.
+ * given {@link #EACH_SECONDS}, and a batch by name all together {@link #TOTAL_SECONDS}. Callers may not assume which
+ * thread an answer arrives on (one with nobody to ask is complete at once), and hand it to the server thread themselves.
  *
  * <p>The resolver is vanilla's {@code ProfileResolver} on an online-mode server, nobody on an offline one, or what a
  * test put in {@link #override}, so a test never reaches Mojang.
@@ -36,22 +37,19 @@ public final class ProfileLookup {
     public record Found(UUID id, PlayerSkin skin) {}
 
     /**
-     * The blocking questions, only ever asked on the lookup thread. Each may throw: a failure counts as nobody found.
-     * Either one a test leaves out finds nobody.
+     * The blocking questions, only ever asked on the lookup thread: who an account name is, and who has a UUID with
+     * their skin now. Each may throw: a failure counts as nobody found. A null one has nobody to ask that way, and
+     * every lookup that way finds nobody at once, never queued behind the other way's.
      */
-    public interface Resolver {
-        /** Who {@code account} is, if anybody. */
-        default Optional<Found> byName(String account) { return Optional.empty(); }
-        /** Who has the UUID {@code id}, with their skin now, if anybody. */
-        default Optional<Found> byId(UUID id) { return Optional.empty(); }
+    public record Resolver(Function<String, Optional<Found>> byName, Function<UUID, Optional<Found>> byId) {
+        /** Nobody to ask either way, as on an offline server. */
+        public static final Resolver NOBODY = new Resolver(null, null);
     }
 
     /** Each question waits at most this long, and a batch by name at most {@link #TOTAL_SECONDS}. */
     public static final int EACH_SECONDS = 5, TOTAL_SECONDS = 30;
 
     private static final Logger LOGGER = LoggerFactory.getLogger("hardrush-workshop");
-    /** Nobody to ask, as on an offline server. */
-    private static final Resolver NOBODY = new Resolver() {};
     /** The one thread every question is asked on, across publishes and the camp's credit stands. */
     private static final Executor EXECUTOR = Executors.newSingleThreadExecutor(task -> {
         var thread = new Thread(task, "HardRush credit lookup");
@@ -79,26 +77,21 @@ public final class ProfileLookup {
      * {@code fetchById}, which asks the session service alone. An offline server has nobody to ask.
      */
     private static Resolver vanilla(MinecraftServer server) {
-        if (!server.usesAuthentication()) return NOBODY;
+        if (!server.usesAuthentication()) return Resolver.NOBODY;
         var profiles = server.services().profileResolver();
-        return new Resolver() {
-            @Override public Optional<Found> byName(String account) {
-                return profiles.fetchByName(account).map(profile -> new Found(profile.id(), PlayerSkins.of(profile)));
-            }
-            @Override public Optional<Found> byId(UUID id) {
-                return profiles.fetchById(id).map(profile -> new Found(profile.id(), PlayerSkins.of(profile)));
-            }
-        };
+        return new Resolver(account -> profiles.fetchByName(account).map(profile -> new Found(profile.id(), PlayerSkins.of(profile))),
+                id -> profiles.fetchById(id).map(profile -> new Found(profile.id(), PlayerSkins.of(profile))));
     }
 
-    /** Whether anybody can be asked: false on an offline server, where every lookup finds nobody at once. */
-    public boolean enabled() { return resolver != NOBODY; }
+    /** Whether anybody can be asked by UUID: false on an offline server, where every such lookup finds nobody at once. */
+    public boolean asksById() { return resolver.byId() != null; }
 
     /** Who has the UUID {@code id}, within {@link #EACH_SECONDS}; nobody on a failure. Never completes exceptionally. */
     public CompletableFuture<Optional<Found>> byId(UUID id) {
         Objects.requireNonNull(id);
-        if (!enabled()) return CompletableFuture.completedFuture(Optional.empty());
-        return ask(() -> resolver.byId(id), id);
+        var question = resolver.byId();
+        if (question == null) return CompletableFuture.completedFuture(Optional.empty());
+        return ask(() -> question.apply(id), id);
     }
 
     /**
@@ -107,7 +100,8 @@ public final class ProfileLookup {
      * is asked; one already being asked cannot be stopped, and its answer is ignored. Never completes exceptionally.
      */
     public CompletableFuture<Map<String, Found>> byNames(List<String> accounts) {
-        if (!enabled() || accounts.isEmpty()) return CompletableFuture.completedFuture(Map.of());
+        var question = resolver.byName();
+        if (question == null || accounts.isEmpty()) return CompletableFuture.completedFuture(Map.of());
         var found = new HashMap<String, Found>();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TOTAL_SECONDS);
         var result = new CompletableFuture<Map<String, Found>>();
@@ -115,7 +109,7 @@ public final class ProfileLookup {
         for (var account : accounts.stream().distinct().toList()) {
             chain = chain.thenCompose(ignored -> {
                 if (result.isDone() || System.nanoTime() >= deadline) return CompletableFuture.completedFuture(null);
-                return ask(() -> resolver.byName(account), account)
+                return ask(() -> question.apply(account), account)
                         .thenAccept(answer -> answer.ifPresent(f -> { synchronized (found) { found.put(account.toLowerCase(Locale.ROOT), f); } }));
             });
         }

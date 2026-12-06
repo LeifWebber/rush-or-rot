@@ -224,7 +224,7 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
     private void lookUp(MinecraftServer server) {
         var ids = booths.stream().map(b -> b.credit.id()).filter(Objects::nonNull).distinct().toList();
         var lookup = ProfileLookup.of(server);
-        if (ids.isEmpty() || !lookup.enabled()) return;
+        if (ids.isEmpty() || !lookup.asksById()) return;
         long asked = lookups;
         for (var id : ids) {
             lookup.byId(id).thenAccept(found -> found.map(ProfileLookup.Found::skin).ifPresent(skin ->

@@ -71,6 +71,9 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
 
         final IntStream ids() { return entities().mapToInt(Entity::getId); }
 
+        /** Whether a left click on {@code entityId} is this stand's to swallow: its statue. */
+        boolean struck(int entityId) { return model != null && model.getId() == entityId; }
+
         /** Forgets every entity, once the client has been told to remove them. */
         void forget() { model = null; plaque = null; }
 
@@ -163,25 +166,30 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
             if (!available(viewer.owner, viewer.round) || current(viewer.owner) != viewer) remove(viewer.owner);
     }
 
-    /** A viewer from {@code create} for every player who may see the booths and has none yet; the new ones, in the player list's order. */
-    final List<V> admit(MinecraftServer server, BiFunction<ServerPlayer, UUID, V> create) {
+    /** A viewer from {@code create} for every player who may see the booths and has none yet, in the player list's order. */
+    final void admit(MinecraftServer server, BiFunction<ServerPlayer, UUID, V> create) { admit(server, create, viewer -> {}); }
+
+    /** As {@link #admit(MinecraftServer, BiFunction)}, handing each new viewer to {@code admitted} before the next player is looked at. */
+    final void admit(MinecraftServer server, BiFunction<ServerPlayer, UUID, V> create, Consumer<V> admitted) {
         var round = router.round();
-        var added = new ArrayList<V>();
         for (var observer : server.getPlayerList().getPlayers()) {
             if (viewers.containsKey(observer.getUUID()) || !available(observer, round)) continue;
             var viewer = create.apply(observer, round);
             viewers.put(observer.getUUID(), viewer);
-            added.add(viewer);
+            admitted.accept(viewer);
         }
-        return added;
     }
+
+    /** {@code observer} is being taken down, whether or not they have a viewer: anything else a kind keeps for them goes. */
+    void departed(ServerPlayer observer) {}
 
     /**
      * Takes {@code observer}'s viewer down: its entities are removed from a client still in the lobby on that same
      * connection, and {@link Viewer#departing} takes back the rest from any connection still open.
      */
-    void remove(ServerPlayer observer) {
+    final void remove(ServerPlayer observer) {
         router.requireThread();
+        departed(observer);
         var viewer = viewers.get(observer.getUUID());
         if (viewer == null || viewer.owner != observer) return;
         viewers.remove(observer.getUUID());
@@ -295,10 +303,10 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
         return result;
     }
 
-    /** A left click on anything this connection is shown here does nothing, and nothing else sees it. */
+    /** A left click a stand of this connection's swallows ({@link Stand#struck}) does nothing, and nothing else sees it. */
     final LobbyInteractions.Result attack(ServerPlayer observer, int entityId) {
         var viewer = current(observer);
-        if (viewer == null || viewer.ids().noneMatch(id -> id == entityId)) return LobbyInteractions.Result.UNREGISTERED;
+        if (viewer == null || viewer.stands.stream().noneMatch(stand -> stand.struck(entityId))) return LobbyInteractions.Result.UNREGISTERED;
         return LobbyInteractions.Result.ACCEPTED;
     }
 }

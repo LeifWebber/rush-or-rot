@@ -87,6 +87,8 @@ public final class LobbyPodium extends PacketBooth<LobbyPodium.PodiumStand, Lobb
         @Override Stream<Entity> entities() {
             return Stream.of(model, egg, plaque == null ? null : plaque.entity()).filter(Objects::nonNull);
         }
+        /** Any entity of the podium: the champion, the egg or the plaque. */
+        @Override boolean struck(int entityId) { return ids().anyMatch(id -> id == entityId); }
         @Override void forget() { super.forget(); egg = null; }
     }
     /**
@@ -159,11 +161,10 @@ public final class LobbyPodium extends PacketBooth<LobbyPodium.PodiumStand, Lobb
             if (hint) aimedChampion(viewer).ifPresent(stand -> router.hints(viewer.owner).offer("podium", LobbyHints.Priority.TARGET,
                     Notices.key(stand.champion().playerName()) + " · " + stand.cardHint(), System.nanoTime() / 1_000_000 + 300));
         }
-        var added = admit(server, (observer, round) -> {
+        admit(server, (observer, round) -> {
             var widths = BoothPlaque.lineWidths(points);
             return new PodiumViewer(observer, round, IntStream.range(0, points.size()).mapToObj(i -> new PodiumStand(points.get(i), widths[i])).toList());
-        });
-        for (var viewer : added) dress(viewer, viewer.connection::send);
+        }, viewer -> dress(viewer, viewer.connection::send));
     }
 
     /** Starts a read of the champion when one is due and none is running. */

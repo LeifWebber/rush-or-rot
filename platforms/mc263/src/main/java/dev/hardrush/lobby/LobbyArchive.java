@@ -346,13 +346,9 @@ public final class LobbyArchive extends PacketBooth<LobbyArchive.ArchiveStand, P
         RecordDesk.openCareer(observer, stand.statue.figure.playerId());
     }
 
-    /** Also forgets a round list still on its way to {@code observer}. */
+    /** A round list still on its way to {@code observer} is forgotten. */
     @Override
-    void remove(ServerPlayer observer) {
-        router.requireThread();
-        listing.remove(observer.getUUID());
-        super.remove(observer);
-    }
+    void departed(ServerPlayer observer) { listing.remove(observer.getUUID()); }
 
     // ---- The round list ------------------------------------------------------------------------------------------
 
