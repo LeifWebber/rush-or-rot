@@ -233,7 +233,7 @@ public final class DefaultLobbyEditGameTest {
             if (!got.equals(want)) throw new IllegalStateException("扫描出的布局与编辑预期不一致：\n预期 " + want + "\n实际 " + got);
             var m = base.manifest();
             PackManifest manifest = captured.manifest(m.id(), m.name(), m.authors(), m.version() + 1,
-                    Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
+                    Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(), m.look());
             try {
                 captured.write(target, manifest);
                 var back = PreparedPack.read(LobbyInstall.Source.file(target), PackLimits.forServer(maxSize), SanitizeMode.INSTALL);

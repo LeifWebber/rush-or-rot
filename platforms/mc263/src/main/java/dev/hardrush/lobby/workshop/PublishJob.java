@@ -182,7 +182,7 @@ final class PublishJob {
                 // The library may already hold this version (another draft of the same pack); never overwrite it.
                 for (int version = firstVersion; ; version++) {
                     if (version > PackManifest.MAX_VERSION) throw new java.io.IOException("版本号已到上限 " + PackManifest.MAX_VERSION + "，请改为“作为新大厅发布”");
-                    var manifest = captured.manifest(packId, draft.name(), authors, version, created);
+                    var manifest = captured.manifest(packId, draft.name(), authors, version, created, draft.look());
                     var file = packs.resolve(manifest.fileName());
                     if (Files.exists(file)) continue;
                     captured.write(file, manifest);

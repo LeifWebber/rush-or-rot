@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class PackFormatTest {
     static final Box BOUNDS = new Box(new Cell(-24, 63, -16), new Cell(39, 70, 31));
     static PackManifest manifest(int format, String id, String name, List<String> authors, int version, int dataVersion, Box bounds) {
-        return new PackManifest(format, id, name, authors, version, "2026-11-13T08:00:00Z", "1.0.0", dataVersion, bounds);
+        return new PackManifest(format, id, name, authors, version, "2026-11-13T08:00:00Z", "1.0.0", dataVersion, bounds, null);
     }
 
     @Test void validManifest() {
@@ -16,6 +16,21 @@ class PackFormatTest {
         assertEquals(List.of(), m.problems(256, 4000));
         assertEquals("default-v3.hrlobby", m.fileName());
         assertEquals(List.of(), manifest(1, "a_b-9", "x".repeat(64), Collections.nCopies(32, "a"), 1, 0, BOUNDS).problems(64, 0));
+    }
+    @Test void packLookProblemsAndNormalisation() {
+        assertEquals(PackLook.NONE, new PackLook(null, false, "  "));
+        assertEquals("营地", new PackLook(null, false, " 营地 ").description());
+        assertEquals(List.of(), new PackLook("minecraft:cherry_sapling", true, "字".repeat(PackLook.MAX_DESCRIPTION)).problems());
+        assertEquals(1, new PackLook(null, false, "字".repeat(PackLook.MAX_DESCRIPTION + 1)).problems().size());
+        for (var icon : List.of("stone", "Minecraft:stone", "minecraft:", "minecraft:a b"))
+            assertEquals(1, new PackLook(icon, false, null).problems().size(), icon);
+        // Another mod's item is a valid id: the menu shows the default icon for what this server does not know.
+        assertEquals(List.of(), new PackLook("othermod:gem", false, null).problems());
+        var m = manifest(1, "a", "n", List.of(), 1, 0, BOUNDS);
+        var bad = new PackManifest(m.format(), m.id(), m.name(), m.authors(), m.version(), m.created(), m.modVersion(), m.dataVersion(),
+                m.bounds(), new PackLook("stone", false, null));
+        assertEquals(1, bad.problems(256, 0).size());
+        assertEquals(PackLook.NONE, m.look());
     }
     @Test void invalidManifests() {
         assertEquals(1, manifest(2, "default", "n", List.of(), 1, 0, BOUNDS).problems(256, 0).size());

@@ -12,6 +12,7 @@ import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.BuildManifest;
 import dev.hardrush.core.lobby.plan.Cell;
 import dev.hardrush.core.lobby.plan.PackEnvironment;
+import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
@@ -19,6 +20,7 @@ import dev.hardrush.gametest.TestProperties;
 import dev.hardrush.gametest.TestTeardown;
 import dev.hardrush.lobby.pack.ChunkWarmup;
 import dev.hardrush.lobby.pack.LobbyInstall;
+import dev.hardrush.lobby.pack.LobbyPlanJson;
 import dev.hardrush.lobby.pack.PackBuild;
 import dev.hardrush.lobby.pack.PackException;
 import dev.hardrush.lobby.pack.PackLimits;
@@ -87,6 +89,7 @@ public final class LobbyPackBuildGameTest {
         private String id, name;
         private List<String> authors;
         private int version;
+        private PackLook look;
         private Path building;
         private RuntimeLevelHandle handle;
         /**
@@ -257,9 +260,15 @@ public final class LobbyPackBuildGameTest {
                 throw new SourceException(SOURCE_MANIFEST + " 的 version 应当是整数");
             try { version = number.getAsBigDecimal().intValueExact(); }
             catch (ArithmeticException e) { throw new SourceException(SOURCE_MANIFEST + " 的 version 应当是整数"); }
+            // The icon and description, in the same keys as pack.json.
+            try { look = LobbyPlanJson.lookFromJson(json); }
+            catch (PackException e) { throw new SourceException(SOURCE_MANIFEST + "：" + e.getMessage()); }
+            // Menus show an unknown item as the default icon; in the mod's own packs that is a typo.
+            if (look.icon() != null && dev.hardrush.lobby.pack.PackIcons.item(look.icon()).isEmpty())
+                throw new SourceException(SOURCE_MANIFEST + " 的 icon.item 不是本版本的物品：" + look.icon());
             // The real bounds come from the scan, which checks them itself; a one-block stand-in leaves only the header's own problems.
             var header = new PackManifest(PackManifest.FORMAT, id, name, authors, version, "", "", PackTiles.currentDataVersion(),
-                    new Box(new Cell(0, 0, 0), new Cell(0, 0, 0)));
+                    new Box(new Cell(0, 0, 0), new Cell(0, 0, 0)), look);
             var wrong = header.problems(maxSize, PackTiles.currentDataVersion());
             if (!wrong.isEmpty()) throw new SourceException(SOURCE_MANIFEST + "：" + String.join("；", wrong));
             var found = BUILDINGS.stream().map(source::resolve).filter(p -> Files.exists(p, LinkOption.NOFOLLOW_LINKS)).toList();
@@ -286,7 +295,7 @@ public final class LobbyPackBuildGameTest {
         /** Writes and reads back the pack on another thread (2.3 steps 3–4); a pack that does not read back is removed. */
         private void write(PackBuild.Captured captured) {
             var created = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
-            var manifest = captured.manifest(id, name, authors, version, created);
+            var manifest = captured.manifest(id, name, authors, version, created, look);
             var target = out.resolve(manifest.fileName());
             stage = Stage.WRITING;
             writing = CompletableFuture.supplyAsync(() -> {

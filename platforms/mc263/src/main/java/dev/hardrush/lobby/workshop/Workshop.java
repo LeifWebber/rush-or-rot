@@ -291,7 +291,10 @@ public final class Workshop {
                 // Names come back from menu buttons: only an exact library entry is accepted.
                 if (!libraryPacks().contains(pack.fileName())) return Optional.of("包库里没有 " + pack.fileName());
                 var file = LobbyStorage.forWorld(server.getWorldPath(LevelResource.ROOT)).packs().resolve(pack.fileName());
-                name = displayName(pack.fileName().substring(0, pack.fileName().length() - dev.hardrush.core.lobby.plan.PackManifest.EXTENSION.length()));
+                // The pack's own name, as the library read it; the file name only while the library has not read it yet.
+                name = dev.hardrush.lobby.pack.LobbyAdmin.library(server).packs().stream().filter(p -> p.fileName().equals(pack.fileName()))
+                        .filter(p -> p.installable()).findFirst().flatMap(p -> p.manifest()).map(m -> m.name())
+                        .orElse(displayName(pack.fileName().substring(0, pack.fileName().length() - dev.hardrush.core.lobby.plan.PackManifest.EXTENSION.length())));
                 source = "包库 " + pack.fileName();
                 loader = DraftImport.pack(LobbyInstall.Source.file(file), HardRushProperties.lobbyMaxSize());
             }
@@ -375,6 +378,38 @@ public final class Workshop {
         drafts.put(id, updated);
         persist(updated);
         LOGGER.info("{} 把草稿 {} 从「{}」改名为「{}」", actor.getScoreboardName(), id, draft.name(), stripped);
+        return Optional.empty();
+    }
+
+    /** Makes the type of {@code item} the icon the draft publishes with; the stack itself is only looked at. */
+    public Optional<String> setIcon(ServerPlayer actor, String id, net.minecraft.world.item.ItemStack item) {
+        if (item.isEmpty()) return Optional.empty();
+        var icon = dev.hardrush.lobby.pack.PackIcons.id(item);
+        return changeLook(actor, id, look -> look.withIcon(icon), "图标改为 " + icon);
+    }
+
+    /** Turns the shimmer of the draft's icon on or off. */
+    public Optional<String> toggleGlint(ServerPlayer actor, String id) {
+        return changeLook(actor, id, look -> look.withGlint(!look.glint()), "切换图标光效");
+    }
+
+    /** Sets the one-line description the draft publishes with; blank clears it. */
+    public Optional<String> describe(ServerPlayer actor, String id, String description) {
+        return changeLook(actor, id, look -> look.withDescription(description), "简介改为「" + description.strip() + "」");
+    }
+
+    private Optional<String> changeLook(ServerPlayer actor, String id, java.util.function.UnaryOperator<dev.hardrush.core.lobby.plan.PackLook> change, String what) {
+        if (!HardRushPermissions.isWorkshopBuilder(actor)) return Optional.of(NEEDS_BUILDER);
+        var draft = drafts.get(id);
+        if (draft == null) return Optional.of("草稿不存在了");
+        var look = change.apply(draft.look());
+        if (look.equals(draft.look())) return Optional.empty();
+        Draft updated;
+        try { updated = draft.withLook(look); }
+        catch (IllegalArgumentException invalid) { return Optional.of(invalid.getMessage()); }
+        drafts.put(id, updated);
+        persist(updated);
+        LOGGER.info("{} 给草稿 {} {}", actor.getScoreboardName(), id, what);
         return Optional.empty();
     }
 
@@ -689,6 +724,11 @@ public final class Workshop {
             var pack = content.manifest();
             if (pack != null && ready.packId() == null && !dev.hardrush.lobby.pack.BundledPacks.ships(pack.id()))
                 ready = ready.withPack(pack.id(), pack.version());
+            // Its icon and description come along too, unless a builder already chose them while it was importing.
+            if (pack != null && ready.look().equals(dev.hardrush.core.lobby.plan.PackLook.NONE)) {
+                try { ready = ready.withLook(pack.look()); }
+                catch (IllegalArgumentException ignored) { /* an installed copy was checked already; keep the draft's */ }
+            }
             drafts.put(id, ready);
             persist(ready);
             var importer = importers.remove(id);

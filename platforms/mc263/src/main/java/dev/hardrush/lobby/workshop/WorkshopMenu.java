@@ -1,11 +1,13 @@
 package dev.hardrush.lobby.workshop;
 
+import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.workshop.WorkshopRoster;
 import dev.hardrush.lobby.AnvilPrompt;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.LobbyAdmin;
+import dev.hardrush.lobby.pack.PackIcons;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.permission.HardRushPermissions;
 import java.util.ArrayList;
@@ -51,6 +53,12 @@ final class WorkshopMenu {
             }
             @Override public List<Button> buttons(ServerPlayer owner) { return WorkshopMenu.buttons(workshop, owner, view); }
             @Override public void act(ServerPlayer owner, Button button) { WorkshopMenu.act(workshop, owner, view, button); }
+            @Override public boolean pick(ServerPlayer owner, net.minecraft.world.item.ItemStack item) {
+                // On a draft's page, clicking an item in one's own inventory makes its type the draft's icon.
+                if (view.page != Page.DRAFT || view.selected == null) return false;
+                workshop.setIcon(owner, view.selected, item).ifPresent(reason -> Notices.refuse(owner, reason));
+                return true;
+            }
         });
     }
 
@@ -87,6 +95,7 @@ final class WorkshopMenu {
                         : Button.disabled("进入工坊", refusal));
                 out.add(new Button(Items.NAME_TAG, "重命名", "rename", selected.id(),
                         List.of("在铁砧界面输入新名字，不耗经验", "发布时它就是大厅包的名字")));
+                lookButtons(selected, out);
                 var job = workshop.publishJob(selected.id()).orElse(null);
                 boolean admin = HardRushPermissions.isWorkshopAdmin(player);
                 if (!admin) out.add(Button.disabled("发布", Workshop.NEEDS_ADMIN));
@@ -110,8 +119,7 @@ final class WorkshopMenu {
             case NEW -> {
                 out.add(new Button(Items.CAMPFIRE, "从当前大厅", "create", "current", List.of("复制现在正式大厅的建筑和标记")));
                 out.add(new Button(Items.STONE, "空白", "create", "blank", List.of("只有中央一块 5×5 石台")));
-                for (var pack : workshop.libraryPacks())
-                    out.add(new Button(Items.BOOKSHELF, "包库：" + pack, "create-pack", pack, List.of("复制这个大厅包的建筑和标记")));
+                libraryButtons(player, out);
                 boolean admin = HardRushPermissions.isWorkshopAdmin(player);
                 for (var entry : workshop.importEntries()) {
                     var label = (entry.kind() == ImportFolder.Kind.SAVE ? "存档：" : "建筑文件：") + entry.name();
@@ -144,6 +152,11 @@ final class WorkshopMenu {
                             p.id().toString(), List.of(in ? "点击从作者里去掉" : "点击加回作者")));
                 }
                 out.add(packButton(job, draft));
+                var look = draft.look();
+                var lore = new ArrayList<>(PackShelf.description(look));
+                if (lore.isEmpty()) lore.add("没有简介");
+                lore.add("放弃发布后可以在草稿页修改");
+                out.add(new Button(PackIcons.item(look), "将以这个图标和简介发布", "info", "", lore).glowing(look.glint()));
                 if (!job.warnings().isEmpty()) out.add(new Button(Items.GLOWSTONE_DUST,
                         "提醒 " + job.warnings().size() + " 条（不影响发布）", "info", "", wrap(PublishJob.shown(job.warnings()))));
                 out.add(new Button(Items.WRITABLE_BOOK, "确认发布", "publish-confirm", draft.id()));
@@ -174,6 +187,45 @@ final class WorkshopMenu {
                         List.of("接着 " + draft.packId() + " 的版本往下发布", "点击改为作为新大厅发布（新 id，从 v1 开始）"));
     }
 
+    /** The draft's icon, its shimmer and its description: what the pack shows in the menus once published. */
+    private static void lookButtons(Draft draft, List<Button> out) {
+        var look = draft.look();
+        out.add(new Button(PackIcons.item(look), "图标", "info", "", List.of(
+                "点一下你背包里的任意物品，把它设为图标",
+                "物品留在你背包里；只记物品种类，",
+                "药水种类、旗帜图案、头颅皮肤不会保留",
+                look.icon() == null ? "现在：默认的收纳袋" : "现在：" + look.icon())).glowing(look.glint()));
+        out.add(new Button(Items.EXPERIENCE_BOTTLE, look.glint() ? "图标光效：开" : "图标光效：关", "glint", draft.id(),
+                List.of("点击切换", "开启后图标带附魔光泽")).glowing(look.glint()));
+        var lore = new ArrayList<>(PackShelf.description(look));
+        lore.add("在铁砧界面输入，最多 " + PackLook.MAX_DESCRIPTION + " 字，不耗经验");
+        if (look.description() != null) lore.add("潜行点击：删除简介");
+        var describe = new Button(Items.OAK_SIGN, look.description() == null ? "简介：未填写" : "简介", "describe", draft.id(), lore);
+        out.add(look.description() == null ? describe : describe.onShift("describe-clear"));
+    }
+
+    /** The pack library as starting points: each pack with its own icon, older versions after their newest. */
+    private static void libraryButtons(ServerPlayer player, List<Button> out) {
+        var library = LobbyAdmin.library(player.level().getServer());
+        if (library.packs().isEmpty() && library.loading()) {
+            out.add(new Button(Items.CLOCK, "包库读取中…", "info", ""));
+            return;
+        }
+        for (var entry : PackShelf.order(library.packs())) {
+            var pack = entry.pack();
+            if (!pack.installable()) {
+                out.add(Button.disabled(PackShelf.label(entry), pack.problems().isEmpty() ? "读不了这个大厅包" : pack.problems().getFirst()));
+                continue;
+            }
+            var m = pack.manifest().orElseThrow();
+            var lore = new ArrayList<>(PackShelf.description(m.look()));
+            lore.add("作者：" + PackShelf.authors(m.authors()));
+            lore.add("文件：" + pack.fileName());
+            lore.add("复制这个大厅包的建筑和标记");
+            out.add(PackShelf.button(entry, "create-pack", lore));
+        }
+    }
+
     private static List<String> wrap(List<String> lines) {
         var out = new ArrayList<String>();
         for (var line : lines) for (int i = 0; i < line.length(); i += 28) out.add((i == 0 ? "· " : "  ") + line.substring(i, Math.min(line.length(), i + 28)));
@@ -196,6 +248,22 @@ final class WorkshopMenu {
         if (draft.state() != Draft.State.READY) return "草稿还在导入，稍等片刻";
         if (workshop.buildingIn(player).isPresent()) return "你已经在工坊里了，先离开当前草稿";
         return dev.hardrush.round.RoundRuntime.enteringWorkshopRefusal(player).orElse(null);
+    }
+
+    private static void describe(Workshop workshop, ServerPlayer player, String id) {
+        var draft = workshop.draft(id).orElse(null);
+        if (draft == null) return;
+        var current = draft.look().description();
+        AnvilPrompt.open(player, Component.literal("大厅包简介"), current == null ? "" : current, "点击确认简介", new AnvilPrompt.Spec() {
+            @Override public boolean valid(ServerPlayer owner) {
+                return Workshop.get(owner.level().getServer()).orElse(null) == workshop && HardRushPermissions.isWorkshopBuilder(owner)
+                        && workshop.draft(id).isPresent();
+            }
+            @Override public void submit(ServerPlayer owner, String text) {
+                workshop.describe(owner, id, text).ifPresent(reason -> Notices.refuse(owner, reason));
+                openDraft(workshop, owner, id);
+            }
+        });
     }
 
     private static void rename(Workshop workshop, ServerPlayer player, String id) {
@@ -230,6 +298,9 @@ final class WorkshopMenu {
                 else player.closeContainer();
             }
             case "rename" -> rename(workshop, player, button.value());
+            case "describe" -> describe(workshop, player, button.value());
+            case "describe-clear" -> workshop.describe(player, button.value(), "").ifPresent(reason -> Notices.refuse(player, reason));
+            case "glint" -> workshop.toggleGlint(player, button.value()).ifPresent(reason -> Notices.refuse(player, reason));
             case "delete" -> view.page = Page.CONFIRM_DELETE;
             case "delete-confirm" -> {
                 workshop.delete(player, button.value()).ifPresent(reason -> Notices.refuse(player, reason));

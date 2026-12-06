@@ -225,7 +225,7 @@ public final class PackRoundTripGameTest {
         test.assertValueEqual(dryRun.installWarnings(), List.of("安装时将清空 1 个容器的物品：minecraft:oak_chest_boat"), "Publish warnings");
 
         var manifest = new PackManifest(PackManifest.FORMAT, "decorations", "装饰往返", List.of("gametest"), 1,
-                "2026-12-06T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds);
+                "2026-12-06T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds, null);
         var file = directory.resolve(manifest.fileName());
         PackFile.write(file, manifest, scan.plan(), tiles);
         var limits = PackLimits.forServer(MAX_SIZE);
@@ -546,7 +546,7 @@ public final class PackRoundTripGameTest {
         for (var key : keys) PackCapture.capture(source, key, bounds, OptionalInt.empty()).ifPresent(tile -> tiles.put(key, tile));
         test.assertValueEqual(tiles.size(), 6, "The two upper tiles over z < 0 hold nothing and are left out");
         var manifest = new PackManifest(PackManifest.FORMAT, "roundtrip", "往返测试", List.of("gametest"), 1,
-                "2026-11-14T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds);
+                "2026-11-14T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds, null);
         var file = directory.resolve(manifest.fileName());
         PackFile.write(file, manifest, plan, tiles);
 
