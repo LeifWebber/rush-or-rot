@@ -362,11 +362,10 @@ public final class LobbyAdminGameTest {
             test.assertValueEqual(lobby.installation().orElseThrow().pack().name(), name, "Switched to " + name);
             test.assertFalse(lobby.key().equals(oldKey), "A new dimension");
             test.assertValueEqual(readCurrent(this), lobby.installation().orElseThrow(), "current.json names the live lobby");
-            var central = LobbyWorld.position(LandingRules.candidates(lobby.plan(), Landing.CENTRAL).getFirst());
             for (var peer : List.of(a, b)) {
                 test.assertTrue(peer.player.level() == lobby.holdingLevel(), peer.profile.name() + " was moved into the new lobby");
-                // Vanilla's scatter picks any column of the respawn_radius (10) square: a corner is ~14.2 blocks away.
-                test.assertTrue(peer.player.position().distanceTo(central) < 15,peer.profile.name() + " stands by the central landing: " + peer.player.position());
+                test.assertTrue(LobbyPlanFixtures.atCentralLanding(lobby.plan(), peer.player.position()),
+                        peer.profile.name() + " stands on a central landing: " + peer.player.position());
                 test.assertTrue(PlayerProfiles.canMoveInLobby(peer.player), peer.profile.name() + " can still move");
             }
         }

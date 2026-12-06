@@ -489,7 +489,7 @@ public final class Toolkit {
                                     "手持方块右键标记：只算方框里这些材质的方块")));
                 } else {
                     out.add(new Button(MarkerStands.icon(f), MarkerStands.name(MarkerSpec.simple(f, binding)) + MarkerTags.bindingName(binding),
-                            "marker", f.id() + ":" + binding.tagName(), ToolboxMenu.Category.hint(binding)));
+                            "marker", f.id() + ":" + binding.tagName(), ToolboxMenu.Category.hint(f, binding)));
                 }
             }
         }

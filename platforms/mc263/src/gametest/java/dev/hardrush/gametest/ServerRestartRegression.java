@@ -319,12 +319,8 @@ public final class ServerRestartRegression implements ModInitializer {
                 login(b);
                 waitFor("unsafe original readiness cancelled", () -> idle() && !round().participants().get(b.profile.id()).ready());
                 act("unsafe original waits outside and does not discard absent original", () -> {
-                    var plan = LobbyWorld.open(server).plan(); var feet = b.player.blockPosition();
-                    var central = dev.hardrush.core.lobby.plan.Landing.CENTRAL;
-                    // Camp arrivals scatter like vanilla respawns, so the central landing is a zone, not a point.
-                    require(dev.hardrush.core.lobby.plan.LandingRules.scatterAllowed(plan, central,
-                            dev.hardrush.core.lobby.plan.LandingRules.candidates(plan, central).getFirst(), feet.getX(), feet.getY(), feet.getZ()),
-                            "unsafe restore lands in the central zone");
+                    require(LobbyPlanFixtures.atCentralLanding(LobbyWorld.open(server).plan(), b.player.position()),
+                            "unsafe restore lands on a central landing: " + b.player.position());
                     require(round().participants().get(a.profile.id()).ready() && session.recoveringCountdown(), "other original remains recoverable");
                     var lobby = LobbyWorld.open(server);
                     for (var point : dev.hardrush.core.lobby.plan.LandingRules.candidates(lobby.plan(), dev.hardrush.core.lobby.plan.Landing.RESTORE_READY)) {
