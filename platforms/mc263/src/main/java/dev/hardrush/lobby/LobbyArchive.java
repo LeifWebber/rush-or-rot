@@ -364,7 +364,7 @@ public final class LobbyArchive {
             stand.model = null; stand.statue = null;
             if (i < shown.statues.size()) {
                 var statue = shown.statues.get(i);
-                stand.model = CampMannequins.statue(level, stand.point, statue.profile, statue.name, statue.subtitle, statue.gear);
+                stand.model = CampMannequins.statue(level, stand.point, 0, statue.profile, statue.name, statue.subtitle, statue.gear);
                 stand.statue = statue;
                 CampMannequins.spawn(stand.model, added::add);
             }

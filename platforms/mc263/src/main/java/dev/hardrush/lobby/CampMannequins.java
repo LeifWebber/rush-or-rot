@@ -36,12 +36,17 @@ final class CampMannequins {
 
     private CampMannequins() {}
 
-    /** A statue on {@code point}, facing its yaw; {@code gear} holds one stack per {@link #SLOTS} entry. */
-    static Mannequin statue(Level level, Point point, ResolvableProfile profile, Component name, Component subtitle, List<ItemStack> gear) {
+    /**
+     * A statue on {@code point}, facing its yaw with its head tilted by {@code pitch} (negative looks up, as for a
+     * player); {@code gear} holds one stack per {@link #SLOTS} entry.
+     */
+    static Mannequin statue(Level level, Point point, float pitch, ResolvableProfile profile, Component name, Component subtitle,
+            List<ItemStack> gear) {
         var model = new Mannequin(EntityTypes.MANNEQUIN, level);
         claim(model);
         model.setPos(LobbyWorld.position(point));
         model.setYRot(point.yaw()); model.setYHeadRot(point.yaw()); model.setYBodyRot(point.yaw());
+        model.setXRot(pitch);
         model.setNoGravity(true); model.setSilent(true);
         model.setComponent(DataComponents.PROFILE, profile);
         model.setCustomName(name);

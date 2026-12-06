@@ -38,6 +38,9 @@ import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Scoreboard;
+import net.minecraft.world.scores.TeamColor;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.slf4j.Logger;
@@ -48,6 +51,11 @@ import org.slf4j.LoggerFactory;
  * camp viewer as packets and never added to the lobby world, in every phase of the round. Before anyone has won, a
  * dragon egg waits there under "虚位以待".
  *
+ * <p>The model stands still, chin up, facing the point's way, and wears the reigning champion's gold outline like the
+ * champion in person does ({@link CampHonourDisplay}): the glow bit on the model and a packet-only gold team holding
+ * only this viewer's models, taken back with them. {@link CampCrowning} strikes the podiums when the champion first
+ * comes back to camp.
+ *
  * <p>The champion is read once for the whole server and kept: when the session opens, after a round's result is
  * committed and after the records are corrected ({@link LobbyInteractions#recordsChanged}). A read the session refuses (busy, or
  * not open) is tried again a few seconds later. A new champion, name or skin rebuilds every viewer's models; a new
@@ -57,9 +65,10 @@ public final class LobbyPodium {
     private static final Logger LOGGER = LoggerFactory.getLogger("hardrush-lobby");
     /** A refused or failed read of the champion is tried again after this long. */
     private static final int RETRY_TICKS = 100;
-    /** Same reach and limits as the courtyard's chained creeper: the head turns, the body keeps facing the point. */
-    private static final double WATCH_RANGE = 8, MODEL_EYE = 1.62;
-    private static final float WATCH_YAW = 60, WATCH_PITCH = 30;
+    /** The champion's head is raised this far above level (a player's pitch: negative looks up). */
+    public static final float CHIN_UP = -10;
+    /** Packet-only teams colouring each viewer's champion models gold; kept apart from the camp's other teams. */
+    public static final String TEAM_PREFIX = "hardrush_podium_";
     /** The "虚位以待" text floats just over the egg. */
     private static final double LABEL_HEIGHT = 1.35;
     private static final List<EquipmentSlot> SLOTS = CampMannequins.SLOTS;
@@ -88,6 +97,8 @@ public final class LobbyPodium {
         final int epoch;
         final UUID round;
         final List<Stand> stands = new ArrayList<>();
+        /** The team colouring this viewer's champion models gold, while there are any. */
+        PlayerTeam goldTeam;
         Crowned shown;
         long version;
         Viewer(ServerPlayer owner, UUID round) {
@@ -147,7 +158,6 @@ public final class LobbyPodium {
         for (var viewer : viewers.values()) {
             List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
             if (viewer.version != version) refresh(viewer, packets::add);
-            watch(viewer, packets::add);
             packets.forEach(viewer.connection::send);
             if (hint) aimed(viewer).ifPresent(stand -> router.hints(viewer.owner).offer("podium", LobbyHints.Priority.TARGET,
                     Notices.key(stand.champion().playerName()) + " · " + stand.cardHint(), System.nanoTime() / 1_000_000 + 300));
@@ -213,6 +223,7 @@ public final class LobbyPodium {
         }
         var ids = viewer.ids().toArray();
         if (ids.length > 0) send.accept(new ClientboundRemoveEntitiesPacket(ids));
+        ungild(viewer, send);
         for (var stand : viewer.stands) { stand.model = null; stand.egg = null; stand.label = null; }
         dress(viewer, send);
     }
@@ -223,7 +234,8 @@ public final class LobbyPodium {
         for (var stand : viewer.stands) {
             var at = LobbyWorld.position(stand.point);
             if (crowned != null) {
-                stand.model = CampMannequins.statue(level, stand.point, crowned.profile, crowned.name, crowned.subtitle, crowned.gear);
+                stand.model = CampMannequins.statue(level, stand.point, CHIN_UP, crowned.profile, crowned.name, crowned.subtitle, crowned.gear);
+                stand.model.setGlowingTag(true);
             } else {
                 var egg = new Display.BlockDisplay(EntityTypes.BLOCK_DISPLAY, level);
                 claim(egg);
@@ -242,6 +254,7 @@ public final class LobbyPodium {
             }
             stand.entities().forEach(entity -> spawn(entity, send));
         }
+        gild(viewer, send);
         viewer.shown = crowned;
         viewer.version = version;
     }
@@ -261,14 +274,25 @@ public final class LobbyPodium {
         if (!changed.isEmpty()) send.accept(new ClientboundSetEquipmentPacket(model.getId(), changed));
     }
 
-    /** The champion looks at a viewer who comes close, like the chained creeper in the courtyard. */
-    private static void watch(Viewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
-        var eye = viewer.owner.getEyePosition();
-        for (var stand : viewer.stands) {
-            if (stand.model == null) continue;
-            var gaze = HeadTurns.toward(stand.point, MODEL_EYE, eye, WATCH_RANGE, WATCH_YAW, WATCH_PITCH);
-            HeadTurns.turn(stand.model, gaze.yaw(), gaze.pitch(), send);
-        }
+    /**
+     * Colours the viewer's champion models gold: the glow bit is already on them, and a native client draws an outline
+     * in the colour of the team the entity's UUID is in. One team per viewer, named after one of its own fresh IDs.
+     */
+    private static void gild(Viewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
+        var models = viewer.stands.stream().map(stand -> stand.model).filter(Objects::nonNull).toList();
+        if (models.isEmpty()) return;
+        var scoreboard = new Scoreboard();
+        var team = scoreboard.addPlayerTeam(TEAM_PREFIX + models.getFirst().getId());
+        team.setColor(Optional.of(TeamColor.GOLD));
+        for (var model : models) scoreboard.addPlayerToTeam(model.getStringUUID(), team);
+        send.accept(ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(team, true));
+        viewer.goldTeam = team;
+    }
+
+    private static void ungild(Viewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
+        if (viewer.goldTeam == null) return;
+        send.accept(ClientboundSetPlayerTeamPacket.createRemovePacket(viewer.goldTeam));
+        viewer.goldTeam = null;
     }
 
     /** The champion whose model the viewer's crosshair is on, within reach. */
@@ -324,7 +348,10 @@ public final class LobbyPodium {
         var viewer = viewers.get(observer.getUUID());
         if (viewer == null || viewer.owner != observer) return;
         viewers.remove(observer.getUUID());
-        if (viewer.connection == observer.connection && viewer.connection.isAcceptingMessages() && LobbyWorld.isLobby(observer.level())) {
+        if (!viewer.connection.isAcceptingMessages()) return;
+        // Entities disappear on dimension changes; teams live on the connection's scoreboard until taken back.
+        ungild(viewer, viewer.connection::send);
+        if (viewer.connection == observer.connection && LobbyWorld.isLobby(observer.level())) {
             var ids = viewer.ids().toArray();
             if (ids.length > 0) viewer.connection.send(new ClientboundRemoveEntitiesPacket(ids));
         }

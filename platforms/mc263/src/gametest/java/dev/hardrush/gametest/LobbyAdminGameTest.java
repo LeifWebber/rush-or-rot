@@ -420,11 +420,18 @@ public final class LobbyAdminGameTest {
         final UUID championId = UUID.randomUUID(), challengerId = UUID.randomUUID();
         /** The champion's model shown to A, and how many dialogs A had seen before clicking it. */
         int championModel;
+        UUID championUuid;
         long deskAnswers;
 
         List<Integer> podium(Peer peer) { return PodiumPackets.view(peer.player); }
         /** The podium's spawn packets of {@code type} that this peer still shows. */
         List<ClientboundAddEntityPacket> shown(Peer peer, net.minecraft.world.entity.EntityType<?> type) { return PodiumPackets.shown(peer.player, peer.client, type); }
+        /** Every podium gold team this peer was ever sent. */
+        List<String> podiumTeams(Peer peer) {
+            return peer.client.packets(net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket.class).stream()
+                    .map(net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket::getName)
+                    .filter(name -> name.startsWith(dev.hardrush.lobby.LobbyPodium.TEAM_PREFIX)).distinct().toList();
+        }
         List<ClientboundAddEntityPacket> models(Peer peer) { return PodiumPackets.models(peer.player, peer.client); }
         List<Object> data(Peer peer, int id) { return PodiumPackets.data(peer.client, id); }
         List<String> texts(Peer peer, UUID player) { return PodiumPackets.texts(peer.player, peer.client, player); }
@@ -485,6 +492,10 @@ public final class LobbyAdminGameTest {
                 test.assertTrue(data(peer, labels.getFirst().getId()).stream().anyMatch(v -> v instanceof Component text
                         && text.getString().startsWith("虚位以待")), "The label says the place is waiting");
                 test.assertTrue(models(peer).isEmpty(), "No model without a champion");
+                test.assertFalse(PodiumPackets.glowing(peer.client, eggs.getFirst().getId()), "The egg does not glow");
+                // After a rollback the test pack's champion went with its lobby, and their gold team with them.
+                test.assertTrue(podiumTeams(peer).stream().allMatch(team -> PodiumPackets.removed(peer.client, team)),
+                        "No podium gold team is left standing: " + podiumTeams(peer));
                 for (int id : podium(peer)) test.assertTrue(peer.player.level().getEntity(id) == null, "Podium entities are packets only");
             }
             test.assertTrue(podium(a).stream().noneMatch(podium(b)::contains), "Each connection owns its own podium IDs");
@@ -497,6 +508,10 @@ public final class LobbyAdminGameTest {
                 var model = models(peer).getFirst();
                 test.assertTrue(new Vec3(model.getX(), model.getY(), model.getZ()).distanceToSqr(at) < 1e-6, "The model stands on the point");
                 test.assertTrue(Math.abs(net.minecraft.util.Mth.wrapDegrees(model.getYRot() - 90)) < 2, "It faces the point's way: " + model.getYRot());
+                test.assertTrue(Math.abs(model.getXRot() - dev.hardrush.lobby.LobbyPodium.CHIN_UP) < 2, "Chin up: " + model.getXRot());
+                test.assertTrue(PodiumPackets.glowing(peer.client, model.getId()), "The champion's model glows");
+                test.assertValueEqual(PodiumPackets.teamColor(peer.client, model.getUUID()), Optional.of(net.minecraft.world.scores.TeamColor.GOLD),
+                        "In the champion's gold");
                 test.assertValueEqual(profile(peer, model.getId()), Optional.of(championId), "Wearing the champion's profile");
                 var texts = texts(peer, championId);
                 test.assertTrue(texts.contains("Lin") && texts.contains(PODIUM_SUBTITLE), "Name, then round and time under it: " + texts);
@@ -509,6 +524,7 @@ public final class LobbyAdminGameTest {
                 test.assertTrue(peer.player.level().getEntity(model.getId()) == null, "The model is packets only");
             }
             championModel = models(a).getFirst().getId();
+            championUuid = models(a).getFirst().getUUID();
         }
 
         /**
@@ -531,6 +547,14 @@ public final class LobbyAdminGameTest {
             test.assertTrue(worn(a, model.getId()).stream().allMatch(p -> p.getSecond().isEmpty()),
                     "A champion named by correction does not wear the recorded finisher's gear");
             test.assertTrue(texts(a, challengerId).contains("第 8 轮 · 1:02:03.456"), "The new subtitle");
+            // A has stood two blocks in front of the podium, looking at it, since the challenger was crowned.
+            test.assertFalse(PodiumPackets.turned(a.client, model.getId()) || PodiumPackets.turned(a.client, championModel),
+                    "The champion's head never turns toward a viewer");
+            test.assertTrue(PodiumPackets.glowing(a.client, model.getId()), "The new champion glows");
+            test.assertValueEqual(PodiumPackets.teamColor(a.client, model.getUUID()), Optional.of(net.minecraft.world.scores.TeamColor.GOLD),
+                    "The new champion in gold");
+            test.assertTrue(PodiumPackets.teams(a.client, championUuid).stream().allMatch(team -> PodiumPackets.removed(a.client, team)),
+                    "The old model's gold team is taken back with it");
             championModel = model.getId();
             deskAnswers = dev.hardrush.record.DeskScreens.answers(a.client.packets());
             var router = LobbyInteractions.get(server).orElseThrow();
