@@ -6,6 +6,7 @@ import dev.hardrush.core.lobby.plan.PublishBlockers;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.notice.ItemText;
 import dev.hardrush.notice.Notices;
+import dev.hardrush.permission.HardRushPermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -19,13 +20,16 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.BlockItemStateProperties;
 
 /**
- * The builder's checklist (design 9): a written book in hotbar slot 7 whose name says how many problems still block
- * publishing and whose description names them. Right-clicking it re-checks the draft, puts the marker items and
- * blocks that fix the missing functions into the hotbar (the rest into the backpack), and lists every problem in chat.
- * The toolbox's checklist page keeps the per-problem teleports.
+ * The builder's checklist (design 9): the {@link PublishBook} in hotbar slot 7 while something blocks publishing, a
+ * written book whose name says how many problems still block publishing and whose description names them.
+ * Right-clicking it re-checks the draft, puts the marker items and blocks that fix the missing functions into the
+ * hotbar (the rest into the backpack), and lists every problem in chat; while the draft publishes it tells the
+ * progress instead. Once nothing blocks publishing, a workshop administrator's book turns into the book and quill they
+ * sign to publish. The toolbox's checklist page keeps the per-problem teleports.
  */
 final class Checklist {
     static final String USAGE = "右键：补齐缺项用的标记放进快捷栏，并列出所有问题";
+    static final String NEARBY = "只统计附近已加载区域里的标记";
     /** Problems named in the item's description before "and N more"; chat lines of problems, missing functions folded into one. */
     static final int SHOWN_IN_LORE = 6, SHOWN_IN_CHAT = 6;
     /** Hotbar slots tools may take: every one left of the kept tools. */
@@ -33,35 +37,22 @@ final class Checklist {
 
     private Checklist() {}
 
-    /** The checklist for the draft's latest check; {@code result} is null before the first one. */
-    static ItemStack item(WorkshopChecks.Result result) {
-        String name;
-        var lore = new ArrayList<String>();
-        lore.add(USAGE);
-        if (result == null) name = "验收清单（检查中…）";
-        else {
-            var blocking = result.blocking();
-            name = blocking.isEmpty() ? "验收清单：可以发布" : "验收清单：还有 " + blocking.size() + " 项挡着发布";
-            var labels = blocking.stream().map(PublishBlockers::label).distinct().toList();
-            for (int i = 0; i < Math.min(SHOWN_IN_LORE, labels.size()); i++) lore.add("· " + labels.get(i));
-            if (labels.size() > SHOWN_IN_LORE) lore.add("· …还有 " + (labels.size() - SHOWN_IN_LORE) + " 种");
-            if (result.warnings() > 0) lore.add("另有 " + result.warnings() + " 条提醒，不影响发布");
-        }
-        lore.add("只统计附近已加载区域里的标记");
-        return Toolkit.tool(new ItemStack(Items.WRITTEN_BOOK), Toolkit.CHECKLIST, name, lore);
-    }
-
     /** Right-clicked: check now, hand out the tools for what is missing, and list every problem. */
     static void use(Workshop workshop, ServerPlayer player) {
         player.inventoryMenu.sendAllDataToRemote();
         var draft = workshop.buildingIn(player).orElse(null);
         var level = draft == null ? null : workshop.level(draft.id()).orElse(null);
         if (level == null) return;
+        var job = workshop.publishJob(draft.id()).filter(j -> !j.finished()).orElse(null);
+        if (job != null) {
+            Notices.hint(player, Notices.key(draft.name()) + " 发布中：" + Notices.plain(job.progress()) + " · 完成后聊天栏会通知");
+            return;
+        }
         var result = workshop.checks().check(workshop, draft, level);
         var blocking = result.blocking();
         if (blocking.isEmpty()) {
             Notices.hint(player, "附近没有挡着发布的问题" + (result.warnings() > 0 ? " · " + result.warnings() + " 条提醒在工具箱的验收清单里" : "")
-                    + " · 正式发布时会检查整个范围");
+                    + (HardRushPermissions.isWorkshopAdmin(player) ? " · 快捷栏第 7 格的书与笔签名即发布" : " · 请工坊管理员签名发布"));
             return;
         }
         var tools = tools(PublishBlockers.needs(blocking, result::count));

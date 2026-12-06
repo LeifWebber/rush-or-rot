@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * How a lobby pack presents itself in the menus: an item as its icon, whether that icon shimmers, and a one-line
+ * How a lobby pack presents itself in the menus: an item as its icon, whether that icon shimmers, and a
  * description. All optional; {@link #NONE} is what a pack without them shows.
  *
  * @param icon        a namespaced item id ({@code minecraft:cherry_sapling}); null for the default icon. An id the
@@ -15,8 +15,8 @@ import java.util.regex.Pattern;
  */
 public record PackLook(String icon, boolean glint, String description) {
     public static final PackLook NONE = new PackLook(null, false, null);
-    /** What a vanilla anvil lets a player type in one go. */
-    public static final int MAX_DESCRIPTION = 50;
+    /** In code points. Written in the publish book, at most 1000 characters. */
+    public static final int MAX_DESCRIPTION = 1000;
     public static final Pattern ICON = Pattern.compile("[a-z0-9_.-]{1,64}:[a-z0-9_./-]{1,128}");
 
     public PackLook {

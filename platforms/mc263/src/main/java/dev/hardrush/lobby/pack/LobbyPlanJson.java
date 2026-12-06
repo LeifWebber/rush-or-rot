@@ -108,7 +108,7 @@ public final class LobbyPlanJson {
                 item = optionalString(icon, "item");
                 glint = icon.has("glint") && bool(icon.get("glint"), "icon.glint");
             }
-            return new PackLook(item, glint, optionalString(json, "description"));
+            return new PackLook(item, glint, description(json));
         } catch (Malformed | RuntimeException e) {
             throw broken(e);
         }
@@ -128,6 +128,19 @@ public final class LobbyPlanJson {
         } catch (Malformed | RuntimeException e) {
             throw broken(e);
         }
+    }
+
+    /**
+     * The optional {@code description}; absent or null is none. Its own cap is wider than {@link #MAX_STRING}: anything this
+     * reads is still within twice {@link PackLook#MAX_DESCRIPTION} chars, and {@link PackLook#problems} judges the code points.
+     */
+    private static String description(JsonObject json) throws Malformed {
+        if (!json.has("description") || json.get("description").isJsonNull()) return null;
+        var element = json.get("description");
+        if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) throw new Malformed("description 应当是字符串");
+        var s = element.getAsString();
+        if (s.length() > 2 * PackLook.MAX_DESCRIPTION) throw new Malformed("description 太长");
+        return s;
     }
 
     /** The plan of an already accepted manifest; {@code bounds} lives in the header, not in {@code plan}. */

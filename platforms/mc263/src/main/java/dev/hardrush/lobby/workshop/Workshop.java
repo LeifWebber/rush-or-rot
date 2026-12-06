@@ -1,7 +1,12 @@
 package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.HardRushProperties;
+import dev.hardrush.core.lobby.workshop.DraftCredits;
+import dev.hardrush.core.lobby.workshop.PublishBookText;
+import dev.hardrush.dialog.DialogClicks;
 import dev.hardrush.lobby.ButtonMenu;
+import dev.hardrush.lobby.pack.BundledPacks;
+import dev.hardrush.lobby.pack.LobbyAdmin;
 import dev.hardrush.lobby.pack.LobbyInstall;
 import dev.hardrush.lobby.pack.LobbyStorage;
 import dev.hardrush.notice.Notices;
@@ -18,6 +23,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -26,8 +32,14 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import net.minecraft.ChatFormatting;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -59,12 +71,16 @@ public final class Workshop {
     /** Why a greyed button or a refused action is not for this player. */
     static final String NEEDS_BUILDER = "需要建设者权限", NEEDS_ADMIN = "需要工坊管理员权限";
 
-    /** How a new draft starts (design 11.1, 19). */
+    /**
+     * How a new draft starts (design 11.1, 19). A draft from a pack it may continue (any pack the mod does not ship)
+     * is either a revision of it ({@code newLobby} false: its next version, crediting its authors first) or a new
+     * lobby built on it ({@code newLobby} true: a new id from v1); the draft page can still switch.
+     */
     public sealed interface Seed {
-        record CurrentLobby() implements Seed {}
+        record CurrentLobby(boolean newLobby) implements Seed {}
         record Blank() implements Seed {}
         /** A {@code .hrlobby} in the pack library, by file name. */
-        record Pack(String fileName) implements Seed {}
+        record Pack(String fileName, boolean newLobby) implements Seed {}
         /** An entry of {@code hardrush/workshop/import}, by name: a save or a building file (workshop administrators). */
         record Import(String name) implements Seed {}
     }
@@ -103,6 +119,8 @@ public final class Workshop {
     private final Map<String, UUID> pasters = new HashMap<>();
     /** Builders without their toolbox or checklist, and for how many ticks. */
     private final Map<Toolkit.Missing, Integer> missingTools = new HashMap<>();
+    /** What each workshop administrator's publish book showed when they last opened it ({@link #openedPublishBook}). */
+    private final Map<UUID, BookOpening> bookOpenings = new HashMap<>();
 
     private Workshop(MinecraftServer server, PlayerProfiles profiles) {
         this.server = server;
@@ -217,8 +235,9 @@ public final class Workshop {
     }
     /** Test seam: the pack file the draft's publish job wrote, once it has. */
     public Optional<java.nio.file.Path> publishedFile(String id) { return Optional.ofNullable(publishes.get(id)).map(PublishJob::written); }
-    /** Test seam: the file name the draft's publish job expects to write, as its confirm page shows it. */
-    public Optional<String> publishTarget(String id) { return Optional.ofNullable(publishes.get(id)).map(PublishJob::expectedFileName); }
+    /** The file the draft's next publish writes; empty when it makes up a new id from the name (see {@link PublishJob#nextFileName}). */
+    public Optional<String> nextPublishFile(String id) { return Optional.ofNullable(drafts.get(id)).map(d -> PublishJob.nextFileName(d, packs())); }
+    private java.nio.file.Path packs() { return LobbyStorage.forWorld(server.getWorldPath(LevelResource.ROOT)).packs(); }
     /** The draft's dimension while it is loaded. */
     public Optional<ServerLevel> level(String id) {
         var o = open.get(id);
@@ -252,8 +271,9 @@ public final class Workshop {
     // ---- Actions -------------------------------------------------------------------------------------------------
 
     public boolean openMenu(ServerPlayer player) {
-        // The first look at an empty workshop starts the default draft from the lobby everybody knows (design 11.1).
-        if (loaded() && drafts.isEmpty() && HardRushPermissions.isWorkshopBuilder(player)) create(player, new Seed.CurrentLobby());
+        // The first look at an empty workshop starts the default draft from the lobby everybody knows (design 11.1),
+        // as its next version: usually the mod's own camp, which always starts a lobby of its own.
+        if (loaded() && drafts.isEmpty() && HardRushPermissions.isWorkshopBuilder(player)) create(player, new Seed.CurrentLobby(false));
         return WorkshopMenu.open(this, player);
     }
 
@@ -268,17 +288,21 @@ public final class Workshop {
         // The pack the draft continues; a library pack's is read with it, in tickImports.
         String packId = null;
         int packVersion = 0;
+        List<String> packAuthors = List.of();
+        boolean newLobby = false;
         switch (seed) {
-            case Seed.CurrentLobby ignored -> {
+            case Seed.CurrentLobby current -> {
                 var lobby = LobbyWorld.open(server);
                 var installed = lobby.installation().orElse(null);
                 if (installed == null) return Optional.of("大厅还没准备好");
                 var copy = LobbyStorage.forWorld(server.getWorldPath(LevelResource.ROOT)).installed(installed.seq());
                 name = installed.pack().name();
                 source = "当前大厅 " + installed.pack().name() + " v" + installed.pack().version();
-                if (!dev.hardrush.lobby.pack.BundledPacks.ships(installed.pack().id())) {
+                if (!BundledPacks.ships(installed.pack().id())) {
                     packId = installed.pack().id();
                     packVersion = installed.pack().version();
+                    packAuthors = installed.pack().authors();
+                    newLobby = current.newLobby();
                 }
                 loader = DraftImport.pack(LobbyInstall.Source.file(copy), HardRushProperties.lobbyMaxSize());
             }
@@ -296,6 +320,7 @@ public final class Workshop {
                         .filter(p -> p.installable()).findFirst().flatMap(p -> p.manifest()).map(m -> m.name())
                         .orElse(displayName(pack.fileName().substring(0, pack.fileName().length() - dev.hardrush.core.lobby.plan.PackManifest.EXTENSION.length())));
                 source = "包库 " + pack.fileName();
+                newLobby = pack.newLobby();
                 loader = DraftImport.pack(LobbyInstall.Source.file(file), HardRushProperties.lobbyMaxSize());
             }
             case Seed.Import imported -> {
@@ -311,7 +336,8 @@ public final class Workshop {
             }
         }
         var draft = Draft.create(id, name, source, HardRushProperties.lobbyMaxSize());
-        if (packId != null) draft = draft.withPack(packId, packVersion);
+        // A library pack is only known once read: until then the draft carries the choice alone (tickImports).
+        draft = packId != null ? continuing(draft, packId, packVersion, packAuthors, newLobby) : draft.withNewLobby(newLobby);
         drafts.put(id, draft);
         importers.put(id, actor.getUUID());
         persist(draft);
@@ -337,7 +363,7 @@ public final class Workshop {
         var level = openLevel(draft);
         if (level == null) return Optional.of("草稿正在保存，稍后再试");
         if (!profiles.startBuilding(player, level, entryPoint(draft))) return Optional.of("现在不能进入工坊");
-        Toolkit.give(player, checks.checklist(id));
+        Toolkit.give(player, checks.publishBook(this, id, player));
         var updated = draft.withParticipant(player.getUUID(), player.getScoreboardName());
         if (updated != draft) { drafts.put(id, updated); persist(updated); }
         LOGGER.info("{} 进入草稿 {}", player.getScoreboardName(), id);
@@ -347,6 +373,7 @@ public final class Workshop {
     /** Sends a builder back to the lobby; {@code reason} is told to them when not null. */
     public void leave(ServerPlayer player, String reason) {
         missingTools.keySet().removeIf(key -> key.player().equals(player.getUUID()));
+        bookOpenings.remove(player.getUUID());
         if (!profiles.stopBuilding(player)) return;
         if (reason != null) Notices.personal(player, reason);
     }
@@ -391,11 +418,6 @@ public final class Workshop {
     /** Turns the shimmer of the draft's icon on or off. */
     public Optional<String> toggleGlint(ServerPlayer actor, String id) {
         return changeLook(actor, id, look -> look.withGlint(!look.glint()), "切换图标光效");
-    }
-
-    /** Sets the one-line description the draft publishes with; blank clears it. */
-    public Optional<String> describe(ServerPlayer actor, String id, String description) {
-        return changeLook(actor, id, look -> look.withDescription(description), "简介改为「" + description.strip() + "」");
     }
 
     private Optional<String> changeLook(ServerPlayer actor, String id, java.util.function.UnaryOperator<dev.hardrush.core.lobby.plan.PackLook> change, String what) {
@@ -522,58 +544,160 @@ public final class Workshop {
      */
     private boolean publishing(String id) {
         var job = publishes.get(id);
-        return job != null && job.stage() != PublishJob.Stage.DONE && job.stage() != PublishJob.Stage.FAILED;
+        return job != null && !job.finished();
     }
 
-    /** Starts publishing a draft (workshop administrators); returns why it cannot. */
-    public Optional<String> publish(ServerPlayer actor, String id) {
+    /**
+     * Starts publishing a draft as it is now (workshop administrators); returns why it cannot. The job stays, finished
+     * or failed, until the next publish of the draft or its deletion: the draft page shows the last outcome.
+     */
+    public Optional<String> publish(ServerPlayer actor, String id) { return publish(actor, id, null); }
+
+    /**
+     * Starts publishing a draft under {@code newName} (null or blank keeps its name), as {@link #publish(ServerPlayer, String)}.
+     * The draft is renamed only once nothing refuses the publish: a refused publish changes nothing.
+     */
+    public Optional<String> publish(ServerPlayer actor, String id, String newName) {
         if (!HardRushPermissions.isWorkshopAdmin(actor)) return Optional.of(NEEDS_ADMIN);
         var draft = drafts.get(id);
         if (draft == null) return Optional.of("草稿不存在了");
         if (draft.state() != Draft.State.READY) return Optional.of("草稿还在导入，稍等片刻");
-        var running = publishes.get(id);
+        var last = publishes.get(id);
         if (publishing(id)) return Optional.of("这个草稿正在发布");
         if (pastes.containsKey(id)) return Optional.of("草稿正在贴入建筑，完成后再发布");
+        var name = newName == null ? "" : newName.strip();
+        var named = draft;
+        if (!name.isEmpty() && !name.equals(draft.name())) {
+            try { named = draft.withName(name); }
+            catch (IllegalArgumentException invalid) { return Optional.of(invalid.getMessage()); }
+        }
         var level = openLevel(draft);
         if (level == null) return Optional.of("草稿正在保存，稍后再试");
-        if (running != null) StatusBars.hideEverywhere(server, running.bar);
-        publishes.put(id, new PublishJob(draft, actor.getUUID(), level, HardRushProperties.lobbyMaxSize(),
-                LobbyStorage.forWorld(server.getWorldPath(LevelResource.ROOT)).packs()));
+        if (named != draft) {
+            drafts.put(id, named);
+            persist(named);
+            LOGGER.info("{} 把草稿 {} 从「{}」改名为「{}」", actor.getScoreboardName(), id, draft.name(), name);
+        }
+        if (last != null) StatusBars.hideEverywhere(server, last.bar);
+        publishes.put(id, new PublishJob(named, actor.getUUID(), level, HardRushProperties.lobbyMaxSize(), packs(), io));
         LOGGER.info("{} 开始发布草稿 {}", actor.getScoreboardName(), id);
         return Optional.empty();
     }
 
-    /** The publisher strikes a participant from the authors, or puts them back. */
-    public void toggleAuthor(ServerPlayer actor, String id, UUID participant) {
-        var job = publishes.get(id);
-        if (job == null || job.stage() != PublishJob.Stage.CONFIRM || !HardRushPermissions.isWorkshopAdmin(actor)) return;
-        if (!job.excluded.remove(participant)) job.excluded.add(participant);
+    /**
+     * What a publish book showed its holder when they opened it: the credits and description as an unchanged book
+     * reads back ({@link #shown}), and who had taken part in the draft then.
+     */
+    private record BookOpening(String draftId, List<String> authors, Set<UUID> participants, String description) {}
+
+    /**
+     * {@code player} right-clicked the publish book as a book and quill, so their client opens it now: what it shows
+     * is remembered until they open it again or leave the draft, for {@link #editPublishBook} to tell what they
+     * changed. Server thread.
+     */
+    public void openedPublishBook(ServerPlayer player) {
+        var draft = buildingIn(player).orElse(null);
+        if (draft == null || !HardRushPermissions.isWorkshopAdmin(player)) { bookOpenings.remove(player.getUUID()); return; }
+        var shown = shown(draft);
+        bookOpenings.put(player.getUUID(), new BookOpening(draft.id(), shown.authors(), Set.copyOf(participantIds(draft)), shown.description()));
     }
 
-    /** The publisher switches between continuing the draft's pack and publishing it as a new lobby. */
-    public void togglePublishAsNew(ServerPlayer actor, String id) {
-        var job = publishes.get(id);
-        if (job == null || !HardRushPermissions.isWorkshopAdmin(actor)) return;
-        job.toggleAsNew();
+    /** The credits and description of {@code draft}'s publish book as reading it back unchanged gives them. */
+    private static PublishBookText.Parsed shown(Draft draft) {
+        return PublishBookText.parse(PublishBookText.pages("", draft.authors(), draft.look().description()));
     }
 
-    /** Writes the pack once the publisher confirmed the authors. */
-    public Optional<String> confirmPublish(ServerPlayer actor, String id) {
+    private static List<UUID> participantIds(Draft draft) { return draft.participants().stream().map(Draft.Participant::id).toList(); }
+
+    /**
+     * A workshop administrator closed the publish book of the draft they build in without signing: the credits and
+     * the description pages are read ({@link PublishBookText#parse}; page 1 is the server's own explanation), and only
+     * what the player changed since opening the book ({@link #openedPublishBook}) is saved, so two administrators
+     * editing at once do not undo each other, and credits edited from a book opened before somebody first joined still
+     * add them. Without a record of the opening, the draft as it is now is what was shown. Saved for the next publish
+     * even while one runs. Anybody else's book changes nothing. Server thread.
+     */
+    public void editPublishBook(ServerPlayer player, List<String> pages) {
+        var draft = buildingIn(player).orElse(null);
+        if (draft == null || !HardRushPermissions.isWorkshopAdmin(player)) return;
+        var parsed = PublishBookText.parse(pages);
+        var opening = bookOpenings.get(player.getUUID());
+        if (opening == null || !opening.draftId().equals(draft.id())) {
+            var shown = shown(draft);
+            opening = new BookOpening(draft.id(), shown.authors(), Set.copyOf(participantIds(draft)), shown.description());
+        }
+        var updated = draft;
+        if (!parsed.authors().equals(opening.authors())) updated = updated.withCredits(DraftCredits.edited(parsed.authors(), opening.participants()));
+        if (!Objects.equals(parsed.description(), opening.description())) updated = updated.withLook(updated.look().withDescription(parsed.description()));
+        if (!updated.equals(draft)) {
+            drafts.put(draft.id(), updated);
+            persist(updated);
+        }
+        if (!parsed.notes().isEmpty()) Notices.personal(player, "发布书已保存 · " + String.join("；", parsed.notes()));
+    }
+
+    /**
+     * A workshop administrator signed the publish book of the draft they build in: the pages are saved as by
+     * {@link #editPublishBook}, the title names the lobby ({@link PublishBookText#signedName}) and publishing starts.
+     * Returns why it does not; the caller tells the player. A refused signature keeps the pages but not the title.
+     * Server thread.
+     */
+    public Optional<String> signPublishBook(ServerPlayer player, String title, List<String> pages) {
+        editPublishBook(player, pages);
+        var draft = buildingIn(player).orElse(null);
+        if (draft == null) return Optional.of("只能在工坊里签名发布");
+        if (!HardRushPermissions.isWorkshopAdmin(player)) return Optional.of(NEEDS_ADMIN);
+        var result = checks.result(draft.id()).orElse(null);
+        if (result == null) return Optional.of("还在检查，稍等再签名");
+        if (!result.blocking().isEmpty()) return Optional.of("还有 " + result.blocking().size() + " 项问题挡着发布，先按验收清单处理");
+        return publish(player, draft.id(), PublishBookText.signedName(title, draft.name()));
+    }
+
+    /**
+     * Whether the draft's next publish starts a new lobby (a new id from v1) instead of continuing its pack (workshop
+     * administrators); returns why it cannot.
+     */
+    public Optional<String> setNewLobby(ServerPlayer actor, String id, boolean newLobby) {
         if (!HardRushPermissions.isWorkshopAdmin(actor)) return Optional.of(NEEDS_ADMIN);
-        var job = publishes.get(id);
         var draft = drafts.get(id);
-        if (job == null || draft == null || job.stage() != PublishJob.Stage.CONFIRM) return Optional.of("没有等待确认的发布");
-        job.confirm(draft, io);
+        if (draft == null) return Optional.of("草稿不存在了");
+        if (draft.packId() == null) return Optional.of("这份草稿还没有可以沿用的大厅包");
+        if (publishing(id)) return Optional.of(PUBLISHING);
+        if (draft.newLobby() == newLobby) return Optional.empty();
+        var updated = draft.withNewLobby(newLobby);
+        drafts.put(id, updated);
+        persist(updated);
         return Optional.empty();
     }
 
-    /** Drops a finished, failed or unconfirmed publish job. */
-    public void dismissPublish(String id) {
-        var job = publishes.get(id);
-        if (job == null || job.stage() == PublishJob.Stage.WRITING) return;
-        publishes.remove(id);
-        job.cancel();
-        StatusBars.hideEverywhere(server, job.bar);
+    /** Clicking "现在安装" after a publish: payload is the library file name. A click is a request, so all is checked again. */
+    private static void installClicked(ServerPlayer player, String ignored, Optional<Tag> payload) {
+        var file = payload.flatMap(Tag::asString).orElse(null);
+        if (file == null) return;
+        if (!HardRushPermissions.isWorkshopAdmin(player)) { Notices.refuse(player, NEEDS_ADMIN); return; }
+        var workshop = SERVICES.get(player.level().getServer());
+        if (workshop == null) { Notices.refuse(player, "工坊只在比赛模式下开放"); return; }
+        if (!workshop.libraryPacks().contains(file)) { Notices.refuse(player, "大厅包已经不在包库里了"); return; }
+        var result = LobbyAdmin.install(workshop.server, workshop.packs().resolve(file), player);
+        if (result.accepted()) Notices.hint(player, result.message()); else Notices.refuse(player, result.message());
+    }
+    private static final String INSTALL_CLICK = "workshop_install";
+    static { DialogClicks.registerWithPayload(INSTALL_CLICK, Workshop::installClicked); }
+
+    /** A clickable "现在安装" for {@code file} in the pack library. */
+    private static Component installLink(String file) {
+        return Component.literal("[现在安装]").withStyle(style -> style.withColor(ChatFormatting.GOLD).withBold(true).withItalic(false)
+                .withClickEvent(new ClickEvent.Custom(DialogClicks.id(INSTALL_CLICK, "pack"), Optional.of(StringTag.valueOf(file))))
+                .withHoverEvent(new HoverEvent.ShowText(Component.literal("换成这个大厅；本轮回到准备阶段时切换"))));
+    }
+
+    /**
+     * {@code draft} continuing the pack {@code packId} at {@code version}: as its next version, crediting the pack's
+     * authors before the draft's builders, or as a new lobby built on it.
+     */
+    private static Draft continuing(Draft draft, String packId, int version, List<String> authors, boolean newLobby) {
+        var updated = draft.withPack(packId, version).withNewLobby(newLobby);
+        return newLobby ? updated : updated.withCredits(DraftCredits.seeded(authors));
     }
 
     /** The light check found the draft's first central landing: builders arrive there from now on. */
@@ -650,44 +774,40 @@ public final class Workshop {
         for (var entry : List.copyOf(publishes.entrySet())) {
             var id = entry.getKey();
             var job = entry.getValue();
-            var before = job.stage();
+            // A finished job stays for the draft page; there is nothing left to tick or show on the bar.
+            if (job.finished()) continue;
             try { job.tick(); }
             catch (RuntimeException error) {
                 LOGGER.error("草稿 {} 发布出错", id, error);
                 job.cancel();
             }
-            var stage = job.stage();
             var publisher = server.getPlayerList().getPlayer(job.publisher);
-            boolean running = stage != PublishJob.Stage.DONE && stage != PublishJob.Stage.FAILED;
-            job.bar.setName(net.minecraft.network.chat.Component.literal("发布「" + draft(id).map(Draft::name).orElse(id) + "」· " + job.progress()));
-            job.bar.setProgress(job.fraction());
-            if (publisher != null) {
-                if (running) StatusBars.show(publisher, StatusBars.Slot.PERSONAL, job.bar);
-                else StatusBars.hide(publisher, StatusBars.Slot.PERSONAL);
+            var name = draft(id).map(Draft::name).orElse(id);
+            if (!job.finished()) {
+                job.bar.setName(Component.literal("发布「" + name + "」· " + job.progress()));
+                job.bar.setProgress(job.fraction());
+                if (publisher != null) StatusBars.show(publisher, StatusBars.Slot.PERSONAL, job.bar);
+                continue;
             }
-            if (stage == before) continue;
-            var name = Notices.key(draft(id).map(Draft::name).orElse(id));
-            switch (stage) {
-                case CONFIRM -> {
-                    if (publisher != null) Notices.personal(publisher, "草稿 " + name + " 已打包好 · 在「大厅工坊」的草稿页确认作者后写入"
-                            + (job.warnings().isEmpty() ? "" : "\n提醒：\n· " + String.join("\n· ", PublishJob.shown(job.warnings()))));
+            StatusBars.hideEverywhere(server, job.bar);
+            if (job.stage() == PublishJob.Stage.DONE) {
+                var published = job.published();
+                var file = published.file().getFileName().toString();
+                // The draft continues what it was just published as, a new lobby's id included.
+                draft(id).ifPresent(d -> {
+                    var updated = d.withPack(published.packId(), published.version());
+                    drafts.put(id, updated);
+                    persist(updated);
+                });
+                LOGGER.info("草稿 {} 已发布为 {}", id, file);
+                if (publisher != null) {
+                    var message = Notices.format("草稿 " + Notices.key(name) + " 已发布为 " + Notices.key(file) + " ").copy().append(installLink(file));
+                    if (!job.warnings().isEmpty())
+                        message.append(Notices.format("\n提醒（不影响发布）：\n· " + String.join("\n· ", PublishJob.shown(job.warnings()))));
+                    publisher.sendSystemMessage(message);
                 }
-                case DONE -> {
-                    var published = job.published();
-                    var file = published.file().getFileName().toString();
-                    // The draft continues what it was just published as, a new lobby's id included.
-                    draft(id).ifPresent(d -> {
-                        var updated = d.withPack(published.packId(), published.version());
-                        drafts.put(id, updated);
-                        persist(updated);
-                    });
-                    LOGGER.info("草稿 {} 已发布为 {}", id, file);
-                    if (publisher != null) Notices.personal(publisher, "草稿 " + name + " 已发布为 " + Notices.key(file) + " · 草稿页可以「现在安装」");
-                }
-                case FAILED -> {
-                    if (publisher != null) Notices.personal(publisher, "草稿 " + name + " 没能发布：\n· " + String.join("\n· ", PublishJob.shown(job.errors())));
-                }
-                default -> { }
+            } else if (publisher != null) {
+                Notices.personal(publisher, "草稿 " + Notices.key(name) + " 没能发布：\n· " + String.join("\n· ", PublishJob.shown(job.errors())));
             }
         }
     }
@@ -719,11 +839,15 @@ public final class Workshop {
                 }
             }
             if (content.entry() != null) ready = ready.withEntry(content.entry());
-            // A draft from a pack continues it: the next publish is that pack's next version. A pack the mod ships
-            // keeps its id to the mod; a draft from it starts a lobby of its own.
+            // A draft from a pack continues it, as its next version or as a new lobby built on it, as chosen when the
+            // draft was made: the current lobby's was set then, a library pack's is only known now. A pack the mod
+            // ships keeps its id to the mod; a draft from it starts a lobby of its own. The draft is still IMPORTING
+            // here, so nobody has entered it or opened its book yet: nothing set meanwhile is overwritten.
             var pack = content.manifest();
-            if (pack != null && ready.packId() == null && !dev.hardrush.lobby.pack.BundledPacks.ships(pack.id()))
-                ready = ready.withPack(pack.id(), pack.version());
+            if (pack != null && ready.packId() == null) {
+                ready = BundledPacks.ships(pack.id()) ? ready.withNewLobby(false)
+                        : continuing(ready, pack.id(), pack.version(), pack.authors(), ready.newLobby());
+            }
             // Its icon and description come along too, unless a builder already chose them while it was importing.
             if (pack != null && ready.look().equals(dev.hardrush.core.lobby.plan.PackLook.NONE)) {
                 try { ready = ready.withLook(pack.look()); }
@@ -753,7 +877,7 @@ public final class Workshop {
             publish.cancel();
             StatusBars.hideEverywhere(server, publish.bar);
             var publisher = server.getPlayerList().getPlayer(publish.publisher);
-            if (publisher != null && publish.stage() != PublishJob.Stage.DONE) Notices.personal(publisher, "草稿已被删除，发布已取消");
+            if (publisher != null && !publish.finished()) Notices.personal(publisher, "草稿已被删除，发布已取消");
         }
         checks.forget(server, id);
         var o = open.remove(id);
@@ -768,6 +892,11 @@ public final class Workshop {
     }
 
     private void tickBuilders() {
+        // A book opened elsewhere, or by somebody gone, says nothing about the next edit.
+        bookOpenings.entrySet().removeIf(entry -> {
+            var player = server.getPlayerList().getPlayer(entry.getKey());
+            return player == null || buildingIn(player).filter(d -> d.id().equals(entry.getValue().draftId())).isEmpty();
+        });
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
             var key = profiles.buildingLevel(player).orElse(null);
             if (key == null) continue;
@@ -776,7 +905,7 @@ public final class Workshop {
                 leave(player, reason.get() + " · 已回到营地");
                 continue;
             }
-            if (PlayerProfiles.building(player)) Toolkit.keep(player, missingTools, checks.checklist(draftId(key).orElse("")));
+            if (PlayerProfiles.building(player)) Toolkit.keep(player, missingTools, checks.publishBook(this, draftId(key).orElse(""), player));
             // Nobody dies in a workshop; a fall into the void ends back at the entry.
             if (player.level().dimension().equals(key) && player.getY() < player.level().getMinY() - VOID_MARGIN) {
                 var draft = buildingIn(player).orElse(null);
