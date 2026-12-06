@@ -142,14 +142,16 @@ public final class CampHonourDisplay {
             scoreboard.addPlayerToTeam(member, created);
             return created;
         });
-        if (look != null) {
-            team.setPlayerPrefix(look.prefix());
-            team.setPlayerSuffix(look.suffix());
-            team.setColor(look.color());
-            team.setNameTagVisibility(look.nameTags());
-            team.setCollisionRule(look.collision());
-        }
+        if (look != null) dress(team, look);
         return team;
+    }
+
+    private static void dress(PlayerTeam team, Look look) {
+        team.setPlayerPrefix(look.prefix());
+        team.setPlayerSuffix(look.suffix());
+        team.setColor(look.color());
+        team.setNameTagVisibility(look.nameTags());
+        team.setCollisionRule(look.collision());
     }
 
     /** Sends one viewer what changed since it was last told. */
@@ -227,6 +229,27 @@ public final class CampHonourDisplay {
             ((ServerLevel) player.level()).sendParticles(ParticleTypes.ELECTRIC_SPARK,
                     position.x, position.y + 0.1, position.z, 3, 0.25, 0.05, 0.25, 0.02);
         }
+    }
+
+    /**
+     * The team packets that bring a client that has only the server's own teams to what {@code observer}'s client is
+     * shown of the honours right now: each name it sees in an honour team, in that team, with the look it was last sent.
+     * Empty for anyone who is no camp viewer. The server's own team packets lose these names for this observer
+     * ({@link #rewrite}), so these name no one twice. Server thread; it only reads, and sends nothing.
+     */
+    public static List<Packet<?>> restatement(ServerPlayer observer) {
+        var viewer = VIEWERS.get(observer.connection);
+        if (viewer == null || viewer.shown.isEmpty()) return List.of();
+        // Built apart from the live teams, which carry whichever look was last sent to anyone.
+        var scoreboard = new Scoreboard();
+        var packets = new ArrayList<Packet<?>>(viewer.shown.size());
+        for (var entry : viewer.shown.entrySet()) {
+            var team = scoreboard.addPlayerTeam(TEAM_PREFIX + entry.getKey());
+            scoreboard.addPlayerToTeam(entry.getKey(), team);
+            dress(team, entry.getValue());
+            packets.add(ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(team, true));
+        }
+        return packets;
     }
 
     /** The player's connection closed: forget what its client was told. */
