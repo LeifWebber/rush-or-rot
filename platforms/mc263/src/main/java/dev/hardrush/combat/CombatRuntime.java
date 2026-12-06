@@ -224,6 +224,17 @@ public final class CombatRuntime {
         return push(level, dev.hardrush.monster.MonsterLegacy.standing(level.getServer(), resolve(level, source)),
                 parent == null ? null : parent.batchId);
     }
+    /**
+     * A living {@code victim} removed outright, never reaching hurt (vanilla {@code /kill}): observed as one lethal
+     * generic-kill hit before the body leaves, so the round can still verify it, inside a batch of its own that closes
+     * with the returned scope, after the removal. The command names no attacker, so nobody is credited.
+     */
+    public static Scope killedOutright(ServerLevel level, net.minecraft.world.entity.LivingEntity victim) {
+        var source = level.damageSources().genericKill();
+        var scope = damage(level, source);
+        observed(level, victim, source, Math.max(0, victim.getHealth()), true);
+        return scope;
+    }
     private static Scope push(ServerLevel level, Optional<CombatOrigin> origin, UUID batch) {
         var round = round(level);
         if (round.isEmpty()) return () -> {};

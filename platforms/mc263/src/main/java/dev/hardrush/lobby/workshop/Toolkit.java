@@ -395,8 +395,11 @@ public final class Toolkit {
             }
             case MarkerTags.Ok ok -> {
                 var spec = ok.spec();
-                lines.add(Notices.key(MarkerStands.name(spec)) + " 绑定形态：" + MarkerTags.bindingName(spec.binding())
-                        + " · 位置 " + at.getX() + " " + at.getY() + " " + at.getZ());
+                // A spot to stand may sit between blocks; its exact coordinates say which.
+                var where = MarkerStands.standing(spec.binding())
+                        ? coordinate(stand.getX()) + " " + coordinate(stand.getY()) + " " + coordinate(stand.getZ())
+                        : at.getX() + " " + at.getY() + " " + at.getZ();
+                lines.add(Notices.key(MarkerStands.name(spec)) + " 绑定形态：" + MarkerTags.bindingName(spec.binding()) + " · 位置 " + where);
                 switch (spec.binding()) {
                     case CLICK, BLOCK, TEXT, SEAT -> {
                         var target = MarkerStands.target(level, at);
@@ -427,6 +430,12 @@ public final class Toolkit {
                     lines.add((p.severity() == Severity.ERROR ? "问题：" : "提醒：") + p.message());
         }
         Notices.personal(player, String.join("\n", lines));
+    }
+
+    /** A coordinate to a tenth, without a trailing {@code .0}: {@code 10}, {@code 10.5}. */
+    static String coordinate(double v) {
+        double tenths = Math.round(v * 10) / 10.0;
+        return tenths == Math.rint(tenths) ? Long.toString((long) tenths) : Double.toString(tenths);
     }
 
     /** The marker bindings that name a block: {@link MarkerStands#target} resolves them to the block they bind. */
