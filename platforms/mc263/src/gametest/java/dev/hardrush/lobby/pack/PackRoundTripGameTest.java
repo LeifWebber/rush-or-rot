@@ -554,7 +554,8 @@ public final class PackRoundTripGameTest {
         MarkerStands.spawn(level, MarkerSpec.box(COURTYARD, 2, 3, 2), 4.5, STAND, 4.5, 0);
         MarkerStands.spawn(level, MarkerSpec.simple(LANDING_CENTRAL, Binding.POINT), 0.5, STAND, 0.5, 90);
         MarkerStands.spawn(level, MarkerSpec.simple(LANDING_MONSTER, Binding.POINT), 5.5, STAND, 5.5, 180);
-        MarkerStands.spawn(level, MarkerSpec.simple(DISPLAY_SLOT, Binding.POINT), -4.5, STAND, 4.5, 0);
+        // Beside the courtyard box, where a monster inside it can click the figure.
+        MarkerStands.spawn(level, MarkerSpec.simple(DISPLAY_SLOT, Binding.POINT), 7.5, STAND, 4.5, 0);
         MarkerStands.spawn(level, MarkerSpec.simple(RULES, Binding.CLICK), LECTERN.x() + .5, STAND + 1, LECTERN.z() + .5, 0);
         MarkerStands.spawn(level, MarkerSpec.simple(STATUS, Binding.TEXT), SIGN.x() + .5, STAND, SIGN.z() + .5, 0);
     }

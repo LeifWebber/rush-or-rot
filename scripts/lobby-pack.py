@@ -317,13 +317,14 @@ SAMPLE_ORIGIN = (100, 0, 200)
 
 
 def sample_building():
-    """A 21×2×21 stone yard, local cells: three wool patches for the zones, a fence row that only joins up through
+    """A 21×2×21 stone yard, local cells: two wool patches for the assembly and the altar (the courtyard is a box over
+    plain stone), a fence row that only joins up through
     update_shapes, lecterns and stone bricks to click, both vaults and a sign for the status text."""
     blocks = {}
     for x in range(21):
         for z in range(21):
             blocks[(x, 0, z)] = 'minecraft:stone'
-    for wool, (x0, z0) in (('lime', (2, 2)), ('red', (16, 2)), ('purple', (2, 16))):
+    for wool, (x0, z0) in (('lime', (2, 2)), ('purple', (2, 16))):
         for x in range(x0, x0 + 3):
             for z in range(z0, z0 + 3):
                 blocks[(x, 0, z)] = f'minecraft:{wool}_wool'
@@ -348,10 +349,11 @@ def sample_manifest():
 
     markers = [
         {'function': 'assembly', 'as': 'zone', 'shape': 'flood', 'at': at(3, 0, 3)},
-        {'function': 'courtyard', 'as': 'zone', 'shape': 'flood', 'at': at(17, 0, 3)},
         {'function': 'altar_pad', 'as': 'zone', 'shape': 'flood', 'at': at(3, 0, 17)},
+        # The courtyard: x 5..17, z 11..15, holding the display slots and the monster landing.
+        {'function': 'courtyard', 'as': 'zone', 'shape': 'box', 'at': at(11, 1, 13), 'box': [6, 2, 2]},
         {'function': 'landing_central', 'as': 'point', 'at': at(10, 1, 10), 'yaw': 180},
-        {'function': 'landing_monster', 'as': 'point', 'at': at(17, 1, 8)},
+        {'function': 'landing_monster', 'as': 'point', 'at': at(16, 1, 13)},
     ]
     # Ten display slots: the comfortable minimum, so the build has no capacity warning either.
     markers += [{'function': 'display_slot', 'as': 'point', 'at': at(x, 1, z)} for z in (12, 14) for x in range(6, 15, 2)]

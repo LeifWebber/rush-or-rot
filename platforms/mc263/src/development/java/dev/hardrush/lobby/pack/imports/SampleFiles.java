@@ -308,13 +308,13 @@ public final class SampleFiles {
     public static final Cell LOBBY_ORIGIN = new Cell(100, 0, 200);
 
     /**
-     * A 21×2×21 stone yard with everything a lobby needs to bind, local coordinates: three 3×3 wool patches for the
-     * zones, a loose fence row, both vaults, lecterns and stone bricks to click, a sign for the status text.
+     * A 21×2×21 stone yard with everything a lobby needs to bind, local coordinates: two 3×3 wool patches for the
+     * assembly and the altar (the courtyard is a box over plain stone), a loose fence row, both vaults, lecterns and stone bricks to click, a sign for the status text.
      */
     public static CompoundTag lobbyBuilding() {
         var states = new LinkedHashMap<Cell, String>();
         for (int x = 0; x < 21; x++) for (int z = 0; z < 21; z++) states.put(new Cell(x, 0, z), STONE);
-        for (var patch : List.of(Map.entry("lime", new Cell(2, 0, 2)), Map.entry("red", new Cell(16, 0, 2)), Map.entry("purple", new Cell(2, 0, 16))))
+        for (var patch : List.of(Map.entry("lime", new Cell(2, 0, 2)), Map.entry("purple", new Cell(2, 0, 16))))
             for (int x = 0; x < 3; x++) for (int z = 0; z < 3; z++)
                 states.put(patch.getValue().offset(x, 0, z), "minecraft:" + patch.getKey() + "_wool");
         for (int x = 6; x < 15; x++) states.put(new Cell(x, 1, 0), LOOSE_FENCE);
@@ -332,10 +332,12 @@ public final class SampleFiles {
      */
     public static String lobbyManifest(String environment) {
         var markers = new ArrayList<String>();
-        for (var zone : List.of(Map.entry("assembly", new Cell(3, 0, 3)), Map.entry("courtyard", new Cell(17, 0, 3)), Map.entry("altar_pad", new Cell(3, 0, 17))))
+        for (var zone : List.of(Map.entry("assembly", new Cell(3, 0, 3)), Map.entry("altar_pad", new Cell(3, 0, 17))))
             markers.add(marker(zone.getKey(), "zone", zone.getValue(), ", \"shape\": \"flood\""));
+        // The courtyard: x 5..17, z 11..15, holding the display slots and the monster landing.
+        markers.add(marker("courtyard", "zone", new Cell(11, 1, 13), ", \"shape\": \"box\", \"box\": [6, 2, 2]"));
         markers.add(marker("landing_central", "point", new Cell(10, 1, 10), ", \"yaw\": 180"));
-        markers.add(marker("landing_monster", "point", new Cell(17, 1, 8), ""));
+        markers.add(marker("landing_monster", "point", new Cell(16, 1, 13), ""));
         // Ten display slots: the comfortable minimum, so the build has no capacity warning either.
         for (int z : new int[]{12, 14}) for (int x = 6; x < 15; x += 2) markers.add(marker("display_slot", "point", new Cell(x, 1, z), ""));
         for (var model : List.of(Map.entry("role_zombie", 4), Map.entry("role_skeleton", 6), Map.entry("role_creeper", 13), Map.entry("merchant", 15)))
