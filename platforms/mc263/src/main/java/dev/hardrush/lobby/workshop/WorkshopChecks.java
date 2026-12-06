@@ -22,7 +22,7 @@ import net.minecraft.world.BossEvent;
  * The workshop's light acceptance check (design 9, last paragraph): every {@link #PERIOD} ticks, each draft somebody
  * builds in is checked with {@link MarkerScan#preview}, the same rules as publishing over the markers whose chunks are
  * loaded. Builders see the outcome on their status bar, which names what blocks publishing, and on their
- * {@link Checklist} item; markers with problems change colour ({@link MarkerView}).
+ * {@link PublishBook}; markers with problems change colour ({@link MarkerView}).
  *
  * <p>Only loaded chunks: a 256×256 draft is never loaded whole while building, and the light check must not load it.
  * The chunks around builders are loaded anyway, so what they are working on is always checked; a function bound only in
@@ -48,19 +48,19 @@ final class WorkshopChecks {
     private final Map<String, Result> results = new HashMap<>();
     private final Map<String, ServerBossEvent> bars = new HashMap<>();
 
-    /** The checklist item for each checked draft, rebuilt only when a check reads differently. */
-    private final Map<String, net.minecraft.world.item.ItemStack> checklists = new HashMap<>();
+    /** The publish book of each draft, rebuilt only when what it reads changes. */
+    private final PublishBook.Cache books = new PublishBook.Cache();
 
     Optional<Result> result(String draftId) { return Optional.ofNullable(results.get(draftId)); }
 
-    /** The checklist builders of {@code draftId} carry now; do not modify it. */
-    net.minecraft.world.item.ItemStack checklist(String draftId) {
-        return checklists.computeIfAbsent(draftId, id -> Checklist.item(results.get(id)));
+    /** The publish book {@code holder}, a builder of {@code draftId}, carries now; do not modify it. */
+    net.minecraft.world.item.ItemStack publishBook(Workshop workshop, String draftId, net.minecraft.server.level.ServerPlayer holder) {
+        return books.get(workshop, draftId, holder);
     }
 
     void forget(net.minecraft.server.MinecraftServer server, String draftId) {
         results.remove(draftId);
-        checklists.remove(draftId);
+        books.forget(draftId);
         var bar = bars.remove(draftId);
         if (bar != null) StatusBars.hideEverywhere(server, bar);
     }
@@ -93,7 +93,6 @@ final class WorkshopChecks {
         for (var f : LobbyFunction.values()) counts.put(f, scan.plan().count(f));
         var result = new Result(scan.problems(), flagged, counts);
         var before = results.put(draft.id(), result);
-        if (before == null || !before.problems().equals(result.problems())) checklists.remove(draft.id());
         // Turning publishable is worth a word to everybody building it; the bar alone turns green quietly.
         if (before != null && before.errors() > 0 && result.errors() == 0)
             for (var builder : workshop.builders(draft.id())) dev.hardrush.notice.Notices.hint(builder, "「" + draft.name() + "」的阻断项都处理好了 · 可以发布");

@@ -52,11 +52,12 @@ import net.minecraft.world.level.block.SignBlock;
 
 /**
  * The builder's tools (design 4.4), all vanilla items marked with {@code minecraft:custom_data}: the toolbox (a chest
- * in hotbar slot 9 that opens the workshop's tool chest instead of being placed), the {@link Checklist} (a book in
- * slot 7 naming what blocks publishing), marker items (armor stands vanilla places as markers) and the binding wand
- * (a stick: right-click a block or entity to bind it). Right-clicking a marker
- * armor stand edits it instead of dressing it. The network adapter ({@code WorkshopToolMixin}) routes builders' clicks
- * here; everything else stays vanilla.
+ * in hotbar slot 9 that opens the workshop's tool chest instead of being placed), the {@link PublishBook} in slot 7
+ * (the {@link Checklist} naming what blocks publishing, or for a workshop administrator, once nothing does, a book and
+ * quill they sign to publish), marker items (armor stands vanilla places as markers) and the binding wand (a stick:
+ * right-click a block or entity to bind it). Right-clicking a marker armor stand edits it instead of dressing it. The
+ * network adapters ({@code WorkshopToolMixin}, and {@code PublishBookMixin} for book edits and signatures) route
+ * builders' clicks here; everything else stays vanilla.
  */
 public final class Toolkit {
     static final String TOOL = "hardrush_tool";
@@ -102,7 +103,7 @@ public final class Toolkit {
     }
     static boolean is(ItemStack stack, String kind) { return kind(stack).filter(kind::equals).isPresent(); }
 
-    /** Hands a builder who just arrived the toolbox, the checklist and the wand. */
+    /** Hands a builder who just arrived the toolbox, the publish book and the wand. */
     static void give(ServerPlayer player, ItemStack checklist) {
         player.getInventory().setItem(TOOLBOX_SLOT, toolbox());
         player.getInventory().setItem(CHECKLIST_SLOT, checklist.copy());
@@ -111,9 +112,10 @@ public final class Toolkit {
     }
 
     /**
-     * Keeps every builder's toolbox and checklist: taken back out of any other container they have open, dropped copies
-     * vanish, a builder without one gets it back in its slot after {@link #RESTORE_TICKS}, and a checklist that no
-     * longer reads like {@code checklist} (the latest check) is rewritten in place.
+     * Keeps every builder's toolbox and publish book: taken back out of any other container they have open, dropped
+     * copies vanish, a builder without one gets it back in its slot after {@link #RESTORE_TICKS}, and a book that no
+     * longer reads like {@code checklist} (the {@link PublishBook} for this builder now, after any edit they saved) is
+     * rewritten in place, whatever item it has become.
      */
     static void keep(ServerPlayer player, java.util.Map<Missing, Integer> missing, ItemStack checklist) {
         var menu = player.containerMenu;
@@ -153,12 +155,15 @@ public final class Toolkit {
 
     // ---- Network entry points (server thread) -------------------------------------------------------------------
 
-    /** A right-click in the air. Consumed when it was the toolbox or the checklist. */
+    /**
+     * A right-click in the air. Consumed when it was the toolbox or the publish book; the client opens a book and
+     * quill by itself, so that one says nothing here.
+     */
     public static boolean useItem(ServerPlayer player, InteractionHand hand) {
         if (!PlayerProfiles.building(player)) return false;
         var held = player.getItemInHand(hand);
         if (is(held, TOOLBOX)) openToolbox(player);
-        else if (is(held, CHECKLIST)) useChecklist(player);
+        else if (is(held, CHECKLIST)) useChecklist(player, held);
         else return false;
         return true;
     }
@@ -177,9 +182,10 @@ public final class Toolkit {
         // A tool in the main hand owns the click; the off-hand packet that follows must not place anything either.
         if (main != null && packet.hand() != InteractionHand.MAIN_HAND) return true;
         var kind = main != null ? main : held;
+        var stack = main != null ? player.getMainHandItem() : player.getItemInHand(packet.hand());
         var pos = hit.getBlockPos();
         if (kind.equals(TOOLBOX)) openToolbox(player);
-        else if (kind.equals(CHECKLIST)) useChecklist(player);
+        else if (kind.equals(CHECKLIST)) useChecklist(player, stack);
         else if (kind.equals(WAND) && reachable(player, net.minecraft.world.phys.Vec3.atCenterOf(pos)))
             WandMenus.block(player, pos);
         return true;
@@ -196,6 +202,39 @@ public final class Toolkit {
         if (packet.hand() != InteractionHand.MAIN_HAND || !reachable(player, entity.position())) return true;
         if (marker) markerClick(player, (ArmorStand) entity);
         else WandMenus.entity(player, entity);
+        return true;
+    }
+
+    /**
+     * The client closed a book in {@code slot} without signing it; vanilla applies that on the server thread. Consumed
+     * when the slot holds the publish book, whatever it reads now: a tool never takes the pages. Inside a draft the
+     * pages are saved as the draft's credits and description ({@link Workshop#editPublishBook}), and the book is
+     * rewritten from the draft on the next tick.
+     */
+    public static boolean editBook(ServerPlayer player, int slot, List<String> pages) {
+        if (!is(player.getInventory().getItem(slot), CHECKLIST)) return false;
+        var workshop = Workshop.get(player.level().getServer()).orElse(null);
+        if (workshop != null && PlayerProfiles.building(player)) workshop.editPublishBook(player, pages);
+        // The client already shows its own edit; the server's book is what counts.
+        player.inventoryMenu.sendAllDataToRemote();
+        return true;
+    }
+
+    /**
+     * The client signed the book in {@code slot}; vanilla applies that on the server thread. Consumed when the slot
+     * holds the publish book, which never becomes a written book: inside a draft the signature publishes it
+     * ({@link Workshop#signPublishBook}), and the player is told whether it started.
+     */
+    public static boolean signBook(ServerPlayer player, int slot, String title, List<String> pages) {
+        if (!is(player.getInventory().getItem(slot), CHECKLIST)) return false;
+        var workshop = Workshop.get(player.level().getServer()).orElse(null);
+        if (workshop == null || !PlayerProfiles.building(player)) Notices.refuse(player, "只能在工坊里签名发布");
+        else {
+            var refusal = workshop.signPublishBook(player, title, pages);
+            if (refusal.isPresent()) Notices.refuse(player, refusal.get());
+            else Notices.hint(player, "已签名，开始发布 " + Notices.key(workshop.buildingIn(player).map(Draft::name).orElse("")) + " · 完成后聊天栏会通知");
+        }
+        player.inventoryMenu.sendAllDataToRemote();
         return true;
     }
 
@@ -483,7 +522,9 @@ public final class Toolkit {
         if (workshop != null) ToolboxMenu.open(workshop, player);
     }
 
-    static void useChecklist(ServerPlayer player) {
+    /** The publish book right-clicked: the checklist's written book acts, the book and quill is the client's to open. */
+    static void useChecklist(ServerPlayer player, ItemStack book) {
+        if (book.is(Items.WRITABLE_BOOK)) return;
         Workshop.get(player.level().getServer()).ifPresent(workshop -> Checklist.use(workshop, player));
     }
 

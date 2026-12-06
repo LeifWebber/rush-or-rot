@@ -106,6 +106,8 @@ public final class Workshop {
     private final Map<String, DraftImport> imports = new HashMap<>();
     /** Who started each import, told when it is ready. */
     private final Map<String, UUID> importers = new HashMap<>();
+    /** The name a draft from a library pack was given from its file name, until the pack's own name is read (tickImports). */
+    private final Map<String, String> fileNamed = new HashMap<>();
     /** Ids never handed out again this session: deleted drafts (Fantasy may still be removing their dimension) and unreadable ones. */
     private final Set<String> retired = new HashSet<>();
     final ButtonMenu.Throttle throttle = new ButtonMenu.Throttle();
@@ -334,6 +336,7 @@ public final class Workshop {
         draft = packId != null ? continuing(draft, packId, packVersion, packAuthors, newLobby) : draft.withNewLobby(newLobby);
         drafts.put(id, draft);
         importers.put(id, actor.getUUID());
+        if (seed instanceof Seed.Pack) fileNamed.put(id, name);
         persist(draft);
         imports.put(id, new DraftImport(storage.dimension(id), loader, () -> openLevel(drafts.get(id))));
         LOGGER.info("{} 新建草稿 {}（{}）", actor.getScoreboardName(), id, source);
@@ -357,7 +360,7 @@ public final class Workshop {
         var level = openLevel(draft);
         if (level == null) return Optional.of("草稿正在保存，稍后再试");
         if (!profiles.startBuilding(player, level, entryPoint(draft))) return Optional.of("现在不能进入工坊");
-        Toolkit.give(player, checks.checklist(id));
+        Toolkit.give(player, checks.publishBook(this, id, player));
         var updated = draft.withParticipant(player.getUUID(), player.getScoreboardName());
         if (updated != draft) { drafts.put(id, updated); persist(updated); }
         LOGGER.info("{} 进入草稿 {}", player.getScoreboardName(), id);
@@ -763,6 +766,11 @@ public final class Workshop {
                         : continuing(ready, pack.id(), pack.version(), pack.authors(), ready.newLobby());
             }
             if (pack != null && pack.description() != null) ready = ready.withDescription(pack.description());
+            // A library pack's draft was named after its file until the pack said its own name; a rename meanwhile stays.
+            var fileName = fileNamed.remove(id);
+            if (pack != null && fileName != null && ready.name().equals(fileName) && pack.name() != null && !pack.name().isBlank()
+                    && pack.name().codePointCount(0, pack.name().length()) <= dev.hardrush.core.lobby.plan.PackManifest.MAX_NAME)
+                ready = ready.withName(pack.name());
             drafts.put(id, ready);
             persist(ready);
             var importer = importers.remove(id);
@@ -777,6 +785,7 @@ public final class Workshop {
         drafts.remove(id);
         retired.add(id);
         importers.remove(id);
+        fileNamed.remove(id);
         var job = imports.remove(id);
         if (job != null) job.cancel();
         var paste = pastes.remove(id);
@@ -810,7 +819,7 @@ public final class Workshop {
                 leave(player, reason.get() + " · 已回到营地");
                 continue;
             }
-            if (PlayerProfiles.building(player)) Toolkit.keep(player, missingTools, checks.checklist(draftId(key).orElse("")));
+            if (PlayerProfiles.building(player)) Toolkit.keep(player, missingTools, checks.publishBook(this, draftId(key).orElse(""), player));
             // Nobody dies in a workshop; a fall into the void ends back at the entry.
             if (player.level().dimension().equals(key) && player.getY() < player.level().getMinY() - VOID_MARGIN) {
                 var draft = buildingIn(player).orElse(null);

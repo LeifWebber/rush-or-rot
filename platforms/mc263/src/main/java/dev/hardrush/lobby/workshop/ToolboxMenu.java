@@ -90,7 +90,8 @@ final class ToolboxMenu {
                 var result = workshop.checks().result(draft.id()).orElse(null);
                 out.add(new Button(result == null || result.errors() > 0 ? Items.WRITABLE_BOOK : Items.WRITTEN_BOOK,
                         result == null ? "验收清单（检查中…）" : result.errors() > 0 ? "验收清单：还缺 " + result.errors() + " 项" : "验收清单：可以发布",
-                        "checklist", "", List.of("只统计附近已加载区域里的标记", "正式发布时会检查整个范围")));
+                        "checklist", "", List.of("只统计附近已加载区域里的标记", "正式发布时会检查整个范围",
+                                "没有挡着发布的问题时，工坊管理员签名第 7 格的书与笔即发布")));
                 boolean walking = player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE;
                 out.add(new Button(walking ? Items.LEATHER_BOOTS : Items.FEATHER, walking ? "步行预览：开（点击回到创造）" : "步行预览：关（点击开始）",
                         "preview", "", List.of("冒险模式、不能飞，检查走位、跳跃和门", "设施不会响应；装进正式大厅后再试玩")));
@@ -116,7 +117,7 @@ final class ToolboxMenu {
             case CHECKLIST -> {
                 var result = workshop.checks().result(draft.id()).orElse(null);
                 if (result == null) out.add(new Button(Items.CLOCK, "正在检查…", "info", ""));
-                else if (result.problems().isEmpty()) out.add(new Button(Items.EMERALD, "附近没有发现问题", "info", "", List.of("工坊管理员可以去草稿页发布")));
+                else if (result.problems().isEmpty()) out.add(new Button(Items.EMERALD, "附近没有发现问题", "info", "", List.of("工坊管理员：快捷栏第 7 格的书与笔签名即发布")));
                 else for (int i = 0; i < result.problems().size(); i++) out.add(problem(result.problems().get(i), i));
                 out.add(new Button(Items.ARROW, "返回", "back", ""));
             }

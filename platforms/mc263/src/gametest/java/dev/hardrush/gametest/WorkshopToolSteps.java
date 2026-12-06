@@ -528,6 +528,7 @@ final class WorkshopToolSteps {
                 .thenExecute(() -> {
                     var draft = workshop(f).draft("draft5").orElseThrow();
                     test.assertValueEqual(draft.packId() + " v" + draft.publishedVersion(), "far v1", "A revision of a library pack continues it");
+                    test.assertValueEqual(draft.name(), "远处的营地", "A draft from a library pack is named as the pack, not its file");
                     check(test, !draft.newLobby(), "…as its next version");
                     test.assertValueEqual(draft.credits().lines(), FAR_AUTHORS, "…crediting the pack's authors first");
                     test.assertValueEqual(draft.description(), FAR_DESCRIPTION, "…and keeping its description");
@@ -593,7 +594,8 @@ final class WorkshopToolSteps {
                 .thenExecute(() -> {
                     check(test, state(f, "draft5").startsWith("DONE"), "The far draft is publishable again: " + state(f, "draft5"));
                     var newFile = workshop(f).publishedFile("draft5").orElseThrow().getFileName().toString();
-                    check(test, newFile.matches("far-v1-[0-9a-f]{4}-v1\\.hrlobby"), "A new lobby gets a new id from v1: " + newFile);
+                    // The id is made up from the name, 远处的营地, which spells as nothing but the fallback.
+                    check(test, newFile.matches("lobby-[0-9a-f]{4}-v1\\.hrlobby"), "A new lobby gets a new id from v1: " + newFile);
                     var draft = workshop(f).draft("draft5").orElseThrow();
                     test.assertValueEqual(draft.packId() + "-v" + draft.publishedVersion() + ".hrlobby", newFile, "The draft continues the new lobby");
                     check(test, !draft.newLobby(), "…as its next version from now on");
@@ -627,6 +629,7 @@ final class WorkshopToolSteps {
                     // Built on a pack, not a revision of it: it may still switch to continuing, but credits only its builders.
                     var blueprint = workshop(f).draft(s.fromMaps).orElseThrow();
                     test.assertValueEqual(blueprint.packId() + " v" + blueprint.publishedVersion(), "far v2", "A new lobby built on a pack knows the pack");
+                    test.assertValueEqual(blueprint.name(), "远处的营地", "…and is named as the pack");
                     check(test, blueprint.newLobby() && blueprint.continuedPackId() == null, "…and starts a new id with its first publish");
                     check(test, blueprint.credits().lines() == null && blueprint.authors().isEmpty(), "…crediting nobody but its builders: " + blueprint.authors());
                     test.assertValueEqual(blueprint.description(), FAR_DESCRIPTION, "…and keeps the pack's description");
