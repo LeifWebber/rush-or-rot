@@ -129,4 +129,24 @@ class LandingRulesTest {
         assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -31, 65, 10), "The stand's own block");
         assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -34, 65, 10), "Two blocks off is free");
     }
+
+    @Test void scattersKeepOffEveryBlockOfASlotBetweenBlocks() {
+        // A booth on the corner where blocks -31/-30 (x) and 9/10 (z) meet, as on a 2×2 plinth.
+        var draft = new LobbyPlanTest.Draft();
+        draft.point(LobbyFunction.DISPLAY_SLOT, -30, 65, 10);
+        var plan = draft.build();
+        var chosen = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -31, 65, 9), "The plinth block farthest from the point's own cell");
+        assertFalse(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -32, 65, 8), "Diagonally beside that block");
+        assertTrue(LandingRules.scatterAllowed(plan, Landing.CENTRAL, chosen, -33, 65, 9), "Two blocks off is free");
+    }
+
+    @Test void anAltarScatterBetweenBlocksSpreadsEvenlyAroundIt() {
+        var plan = new LobbyPlanTest.Draft().build();
+        var chosen = new Point(-30, 65, 10, 0);
+        for (int x : new int[] {-32, -31, -30, -29})
+            assertTrue(LandingRules.scatterAllowed(plan, Landing.ALTAR, chosen, x, 65, 10), "Within two blocks: " + x);
+        for (int x : new int[] {-33, -28})
+            assertFalse(LandingRules.scatterAllowed(plan, Landing.ALTAR, chosen, x, 65, 10), "Beyond two blocks: " + x);
+    }
 }

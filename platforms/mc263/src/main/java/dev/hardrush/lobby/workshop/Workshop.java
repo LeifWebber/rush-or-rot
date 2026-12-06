@@ -97,6 +97,7 @@ public final class Workshop {
     private final ImportFolder importFolder;
     private final WorkshopChecks checks = new WorkshopChecks();
     private final MarkerView view = new MarkerView();
+    private final MarkerPreview markerPreview = new MarkerPreview();
     private final Map<String, PublishJob> publishes = new HashMap<>();
     /** Building files being pasted into a draft, and who asked. */
     private final Map<String, DraftImport> pastes = new HashMap<>();
@@ -620,6 +621,7 @@ public final class Workshop {
         WorkshopTable.tick(server);
         checks.tick(this, server.getTickCount());
         view.tick(this, server.getTickCount());
+        markerPreview.tick(this, server.getTickCount());
         tickDimensions();
     }
 

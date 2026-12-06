@@ -41,10 +41,13 @@ final class ToolboxMenu {
                 case ZONE -> ZONES; case POINT, MODEL -> LANDINGS; case CLICK -> CLICKS; case BLOCK, SEAT -> BLOCKS; case TEXT -> TEXTS;
             };
         }
+        /** Point and model markers follow the click to an edge or corner ({@code MarkerStands.placement}). */
+        static final String BETWEEN_BLOCKS = "点方块顶面靠边或靠角的地方，会放在两格或四格中间";
+
         static List<String> hint(Binding binding) {
             return switch (binding) {
-                case POINT -> List.of("放在玩家要站的地方，朝向就是玩家的朝向");
-                case MODEL -> List.of("放在模型要站的地方，模组在这里显示角色模型");
+                case POINT -> List.of("放在玩家要站的地方，朝向就是玩家的朝向", BETWEEN_BLOCKS);
+                case MODEL -> List.of("放在模型要站的地方，模组在这里显示角色模型", BETWEEN_BLOCKS);
                 case CLICK -> List.of("放在方块上：右键那个方块触发", "也可以用绑定杖直接点方块");
                 case BLOCK -> List.of("放在指定类型的方块上");
                 case TEXT -> List.of("放在告示牌上，模组把文字写进去");
