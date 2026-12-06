@@ -3,7 +3,6 @@ package dev.hardrush.lobby;
 import dev.hardrush.core.lobby.ArchiveLineup;
 import dev.hardrush.core.lobby.ArchivePacing;
 import dev.hardrush.core.lobby.ArchivePages;
-import dev.hardrush.core.lobby.LobbyContext;
 import dev.hardrush.core.lobby.LobbyHints;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.Point;
@@ -14,7 +13,6 @@ import dev.hardrush.core.record.RoundListing;
 import dev.hardrush.core.record.Season;
 import dev.hardrush.dialog.DialogClicks;
 import dev.hardrush.notice.Notices;
-import dev.hardrush.player.ClientLevelLoad;
 import dev.hardrush.record.ArchiveIndexPages;
 import dev.hardrush.record.ItemLooks;
 import dev.hardrush.record.PlayerSkins;
@@ -34,11 +32,8 @@ import net.minecraft.network.protocol.common.ClientboundShowDialogPacket;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.phys.Vec3;
@@ -63,15 +58,11 @@ import org.slf4j.LoggerFactory;
  * {@code board}, {@code roster/<round>}, {@code seasons}, {@code season/<number>/<page>} and {@code close}. Every click
  * is checked again.
  */
-public final class LobbyArchive {
+public final class LobbyArchive extends PacketBooth<LobbyArchive.ArchiveStand, PacketBooth.Viewer<LobbyArchive.ArchiveStand>> {
     private static final Logger LOGGER = LoggerFactory.getLogger("hardrush-lobby");
     static final String ACTIONS = ArchiveIndexPages.ACTIONS;
     /** A refused or failed read of the page on show is tried again after this long. */
     private static final int RETRY_TICKS = 100;
-    /** Stands rebuilt for one viewer per tick: a page of sixty reaches a client in eight ticks. */
-    static final int REBUILDS_PER_TICK = 8;
-    /** A native client rejects a bundle above 4096 packets. */
-    private static final int BUNDLE_LIMIT = 4000;
     private static final int MAX_PAGE = 10_000;
     /** A statue's plaque keeps room for its one line of record under the name. */
     private static final int DETAIL_LINES = 1;
@@ -103,38 +94,18 @@ public final class LobbyArchive {
     /** Why a page is being read: what to do when it arrives. */
     private enum Cause { REREAD, TURN, JUMP, IDLE }
 
-    private static final class Stand {
-        final Point point;
-        /** The line width of this stand's plaque: the room beside it. */
-        final int lineWidth;
-        Mannequin model;
-        BoothPlaque plaque;
+    /** One stand as one viewer sees it; rebuilt whenever the page on show moves on ({@link #version}). */
+    static final class ArchiveStand extends PacketBooth.Stand {
+        /** The figure on this stand; null while it stands empty. */
         Statue statue;
-        /** The page version this stand shows; -1 before its first build. */
-        long version = -1;
         /** A turn is on its way to this stand: its rebuild carries a puff of smoke. */
         boolean smoke;
-        Stand(Point point, int lineWidth) { this.point = point; this.lineWidth = lineWidth; }
-        IntStream ids() { return model == null ? IntStream.empty() : IntStream.of(model.getId(), plaque.id()); }
-    }
-    private static final class Viewer {
-        final ServerPlayer owner;
-        final ServerGamePacketListenerImpl connection;
-        /** The client level the statues were spawned into; see {@link ClientLevelLoad#hardrush$levelEpoch()}. */
-        final int epoch;
-        final UUID round;
-        final List<Stand> stands = new ArrayList<>();
-        Viewer(ServerPlayer owner, UUID round, List<Point> points) {
-            this.owner = owner; connection = owner.connection; epoch = ClientLevelLoad.epoch(owner); this.round = round;
-            var widths = BoothPlaque.lineWidths(points);
-            for (int i = 0; i < points.size(); i++) stands.add(new Stand(points.get(i), widths[i]));
-        }
+        ArchiveStand(Point point, int lineWidth) { super(point, lineWidth); }
+        @Override void forget() { super.forget(); statue = null; }
     }
 
-    private final LobbyInteractions router;
     private final Source production;
     private Source source;
-    private final Map<UUID, Viewer> viewers = new HashMap<>();
     /** The plan's stands in fill order, and the lobby generation they were read from. */
     private List<Point> stands = List.of();
     private int generation = -1;
@@ -149,10 +120,10 @@ public final class LobbyArchive {
     private int retryAt;
     /** Round list requests in flight, one per connection. */
     private final Map<UUID, Object> listing = new HashMap<>();
-    private boolean closed;
 
     LobbyArchive(LobbyInteractions router, Source source) {
-        this.router = router; production = Objects.requireNonNull(source); this.source = production;
+        super(router);
+        production = Objects.requireNonNull(source); this.source = production;
     }
 
     /** The records changed: read the page on show again, and show any change to every viewer. */
@@ -190,29 +161,18 @@ public final class LobbyArchive {
     }
 
     /** Every statue entity this exact connection currently shows, in fill order. */
-    public List<Integer> view(ServerPlayer observer) {
-        router.requireThread();
-        var viewer = current(observer);
-        return viewer == null ? List.of() : viewer.stands.stream().filter(s -> s.model != null).map(s -> s.model.getId()).toList();
-    }
-
-    /** The plaque over statue {@code model} on this exact connection, if it shows that statue. */
-    public OptionalInt plaque(ServerPlayer observer, int model) {
-        router.requireThread();
-        var viewer = current(observer);
-        return viewer == null ? OptionalInt.empty() : viewer.stands.stream().filter(s -> s.model != null && s.model.getId() == model)
-                .mapToInt(s -> s.plaque.id()).findFirst();
-    }
+    public List<Integer> view(ServerPlayer observer) { return statues(observer); }
 
     // ---- The shared page -----------------------------------------------------------------------------------------
 
+    @Override
     void tick(MinecraftServer server) {
         router.requireThread();
         var lobby = LobbyWorld.open(server);
         var points = lobby.ready() ? lobby.plan().points(LobbyFunction.ARCHIVE_SLOT) : List.<Point>of();
         if (points.isEmpty()) {
             // A pack without stands has no archive: nothing is read and nothing shown.
-            if (!viewers.isEmpty()) clear();
+            if (hasViewers()) clear();
             stands = List.of();
             return;
         }
@@ -233,19 +193,17 @@ public final class LobbyArchive {
         if (shown == null) return;
         // The title is set every tick: a newly installed lobby forgets its texts, and an unchanged one costs nothing.
         lobby.archiveTitle(shown.lineup.title().sign(), shown.lineup.title().display());
-        for (var viewer : List.copyOf(viewers.values()))
-            if (!available(viewer.owner, viewer.round) || current(viewer.owner) != viewer) remove(viewer.owner);
-        var round = router.round();
-        for (var observer : server.getPlayerList().getPlayers()) {
-            if (viewers.containsKey(observer.getUUID()) || !available(observer, round)) continue;
-            viewers.put(observer.getUUID(), new Viewer(observer, round, stands));
-        }
+        prune();
+        admit(server, (observer, round) -> {
+            var widths = BoothPlaque.lineWidths(stands);
+            return new Viewer<>(observer, round, IntStream.range(0, stands.size()).mapToObj(i -> new ArchiveStand(stands.get(i), widths[i])).toList());
+        });
         boolean hint = tick % 5 == 0;
-        for (var viewer : viewers.values()) {
+        for (var viewer : viewers()) {
             rebuild(viewer);
             var eye = viewer.owner.getEyePosition();
             for (var stand : viewer.stands) if (stand.plaque != null) stand.plaque.approach(eye, viewer.connection::send);
-            if (hint) aimed(viewer).ifPresent(statue -> router.hints(viewer.owner).offer("archive", LobbyHints.Priority.TARGET,
+            if (hint) aimed(viewer).map(stand -> stand.statue).ifPresent(statue -> router.hints(viewer.owner).offer("archive", LobbyHints.Priority.TARGET,
                     Notices.key(statue.figure.name()) + " · 右键查看生涯", System.nanoTime() / 1_000_000 + 300));
         }
     }
@@ -316,7 +274,7 @@ public final class LobbyArchive {
                 figure.wear().stream().map(text -> ItemLooks.decode(text, registries)).toList())).toList();
         shown = new Shown(lineup, loaded.round(), statues);
         version++;
-        if (turned) for (var viewer : viewers.values()) for (var stand : viewer.stands) stand.smoke = true;
+        if (turned) for (var viewer : viewers()) for (var stand : viewer.stands) stand.smoke = true;
     }
 
     // ---- Turning -------------------------------------------------------------------------------------------------
@@ -369,116 +327,32 @@ public final class LobbyArchive {
     // ---- The statues for each viewer -----------------------------------------------------------------------------
 
     /** Brings a few of the viewer's stands to the page on show, in one bundle with the smoke of a turn over them. */
-    private void rebuild(Viewer viewer) {
+    private void rebuild(Viewer<ArchiveStand> viewer) {
         var level = viewer.owner.level();
-        var removed = new ArrayList<Integer>();
-        List<Packet<? super ClientGamePacketListener>> added = new ArrayList<>(), puffs = new ArrayList<>();
-        int budget = REBUILDS_PER_TICK;
-        for (int i = 0; i < viewer.stands.size() && budget > 0; i++) {
-            var stand = viewer.stands.get(i);
-            if (stand.version == version) continue;
-            budget--;
-            stand.ids().forEach(removed::add);
-            stand.model = null; stand.plaque = null; stand.statue = null;
-            if (i < shown.statues.size()) {
-                var statue = shown.statues.get(i);
-                stand.model = CampMannequins.statue(level, stand.point, 0, statue.profile, statue.gear);
-                stand.plaque = BoothPlaque.over(level, stand.point, stand.lineWidth, statue.plaque, DETAIL_LINES, viewer.owner.getEyePosition());
+        rebuild(viewer, stand -> version, (index, stand, spawn, after) -> {
+            if (index < shown.statues.size()) {
+                var statue = shown.statues.get(index);
+                stand.show(CampMannequins.statue(level, stand.point, 0, statue.profile, statue.gear),
+                        BoothPlaque.over(level, stand.point, stand.lineWidth, statue.plaque, DETAIL_LINES, viewer.owner.getEyePosition()), spawn);
                 stand.statue = statue;
-                CampMannequins.spawn(stand.model, added::add);
-                stand.plaque.spawn(added::add);
             }
-            if (stand.smoke) { puffs.add(smoke(stand.point)); stand.smoke = false; }
-            stand.version = version;
-        }
-        if (removed.isEmpty() && added.isEmpty() && puffs.isEmpty()) return;
-        List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
-        if (!removed.isEmpty()) packets.add(new ClientboundRemoveEntitiesPacket(removed.stream().mapToInt(Integer::intValue).toArray()));
-        packets.addAll(added);
-        packets.addAll(puffs);
-        for (int from = 0; from < packets.size(); from += BUNDLE_LIMIT)
-            viewer.connection.send(new ClientboundBundlePacket(packets.subList(from, Math.min(packets.size(), from + BUNDLE_LIMIT))));
-    }
-
-    /**
-     * The packets that bring a client that has only the server's own state to what {@code observer}'s client is shown
-     * of the archive right now, none of which the world holds: each statue this exact connection shows, as it was built
-     * ({@link CampMannequins#pairing}, as {@link #rebuild} sends it), and its plaque as the viewer reads it now. A stand still waiting for its rebuild shows the
-     * statue it was last sent, so that one. Empty while this connection shows none. Server thread; it only reads, and
-     * sends nothing.
-     */
-    public List<Packet<?>> restatement(ServerPlayer observer) {
-        router.requireThread();
-        var viewer = current(observer);
-        if (viewer == null) return List.of();
-        var packets = new ArrayList<Packet<?>>();
-        for (var stand : viewer.stands) if (stand.model != null) {
-            CampMannequins.pairing(stand.model, packets::add);
-            stand.plaque.pairing(packets::add);
-        }
-        return packets;
-    }
-
-    /** The statue the viewer's crosshair is on, within reach. */
-    private static Optional<Statue> aimed(Viewer viewer) {
-        var eye = viewer.owner.getEyePosition();
-        var end = eye.add(viewer.owner.getViewVector(1).scale(5));
-        return viewer.stands.stream().filter(stand -> stand.model != null && stand.model.getBoundingBox().inflate(.15).clip(eye, end).isPresent())
-                .findFirst().map(stand -> stand.statue);
+            if (stand.smoke) { after.accept(smoke(stand.point)); stand.smoke = false; }
+        });
     }
 
     /** Right-clicking a statue opens that player's career. */
-    LobbyInteractions.Result click(ServerPlayer observer, ServerboundInteractPacket packet) {
-        var viewer = current(observer);
-        if (viewer == null) return LobbyInteractions.Result.UNREGISTERED;
-        var stand = viewer.stands.stream().filter(s -> s.model != null && s.model.getId() == packet.entityId()).findFirst().orElse(null);
-        if (stand == null) return LobbyInteractions.Result.UNREGISTERED;
-        var result = router.validate(observer, viewer.round, LobbyContext.HISTORY, stand.model.position().add(0, 1, 0));
-        var hit = packet.location();
-        if (result == LobbyInteractions.Result.ACCEPTED && (packet.hand() != InteractionHand.MAIN_HAND
-                || hit != null && (!Double.isFinite(hit.lengthSqr()) || hit.lengthSqr() > 9)))
-            result = LobbyInteractions.Result.INPUT;
-        if (result == LobbyInteractions.Result.ACCEPTED) RecordDesk.openCareer(observer, stand.statue.figure.playerId());
-        return result;
+    @Override
+    void open(ServerPlayer observer, Viewer<ArchiveStand> viewer, ArchiveStand stand) {
+        RecordDesk.openCareer(observer, stand.statue.figure.playerId());
     }
 
-    /** A left click on a statue does nothing, and nothing else sees it. */
-    LobbyInteractions.Result attack(ServerPlayer observer, int entityId) {
-        var viewer = current(observer);
-        if (viewer == null || viewer.stands.stream().noneMatch(s -> s.model != null && s.model.getId() == entityId))
-            return LobbyInteractions.Result.UNREGISTERED;
-        return LobbyInteractions.Result.ACCEPTED;
-    }
-
-    /** Any verified camp body sees the archive, like the podium; an administrator spectating does not. */
-    private boolean available(ServerPlayer observer, UUID round) {
-        return router.validate(observer, round, LobbyContext.HISTORY, observer.getEyePosition()) == LobbyInteractions.Result.ACCEPTED;
-    }
-
-    /** This exact connection's statues, as long as no respawn packet since they spawned may have dropped them. */
-    private Viewer current(ServerPlayer observer) {
-        var viewer = viewers.get(observer.getUUID());
-        return viewer != null && viewer.owner == observer && viewer.connection == observer.connection
-                && viewer.epoch == ClientLevelLoad.epoch(observer) ? viewer : null;
-    }
-
+    /** Also forgets a round list still on its way to {@code observer}. */
+    @Override
     void remove(ServerPlayer observer) {
         router.requireThread();
         listing.remove(observer.getUUID());
-        var viewer = viewers.get(observer.getUUID());
-        if (viewer == null || viewer.owner != observer) return;
-        viewers.remove(observer.getUUID());
-        if (viewer.connection == observer.connection && viewer.connection.isAcceptingMessages() && LobbyWorld.isLobby(observer.level())) {
-            var ids = viewer.stands.stream().flatMapToInt(Stand::ids).toArray();
-            if (ids.length > 0) viewer.connection.send(new ClientboundRemoveEntitiesPacket(ids));
-        }
+        super.remove(observer);
     }
-
-    /** Takes every statue down; the page stays, so they come back next tick for whoever may see them. */
-    void clear() { router.requireThread(); for (var viewer : List.copyOf(viewers.values())) remove(viewer.owner); }
-
-    /** The interaction service is closing: statues go, and a read still running is ignored when it answers. */
-    void close() { clear(); closed = true; }
 
     // ---- The round list ------------------------------------------------------------------------------------------
 

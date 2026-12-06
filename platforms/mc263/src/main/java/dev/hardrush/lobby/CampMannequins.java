@@ -23,7 +23,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Packet-only player statues for the camp's podium and archive: a mannequin in a recorded skin, standing still on a plan
+ * Packet-only player statues for the camp's booths ({@link PacketBooth}): a mannequin in a recorded skin, standing still on a plan
  * point, never added to the world. What it says floats over it on a {@link BoothPlaque}; the mannequin's own name tag
  * and the line under it stay off. Each viewer gets their own entity IDs.
  */

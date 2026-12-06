@@ -3,12 +3,15 @@ package dev.hardrush.view;
 import dev.hardrush.disguise.MonsterDisguise;
 import dev.hardrush.lobby.CampHonourDisplay;
 import dev.hardrush.lobby.LobbyInteractions;
+import dev.hardrush.lobby.PacketBooth;
 import dev.hardrush.monster.MonsterBowDisplay;
 import dev.hardrush.record.TabListRuntime;
 import dev.hardrush.revival.TotemDrops;
 import dev.hardrush.revival.TotemTab;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.Stream;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -41,17 +44,18 @@ public final class ObserverView {
      */
     public record Restatement(String subject, Function<ServerPlayer, List<Packet<?>>> packets) {}
 
-    private static final List<Restatement> RESTATEMENTS = List.of(
-            new Restatement("地上图腾的发光队伍", TotemDrops::restatement),
-            new Restatement("营地庭院的角色模型", observer -> camp(observer, camp -> camp.roleModels().restatement(observer))),
-            new Restatement("营地颁奖台", observer -> camp(observer, camp -> camp.podium().restatement(observer))),
-            new Restatement("营地档案馆雕像", observer -> camp(observer, camp -> camp.archive().restatement(observer))),
-            new Restatement("营地作者展位", observer -> camp(observer, camp -> camp.credits().restatement(observer))),
-            new Restatement("追猎展示页", observer -> camp(observer, camp -> camp.projections().restatement(observer))),
-            new Restatement("标签页的复生次数", TotemTab::restatement),
-            new Restatement("标签页页眉页脚", TabListRuntime::restatement),
-            // Last, so they also win over any team the snapshot put the same names in.
-            new Restatement("营地荣誉队伍", CampHonourDisplay::restatement));
+    private static final List<Restatement> RESTATEMENTS = Stream.of(
+            Stream.of(new Restatement("地上图腾的发光队伍", TotemDrops::restatement),
+                    new Restatement("营地庭院的角色模型", observer -> camp(observer, camp -> camp.roleModels().restatement(observer)))),
+            // Every packet-only booth of the camp, each a part of its own: a kind added there is restated here too.
+            Arrays.stream(PacketBooth.Kind.values()).map(kind ->
+                    new Restatement(kind.subject(), observer -> camp(observer, camp -> camp.booth(kind).restatement(observer)))),
+            Stream.of(new Restatement("追猎展示页", observer -> camp(observer, camp -> camp.projections().restatement(observer))),
+                    new Restatement("标签页的复生次数", TotemTab::restatement),
+                    new Restatement("标签页页眉页脚", TabListRuntime::restatement),
+                    // Last, so they also win over any team the snapshot put the same names in.
+                    new Restatement("营地荣誉队伍", CampHonourDisplay::restatement)))
+            .flatMap(part -> part).toList();
 
     /**
      * Everything {@code observer}'s client is shown beyond any packet of the shared world, part by part, each read on
