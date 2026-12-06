@@ -43,8 +43,8 @@ public final class CampKit {
      */
     static final int RESERVED_SLOTS = 2;
     private static final String COIN_USAGE = "在庭院右键女巫，购买出击增强";
-    /** Coins beyond three stacks are still counted; the lore names the true total. */
-    public static final int MAX_SHOWN_COINS = 3 * 64;
+    /** The projection key of the coin bags, whose loose rest is the {@code "coin"} key. */
+    private static final String COIN_BAG = "coin_bag";
     private static final Map<MinecraftServer, CampAccess> INSTANCES = new IdentityHashMap<>();
     /** Players watching a vault animation; their new gear appears when it flies into the backpack. */
     private static final Set<UUID> HELD = new HashSet<>();
@@ -76,8 +76,30 @@ public final class CampKit {
         return Component.literal("怪物币").withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GREEN));
     }
 
+    /**
+     * {@code count} bags of {@link MonsterCoins#COINS_PER_BAG} coins each: a stackable emerald drawn as the native green
+     * bundle, so it stacks to 64 and has none of a bundle's own behaviour. No trade cost matches it, so the witch is
+     * always paid in loose coins.
+     */
+    public static ItemStack coinBag(int count) {
+        var stack = new ItemStack(Items.EMERALD, count);
+        var data = new CompoundTag(); data.putString(KEY, COIN_BAG); data.putString(USAGE, COIN_USAGE);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal("一袋怪物币").withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GREEN)));
+        stack.set(DataComponents.ITEM_MODEL, Items.DYED_BUNDLE.green().components().get(DataComponents.ITEM_MODEL));
+        stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        return stack;
+    }
+
     public static boolean isCoin(ItemStack stack) {
         return stack.is(Items.EMERALD) && stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().contains(COIN);
+    }
+
+    public static boolean isCoinBag(ItemStack stack) { return stack.is(Items.EMERALD) && COIN_BAG.equals(tag(stack)); }
+
+    /** How many coins a loose or bagged coin stack is worth; nothing for any other stack. */
+    public static int coinValue(ItemStack stack) {
+        return isCoin(stack) ? stack.getCount() : isCoinBag(stack) ? stack.getCount() * MonsterCoins.COINS_PER_BAG : 0;
     }
 
     public static boolean is(ItemStack stack) {
@@ -134,7 +156,7 @@ public final class CampKit {
         return stack;
     }
 
-    /** What a coin, a paid order, a piece of vault gear or a head is for, on the action bar while held. */
+    /** What a coin, a bag of them, a paid order, a piece of vault gear or a head is for, on the action bar while held. */
     public static Optional<String> heldHint(ServerPlayer player, ItemStack stack) {
         if (isCoin(stack)) return Optional.of(COIN_USAGE);
         if (!is(stack)) return Optional.empty();
@@ -239,13 +261,11 @@ public final class CampKit {
         if (!MonsterCoins.enabled(rules)) return wants;
         var wallet = p.wallet();
         int available = Math.max(0, wallet.coins() - CampTransfers.pending(player));
-        int shown = Math.min(available, MAX_SHOWN_COINS);
-        if (shown > 0) {
-            var coins = coin(shown);
-            ItemText.lore(coins, COIN_USAGE, "共 " + Notices.key(available) + " 枚",
-                    "丢出可送给其他怪物 · 落地 5 分钟无人拾取即作废", "本轮结束时清空");
-            wants.add(new Want("coin", coins));
-        }
+        int bags = MonsterCoins.bags(available), loose = available - bags * MonsterCoins.COINS_PER_BAG;
+        String total = "共 " + Notices.key(available) + " 枚", gift = "丢出可送给其他怪物 · 落地 5 分钟无人拾取即作废";
+        if (loose > 0) wants.add(new Want("coin", ItemText.lore(coin(loose), COIN_USAGE, total, gift, "本轮结束时清空")));
+        if (bags > 0) wants.add(new Want(COIN_BAG, ItemText.lore(coinBag(bags), COIN_USAGE,
+                "每袋 " + Notices.key(MonsterCoins.COINS_PER_BAG) + " 枚 · " + total, "付款时自动从散币里扣", gift, "本轮结束时清空")));
         for (var entry : wallet.order().entrySet()) {
             var offer = entry.getKey();
             var stack = MonsterShop.goods(offer, rules, p.monsterRole());
@@ -294,11 +314,12 @@ public final class CampKit {
         var inventory = player.getInventory();
         var craft = player.inventoryMenu.getCraftSlots();
         var present = new HashMap<String, Integer>();
-        var coinTemplate = wants.stream().filter(want -> want.key.equals("coin")).map(Want::stack).findFirst().orElse(ItemStack.EMPTY);
+        var coinTemplates = new HashMap<String, ItemStack>();
+        for (var want : wants) if (want.key.equals("coin") || want.key.equals(COIN_BAG)) coinTemplates.put(want.key, want.stack);
         boolean extra = false;
-        for (int i = 0; i < inventory.getContainerSize(); i++) extra |= count(present, inventory.getItem(i), coinTemplate);
-        for (int i = 0; i < craft.getContainerSize(); i++) extra |= count(present, craft.getItem(i), coinTemplate);
-        extra |= count(present, player.containerMenu.getCarried(), coinTemplate);
+        for (int i = 0; i < inventory.getContainerSize(); i++) extra |= count(present, inventory.getItem(i), coinTemplates);
+        for (int i = 0; i < craft.getContainerSize(); i++) extra |= count(present, craft.getItem(i), coinTemplates);
+        extra |= count(present, player.containerMenu.getCarried(), coinTemplates);
         var expected = new HashMap<String, Integer>();
         boolean matches = !extra;
         for (var want : wants) {
@@ -328,13 +349,14 @@ public final class CampKit {
     }
 
     /** Returns true for a projected stack that no longer belongs to the current projection format. */
-    private static boolean count(Map<String, Integer> present, ItemStack stack, ItemStack coinTemplate) {
+    private static boolean count(Map<String, Integer> present, ItemStack stack, Map<String, ItemStack> coinTemplates) {
         if (!isKit(stack)) return false;
         String key = isCoin(stack) ? "coin" : tag(stack);
         if (key.isEmpty()) return true;
         present.merge(key, stack.getCount(), Integer::sum);
-        // The displayed three stacks may stay full while a transfer changes the true balance.
-        return isCoin(stack) && !ItemStack.isSameItemSameComponents(stack, coinTemplate);
+        // Every coin stack names the true balance, which a transfer may change while one of the counts stays the same.
+        boolean coins = isCoin(stack) || isCoinBag(stack);
+        return coins && !ItemStack.isSameItemSameComponents(stack, coinTemplates.getOrDefault(key, ItemStack.EMPTY));
     }
 
     private static boolean isKit(ItemStack stack) { return is(stack) && !isTrophy(stack); }
