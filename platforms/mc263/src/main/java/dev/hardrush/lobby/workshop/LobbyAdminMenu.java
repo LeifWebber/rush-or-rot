@@ -138,7 +138,7 @@ final class LobbyAdminMenu {
         var pack = entry.pack();
         var lore = new ArrayList<String>();
         pack.manifest().ifPresent(m -> {
-            lore.addAll(PackShelf.description(m.look()));
+            lore.addAll(PackShelf.summary(m.look()));
             lore.add("版本：v" + m.version() + " · 作者：" + authors(m.authors()));
         });
         lore.add("文件：" + pack.fileName() + " · " + size(pack.size()));

@@ -20,7 +20,8 @@
     "PlayerRespawnConnectionAccessor",
     "PlayerLevelLoadMixin",
     "PlayerLevelChangeMixin",
-    "WorkshopToolMixin"
+    "WorkshopToolMixin",
+    "PublishBookMixin"
   ],
   "injectors": {
     "defaultRequire": 1

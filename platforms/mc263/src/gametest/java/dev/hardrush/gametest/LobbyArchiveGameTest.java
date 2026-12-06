@@ -447,7 +447,7 @@ public final class LobbyArchiveGameTest {
             var changed = new LobbyPlan(bounds, triggers, plan.models(), points, plan.zones(), plan.altarLights(), texts, plan.seats());
             var m = base.manifest();
             var manifest = new PackManifest(m.format(), "archive-test", PACK_NAME, List.of("档案"), 1, m.created(), m.modVersion(),
-                    PackTiles.currentDataVersion(), bounds, null);
+                    PackTiles.currentDataVersion(), bounds, m.look());
             pack = LobbyWorld.open(server).storage().packs().resolve(manifest.fileName());
             // The same world with every archive binding dropped: the blocks stay, nothing is a stand or a control.
             var archive = EnumSet.of(LobbyFunction.ARCHIVE_SLOT, LobbyFunction.ARCHIVE_PREV, LobbyFunction.ARCHIVE_NEXT,
@@ -457,7 +457,7 @@ public final class LobbyArchiveGameTest {
             var barePlan = new LobbyPlan(bounds, triggers.stream().filter(t -> !archive.contains(t.function())).toList(), plan.models(),
                     barePoints, plan.zones(), plan.altarLights(), texts.stream().filter(t -> !archive.contains(t.function())).toList(), plan.seats());
             var bareManifest = new PackManifest(m.format(), "archive-test-bare", PACK_NAME + "（无档案区）", List.of("档案"), 1, m.created(),
-                    m.modVersion(), PackTiles.currentDataVersion(), bounds, null);
+                    m.modVersion(), PackTiles.currentDataVersion(), bounds, m.look());
             bare = LobbyWorld.open(server).storage().packs().resolve(bareManifest.fileName());
             try {
                 var tiles = PackCapture.captureAll(level, bounds, OptionalInt.empty());
