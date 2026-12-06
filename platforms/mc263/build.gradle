@@ -269,6 +269,9 @@ def gameTestSuites = [
     totemWaypoints   : [flag: false, filter: 'totem_waypoint_game_test*'],
     // The ServerReplay compatibility layer (issue #153) with the locked ServerReplay loaded; nothing else loads it.
     replayCompat     : [filter: 'replay_compat_game_test*', mods: ['ServerReplay', 'fabric-language-kotlin']],
+    // The camp's honours in ServerReplay's snapshots: the production camp, a native viewer and the locked ServerReplay.
+    campHonourReplay : [competition: true, mode: 'hardcore', filter: 'camp_honour_replay_game_test*', storage: 'camp-honour-replay',
+                        mods: ['ServerReplay', 'fabric-language-kotlin']],
 ]
 def baselineStorage = 'baseline-check'
 def gameTestFilterArg = '-Dfabric-api.gametest.filter=hardrush-gametest:'
