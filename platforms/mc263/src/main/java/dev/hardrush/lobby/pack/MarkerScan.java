@@ -5,7 +5,6 @@ import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
@@ -282,11 +281,10 @@ public final class MarkerScan {
                 }
                 return;
             }
-            var parsed = MarkerTags.parseTrigger(tags, dev.hardrush.protection.LobbyInteractive.seatType(entity));
+            var parsed = EntityBindings.parse(entity);
             if (parsed.isEmpty()) {
                 // Decorations installing keeps belong to the content even when they float away from any block.
-                if (TileSanitizer.ALLOWED_ENTITIES.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()))
-                    include(at.cell());
+                if (EntityBindings.bindable(entity)) include(at.cell());
                 return;
             }
             include(at.cell());
@@ -294,16 +292,20 @@ public final class MarkerScan {
                 case MarkerTags.Failed failed -> markerError(null, at.cell(), failed.errors());
                 case MarkerTags.Ok ok -> {
                     var function = ok.spec().function();
-                    // Installing drops every entity off the whitelist, and the binding with it; say so now.
-                    var type = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
-                    if (!TileSanitizer.ALLOWED_ENTITIES.contains(type))
-                        markerError(function, at.cell(), List.of("【" + function.displayName() + "】绑在了 " + type
-                                + " 上，安装时会被移除；请改绑到盔甲架、展示实体或点击范围上"));
-                    else if (ok.spec().binding() == Binding.SEAT)
-                        seats.computeIfAbsent(function, k -> new ArrayList<>()).add(new Seat.Ride(at, dev.hardrush.protection.LobbyInteractive.seatCapacity(entity)));
-                    else if (ok.spec().binding() == Binding.CLICK) triggers.add(new Trigger(function, null, null, at));
-                    else if (entity instanceof Display.TextDisplay) texts.add(new TextSlot(function, null, at));
-                    else markerError(function, at.cell(), List.of("【" + function.displayName() + "】是文字功能，只能绑定在告示牌或 text_display 实体上"));
+                    var binding = ok.spec().binding();
+                    // The wand binds no such entity, but tags from an older draft or a command still get here.
+                    // Installing drops the entity, and the binding with it; say so now.
+                    if (!EntityBindings.bindable(entity))
+                        markerError(function, at.cell(), List.of("【" + function.displayName() + "】绑在了 "
+                                + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()) + " 上，安装时会被移除；请改绑到盔甲架、展示实体或点击范围上"));
+                    else if (!EntityBindings.takes(entity, binding))
+                        markerError(function, at.cell(), List.of("【" + function.displayName() + "】是文字功能，只能绑定在告示牌或 text_display 实体上"));
+                    else switch (binding) {
+                        case SEAT -> seats.computeIfAbsent(function, k -> new ArrayList<>())
+                                .add(new Seat.Ride(at, dev.hardrush.protection.LobbyInteractive.seatCapacity(entity)));
+                        case CLICK -> triggers.add(new Trigger(function, null, null, at));
+                        default -> texts.add(new TextSlot(function, null, at));
+                    }
                 }
             }
         }

@@ -518,6 +518,30 @@ public final class LobbyInstallGameTest {
         test.succeed();
     }
 
+    /**
+     * Issue #168: what players sit on is told by Java type ({@code LobbyInteractive.seatType}: cushions, every boat and
+     * raft, the plain minecart), what a pack carries by a fixed id list. A boat a later version adds would be a seat
+     * the wand binds and installing drops; every seat type must be packable. One instance of each registered type,
+     * never added to the level.
+     */
+    @GameTest
+    public void everySeatTypeIsPackable(GameTestHelper test) {
+        var level = test.getLevel();
+        var seats = new TreeSet<String>();
+        var missing = new TreeSet<String>();
+        for (var type : net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE) {
+            var entity = type.create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            if (entity == null || !dev.hardrush.protection.LobbyInteractive.seatType(entity)) continue;
+            var id = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type).toString();
+            seats.add(id);
+            if (!TileSanitizer.PACKABLE_ENTITIES.contains(id)) missing.add(id);
+        }
+        test.assertTrue(seats.containsAll(Set.of("minecraft:cushion", "minecraft:oak_boat", "minecraft:bamboo_raft", "minecraft:minecart")),
+                "The seat types are found: " + seats);
+        test.assertTrue(missing.isEmpty(), "Seat types a pack cannot carry: " + missing);
+        test.succeed();
+    }
+
     @GameTest
     public void startupCleanupKeepsOnlyTheCurrentAndLoadedLobbies(GameTestHelper test) {
         var server = test.getLevel().getServer();

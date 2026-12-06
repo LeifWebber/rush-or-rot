@@ -1,13 +1,10 @@
 package dev.hardrush.lobby.pack;
 
 import dev.hardrush.core.lobby.plan.*;
-import dev.hardrush.protection.LobbyInteractive;
 import dev.hardrush.world.RoundWorldBundle;
 import dev.hardrush.world.SeatEntities;
 import java.util.*;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.server.level.ServerLevel;
@@ -110,14 +107,12 @@ public final class PlanWorldChecks {
         if (!dropped) return new Reconciled(plan, warnings);
         return new Reconciled(new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), texts, seats), warnings);
     }
-    /** The nearest entity at {@code at} bound to {@code f} as {@code binding}, of a type the sanitizer keeps. */
+    /** The nearest entity at {@code at} bound to {@code f} as {@code binding}, as {@link EntityBindings#bound} reads it. */
     private static Optional<Entity> bound(ServerLevel level, LobbyFunction f, Point at, Binding binding) {
         var box = new AABB(at.x(), at.y(), at.z(), at.x(), at.y(), at.z()).inflate(ANCHOR_TOLERANCE);
         var spec = Optional.of(MarkerSpec.simple(f, binding));
         return level.getEntities((Entity) null, box, e -> distanceSqr(e, at) <= ANCHOR_TOLERANCE * ANCHOR_TOLERANCE
-                        && TileSanitizer.ALLOWED_ENTITIES.contains(BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).toString())
-                        && (binding != Binding.TEXT || e instanceof Display.TextDisplay)
-                        && MarkerTags.trigger(e.entityTags(), LobbyInteractive.seatType(e)).equals(spec)).stream()
+                        && EntityBindings.bound(e).equals(spec)).stream()
                 .min(Comparator.<Entity>comparingDouble(e -> distanceSqr(e, at)).thenComparingInt(Entity::getId));
     }
     private static double distanceSqr(Entity e, Point at) { return e.position().distanceToSqr(at.x(), at.y(), at.z()); }

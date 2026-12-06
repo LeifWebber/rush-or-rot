@@ -419,7 +419,7 @@ public final class Workshop {
 
     /**
      * Removes every loaded non-player entity inside the build range that installing would drop anyway (design 19.1):
-     * saves bring their animals and mobs. Decorations on the entity whitelist stay. Returns how many went.
+     * saves bring their animals and mobs. What {@link #keptByClearMobs} names stays. Returns how many went.
      */
     public Optional<String> clearMobs(ServerPlayer player, java.util.function.IntConsumer removedCount) {
         var draft = buildingIn(player).orElse(null);
@@ -428,15 +428,25 @@ public final class Workshop {
         var level = (ServerLevel) player.level();
         int removed = 0;
         for (var entity : toList(level.getAllEntities())) {
-            if (entity instanceof net.minecraft.world.entity.player.Player || entity.isRemoved()) continue;
-            var type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
-            if (dev.hardrush.lobby.pack.TileSanitizer.ALLOWED_ENTITIES.contains(type)) continue;
+            if (entity instanceof net.minecraft.world.entity.player.Player || entity.isRemoved() || keptByClearMobs(entity)) continue;
             if (!level.getWorldBorder().isWithinBounds(entity.blockPosition())) continue;
             entity.discard();
             removed++;
         }
         removedCount.accept(removed);
         return Optional.empty();
+    }
+    /**
+     * What a draft keeps when its mobs are cleared: whatever a pack can carry ({@code TileSanitizer.PACKABLE_ENTITIES}),
+     * and leash knots besides (issue #168). A pack holds no knot, since vanilla never saves one ({@code EntityTypes.LEASH_KNOT}
+     * is noSave), and installing ties a boat to its fence again from the boat's own {@code leash}. A draft's knot is
+     * alive though: with it gone, the boat's next {@code Leashable.tickLeash} finds its holder removed and drops the
+     * leash, a lead item and all, and the boat is no longer tied when the draft is published.
+     */
+    private static boolean keptByClearMobs(net.minecraft.world.entity.Entity entity) {
+        return entity.getType() == net.minecraft.world.entity.EntityTypes.LEASH_KNOT
+                || dev.hardrush.lobby.pack.TileSanitizer.PACKABLE_ENTITIES.contains(
+                        net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString());
     }
     private static List<net.minecraft.world.entity.Entity> toList(Iterable<net.minecraft.world.entity.Entity> entities) {
         var out = new ArrayList<net.minecraft.world.entity.Entity>();

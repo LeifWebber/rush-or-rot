@@ -45,8 +45,12 @@ public final class TileSanitizer {
      * class's {@code addAdditionalSaveData} in 26.3; one not listed is dropped, whatever a pack writes.
      */
     private static final Map<String, Set<String>> ENTITY_KEYS = entityKeys();
-    /** Kept: decorations, and vehicles that only look the part (their chests are emptied, see {@link #CONTAINER}). */
-    public static final Set<String> ALLOWED_ENTITIES = ENTITY_KEYS.keySet();
+    /**
+     * The entity types a pack may carry, and nothing more: decorations, and vehicles that only look the part (their
+     * chests are emptied, see {@link #CONTAINER}). Which of them can carry a function is {@link EntityBindings}'s; what
+     * a draft keeps when its mobs are cleared is the workshop's.
+     */
+    public static final Set<String> PACKABLE_ENTITIES = ENTITY_KEYS.keySet();
     /**
      * How many riders may stack on a kept entity: a cushion with a mannequin on it is one. Deeper ones go, with
      * whatever rides them.
@@ -200,7 +204,7 @@ public final class TileSanitizer {
 
     private static Set<String> leashable() {
         var ids = new HashSet<String>();
-        for (var id : ALLOWED_ENTITIES) if (id.endsWith("_boat") || id.endsWith("_raft")) ids.add(id);
+        for (var id : PACKABLE_ENTITIES) if (id.endsWith("_boat") || id.endsWith("_raft")) ids.add(id);
         return Set.copyOf(ids);
     }
 
@@ -434,7 +438,7 @@ public final class TileSanitizer {
          * {@code depth}: how many vehicles it rides, 0 for one standing on its own.
          */
         boolean keep(CompoundTag nbt, String id, int depth) {
-            if (!ALLOWED_ENTITIES.contains(id)) {
+            if (!PACKABLE_ENTITIES.contains(id)) {
                 removedEntities += withPassengers(nbt); removedIds.add(id);
                 return false;
             }

@@ -796,7 +796,7 @@ final class TileSanitizerTest {
     @Test void everyKeptEntityKeepsItsLook() {
         var tile = tile();
         var entities = new ListTag();
-        var ids = TileSanitizer.ALLOWED_ENTITIES.stream().sorted().toList();
+        var ids = TileSanitizer.PACKABLE_ENTITIES.stream().sorted().toList();
         for (var id : ids) {
             var nbt = new CompoundTag();
             for (var key : TileSanitizer.keptKeys(id)) nbt.putInt(key, 1);

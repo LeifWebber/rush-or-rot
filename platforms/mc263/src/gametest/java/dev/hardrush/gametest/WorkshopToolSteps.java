@@ -97,7 +97,10 @@ final class WorkshopToolSteps {
         Interaction box;
         Display.BlockDisplay statue;
         ArmorStand flood, volume;
-        Entity cushion, boat;
+        Entity cushion, boat, cow;
+        /** Issue #168: a boat tied to a fence, and the knot holding it. */
+        net.minecraft.world.entity.vehicle.boat.AbstractBoat tied;
+        net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot;
         Path pack;
         LobbyPlan far;
         /** The library before the failing publish; the first published pack; the id "publish as a new lobby" offered. */
@@ -181,6 +184,32 @@ final class WorkshopToolSteps {
                 .thenExecute(() -> {
                     click(test, f, "移除绑定 【战绩】");
                     check(test, s.statue.entityTags().isEmpty(), "Unbound again: " + s.statue.entityTags());
+                    // Issue #168: an entity installing would drop gets no binding menu, and is told why at once.
+                    var cow = java.util.Objects.requireNonNull(EntityTypes.COW.create(draft(f, "draft1"), net.minecraft.world.entity.EntitySpawnReason.COMMAND));
+                    cow.setNoAi(true);
+                    cow.snapTo(SITE.getX() + 1.5, SITE.getY() + 1, SITE.getZ() + 1.5, 0, 0);
+                    draft(f, "draft1").addFreshEntity(cow);
+                    interact(f, cow);
+                    checkNot(test, ButtonMenu.isMenu(f.a.player), "The wand on a cow opens no menu: " + labels(f.a.player));
+                    var told = dev.hardrush.lobby.LobbyInteractions.get(f.server).orElseThrow().hints(f.a.player).current(System.nanoTime() / 1_000_000).orElse("");
+                    check(test, told.contains("进不了大厅包"), "…and says why: " + told);
+                    check(test, cow.entityTags().stream().noneMatch(t -> t.startsWith(MarkerTags.PREFIX)), "The cow carries no binding: " + cow.entityTags());
+                    // Old tags on such an entity (an older draft, a command): the wand offers their removal and nothing else.
+                    cow.addTag(MarkerTags.FUNCTION + LobbyFunction.RULES.id());
+                    s.cow = cow;
+                    interact(f, cow);
+                })
+                .thenWaitUntil(() -> f.await(cooled(), "Button cooldown"))
+                .thenExecute(() -> {
+                    check(test, ButtonMenu.isMenu(f.a.player), "The wand on a tagged cow opens its menu");
+                    var labels = labels(f.a.player);
+                    check(test, labels.contains("移除绑定 【规则】") && labels.stream().noneMatch(l -> l.startsWith("绑定为") || l.startsWith("批量")),
+                            "…offering only the unbinding: " + labels);
+                    click(test, f, "移除绑定 【规则】");
+                    check(test, s.cow.entityTags().stream().noneMatch(t -> t.startsWith(MarkerTags.PREFIX)), "The cow's binding is gone: " + s.cow.entityTags());
+                    checkNot(test, ButtonMenu.isMenu(f.a.player), "Unbinding closes the menu");
+                    s.cow.discard();
+                    s.cow = null;
                     interact(f, s.box);
                 })
                 .thenWaitUntil(() -> f.await(cooled(), "Button cooldown"))
@@ -262,6 +291,33 @@ final class WorkshopToolSteps {
                     marker.discard();
                     // Back to slot 0, where the later steps hand the builder marker items to place.
                     f.a.player.getInventory().setSelectedSlot(0);
+                    // Issue #168: clearing mobs keeps a boat tied to a fence tied. A pack holds no leash knot, but the
+                    // draft's live one is what holds the boat. A cow shows the clearing ran.
+                    var level = draft(f, "draft1");
+                    for (int x = 5; x <= 7; x++) for (int z = -1; z <= 3; z++) level.setBlockAndUpdate(SITE.offset(x, -1, z), Blocks.STONE.defaultBlockState());
+                    level.setBlockAndUpdate(SITE.offset(6, 0, 0), Blocks.OAK_FENCE.defaultBlockState());
+                    s.knot = net.minecraft.world.entity.decoration.LeashFenceKnotEntity.getOrCreateKnot(level, SITE.offset(6, 0, 0));
+                    s.tied = (net.minecraft.world.entity.vehicle.boat.AbstractBoat) seatEntity(level, EntityTypes.OAK_BOAT, SITE.offset(6, 0, 2));
+                    s.tied.setLeashedTo(s.knot, true);
+                    s.cow = seatEntity(level, EntityTypes.COW, SITE.offset(5, 0, 3));
+                    check(test, s.tied.getLeashHolder() == s.knot, "The boat is tied to the fence");
+                    var cleared = new int[] {-1};
+                    check(test, workshop(f).clearMobs(f.a.player, n -> cleared[0] = n).isEmpty(), "Clearing mobs runs");
+                    check(test, cleared[0] >= 1 && s.cow.isRemoved(), "The cow went: " + cleared[0]);
+                    check(test, !s.knot.isRemoved(), "The leash knot stays");
+                })
+                // The boat checks its leash on its own tick.
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    check(test, s.tied.getLeashHolder() == s.knot && !s.knot.isRemoved(), "The boat is still tied: " + s.tied.getLeashHolder());
+                    var level = draft(f, "draft1");
+                    var leads = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, new AABB(SITE.offset(6, 0, 1)).inflate(8),
+                            item -> item.getItem().is(Items.LEAD));
+                    check(test, leads.isEmpty(), "No lead dropped: " + leads);
+                    s.tied.discard();
+                    s.knot.discard();
+                    level.setBlockAndUpdate(SITE.offset(6, 0, 0), Blocks.AIR.defaultBlockState());
+                    for (int x = 5; x <= 7; x++) for (int z = -1; z <= 3; z++) level.setBlockAndUpdate(SITE.offset(x, -1, z), Blocks.AIR.defaultBlockState());
                 })
                 .thenExecute(() -> {
                     // The build range around the camp (design 11.1, 19.1).
