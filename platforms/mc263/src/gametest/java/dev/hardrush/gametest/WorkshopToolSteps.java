@@ -250,6 +250,17 @@ final class WorkshopToolSteps {
                 })
                 .thenWaitUntil(() -> f.await(Toolkit.kind(f.a.player.getInventory().getItem(Toolkit.TOOLBOX_SLOT)).isPresent(), "The toolbox returns"))
                 .thenExecute(() -> {
+                    // The hotbar checklist opens the toolbox's checklist page, as the bottom row's button does.
+                    var inventory = f.a.player.getInventory();
+                    inventory.setSelectedSlot(Toolkit.CHECKLIST_SLOT);
+                    f.a.player.connection.handleUseItem(new net.minecraft.network.protocol.game.ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
+                    check(test, ButtonMenu.isMenu(f.a.player), "The checklist opens a chest menu");
+                    var labels = labels(f.a.player);
+                    check(test, labels.stream().anyMatch(l -> l.startsWith("问题【")) && labels.contains("返回") && labels.get(51).startsWith("验收清单"),
+                            "…on the checklist page: " + labels);
+                    f.a.player.closeContainer();
+                })
+                .thenExecute(() -> {
                     // Every other tool may be thrown away for good.
                     for (int slot : new int[] {Toolkit.MANUAL_SLOT, Toolkit.WAND_SLOT, Toolkit.CHECKLIST_SLOT, Toolkit.PUBLISH_SLOT})
                         f.a.player.getInventory().setItem(slot, ItemStack.EMPTY);
