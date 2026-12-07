@@ -61,7 +61,8 @@ class FunctionGuideTest {
     @Test void countsFollowTheFunctionRules() {
         assertEquals("必需 · 1–16 个", FunctionGuide.count(LANDING_MONSTER));
         assertEquals("必需 · 至少 1 个", FunctionGuide.count(COURTYARD));
-        assertEquals("可选 · 最多 16 个", FunctionGuide.count(LANDING_ALTAR));
+        assertEquals("必需 · 1–16 个", FunctionGuide.count(LANDING_ALTAR));
+        assertEquals("可选 · 最多 4 个", FunctionGuide.count(PODIUM));
         assertEquals("可选", FunctionGuide.count(ARCHIVE_INDEX));
         assertEquals("必需 · 不放时安装会补一个临时讲台", FunctionGuide.count(RULES));
         assertEquals("必需 · 不放时安装会补一个临时宝库", FunctionGuide.count(OMINOUS_VAULT));

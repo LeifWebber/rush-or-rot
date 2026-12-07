@@ -151,7 +151,7 @@ public final class LobbyWorld {
             checkStartupTimeout();
             if (!reopenChunks.tick()) return;
             // A lobby whose landings cannot be stood on (say, region files lost) is not opened; its dimension is kept.
-            for (var purpose : new Landing[]{Landing.CENTRAL, Landing.MONSTER})
+            for (var purpose : new Landing[]{Landing.CENTRAL, Landing.MONSTER, Landing.ALTAR})
                 if (LandingRules.candidates(reopening.plan(), purpose).stream()
                         .noneMatch(p -> RoundWorldBundle.safeStanding(reopenHandle.asLevel(), p)))
                     throw new IllegalStateException("已安装的大厅落点不安全，保留维度等待修复：" + purpose);

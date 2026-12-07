@@ -338,6 +338,8 @@ public final class SampleFiles {
         markers.add(marker("courtyard", "zone", new Cell(11, 1, 13), ", \"shape\": \"box\", \"box\": [6, 2, 2]"));
         markers.add(marker("landing_central", "point", new Cell(10, 1, 10), ", \"yaw\": 180"));
         markers.add(marker("landing_monster", "point", new Cell(16, 1, 13), ""));
+        // Two blocks in front of the altar's wool (x 2..4, z 16..18), facing it.
+        markers.add(marker("landing_altar", "point", new Cell(3, 1, 14), ", \"yaw\": 0"));
         // Ten display slots: the comfortable minimum, so the build has no capacity warning either.
         for (int z : new int[]{12, 14}) for (int x = 6; x < 15; x += 2) markers.add(marker("display_slot", "point", new Cell(x, 1, z), ""));
         for (var model : List.of(Map.entry("role_zombie", 4), Map.entry("role_skeleton", 6), Map.entry("role_creeper", 13), Map.entry("merchant", 15)))
