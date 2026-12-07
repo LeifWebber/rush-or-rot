@@ -17,11 +17,7 @@ class FunctionGuideTest {
     /** Every marker the toolbox can hand out: each function in each of its forms, zones as both shapes. */
     private static List<MarkerSpec> markers() {
         var out = new ArrayList<MarkerSpec>();
-        for (var f : LobbyFunction.values())
-            for (var b : f.bindings()) {
-                if (b == Binding.ZONE) { out.add(MarkerSpec.flood(f, Set.of())); out.add(MarkerSpec.box(f, 2, 2, 2)); }
-                else out.add(MarkerSpec.simple(f, b));
-            }
+        for (var f : LobbyFunction.values()) out.addAll(FunctionGuide.forms(f));
         return out;
     }
 
@@ -76,6 +72,24 @@ class FunctionGuideTest {
         assertEquals("方框区域", FunctionGuide.formName(MarkerSpec.box(COURTYARD, 1, 1, 1)));
         assertEquals("点", FunctionGuide.formName(MarkerSpec.simple(LANDING_MONSTER, Binding.POINT)));
         assertTrue(FunctionGuide.lore(MarkerSpec.box(COURTYARD, 2, 2, 2)).contains("空手右键标记调整大小"));
+    }
+
+    @Test void formsCoverEveryBindingInAStableOrder() {
+        assertEquals(List.of(MarkerSpec.flood(ASSEMBLY, Set.of()), MarkerSpec.box(ASSEMBLY, 2, 2, 2), MarkerSpec.simple(ASSEMBLY, Binding.SEAT)),
+                FunctionGuide.forms(ASSEMBLY));
+        assertEquals(List.of(MarkerSpec.simple(ROLE_ZOMBIE, Binding.MODEL), MarkerSpec.simple(ROLE_ZOMBIE, Binding.CLICK)), FunctionGuide.forms(ROLE_ZOMBIE));
+        for (var f : LobbyFunction.values()) {
+            int expected = f.bindings().size() + (f.bindings().contains(Binding.ZONE) ? 1 : 0);
+            assertEquals(expected, FunctionGuide.forms(f).size(), f.id());
+        }
+    }
+
+    @Test void onlyFunctionsWithSeveralFormsNameTheForm() {
+        assertEquals("席位", FunctionGuide.formLabel(MarkerSpec.simple(ASSEMBLY, Binding.SEAT)));
+        assertEquals("连片区域", FunctionGuide.formLabel(MarkerSpec.flood(COURTYARD, Set.of())));
+        assertEquals("模型", FunctionGuide.formLabel(MarkerSpec.simple(MERCHANT, Binding.MODEL)));
+        assertEquals("", FunctionGuide.formLabel(MarkerSpec.simple(RULES, Binding.CLICK)));
+        assertEquals("", FunctionGuide.formLabel(MarkerSpec.simple(LANDING_CENTRAL, Binding.POINT)));
     }
 
     @Test void manualPagesFitABookPage() {

@@ -64,7 +64,7 @@ final class WandMenus {
                             return out;
                         }
                         for (var offer : Toolkit.blockOffers(level, target))
-                            out.add(new Button(MarkerStands.icon(offer.spec().function()), offer.label(), "bind", offer.key(),
+                            out.add(new Button(MarkerStands.icon(offer.spec()), offer.label(), "bind", offer.key(),
                                     withPurpose(offer.spec().function(), offer.form().lore())));
                         if (dev.hardrush.protection.LobbyInteractive.bed(state))
                             for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.SEAT))
@@ -160,7 +160,7 @@ final class WandMenus {
                 for (var offer : EntityBindings.offers(entity)) {
                     var f = offer.function();
                     var binding = offer.binding();
-                    out.add(new Button(MarkerStands.icon(f), "绑定为【" + f.displayName() + "】" + (binding == Binding.SEAT ? "席位" : ""), "bind", f.id(),
+                    out.add(new Button(MarkerStands.icon(MarkerSpec.simple(f, binding)), "绑定为【" + f.displayName() + "】" + (binding == Binding.SEAT ? "席位" : ""), "bind", f.id(),
                             withPurpose(f, List.of(switch (binding) {
                                 case SEAT -> "骑乘类席位：坐上它就算在【" + f.displayName() + "】";
                                 case CLICK -> "右键这个实体触发";
@@ -217,7 +217,7 @@ final class WandMenus {
             @Override public List<Button> buttons(ServerPlayer owner) {
                 var spec = current();
                 var out = new ArrayList<Button>();
-                out.add(new Button(MarkerStands.icon(spec.function()), MarkerStands.name(spec) + " 宽 " + (spec.boxX() * 2 + 1) + " 高 " + (spec.boxY() + 1)
+                out.add(new Button(MarkerStands.icon(spec), MarkerStands.title(spec) + " 宽 " + (spec.boxX() * 2 + 1) + " 高 " + (spec.boxY() + 1)
                         + " 深 " + (spec.boxZ() * 2 + 1), "info", "", List.of("宽、深向两边各延伸，高从标记脚下往上", "每项 0–" + MarkerTags.MAX_BOX)));
                 for (var axis : List.of("x", "y", "z")) {
                     var name = switch (axis) { case "x" -> "宽"; case "y" -> "高"; default -> "深"; };

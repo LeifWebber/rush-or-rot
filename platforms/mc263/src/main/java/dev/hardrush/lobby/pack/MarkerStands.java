@@ -5,6 +5,7 @@ import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
 import dev.hardrush.core.lobby.plan.Point;
+import dev.hardrush.core.lobby.plan.ZoneShape;
 import dev.hardrush.core.lobby.workshop.FunctionGuide;
 import dev.hardrush.notice.ItemText;
 import java.util.HashSet;
@@ -22,6 +23,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -60,11 +62,16 @@ public final class MarkerStands {
         return spawn(level, spec, cell.getX() + .5, cell.getY(), cell.getZ() + .5, yaw);
     }
 
-    /** An armor stand item that vanilla places as this marker, describing what it is for and how to place it. */
+    /**
+     * An armor stand item that vanilla places as this marker, describing what it is for and how to place it. It is drawn
+     * as the marker's {@link #icon}, the item the placed stand wears, so the hotbar, the toolbox and the world show one
+     * look; vanilla still places it as the armor stand it is.
+     */
     public static ItemStack item(MarkerSpec spec) {
         var stack = new ItemStack(Items.ARMOR_STAND);
         stack.set(DataComponents.ENTITY_DATA, TypedEntityData.of(EntityTypes.ARMOR_STAND, data(spec)));
-        stack.set(DataComponents.ITEM_NAME, Component.literal(name(spec) + "标记"));
+        stack.set(DataComponents.ITEM_MODEL, new ItemStack(icon(spec)).get(DataComponents.ITEM_MODEL));
+        stack.set(DataComponents.ITEM_NAME, Component.literal(title(spec) + "标记"));
         return ItemText.lore(stack, FunctionGuide.lore(spec));
     }
 
@@ -111,10 +118,25 @@ public final class MarkerStands {
         return spec.rank() == 0 ? name : name + "第 " + spec.rank() + " 名";
     }
 
+    /**
+     * What a marker is called on its name tag, its item and its toolbox button: {@link #name} and, for a function with
+     * several forms, the form ({@link FunctionGuide#formLabel}): {@code 【集结区】席位}, {@code 【规则】}.
+     */
+    public static String title(MarkerSpec spec) { return name(spec) + FunctionGuide.formLabel(spec); }
+
     /** Gives {@code stand} the name and head item {@code spec} calls for, after its tags changed (a rank, design 4.6). */
     public static void restyle(ArmorStand stand, MarkerSpec spec) {
-        stand.setCustomName(Component.literal(name(spec)));
+        stand.setCustomName(Component.literal(title(spec)));
         stand.setItemSlot(EquipmentSlot.HEAD, new ItemStack(icon(spec)));
+    }
+
+    /**
+     * {@link #restyle}s {@code stand} when its name or head is not what {@code spec} calls for now: a marker placed
+     * before the look of its function or form changed.
+     */
+    public static void refresh(ArmorStand stand, MarkerSpec spec) {
+        var name = stand.getCustomName();
+        if (name == null || !name.getString().equals(title(spec)) || !stand.getItemBySlot(EquipmentSlot.HEAD).is(icon(spec))) restyle(stand, spec);
     }
 
     /** The marker's entity data without {@code id}; {@link TypedEntityData} carries the type separately. */
@@ -126,7 +148,7 @@ public final class MarkerStands {
         tag.put("CustomNameVisible", ByteTag.ONE);
         tag.put("DisabledSlots", IntTag.valueOf(ALL_SLOTS_DISABLED));
         // Text components are stored as NBT since 1.21.5; a plain string is a plain text component.
-        tag.put("CustomName", StringTag.valueOf(name(spec)));
+        tag.put("CustomName", StringTag.valueOf(title(spec)));
         var tags = new ListTag();
         for (var t : MarkerTags.format(spec)) tags.add(StringTag.valueOf(t));
         tag.put("Tags", tags);
@@ -139,20 +161,54 @@ public final class MarkerStands {
         return tag;
     }
 
-    /** The marker's head item: a ranked archive stand's first three places wear gold, iron and copper like medals. */
+    /**
+     * The marker's look: its head item, its item's model and its toolbox button. A ranked archive stand's first three
+     * places wear gold, iron and copper like medals. The forms of one function tell apart by shape: a zone is a carpet
+     * when it floods a floor and stained glass when it is a box, a seat a bed, all in the function's {@link #colour};
+     * a model is the spawn egg of the mob standing there, a click the function's own {@link #icon(LobbyFunction)}.
+     */
     public static Item icon(MarkerSpec spec) {
         return switch (spec.rank()) {
             case 1 -> Items.GOLD_BLOCK;
             case 2 -> Items.IRON_BLOCK;
             case 3 -> Items.RAW_COPPER_BLOCK;
-            default -> icon(spec.function());
+            default -> switch (spec.binding()) {
+                case ZONE -> (spec.shape() == ZoneShape.FLOOD ? Items.CARPET : Items.STAINED_GLASS).pick(colour(spec.function()));
+                case SEAT -> Items.BED.pick(colour(spec.function()));
+                case MODEL -> mob(spec.function());
+                case POINT, CLICK, BLOCK, TEXT -> icon(spec.function());
+            };
         };
     }
 
-    /** The head item that tells builders the function at a glance. */
+    /**
+     * The colour of a function a zone or a seat marks. The assembly is green like its boss bar; a new function taking
+     * zones or seats fails here, not silently in the menus.
+     */
+    static DyeColor colour(LobbyFunction function) {
+        return switch (function) {
+            case ASSEMBLY -> DyeColor.GREEN;
+            case COURTYARD -> DyeColor.BROWN;
+            case ALTAR_PAD -> DyeColor.PURPLE;
+            default -> throw new IllegalArgumentException(function.id() + " takes no zone or seat");
+        };
+    }
+
+    /** The spawn egg of the mob a model marker shows. */
+    static Item mob(LobbyFunction function) {
+        return switch (function) {
+            case ROLE_ZOMBIE -> Items.ZOMBIE_SPAWN_EGG;
+            case ROLE_SKELETON -> Items.SKELETON_SPAWN_EGG;
+            case ROLE_CREEPER -> Items.CREEPER_SPAWN_EGG;
+            case MERCHANT -> Items.WITCH_SPAWN_EGG;
+            default -> throw new IllegalArgumentException(function.id() + " shows no model");
+        };
+    }
+
+    /** The head item that tells builders the function at a glance; the toolbox's pages and the checklist show it too. */
     public static Item icon(LobbyFunction function) {
         return switch (function) {
-            case ASSEMBLY -> Items.WOOL.lime();
+            case ASSEMBLY -> Items.WOOL.green();
             case COURTYARD -> Items.ROTTEN_FLESH;
             case ALTAR_PAD -> Items.CRYING_OBSIDIAN;
             case ALTAR_LIGHT -> Items.TINTED_GLASS;

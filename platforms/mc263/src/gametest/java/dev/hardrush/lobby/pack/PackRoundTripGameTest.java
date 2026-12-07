@@ -423,11 +423,50 @@ public final class PackRoundTripGameTest {
         for (var key : MarkerStands.data(spec).keySet())
             test.assertValueEqual(b.get(key), a.get(key), "Same " + key + " whether spawned or placed from the item");
         test.assertTrue(item.isSmall() && item.isNoGravity() && !item.showBasePlate() && item.isCustomNameVisible(), "Marker look");
-        test.assertValueEqual(item.getCustomName().getString(), "【集结区】", "Named after the function");
-        test.assertTrue(item.getItemBySlot(EquipmentSlot.HEAD).is(Items.WOOL.lime()), "Wears the function's icon");
+        test.assertValueEqual(item.getCustomName().getString(), "【集结区】连片区域", "Named after the function and its form");
+        test.assertTrue(item.getItemBySlot(EquipmentSlot.HEAD).is(Items.CARPET.green()), "Wears the form's icon: " + item.getItemBySlot(EquipmentSlot.HEAD));
+        // A fresh item: placing it used this one up.
+        var fresh = MarkerStands.item(spec);
+        test.assertValueEqual(fresh.get(DataComponents.ITEM_MODEL), new ItemStack(Items.CARPET.green()).get(DataComponents.ITEM_MODEL),
+                "The item is drawn as what the stand wears");
+        test.assertValueEqual(fresh.getHoverName().getString(), "【集结区】连片区域标记", "The item names the form too");
         test.assertTrue(!item.isPushable(), "Cannot be pushed");
         spawned.discard();
         item.discard();
+        test.succeed();
+    }
+
+    /**
+     * Every marker the toolbox hands out looks like what it places: each form of a function its own icon, which the
+     * item is drawn as and the stand wears. A marker from before a look changed gets today's name and head back.
+     */
+    @GameTest
+    public void eachMarkerFormHasItsOwnLook(GameTestHelper test) {
+        for (var f : dev.hardrush.core.lobby.plan.LobbyFunction.values()) {
+            var forms = dev.hardrush.core.lobby.workshop.FunctionGuide.forms(f);
+            var icons = new java.util.HashSet<net.minecraft.world.item.Item>();
+            for (var spec : forms) {
+                var icon = MarkerStands.icon(spec);
+                test.assertTrue(icons.add(icon), f.id() + ": two forms look alike: " + icon);
+                var stack = MarkerStands.item(spec);
+                test.assertTrue(stack.is(Items.ARMOR_STAND), f.id() + ": still an armor stand to vanilla");
+                test.assertValueEqual(stack.get(DataComponents.ITEM_MODEL), new ItemStack(icon).get(DataComponents.ITEM_MODEL), f.id() + ": drawn as its icon");
+            }
+            if (forms.size() == 1) test.assertValueEqual(MarkerStands.title(forms.getFirst()), "【" + f.displayName() + "】", f.id() + ": one form, no form in the name");
+        }
+        test.assertTrue(MarkerStands.icon(MarkerSpec.simple(ASSEMBLY, Binding.SEAT)) == Items.BED.green(), "The assembly's seat is a green bed");
+        test.assertTrue(MarkerStands.icon(MarkerSpec.simple(ROLE_ZOMBIE, Binding.MODEL)) == Items.ZOMBIE_SPAWN_EGG, "A model is its mob's spawn egg");
+
+        var level = test.getLevel();
+        var at = test.absolutePos(new BlockPos(1, 1, 1));
+        var spec = MarkerSpec.simple(ASSEMBLY, Binding.SEAT);
+        var stand = MarkerStands.spawn(level, spec, at.getX() + .5, at.getY(), at.getZ() + .5, 0);
+        stand.setCustomName(net.minecraft.network.chat.Component.literal("【集结区】"));
+        stand.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.WOOL.lime()));
+        MarkerStands.refresh(stand, spec);
+        test.assertValueEqual(stand.getCustomName().getString(), "【集结区】席位", "An old marker gets today's name");
+        test.assertTrue(stand.getItemBySlot(EquipmentSlot.HEAD).is(Items.BED.green()), "…and today's head");
+        stand.discard();
         test.succeed();
     }
 

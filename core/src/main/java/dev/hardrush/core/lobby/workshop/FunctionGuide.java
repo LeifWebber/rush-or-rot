@@ -10,6 +10,7 @@ import dev.hardrush.core.lobby.plan.ZoneShape;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 /**
  * What the workshop tells a builder about each lobby function (design 工坊标记说明): what it is in a round, what it
@@ -153,9 +154,36 @@ public final class FunctionGuide {
         return List.copyOf(lines);
     }
 
-    /** The name of a binding form as the toolbox labels its marker: {@code 连片区域} and {@code 方框区域} for zones. */
+    /** The name of a binding form: {@code 连片区域} and {@code 方框区域} for zones, else the binding's name. */
     public static String formName(MarkerSpec spec) {
         if (spec.binding() != Binding.ZONE) return MarkerTags.bindingName(spec.binding());
         return spec.shape() == ZoneShape.FLOOD ? "连片区域" : "方框区域";
+    }
+
+    /**
+     * Every marker the toolbox hands out for {@code function}, one per form: its bindings in {@link Binding} order, a
+     * zone as both shapes ({@link #newZone}).
+     */
+    public static List<MarkerSpec> forms(LobbyFunction function) {
+        var out = new ArrayList<MarkerSpec>();
+        for (var binding : Binding.values()) {
+            if (!function.bindings().contains(binding)) continue;
+            if (binding == Binding.ZONE) { out.add(newZone(function, ZoneShape.FLOOD)); out.add(newZone(function, ZoneShape.BOX)); }
+            else out.add(MarkerSpec.simple(function, binding));
+        }
+        return List.copyOf(out);
+    }
+
+    /** A fresh zone marker of {@code shape}, as the toolbox hands it out: no materials, a box 5×3×5. */
+    public static MarkerSpec newZone(LobbyFunction function, ZoneShape shape) {
+        return shape == ZoneShape.FLOOD ? MarkerSpec.flood(function, Set.of()) : MarkerSpec.box(function, 2, 2, 2);
+    }
+
+    /**
+     * The form a marker's name carries ({@link #formName}), or nothing for a function with a single form: {@code 席位}
+     * tells the assembly's seat from its zones, while {@code 【规则】点击} would only add noise.
+     */
+    public static String formLabel(MarkerSpec spec) {
+        return forms(spec.function()).size() > 1 ? formName(spec) : "";
     }
 }

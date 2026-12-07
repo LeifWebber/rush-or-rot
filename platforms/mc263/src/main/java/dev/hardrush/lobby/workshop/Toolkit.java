@@ -596,7 +596,7 @@ public final class Toolkit {
                     List.of("绑定形态：" + MarkerTags.bindingName(Binding.SEAT), "躺上这张床就算在场，一张床一个席位", "会在床头上方放一个标记"), Toolkit::bindBed),
             // Where the toolbox's flood marker would stand: on top of the block, in a cell a player could stand in.
             new BlockForm("flood", Binding.ZONE, (f, level, pos) -> level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty(),
-                    f -> newZone(f, ZoneShape.FLOOD), "以这个方块为起点绑定为", "连片区域",
+                    f -> FunctionGuide.newZone(f, ZoneShape.FLOOD), "以这个方块为起点绑定为", "连片区域",
                     FunctionGuide.placement(MarkerSpec.flood(LobbyFunction.ASSEMBLY, Set.of())), Toolkit::standOn));
 
     /** What the wand offers on the block at {@code pos}, form by form in {@link #BLOCK_FORMS} order, then by function. */
@@ -611,11 +611,6 @@ public final class Toolkit {
     /** A marker for {@code spec} standing on top of {@code target}, as the toolbox's marker item placed there would. */
     static ArmorStand standOn(ServerPlayer player, BlockPos target, MarkerSpec spec) {
         return MarkerStands.spawn((ServerLevel) player.level(), spec, target.getX() + .5, target.getY() + 1, target.getZ() + .5, facing(player));
-    }
-
-    /** A fresh zone marker of {@code shape}, as the toolbox hands it out: no materials, a box 5×3×5. */
-    static MarkerSpec newZone(LobbyFunction f, ZoneShape shape) {
-        return shape == ZoneShape.FLOOD ? MarkerSpec.flood(f, Set.of()) : MarkerSpec.box(f, 2, 2, 2);
     }
 
     /** Markers face the builder who placed them, like vanilla armor stands. */
@@ -642,17 +637,14 @@ public final class Toolkit {
     }
 
     /**
-     * The marker items of one area of the lobby, in the area's order: each function in each of its forms, a zone as
-     * both shapes. A button's description is the item's own ({@link FunctionGuide#lore}).
+     * The marker items of one area of the lobby, in the area's order: each function in each of its forms
+     * ({@link FunctionGuide#forms}). A button shows the item it hands out: its look, its name and its description.
      */
     static List<Button> markerButtons(FunctionGuide.Group group) {
         var out = new ArrayList<Button>();
         for (var f : group.functions)
-            for (var binding : f.bindings()) {
-                var specs = binding == Binding.ZONE ? List.of(newZone(f, ZoneShape.FLOOD), newZone(f, ZoneShape.BOX)) : List.of(MarkerSpec.simple(f, binding));
-                for (var spec : specs)
-                    out.add(new Button(MarkerStands.icon(f), MarkerStands.name(spec) + FunctionGuide.formName(spec), "marker", key(spec), FunctionGuide.lore(spec)));
-            }
+            for (var spec : FunctionGuide.forms(f))
+                out.add(new Button(MarkerStands.icon(spec), MarkerStands.title(spec), "marker", key(spec), FunctionGuide.lore(spec)));
         return out;
     }
     /** A {@code marker} button's value: the function and the form, as {@link #markerItem} reads it back. */
@@ -660,20 +652,10 @@ public final class Toolkit {
         return spec.function().id() + ":" + (spec.binding() == Binding.ZONE ? spec.shape().tagName() : spec.binding().tagName());
     }
 
-    /** The marker item a {@code marker} button hands out. */
+    /** The marker item a {@code marker} button hands out: the form of the function its value names. */
     static Optional<ItemStack> markerItem(String value) {
-        var parts = value.split(":", 2);
-        if (parts.length != 2) return Optional.empty();
-        var f = LobbyFunction.byId(parts[0]).orElse(null);
-        if (f == null) return Optional.empty();
-        MarkerSpec spec = switch (parts[1]) {
-            case "flood" -> newZone(f, ZoneShape.FLOOD);
-            case "box" -> newZone(f, ZoneShape.BOX);
-            default -> {
-                var binding = java.util.Arrays.stream(Binding.values()).filter(b -> b.tagName().equals(parts[1])).findFirst().orElse(null);
-                yield binding == null || !f.bindings().contains(binding) || binding == Binding.ZONE ? null : MarkerSpec.simple(f, binding);
-            }
-        };
-        return Optional.ofNullable(spec).map(MarkerStands::item);
+        return LobbyFunction.byId(value.split(":", 2)[0])
+                .flatMap(f -> FunctionGuide.forms(f).stream().filter(spec -> key(spec).equals(value)).findFirst())
+                .map(MarkerStands::item);
     }
 }
