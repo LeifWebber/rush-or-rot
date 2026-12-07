@@ -29,10 +29,17 @@ import net.minecraft.server.dialog.NoticeDialog;
 import net.minecraft.server.dialog.body.PlainMessage;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.Filterable;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ResolvableProfile;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.item.component.WrittenBookContent;
 import net.minecraft.world.phys.Vec3;
 
@@ -40,9 +47,16 @@ import net.minecraft.world.phys.Vec3;
  * The camp's credit stands (design 作者展位 3): the pack's authors on its {@link LobbyFunction#AUTHOR_SLOT} stands and
  * its co-authors on its {@link LobbyFunction#COAUTHOR_SLOT} stands, in {@link CreditStands}' order; an empty stand
  * shows nothing. Each is a packet-only statue ({@link CampMannequins}) with a {@link BoothPlaque}, sent to every
- * verified camp body, like the archive: an author holds a written book titled with the lobby's name, a co-author a book
- * and quill. The head follows the viewer, or the credited player when they are in camp close by; enchanting runes fly
- * into the book, or to the credited player.
+ * verified camp body, like the archive: an author holds a written book titled with the lobby's name, a co-author a
+ * shimmering book and quill. Its plaque says when the credited player is online.
+ *
+ * <p>The statue turns, head first and then its whole body ({@link StatueTurn}), to the viewer close by, and back to
+ * its stand's facing when nobody is. Enchanting runes swirl into its book from three points circling it.
+ *
+ * <p>When the credited player is in camp and comes close (design 3.5), every viewer's statue turns to them: once a
+ * minute at most it greets them, with the enchanting table's sound, a gust of runes and a wave of the book; while they
+ * stay, a stream of runes runs from the book to them, and the statue crouches while they sneak and waves its book when
+ * they swing.
  *
  * <p>Skins: the one the credited player was last seen with online, else the latest looked up by UUID when the server
  * started or the lobby was installed ({@link ProfileLookup#byId}), else the one the pack recorded at publish, else the
@@ -51,18 +65,28 @@ import net.minecraft.world.phys.Vec3;
  * <p>Right-clicking a statue opens the lobby's introduction; a left click is swallowed.
  */
 public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, PacketBooth.Viewer<CreditBooths.CreditStand>> {
-    /** Every credit plaque keeps room for its role and the 本人在营地 line, so the name never moves. */
+    /** Every credit plaque keeps room for its role and the 当前在线 line, so the name never moves. */
     static final int DETAIL_LINES = 2;
     /** A mannequin's eyes are a player's. */
     static final double EYE = 1.62;
     static final double WATCH_RANGE = 8;
-    static final float WATCH_YAW = 60, WATCH_PITCH = 40;
+    /** The statue turns all the way round; its head nods this far up or down. */
+    static final float WATCH_YAW = 180, WATCH_PITCH = 40;
     /** The credited player this close to their own statue is looked at and sent the runes, by everyone's statue. */
     static final double SELF_RANGE = 6;
-    /** Runes go to viewers whose eyes are this close to the statue. */
+    /** Runes and the greeting's sound go to viewers whose eyes are this close to the statue. */
     static final double RUNE_RANGE = 24;
-    /** Ticks between two runes of an author's statue, and of a co-author's. */
-    static final int AUTHOR_RUNES = 4, COAUTHOR_RUNES = 16;
+    /** Runes a tick on average: swirling into an author's book, into a co-author's, and running to the credited player. */
+    static final float AUTHOR_RUNES = 1.5f, COAUTHOR_RUNES = .5f, BRIDGE_RUNES = 1.5f;
+    /** The runes of a greeting, all in its first tick. */
+    static final int GREETING_RUNES = 25;
+    /** Ticks before a statue greets its credited player again, and from a greeting to its wave. */
+    static final int GREETING_COOLDOWN = 60 * 20, GREETING_WAVE = 6;
+    /** Ticks a wave of the book lasts on a client, and a little more: meanwhile the body turns on its own. */
+    static final int SWING_TICKS = SwingAnimation.DEFAULT.duration() + 2;
+    /** The swirl: points circling the statue that runes rise from, once round in this many ticks, this far out. */
+    static final int SWIRL_SOURCES = 3, SWIRL_PERIOD = 100;
+    static final double SWIRL_NEAR = 1.5, SWIRL_FAR = 2.5;
     /**
      * An enchanting rune ({@code FlyTowardsPositionParticle}) dips this far below the point it is aimed at by the end
      * of its flight, so it is aimed this far above where it should end.
@@ -73,8 +97,8 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
     /** A written book's author line: vanilla has no hard cap, a player name's length reads well. */
     static final int BOOK_AUTHOR = 16;
 
-    /** Who stands where, for tests and status: whether the credited player is in camp now. */
-    public record Occupant(LobbyFunction function, Point point, Credit credit, boolean present) {}
+    /** Who stands where, for tests and status: whether the credited player is online now. */
+    public record Occupant(LobbyFunction function, Point point, Credit credit, boolean online) {}
 
     /** One filled stand, shared by every viewer. */
     private static final class Booth {
@@ -85,31 +109,46 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
         /** The profile's UUID: the credited player's, else one derived from the name so the default skin is stable. */
         final UUID shown;
         final List<ItemStack> gear;
+        /** The swirl's turn this booth starts from, so neighbouring statues do not swirl in step. */
+        final double phase;
         PlayerSkin skin;
         ResolvableProfile profile;
         /** Bumped whenever the profile changes, so each viewer's statue is rebuilt once. */
         long version;
+        /** Whether the credited player is online, anywhere: the plaque says so. */
+        boolean online;
         /** The credited player while they are in camp; null otherwise. */
         ServerPlayer self;
-        /** Whether {@link #self}'s eyes are within {@link #SELF_RANGE} of the statue's: the runes fly to them. */
+        /** Whether {@link #self}'s eyes are within {@link #SELF_RANGE} of the statue's: the runes run to them. */
         boolean selfNear;
         /** Where this statue looks for everyone this tick: at {@link #self} close by; null to look at each viewer. */
         HeadTurns.Gaze selfGaze;
+        /** Whether the statue crouches: {@link #self} is close by and sneaking. */
+        boolean crouching;
+        /** {@link #self}'s swing as last seen, so a new one is waved back once. */
+        LivingEntity.SwingDescription seenSwing;
+        /** The tick of the last greeting, of the wave it asks for (-1 for none pending) and of the last wave of the book. */
+        int greetedAt = Integer.MIN_VALUE / 2, waveAt = -1, wavedAt = Integer.MIN_VALUE / 2;
         BoothPlaque.Text plaque;
 
-        Booth(LobbyFunction function, Point point, int lineWidth, Credit credit, String lobby) {
-            this.function = function; this.point = point; this.lineWidth = lineWidth; this.credit = credit;
+        Booth(LobbyFunction function, Point point, int lineWidth, Credit credit, String lobby, double phase) {
+            this.function = function; this.point = point; this.lineWidth = lineWidth; this.credit = credit; this.phase = phase;
             shown = credit.id() != null ? credit.id() : UUID.nameUUIDFromBytes(("hardrush-credit:" + credit.name()).getBytes(StandardCharsets.UTF_8));
-            var held = function == LobbyFunction.AUTHOR_SLOT ? book(lobby, credit.name()) : new ItemStack(Items.WRITABLE_BOOK);
             var slots = new ArrayList<ItemStack>(Collections.nCopies(CampMannequins.SLOTS.size(), ItemStack.EMPTY));
-            slots.set(CampMannequins.SLOTS.indexOf(net.minecraft.world.entity.EquipmentSlot.MAINHAND), held);
+            slots.set(CampMannequins.SLOTS.indexOf(EquipmentSlot.MAINHAND), function == LobbyFunction.AUTHOR_SLOT ? book(lobby, credit.name()) : quill());
             gear = List.copyOf(slots);
         }
+
+        boolean author() { return function == LobbyFunction.AUTHOR_SLOT; }
     }
 
     /** One booth as one viewer sees it; rebuilt whenever the booth's {@link Booth#version} moves on. */
     static final class CreditStand extends PacketBooth.Stand {
         final Booth booth;
+        /** How this viewer's statue is turned; a new one with every build. */
+        StatueTurn turn;
+        /** Whether this viewer's statue was last sent crouching. */
+        boolean crouched;
         CreditStand(Booth booth) { super(booth.point, booth.lineWidth); this.booth = booth; }
     }
 
@@ -134,7 +173,7 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
     /** Who stands on each filled stand, authors first; empty without any. */
     public List<Occupant> occupants() {
         router.requireThread();
-        return booths.stream().map(b -> new Occupant(b.function, b.point, b.credit, b.self != null)).toList();
+        return booths.stream().map(b -> new Occupant(b.function, b.point, b.credit, b.online)).toList();
     }
 
     /** Every statue entity this exact connection currently shows, in {@link #occupants}' order. */
@@ -159,16 +198,19 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
         }
         if (generation != lobby.planGeneration()) install(server, lobby);
         if (booths.isEmpty()) return;
-        refresh(server);
+        int now = server.getTickCount();
+        refresh(server, now);
         prune();
         admit(server, (observer, round) -> new Viewer<>(observer, round, booths.stream().map(CreditStand::new).toList()));
-        var runes = runes(server.getTickCount());
+        var effects = effects(now);
         for (var viewer : viewers()) {
             rebuild(viewer, stand -> stand.booth.version, (index, stand, spawn, after) -> {
                 var booth = stand.booth;
                 var level = viewer.owner.level();
                 stand.show(CampMannequins.statue(level, booth.point, 0, booth.profile, booth.gear),
                         BoothPlaque.over(level, booth.point, booth.lineWidth, booth.plaque, DETAIL_LINES, viewer.owner.getEyePosition()), spawn);
+                stand.turn = new StatueTurn(booth.point.yaw());
+                stand.crouched = false;
             });
             List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
             var eye = viewer.owner.getEyePosition();
@@ -179,10 +221,17 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
                 // A new plaque text is only ever a new object: only a change of presence is said again.
                 if (stand.plaque.text() != booth.plaque) stand.plaque.say(booth.plaque, DETAIL_LINES, packets::add);
                 stand.plaque.approach(eye, packets::add);
+                if (stand.crouched != booth.crouching) {
+                    stand.crouched = booth.crouching;
+                    stand.model.setPose(booth.crouching ? Pose.CROUCHING : Pose.STANDING);
+                    var values = stand.model.getEntityData().packDirty();
+                    if (values != null) packets.add(new ClientboundSetEntityDataPacket(stand.model.getId(), values));
+                }
+                if (booth.wavedAt == now) packets.add(new ClientboundSwingAnimationPacket(stand.model, InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT));
                 var gaze = booth.selfGaze != null ? booth.selfGaze : HeadTurns.toward(booth.point, EYE, eye, WATCH_RANGE, WATCH_YAW, WATCH_PITCH);
-                HeadTurns.turn(stand.model, gaze.yaw(), gaze.pitch(), packets::add);
-                var rune = runes.get(i);
-                if (rune != null && eye.distanceToSqr(LobbyWorld.position(booth.point).add(0, 1, 0)) <= RUNE_RANGE * RUNE_RANGE) packets.add(rune);
+                stand.turn.turn(stand.model, gaze.yaw(), gaze.pitch(), now - booth.wavedAt < SWING_TICKS, packets::add);
+                var near = effects.get(i);
+                if (!near.isEmpty() && eye.distanceToSqr(LobbyWorld.position(booth.point).add(0, 1, 0)) <= RUNE_RANGE * RUNE_RANGE) packets.addAll(near);
             }
             viewer.bundle(packets);
         }
@@ -207,7 +256,7 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
                 var filled = CreditStands.filled(function, points, pack.credits());
                 for (int i = 0; i < filled.size(); i++) {
                     var point = filled.get(i);
-                    next.add(new Booth(function, point, widths[points.indexOf(point)], group.get(i), pack.name()));
+                    next.add(new Booth(function, point, widths[points.indexOf(point)], group.get(i), pack.name(), next.size() * 2.4));
                 }
             }
         }
@@ -232,8 +281,12 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
         }
     }
 
-    /** Each booth's skin and presence as they are now; a changed skin rebuilds the statue, a changed presence its plaque. */
-    private void refresh(MinecraftServer server) {
+    /**
+     * Each booth as it is now: its skin (a change rebuilds the statue), whether the credited player is online (a change
+     * re-says the plaque), and, while they are in camp, how close they are, whether they sneak or swing, and whether it
+     * is time to greet them.
+     */
+    private void refresh(MinecraftServer server, int now) {
         for (var booth : booths) {
             var id = booth.credit.id();
             var online = id == null ? null : server.getPlayerList().getPlayer(id);
@@ -249,8 +302,10 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
                 booth.profile = PlayerSkins.profile(booth.shown, booth.credit.account() != null ? booth.credit.account() : booth.credit.name(), skin);
                 booth.version++;
             }
-            var self = online != null && present(online) ? online : null;
-            if (booth.plaque == null || (self != null) != (booth.self != null)) booth.plaque = plaque(booth.function, booth.credit, self != null);
+            if (booth.plaque == null || (online != null) != booth.online) booth.plaque = plaque(booth.function, booth.credit, online != null);
+            booth.online = online != null;
+            var self = online != null && inCamp(online) ? online : null;
+            boolean wasNear = booth.selfNear;
             booth.self = self;
             // The runes go by the distance alone; the head's dead zone right over the statue only keeps the head still.
             booth.selfNear = self != null && self.getEyePosition().distanceToSqr(LobbyWorld.position(booth.point).add(0, EYE, 0)) <= SELF_RANGE * SELF_RANGE;
@@ -260,22 +315,33 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
                 if (toward.watching()) gaze = toward;
             }
             booth.selfGaze = gaze;
+            booth.crouching = booth.selfNear && self.isShiftKeyDown();
+            if (booth.selfNear && !wasNear && now - booth.greetedAt >= GREETING_COOLDOWN) {
+                booth.greetedAt = now;
+                booth.waveAt = now + GREETING_WAVE;
+            }
+            // A swing is a new description each time it starts, so one never counts twice.
+            var swing = self == null ? null : self.getCurrentSwing();
+            boolean swung = swing != null && swing != booth.seenSwing && booth.selfNear;
+            booth.seenSwing = swing;
+            if (booth.waveAt == now) { booth.waveAt = -1; swung = true; }
+            if (swung) booth.wavedAt = now;
         }
     }
 
     /**
      * The credited player counts as in camp (design 3.5) while a verified camp body, not observing a round and not an
-     * administrator spectating: never while in the round or in the workshop, so a round never gives away where they are.
+     * administrator spectating: never while in the round or in the workshop. Only then does the statue answer them.
      */
-    private static boolean present(ServerPlayer player) {
+    private static boolean inCamp(ServerPlayer player) {
         return PlayerProfiles.verifiedLobbyBody(player) && !PlayerProfiles.observing(player) && !PlayerProfiles.isAdministrativeSpectator(player);
     }
 
-    /** The plaque over a credited statue: the name in its role's colour, the role under it, and whether they are in camp. */
-    static BoothPlaque.Text plaque(LobbyFunction function, Credit credit, boolean present) {
+    /** The plaque over a credited statue: the name in its role's colour, the role under it, and whether they are online. */
+    static BoothPlaque.Text plaque(LobbyFunction function, Credit credit, boolean online) {
         var name = Component.literal(credit.name()).withStyle(function == LobbyFunction.AUTHOR_SLOT ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.AQUA);
         var role = Component.literal("本地图" + CreditStands.role(function));
-        return present ? BoothPlaque.Text.of(name, role, Component.literal("本人在营地").withStyle(ChatFormatting.GREEN))
+        return online ? BoothPlaque.Text.of(name, role, Component.literal("当前在线").withStyle(ChatFormatting.GREEN))
                 : BoothPlaque.Text.of(name, role);
     }
 
@@ -284,6 +350,13 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
         var stack = new ItemStack(Items.WRITTEN_BOOK);
         stack.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(Filterable.passThrough(cut(lobby, WrittenBookContent.TITLE_MAX_LENGTH)),
                 firstCodePoints(author, BOOK_AUTHOR), 0, List.of(), true));
+        return stack;
+    }
+
+    /** A book and quill shimmering like the author's written book, which vanilla gives the shimmer of its own. */
+    static ItemStack quill() {
+        var stack = new ItemStack(Items.WRITABLE_BOOK);
+        stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         return stack;
     }
 
@@ -304,10 +377,15 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
     // ---- Runes ---------------------------------------------------------------------------------------------------
 
     /**
-     * This tick's rune of each booth, in the booths' order (null for none): one every {@link #AUTHOR_RUNES} ticks for an
-     * author and every {@link #COAUTHOR_RUNES} for a co-author, from a random spot one to two blocks round the statue
-     * into the book in its hand, or to the chest of the credited player close by. Every viewer near enough sees the
-     * same rune.
+     * This tick's runes and sounds of each booth, in the booths' order, the same for every viewer near enough:
+     * <ul>
+     *     <li>nobody to answer: {@link #AUTHOR_RUNES} or {@link #COAUTHOR_RUNES} a tick on average, each rising from
+     *     beside one of {@link #SWIRL_SOURCES} points circling the statue {@link #SWIRL_NEAR} to {@link #SWIRL_FAR}
+     *     blocks out, into the book in its hand;</li>
+     *     <li>the credited player close by: {@link #BRIDGE_RUNES} a tick from the book to their chest;</li>
+     *     <li>greeting them: {@link #GREETING_RUNES} at once from all round the statue to their chest, and the
+     *     enchanting table's sound.</li>
+     * </ul>
      *
      * <p>{@code ParticleTypes.ENCHANT} is vanilla's {@code FlyTowardsPositionParticle}: sent with a count of 0, the
      * client multiplies the offsets by the speed (here 1) into the particle's motion {@code d}
@@ -316,26 +394,56 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
      * the enchanting table's runes, aimed two blocks over the table, settle on its book. So {@code pos} is
      * {@link #RUNE_DIP} over the end and the offsets are the start less {@code pos}.
      */
-    private List<ClientboundLevelParticlesPacket> runes(int tick) {
-        var out = new ArrayList<ClientboundLevelParticlesPacket>(booths.size());
+    private List<List<Packet<? super ClientGamePacketListener>>> effects(int tick) {
+        var out = new ArrayList<List<Packet<? super ClientGamePacketListener>>>(booths.size());
         for (var booth : booths) {
-            int every = booth.function == LobbyFunction.AUTHOR_SLOT ? AUTHOR_RUNES : COAUTHOR_RUNES;
-            out.add(tick % every == 0 ? rune(booth) : null);
+            List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
+            var feet = LobbyWorld.position(booth.point);
+            if (booth.selfNear) {
+                var chest = booth.self.position().add(0, booth.self.getBbHeight() * .7, 0);
+                if (booth.greetedAt == tick) {
+                    packets.add(new ClientboundSoundPacket(Holder.direct(SoundEvents.ENCHANTMENT_TABLE_USE), SoundSource.BLOCKS,
+                            feet.x, feet.y + 1, feet.z, 1f, 1f, random.nextLong()));
+                    for (int i = 0; i < GREETING_RUNES; i++) {
+                        double angle = random.nextDouble() * Math.PI * 2;
+                        packets.add(rune(round(feet, angle, SWIRL_NEAR + random.nextDouble() * (SWIRL_FAR - SWIRL_NEAR)), chest));
+                    }
+                }
+                var hand = hand(booth);
+                for (int i = count(BRIDGE_RUNES); i > 0; i--)
+                    packets.add(rune(hand.add(jitter(), jitter(), jitter()), chest));
+            } else {
+                double turn = booth.phase + Math.PI * 2 * (tick % SWIRL_PERIOD) / SWIRL_PERIOD;
+                var hand = hand(booth);
+                for (int i = count(booth.author() ? AUTHOR_RUNES : COAUTHOR_RUNES); i > 0; i--) {
+                    double angle = turn + Math.PI * 2 * random.nextInt(SWIRL_SOURCES) / SWIRL_SOURCES + (random.nextDouble() - .5) * .5;
+                    packets.add(rune(round(feet, angle, SWIRL_NEAR + random.nextDouble() * (SWIRL_FAR - SWIRL_NEAR)), hand));
+                }
+            }
+            out.add(packets);
         }
         return out;
     }
 
-    private ClientboundLevelParticlesPacket rune(Booth booth) {
+    /** {@code rate} on average: its whole part, and one more as often as its fraction. */
+    private int count(float rate) { return (int) rate + (random.nextFloat() < rate - (int) rate ? 1 : 0); }
+
+    private double jitter() { return (random.nextDouble() - .5) * .3; }
+
+    /** A spot {@code reach} blocks out from {@code feet} at {@code angle}, somewhere between knee and head height. */
+    private Vec3 round(Vec3 feet, double angle, double reach) {
+        return feet.add(Math.cos(angle) * reach, .4 + random.nextDouble() * 1.6, Math.sin(angle) * reach);
+    }
+
+    /** Where the statue's main hand holds its book, from its stand's facing. */
+    private static Vec3 hand(Booth booth) {
         var feet = LobbyWorld.position(booth.point);
-        Vec3 end;
-        if (booth.selfNear) end = booth.self.position().add(0, booth.self.getBbHeight() * .7, 0);
-        else {
-            double yaw = Math.toRadians(booth.point.yaw());
-            // Facing yaw, forward is (-sin, cos) and the right hand is (-cos, -sin).
-            end = feet.add(-Math.cos(yaw) * HAND_RIGHT - Math.sin(yaw) * HAND_FORWARD, HAND_UP, -Math.sin(yaw) * HAND_RIGHT + Math.cos(yaw) * HAND_FORWARD);
-        }
-        double angle = random.nextDouble() * Math.PI * 2, reach = 1 + random.nextDouble();
-        var start = feet.add(Math.cos(angle) * reach, .4 + random.nextDouble() * 1.6, Math.sin(angle) * reach);
+        double yaw = Math.toRadians(booth.point.yaw());
+        // Facing yaw, forward is (-sin, cos) and the right hand is (-cos, -sin).
+        return feet.add(-Math.cos(yaw) * HAND_RIGHT - Math.sin(yaw) * HAND_FORWARD, HAND_UP, -Math.sin(yaw) * HAND_RIGHT + Math.cos(yaw) * HAND_FORWARD);
+    }
+
+    private static ClientboundLevelParticlesPacket rune(Vec3 start, Vec3 end) {
         var aim = end.add(0, RUNE_DIP, 0);
         return new ClientboundLevelParticlesPacket(ParticleTypes.ENCHANT, false, false, aim.x, aim.y, aim.z,
                 (float) (start.x - aim.x), (float) (start.y - aim.y), (float) (start.z - aim.z), 1, 0);

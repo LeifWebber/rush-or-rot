@@ -12,7 +12,7 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * A packet-only camp model following a nearby viewer with its head, as far as it can without turning its body from
- * where its point faces: the courtyard's chained creepers.
+ * where its point faces: the courtyard's chained creepers. {@link StatueTurn} turns a statue's body after its head.
  */
 final class HeadTurns {
     /** Where the head should point; {@code watching} is whether the viewer is close enough to be followed. */

@@ -35,13 +35,16 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dialog.NoticeDialog;
 import net.minecraft.server.dialog.body.PlainMessage;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ResolvableProfile;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.level.gamerules.GameRules;
@@ -56,10 +59,13 @@ import xyz.nucleoid.fantasy.RuntimeLevelConfig;
  * skin the stand-in lookup knows, newer than the one the pack recorded.
  *
  * <p>Checked, in order: the authors and co-authors on their stands in order, the third author left off and the third
- * co-author stand empty; the plaques (the name in its role's colour, the role, and 本人在营地 under A's name); what
+ * co-author stand empty; the plaques (the name in its role's colour, the role, and 当前在线 under A's name); what
  * they hold; the looked-up skin and the default one; the introduction a right click opens, and a left click swallowed;
- * the statue looking at A close by rather than at B, then at B once A walks off; the runes flying to A, then into the
- * book; the replay restatement; A leaving takes 本人在营地 off. Rolling back to the built-in camp leaves no stand.
+ * A coming close: the greeting (the enchanting table's sound, a gust of runes, a wave of the book), every statue of A
+ * turning head and body to A rather than B, the runes running to A, the statue crouching while A sneaks and waving
+ * when A swings; A walking off: the statue turns to B, no longer copies A, and runes swirl into the books, more for an
+ * author than a co-author; the replay restatement; A coming back within a minute is not greeted again; A leaving takes
+ * 当前在线 off. Rolling back to the built-in camp leaves no stand.
  */
 public final class CreditBoothGameTest {
     /** Longer than a book's title: the book in the author's hand is cut, the introduction is not. */
@@ -96,10 +102,10 @@ public final class CreditBoothGameTest {
                 })
                 .thenWaitUntil(() -> f.await(LobbyAdmin.progress(f.server).isEmpty()
                         && LobbyWorld.open(f.server).installation().orElseThrow().seq() != f.before, "Switched to the credits pack"))
-                .thenExecute(() -> { f.teleport(f.a, f.front()); f.teleport(f.b, f.front()); })
+                .thenExecute(() -> { f.teleport(f.a, f.away()); f.teleport(f.b, f.front()); })
                 .thenWaitUntil(() -> f.await(f.booths().occupants().size() == 4 && f.caughtUp(), "Both peers see the four filled stands"))
                 .thenWaitUntil(() -> f.await(f.skin(f.b, 2).map(FRESH.value()::equals).orElse(false), "The looked-up skin replaces the recorded one"))
-                .thenWaitUntil(() -> f.await(f.lines(f.b, 0).size() == 3, "Close by, the plaques show the role and that A is in camp"))
+                .thenWaitUntil(() -> f.await(f.lines(f.b, 0).size() == 3, "Close by, the plaques show the role and that A is online"))
                 .thenExecute(f::checkStands)
                 .thenExecute(f::checkPlaques)
                 .thenExecute(f::checkHeld)
@@ -107,28 +113,49 @@ public final class CreditBoothGameTest {
                 // ---- The introduction ----
                 .thenExecute(f::clickStatue)
                 .thenExecute(f::leftClickStatue)
-                // ---- A close by: everyone's statue looks at A and the runes fly to A ----
+                // ---- A close by: greeted, then everyone's statue turns to A and the runes run to A ----
                 .thenExecute(f::standBeside)
                 .thenIdle(20)
-                .thenExecute(() -> {
-                    test.assertTrue(f.headYaw(f.b, 0) < -20, "A is close: B's statue of A looks at A, not at B: " + f.headYaw(f.b, 0));
-                    test.assertTrue(f.runeTo(f.b, f.chest(f.a.player)), "B sees runes fly to A's chest");
-                    f.b.client.clearPackets();
-                })
-                .thenExecute(() -> f.teleport(f.a, f.statueFeet(0).add(0, 0, -12)))
+                .thenExecute(f::checkGreeting)
+                .thenWaitUntil(() -> f.await(f.headYaw(f.b, 0) < -20 && Math.abs(f.bodyYaw(f.b, 0) - f.headYaw(f.b, 0)) < 2,
+                        "A is close: B's statue of A turns head and body to A, not to B"))
+                .thenExecute(() -> test.assertTrue(f.runeTo(f.b, f.chest(f.a.player)), "B sees runes run to A's chest"))
+                // ---- A sneaks and swings: the statue copies A ----
+                .thenExecute(() -> { f.b.client.clearPackets(); f.a.player.setShiftKeyDown(true); })
+                .thenWaitUntil(() -> f.await(f.pose(f.b, 0).equals(Optional.of(Pose.CROUCHING)), "A sneaks: the statue crouches"))
+                .thenExecute(() -> f.a.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false))
+                .thenWaitUntil(() -> f.await(f.waves(f.b, 0) == 1, "A swings: the statue waves its book"))
+                .thenExecute(() -> f.a.player.setShiftKeyDown(false))
+                .thenWaitUntil(() -> f.await(f.pose(f.b, 0).equals(Optional.of(Pose.STANDING)), "A stands up: so does the statue"))
+                // ---- A walks off: the statue turns to B and copies A no more; the runes swirl into the books ----
+                .thenExecute(() -> f.teleport(f.a, f.away()))
+                .thenIdle(5)
+                .thenExecute(() -> { f.b.client.clearPackets(); f.a.player.setShiftKeyDown(true); f.a.player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false); })
                 .thenIdle(20)
+                .thenWaitUntil(() -> f.await(f.headYaw(f.b, 0) > 20 && Math.abs(f.bodyYaw(f.b, 0) - f.headYaw(f.b, 0)) < 2,
+                        "A walked off: B's statue turns head and body to B"))
                 .thenExecute(() -> {
-                    test.assertTrue(f.headYaw(f.b, 0) > 20, "A walked off: B's statue looks at B: " + f.headYaw(f.b, 0));
-                    test.assertTrue(f.runeTo(f.b, f.statueFeet(0).add(-.35, .65, .2)), "Runes fly into the book in the statue's right hand");
-                    test.assertTrue(f.runesStartRound(f.b), "Every rune starts one to two blocks round its statue");
+                    test.assertTrue(f.pose(f.b, 0).isEmpty() && f.waves(f.b, 0) == 0, "Further off, A's sneaking and swinging are not copied");
+                    f.a.player.setShiftKeyDown(false);
+                    int author = f.runesTo(f.b, f.book(0)), coauthor = f.runesTo(f.b, f.book(2));
+                    test.assertTrue(author >= 15, "Runes swirl into the author's book, more than one a tick: " + author);
+                    test.assertTrue(coauthor > 0 && coauthor < author, "Fewer into a co-author's: " + coauthor + " against " + author);
+                    test.assertTrue(f.runesStartRound(f.b), "Every rune starts one and a half to two and a half blocks round its statue");
                     // B's packets were cleared to watch the runes, and the plaque was not sent again: read what its client holds.
-                    test.assertValueEqual(f.restatedLines(f.b, 0), List.of("小叶", "本地图作者", "本人在营地"), "Further off but still in camp");
+                    test.assertValueEqual(f.restatedLines(f.b, 0), List.of("小叶", "本地图作者", "当前在线"), "Further off but still online");
                 })
                 // ---- The replay ----
                 .thenExecute(f::checkRestatement)
-                // ---- A leaves: 本人在营地 goes ----
+                // ---- A comes back within a minute: no second greeting ----
+                .thenExecute(f::standBeside)
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    test.assertTrue(f.runeTo(f.b, f.chest(f.a.player)), "Runes run to A again");
+                    test.assertTrue(f.greetingSounds(f.b) == 0, "Greeted once a minute at most");
+                })
+                // ---- A leaves: 当前在线 goes ----
                 .thenExecute(() -> f.a.disconnect())
-                .thenWaitUntil(() -> f.await(f.lines(f.b, 0).equals(List.of("小叶", "本地图作者")), "A left: the plaque no longer says A is in camp"))
+                .thenWaitUntil(() -> f.await(f.lines(f.b, 0).equals(List.of("小叶", "本地图作者")), "A left: the plaque no longer says A is online"))
                 .thenExecute(() -> test.assertTrue(Math.abs(PlaquePackets.lift(f.b.client, f.plaqueOf(f.b, 0)) - PlaqueLayout.lift(2, 1, true)) < 1e-6,
                         "Two lines kept for details: the name stays where it was"))
                 // ---- Rolling back to the built-in camp ----
@@ -145,7 +172,7 @@ public final class CreditBoothGameTest {
                     test.assertTrue(f.booths().view(f.b.player).isEmpty(), "B is shown no credit statue");
                     f.b.disconnect();
                     try { Files.deleteIfExists(f.pack); } catch (IOException ignored) {}
-                    System.out.println("CREDIT_BOOTHS_PASS: order, plaques, held books, skins, introduction, gaze, runes, replay, presence, rollback");
+                    System.out.println("CREDIT_BOOTHS_PASS: order, plaques, held books, skins, introduction, greeting, turning, mirroring, runes, replay, presence, rollback");
                 })
                 .thenSucceed();
     }
@@ -254,6 +281,9 @@ public final class CreditBoothGameTest {
                     all.stream().mapToDouble(Point::z).average().orElseThrow() + 2);
         }
 
+        /** Twelve blocks north of A's statue: in camp, but out of its reach. */
+        Vec3 away() { return statueFeet(0).add(0, 0, -12); }
+
         /** The filled stands in the booths' order: the authors' first, then the co-authors'. */
         List<Point> filled() {
             var out = new ArrayList<>(CreditStands.filled(LobbyFunction.AUTHOR_SLOT, authorStands, credits()));
@@ -331,7 +361,7 @@ public final class CreditBoothGameTest {
             test.assertValueEqual(occupants.stream().map(CreditBooths.Occupant::point).toList(), filled(), "Each on its stand in fill order");
             var empty = coauthorStands.stream().filter(p -> !filled().contains(p)).toList();
             test.assertValueEqual(empty.size(), 1, "One co-author stand is left over");
-            test.assertTrue(occupants.getFirst().present() && occupants.stream().skip(1).noneMatch(CreditBooths.Occupant::present), "Only A is in camp");
+            test.assertTrue(occupants.getFirst().online() && occupants.stream().skip(1).noneMatch(CreditBooths.Occupant::online), "Only A is online");
             for (var peer : List.of(a, b)) {
                 test.assertValueEqual(booths().view(peer.player).size(), 4, "Four statues for " + peer.profile.name());
                 for (int i = 0; i < 4; i++) {
@@ -348,12 +378,12 @@ public final class CreditBoothGameTest {
         }
 
         void checkPlaques() {
-            test.assertValueEqual(lines(b, 0), List.of("小叶", "本地图作者", "本人在营地"), "A's plaque says A is in camp");
+            test.assertValueEqual(lines(b, 0), List.of("小叶", "本地图作者", "当前在线"), "A's plaque says A is online");
             test.assertValueEqual(lines(b, 1), List.of("Ghost", "本地图作者"), "An author not in camp");
             test.assertValueEqual(lines(b, 2), List.of("阿明", "本地图共同作者"), "A co-author");
             var author = plaqueText(b, 0);
             test.assertValueEqual(colour(author, "小叶"), Optional.of(TextColor.fromLegacyFormat(ChatFormatting.LIGHT_PURPLE)), "An author's name is light purple");
-            test.assertValueEqual(colour(author, "本人在营地"), Optional.of(TextColor.fromLegacyFormat(ChatFormatting.GREEN)), "本人在营地 is green");
+            test.assertValueEqual(colour(author, "当前在线"), Optional.of(TextColor.fromLegacyFormat(ChatFormatting.GREEN)), "当前在线 is green");
             test.assertValueEqual(colour(plaqueText(b, 2), "阿明"), Optional.of(TextColor.fromLegacyFormat(ChatFormatting.AQUA)), "A co-author's name is aqua");
             var spawn = b.client.packets(ClientboundAddEntityPacket.class).stream().filter(p -> p.getId() == plaqueOf(b, 1)).reduce((x, y) -> y).orElseThrow();
             test.assertValueEqual(spawn.getType(), EntityTypes.TEXT_DISPLAY, "A plaque is a text display");
@@ -374,6 +404,8 @@ public final class CreditBoothGameTest {
                 var coauthor = worn(peer, 2);
                 test.assertValueEqual(coauthor.keySet(), Set.of(EquipmentSlot.MAINHAND), "A co-author holds one thing");
                 test.assertTrue(coauthor.get(EquipmentSlot.MAINHAND).is(Items.WRITABLE_BOOK), "A co-author holds a book and quill");
+                test.assertValueEqual(coauthor.get(EquipmentSlot.MAINHAND).get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE), Boolean.TRUE,
+                        "The book and quill shimmers like the written book");
             }
         }
 
@@ -428,11 +460,46 @@ public final class CreditBoothGameTest {
         }
 
         /** The head yaw of statue {@code index} on this peer's client, read from what a replay would restate. */
-        float headYaw(Peer peer, int index) {
+        float headYaw(Peer peer, int index) { return restatedSpawn(peer, index).getYHeadRot(); }
+
+        /** The rotation of statue {@code index} on this peer's client: where its body faces once it has settled. */
+        float bodyYaw(Peer peer, int index) { return restatedSpawn(peer, index).getYRot(); }
+
+        ClientboundAddEntityPacket restatedSpawn(Peer peer, int index) {
             int id = statue(peer, index);
             return booths().restatement(peer.player).stream().filter(p -> p instanceof ClientboundAddEntityPacket s && s.getId() == id)
-                    .map(p -> ((ClientboundAddEntityPacket) p).getYHeadRot()).findFirst().orElseThrow();
+                    .map(ClientboundAddEntityPacket.class::cast).findFirst().orElseThrow();
         }
+
+        /** The last pose statue {@code index} was sent since this peer's packets were last cleared. */
+        Optional<Pose> pose(Peer peer, int index) {
+            int id = statue(peer, index);
+            return peer.client.packets(ClientboundSetEntityDataPacket.class).stream().filter(p -> p.id() == id)
+                    .flatMap(p -> p.packedItems().stream()).map(SynchedEntityData.DataValue::value)
+                    .filter(v -> v instanceof Pose).map(Pose.class::cast).reduce((x, y) -> y);
+        }
+
+        /** The waves of the book statue {@code index} played since this peer's packets were last cleared. */
+        long waves(Peer peer, int index) {
+            int id = statue(peer, index);
+            return peer.client.packets(ClientboundSwingAnimationPacket.class).stream().filter(p -> p.entityId() == id).count();
+        }
+
+        long greetingSounds(Peer peer) {
+            return peer.client.packets(ClientboundSoundPacket.class).stream().filter(p -> p.getSound().value() == SoundEvents.ENCHANTMENT_TABLE_USE).count();
+        }
+
+        /** A coming close for the first time: one greeting, heard and seen by B. */
+        void checkGreeting() {
+            test.assertValueEqual(greetingSounds(b), 1L, "The enchanting table's sound, once");
+            test.assertValueEqual(waves(b, 0), 1L, "The statue waves its book once");
+            int gust = runesTo(b, chest(a.player));
+            test.assertTrue(gust >= 25, "A gust of runes to A's chest: " + gust);
+            test.assertValueEqual(waves(b, 1), 0L, "Another author's statue does not wave");
+        }
+
+        /** Where statue {@code index} holds its book: every stand faces south. */
+        Vec3 book(int index) { return statueFeet(index).add(-.35, .65, .2); }
 
         Vec3 chest(ServerPlayer player) { return player.position().add(0, player.getBbHeight() * .7, 0); }
 
@@ -441,19 +508,21 @@ public final class CreditBoothGameTest {
         }
 
         /** Some rune B was sent ends at {@code end}: aimed 1.2 above it, as the rune dips that far by the end of its flight. */
-        boolean runeTo(Peer peer, Vec3 end) {
-            return runes(peer).stream().anyMatch(p -> p.count() == 0 && p.xMaxSpeed() == 1
-                    && new Vec3(p.x(), p.y() - 1.2, p.z()).distanceToSqr(end) < 1e-4);
+        boolean runeTo(Peer peer, Vec3 end) { return runesTo(peer, end) > 0; }
+
+        int runesTo(Peer peer, Vec3 end) {
+            return (int) runes(peer).stream().filter(p -> p.count() == 0 && p.xMaxSpeed() == 1
+                    && new Vec3(p.x(), p.y() - 1.2, p.z()).distanceToSqr(end) < 1e-4).count();
         }
 
-        /** Every rune starts one to two blocks round some stand, horizontally. */
+        /** Every rune starts one and a half to two and a half blocks round some stand, horizontally. */
         boolean runesStartRound(Peer peer) {
             var runes = runes(peer);
             return !runes.isEmpty() && runes.stream().allMatch(p -> {
                 var start = new Vec3(p.x() + p.xDist(), p.y() + p.yDist(), p.z() + p.zDist());
                 return filled().stream().map(LobbyWorld::position).anyMatch(feet -> {
                     double flat = Math.hypot(start.x - feet.x, start.z - feet.z);
-                    return flat >= .99 && flat <= 2.01;
+                    return flat >= 1.49 && flat <= 2.51;
                 });
             });
         }
