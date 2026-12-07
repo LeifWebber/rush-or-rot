@@ -192,7 +192,8 @@ public final class LobbyPlanValidator {
     /**
      * Design 工坊标记说明 4: a monster hunts from inside the courtyard, and a search started outside it is cancelled at
      * once, so a display slot no courtyard spot reaches can never be hunted from (an error, once for all such slots).
-     * A monster landing outside the courtyard works but lands unspread and away from the hunt (a reminder each).
+     * A monster landing outside the courtyard works, but arrivals there do not spread and must walk to the courtyard
+     * (a reminder each; the camp guidance points the way, so it never blocks publishing).
      */
     private static void courtyard(LobbyPlan plan, List<Problem> problems) {
         var courtyard = nonEmpty(plan, COURTYARD);
@@ -207,8 +208,8 @@ public final class LobbyPlanValidator {
         for (var p : plan.points(LANDING_MONSTER))
             if (courtyard.stream().noneMatch(z -> z.contains(p.x(), p.y(), p.z(), false)))
                 problems.add(Problem.warning(OUT_OF_COURTYARD, LANDING_MONSTER, p.cell(), "【" + LANDING_MONSTER.displayName() + "】（"
-                        + p.cell().x() + " " + p.cell().y() + " " + p.cell().z() + "）不在【" + COURTYARD.displayName()
-                        + "】里：怪物落地后不会散开，要自己走进庭院才能追猎"));
+                        + p.cell().x() + " " + p.cell().y() + " " + p.cell().z() + "）如果离【" + COURTYARD.displayName()
+                        + "】太远，怪物回营地后，去怪物庭院的过程可能比较折腾"));
     }
     /** Whether a player standing in {@code courtyard} within {@link #COURTYARD_REACH} of {@code slot}, a block up or down, exists. */
     private static boolean reachesCourtyard(List<Zone> courtyard, Point slot) {
