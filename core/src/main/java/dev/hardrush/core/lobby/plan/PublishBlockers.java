@@ -54,26 +54,6 @@ public final class PublishBlockers {
     }
 
     /**
-     * The chat list of {@code blocking}: every missing function folded into one line (an empty draft misses most of
-     * them, and they all read alike), then the other problems one per line, at most {@code shown} lines in all.
-     */
-    public static List<String> chatLines(List<Problem> blocking, int shown) {
-        var lines = new ArrayList<String>();
-        var missing = new LinkedHashSet<String>();
-        var others = new ArrayList<Problem>();
-        for (var p : blocking) {
-            if (p.kind() == ProblemKind.MISSING && p.function() != null) missing.add(p.function().displayName());
-            else others.add(p);
-        }
-        if (!missing.isEmpty()) lines.add("缺 " + missing.size() + " 个功能：" + String.join("、", missing));
-        int room = Math.max(0, shown - lines.size());
-        int listed = Math.min(room, others.size());
-        for (int i = 0; i < listed; i++) lines.add(others.get(i).message());
-        if (others.size() > listed) lines.add("…还有 " + (others.size() - listed) + " 项，工具箱的验收清单里能逐条传送过去");
-        return lines;
-    }
-
-    /**
      * The tools that fix {@code blocking}, one entry per function in problem order. {@code bound} counts the bindings of
      * a function the check saw. Problems no item fixes (overlaps, bad tags, standing room) need none.
      */
