@@ -22,7 +22,7 @@ class RulesConfigTest {
         assertEquals("normal", rules.generationRule());
         assertEquals(15_000, rules.startCountdownMillis());
         assertEquals(90_000, rules.successCelebrationMillis());
-        assertEquals(30_000, rules.failureDisplayMillis());
+        assertEquals(15_000, rules.failureDisplayMillis());
         assertEquals(20, rules.combatValues().get("zombie.maxHealth"));
         assertEquals(20, rules.combatValues().get("skeleton.maxHealth"));
         assertEquals(30, rules.combatValues().get("creeper.fuseTicks"));
@@ -193,6 +193,25 @@ class RulesConfigTest {
         assertEquals(15_000, legacy.forNewRound().startCountdownMillis());
     }
 
+    @Test void revisionSixteenShortensAFailureScreenStillOnTheOldDefaultToFifteenSeconds() {
+        var rules = RulesConfig.defaults();
+        var values = new java.util.TreeMap<>(rules.combatValues());
+        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 15.0);
+        var stored = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), 30_000);
+        var next = stored.forNewRound();
+        assertEquals(15_000, next.failureDisplayMillis());
+        assertEquals(15_000, RulesConfig.decode(next.encode()).forNewRound().failureDisplayMillis(), "Migrated once, then stored");
+
+        // An operator's own duration is kept, before and after the revision.
+        var operator = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), 45_000);
+        assertEquals(45_000, operator.forNewRound().failureDisplayMillis());
+        var current = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), rules.combatValues(), rules.startCountdownMillis(), rules.successCelebrationMillis(), 30_000);
+        assertEquals(30_000, current.forNewRound().failureDisplayMillis(), "Thirty seconds set after the revision is the operator's");
+    }
+
     @Test void fileReloadOnlyAppliesValidatedNextRoundRules() throws IOException {
         RulesConfig active = RulesConfig.defaults();
         var pending = new RulesConfigFile(active);
@@ -202,7 +221,7 @@ class RulesConfigTest {
         assertEquals(GameMode.NORMAL, pending.snapshotForNextRound().mode());
         assertEquals(GameMode.HARDCORE, active.mode());
         String validFingerprint = pending.snapshotForNextRound().fingerprint();
-        Files.writeString(file, active.encode().replace("failureDisplayMillis=30000", "failureDisplayMillis=NaN"));
+        Files.writeString(file, active.encode().replace("failureDisplayMillis=15000", "failureDisplayMillis=NaN"));
         assertThrows(IOException.class, () -> pending.reload(file));
         assertEquals(validFingerprint, pending.snapshotForNextRound().fingerprint());
     }

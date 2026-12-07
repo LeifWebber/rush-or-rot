@@ -160,7 +160,7 @@ public record RulesConfig(
                 Map.entry("monster.deployCooldownMillis", 45_000.0),
                 Map.entry("monster.returnChannelMillis", 4_000.0),
                 Map.entry("round.rescueMillis", 90_000.0)),
-                START_COUNTDOWN_MILLIS, 90_000, 30_000).withEconomyDefaults();
+                START_COUNTDOWN_MILLIS, 90_000, FAILURE_DISPLAY_MILLIS).withEconomyDefaults();
     }
 
     /** Longer blessings that still lengthen the altar's blessing before it reaches its five-minute cap. */
@@ -371,7 +371,10 @@ public record RulesConfig(
                     "coin.killedByHuman.star2", Map.entry(10.0, 15.0),
                     "coin.killedByHuman.star3", Map.entry(13.0, 20.0),
                     "coin.killedByHuman.star4", Map.entry(16.0, 24.0),
-                    "coin.killedByHuman.star5", Map.entry(20.0, 30.0)));
+                    "coin.killedByHuman.star5", Map.entry(20.0, 30.0)),
+            // Revision 16 (2026-12-07): the failure screen is a fixed field, not a combat value, so this step is empty and
+            // withEconomyDefaults moves it; see FAILURE_DISPLAY_REVISION.
+            Map.of());
     private static final int DEFAULTS_REVISION = 1 + RETUNED_DEFAULTS.size();
 
     /** How long the assembly circle counts down once someone is ready (2026-12-01: 30 seconds became 15). */
@@ -379,6 +382,12 @@ public record RulesConfig(
     /** The revision that shortened the start countdown; stored rules below it still on the old default move to the new. */
     private static final int START_COUNTDOWN_REVISION = 13;
     private static final long OLD_START_COUNTDOWN_MILLIS = 30_000;
+
+    /** How long a failed round shows "挑战失败，等待下一局" before the next one opens (2026-12-07: 30 seconds became 15). */
+    private static final long FAILURE_DISPLAY_MILLIS = 15_000;
+    /** The revision that shortened the failure screen; stored rules below it still on the old default move to the new. */
+    private static final int FAILURE_DISPLAY_REVISION = 16;
+    private static final long OLD_FAILURE_DISPLAY_MILLIS = 30_000;
 
     private int defaultsRevision() {
         return combatValues.getOrDefault(DEFAULTS_REVISION_KEY, 1.0).intValue();
@@ -400,9 +409,13 @@ public record RulesConfig(
         var values = new TreeMap<>(combatValues);
         values.keySet().removeIf(RulesConfig::retiredKey);
         long countdown = startCountdownMillis;
+        long failureDisplay = failureDisplayMillis;
         if (!current) {
             if (defaultsRevision() < START_COUNTDOWN_REVISION && countdown == OLD_START_COUNTDOWN_MILLIS) {
                 countdown = START_COUNTDOWN_MILLIS;
+            }
+            if (defaultsRevision() < FAILURE_DISPLAY_REVISION && failureDisplay == OLD_FAILURE_DISPLAY_MILLIS) {
+                failureDisplay = FAILURE_DISPLAY_MILLIS;
             }
             for (int revision = Math.max(defaultsRevision(), 1) + 1; revision <= DEFAULTS_REVISION; revision++) {
                 migrateStep(values, RETUNED_DEFAULTS.get(revision - 2));
@@ -416,7 +429,7 @@ public record RulesConfig(
         SORTIE_DEFAULTS.forEach(values::putIfAbsent);
         TOTEM_DEFAULTS.forEach(values::putIfAbsent);
         return new RulesConfig(schemaVersion, mode, minecraftVersion, difficulty, generationRule, values,
-                countdown, successCelebrationMillis, failureDisplayMillis);
+                countdown, successCelebrationMillis, failureDisplay);
     }
 
     /**
