@@ -31,7 +31,7 @@ final class ToolboxMenu {
     /** The toolbox's marker pages are the lobby's areas ({@link Group}); each shows its marker at a glance. */
     static net.minecraft.world.item.Item icon(Group group) {
         return switch (group) {
-            case ENTRY -> Items.WOOL.lime();
+            case ENTRY -> Items.WOOL.green();
             case COURTYARD -> Items.ROTTEN_FLESH;
             case ALTAR -> Items.CRYING_OBSIDIAN;
             case NOTICES -> Items.LECTERN;

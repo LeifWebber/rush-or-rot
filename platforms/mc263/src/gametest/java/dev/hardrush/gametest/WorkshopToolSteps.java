@@ -334,7 +334,7 @@ final class WorkshopToolSteps {
                     // Just what the toolbox's flood marker placed on this block makes (see aMarkerItemPlacesTheSameMarkerAsSpawningOne).
                     test.assertValueEqual(marker.entityTags(), MarkerTags.format(spec), "The toolbox flood marker's tags");
                     test.assertValueEqual(marker.position(), Vec3.atBottomCenterOf(target.above()), "Standing on the block's top centre");
-                    test.assertValueEqual(marker.getCustomName().getString(), "【集结区】", "Named like the toolbox marker");
+                    test.assertValueEqual(marker.getCustomName().getString(), "【集结区】连片区域", "Named like the toolbox marker");
                     check(test, Math.abs(marker.getYRot() % 45) < 1e-3, "Facing the builder in 45° steps: " + marker.getYRot());
                     var floor = MarkerScan.previewFloor(draft(f, "draft1"), new Box(cell(SITE.offset(-16, -16, -16)), cell(SITE.offset(16, 16, 16))),
                             cell(marker.blockPosition()), spec);
