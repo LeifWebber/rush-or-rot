@@ -1,7 +1,6 @@
 package dev.hardrush.gametest;
 
 import dev.hardrush.core.lobby.plan.Landing;
-import dev.hardrush.core.lobby.plan.LandingRules;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.round.*;
 import dev.hardrush.monster.MonsterRoles;
@@ -177,8 +176,8 @@ public final class FullFlowGameTest {
                     test.assertTrue(f.monster.participant().monsterCooldownNanos()>0,"Return starts sortie cooldown");
                     f.monster.player=f.monster.current();
                     if(dev.hardrush.core.round.MonsterCoins.enabled(f.round().rules())){
-                        var plan=LobbyPlanFixtures.plan(f.server);var feet=f.monster.player.blockPosition();
-                        test.assertTrue(LandingRules.scatterAllowed(plan,Landing.ALTAR,LandingRules.candidates(plan,Landing.ALTAR).getFirst(),feet.getX(),feet.getY(),feet.getZ()),"A revival-earning kill summons the hunter to the altar steps");
+                        var plan=LobbyPlanFixtures.plan(f.server);
+                        test.assertTrue(LobbyPlanFixtures.atLanding(plan,Landing.ALTAR,f.monster.player.position()),"A revival-earning kill summons the hunter exactly onto an altar landing: "+f.monster.player.position());
                     }
                     test.assertFalse(dev.hardrush.lobby.RevivalAltar.channeling(f.monster.player),"Arriving at the steps starts no rite");
                     state.altar(f.monster.player);

@@ -336,10 +336,11 @@ public final class SampleFiles {
             markers.add(marker(zone.getKey(), "zone", zone.getValue(), ", \"shape\": \"flood\""));
         // The courtyard: x 5..17, z 11..15, holding the display slots and the monster landing.
         markers.add(marker("courtyard", "zone", new Cell(11, 1, 13), ", \"shape\": \"box\", \"box\": [6, 2, 2]"));
-        markers.add(marker("landing_central", "point", new Cell(10, 1, 10), ", \"yaw\": 180"));
-        markers.add(marker("landing_monster", "point", new Cell(16, 1, 13), ""));
+        // Three of each landing, the fewest acceptance takes.
+        for (int x : new int[]{8, 10, 12}) markers.add(marker("landing_central", "point", new Cell(x, 1, 10), ", \"yaw\": 180"));
+        for (int z : new int[]{11, 13, 15}) markers.add(marker("landing_monster", "point", new Cell(16, 1, z), ""));
         // Two blocks in front of the altar's wool (x 2..4, z 16..18), facing it.
-        markers.add(marker("landing_altar", "point", new Cell(3, 1, 14), ", \"yaw\": 0"));
+        for (int x : new int[]{2, 3, 4}) markers.add(marker("landing_altar", "point", new Cell(x, 1, 14), ", \"yaw\": 0"));
         // Ten display slots: the comfortable minimum, so the build has no capacity warning either.
         for (int z : new int[]{12, 14}) for (int x = 6; x < 15; x += 2) markers.add(marker("display_slot", "point", new Cell(x, 1, z), ""));
         for (var model : List.of(Map.entry("role_zombie", 4), Map.entry("role_skeleton", 6), Map.entry("role_creeper", 13), Map.entry("merchant", 15)))

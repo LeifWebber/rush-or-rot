@@ -18,7 +18,7 @@ class PublishBlockersTest {
         for (var f : LobbyFunction.values())
             assertEquals(f.required(), functions.contains(f), f.id());
         var central = needs.stream().filter(n -> n.function() == LANDING_CENTRAL).findFirst().orElseThrow();
-        assertEquals(new PublishBlockers.Need(LANDING_CENTRAL, Binding.POINT, 1, false), central);
+        assertEquals(new PublishBlockers.Need(LANDING_CENTRAL, Binding.POINT, 3, false), central);
         assertEquals(new PublishBlockers.Need(ASSEMBLY, Binding.ZONE, 1, false), find(needs, ASSEMBLY));
         assertEquals(new PublishBlockers.Need(MERCHANT, Binding.MODEL, 1, false), find(needs, MERCHANT));
         assertEquals(new PublishBlockers.Need(RULES, Binding.CLICK, 1, false), find(needs, RULES));

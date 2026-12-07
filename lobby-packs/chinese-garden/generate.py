@@ -743,6 +743,8 @@ def courtyard(b, rng, rough):
     rockery(b, rng, rough)
     for x in (47, 49):
         b.standing("landing_monster", "point", (x, F, 69), 180)
+    # 第三个落点在两者前方正中，多人同时回营不叠在一起
+    b.standing("landing_monster", "point", (48, F, 67), 180)
     for x, z in ((43, 49), (53, 49), (24, 39), (72, 39), (20, 66), (76, 66)):
         stone_lamp(b, x, z)
     # 庭院区域：两道院墙之间的整座池园。
@@ -824,7 +826,8 @@ def altar(b):
         b.set(cx + dx, F, cz + dz, "minecraft:polished_blackstone_wall", f"{part}/魂灯")
         b.set(cx + dx, F + 1, cz + dz, "minecraft:soul_lantern[hanging=false]", f"{part}/魂灯")
     b.marker("altar_pad", "zone", (cx - 1, F, cz), shape="flood", materials=[ALTAR_FLOOR])
-    b.standing("landing_altar", "point", (cx - 8, F, cz), -90)
+    for dz in (-1, 0, 1):
+        b.standing("landing_altar", "point", (cx - 8, F, cz + dz), -90)
     b.set(cx - 6, F, cz - 2, "minecraft:mangrove_sign[rotation=4]", f"{part}/告示")
     b.text((cx - 6, F, cz - 2), ["复生石坛", "站上坛心", "为同伴复生"])
 

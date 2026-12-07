@@ -228,10 +228,9 @@ public final class HumanEntryGameTest {
                             && PlayerProfiles.canMoveInLobby(f.a.player), "Hardcore death enters monster camp");
                 })
                 .thenExecute(() -> {
-                    var plan = LobbyPlanFixtures.plan(f.server); var feet = f.a.player.blockPosition();
-                    test.assertTrue(LandingRules.scatterAllowed(plan, Landing.MONSTER, LandingRules.candidates(plan, Landing.MONSTER).getFirst(),
-                            feet.getX(), feet.getY(), feet.getZ()), "A monster scatters inside the monster camp: feet=" + feet
-                            + ", level=" + f.a.player.level().dimension().identifier() + ", camp=" + LandingRules.candidates(plan, Landing.MONSTER).getFirst());
+                    var plan = LobbyPlanFixtures.plan(f.server);
+                    test.assertTrue(LobbyPlanFixtures.atLanding(plan, Landing.MONSTER, f.a.player.position()), "A monster lands exactly on a courtyard landing: at="
+                            + f.a.player.position() + ", level=" + f.a.player.level().dimension().identifier() + ", landings=" + LandingRules.candidates(plan, Landing.MONSTER));
                     f.place(f.a, Landing.RESTORE_READY);
                 })
                 .thenIdle(100)

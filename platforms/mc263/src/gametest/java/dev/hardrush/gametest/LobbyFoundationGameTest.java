@@ -156,7 +156,7 @@ public final class LobbyFoundationGameTest {
         }
         void facilities() {
             test.assertTrue(dev.hardrush.protection.ProtectionRuntime.protectedEntity(f.a.player), "Actual production protection is enabled");
-            // Camp arrivals scatter like vanilla respawns; stand at the exact landing beside the fixture lectern.
+            // Stand at the first central landing, beside the fixture lectern.
             teleport(f.a.player, LobbyPlanFixtures.outsideAssembly(f.server));
             useBlock(f.a.player, rules, 1, InteractionHand.MAIN_HAND);
             test.assertValueEqual(ruleClicks, 1, "Registered lectern reaches both guards: result=" + router.lastResult(f.a.player)

@@ -16,6 +16,7 @@
     {"function": "role_skeleton", "as": "model", "at": [34, 10, 55], "yaw": -90},
     {"function": "role_creeper", "as": "model", "at": [34, 10, 63], "yaw": -90},
     {"function": "landing_monster", "as": "point", "at": [38, 9, 51], "yaw": 90},
+    {"function": "landing_monster", "as": "point", "at": [38, 9, 55], "yaw": 90},
     {"function": "landing_monster", "as": "point", "at": [38, 9, 59], "yaw": 90},
     {"function": "display_slot", "as": "point", "at": [9, 10, 39], "yaw": -90},
     {"function": "display_slot", "as": "point", "at": [9, 10, 43], "yaw": -90},
@@ -42,7 +43,9 @@
     {"function": "assembly", "as": "zone", "at": [103, 7, 55], "shape": "flood", "materials": ["minecraft:green_concrete", "minecraft:lime_concrete"]},
     {"function": "altar_light", "as": "block", "at": [110, 7, 20]},
     {"function": "altar_pad", "as": "zone", "at": [108, 7, 20], "shape": "flood", "materials": ["minecraft:waxed_cut_copper"]},
-    {"function": "landing_altar", "as": "point", "at": [101, 7, 20], "yaw": -90}
+    {"function": "landing_altar", "as": "point", "at": [101, 7, 18], "yaw": -90},
+    {"function": "landing_altar", "as": "point", "at": [101, 7, 20], "yaw": -90},
+    {"function": "landing_altar", "as": "point", "at": [101, 7, 22], "yaw": -90}
   ],
   "signs": [
     {"at": [59, 9, 45], "front": ["规则", "右键讲台翻阅"], "back": []},

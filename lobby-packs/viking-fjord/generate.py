@@ -528,7 +528,7 @@ def hall(b):
         b.set(x, DAIS_Y + 3, 26, f"minecraft:{'red' if x == 44 else 'black'}_wall_banner[facing=south]", "庭院/宝库")
 
     # 庭院落点：高台台阶前的过道
-    for x in (43, 49):
+    for x in (43, 46, 49):
         b.standing("landing_monster", "point", (x, HALL_Y + 1, 31), 0)
     # 方框区域：整座长屋
     b.marker("courtyard", "zone", (AXIS, HALL_Y + 1, 40), shape="box", box=[8, 10, 15])
@@ -789,7 +789,8 @@ def altar(b):
         b.set(cx + 5, yy, cz - 5, "minecraft:red_terracotta" if yy == y + 2 else "minecraft:polished_andesite", f"{part}/卢恩石")
     b.set(cx - 5, y + 1, cz - 3, "minecraft:spruce_sign[rotation=4,waterlogged=false]", f"{part}/标牌")
     b.text((cx - 5, y + 1, cz - 3), ["复生祭坛"])
-    b.standing("landing_altar", "point", (cx - 5, y + 1, cz), -90)
+    for dz in (-2, 0, 2):
+        b.standing("landing_altar", "point", (cx - 5, y + 1, cz + dz), -90)
     b.marker("altar_pad", "zone", (cx - 1, y, cz), shape="flood", materials=["minecraft:amethyst_block"])
     b.reserve(cx - 8, cz - 8, cx + 8, cz + 8)
 

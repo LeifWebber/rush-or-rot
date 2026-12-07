@@ -352,11 +352,11 @@ def sample_manifest():
         {'function': 'altar_pad', 'as': 'zone', 'shape': 'flood', 'at': at(3, 0, 17)},
         # The courtyard: x 5..17, z 11..15, holding the display slots and the monster landing.
         {'function': 'courtyard', 'as': 'zone', 'shape': 'box', 'at': at(11, 1, 13), 'box': [6, 2, 2]},
-        {'function': 'landing_central', 'as': 'point', 'at': at(10, 1, 10), 'yaw': 180},
-        {'function': 'landing_monster', 'as': 'point', 'at': at(16, 1, 13)},
-        # Two blocks in front of the altar's wool (x 2..4, z 16..18), facing it.
-        {'function': 'landing_altar', 'as': 'point', 'at': at(3, 1, 14), 'yaw': 0},
     ]
+    # Three of each landing, the fewest acceptance takes; the altar's two blocks in front of its wool (x 2..4, z 16..18), facing it.
+    markers += [{'function': 'landing_central', 'as': 'point', 'at': at(x, 1, 10), 'yaw': 180} for x in (8, 10, 12)]
+    markers += [{'function': 'landing_monster', 'as': 'point', 'at': at(16, 1, z)} for z in (11, 13, 15)]
+    markers += [{'function': 'landing_altar', 'as': 'point', 'at': at(x, 1, 14), 'yaw': 0} for x in (2, 3, 4)]
     # Ten display slots: the comfortable minimum, so the build has no capacity warning either.
     markers += [{'function': 'display_slot', 'as': 'point', 'at': at(x, 1, z)} for z in (12, 14) for x in range(6, 15, 2)]
     markers += [{'function': f, 'as': 'model', 'at': at(x, 1, 8), 'yaw': 180}

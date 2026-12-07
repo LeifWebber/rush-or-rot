@@ -225,7 +225,7 @@ public final class LobbyPlanValidator {
     /**
      * An altar landing that no pad floor block, pad box or altar seat comes within {@link #ALTAR_REACH} (and
      * {@link #ALTAR_RISE} up or down) of works, but leaves the summoned monster a walk to find it: a reminder each. A
-     * landing inside the pad is already an error ({@link #zones}), and arrivals never scatter onto it ({@link LandingRules}).
+     * landing inside the pad is already an error ({@link #zones}); arrivals stand exactly on a landing ({@link LandingRules}).
      */
     private static void altar(LobbyPlan plan, List<Problem> problems) {
         var pads = nonEmpty(plan, ALTAR_PAD);

@@ -297,7 +297,9 @@ def departures(b):
     b.put("信号台/灯座", 64, 10, 34, "tinted_glass")
     b.marker("altar_light", "block", 64, 10, 34)
     b.marker("altar_pad", "zone", 64, 10, 35, shape="flood", materials=["minecraft:" + PAD])
-    b.marker("landing_altar", "point", 63, 11, 38, yaw=180)
+    # Three side by side, so monsters summoned together do not stand in one another.
+    for x in (61, 63, 65):
+        b.marker("landing_altar", "point", x, 11, 38, yaw=180)
     b.put("信号台/路牌", 68, 11, 38, SPRUCE)
     b.sign("信号台/路牌", 68, 11, 39, "south", ["复生信号台", "踏上紫晶灯盘"])
 

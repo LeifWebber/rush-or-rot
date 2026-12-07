@@ -29,6 +29,7 @@
     {"function": "page_next", "as": "click", "at": [51, 29, 52]},
     {"function": "landing_monster", "as": "point", "at": [47, 29, 61], "yaw": 180},
     {"function": "landing_monster", "as": "point", "at": [49, 29, 61], "yaw": 180},
+    {"function": "landing_monster", "as": "point", "at": [48, 29, 59], "yaw": 180},
     {"function": "merchant", "as": "model", "at": [60, 30, 51], "yaw": 90},
     {"function": "vault", "as": "block", "at": [64, 29, 43]},
     {"function": "ominous_vault", "as": "block", "at": [64, 29, 45]},
@@ -38,7 +39,9 @@
     {"function": "altar_light", "as": "block", "at": [68, 34, 14]},
     {"function": "altar_light", "as": "block", "at": [68, 35, 14]},
     {"function": "altar_light", "as": "block", "at": [68, 36, 14]},
+    {"function": "landing_altar", "as": "point", "at": [64, 33, 13], "yaw": -90},
     {"function": "landing_altar", "as": "point", "at": [64, 33, 14], "yaw": -90},
+    {"function": "landing_altar", "as": "point", "at": [64, 33, 15], "yaw": -90},
     {"function": "altar_pad", "as": "zone", "at": [67, 32, 14], "shape": "flood", "materials": ["minecraft:crying_obsidian"]}
   ],
   "signs": [

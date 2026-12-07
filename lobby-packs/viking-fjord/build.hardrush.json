@@ -31,11 +31,14 @@
     {"function": "vault", "as": "block", "at": [42, 23, 34]},
     {"function": "ominous_vault", "as": "block", "at": [50, 23, 34]},
     {"function": "landing_monster", "as": "point", "at": [43, 22, 39], "yaw": 0},
+    {"function": "landing_monster", "as": "point", "at": [46, 22, 39], "yaw": 0},
     {"function": "landing_monster", "as": "point", "at": [49, 22, 39], "yaw": 0},
     {"function": "courtyard", "as": "zone", "at": [46, 22, 48], "shape": "box", "box": [8, 10, 15]},
     {"function": "assembly", "as": "zone", "at": [46, 23, 24], "shape": "flood", "materials": ["minecraft:hay_block"]},
     {"function": "altar_light", "as": "block", "at": [70, 28, 20]},
+    {"function": "landing_altar", "as": "point", "at": [65, 28, 18], "yaw": -90},
     {"function": "landing_altar", "as": "point", "at": [65, 28, 20], "yaw": -90},
+    {"function": "landing_altar", "as": "point", "at": [65, 28, 22], "yaw": -90},
     {"function": "altar_pad", "as": "zone", "at": [69, 27, 20], "shape": "flood", "materials": ["minecraft:amethyst_block"]}
   ],
   "signs": [

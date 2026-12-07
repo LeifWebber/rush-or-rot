@@ -25,9 +25,12 @@ class LobbyPlanTest {
             zone(ASSEMBLY, Zone.box(new Cell(0, 64, -16), 3, 2, 3));
             zone(COURTYARD, Zone.box(new Cell(20, 64, 10), 5, 3, 5));
             zone(ALTAR_PAD, new Zone.Floor(Set.of(new Cell(20, 64, -15), new Cell(21, 64, -15))));
-            point(LANDING_CENTRAL, 0.5, 65, 0.5);
-            point(LANDING_MONSTER, 20.5, 65, 10.5);
-            point(LANDING_ALTAR, 20.5, 65, -12.5);
+            // Three of each landing, the fewest the workshop accepts.
+            for (int i = 0; i < 3; i++) {
+                point(LANDING_CENTRAL, 0.5 + 2 * i, 65, 0.5);
+                point(LANDING_MONSTER, 16.5 + 3 * i, 65, 13.5);
+                point(LANDING_ALTAR, 18.5 + 2 * i, 65, -12.5);
+            }
             // Three rows of four inside the courtyard, where a monster can click them.
             for (int i = 0; i < 12; i++) point(DISPLAY_SLOT, 15.5 + i % 4 * 3, 65, 5.5 + i / 4 * 3);
             for (var f : List.of(RULES, HISTORY, PAGE_PREV, PAGE_NEXT)) block(f, -10 - triggers.size(), "minecraft:lectern");
@@ -65,8 +68,8 @@ class LobbyPlanTest {
         assertEquals(1, plan.count(STATUS));
         assertEquals(1, plan.count(RULES));
         assertEquals(12, plan.count(DISPLAY_SLOT));
-        assertEquals(1, plan.count(LANDING_ALTAR));
-        assertEquals(List.of(new Point(20.5, 65, -12.5, 0)), plan.points(LANDING_ALTAR));
+        assertEquals(3, plan.count(LANDING_ALTAR));
+        assertEquals(new Point(18.5, 65, -12.5, 0), plan.points(LANDING_ALTAR).getFirst());
         assertTrue(plan.inZone(ASSEMBLY, 0.5, 64, -16.5, false));
         assertFalse(plan.inZone(ASSEMBLY, 0.5, 64, 0.5, false));
         assertEquals(Optional.of(plan.zones(ALTAR_PAD).getFirst()), plan.zoneAt(ALTAR_PAD, 21.5, 65, -14.5, false));
@@ -282,7 +285,7 @@ class LobbyPlanTest {
         var missing = none.problems();
         assertEquals(List.of(ProblemKind.MISSING), kinds(missing));
         assertEquals(Severity.ERROR, missing.getFirst().severity());
-        assertEquals("缺少【祭坛落点】：至少需要 1 个，现在 0 个", missing.getFirst().message());
+        assertEquals("缺少【祭坛落点】：至少需要 3 个，现在 0 个", missing.getFirst().message());
 
         // The pad stands on (20..21, 64, -15): its nearest standing spot is (21.5, 65, -14.5).
         assertEquals(List.of(), farFromAltar(21.5 + 8, 65, -14.5), "Eight blocks across");
@@ -300,19 +303,20 @@ class LobbyPlanTest {
         // A box pad counts from its nearest column, at any height its feet may stand.
         var box = new Draft();
         box.zones.put(ALTAR_PAD, new ArrayList<>(List.of(Zone.box(new Cell(40, 64, 0), 1, 2, 1))));
-        box.points.put(LANDING_ALTAR, new ArrayList<>(List.of(new Point(49.5, 69, 0.5, 0), new Point(50.5, 66, 0.5, 0))));
+        box.points.put(LANDING_ALTAR, new ArrayList<>(List.of(new Point(45.5, 65, 0.5, 0), new Point(49.5, 69, 0.5, 0), new Point(50.5, 66, 0.5, 0))));
         assertEquals(List.of(new Cell(50, 66, 0)), box.problems().stream().map(Problem::where).toList());
 
         // So does a bed of rebirth, from where its sleeper lies.
         var bed = new Draft();
         bed.zones.remove(ALTAR_PAD);
         bed.seats.put(ALTAR_PAD, List.of(new Seat.Bed(new Cell(40, 64, -15))));
-        bed.points.put(LANDING_ALTAR, new ArrayList<>(List.of(new Point(48.5, 65, -14.5, 0), new Point(40.5, 65, -5.5, 0))));
+        bed.points.put(LANDING_ALTAR, new ArrayList<>(List.of(new Point(42.5, 65, -14.5, 0), new Point(48.5, 65, -14.5, 0), new Point(40.5, 65, -5.5, 0))));
         assertEquals(List.of(new Cell(40, 65, -6)), bed.problems().stream().map(Problem::where).toList());
     }
     private static List<Problem> farFromAltar(double x, double y, double z) {
         var draft = new Draft();
-        draft.points.put(LANDING_ALTAR, new ArrayList<>(List.of(new Point(x, y, z, 0))));
+        // Two landings beside the altar besides the one under test, so the count is right.
+        draft.points.put(LANDING_ALTAR, new ArrayList<>(List.of(new Point(x, y, z, 0), new Point(20.5, 65, -12.5, 0), new Point(22.5, 65, -12.5, 0))));
         var problems = draft.problems();
         assertTrue(problems.stream().allMatch(p -> p.kind() == ProblemKind.FAR_FROM_ALTAR), problems.toString());
         return problems;
