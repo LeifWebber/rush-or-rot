@@ -38,18 +38,12 @@ import java.util.List;
 import java.util.OptionalInt;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.ButtonBlock;
-import net.minecraft.world.level.block.LecternBlock;
-import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.AttachFace;
 import org.slf4j.Logger;
 import xyz.nucleoid.fantasy.RuntimeLevelHandle;
 
@@ -73,70 +67,42 @@ public final class DefaultLobbyEditGameTest {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     /**
-     * The archive (档案区) on the lawn south of the west pavilion, its statues facing north toward the viewing strip at
-     * z 6..8: five stands, the middle highest and each pair outward one block lower (a stand's feet need a full block
-     * under them, so the steps are whole blocks). The middle stand's top is chiseled stone bricks like the podium's.
+     * The second and third landing of each kind, beside the one the lobby had (arrivals land exactly on a landing and
+     * take them in turn, so three keep players arriving together apart): the central ones two blocks west and east of
+     * the plaza's centre, the courtyard's three blocks north and south of its own along the courtyard's west edge, the
+     * altar's two blocks west and east at the foot of its south steps. Each faces the way the old one does.
      */
-    static final List<Point> ARCHIVE_SLOTS = List.of(
-            new Point(-24.5, 65, 9.5, 180), new Point(-21.5, 66, 9.5, 180), new Point(-18.5, 67, 9.5, 180),
-            new Point(-15.5, 66, 9.5, 180), new Point(-12.5, 65, 9.5, 180));
-    /** Stone buttons on the north face of the middle stand's neighbours; the title sign hangs on the stand between. */
-    static final BlockPos ARCHIVE_PREV = new BlockPos(-20, 65, 8);
-    static final BlockPos ARCHIVE_NEXT = new BlockPos(-18, 65, 8);
-    static final BlockPos ARCHIVE_TITLE = new BlockPos(-19, 65, 8);
-    /** The round list's lectern, its reading side to the south, toward the viewing strip. */
-    static final BlockPos ARCHIVE_INDEX = new BlockPos(-19, 65, 5);
+    static final List<Point> ADDED_CENTRAL = List.of(new Point(-1.5, 65, 0.5, 180), new Point(2.5, 65, 0.5, 180));
+    static final List<Point> ADDED_MONSTER = List.of(new Point(15.5, 65, -0.5, -90), new Point(15.5, 65, 5.5, -90));
+    static final List<Point> ADDED_ALTAR = List.of(new Point(19.5, 65, -10.5, 180), new Point(23.5, 65, -10.5, 180));
 
     /**
      * The change itself, in the draft's world: returns the plan the scan must then find. Replace this for the next
      * edit of the default lobby.
      */
     static LobbyPlan edit(ServerLevel level, LobbyPlan before) {
-        for (var f : List.of(LobbyFunction.ARCHIVE_SLOT, LobbyFunction.ARCHIVE_PREV, LobbyFunction.ARCHIVE_NEXT,
-                LobbyFunction.ARCHIVE_INDEX, LobbyFunction.ARCHIVE_TITLE))
-            if (before.count(f) > 0) throw new IllegalStateException("默认大厅已经有档案区了：这一步编辑已经做过");
-        var stone = Blocks.STONE_BRICKS.defaultBlockState();
-        var andesite = Blocks.POLISHED_ANDESITE.defaultBlockState();
-        // The stands, west to east: flush paving, a block, two blocks (chiseled on top), a block, flush paving.
-        put(level, new BlockPos(-25, 64, 9), andesite, Blocks.GRASS_BLOCK);
-        put(level, new BlockPos(-22, 65, 9), stone, Blocks.AIR);
-        put(level, new BlockPos(-19, 65, 9), stone, Blocks.AIR);
-        put(level, new BlockPos(-19, 66, 9), Blocks.CHISELED_STONE_BRICKS.defaultBlockState(), Blocks.AIR);
-        put(level, new BlockPos(-16, 65, 9), stone, Blocks.AIR);
-        put(level, new BlockPos(-13, 64, 9), andesite, Blocks.GRASS_BLOCK);
-        // The buttons' and the sign's walls, then what hangs on their north faces.
-        put(level, ARCHIVE_PREV.south(), stone, Blocks.AIR);
-        put(level, ARCHIVE_NEXT.south(), stone, Blocks.AIR);
-        var button = Blocks.STONE_BUTTON.defaultBlockState().setValue(ButtonBlock.FACE, AttachFace.WALL).setValue(ButtonBlock.FACING, Direction.NORTH);
-        put(level, ARCHIVE_PREV, button, Blocks.AIR);
-        put(level, ARCHIVE_NEXT, button, Blocks.AIR);
-        put(level, ARCHIVE_TITLE, Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(WallSignBlock.FACING, Direction.NORTH), Blocks.AIR);
-        put(level, ARCHIVE_INDEX, Blocks.LECTERN.defaultBlockState().setValue(LecternBlock.FACING, Direction.SOUTH), Blocks.AIR);
-
-        for (var slot : ARCHIVE_SLOTS)
-            MarkerStands.spawn(level, MarkerSpec.simple(LobbyFunction.ARCHIVE_SLOT, Binding.POINT), slot.x(), slot.y(), slot.z(), slot.yaw());
-        var added = new ArrayList<Trigger>();
-        added.add(bind(level, LobbyFunction.ARCHIVE_PREV, ARCHIVE_PREV, 180));
-        added.add(bind(level, LobbyFunction.ARCHIVE_NEXT, ARCHIVE_NEXT, 180));
-        added.add(bind(level, LobbyFunction.ARCHIVE_INDEX, ARCHIVE_INDEX, 0));
-        var spec = MarkerSpec.simple(LobbyFunction.ARCHIVE_TITLE, Binding.TEXT);
-        MarkerStands.spawnOn(level, spec, ARCHIVE_TITLE, 180);
-        var title = new TextSlot(LobbyFunction.ARCHIVE_TITLE, cell(ARCHIVE_TITLE), anchor(ARCHIVE_TITLE, 180));
-
-        // The scan lists markers by position (y, z, x). Every click marker of this pack sits right above its block,
-        // where its anchor is too, so sorting by anchor puts the new triggers where the scan will find them. The
-        // status sign's marker is one block lower than the title's, so the title comes last; the stands go by height.
-        var triggers = new ArrayList<>(before.triggers());
-        triggers.addAll(added);
-        triggers.sort(Comparator.<Trigger>comparingDouble(t -> t.anchor().y()).thenComparingDouble(t -> t.anchor().z())
-                .thenComparingDouble(t -> t.anchor().x()));
-        var texts = new ArrayList<>(before.texts());
-        texts.add(title);
+        var added = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
+        added.put(LobbyFunction.LANDING_CENTRAL, ADDED_CENTRAL);
+        added.put(LobbyFunction.LANDING_MONSTER, ADDED_MONSTER);
+        added.put(LobbyFunction.LANDING_ALTAR, ADDED_ALTAR);
         var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
         points.putAll(before.points());
-        points.put(LobbyFunction.ARCHIVE_SLOT, ARCHIVE_SLOTS.stream().sorted(Comparator.comparingDouble(Point::y)
-                .thenComparingDouble(Point::z).thenComparingDouble(Point::x)).toList());
-        return new LobbyPlan(before.bounds(), triggers, before.models(), points, before.zones(), before.altarLights(), texts, before.seats());
+        added.forEach((f, more) -> {
+            if (before.count(f) != 1) throw new IllegalStateException("默认大厅的【" + f.displayName() + "】已经不是 1 个了：这一步编辑已经做过");
+            for (var p : more) {
+                // Open floor only: the feet and head blocks are air, the block below is solid.
+                var feet = BlockPos.containing(p.x(), p.y(), p.z());
+                if (!level.getBlockState(feet).isAir() || !level.getBlockState(feet.above()).isAir() || level.getBlockState(feet.below()).isAir())
+                    throw new IllegalStateException(feet.toShortString() + " 站不了人：默认大厅的布局变了");
+                MarkerStands.spawn(level, MarkerSpec.simple(f, Binding.POINT), p.x(), p.y(), p.z(), p.yaw());
+            }
+            var all = new ArrayList<>(before.points(f));
+            all.addAll(more);
+            // The scan lists points by position (y, z, x).
+            all.sort(Comparator.comparingDouble(Point::y).thenComparingDouble(Point::z).thenComparingDouble(Point::x));
+            points.put(f, List.copyOf(all));
+        });
+        return new LobbyPlan(before.bounds(), before.triggers(), before.models(), points, before.zones(), before.altarLights(), before.texts(), before.seats());
     }
 
     /** Sets {@code state} where {@code expected} stands now; anything else means the layout moved under this edit. */

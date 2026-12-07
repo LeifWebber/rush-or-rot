@@ -718,10 +718,13 @@ public final class PackRoundTripGameTest {
         MarkerStands.spawn(level, MarkerSpec.flood(ASSEMBLY, Set.of()), -3.5, STAND, -3.5, 0);
         MarkerStands.spawn(level, MarkerSpec.flood(ALTAR_PAD, Set.of()), 4.5, STAND, -3.5, 0);
         MarkerStands.spawn(level, MarkerSpec.box(COURTYARD, 2, 3, 2), 4.5, STAND, 4.5, 0);
+        // Three of each landing, the fewest acceptance takes.
         MarkerStands.spawn(level, MarkerSpec.simple(LANDING_CENTRAL, Binding.POINT), 0.5, STAND, 0.5, 90);
-        MarkerStands.spawn(level, MarkerSpec.simple(LANDING_MONSTER, Binding.POINT), 5.5, STAND, 5.5, 180);
+        MarkerStands.spawn(level, MarkerSpec.simple(LANDING_CENTRAL, Binding.POINT), 2.5, STAND, 0.5, 90);
+        MarkerStands.spawn(level, MarkerSpec.simple(LANDING_CENTRAL, Binding.POINT), 0.5, STAND, -1.5, 90);
+        for (double x : new double[]{3.5, 4.5, 5.5}) MarkerStands.spawn(level, MarkerSpec.simple(LANDING_MONSTER, Binding.POINT), x, STAND, 5.5, 180);
         // In front of the red cross, a block from its nearest arm.
-        MarkerStands.spawn(level, MarkerSpec.simple(LANDING_ALTAR, Binding.POINT), 4.5, STAND, -1.5, 180);
+        for (double x : new double[]{3.5, 4.5, 5.5}) MarkerStands.spawn(level, MarkerSpec.simple(LANDING_ALTAR, Binding.POINT), x, STAND, -1.5, 180);
         // Beside the courtyard box, where a monster inside it can click the figure.
         MarkerStands.spawn(level, MarkerSpec.simple(DISPLAY_SLOT, Binding.POINT), 7.5, STAND, 4.5, 0);
         MarkerStands.spawn(level, MarkerSpec.simple(RULES, Binding.CLICK), LECTERN.x() + .5, STAND + 1, LECTERN.z() + .5, 0);
@@ -744,9 +747,11 @@ public final class PackRoundTripGameTest {
         test.assertValueEqual(floorSize(plan, ASSEMBLY), 13, "The lime disc of radius 2");
         test.assertValueEqual(floorSize(plan, ALTAR_PAD), 5, "The red cross");
         test.assertValueEqual(plan.zones(COURTYARD), List.<Zone>of(Zone.box(new Cell(4, STAND, 4), 2, 3, 2)), "Courtyard box");
-        test.assertValueEqual(plan.points(LANDING_CENTRAL), List.of(new Point(0.5, STAND, 0.5, 90)), "Central landing point and facing");
-        test.assertValueEqual(plan.points(LANDING_MONSTER).size(), 1, "Monster landing");
-        test.assertValueEqual(plan.points(LANDING_ALTAR), List.of(new Point(4.5, STAND, -1.5, 180)), "Altar landing point and facing");
+        test.assertValueEqual(plan.points(LANDING_CENTRAL), List.of(new Point(0.5, STAND, -1.5, 90), new Point(0.5, STAND, 0.5, 90),
+                new Point(2.5, STAND, 0.5, 90)), "Central landing points and facing, in (y, z, x) order");
+        test.assertValueEqual(plan.points(LANDING_MONSTER).size(), 3, "Monster landings");
+        test.assertValueEqual(plan.points(LANDING_ALTAR), List.of(new Point(3.5, STAND, -1.5, 180), new Point(4.5, STAND, -1.5, 180),
+                new Point(5.5, STAND, -1.5, 180)), "Altar landing points and facing");
         test.assertValueEqual(plan.displayCapacity(), 1, "One display slot");
         var rules = plan.triggers(RULES);
         test.assertTrue(rules.size() == 1 && rules.getFirst().block().equals(LECTERN)
@@ -793,7 +798,7 @@ public final class PackRoundTripGameTest {
             installed.put(entry.getKey(), tile);
         }
         TileSanitizer.checkTotals(installed.values());
-        test.assertValueEqual(report.removedEntities(), 9, "Exactly the nine markers are dropped on install");
+        test.assertValueEqual(report.removedEntities(), 15, "Exactly the fifteen markers are dropped on install");
         test.assertTrue(report.removedIds().isEmpty() && report.clearedContainers() == 1, "Nothing unsafe; the chest is emptied: " + report);
         for (var entry : installed.entrySet()) PackPlacer.place(target, entry.getKey(), entry.getValue(), contents.manifest().bounds());
 

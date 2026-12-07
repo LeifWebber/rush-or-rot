@@ -32,13 +32,16 @@
     {"function": "merchant", "as": "model", "at": [84, 20, 52], "yaw": 90},
     {"function": "landing_monster", "as": "point", "at": [47, 19, 69], "yaw": 180},
     {"function": "landing_monster", "as": "point", "at": [49, 19, 69], "yaw": 180},
+    {"function": "landing_monster", "as": "point", "at": [48, 19, 67], "yaw": 180},
     {"function": "courtyard", "as": "zone", "at": [48, 19, 52], "shape": "box", "box": [42, 22, 19]},
     {"function": "assembly", "as": "zone", "at": [39, 18, 17], "shape": "flood", "materials": ["minecraft:red_wool", "minecraft:yellow_wool"]},
     {"function": "altar_light", "as": "block", "at": [77, 20, 22]},
     {"function": "altar_light", "as": "block", "at": [77, 21, 22]},
     {"function": "altar_light", "as": "block", "at": [77, 22, 22]},
     {"function": "altar_pad", "as": "zone", "at": [76, 19, 22], "shape": "flood", "materials": ["minecraft:gilded_blackstone"]},
-    {"function": "landing_altar", "as": "point", "at": [69, 19, 22], "yaw": -90}
+    {"function": "landing_altar", "as": "point", "at": [69, 19, 21], "yaw": -90},
+    {"function": "landing_altar", "as": "point", "at": [69, 19, 22], "yaw": -90},
+    {"function": "landing_altar", "as": "point", "at": [69, 19, 23], "yaw": -90}
   ],
   "signs": [
     {"at": [48, 22, 90], "front": ["", "速 园", "", ""], "back": []},

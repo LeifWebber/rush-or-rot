@@ -301,6 +301,8 @@ def courtyard(b):
 
     for x in (AXIS - 1, AXIS + 1):
         b.standing("landing_monster", "point", (x, feet, 61), 180)
+    # 第三个落点在两者前方正中，多人同时回营不叠在一起
+    b.standing("landing_monster", "point", (AXIS, feet, 59), 180)
 
     # 女巫的小摊：东侧塔楼南边，炼药锅和紫珀棚子。
     stall = f"{part}/女巫小摊"
@@ -429,7 +431,8 @@ def altar(b):
     b.set(cx, y + 5, cz, OBSIDIAN, f"{part}/铁笼")
     b.set(cx, y + 6, cz, rod(), f"{part}/铁笼")
     b.fill(60, y, cz - 1, cx - 2, y, cz + 1, PURPUR, f"{part}/甬道")
-    b.standing("landing_altar", "point", (cx - 4, y + 1, cz), -90)
+    for dz in (-1, 0, 1):
+        b.standing("landing_altar", "point", (cx - 4, y + 1, cz + dz), -90)
     b.marker("altar_pad", "zone", (cx - 1, y, cz), shape="flood", materials=[ALTAR_FLOOR])
 
 

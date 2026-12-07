@@ -14,9 +14,9 @@ class CampPlanFixtureTest {
 
     @Test void placesTheCampAtAbsoluteBlockCentres() {
         assertEquals(new Box(new Cell(8 - 32, 3, -8 - 24), new Cell(8 + 31, 8, -8 + 23)), plan.bounds());
-        assertEquals(new Point(8.5, 4, -7.5, 180), plan.points(LobbyFunction.LANDING_CENTRAL).getFirst());
-        assertEquals(new Point(23.5, 4, -5.5, -90), plan.points(LobbyFunction.LANDING_MONSTER).getFirst());
-        assertEquals(new Point(29.5, 4, -18.5, 180), plan.points(LobbyFunction.LANDING_ALTAR).getFirst());
+        assertEquals(new Point(6.5, 4, -7.5, 180), plan.points(LobbyFunction.LANDING_CENTRAL).getFirst());
+        assertEquals(new Point(23.5, 4, -8.5, -90), plan.points(LobbyFunction.LANDING_MONSTER).getFirst());
+        assertEquals(new Point(27.5, 4, -18.5, 180), plan.points(LobbyFunction.LANDING_ALTAR).getFirst());
         assertEquals(java.util.List.of(new Point(-10.5, 5, -4.5, 180)), plan.points(LobbyFunction.PODIUM));
         var rules = plan.triggers(LobbyFunction.RULES).getFirst();
         assertEquals(new Cell(-8, 4, -10), rules.block());

@@ -7,7 +7,8 @@ import java.util.*;
  * The built-in camp's plan, built in code, relative to an anchor (the block a player's feet are in at the central
  * landing; floor below). The default lobby pack ({@code default.hrlobby}, anchor 0 65 0) was exported from exactly
  * this layout, except that its altar pad also holds the gold cell under the beacon; the podium was added later, on a
- * chiseled stone brick east of the record desk, and after it the archive on the lawn south of the record desk. Kept as a realistic fixture for the core rules, which have no JSON
+ * chiseled stone brick east of the record desk, and after it the archive on the lawn south of the record desk; the
+ * second and third landing of each kind came last. Kept as a realistic fixture for the core rules, which have no JSON
  * reader for the pack itself.
  */
 public final class CampPlanFixture {
@@ -39,10 +40,11 @@ public final class CampPlanFixture {
                 new Model(LobbyFunction.MERCHANT, at.point(29, -4, 0)));
 
         var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
-        points.put(LobbyFunction.LANDING_CENTRAL, List.of(at.point(0, 0, 180)));
-        points.put(LobbyFunction.LANDING_MONSTER, List.of(at.point(15, 2, -90)));
+        // Three of each landing (the scan's (y, z, x) order), side by side so arrivals together do not stand in one another.
+        points.put(LobbyFunction.LANDING_CENTRAL, List.of(at.point(-2, 0, 180), at.point(0, 0, 180), at.point(2, 0, 180)));
+        points.put(LobbyFunction.LANDING_MONSTER, List.of(at.point(15, -1, -90), at.point(15, 2, -90), at.point(15, 5, -90)));
         // Foot of the altar's south steps, facing the beacon; never on the pad itself.
-        points.put(LobbyFunction.LANDING_ALTAR, List.of(at.point(21, -11, 180)));
+        points.put(LobbyFunction.LANDING_ALTAR, List.of(at.point(19, -11, 180), at.point(21, -11, 180), at.point(23, -11, 180)));
         points.put(LobbyFunction.DISPLAY_SLOT, DISPLAY_SLOTS.stream().map(s -> at.point(s[0], s[1], 180)).toList());
         // On a one-block base beside the record desk's lectern, facing the path north of it.
         points.put(LobbyFunction.PODIUM, List.of(new Point(ax - 19 + .5, ay + 1, az + 3 + .5, 180)));

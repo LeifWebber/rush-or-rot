@@ -343,10 +343,8 @@ public final class LobbyWorld {
     /** Where a placement lands, and the facing that goes with it. */
     public record LandingSpot(Vec3 position, float yaw) {}
     /**
-     * Where the next {@code purpose} arrival stands. Advances the purpose's rotation, so the next arrival tries
-     * another landing. The central landing is exact ({@link LandingRules#scatters}); the others get vanilla's
-     * respawn scatter around the landing, so arrivals do not stack: the lobby's own {@code respawn_radius} on the
-     * landing's layer, limited to the purpose's zone and to open floor, keeping the exact landing when nothing fits.
+     * Where the next {@code purpose} arrival stands: exactly on a landing, with its facing (never scattered around it,
+     * see {@link LandingRules}). Advances the purpose's rotation, so the next arrival takes another landing.
      */
     public LandingSpot landingSpot(Landing purpose) {
         var candidates = LandingRules.candidates(plan(), purpose);
@@ -354,15 +352,7 @@ public final class LobbyWorld {
         // Without a safe landing, keep the first one: callers check safeLanding before teleporting.
         var chosen = landing(purpose).orElse(candidates.getFirst());
         rotation.put(purpose, (candidates.indexOf(chosen) + 1) % candidates.size());
-        if (!LandingRules.scatters(purpose)) return new LandingSpot(position(chosen), chosen.yaw());
-        var exact = BlockPos.containing(position(chosen));
-        var feet = NativeScatter.first(exact, NativeScatter.radius(level, exact), column -> {
-            var standing = new BlockPos(column.getX(), exact.getY(), column.getZ());
-            return LandingRules.scatterAllowed(plan, purpose, chosen, standing.getX(), standing.getY(), standing.getZ())
-                    && RoundWorldBundle.safeStanding(level, standing)
-                    && level.getBlockState(standing).isAir() && level.getBlockState(standing.above()).isAir() ? standing : null;
-        });
-        return new LandingSpot(feet == null ? position(chosen) : Vec3.atBottomCenterOf(feet), chosen.yaw());
+        return new LandingSpot(position(chosen), chosen.yaw());
     }
     /**
      * Whether {@code player} is at {@code function} (issue #160), and how: occupying one of its seats (riding its seat

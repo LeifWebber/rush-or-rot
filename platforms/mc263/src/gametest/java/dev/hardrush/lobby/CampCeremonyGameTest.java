@@ -153,8 +153,8 @@ public final class CampCeremonyGameTest {
                     for (var peer : f.peers) test.assertTrue(f.struck(peer), "A new champion's return strikes the podium too: " + peer.client.name());
                     test.assertTrue(f.ledger.recorded.contains(f.ledger.key(laterRound, f.b.id())), "Written for that round and player");
                     for (var peer : f.peers) peer.client.clearPackets();
-                    // Career cards: B stands a block from A at the central landing, within a native client's reach. The landing
-                    // scatters arrivals, so placing both there would leave them too far apart to click.
+                    // Career cards: B stands a block from A at the central landing, within a native client's reach. Two arrivals
+                    // take the central landings in turn, so placing both there could leave them too far apart to click.
                     f.place(f.a, Landing.CENTRAL); f.beside(f.b, f.a.player());
                 })
                 .thenIdle(2)

@@ -817,8 +817,9 @@ def build_altar(b):
         b.set(cx, ly, cz, "minecraft:tinted_glass", f"{part}/光柱")
         b.bound("altar_light", "block", (cx, ly, cz))
 
-    # 祭坛落点（站在踏板西侧 3 格以外，避免落地误触发祭坛）
-    b.standing("landing_altar", "point", (cx - 5, y + 1, cz), -90)
+    # 祭坛落点（站在踏板西侧 3 格以外，避免落地误触发祭坛）；三个并排，多人同时被召来时不叠在一起
+    for dz in (-1, 0, 1):
+        b.standing("landing_altar", "point", (cx - 5, y + 1, cz + dz), -90)
 
     # 环坛四座御神石柱与石灯笼（避开西侧入口）
     for sx, sz in ((cx - 3, cz - 3), (cx + 3, cz - 3), (cx - 3, cz + 3), (cx + 3, cz + 3)):
@@ -904,7 +905,7 @@ def build_courtyard(b):
     b.set(63, y + 6, 58, wall_sign("mangrove", "west"), f"{part}/百鬼鸟居")
     b.sign_text((63, y + 6, 58), ["", "百 鬼 庭 院", "选角 · 追猎 · 宝库", ""])
 
-    for lz in (56, 60):
+    for lz in (56, 58, 60):
         b.standing("landing_monster", "point", (67, y + 1, lz), -90)
 
     # 中庭中心镶嵌发光勾玉星徽（与地面齐平不挡视线），四角配幽魂石灯笼

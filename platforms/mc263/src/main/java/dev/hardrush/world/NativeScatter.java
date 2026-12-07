@@ -23,7 +23,7 @@ public final class NativeScatter {
     public record Arrival(ServerLevel level, Vec3 position, float yaw) {}
 
     /** PlayerSpawnFinder.findSpawn's radius: the level's gamerule, shrunk to the world border. */
-    public static int radius(ServerLevel level, BlockPos center) {
+    private static int radius(ServerLevel level, BlockPos center) {
         int radius = Math.max(0, level.getGameRules().get(GameRules.RESPAWN_RADIUS));
         int toBorder = Mth.floor(level.getWorldBorder().getDistanceToBorder(center.getX(), center.getZ()));
         if (toBorder < radius) radius = toBorder;
@@ -32,7 +32,7 @@ public final class NativeScatter {
     }
 
     /** First accepted feet position in vanilla's walk; {@code probe} maps a column to feet or null. */
-    public static @Nullable BlockPos first(BlockPos center, int radius, Function<BlockPos, @Nullable BlockPos> probe) {
+    private static @Nullable BlockPos first(BlockPos center, int radius, Function<BlockPos, @Nullable BlockPos> probe) {
         for (var offset : SpawnScatter.candidates(radius, ThreadLocalRandom.current())) {
             var feet = probe.apply(center.offset(offset[0], 0, offset[1]));
             if (feet != null) return feet;

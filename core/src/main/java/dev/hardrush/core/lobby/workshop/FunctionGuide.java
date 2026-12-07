@@ -90,15 +90,15 @@ public final class FunctionGuide {
     public static List<String> tips(LobbyFunction function) {
         return switch (function) {
             case ASSEMBLY -> List.of("挑战中站在里面一会儿，可以中途加入", "床、坐垫、船也能用绑定杖绑成席位");
-            case LANDING_CENTRAL -> List.of("玩家正好落在这一格，不会散开", "放多个就轮流使用");
+            case LANDING_CENTRAL -> List.of("玩家正好落在这一格，不会散开", "轮流使用，免得多人同时传送时叠在一起");
             case COURTYARD -> List.of("追猎目标展位要在庭院里，或离庭院 3 格内", "怪物出发前走出庭院，追猎会取消");
-            case LANDING_MONSTER -> List.of("放在【怪物庭院】里，落地后在庭院里散开", "放多个就轮流使用");
+            case LANDING_MONSTER -> List.of("放在【怪物庭院】里，怪物正好落在这一格", "轮流使用，免得多人同时传送时叠在一起");
             case DISPLAY_SLOT -> List.of("要在【怪物庭院】里，或离庭院 3 格内", "从低到高、从北到南、从西到东排");
             case PAGE_PREV, PAGE_NEXT -> List.of("只对自己生效；人类比展位多时才用得上");
             case ROLE_CREEPER -> List.of("挑战中要先花怪物币解锁");
             case VAULT, OMINOUS_VAULT -> List.of("只有僵尸和骷髅能开，钥匙向女巫购买");
             case ALTAR_PAD -> List.of("床、坐垫、船也能用绑定杖绑成席位", "不能和【集结区】重叠");
-            case LANDING_ALTAR -> List.of("放在祭坛跟前，别压在祭坛上", "离祭坛 8 格以内，落地后在 2 格内散开");
+            case LANDING_ALTAR -> List.of("放在祭坛跟前 8 格内，别压在祭坛上", "轮流使用，免得多人同时传送时叠在一起");
             case ALTAR_LIGHT -> List.of("放在信标正上方的遮光玻璃上");
             case STATUS, ARCHIVE_TITLE, CREDITS -> List.of("告示牌或文字展示实体都可以");
             case PODIUM -> List.of("还没有冠军时站着一枚龙蛋");

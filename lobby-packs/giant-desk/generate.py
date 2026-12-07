@@ -302,7 +302,7 @@ def chessboard(b):
         b.standing(function, "model", (cx, feet + 1, cz), -90)
         b.set(cx + 3, feet, cz, standing_sign(FACE_EAST, "birch"), f"庭院/选角/{name}底座")
         b.text((cx + 3, feet, cz), [name, "右键模型选角", "挑战时右键", "西边黑兵追猎"])
-    for z in (BOARD_Z + 13, BOARD_Z + 21):
+    for z in (BOARD_Z + 13, BOARD_Z + 17, BOARD_Z + 21):
         b.standing("landing_monster", "point", (bx1 - 1, feet, z), 90)
 
     # 追猎目标展位：西边两列黑兵底座，16 个，面朝东边的怪物。
@@ -492,7 +492,8 @@ def desk_lamp(b):
     b.fill(hx - 1, hy - 1, hz - 1, hx + 1, hy - 1, hz + 1, "minecraft:ochre_froglight", f"{part}/灯泡")
     b.fill(hx, hy - 2, hz, hx, hy - 2, hz, "minecraft:ochre_froglight", f"{part}/灯泡")
 
-    b.standing("landing_altar", "point", (lx - 9, FEET, lz), -90)
+    for dz in (-2, 0, 2):
+        b.standing("landing_altar", "point", (lx - 9, FEET, lz + dz), -90)
 
 
 # ---------------------------------------------------------------- 装饰

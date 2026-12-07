@@ -9,7 +9,7 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Lobby places for tests, read from the installed lobby's plan so no test hardcodes camp coordinates.
- * Exact landings (no scatter) are the plan's first candidates. Not a production API.
+ * Landings are exact (never scattered); the first is each purpose's first candidate. Not a production API.
  */
 final class LobbyPlanFixtures {
     static LobbyPlan plan(MinecraftServer server) { return LobbyWorld.open(server).plan(); }
@@ -18,10 +18,12 @@ final class LobbyPlanFixtures {
     static Vec3 landing(MinecraftServer server, Landing purpose) {
         return LobbyWorld.position(LandingRules.candidates(plan(server), purpose).getFirst());
     }
-    /** Whether {@code position} is exactly one of the central landings: central arrivals do not scatter. */
-    static boolean atCentralLanding(LobbyPlan plan, Vec3 position) {
-        return LandingRules.candidates(plan, Landing.CENTRAL).stream().anyMatch(p -> LobbyWorld.position(p).distanceToSqr(position) < 1e-6);
+    /** Whether {@code position} is exactly one of the purpose's landings: arrivals never scatter. */
+    static boolean atLanding(LobbyPlan plan, Landing purpose, Vec3 position) {
+        return LandingRules.candidates(plan, purpose).stream().anyMatch(p -> LobbyWorld.position(p).distanceToSqr(position) < 1e-6);
     }
+    /** {@link #atLanding} for the central landings. */
+    static boolean atCentralLanding(LobbyPlan plan, Vec3 position) { return atLanding(plan, Landing.CENTRAL, position); }
     /** The assembly zone's most central standing point. */
     static Vec3 inAssembly(MinecraftServer server) { return landing(server, Landing.RESTORE_READY); }
     /** A standing point well clear of the assembly zone. */

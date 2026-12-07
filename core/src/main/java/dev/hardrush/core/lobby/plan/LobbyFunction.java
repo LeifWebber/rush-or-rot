@@ -16,13 +16,13 @@ public enum LobbyFunction {
     ALTAR_PAD("altar_pad", "复生祭坛", Set.of(ZONE, SEAT), 1, Integer.MAX_VALUE, true, Fallback.NONE, null),
     ALTAR_LIGHT("altar_light", "祭坛光柱", Set.of(BLOCK), 0, 4, false, Fallback.NONE,
             new BlockRequirement("minecraft:tinted_glass", Map.of())),
-    LANDING_CENTRAL("landing_central", "中央落点", Set.of(POINT), 1, 16, true, Fallback.NONE, null),
-    LANDING_MONSTER("landing_monster", "庭院落点", Set.of(POINT), 1, 16, true, Fallback.NONE, null),
+    LANDING_CENTRAL("landing_central", "中央落点", Set.of(POINT), LandingRules.MIN_LANDINGS, 16, true, Fallback.NONE, null),
+    LANDING_MONSTER("landing_monster", "庭院落点", Set.of(POINT), LandingRules.MIN_LANDINGS, 16, true, Fallback.NONE, null),
     /**
      * Where a monster summoned to revive lands. Required rather than borrowing the courtyard's landings, so that the
      * altar and the courtyard can stand apart: a defeated monster wants the courtyard, a totem holder the altar.
      */
-    LANDING_ALTAR("landing_altar", "祭坛落点", Set.of(POINT), 1, 16, true, Fallback.NONE, null),
+    LANDING_ALTAR("landing_altar", "祭坛落点", Set.of(POINT), LandingRules.MIN_LANDINGS, 16, true, Fallback.NONE, null),
     /** Ordered by {@code (y, z, x)}; capacity is the number of slots. */
     DISPLAY_SLOT("display_slot", "追猎目标展位", Set.of(POINT), 1, 60, true, Fallback.NONE, null),
     RULES("rules", "规则", Set.of(CLICK), 1, Integer.MAX_VALUE, true, Fallback.LECTERN, null),
