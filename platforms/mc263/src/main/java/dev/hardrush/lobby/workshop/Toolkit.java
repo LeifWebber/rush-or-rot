@@ -18,6 +18,7 @@ import dev.hardrush.lobby.pack.MarkerScan;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.notice.ItemText;
 import dev.hardrush.notice.Notices;
+import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.protection.LobbyInteractive;
 import java.util.ArrayList;
@@ -57,11 +58,10 @@ import net.minecraft.world.level.block.SignBlock;
 /**
  * The builder's tools (design 4.4), all vanilla items marked with {@code minecraft:custom_data}: the toolbox (a chest
  * in hotbar slot 9 that opens the workshop's tool chest instead of being placed), the {@link PublishBook} in slot 7
- * (the {@link Checklist} naming what blocks publishing, or for a workshop administrator, once nothing does, a book and
- * quill they sign to publish), marker items (armor stands vanilla places as markers) and the binding wand (a stick:
+ * (the {@link Checklist} naming what blocks publishing, or for a workshop administrator, once nothing does, the book
+ * that opens the publish dialog), marker items (armor stands vanilla places as markers) and the binding wand (a stick:
  * right-click a block or entity to bind it). Right-clicking a marker armor stand edits it instead of dressing it. The
- * network adapters ({@code WorkshopToolMixin}, and {@code PublishBookMixin} for book edits and signatures) route
- * builders' clicks here; everything else stays vanilla.
+ * network adapter ({@code WorkshopToolMixin}) routes builders' clicks here; everything else stays vanilla.
  */
 public final class Toolkit {
     static final String TOOL = "hardrush_tool";
@@ -171,15 +171,12 @@ public final class Toolkit {
 
     // ---- Network entry points (server thread) -------------------------------------------------------------------
 
-    /**
-     * A right-click in the air. Consumed when it was the toolbox or the publish book; the client opens a book and
-     * quill by itself, so that one only notes what the book shows now.
-     */
+    /** A right-click in the air. Consumed when it was the toolbox or the publish book. */
     public static boolean useItem(ServerPlayer player, InteractionHand hand) {
         if (!PlayerProfiles.building(player)) return false;
         var held = player.getItemInHand(hand);
         if (is(held, TOOLBOX)) openToolbox(player);
-        else if (is(held, CHECKLIST)) useChecklist(player, held);
+        else if (is(held, CHECKLIST)) useChecklist(player);
         else return false;
         return true;
     }
@@ -198,10 +195,9 @@ public final class Toolkit {
         // A tool in the main hand owns the click; the off-hand packet that follows must not place anything either.
         if (main != null && packet.hand() != InteractionHand.MAIN_HAND) return true;
         var kind = main != null ? main : held;
-        var stack = main != null ? player.getMainHandItem() : player.getItemInHand(packet.hand());
         var pos = hit.getBlockPos();
         if (kind.equals(TOOLBOX)) openToolbox(player);
-        else if (kind.equals(CHECKLIST)) useChecklist(player, stack);
+        else if (kind.equals(CHECKLIST)) useChecklist(player);
         else if (kind.equals(WAND) && reachable(player, net.minecraft.world.phys.Vec3.atCenterOf(pos)))
             WandMenus.block(player, pos);
         return true;
@@ -226,38 +222,6 @@ public final class Toolkit {
         return true;
     }
 
-    /**
-     * The client closed a book in {@code slot} without signing it; vanilla applies that on the server thread. Consumed
-     * when the slot holds the publish book, whatever it reads now: a tool never takes the pages. Inside a draft the
-     * pages are saved as the draft's credits and description ({@link Workshop#editPublishBook}), and the book is
-     * rewritten from the draft on the next tick.
-     */
-    public static boolean editBook(ServerPlayer player, int slot, List<String> pages) {
-        if (!is(player.getInventory().getItem(slot), CHECKLIST)) return false;
-        var workshop = Workshop.get(player.level().getServer()).orElse(null);
-        if (workshop != null && PlayerProfiles.building(player)) workshop.editPublishBook(player, pages);
-        // The client already shows its own edit; the server's book is what counts.
-        player.inventoryMenu.sendAllDataToRemote();
-        return true;
-    }
-
-    /**
-     * The client signed the book in {@code slot}; vanilla applies that on the server thread. Consumed when the slot
-     * holds the publish book, which never becomes a written book: inside a draft the signature publishes it
-     * ({@link Workshop#signPublishBook}), and the player is told whether it started.
-     */
-    public static boolean signBook(ServerPlayer player, int slot, String title, List<String> pages) {
-        if (!is(player.getInventory().getItem(slot), CHECKLIST)) return false;
-        var workshop = Workshop.get(player.level().getServer()).orElse(null);
-        if (workshop == null || !PlayerProfiles.building(player)) Notices.refuse(player, "只能在工坊里签名发布");
-        else {
-            var refusal = workshop.signPublishBook(player, title, pages);
-            if (refusal.isPresent()) Notices.refuse(player, refusal.get());
-            else Notices.hint(player, "已签名，开始发布 " + Notices.key(workshop.buildingIn(player).map(Draft::name).orElse("")) + " · 完成后聊天栏会通知");
-        }
-        player.inventoryMenu.sendAllDataToRemote();
-        return true;
-    }
     /**
      * The wand on an entity that cannot carry a function ({@link EntityBindings#bindable}): one installing would drop,
      * or a mob, which stays but walks away from its spot. One already bound can only be unbound.
@@ -631,13 +595,16 @@ public final class Toolkit {
     }
 
     /**
-     * The publish book right-clicked: the checklist's written book acts; the book and quill is the client's to open,
-     * which it does right after this packet, so what it shows is remembered ({@link Workshop#openedPublishBook}).
+     * The book in slot 7 right-clicked: the publish book opens the lobby info dialog with its publish button, the
+     * checklist's written book acts ({@link Checklist#use}).
      */
-    static void useChecklist(ServerPlayer player, ItemStack book) {
+    static void useChecklist(ServerPlayer player) {
         var workshop = Workshop.get(player.level().getServer()).orElse(null);
         if (workshop == null) return;
-        if (book.is(Items.WRITABLE_BOOK)) workshop.openedPublishBook(player);
+        var draft = workshop.buildingIn(player).orElse(null);
+        boolean publishable = draft != null
+                && PublishBook.input(workshop, draft.id(), HardRushPermissions.isWorkshopAdmin(player)).form() == PublishBook.Form.SIGNABLE;
+        if (publishable) LobbyInfoDialog.open(workshop, player, draft.id(), false);
         else Checklist.use(workshop, player);
     }
 

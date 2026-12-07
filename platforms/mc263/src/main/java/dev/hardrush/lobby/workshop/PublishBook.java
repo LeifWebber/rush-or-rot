@@ -3,7 +3,6 @@ package dev.hardrush.lobby.workshop;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.PublishBlockers;
 import dev.hardrush.core.lobby.plan.Severity;
-import dev.hardrush.core.lobby.workshop.PublishBookText;
 import dev.hardrush.permission.HardRushPermissions;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -11,22 +10,19 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.network.Filterable;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.WritableBookContent;
 
 /**
  * The book in a builder's hotbar slot 7 (design 9, 11.5), one {@link Toolkit#CHECKLIST} tool whose look follows the
  * draft and who holds it. While anything blocks publishing it is the {@link Checklist}: a written book naming the
- * problems. Once nothing does, a workshop administrator holds a book and quill: page 1 explains, then come the
- * credits and the description ({@link PublishBookText#pages}), closing it saves them ({@link Workshop#editPublishBook}) and signing it
- * publishes under the title as the lobby's name ({@link Workshop#signPublishBook}). Other builders hold a written
- * book asking an administrator to sign. While the draft publishes, every holder's book shows the progress.
+ * problems. Once nothing does, a workshop administrator holds the publish book, which looks like a book and quill and
+ * opens the lobby info dialog with its publish button ({@link LobbyInfoDialog}). Other builders hold a written book
+ * asking an administrator to publish. While the draft publishes, every holder's book shows the progress.
  *
- * <p>The client opens a book and quill on its own, so what the book says is all the server can offer: the item is
- * rebuilt only when what it reads changes ({@link Cache}), never every tick, since the signable book looks up the
- * pack library.
+ * <p>The publish book only looks like a book and quill: a real one is opened by the client on its own, as an editor
+ * whose every word the player can change. The item is rebuilt only when what it reads changes ({@link Cache}), never
+ * every tick.
  */
 final class PublishBook {
     private PublishBook() {}
@@ -38,22 +34,22 @@ final class PublishBook {
      * Everything one book reads: equal inputs make equal books. Fields a form does not show are null, so changes to
      * them do not rebuild it.
      */
-    record Input(Form form, Draft draft, List<Problem> problems, String progress, boolean lastFailed) {}
+    record Input(Form form, String name, List<Problem> problems, String progress) {}
 
     /** What the book of {@code draftId} reads for a holder who is ({@code admin}) or is not a workshop administrator. */
     static Input input(Workshop workshop, String draftId, boolean admin) {
         var draft = workshop.draft(draftId).orElse(null);
         var job = workshop.publishJob(draftId).orElse(null);
-        if (job != null && !job.finished()) return new Input(Form.PUBLISHING, null, null, job.progress(), false);
+        if (job != null && !job.finished()) return new Input(Form.PUBLISHING, null, null, job.progress());
         var result = workshop.checks().result(draftId).orElse(null);
-        if (draft == null || result == null) return new Input(Form.CHECKING, null, null, null, false);
-        if (!result.blocking().isEmpty()) return new Input(Form.BLOCKED, null, result.problems(), null, false);
-        if (!admin) return new Input(Form.PUBLISHABLE, null, result.problems(), null, false);
-        return new Input(Form.SIGNABLE, draft, result.problems(), null, job != null && job.stage() == PublishJob.Stage.FAILED);
+        if (draft == null || result == null) return new Input(Form.CHECKING, null, null, null);
+        if (!result.blocking().isEmpty()) return new Input(Form.BLOCKED, null, result.problems(), null);
+        if (!admin) return new Input(Form.PUBLISHABLE, null, result.problems(), null);
+        return new Input(Form.SIGNABLE, draft.name(), result.problems(), null);
     }
 
-    /** The book for {@code input}; {@code workshop} names the file a signature would write. */
-    static ItemStack item(Workshop workshop, Input input) {
+    /** The book for {@code input}. */
+    static ItemStack item(Input input) {
         var lore = new ArrayList<String>();
         return switch (input.form()) {
             case CHECKING -> {
@@ -76,42 +72,22 @@ final class PublishBook {
                 yield written("发布中：" + input.progress(), lore);
             }
             case PUBLISHABLE -> {
-                lore.add("请工坊管理员签名发布");
+                lore.add("请工坊管理员发布");
                 warnings(lore, input.problems());
                 lore.add(Checklist.NEARBY);
                 yield written("验收清单：可以发布", lore);
             }
             case SIGNABLE -> {
-                var draft = input.draft();
-                lore.add("右键翻开：第 2 页起是署名，再往后是简介");
-                lore.add("签名即发布，书名就是大厅名");
+                lore.add("右键打开：改名字、图标、署名和简介");
+                lore.add("都填好后点里面的“发布”");
                 warnings(lore, input.problems());
                 lore.add(Checklist.NEARBY);
-                var book = Toolkit.tool(new ItemStack(Items.WRITABLE_BOOK), Toolkit.CHECKLIST, "发布书：" + draft.name() + " · 签名即发布", lore);
-                var pages = pages(draft, workshop.nextPublishFile(draft.id()).orElse(null), input.lastFailed());
-                book.set(DataComponents.WRITABLE_BOOK_CONTENT, new WritableBookContent(pages.stream().map(Filterable::passThrough).toList()));
+                // A written book, so the client opens nothing by itself; only its model is the book and quill's.
+                var book = written("发布书：" + input.name() + " · 右键发布", lore);
+                book.set(DataComponents.ITEM_MODEL, Items.WRITABLE_BOOK.components().get(DataComponents.ITEM_MODEL));
                 yield book;
             }
         };
-    }
-
-    /**
-     * The signable book's pages ({@link PublishBookText#pages}): this explanation, which is not read back, the credits
-     * and the description. The explanation keeps to one page of {@link PublishBookText#PAGE_LINES} lines at worst
-     * (a long name, a long file, a failed publish), so the name and the file are clipped to two lines each.
-     */
-    static List<String> pages(Draft draft, String nextFile, boolean lastFailed) {
-        var intro = new ArrayList<String>();
-        intro.add("【发布书】");
-        intro.add(PublishBookText.clip("大厅名：" + draft.name(), 2));
-        intro.add(PublishBookText.clip("发布为：" + (nextFile != null ? nextFile : draft.packId() == null ? "首次发布，生成新 id" : "新大厅，生成新 id"), 2));
-        if (lastFailed) intro.add("上次发布失败，原因见聊天栏");
-        intro.add("");
-        intro.add("签名即发布");
-        intro.add("书名就是大厅名");
-        intro.add("填别的名字会改名");
-        if (draft.name().length() > PublishBookText.SIGN_TITLE_LENGTH) intro.add("名字较长：签名填开头几个字即保持原名");
-        return PublishBookText.pages(String.join("\n", intro), draft.credited(), draft.look().description());
     }
 
     private static List<Problem> blocking(List<Problem> problems) {
@@ -139,7 +115,7 @@ final class PublishBook {
             var input = input(workshop, draftId, key.admin());
             var entry = entries.get(key);
             if (entry == null || !entry.input().equals(input)) {
-                entry = new Entry(input, item(workshop, input));
+                entry = new Entry(input, item(input));
                 entries.put(key, entry);
             }
             return entry.item();

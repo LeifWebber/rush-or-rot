@@ -18,7 +18,12 @@ class DraftCreditsTest {
 
     private static List<String> names(List<Credit> credits) { return credits.stream().map(Credit::name).toList(); }
     private static PackCredits credits(List<String> authors, List<String> coauthors) {
-        return new PackCredits(authors.stream().map(Credit::parseLine).toList(), coauthors.stream().map(Credit::parseLine).toList());
+        return new PackCredits(authors.stream().map(DraftCreditsTest::credit).toList(), coauthors.stream().map(DraftCreditsTest::credit).toList());
+    }
+    /** {@code 昵称 @玩家名}, or one name for both. */
+    private static Credit credit(String line) {
+        int at = line.indexOf(" @");
+        return at < 0 ? Credit.named(line) : new Credit(line.substring(0, at), line.substring(at + 2), null, null);
     }
 
     @Test
@@ -68,7 +73,7 @@ class DraftCreditsTest {
 
     @Test
     void participantsAreFoundByAccount() {
-        var credits = new PackCredits(List.of(Credit.parseLine("小A @alex"), new Credit("Bea", "Bea", BEA.id(), SKIN)), List.of(Credit.named("Stranger")));
+        var credits = new PackCredits(List.of(new Credit("小A", "alex", null, null), new Credit("Bea", "Bea", BEA.id(), SKIN)), List.of(Credit.named("Stranger")));
         var matched = DraftCredits.matchParticipants(credits, List.of(ALEX, new Contributor(BEA.id(), "Bea", NEWER)));
         assertEquals(new Credit("小A", "alex", ALEX.id(), SKIN), matched.authors().get(0), "case does not matter");
         assertEquals(NEWER, matched.authors().get(1).skin(), "a known participant takes their latest skin");

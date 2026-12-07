@@ -1,7 +1,6 @@
 package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.workshop.WorkshopRoster;
-import dev.hardrush.lobby.AnvilPrompt;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.BundledPacks;
@@ -18,12 +17,11 @@ import net.minecraft.world.item.Items;
 
 /**
  * The workshop chest (design 12), opened by the camp's {@link WorkshopTable} or {@code /hardrush lobby}: the draft
- * list, a draft's page (enter, rename, the pack's icon and its shimmer, delete, how to publish, the last publish and
+ * list, a draft's page (enter, the lobby info, delete, how to publish, the last publish and
  * whether the next one continues the draft's pack or starts a new lobby), the new-draft page and, for a pack a new draft may continue, the choice
- * between revising it and building a new lobby on it. Publishing itself is signing the publish book inside the draft
- * ({@link Workshop#signPublishBook}), whose pages also hold the pack's credits and description. Renaming happens in an
- * {@link AnvilPrompt}, which comes back to the draft's page; on the draft's page, clicking an item in one's own
- * inventory makes it the icon.
+ * between revising it and building a new lobby on it. The draft's name, icon, credits and description are edited in
+ * the {@link LobbyInfoDialog}, which comes back to the draft's page; publishing itself happens in that dialog too,
+ * opened from the publish book inside the draft ({@link Workshop#publishHere}).
  * Buttons a player may not use are greyed out with the reason in their lore.
  * The pack library, install and roll-back live in {@link LobbyAdminMenu}; the builder and administrator lists in
  * {@link RosterMenu}. Builders open it; what only workshop administrators may do is checked again on every click.
@@ -45,7 +43,7 @@ final class WorkshopMenu {
     static boolean open(Workshop workshop, ServerPlayer player) { return open(workshop, player, new View()); }
 
     /** Opens straight on a draft's page. */
-    private static boolean openDraft(Workshop workshop, ServerPlayer player, String id) {
+    static boolean openDraft(Workshop workshop, ServerPlayer player, String id) {
         var view = new View();
         view.page = Page.DRAFT;
         view.selected = id;
@@ -59,12 +57,6 @@ final class WorkshopMenu {
             }
             @Override public List<Button> buttons(ServerPlayer owner) { return WorkshopMenu.buttons(workshop, owner, view); }
             @Override public void act(ServerPlayer owner, Button button) { WorkshopMenu.act(workshop, owner, view, button); }
-            @Override public boolean pick(ServerPlayer owner, net.minecraft.world.item.ItemStack item) {
-                // On a draft's page, clicking an item in one's own inventory makes its type the draft's icon.
-                if (view.page != Page.DRAFT || view.selected == null) return false;
-                workshop.setIcon(owner, view.selected, item).ifPresent(reason -> Notices.refuse(owner, reason));
-                return true;
-            }
         });
     }
 
@@ -100,9 +92,7 @@ final class WorkshopMenu {
                 var refusal = enterRefusal(workshop, player, selected);
                 out.add(refusal == null ? new Button(Items.ENDER_PEARL, "进入工坊", "enter", selected.id())
                         : Button.disabled("进入工坊", refusal));
-                out.add(new Button(Items.NAME_TAG, "重命名", "rename", selected.id(),
-                        List.of("在铁砧界面输入新名字，不耗经验", "发布时它就是大厅包的名字")));
-                lookButtons(selected, out);
+                out.add(infoButton(selected));
                 boolean admin = HardRushPermissions.isWorkshopAdmin(player);
                 publishButtons(workshop, player, selected, refusal, admin, out);
                 out.add(admin ? new Button(Items.LAVA_BUCKET, "删除草稿", "delete", selected.id())
@@ -143,16 +133,14 @@ final class WorkshopMenu {
     }
 
     /**
-     * The draft page's publishing part: how to publish (sign the book inside the draft), the last publish, and for
+     * The draft page's publishing part: how to publish (the publish book inside the draft), the last publish, and for
      * administrators of a draft with a pack, whether the next publish continues it or starts a new lobby.
      */
     private static void publishButtons(Workshop workshop, ServerPlayer player, Draft draft, String enterRefusal, boolean admin, List<Button> out) {
         if (!admin) out.add(Button.disabled("发布", Workshop.NEEDS_ADMIN));
         else {
-            var label = "发布：进草稿在书上签名";
-            var lore = new ArrayList<>(List.of("验收清单没有问题时，快捷栏第 7 格变成书与笔", "翻开可改署名和简介，签名即发布", "签名时填的书名就是大厅名"));
-            var description = PackShelf.summary(draft.look());
-            lore.add(description.isEmpty() ? "现在的简介：还没写" : "现在的简介：" + description.getFirst());
+            var label = "发布：进草稿右键发布书";
+            var lore = List.of("验收清单没有问题时，快捷栏第 7 格变成发布书", "右键打开，核对大厅信息后点“发布”");
             out.add(enterRefusal == null ? new Button(Items.WRITABLE_BOOK, label, "enter", draft.id(), lore)
                     : Button.disabled(label, enterRefusal));
         }
@@ -174,16 +162,15 @@ final class WorkshopMenu {
         }
     }
 
-    /** The draft's icon and its shimmer: how the pack shows in the menus once published. Its description is written in the publish book. */
-    private static void lookButtons(Draft draft, List<Button> out) {
+    /** How the pack will present itself once published, under its icon; clicking opens the {@link LobbyInfoDialog}. */
+    private static Button infoButton(Draft draft) {
         var look = draft.look();
-        out.add(new Button(PackIcons.item(look), "图标", "info", "", List.of(
-                "点一下你背包里的任意物品，把它设为图标",
-                "物品留在你背包里；只记物品种类，",
-                "药水种类、旗帜图案、头颅皮肤不会保留",
-                look.icon() == null ? "现在：默认的收纳袋" : "现在：" + look.icon())).glowing(look.glint()));
-        out.add(new Button(Items.EXPERIENCE_BOTTLE, look.glint() ? "图标光效：开" : "图标光效：关", "glint", draft.id(),
-                List.of("点击切换", "开启后图标带附魔光泽")).glowing(look.glint()));
+        var lore = new ArrayList<String>();
+        lore.add("点击修改：大厅名、图标、署名和简介");
+        lore.add("署名：" + PackShelf.authors(draft.credited()));
+        var description = PackShelf.summary(look);
+        lore.add(description.isEmpty() ? "简介：还没写" : "简介：" + description.getFirst());
+        return new Button(PackIcons.item(look), "大厅信息", "lobby-info", draft.id(), lore).glowing(look.glint());
     }
 
     /** The pack library as starting points: each pack with its own icon, older versions after their newest. */
@@ -249,21 +236,6 @@ final class WorkshopMenu {
         return version <= 0 || !BundledPacks.ships(source.substring(0, version));
     }
 
-    private static void rename(Workshop workshop, ServerPlayer player, String id) {
-        var draft = workshop.draft(id).orElse(null);
-        if (draft == null) return;
-        AnvilPrompt.open(player, Component.literal("重命名草稿"), draft.name(), "点击确认改名", new AnvilPrompt.Spec() {
-            @Override public boolean valid(ServerPlayer owner) {
-                return Workshop.get(owner.level().getServer()).orElse(null) == workshop && HardRushPermissions.isWorkshopBuilder(owner)
-                        && workshop.draft(id).isPresent();
-            }
-            @Override public void submit(ServerPlayer owner, String text) {
-                workshop.rename(owner, id, text).ifPresent(reason -> Notices.refuse(owner, reason));
-                openDraft(workshop, owner, id);
-            }
-        });
-    }
-
     private static void act(Workshop workshop, ServerPlayer player, View view, Button button) {
         switch (button.action()) {
             case "draft" -> { view.selected = button.value(); view.page = Page.DRAFT; }
@@ -284,8 +256,7 @@ final class WorkshopMenu {
                 if (refusal.isPresent()) Notices.refuse(player, refusal.get());
                 else player.closeContainer();
             }
-            case "rename" -> rename(workshop, player, button.value());
-            case "glint" -> workshop.toggleGlint(player, button.value()).ifPresent(reason -> Notices.refuse(player, reason));
+            case "lobby-info" -> LobbyInfoDialog.open(workshop, player, button.value(), true);
             case "delete" -> view.page = Page.CONFIRM_DELETE;
             case "delete-confirm" -> {
                 workshop.delete(player, button.value()).ifPresent(reason -> Notices.refuse(player, reason));

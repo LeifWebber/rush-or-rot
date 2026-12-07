@@ -42,14 +42,6 @@ class CreditStandsTest {
     }
 
     @Test void creditLines() {
-        assertEquals(new Credit("小叶", "LeifWebber", null, null), Credit.parseLine("小叶 @LeifWebber"));
-        assertEquals(new Credit("a@b", "c", null, null), Credit.parseLine("a@b @c"), "the last @ splits");
-        assertEquals(new Credit("Steve", "Steve", null, null), Credit.parseLine("Steve"));
-        assertEquals(new Credit("Steve", "Steve", null, null), Credit.parseLine("@Steve"), "no nickname: the player name is shown");
-        // A rest with whitespace is not a player name: the whole line is the name, and no account since it cannot be one.
-        assertEquals(new Credit("小叶 @叶 子", null, null, null), Credit.parseLine("小叶 @叶 子"));
-        assertEquals(new Credit("mail@", "mail@", null, null), Credit.parseLine("mail@"));
-        assertEquals(new Credit("名 @" + "x".repeat(17), null, null, null), Credit.parseLine("名 @" + "x".repeat(17)), "too long for a player name");
         assertEquals("小叶 @LeifWebber", new Credit("小叶", "LeifWebber", null, null).line());
         assertEquals("Steve", Credit.named("Steve").line());
         assertEquals("只有昵称", new Credit("只有昵称", null, null, null).line());

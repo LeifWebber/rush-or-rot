@@ -1013,6 +1013,7 @@ public final class LobbyRuntime {
         MonsterVaults.disconnected(player);
         CampArrivals.disconnected(player);
         CreeperUnlockDialog.disconnected(player);
+        dev.hardrush.lobby.workshop.Workshop.disconnected(player);
         var b = BINDINGS.get(player.level().getServer()); if (b == null) return;
         b.channels.remove(player.getUUID()); b.retracks.remove(player.getUUID()); b.displays.remove(player.getUUID());
         var attempts = new HashSet<Deployment>(b.searches.values()); attempts.addAll(b.resumptions.values()); attempts.addAll(b.pending.values());

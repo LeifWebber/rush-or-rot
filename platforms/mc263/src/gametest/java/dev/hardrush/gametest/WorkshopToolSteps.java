@@ -965,35 +965,39 @@ final class WorkshopToolSteps {
     }
 
     /**
-     * Draft1's look set the way a builder does: on its page a click on an item in the own inventory makes it the
-     * icon (and the item stays) and the shimmer button flips; the description is written in the publish book, which
-     * the page has no button for. A must be building in draft1 as a workshop administrator.
+     * Draft1's look set the way a builder does, in the lobby info dialog the toolbox opens: the shimmer is a checkbox
+     * and the description a box, both saved on leaving the page; the icon is picked in a chest, where a click on an
+     * item in the own inventory makes it the icon (and the item stays), and the dialog comes back. A must be building
+     * in draft1 as a workshop administrator.
      */
     private static void lookThroughMenu(GameTestHelper test, HumanEntryGameTest.Fixture f) {
         var player = f.a.player;
-        workshop(f).openMenu(player);
-        click(test, f, workshop(f).draft("draft1").orElseThrow().name());
-        check(test, labels(player).contains("图标") && labels(player).contains("图标光效：关"), "The draft's page offers icon and shimmer: " + labels(player));
-        checkNot(test, labels(player).stream().anyMatch(l -> l.startsWith("简介")), "…but no description button: " + labels(player));
+        InfoDialogs.use(player, Toolkit.TOOLBOX_SLOT);
+        click(test, f, "大厅信息");
+        checkNot(test, ButtonMenu.isMenu(player), "The dialog replaces the toolbox");
+        check(test, InfoDialogs.page(f.a).startsWith("大厅信息"), "The toolbox opens the lobby info dialog: " + InfoDialogs.page(f.a));
+        InfoDialogs.press(test, f.a, "换图标", java.util.Map.of("glint", true, "description", LOOK.description()));
+        var saved = workshop(f).draft("draft1").orElseThrow().look();
+        check(test, saved.glint() && LOOK.description().equals(saved.description()), "Leaving the page for the icon saves shimmer and description: " + saved);
+        check(test, ButtonMenu.isMenu(player) && labels(player).contains("图标"), "The icon is picked in a chest: " + labels(player));
+        check(test, InfoDialogs.showing(f.a).isEmpty(), "…which replaces the dialog");
         var inventory = player.getInventory();
         int free = -1;
         for (int i = 9; i < 36 && free < 0; i++) if (inventory.getItem(i).isEmpty()) free = i;
         check(test, free >= 0, "A free inventory slot for the sapling");
         inventory.setItem(free, new ItemStack(Items.CHERRY_SAPLING, 3));
+        var chest = player.containerMenu;
         // The chest's 54 slots, then the main inventory (inventory 9–35), then the hotbar.
-        player.containerMenu.clicked(54 + free - 9, 0, ContainerInput.PICKUP, player);
+        chest.clicked(54 + free - 9, 0, ContainerInput.PICKUP, player);
         test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look().icon(), "minecraft:cherry_sapling", "Clicking an inventory item makes it the icon");
         test.assertValueEqual(inventory.getItem(free).getCount(), 3, "…and the item stays where it was");
-        check(test, player.containerMenu.getCarried().isEmpty(), "…not on the cursor");
-        check(test, player.containerMenu.getSlot(labels(player).indexOf("图标")).getItem().is(Items.CHERRY_SAPLING), "The icon button shows the new icon");
+        check(test, chest.getCarried().isEmpty(), "…not on the cursor");
         inventory.setItem(free, ItemStack.EMPTY);
-        click(test, f, "图标光效：关");
-        check(test, workshop(f).draft("draft1").orElseThrow().look().glint(), "The shimmer button turns it on");
-        check(test, labels(player).contains("图标光效：开"), "…and says so");
-        player.closeContainer();
-        var draft = workshop(f).draft("draft1").orElseThrow();
-        workshop(f).editPublishBook(player, dev.hardrush.core.lobby.workshop.PublishBookText.pages("", draft.credited(), LOOK.description()));
-        test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look(), LOOK, "Closing the publish book sets the description beside icon and shimmer");
+        check(test, !ButtonMenu.isMenu(player) && InfoDialogs.icon(f.a).is(Items.CHERRY_SAPLING), "The dialog comes back showing the new icon: " + InfoDialogs.page(f.a));
+        check(test, InfoDialogs.icon(f.a).hasFoil(), "…with its shimmer");
+        InfoDialogs.press(test, f.a, "保存并关闭", java.util.Map.of());
+        check(test, InfoDialogs.showing(f.a).isEmpty(), "Saving closes the dialog");
+        test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look(), LOOK, "The draft carries icon, shimmer and description");
     }
 
     /** The new-draft page lists each pack under its own name and icon, an older version after its newest, greyed. */

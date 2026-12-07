@@ -24,8 +24,7 @@ import net.minecraft.world.item.component.BlockItemStateProperties;
  * written book whose name says how many problems still block publishing and whose description names them.
  * Right-clicking it re-checks the draft, puts the marker items and blocks that fix the missing functions into the
  * hotbar (the rest into the backpack), and lists every problem in chat; while the draft publishes it tells the
- * progress instead. Once nothing blocks publishing, a workshop administrator's book turns into the book and quill they
- * sign to publish. The toolbox's checklist page keeps the per-problem teleports.
+ * progress instead. Once nothing blocks publishing, a workshop administrator's book turns into the publish book. The toolbox's checklist page keeps the per-problem teleports.
  */
 final class Checklist {
     static final String USAGE = "右键：补齐缺项用的标记放进快捷栏，并列出所有问题";
@@ -52,7 +51,7 @@ final class Checklist {
         var blocking = result.blocking();
         if (blocking.isEmpty()) {
             Notices.hint(player, "附近没有挡着发布的问题" + (result.warnings() > 0 ? " · " + result.warnings() + " 条提醒在工具箱的验收清单里" : "")
-                    + (HardRushPermissions.isWorkshopAdmin(player) ? " · 快捷栏第 7 格的书与笔签名即发布" : " · 请工坊管理员签名发布"));
+                    + (HardRushPermissions.isWorkshopAdmin(player) ? " · 右键快捷栏第 7 格的发布书发布" : " · 请工坊管理员发布"));
             return;
         }
         var tools = tools(PublishBlockers.needs(blocking, result::count));
