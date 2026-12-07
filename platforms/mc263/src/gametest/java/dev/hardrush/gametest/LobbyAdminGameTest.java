@@ -287,7 +287,7 @@ public final class LobbyAdminGameTest {
             while (System.nanoTime() < until) java.util.concurrent.locks.LockSupport.parkNanos(5_000_000L);
             a.player.containerMenu.clicked(slot, 0, ContainerInput.PICKUP, a.player);
         }
-        void refresh() { if (ButtonMenu.isMenu(a.player)) a.player.containerMenu.clicked(49, 0, ContainerInput.PICKUP, a.player); }
+        void refresh() { if (a.player.containerMenu instanceof ButtonMenu menu) menu.refresh(); }
         dev.hardrush.core.round.RoundSnapshot round() { return session.snapshot().orElseThrow(); }
         boolean idle() { return !session.mutationPending(); }
         void place(Peer peer, Landing landing) { profiles.placeInLobby(peer.player, landing); peer.client.acknowledge(); }

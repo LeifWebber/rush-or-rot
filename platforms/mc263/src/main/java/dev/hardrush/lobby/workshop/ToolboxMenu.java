@@ -23,9 +23,9 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 
 /**
- * The toolbox chest (design 4.4 item 1, 11.4, 19.1, 19.2): marker items by area of the lobby, the manual, the light check's list, walking
- * preview, the draft's time and weather (issue 145), the build range and the import helpers, pasting a building file,
- * and leaving.
+ * The toolbox chest (design 4.4 item 1, 11.4, 19.1, 19.2): marker items by area of the lobby, walking preview, the
+ * draft's time and weather (issue 145), the build range and the import helpers, and pasting a building file. The
+ * manual, the light check's list and leaving sit in the bottom row, reachable from every page.
  */
 final class ToolboxMenu {
     /** The toolbox's marker pages are the lobby's areas ({@link Group}); each shows its marker at a glance. */
@@ -62,6 +62,7 @@ final class ToolboxMenu {
                 return Workshop.get(owner.level().getServer()).orElse(null) == workshop && PlayerProfiles.building(owner);
             }
             @Override public List<Button> buttons(ServerPlayer owner) { return ToolboxMenu.buttons(workshop, owner, view); }
+            @Override public List<Button> footer(ServerPlayer owner) { return ToolboxMenu.footer(workshop, owner); }
             @Override public void act(ServerPlayer owner, Button button) { ToolboxMenu.act(workshop, owner, view, button); }
         });
     }
@@ -73,14 +74,6 @@ final class ToolboxMenu {
         switch (view.page) {
             case MAIN -> {
                 for (var g : Group.values()) out.add(new Button(icon(g), "标记：" + g.label, "group", g.name(), List.of(g.summary, "点击查看并领取标记物品")));
-                out.add(new Button(Items.KNOWLEDGE_BOOK, "工坊手册", "manual", "", List.of("营地是怎么运转的，哪些标记要配合着放")));
-                var result = workshop.checks().result(draft.id()).orElse(null);
-                // The icon is what hotbar slot 7 holds (PublishBook): a book and quill only for an administrator who can sign it.
-                boolean signable = result != null && result.errors() == 0 && HardRushPermissions.isWorkshopAdmin(player);
-                out.add(new Button(signable ? Items.WRITABLE_BOOK : Items.WRITTEN_BOOK,
-                        result == null ? "验收清单（检查中…）" : result.errors() > 0 ? "验收清单：还缺 " + result.errors() + " 项" : "验收清单：可以发布",
-                        "checklist", "", List.of("只统计附近已加载区域里的标记", "正式发布时会检查整个范围",
-                                "没有挡着发布的问题时，工坊管理员签名第 7 格的书与笔即发布")));
                 boolean walking = player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE;
                 out.add(new Button(walking ? Items.LEATHER_BOOTS : Items.FEATHER, walking ? "步行预览：开（点击回到创造）" : "步行预览：关（点击开始）",
                         "preview", "", List.of("冒险模式、不能飞，检查走位、跳跃和门", "设施不会响应；装进正式大厅后再试玩")));
@@ -97,7 +90,6 @@ final class ToolboxMenu {
                 out.add(new Button(Items.IRON_SWORD, "清除生物", "clear-mobs", "", List.of("移除范围内已加载的生物、掉落物等", "生物也会移除，哪怕它能进大厅包", "装饰实体保留：盔甲架、展示框、坐垫、船等", "拴绳结也保留，拴着的船不会松开")));
                 out.add(new Button(Items.STRUCTURE_BLOCK, "贴入建筑文件", "paste-list", "", List.of("把 hardrush/workshop/import 里的建筑文件贴到这里")));
                 out.add(new Button(Items.STICK, "领取绑定杖", "wand", ""));
-                out.add(new Button(Items.OAK_DOOR, "离开工坊，回到营地", "leave", ""));
             }
             case GROUP -> {
                 out.addAll(Toolkit.markerButtons(view.group));
@@ -143,6 +135,22 @@ final class ToolboxMenu {
             }
         }
         return out;
+    }
+
+    /** The bottom row, the same on every page. */
+    private static List<Button> footer(Workshop workshop, ServerPlayer player) {
+        var draft = workshop.buildingIn(player).orElse(null);
+        if (draft == null) return List.of();
+        var result = workshop.checks().result(draft.id()).orElse(null);
+        // The icon is what hotbar slot 7 holds (PublishBook): a book and quill only for an administrator who can sign it.
+        boolean signable = result != null && result.errors() == 0 && HardRushPermissions.isWorkshopAdmin(player);
+        return List.of(
+                new Button(Items.KNOWLEDGE_BOOK, "工坊手册", "manual", "", List.of("建营地的几个窍门")),
+                new Button(signable ? Items.WRITABLE_BOOK : Items.WRITTEN_BOOK,
+                        result == null ? "验收清单（检查中…）" : result.errors() > 0 ? "验收清单：还缺 " + result.errors() + " 项" : "验收清单：可以发布",
+                        "checklist", "", List.of("只统计附近已加载区域里的标记", "正式发布时会检查整个范围",
+                                "没有挡着发布的问题时，工坊管理员签名第 7 格的书与笔即发布")),
+                new Button(Items.OAK_DOOR, "离开工坊", "leave", "", List.of("回到营地")));
     }
 
     private static Button problem(Problem p, int index) {
