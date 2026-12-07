@@ -29,6 +29,7 @@ public final class LobbyPlanValidator {
         counts(plan, problems);
         zones(plan, floorsReported, problems);
         courtyard(plan, problems);
+        altar(plan, problems);
         bounds(plan, maxHorizontalSize, problems);
         seatsOnly(plan, problems);
         seatsApart(plan, problems);
@@ -210,6 +211,47 @@ public final class LobbyPlanValidator {
                 problems.add(Problem.warning(OUT_OF_COURTYARD, LANDING_MONSTER, p.cell(), "【" + LANDING_MONSTER.displayName() + "】（"
                         + p.cell().x() + " " + p.cell().y() + " " + p.cell().z() + "）如果离【" + COURTYARD.displayName()
                         + "】太远，怪物回营地后，去怪物庭院的过程可能比较折腾"));
+    }
+    /**
+     * How far, horizontally, an altar landing may stand from the nearest part of the altar: summoned monsters should
+     * see the altar as they land and reach it in a few steps. The sample packs land 3 to 7 blocks from the pad's marker.
+     */
+    public static final int ALTAR_REACH = 8;
+    /** How far up or down that part may be: a few steps up to a dais count, another storey does not. */
+    public static final int ALTAR_RISE = 3;
+
+    /**
+     * An altar landing that no pad floor block, pad box or altar seat comes within {@link #ALTAR_REACH} (and
+     * {@link #ALTAR_RISE} up or down) of works, but leaves the summoned monster a walk to find it: a reminder each. A
+     * landing inside the pad is already an error ({@link #zones}), and arrivals never scatter onto it ({@link LandingRules}).
+     */
+    private static void altar(LobbyPlan plan, List<Problem> problems) {
+        var pads = nonEmpty(plan, ALTAR_PAD);
+        var seats = plan.seats(ALTAR_PAD);
+        if (pads.isEmpty() && seats.isEmpty()) return;
+        for (var p : plan.points(LANDING_ALTAR)) {
+            if (pads.stream().anyMatch(zone -> nearAltar(zone, p)) || seats.stream().anyMatch(seat -> near(seat.anchor(), p))) continue;
+            var c = p.cell();
+            problems.add(Problem.warning(FAR_FROM_ALTAR, LANDING_ALTAR, c, "【" + LANDING_ALTAR.displayName() + "】（" + c.x() + " "
+                    + c.y() + " " + c.z() + "）离【" + ALTAR_PAD.displayName() + "】太远，怪物去祭坛可能比较折腾"));
+        }
+    }
+    /** Whether a part of {@code zone} where a player stands is near {@code landing}, by {@link #ALTAR_REACH} and {@link #ALTAR_RISE}. */
+    private static boolean nearAltar(Zone zone, Point landing) {
+        return switch (zone) {
+            case Zone.Floor floor -> floor.floor().stream().anyMatch(c -> near(Zone.Floor.standing(c), landing));
+            // Feet stand anywhere from the box's bottom to its top layer; the nearest column and height count.
+            case Zone.Volume volume -> {
+                var box = volume.box();
+                double x = Math.clamp(landing.x(), box.min().x() + .5, box.max().x() + .5);
+                double z = Math.clamp(landing.z(), box.min().z() + .5, box.max().z() + .5);
+                double y = Math.clamp(landing.y(), box.min().y(), box.max().y());
+                yield near(new Point(x, y, z, 0), landing);
+            }
+        };
+    }
+    private static boolean near(Point spot, Point landing) {
+        return Math.hypot(spot.x() - landing.x(), spot.z() - landing.z()) <= ALTAR_REACH && Math.abs(spot.y() - landing.y()) <= ALTAR_RISE;
     }
     /** Whether a player standing in {@code courtyard} within {@link #COURTYARD_REACH} of {@code slot}, a block up or down, exists. */
     private static boolean reachesCourtyard(List<Zone> courtyard, Point slot) {

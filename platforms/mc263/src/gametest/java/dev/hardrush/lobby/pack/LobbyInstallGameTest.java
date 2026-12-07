@@ -133,9 +133,9 @@ public final class LobbyInstallGameTest {
         try (var in = LobbyInstall.Source.builtIn().open()) {
             var contents = PackFile.read(in, PackLimits.forServer(MAX_SIZE));
             var plan = contents.plan();
-            // Without its courtyard landing: a function with no stand-in, so this must fail acceptance.
+            // Without its altar landing: a function with no stand-in, so this must fail acceptance.
             var points = new EnumMap<>(plan.points());
-            points.remove(LobbyFunction.LANDING_MONSTER);
+            points.remove(LobbyFunction.LANDING_ALTAR);
             var withoutLanding = new LobbyPlan(plan.bounds(), plan.triggers(), plan.models(), points, plan.zones(), plan.altarLights(), plan.texts(), plan.seats());
             broken = directory.resolve("packs/broken.hrlobby");
             PackFile.write(broken, contents.manifest(), withoutLanding, contents.tiles());
@@ -150,8 +150,8 @@ public final class LobbyInstallGameTest {
                     test.assertTrue(outcome.get() != null, "Installing: " + install.placedTiles() + " tiles placed");
                 })
                 .thenExecute(() -> {
-                    if (!(outcome.get() instanceof LobbyInstall.Outcome.Failed failed)) throw new AssertionError("A pack without a courtyard landing fails: " + outcome.get());
-                    test.assertTrue(failed.reason().contains("缺少【庭院落点】"), "The reason names the missing function: " + failed.reason());
+                    if (!(outcome.get() instanceof LobbyInstall.Outcome.Failed failed)) throw new AssertionError("A pack without an altar landing fails: " + outcome.get());
+                    test.assertTrue(failed.reason().contains("缺少【祭坛落点】"), "The reason names the missing function: " + failed.reason());
                     test.assertTrue(install.tick(true).isEmpty(), "The outcome is reported once");
                 })
                 // Fantasy deletes the dimension on a later tick.

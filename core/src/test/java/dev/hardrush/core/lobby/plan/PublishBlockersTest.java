@@ -45,7 +45,7 @@ class PublishBlockersTest {
         var problems = List.of(
                 Problem.error(ZONE, ASSEMBLY, AT, ""), Problem.error(STANDING, LANDING_CENTRAL, AT, ""),
                 Problem.error(MARKER, null, AT, ""), Problem.error(BOUNDS, null, null, ""),
-                Problem.warning(MISSING, LANDING_ALTAR, null, ""));
+                Problem.warning(FAR_FROM_ALTAR, LANDING_ALTAR, AT, ""));
         assertEquals(List.of(), PublishBlockers.needs(problems, f -> 0));
     }
 

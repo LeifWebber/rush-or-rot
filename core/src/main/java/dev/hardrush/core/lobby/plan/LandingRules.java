@@ -19,8 +19,7 @@ public final class LandingRules {
         return switch (purpose) {
             case CENTRAL -> plan.points(LobbyFunction.LANDING_CENTRAL);
             case MONSTER -> plan.points(LobbyFunction.LANDING_MONSTER);
-            case ALTAR -> plan.points(LobbyFunction.LANDING_ALTAR).isEmpty()
-                    ? plan.points(LobbyFunction.LANDING_MONSTER) : plan.points(LobbyFunction.LANDING_ALTAR);
+            case ALTAR -> plan.points(LobbyFunction.LANDING_ALTAR);
             case RESTORE_READY -> restoreCandidates(plan);
         };
     }

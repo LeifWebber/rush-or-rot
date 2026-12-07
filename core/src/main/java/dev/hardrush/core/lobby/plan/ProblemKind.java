@@ -25,6 +25,8 @@ public enum ProblemKind {
     CROWDED,
     /** A display slot no courtyard spot reaches, or a monster landing outside the courtyard (design 工坊标记说明 4). */
     OUT_OF_COURTYARD,
+    /** An altar landing too far from every part of the altar (design 大厅包与工坊 祭坛落点). */
+    FAR_FROM_ALTAR,
     /** Credit stands that do not match the credits: more people than stands, or stands for nobody. */
     CREDITS
 }

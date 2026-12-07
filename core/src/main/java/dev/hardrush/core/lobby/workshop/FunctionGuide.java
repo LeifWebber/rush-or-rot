@@ -98,7 +98,7 @@ public final class FunctionGuide {
             case ROLE_CREEPER -> List.of("挑战中要先花怪物币解锁");
             case VAULT, OMINOUS_VAULT -> List.of("只有僵尸和骷髅能开，钥匙向女巫购买");
             case ALTAR_PAD -> List.of("床、坐垫、船也能用绑定杖绑成席位", "不能和【集结区】重叠");
-            case LANDING_ALTAR -> List.of("放在祭坛旁边，落地后在 2 格内散开", "不放就用【庭院落点】");
+            case LANDING_ALTAR -> List.of("放在祭坛跟前，别压在祭坛上", "离祭坛 8 格以内，落地后在 2 格内散开");
             case ALTAR_LIGHT -> List.of("放在信标正上方的遮光玻璃上");
             case STATUS, ARCHIVE_TITLE, CREDITS -> List.of("告示牌或文字展示实体都可以");
             case PODIUM -> List.of("还没有冠军时站着一枚龙蛋");

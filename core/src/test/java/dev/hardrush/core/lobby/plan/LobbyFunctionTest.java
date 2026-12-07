@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 class LobbyFunctionTest {
     @Test void requiredFunctionsAreEitherEnforcedAtPublishOrHaveAFallback() {
-        var enforced = EnumSet.of(ASSEMBLY, COURTYARD, ALTAR_PAD, LANDING_CENTRAL, LANDING_MONSTER, DISPLAY_SLOT);
+        var enforced = EnumSet.of(ASSEMBLY, COURTYARD, ALTAR_PAD, LANDING_CENTRAL, LANDING_MONSTER, LANDING_ALTAR, DISPLAY_SLOT);
         for (var f : LobbyFunction.values()) {
             if (!f.required()) continue;
             if (f.fallback() == Fallback.NONE) assertTrue(enforced.contains(f), f.id());
@@ -29,7 +29,7 @@ class LobbyFunctionTest {
         assertTrue(ALTAR_LIGHT.block().orElseThrow().matches("minecraft:tinted_glass", Map.of()));
         assertTrue(STATUS.block().isEmpty() && CREDITS.block().isEmpty());
         assertEquals(Set.of(Binding.MODEL, Binding.CLICK), MERCHANT.bindings());
-        assertFalse(LANDING_ALTAR.required());
+        assertTrue(LANDING_ALTAR.publishEnforced());
         assertFalse(PODIUM.required());
         assertEquals(Set.of(Binding.POINT), PODIUM.bindings());
         for (var archive : List.of(ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX, ARCHIVE_TITLE)) {
