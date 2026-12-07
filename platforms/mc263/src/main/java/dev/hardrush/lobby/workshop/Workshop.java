@@ -367,7 +367,7 @@ public final class Workshop {
         var level = openLevel(draft);
         if (level == null) return Optional.of("草稿正在保存，稍后再试");
         if (!profiles.startBuilding(player, level, entryPoint(draft))) return Optional.of("现在不能进入工坊");
-        Toolkit.give(player, checks.publishBook(this, id, player));
+        Toolkit.give(player, checks.book(this, id, player, HotbarBooks.Book.CHECKLIST), checks.book(this, id, player, HotbarBooks.Book.PUBLISH));
         var updated = draft.withParticipant(player.getUUID(), player.getScoreboardName(), dev.hardrush.record.PlayerSkins.of(player));
         if (updated != draft) { drafts.put(id, updated); persist(updated); }
         LOGGER.info("{} 进入草稿 {}", player.getScoreboardName(), id);
@@ -924,7 +924,10 @@ public final class Workshop {
                 leave(player, reason.get() + " · 已回到营地");
                 continue;
             }
-            if (PlayerProfiles.building(player)) Toolkit.keep(player, missingTools, checks.publishBook(this, draftId(key).orElse(""), player));
+            if (PlayerProfiles.building(player)) {
+                var id = draftId(key).orElse("");
+                Toolkit.keep(player, missingTools, checks.book(this, id, player, HotbarBooks.Book.CHECKLIST), checks.book(this, id, player, HotbarBooks.Book.PUBLISH));
+            }
             // Nobody dies in a workshop; a fall into the void ends back at the entry.
             if (player.level().dimension().equals(key) && player.getY() < player.level().getMinY() - VOID_MARGIN) {
                 var draft = buildingIn(player).orElse(null);

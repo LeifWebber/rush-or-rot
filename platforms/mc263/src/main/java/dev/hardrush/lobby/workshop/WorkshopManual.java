@@ -12,17 +12,24 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.WrittenBookContent;
 
-/** The workshop manual (design 工坊标记说明 3), opened from the toolbox like the rule lectern's book: read, never carried; titles in bold. */
+/**
+ * The workshop manual (design 工坊标记说明 3), titles in bold: a builder carries it in hotbar slot 1
+ * ({@link Toolkit#manual}), and the toolbox opens it like the rule lectern's book, without it entering the inventory.
+ */
 final class WorkshopManual {
+    static final String TITLE = WorkshopManualText.TITLE;
     private WorkshopManual() {}
 
-    static void open(ServerPlayer player) {
+    static void open(ServerPlayer player) { BookReader.show(player, book()); }
+
+    /** The manual as a plain written book. */
+    static ItemStack book() {
         var pages = new ArrayList<Filterable<Component>>();
         for (var page : WorkshopManualText.pages())
             pages.add(Filterable.passThrough(Component.literal(page.title()).withStyle(ChatFormatting.BOLD)
                     .append(Component.literal("\n\n" + page.body()).withStyle(style -> style.withBold(false)))));
         var book = new ItemStack(Items.WRITTEN_BOOK);
-        book.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(Filterable.passThrough(WorkshopManualText.TITLE), "HardRush", 0, pages, true));
-        BookReader.show(player, book);
+        book.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(Filterable.passThrough(TITLE), "HardRush", 0, pages, true));
+        return book;
     }
 }

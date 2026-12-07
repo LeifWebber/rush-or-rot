@@ -55,14 +55,14 @@ final class WorkshopChecks {
     private final Map<String, FloorCache> floors = new HashMap<>();
     private final Map<String, ServerBossEvent> bars = new HashMap<>();
 
-    /** The publish book of each draft, rebuilt only when what it reads changes. */
-    private final PublishBook.Cache books = new PublishBook.Cache();
+    /** The checklist and publish book of each draft, rebuilt only when what they read changes. */
+    private final HotbarBooks.Cache books = new HotbarBooks.Cache();
 
     Optional<Result> result(String draftId) { return Optional.ofNullable(results.get(draftId)); }
 
-    /** The publish book {@code holder}, a builder of {@code draftId}, carries now; do not modify it. */
-    net.minecraft.world.item.ItemStack publishBook(Workshop workshop, String draftId, net.minecraft.server.level.ServerPlayer holder) {
-        return books.get(workshop, draftId, holder);
+    /** The {@code book} {@code holder}, a builder of {@code draftId}, carries now; do not modify it. */
+    net.minecraft.world.item.ItemStack book(Workshop workshop, String draftId, net.minecraft.server.level.ServerPlayer holder, HotbarBooks.Book book) {
+        return books.get(workshop, draftId, holder, book);
     }
 
     /** The floors of {@code draftId}'s markers as resolved this round ({@link #PERIOD} ticks). */

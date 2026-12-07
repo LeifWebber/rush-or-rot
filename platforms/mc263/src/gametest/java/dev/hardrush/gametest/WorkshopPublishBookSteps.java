@@ -119,10 +119,13 @@ final class WorkshopPublishBookSteps {
                 })
                 .thenIdle(2)
                 .thenExecute(() -> {
-                    // With problems left even an administrator holds the checklist.
+                    // With problems left the checklist names them, and not even an administrator's publish book opens.
+                    var checklist = f.a.player.getInventory().getItem(Toolkit.CHECKLIST_SLOT);
+                    test.assertTrue(checklist.is(Items.WRITTEN_BOOK) && checklist.getHoverName().getString().contains("挡着发布"),
+                            "The checklist lists the problems while they block publishing: " + checklist.getHoverName().getString());
                     var book = book(f.a);
-                    test.assertTrue(book.is(Items.WRITTEN_BOOK) && book.getHoverName().getString().contains("挡着发布"),
-                            "An administrator's book lists the problems while they block publishing: " + book.getHoverName().getString());
+                    test.assertTrue(book.is(Items.WRITTEN_BOOK) && book.getHoverName().getString().contains("验收还没通过"),
+                            "An administrator's publish book waits for the checklist: " + book.getHoverName().getString());
                     workshop(f).leave(f.a.player, null);
                 })
                 .thenWaitUntil(() -> f.await(!PlayerProfiles.building(f.a.player) && PlayerProfiles.canMoveInLobby(f.a.player), "A is back in camp"))
@@ -158,7 +161,7 @@ final class WorkshopPublishBookSteps {
                     f.b.acknowledge();
                     // Closing the book sends vanilla's packet: page 2 and 3 are saved, page 1 is not read.
                     s.signedAuthors = f.a.profile.name() + "\n外援";
-                    f.a.player.connection.handleEditBook(new ServerboundEditBookPacket(Toolkit.CHECKLIST_SLOT,
+                    f.a.player.connection.handleEditBook(new ServerboundEditBookPacket(Toolkit.PUBLISH_SLOT,
                             List.of("改掉的说明页", PublishBookText.AUTHORS_HEADER + "\n" + s.signedAuthors, PublishBookText.DESCRIPTION_HEADER + "\n书里写的简介"),
                             Optional.empty()));
                 })
@@ -168,16 +171,16 @@ final class WorkshopPublishBookSteps {
                     var draft = workshop(f).draft("draft1").orElseThrow();
                     test.assertValueEqual(draft.credited().names(), List.of(f.a.profile.name(), "外援"), "The closed book's credits are saved");
                     var book = book(f.a);
-                    test.assertTrue(book.is(Items.WRITABLE_BOOK) && Toolkit.kind(book).filter("checklist"::equals).isPresent(), "…and the slot keeps the tool: " + book);
+                    test.assertTrue(book.is(Items.WRITABLE_BOOK) && Toolkit.kind(book).filter("publish"::equals).isPresent(), "…and the slot keeps the tool: " + book);
                     test.assertValueEqual(PublishBookText.parse(pages(book)).credits().names(), draft.credited().names(), "…rewritten from the draft");
                     test.assertFalse(pages(book).getFirst().contains("改掉的说明页"), "…its explanation page the server's own");
                     var other = book(f.b);
-                    test.assertTrue(other.is(Items.WRITTEN_BOOK) && other.getHoverName().getString().equals("验收清单：可以发布"),
+                    test.assertTrue(other.is(Items.WRITTEN_BOOK) && other.getHoverName().getString().equals("发布书：可以发布"),
                             "A builder who is no administrator holds a written book saying it can be published: " + other.getHoverName().getString());
                     test.assertTrue(lore(other).contains("请工坊管理员签名发布"), "…asking an administrator to sign: " + lore(other));
                     workshop(f).leave(f.b.player, null);
                     // Signing sends the title with the pages: publishing starts under the name as it is.
-                    f.a.player.connection.handleEditBook(new ServerboundEditBookPacket(Toolkit.CHECKLIST_SLOT,
+                    f.a.player.connection.handleEditBook(new ServerboundEditBookPacket(Toolkit.PUBLISH_SLOT,
                             List.of("说明页", PublishBookText.AUTHORS_HEADER + "\n" + s.signedAuthors, "签名发布的简介"), Optional.of(s.name)));
                 })
                 .thenWaitUntil(() -> f.await("签名发布的简介".equals(workshop(f).draft("draft1").orElseThrow().look().description()), "The signature reaches the workshop"))
@@ -187,7 +190,7 @@ final class WorkshopPublishBookSteps {
                     test.assertTrue(workshop(f).publishState("draft1").filter(state -> !state.startsWith("DONE") && !state.startsWith("FAILED")).isPresent(),
                             "The signature publishes: " + workshop(f).publishState("draft1"));
                     var book = book(f.a);
-                    test.assertTrue(Toolkit.kind(book).filter("checklist"::equals).isPresent() && book.is(Items.WRITTEN_BOOK)
+                    test.assertTrue(Toolkit.kind(book).filter("publish"::equals).isPresent() && book.is(Items.WRITTEN_BOOK)
                                     && book.getHoverName().getString().startsWith("发布中") && book.get(DataComponents.WRITTEN_BOOK_CONTENT) == null,
                             "The signed book is no plain written book but the tool showing the progress: " + book.getHoverName().getString());
                     test.assertTrue(workshop(f).signPublishBook(f.a.player, s.name, pages("外援")).filter(r -> r.contains("正在发布")).isPresent(),
@@ -241,7 +244,7 @@ final class WorkshopPublishBookSteps {
     }
 
     /** What {@code peer} carries in the publish book's slot. */
-    private static ItemStack book(HumanEntryGameTest.Fixture.Peer peer) { return peer.player.getInventory().getItem(Toolkit.CHECKLIST_SLOT); }
+    private static ItemStack book(HumanEntryGameTest.Fixture.Peer peer) { return peer.player.getInventory().getItem(Toolkit.PUBLISH_SLOT); }
 
     private static List<String> pages(ItemStack book) {
         var content = book.get(DataComponents.WRITABLE_BOOK_CONTENT);
