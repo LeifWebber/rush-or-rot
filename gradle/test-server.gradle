@@ -17,6 +17,10 @@ import java.nio.file.StandardCopyOption
 def option = { String name -> providers.gradleProperty("testServer${name}").orNull }
 def noBuild = option('NoBuild') == 'true'
 
+// File operations for the task's action: Task.project is deprecated at execution time (an error from Gradle 10).
+interface TestServerFileOps { @javax.inject.Inject FileSystemOperations getFs() }
+def fs = objects.newInstance(TestServerFileOps).fs
+
 tasks.register('prepareTestServer') {
     group = 'hardrush'
     description = 'Build the mod and prepare a reusable dedicated test server in test-server/<instance>.'
@@ -63,7 +67,7 @@ tasks.register('prepareTestServer') {
             runtimePaths.each { path ->
                 def local = new File(dir, path)
                 def cached = new File(runtimeCache, path)
-                if (local.isDirectory() && !cached.exists()) project.copy { from local; into cached }
+                if (local.isDirectory() && !cached.exists()) fs.copy { from local; into cached }
             }
         }
 
@@ -78,20 +82,20 @@ tasks.register('prepareTestServer') {
                 dir.listFiles().each { child ->
                     if (child.name in keptOnResetAll) return
                     if (child.name == '.fabric') {
-                        child.listFiles().findAll { it.name != 'server' }.each { project.delete(it) }
+                        child.listFiles().findAll { it.name != 'server' }.each { file -> fs.delete { delete file } }
                         return
                     }
                     // --no-build has nothing to reinstall from, so it keeps the mod JARs a build would have copied in.
                     if (child.name == 'mods' && noBuild && child.isDirectory()) {
-                        child.listFiles().findAll { !(it.isFile() && it.name ==~ ownJars) }.each { project.delete(it) }
+                        child.listFiles().findAll { !(it.isFile() && it.name ==~ ownJars) }.each { file -> fs.delete { delete file } }
                         return
                     }
-                    project.delete(child)
+                    fs.delete { delete child }
                 }
                 logger.lifecycle("已重置实例（保留已下载的原版服务端、依赖库和录像${noBuild ? '，以及现有的 HardRush 与 Fabric API' : ''}）：${dir}")
             } else if (reset == 'world') {
                 def world = worldDir().toFile()
-                project.delete(world)
+                fs.delete { delete world }
                 logger.lifecycle("已删除存档：${world}")
             }
             dir.mkdirs()
@@ -108,7 +112,7 @@ tasks.register('prepareTestServer') {
 
         runtimePaths.each { path ->
             def cached = new File(runtimeCache, path)
-            if (!new File(dir, path).exists() && cached.isDirectory()) project.copy { from cached; into new File(dir, path) }
+            if (!new File(dir, path).exists() && cached.isDirectory()) fs.copy { from cached; into new File(dir, path) }
         }
 
         def lock = new JsonSlurper().parse(rootProject.file('scripts/demo.lock.json'))
@@ -117,7 +121,7 @@ tasks.register('prepareTestServer') {
         }
         def launcher = new File(base, ".cache/fabric-server-${lock.minecraft}-${lock.loader}-${lock.installer}.jar")
         cachedDownload(launcher, lock.launcher.url, 'SHA-256', lock.launcher.sha256, 'Fabric 服务端启动器')
-        project.copy { from launcher; into dir; rename { 'fabric-server.jar' } }
+        fs.copy { from launcher; into dir; rename { 'fabric-server.jar' } }
 
         // Validated and downloaded into their cache by downloadLockedMods.
         def pinnedMods = lockedMods()
@@ -131,13 +135,13 @@ tasks.register('prepareTestServer') {
             // Replace only our own JARs; anything else dropped into mods/ (spark etc.) stays.
             mods.mkdirs()
             mods.listFiles().findAll { it.name ==~ ownJars }.each { it.delete() }
-            project.copy { from tasks.named('stageDemoMods').get().destinationDir; into mods }
+            fs.copy { from tasks.named('stageDemoMods').get().destinationDir; into mods }
         }
         // Locked mods are installed with or without a build: they come from the download cache, not from this source tree.
         pinnedMods.each { mod ->
-            mods.listFiles().findAll { it.isFile() && it.name.startsWith("${mod.name}-") && it.name.endsWith('.jar') && it.name != mod.filename }.each {
-                logger.lifecycle("移除旧版本：mods/${it.name}")
-                project.delete(it)
+            mods.listFiles().findAll { it.isFile() && it.name.startsWith("${mod.name}-") && it.name.endsWith('.jar') && it.name != mod.filename }.each { stale ->
+                logger.lifecycle("移除旧版本：mods/${stale.name}")
+                fs.delete { delete stale }
             }
             def cached = lockedModJar(mod.name)
             def installed = new File(mods, mod.filename)

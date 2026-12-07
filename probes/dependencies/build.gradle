@@ -34,10 +34,12 @@ subprojects {
     tasks.withType(JavaCompile).configureEach { options.release = 25; options.encoding = 'UTF-8' }
     sourceSets.main.resources.srcDir rootProject.file('src/main/resources')
     processResources {
-        inputs.property 'version', project.version
-        inputs.property 'minecraft', matrix[project.name].minecraft
+        def modVersion = project.version
+        def minecraft = matrix[project.name].minecraft
+        inputs.property 'version', modVersion
+        inputs.property 'minecraft', minecraft
         filesMatching('fabric.mod.json') {
-            expand version: project.version, minecraft: matrix[project.name].minecraft
+            expand version: modVersion, minecraft: minecraft
         }
     }
     fabricApi {

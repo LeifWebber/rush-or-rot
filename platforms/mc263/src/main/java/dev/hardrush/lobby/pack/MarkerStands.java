@@ -80,7 +80,7 @@ public final class MarkerStands {
         var data = stack.get(DataComponents.ENTITY_DATA);
         if (data == null || data.type() != EntityTypes.ARMOR_STAND) return Optional.empty();
         var tags = new HashSet<String>();
-        for (var tag : data.getUnsafe().getListOrEmpty("Tags")) tag.asString().ifPresent(tags::add);
+        for (var tag : data.copyTagWithoutId().getListOrEmpty("Tags")) tag.asString().ifPresent(tags::add);
         if (!tags.contains(MarkerTags.MARKER)) return Optional.empty();
         return MarkerTags.parseMarker(tags) instanceof MarkerTags.Ok ok ? Optional.of(ok.spec()) : Optional.empty();
     }
