@@ -107,15 +107,15 @@ final class LobbyInfoDialog {
     /** The file a publish by {@code player} would write now, as told to people; empty when they cannot publish now. */
     private static Optional<String> publishAs(Workshop workshop, ServerPlayer player, Draft draft) {
         if (!HardRushPermissions.isWorkshopAdmin(player) || workshop.buildingIn(player).filter(d -> d.id().equals(draft.id())).isEmpty()
-                || PublishBook.input(workshop, draft.id(), true).form() != PublishBook.Form.SIGNABLE) return Optional.empty();
+                || HotbarBooks.input(workshop, draft.id(), true, HotbarBooks.Book.PUBLISH).form() != HotbarBooks.Form.SIGNABLE) return Optional.empty();
         return Optional.of(workshop.nextPublishFile(draft.id()).orElse(draft.packId() == null ? "首次发布，生成新的包 id" : "作为新大厅，生成新的包 id"));
     }
 
     /** Why the info page has no publish button for {@code player}. */
     private static String publishNote(Workshop workshop, ServerPlayer player, Draft draft, boolean admin) {
         if (!admin) return "发布需要工坊管理员";
-        if (workshop.buildingIn(player).filter(d -> d.id().equals(draft.id())).isEmpty()) return "要发布：进入这份草稿，验收清单没有问题后右键快捷栏第 7 格的发布书";
-        return switch (PublishBook.input(workshop, draft.id(), true).form()) {
+        if (workshop.buildingIn(player).filter(d -> d.id().equals(draft.id())).isEmpty()) return "要发布：进入这份草稿，验收清单没有问题后右键快捷栏第 8 格的发布书";
+        return switch (HotbarBooks.input(workshop, draft.id(), true, HotbarBooks.Book.PUBLISH).form()) {
             case PUBLISHING -> "正在发布：现在保存的内容下次发布才用上";
             case CHECKING -> "正在检查，稍后再打开就能发布";
             default -> "验收清单还有问题挡着发布，处理完这里才有“发布”按钮";

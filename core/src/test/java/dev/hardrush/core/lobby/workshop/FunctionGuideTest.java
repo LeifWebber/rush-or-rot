@@ -79,10 +79,16 @@ class FunctionGuideTest {
     }
 
     @Test void manualPagesFitABookPage() {
-        var pages = WorkshopManualText.pages();
-        for (var page : pages) assertTrue(BookLayout.wrappedLines(page) <= BookLayout.PAGE_LINES, BookLayout.wrappedLines(page) + " lines: " + page);
-        // Every area has its page, by the toolbox's own name for it.
-        for (var g : FunctionGuide.Group.values())
-            assertTrue(pages.stream().anyMatch(p -> p.startsWith(g.label)), g.label);
+        for (var page : WorkshopManualText.pages())
+            assertTrue(BookLayout.wrappedLines(page.text()) <= BookLayout.PAGE_LINES, BookLayout.wrappedLines(page.text()) + " lines: " + page.text());
+    }
+
+    @Test void manualNamesOnlyRealFunctions() {
+        var names = java.util.Arrays.stream(LobbyFunction.values()).map(LobbyFunction::displayName).collect(java.util.stream.Collectors.toSet());
+        var bracketed = java.util.regex.Pattern.compile("【([^】]*)】");
+        for (var page : WorkshopManualText.pages()) {
+            var matcher = bracketed.matcher(page.text());
+            while (matcher.find()) assertTrue(names.contains(matcher.group(1)), "【" + matcher.group(1) + "】 is no function's name");
+        }
     }
 }

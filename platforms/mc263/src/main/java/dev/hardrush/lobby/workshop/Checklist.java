@@ -20,19 +20,20 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.BlockItemStateProperties;
 
 /**
- * The builder's checklist (design 9): the {@link PublishBook} in hotbar slot 7 while something blocks publishing, a
- * written book whose name says how many problems still block publishing and whose description names them.
- * Right-clicking it re-checks the draft, puts the marker items and blocks that fix the missing functions into the
- * hotbar (the rest into the backpack), and lists every problem in chat; while the draft publishes it tells the
- * progress instead. Once nothing blocks publishing, a workshop administrator's book turns into the publish book. The toolbox's checklist page keeps the per-problem teleports.
+ * The builder's checklist (design 9) in hotbar slot 7 ({@link HotbarBooks}): a written book whose name says how many
+ * problems still block publishing and whose description names them. Right-clicking it re-checks the draft, puts the
+ * marker items and blocks that fix the missing functions into the hotbar (the rest into the backpack), and lists every
+ * problem in chat; while the draft publishes it tells the progress instead. Publishing starts from the
+ * {@link PublishBook} beside it. The toolbox's checklist page keeps the per-problem teleports.
  */
 final class Checklist {
     static final String USAGE = "右键：补齐缺项用的标记放进快捷栏，并列出所有问题";
     static final String NEARBY = "只统计附近已加载区域里的标记";
+    static final String PUBLISH_HINT = "右键快捷栏第 8 格的发布书发布";
     /** Problems named in the item's description before "and N more"; chat lines of problems, missing functions folded into one. */
     static final int SHOWN_IN_LORE = 6, SHOWN_IN_CHAT = 6;
-    /** Hotbar slots tools may take: every one left of the kept tools. */
-    static final int TOOL_SLOTS = Toolkit.CHECKLIST_SLOT;
+    /** Hotbar slots tools may take: the ones between the manual and the wand. */
+    static final int FIRST_TOOL_SLOT = Toolkit.MANUAL_SLOT + 1, END_TOOL_SLOT = Toolkit.WAND_SLOT;
 
     private Checklist() {}
 
@@ -51,7 +52,7 @@ final class Checklist {
         var blocking = result.blocking();
         if (blocking.isEmpty()) {
             Notices.hint(player, "附近没有挡着发布的问题" + (result.warnings() > 0 ? " · " + result.warnings() + " 条提醒在工具箱的验收清单里" : "")
-                    + (HardRushPermissions.isWorkshopAdmin(player) ? " · 右键快捷栏第 7 格的发布书发布" : " · 请工坊管理员发布"));
+                    + (HardRushPermissions.isWorkshopAdmin(player) ? " · " + PUBLISH_HINT : " · 请工坊管理员发布"));
             return;
         }
         var tools = tools(PublishBlockers.needs(blocking, result::count));
@@ -62,6 +63,37 @@ final class Checklist {
         if (!tools.isEmpty()) lines.add(handed == tools.size() ? "补齐用的 " + Notices.key(tools.size()) + " 件工具已放进快捷栏"
                 : "补齐用的工具：" + Notices.key(handed) + " 件在快捷栏，其余 " + Notices.key(tools.size() - handed) + " 件在背包里");
         Notices.personal(player, String.join("\n", lines));
+    }
+
+    /** The checklist for {@code input}. */
+    static ItemStack item(HotbarBooks.Input input) {
+        var lore = new ArrayList<String>();
+        lore.add(USAGE);
+        return switch (input.form()) {
+            case BLOCKED -> {
+                var blocking = PublishBook.blocking(input.problems());
+                var labels = blocking.stream().map(PublishBlockers::label).distinct().toList();
+                for (int i = 0; i < Math.min(SHOWN_IN_LORE, labels.size()); i++) lore.add("· " + labels.get(i));
+                if (labels.size() > SHOWN_IN_LORE) lore.add("· …还有 " + (labels.size() - SHOWN_IN_LORE) + " 种");
+                PublishBook.warnings(lore, input.problems());
+                lore.add(NEARBY);
+                yield written("验收清单：还有 " + blocking.size() + " 项挡着发布", lore);
+            }
+            case PASSED, SIGNABLE -> {
+                lore.add(input.admin() ? PUBLISH_HINT : "请工坊管理员发布");
+                PublishBook.warnings(lore, input.problems());
+                lore.add(NEARBY);
+                yield written("验收清单：可以发布", lore);
+            }
+            case CHECKING, PUBLISHING -> {
+                lore.add(NEARBY);
+                yield written("验收清单（检查中…）", lore);
+            }
+        };
+    }
+
+    private static ItemStack written(String name, List<String> lore) {
+        return Toolkit.tool(new ItemStack(Items.WRITTEN_BOOK), Toolkit.CHECKLIST, name, lore);
     }
 
     /** The marker items, then the blocks, that {@code needs} calls for. */
@@ -101,7 +133,7 @@ final class Checklist {
     }
 
     /**
-     * Puts {@code tools} into the hotbar left of the kept tools, earlier ones first: copies the builder already carries
+     * Puts {@code tools} into the hotbar between the manual and the wand, earlier ones first: copies the builder already carries
      * are replaced, an empty slot is used before an occupied one, whose item moves to the backpack. What finds no hotbar
      * slot goes to the backpack. Returns how many went into the hotbar.
      */
@@ -111,11 +143,11 @@ final class Checklist {
             for (int i = 0; i < inventory.getContainerSize(); i++)
                 if (ItemStack.isSameItemSameComponents(inventory.getItem(i), tool)) inventory.setItem(i, ItemStack.EMPTY);
         int handed = 0;
-        var placed = new boolean[TOOL_SLOTS];
+        var placed = new boolean[END_TOOL_SLOT];
         for (var tool : tools) {
             int slot = -1;
-            for (int i = 0; i < TOOL_SLOTS && slot < 0; i++) if (!placed[i] && inventory.getItem(i).isEmpty()) slot = i;
-            for (int i = 0; i < TOOL_SLOTS && slot < 0; i++) if (!placed[i]) slot = i;
+            for (int i = FIRST_TOOL_SLOT; i < END_TOOL_SLOT && slot < 0; i++) if (!placed[i] && inventory.getItem(i).isEmpty()) slot = i;
+            for (int i = FIRST_TOOL_SLOT; i < END_TOOL_SLOT && slot < 0; i++) if (!placed[i]) slot = i;
             if (slot < 0) { toBackpack(inventory, tool.copy()); continue; }
             var displaced = inventory.getItem(slot);
             inventory.setItem(slot, tool.copy());

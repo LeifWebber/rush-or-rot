@@ -140,7 +140,7 @@ final class WorkshopMenu {
         if (!admin) out.add(Button.disabled("发布", Workshop.NEEDS_ADMIN));
         else {
             var label = "发布：进草稿右键发布书";
-            var lore = List.of("验收清单没有问题时，快捷栏第 7 格变成发布书", "右键打开，核对大厅信息后点“发布”");
+            var lore = List.of("验收清单没有问题时，快捷栏第 8 格的发布书变成书与笔的样子", "右键打开，核对大厅信息后点“发布”");
             out.add(enterRefusal == null ? new Button(Items.WRITABLE_BOOK, label, "enter", draft.id(), lore)
                     : Button.disabled(label, enterRefusal));
         }

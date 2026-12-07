@@ -105,10 +105,15 @@ final class WorkshopPublishBookSteps {
                 })
                 .thenIdle(10)
                 .thenExecute(() -> {
-                    // With problems left even an administrator holds the checklist, and their info page cannot publish.
+                    // With problems left the checklist names them, and not even an administrator's publish book or info page publishes.
+                    var checklist = f.a.player.getInventory().getItem(Toolkit.CHECKLIST_SLOT);
+                    test.assertTrue(checklist.is(Items.WRITTEN_BOOK) && checklist.getHoverName().getString().contains("挡着发布"),
+                            "The checklist lists the problems while they block publishing: " + checklist.getHoverName().getString());
                     var book = book(f.a);
-                    test.assertTrue(book.is(Items.WRITTEN_BOOK) && book.getHoverName().getString().contains("挡着发布"),
-                            "An administrator's book lists the problems while they block publishing: " + book.getHoverName().getString());
+                    test.assertTrue(book.is(Items.WRITTEN_BOOK) && book.getHoverName().getString().contains("验收还没通过"),
+                            "An administrator's publish book waits for the checklist: " + book.getHoverName().getString());
+                    InfoDialogs.use(f.a.player, Toolkit.PUBLISH_SLOT);
+                    test.assertTrue(InfoDialogs.showing(f.a).isEmpty(), "…and opens no dialog");
                     InfoDialogs.use(f.a.player, Toolkit.TOOLBOX_SLOT);
                     f.a.player.containerMenu.clicked(WorkshopGameTest.labels(f.a.player).indexOf("大厅信息"), 0, net.minecraft.world.inventory.ContainerInput.PICKUP, f.a.player);
                     var page = InfoDialogs.page(f.a);
@@ -132,7 +137,7 @@ final class WorkshopPublishBookSteps {
                     s.name = workshop(f).draft("draft1").orElseThrow().name();
                     // Nothing blocks publishing: an administrator holds the publish book, which only looks like a book and quill.
                     var book = book(f.a);
-                    test.assertTrue(book.is(Items.WRITTEN_BOOK) && Toolkit.kind(book).filter("checklist"::equals).isPresent()
+                    test.assertTrue(book.is(Items.WRITTEN_BOOK) && Toolkit.kind(book).filter("publish"::equals).isPresent()
                                     && book.getHoverName().getString().startsWith("发布书：" + s.name), "An administrator holds the publish book: " + book);
                     test.assertTrue(java.util.Objects.equals(book.get(DataComponents.ITEM_MODEL), Items.WRITABLE_BOOK.components().get(DataComponents.ITEM_MODEL)),
                             "…looking like a book and quill");
@@ -146,14 +151,14 @@ final class WorkshopPublishBookSteps {
                 .thenIdle(2)
                 .thenExecute(() -> {
                     var other = book(f.b);
-                    test.assertTrue(other.is(Items.WRITTEN_BOOK) && other.getHoverName().getString().equals("验收清单：可以发布"),
+                    test.assertTrue(other.is(Items.WRITTEN_BOOK) && other.getHoverName().getString().equals("发布书：可以发布"),
                             "A builder who is no administrator holds a written book saying it can be published: " + other.getHoverName().getString());
                     test.assertTrue(lore(other).contains("请工坊管理员发布"), "…asking an administrator to publish: " + lore(other));
-                    InfoDialogs.use(f.b.player, Toolkit.CHECKLIST_SLOT);
+                    InfoDialogs.use(f.b.player, Toolkit.PUBLISH_SLOT);
                     test.assertTrue(InfoDialogs.showing(f.b).isEmpty(), "…and their book opens no dialog");
                     workshop(f).leave(f.b.player, null);
                     // Right-clicking the publish book opens the info page with its publish button.
-                    InfoDialogs.use(f.a.player, Toolkit.CHECKLIST_SLOT);
+                    InfoDialogs.use(f.a.player, Toolkit.PUBLISH_SLOT);
                     var page = InfoDialogs.page(f.a);
                     test.assertTrue(page.startsWith("大厅信息") && page.contains("发布为 ") && page.contains("发布…") && page.contains(f.a.profile.name()),
                             "The publish book opens the info page, naming the file and the credits: " + page);
@@ -204,7 +209,7 @@ final class WorkshopPublishBookSteps {
                 .thenIdle(2)
                 .thenExecute(() -> {
                     var book = book(f.a);
-                    test.assertTrue(Toolkit.kind(book).filter("checklist"::equals).isPresent() && book.is(Items.WRITTEN_BOOK)
+                    test.assertTrue(Toolkit.kind(book).filter("publish"::equals).isPresent() && book.is(Items.WRITTEN_BOOK)
                                     && book.getHoverName().getString().startsWith("发布中"), "While it publishes the book shows the progress: " + book.getHoverName().getString());
                     test.assertTrue(workshop(f).publishHere(f.a.player).filter(r -> r.contains("正在发布")).isPresent(), "Publishing again while it runs is refused");
                     // The info is saved while it runs, for the next publish, not this one.
@@ -223,7 +228,7 @@ final class WorkshopPublishBookSteps {
                 .thenIdle(2)
                 .thenExecute(() -> {
                     // A name typed on the way to publishing renames the draft and the pack.
-                    InfoDialogs.use(f.a.player, Toolkit.CHECKLIST_SLOT);
+                    InfoDialogs.use(f.a.player, Toolkit.PUBLISH_SLOT);
                     test.assertValueEqual(InfoDialogs.box(f.a, "description"), "下次的简介", "The book opens the info page again, with the description saved meanwhile");
                     InfoDialogs.press(test, f.a, "发布…", Map.of("name", "对话框营地"));
                     test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().name(), "对话框营地", "The name is saved on the way to the confirmation");
@@ -246,7 +251,7 @@ final class WorkshopPublishBookSteps {
     }
 
     /** What {@code peer} carries in the publish book's slot. */
-    private static ItemStack book(HumanEntryGameTest.Fixture.Peer peer) { return peer.player.getInventory().getItem(Toolkit.CHECKLIST_SLOT); }
+    private static ItemStack book(HumanEntryGameTest.Fixture.Peer peer) { return peer.player.getInventory().getItem(Toolkit.PUBLISH_SLOT); }
 
     private static List<String> lore(ItemStack stack) {
         return stack.getOrDefault(DataComponents.LORE, net.minecraft.world.item.component.ItemLore.EMPTY).lines().stream().map(c -> c.getString()).toList();
