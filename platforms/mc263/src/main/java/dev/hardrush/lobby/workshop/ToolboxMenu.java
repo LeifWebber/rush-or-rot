@@ -55,8 +55,14 @@ final class ToolboxMenu {
 
     private ToolboxMenu() {}
 
-    static void open(Workshop workshop, ServerPlayer player) {
+    static void open(Workshop workshop, ServerPlayer player) { open(workshop, player, Page.MAIN); }
+
+    /** Opens on the checklist page: what the hotbar checklist shows, the same as the bottom row's button. */
+    static void openChecklist(Workshop workshop, ServerPlayer player) { open(workshop, player, Page.CHECKLIST); }
+
+    private static void open(Workshop workshop, ServerPlayer player, Page page) {
         var view = new View();
+        view.page = page;
         ButtonMenu.open(player, Component.literal("工坊工具箱"), workshop.throttle, new ButtonMenu.Spec() {
             @Override public boolean valid(ServerPlayer owner) {
                 return Workshop.get(owner.level().getServer()).orElse(null) == workshop && PlayerProfiles.building(owner);

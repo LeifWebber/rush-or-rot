@@ -6,7 +6,6 @@ import dev.hardrush.core.lobby.plan.PublishBlockers;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.notice.ItemText;
 import dev.hardrush.notice.Notices;
-import dev.hardrush.permission.HardRushPermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -22,22 +21,25 @@ import net.minecraft.world.item.component.BlockItemStateProperties;
 /**
  * The builder's checklist (design 9) in hotbar slot 7 ({@link HotbarBooks}): a written book whose name says how many
  * problems still block publishing and whose description names them. Right-clicking it re-checks the draft, puts the
- * marker items and blocks that fix the missing functions into the hotbar (the rest into the backpack), and lists every
- * problem in chat; while the draft publishes it tells the progress instead. Publishing starts from the
- * {@link PublishBook} beside it. The toolbox's checklist page keeps the per-problem teleports.
+ * marker items and blocks that fix the missing functions into the hotbar (the rest into the backpack), and opens the
+ * toolbox's checklist page with every problem and its teleport; while the draft publishes it tells the progress instead.
+ * Publishing starts from the {@link PublishBook} beside it.
  */
 final class Checklist {
-    static final String USAGE = "右键：补齐缺项用的标记放进快捷栏，并列出所有问题";
+    static final String USAGE = "右键：查看所有问题，补齐缺项用的标记放进快捷栏";
     static final String NEARBY = "只统计附近已加载区域里的标记";
     static final String PUBLISH_HINT = "右键快捷栏第 8 格的发布书发布";
-    /** Problems named in the item's description before "and N more"; chat lines of problems, missing functions folded into one. */
-    static final int SHOWN_IN_LORE = 6, SHOWN_IN_CHAT = 6;
+    /** Problems named in the item's description before "and N more". */
+    static final int SHOWN_IN_LORE = 6;
     /** Hotbar slots tools may take: the ones between the manual and the wand. */
     static final int FIRST_TOOL_SLOT = Toolkit.MANUAL_SLOT + 1, END_TOOL_SLOT = Toolkit.WAND_SLOT;
 
     private Checklist() {}
 
-    /** Right-clicked: check now, hand out the tools for what is missing, and list every problem. */
+    /**
+     * Right-clicked: check now, hand out the tools for what is missing, and open the toolbox's checklist page, where every
+     * problem has a button that teleports to it. While the draft publishes it tells the progress instead.
+     */
     static void use(Workshop workshop, ServerPlayer player) {
         player.inventoryMenu.sendAllDataToRemote();
         var draft = workshop.buildingIn(player).orElse(null);
@@ -49,20 +51,13 @@ final class Checklist {
             return;
         }
         var result = workshop.checks().check(workshop, draft, level);
-        var blocking = result.blocking();
-        if (blocking.isEmpty()) {
-            Notices.hint(player, "附近没有挡着发布的问题" + (result.warnings() > 0 ? " · " + result.warnings() + " 条提醒在工具箱的验收清单里" : "")
-                    + (HardRushPermissions.isWorkshopAdmin(player) ? " · " + PUBLISH_HINT : " · 请工坊管理员发布"));
-            return;
+        var tools = tools(PublishBlockers.needs(result.blocking(), result::count));
+        if (!tools.isEmpty()) {
+            int handed = hand(player, tools);
+            Notices.hint(player, handed == tools.size() ? "补齐用的 " + Notices.key(tools.size()) + " 件工具已放进快捷栏"
+                    : "补齐用的工具：" + Notices.key(handed) + " 件在快捷栏，其余 " + Notices.key(tools.size() - handed) + " 件在背包里");
         }
-        var tools = tools(PublishBlockers.needs(blocking, result::count));
-        var handed = hand(player, tools);
-        var lines = new ArrayList<String>();
-        lines.add("「" + draft.name() + "」还有 " + Notices.key(blocking.size()) + " 项挡着发布：");
-        for (var line : PublishBlockers.chatLines(blocking, SHOWN_IN_CHAT)) lines.add("· " + line);
-        if (!tools.isEmpty()) lines.add(handed == tools.size() ? "补齐用的 " + Notices.key(tools.size()) + " 件工具已放进快捷栏"
-                : "补齐用的工具：" + Notices.key(handed) + " 件在快捷栏，其余 " + Notices.key(tools.size() - handed) + " 件在背包里");
-        Notices.personal(player, String.join("\n", lines));
+        ToolboxMenu.openChecklist(workshop, player);
     }
 
     /** The checklist for {@code input}. */
