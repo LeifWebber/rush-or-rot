@@ -1418,7 +1418,7 @@ public final class LobbyRuntime {
             if (target.state() == LobbyProjections.State.SHELTERED) {
                 // 初入荒野: whose and until when, nothing that would help choose; the clock ticks on the standing model.
                 var p = r.participants().get(target.originalProfile().id());
-                looks.put(target.originalProfile().id(), new LobbyProjections.Look(new BoothPlaque.Text(List.of(
+                looks.put(target.originalProfile().id(), new LobbyProjections.Look(BoothPlaque.Text.lines(List.of(
                         Component.literal(target.originalProfile().name()), LobbyProjections.unavailable(LateShelter.NAME + " "
                                 + LateShelter.clock(LateShelter.remainingNanos(r.rules(), live(b, p))))), List.of()), false, Map.of()));
                 continue;
@@ -1432,17 +1432,19 @@ public final class LobbyRuntime {
                     net.minecraft.world.entity.EquipmentSlot.class);
             gear.putAll(b.gear.get(id));
             var standing = standings.get(id);
-            var name = Component.empty();
+            BoothPlaque.Line name;
             if (standing != null && standing.leader()) {
-                name.append(Component.literal("头号悬赏 ").withStyle(net.minecraft.ChatFormatting.GOLD, net.minecraft.ChatFormatting.BOLD));
-                name.append(Component.literal(target.originalProfile().name()).withStyle(net.minecraft.ChatFormatting.GOLD));
+                // Two phrases: on a narrow plaque the name goes under the title rather than breaking.
+                name = new BoothPlaque.Line(List.of(
+                        Component.literal("头号悬赏").withStyle(net.minecraft.ChatFormatting.GOLD, net.minecraft.ChatFormatting.BOLD),
+                        Component.literal(target.originalProfile().name()).withStyle(net.minecraft.ChatFormatting.GOLD)), " ");
                 gear.put(net.minecraft.world.entity.EquipmentSlot.HEAD, net.minecraft.world.entity.raid.Raid.getOminousBannerInstance(
                         player.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BANNER_PATTERN)));
-            } else name.append(target.originalProfile().name());
-            var headline = new ArrayList<Component>(List.of(name));
-            if (standing != null) headline.add(Component.literal(
-                    dev.hardrush.core.round.Bounty.starText(standing.stars())).withStyle(starColor(standing.stars())));
-            looks.put(id, new LobbyProjections.Look(new BoothPlaque.Text(headline, List.of(whereabouts(b, player))),
+            } else name = BoothPlaque.Line.of(Component.literal(target.originalProfile().name()));
+            var headline = new ArrayList<>(List.of(name));
+            if (standing != null) headline.add(BoothPlaque.Line.of(Component.literal(
+                    dev.hardrush.core.round.Bounty.starText(standing.stars())).withStyle(starColor(standing.stars()))));
+            looks.put(id, new LobbyProjections.Look(new BoothPlaque.Text(headline, List.of(BoothPlaque.Line.of(whereabouts(b, player)))),
                     standing != null && standing.leader(), gear));
         }
         b.gear.keySet().retainAll(targets.stream().filter(t -> t.state() == LobbyProjections.State.AVAILABLE)
@@ -1469,8 +1471,10 @@ public final class LobbyRuntime {
         var seen = new HashMap<UUID, LobbyProjections.Look>();
         looks.forEach((id, look) -> {
             if (creeper && belowCreeperStars(standings, id)) {
-                seen.put(id, new LobbyProjections.Look(look.plaque().withDetails(List.of(
-                        Component.literal("苦力怕只追三星以上").withStyle(net.minecraft.ChatFormatting.GRAY))), look.glowing(), look.gear()));
+                // Two words, broken between them on a narrow plaque.
+                seen.put(id, new LobbyProjections.Look(look.plaque().withDetails(List.of(new BoothPlaque.Line(List.of(
+                        Component.literal("苦力怕").withStyle(net.minecraft.ChatFormatting.GRAY),
+                        Component.literal("只追三星以上").withStyle(net.minecraft.ChatFormatting.GRAY)), ""))), look.glowing(), look.gear()));
                 return;
             }
             int hunting = hunters.getOrDefault(id, 0);
@@ -1483,7 +1487,8 @@ public final class LobbyRuntime {
                 if (hunting > cap) lines.add(Component.literal((hunting - cap) + " 只在排队").withStyle(net.minecraft.ChatFormatting.GRAY));
             } else if (hunting > 0) lines.add(Component.literal(hunting + "/" + cap + " 只怪物在追").withStyle(net.minecraft.ChatFormatting.GRAY));
             if (locked > 0) lines.add(Component.literal("提防你 " + seconds(locked) + " 秒").withStyle(net.minecraft.ChatFormatting.RED));
-            seen.put(id, new LobbyProjections.Look(look.plaque().withDetails(lines), look.glowing() && locked == 0, look.gear()));
+            seen.put(id, new LobbyProjections.Look(look.plaque().withDetails(lines.stream().map(BoothPlaque.Line::of).toList()),
+                    look.glowing() && locked == 0, look.gear()));
         });
         return seen;
     }

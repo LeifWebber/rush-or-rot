@@ -537,8 +537,8 @@ public final class FullFlowGameTest {
             test.assertTrue(new Vec3(model.getX(),model.getY(),model.getZ()).distanceToSqr(at)<1e-6,"The model stands on the podium point");
             test.assertValueEqual(PodiumPackets.profile(peer.client,model.getId()),Optional.of(winner.profile.id()),"Wearing the winner's skin");
             var texts=PodiumPackets.texts(peer.player,peer.client,winner.profile.id());
-            var subtitle="第 1 轮 · "+dev.hardrush.core.record.RaceTime.format(oldMillis);
-            test.assertTrue(texts.contains(winner.profile.name())&&texts.stream().anyMatch(t->t.startsWith(subtitle))&&texts.stream().noneMatch(t->t.contains("已守擂")),
+            var subtitle="第 1 轮 · "+dev.hardrush.core.record.RecordText.clock(oldMillis);
+            test.assertTrue(texts.equals(List.of(winner.profile.name(),subtitle)),
                     "The winner's name over the round and its time ("+subtitle+"): "+texts);
             test.assertTrue(PodiumPackets.worn(peer.client,model.getId()).stream().anyMatch(p->p.getFirst()==EquipmentSlot.MAINHAND&&p.getSecond().is(Items.DIAMOND_SWORD)),
                     "The sword of the winning blow in hand");

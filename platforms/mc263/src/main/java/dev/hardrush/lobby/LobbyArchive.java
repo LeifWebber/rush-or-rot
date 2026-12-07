@@ -312,7 +312,8 @@ public final class LobbyArchive {
         var registries = server.registryAccess();
         var statues = lineup.figures().stream().map(figure -> new Statue(figure,
                 PlayerSkins.profile(figure.playerId(), figure.name(), figure.skin()),
-                BoothPlaque.Text.of(Component.literal(figure.name()).withStyle(ChatFormatting.GOLD), Component.literal(figure.subtitle())),
+                new BoothPlaque.Text(List.of(BoothPlaque.Line.of(Component.literal(figure.name()).withStyle(ChatFormatting.GOLD))),
+                        List.of(BoothPlaque.Line.dotted(figure.subtitle().stream().map(phrase -> (Component) Component.literal(phrase)).toList()))),
                 figure.wear().stream().map(text -> ItemLooks.decode(text, registries)).toList())).toList();
         shown = new Shown(lineup, loaded.round(), statues);
         version++;

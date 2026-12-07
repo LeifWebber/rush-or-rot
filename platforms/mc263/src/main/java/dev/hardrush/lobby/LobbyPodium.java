@@ -58,7 +58,7 @@ import org.slf4j.LoggerFactory;
  * <p>The champion is read once for the whole server and kept: when the session opens, after a round's result is
  * committed and after the records are corrected ({@link LobbyInteractions#recordsChanged}). A read the session refuses (busy, or
  * not open) is tried again a few seconds later. A new champion, name or skin rebuilds every viewer's models; a new
- * subtitle or outfit for the same body is sent in place.
+ * plaque or outfit for the same body is sent in place.
  */
 public final class LobbyPodium {
     private static final Logger LOGGER = LoggerFactory.getLogger("hardrush-lobby");
@@ -72,8 +72,10 @@ public final class LobbyPodium {
     private static final double LABEL_HEIGHT = 1.35;
     /** A podium's plaque keeps room for one line under the name: the champion's record, or who will stand there. */
     private static final int DETAIL_LINES = 1;
-    private static final BoothPlaque.Text WAITING = BoothPlaque.Text.of(Component.literal("虚位以待").withStyle(ChatFormatting.GOLD),
-            Component.literal("第一个屠龙通关的人将站上颁奖台").withStyle(ChatFormatting.GRAY));
+    private static final BoothPlaque.Text WAITING = new BoothPlaque.Text(
+            List.of(BoothPlaque.Line.of(Component.literal("虚位以待").withStyle(ChatFormatting.GOLD))),
+            List.of(new BoothPlaque.Line(List.of(Component.literal("第一个屠龙通关的人").withStyle(ChatFormatting.GRAY),
+                    Component.literal("将站上颁奖台").withStyle(ChatFormatting.GRAY)), "")));
     private static final List<EquipmentSlot> SLOTS = CampMannequins.SLOTS;
 
     /** The champion as the models show it, decoded once per change and copied for each viewer. */
@@ -243,8 +245,18 @@ public final class LobbyPodium {
         var champion = stand.champion();
         var gear = stand.wear().stream().map(text -> ItemLooks.decode(text, server.registryAccess())).toList();
         return new Crowned(stand, PlayerSkins.profile(champion.playerId(), champion.playerName(), champion.skin()),
-                BoothPlaque.Text.of(Component.literal(champion.playerName()).withStyle(ChatFormatting.GOLD), Component.literal(stand.subtitle())),
-                gear);
+                plaque(champion.playerName(), stand), gear);
+    }
+
+    /**
+     * The champion's plaque: from afar the name and, once they have held the title, the defences under it; close by the
+     * round and the time.
+     */
+    private static BoothPlaque.Text plaque(String name, ChampionStand stand) {
+        var headline = new ArrayList<>(List.of(BoothPlaque.Line.of(Component.literal(name).withStyle(ChatFormatting.GOLD))));
+        stand.defended().ifPresent(held -> headline.add(BoothPlaque.Line.of(Component.literal(held).withStyle(ChatFormatting.GOLD))));
+        return new BoothPlaque.Text(headline,
+                List.of(BoothPlaque.Line.dotted(stand.record().stream().map(phrase -> (Component) Component.literal(phrase)).toList())));
     }
 
     /** Brings a viewer to the kept champion: what changed in place for the same body, everything anew otherwise. */

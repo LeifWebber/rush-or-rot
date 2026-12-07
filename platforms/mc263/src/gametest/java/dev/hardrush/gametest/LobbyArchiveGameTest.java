@@ -527,7 +527,12 @@ public final class LobbyArchiveGameTest {
                 test.assertTrue(new Vec3(first.getX(), first.getY(), first.getZ()).distanceToSqr(at) < 1e-6, "First place stands on the raised stand");
                 test.assertValueEqual(profile(peer, first.getId()), Optional.of(person("Fast1")), "Wearing first place's profile");
                 var words = texts(peer, first.getId());
-                test.assertTrue(words.contains("Fast1") && words.stream().anyMatch(w -> w.startsWith("第 1 名 · ")), "Name, rank and time: " + words);
+                test.assertTrue(words.size() == 2 && words.get(0).equals("Fast1") && words.get(1).matches("第 1 名 · \\d:\\d\\d:\\d\\d\\.\\d{3}"),
+                        "The raised stand has room: name, then rank and time on one line: " + words);
+                // Second place stands two blocks from a neighbour: too narrow for both phrases, so they break between them.
+                var second = texts(peer, statue(peer, 1).getId());
+                test.assertTrue(second.size() == 3 && second.get(1).equals("第 2 名") && second.get(2).matches("\\d:\\d\\d:\\d\\d\\.\\d{3}"),
+                        "A narrow plaque breaks between the rank and the time, never inside either: " + second);
                 for (int id : archive().view(peer.player)) test.assertTrue(peer.player.level().getEntity(id) == null, "Statues are packets only");
             }
             test.assertTrue(archive().view(a.player).stream().noneMatch(archive().view(b.player)::contains), "Each connection owns its own statue IDs");

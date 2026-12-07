@@ -7,6 +7,9 @@ package dev.hardrush.core.record;
 public final class RaceTime {
     private RaceTime() {}
 
+    /** The mark of a time the round could not measure for certain, as a phrase of its own. */
+    public static final String IN_DOUBT = "计时存疑";
+
     public static String format(long millis) {
         if (millis < 0) throw new IllegalArgumentException("Negative duration");
         long seconds = millis / 1_000;
