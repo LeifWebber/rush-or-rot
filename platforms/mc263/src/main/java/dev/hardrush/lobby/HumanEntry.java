@@ -72,8 +72,7 @@ public final class HumanEntry {
         var round = s == null ? null : s.session.snapshot().orElse(null);
         if (round == null) return java.util.Optional.of("比赛模式尚未启用。");
         if (!s.verified(player)) return java.util.Optional.of("这名玩家不在营地，或档案仍在核验中。");
-        boolean open = s.worldReady() && !s.session.recoveringCountdown()
-                && (round.phase() == RoundPhase.WAITING || round.phase() == RoundPhase.COUNTDOWN) && s.eligible(player, round);
+        boolean open = s.prepareOpen(player, round);
         if (!open && !s.midroundOpen(player, round)) {
             return java.util.Optional.of("集结区现在不对这名玩家开放：" + s.closedReason(player, round));
         }
@@ -227,8 +226,7 @@ public final class HumanEntry {
                 hint(player, RESTART_WAIT);
                 continue;
             }
-            boolean open = worldReady() && !session.recoveringCountdown()
-                    && (round.phase() == RoundPhase.WAITING || round.phase() == RoundPhase.COUNTDOWN) && eligible(player, round);
+            boolean open = prepareOpen(player, round);
             var presence = lobby.presence(player, LobbyFunction.ASSEMBLY, intent.inside);
             boolean inside = presence.isPresent();
             if (!open) {
@@ -326,6 +324,11 @@ public final class HumanEntry {
             // Running with a temporary lock (checkpoint save, pending terminal result) or an in-flight identity change.
             default -> eligible(player, round) ? "服务器正忙，稍后再试" : STEP_PENDING;
         };
+    }
+    /** Whether {@code player} may prepare in the circle now: before the start, with the worlds ready and nobody awaited back. */
+    private boolean prepareOpen(ServerPlayer player, RoundSnapshot round) {
+        return worldReady() && !session.recoveringCountdown()
+                && (round.phase() == RoundPhase.WAITING || round.phase() == RoundPhase.COUNTDOWN) && eligible(player, round);
     }
     private boolean midroundOpen(ServerPlayer player, RoundSnapshot round) {
         return (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE)
