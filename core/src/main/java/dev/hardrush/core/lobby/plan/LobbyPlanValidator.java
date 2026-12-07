@@ -11,7 +11,7 @@ import java.util.*;
  */
 public final class LobbyPlanValidator {
     /** Below this many display slots a full round's targets no longer fit on one page. */
-    public static final int COMFORTABLE_DISPLAY_SLOTS = 10;
+    public static final int COMFORTABLE_DISPLAY_SLOTS = 6;
     private static final List<LobbyFunction> LANDINGS = List.of(LANDING_CENTRAL, LANDING_MONSTER, LANDING_ALTAR, DISPLAY_SLOT);
     private static final List<LobbyFunction> KEEP_CLEAR = List.of(ASSEMBLY, ALTAR_PAD);
 
