@@ -250,6 +250,30 @@ final class WorkshopToolSteps {
                 })
                 .thenWaitUntil(() -> f.await(Toolkit.kind(f.a.player.getInventory().getItem(Toolkit.TOOLBOX_SLOT)).isPresent(), "The toolbox returns"))
                 .thenExecute(() -> {
+                    // Every other tool may be thrown away for good.
+                    for (int slot : new int[] {Toolkit.MANUAL_SLOT, Toolkit.WAND_SLOT, Toolkit.CHECKLIST_SLOT, Toolkit.PUBLISH_SLOT})
+                        f.a.player.getInventory().setItem(slot, ItemStack.EMPTY);
+                })
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    var inventory = f.a.player.getInventory();
+                    for (int slot : new int[] {Toolkit.MANUAL_SLOT, Toolkit.WAND_SLOT, Toolkit.CHECKLIST_SLOT, Toolkit.PUBLISH_SLOT})
+                        check(test, inventory.getItem(slot).isEmpty(), "A thrown-away tool stays away: slot " + slot + " " + inventory.getItem(slot));
+                    inventory.setSelectedSlot(Toolkit.TOOLBOX_SLOT);
+                    f.a.player.connection.handleUseItem(new net.minecraft.network.protocol.game.ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
+                    var labels = labels(f.a.player);
+                    check(test, labels.get(0).startsWith("标记：") && labels.get(6).equals("领取绑定杖") && labels.get(9).startsWith("把范围中心")
+                            && labels.get(18).startsWith("环境") && labels.get(20).equals("贴入建筑文件") && labels.get(27).startsWith("步行预览"),
+                            "The toolbox goes row by row: " + labels);
+                    check(test, labels.get(50).equals("工坊手册") && labels.get(51).startsWith("验收清单") && labels.get(52).startsWith("发布书")
+                            && labels.get(53).equals("离开工坊"), "Its bottom row: " + labels.subList(45, 54));
+                    click(test, f, "领取绑定杖");
+                    check(test, Toolkit.kind(inventory.getItem(Toolkit.WAND_SLOT)).filter("wand"::equals).isPresent(), "The wand is back in its slot");
+                    f.a.player.containerMenu.clicked(52, 0, ContainerInput.PICKUP, f.a.player);
+                    check(test, Toolkit.kind(inventory.getItem(Toolkit.PUBLISH_SLOT)).filter("publish"::equals).isPresent(), "The publish book is back in its slot");
+                    checkNot(test, ButtonMenu.isMenu(f.a.player), "…and the toolbox closed for it to be opened");
+                })
+                .thenExecute(() -> {
                     // Issue #162: a block in hand gives a box marker materials the way it does a flood marker.
                     f.a.player.getInventory().setSelectedSlot(0);
                     f.a.player.getInventory().setItem(0, new ItemStack(Items.GOLD_BLOCK));

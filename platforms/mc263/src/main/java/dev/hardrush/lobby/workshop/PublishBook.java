@@ -1,14 +1,12 @@
 package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.plan.Problem;
-import dev.hardrush.core.lobby.plan.PublishBlockers;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.core.lobby.workshop.PublishBookText;
+import dev.hardrush.notice.Notices;
 import dev.hardrush.permission.HardRushPermissions;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.Filterable;
@@ -17,69 +15,40 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.WritableBookContent;
 
 /**
- * The book in a builder's hotbar slot 7 (design 9, 11.5), one {@link Toolkit#CHECKLIST} tool whose look follows the
- * draft and who holds it. While anything blocks publishing it is the {@link Checklist}: a written book naming the
- * problems. Once nothing does, a workshop administrator holds a book and quill: page 1 explains, then come the
- * credits and the description ({@link PublishBookText#pages}), closing it saves them ({@link Workshop#editPublishBook}) and signing it
- * publishes under the title as the lobby's name ({@link Workshop#signPublishBook}). Other builders hold a written
- * book asking an administrator to sign. While the draft publishes, every holder's book shows the progress.
+ * The publish book in a builder's hotbar slot 8 (design 9, 11.5), a {@link Toolkit#PUBLISH} tool whose look follows the
+ * draft and who holds it ({@link HotbarBooks}). Once nothing blocks publishing, a workshop administrator holds a book
+ * and quill: page 1 explains, then come the credits and the description ({@link PublishBookText#pages}), closing it
+ * saves them ({@link Workshop#editPublishBook}) and signing it publishes under the title as the lobby's name
+ * ({@link Workshop#signPublishBook}). Until then, and for other builders, it is a written book saying what it waits
+ * for; while the draft publishes, every holder's book shows the progress. The {@link Checklist} names the problems.
  *
- * <p>The client opens a book and quill on its own, so what the book says is all the server can offer: the item is
- * rebuilt only when what it reads changes ({@link Cache}), never every tick, since the signable book looks up the
- * pack library.
+ * <p>The client opens a book and quill on its own, so what the book says is all the server can offer.
  */
 final class PublishBook {
+    static final String NAME = "发布书";
     private PublishBook() {}
 
-    /** Which book a holder gets. */
-    enum Form { CHECKING, BLOCKED, PUBLISHING, SIGNABLE, PUBLISHABLE }
-
-    /**
-     * Everything one book reads: equal inputs make equal books. Fields a form does not show are null, so changes to
-     * them do not rebuild it.
-     */
-    record Input(Form form, Draft draft, List<Problem> problems, String progress, boolean lastFailed) {}
-
-    /** What the book of {@code draftId} reads for a holder who is ({@code admin}) or is not a workshop administrator. */
-    static Input input(Workshop workshop, String draftId, boolean admin) {
-        var draft = workshop.draft(draftId).orElse(null);
-        var job = workshop.publishJob(draftId).orElse(null);
-        if (job != null && !job.finished()) return new Input(Form.PUBLISHING, null, null, job.progress(), false);
-        var result = workshop.checks().result(draftId).orElse(null);
-        if (draft == null || result == null) return new Input(Form.CHECKING, null, null, null, false);
-        if (!result.blocking().isEmpty()) return new Input(Form.BLOCKED, null, result.problems(), null, false);
-        if (!admin) return new Input(Form.PUBLISHABLE, null, result.problems(), null, false);
-        return new Input(Form.SIGNABLE, draft, result.problems(), null, job != null && job.stage() == PublishJob.Stage.FAILED);
-    }
-
-    /** The book for {@code input}; {@code workshop} names the file a signature would write. */
-    static ItemStack item(Workshop workshop, Input input) {
+    /** The publish book for {@code input}; {@code workshop} names the file a signature would write. */
+    static ItemStack item(Workshop workshop, HotbarBooks.Input input) {
         var lore = new ArrayList<String>();
         return switch (input.form()) {
             case CHECKING -> {
-                lore.add(Checklist.USAGE);
-                lore.add(Checklist.NEARBY);
-                yield written("验收清单（检查中…）", lore);
+                lore.add("验收通过后，工坊管理员签名即发布");
+                yield written(NAME + "（检查中…）", lore);
             }
             case BLOCKED -> {
-                var blocking = blocking(input.problems());
-                lore.add(Checklist.USAGE);
-                var labels = blocking.stream().map(PublishBlockers::label).distinct().toList();
-                for (int i = 0; i < Math.min(Checklist.SHOWN_IN_LORE, labels.size()); i++) lore.add("· " + labels.get(i));
-                if (labels.size() > Checklist.SHOWN_IN_LORE) lore.add("· …还有 " + (labels.size() - Checklist.SHOWN_IN_LORE) + " 种");
-                warnings(lore, input.problems());
-                lore.add(Checklist.NEARBY);
-                yield written("验收清单：还有 " + blocking.size() + " 项挡着发布", lore);
+                lore.add("验收清单还有 " + blocking(input.problems()).size() + " 项挡着发布");
+                lore.add("全部处理后，工坊管理员签名即发布");
+                yield written(NAME + "：验收还没通过", lore);
             }
             case PUBLISHING -> {
                 lore.add("完成后聊天栏会通知");
                 yield written("发布中：" + input.progress(), lore);
             }
-            case PUBLISHABLE -> {
+            case PASSED -> {
                 lore.add("请工坊管理员签名发布");
                 warnings(lore, input.problems());
-                lore.add(Checklist.NEARBY);
-                yield written("验收清单：可以发布", lore);
+                yield written(NAME + "：可以发布", lore);
             }
             case SIGNABLE -> {
                 var draft = input.draft();
@@ -87,12 +56,29 @@ final class PublishBook {
                 lore.add("签名即发布，书名就是大厅名");
                 warnings(lore, input.problems());
                 lore.add(Checklist.NEARBY);
-                var book = Toolkit.tool(new ItemStack(Items.WRITABLE_BOOK), Toolkit.CHECKLIST, "发布书：" + draft.name() + " · 签名即发布", lore);
+                var book = Toolkit.tool(new ItemStack(Items.WRITABLE_BOOK), Toolkit.PUBLISH, NAME + "：" + draft.name() + " · 签名即发布", lore);
                 var pages = pages(draft, workshop.nextPublishFile(draft.id()).orElse(null), input.lastFailed());
                 book.set(DataComponents.WRITABLE_BOOK_CONTENT, new WritableBookContent(pages.stream().map(Filterable::passThrough).toList()));
                 yield book;
             }
         };
+    }
+
+    /**
+     * The publish book right-clicked: the book and quill is the client's to open, which it does right after this
+     * packet, so what it shows is remembered ({@link Workshop#openedPublishBook}); a written one says what it waits for.
+     */
+    static void use(Workshop workshop, ServerPlayer player, ItemStack book) {
+        if (book.is(Items.WRITABLE_BOOK)) { workshop.openedPublishBook(player); return; }
+        var draft = workshop.buildingIn(player).orElse(null);
+        if (draft == null) return;
+        var input = HotbarBooks.input(workshop, draft.id(), HardRushPermissions.isWorkshopAdmin(player), HotbarBooks.Book.PUBLISH);
+        Notices.hint(player, switch (input.form()) {
+            case PUBLISHING -> Notices.key(draft.name()) + " 发布中：" + Notices.plain(input.progress()) + " · 完成后聊天栏会通知";
+            case CHECKING -> "还在检查，稍等片刻";
+            case BLOCKED -> "还有 " + Notices.key(blocking(input.problems()).size()) + " 项挡着发布 · 右键验收清单看看缺什么";
+            case PASSED, SIGNABLE -> "可以发布 · 请工坊管理员签名发布";
+        });
     }
 
     /**
@@ -114,37 +100,16 @@ final class PublishBook {
         return PublishBookText.pages(String.join("\n", intro), draft.credited(), draft.look().description());
     }
 
-    private static List<Problem> blocking(List<Problem> problems) {
+    static List<Problem> blocking(List<Problem> problems) {
         return problems.stream().filter(p -> p.severity() == Severity.ERROR).toList();
     }
 
-    private static void warnings(List<String> lore, List<Problem> problems) {
+    static void warnings(List<String> lore, List<Problem> problems) {
         long warnings = problems.stream().filter(p -> p.severity() != Severity.ERROR).count();
         if (warnings > 0) lore.add("另有 " + warnings + " 条提醒，不影响发布");
     }
 
     private static ItemStack written(String name, List<String> lore) {
-        return Toolkit.tool(new ItemStack(Items.WRITTEN_BOOK), Toolkit.CHECKLIST, name, lore);
-    }
-
-    /** The books of every draft, by draft and by whether the holder is an administrator; each rebuilt when its input changes. */
-    static final class Cache {
-        private record Key(String draftId, boolean admin) {}
-        private record Entry(Input input, ItemStack item) {}
-        private final Map<Key, Entry> entries = new HashMap<>();
-
-        /** The book {@code holder} should carry in {@code draftId}; do not modify it. */
-        ItemStack get(Workshop workshop, String draftId, ServerPlayer holder) {
-            var key = new Key(draftId, HardRushPermissions.isWorkshopAdmin(holder));
-            var input = input(workshop, draftId, key.admin());
-            var entry = entries.get(key);
-            if (entry == null || !entry.input().equals(input)) {
-                entry = new Entry(input, item(workshop, input));
-                entries.put(key, entry);
-            }
-            return entry.item();
-        }
-
-        void forget(String draftId) { entries.keySet().removeIf(key -> key.draftId().equals(draftId)); }
+        return Toolkit.tool(new ItemStack(Items.WRITTEN_BOOK), Toolkit.PUBLISH, name, lore);
     }
 }

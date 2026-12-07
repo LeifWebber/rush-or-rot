@@ -8,7 +8,6 @@ import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.MarkerStands;
 import dev.hardrush.notice.Notices;
-import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.world.LobbyEnvironment;
 import dev.hardrush.core.lobby.plan.PackEnvironment;
@@ -25,7 +24,8 @@ import net.minecraft.world.level.GameType;
 /**
  * The toolbox chest (design 4.4 item 1, 11.4, 19.1, 19.2). Its main page goes row by row: marker items by area of the
  * lobby and the wand; the build range; the draft's time and weather (issue 145), clearing mobs and pasting a building
- * file; walking preview. The manual, the light check's list and leaving sit in the bottom row, reachable from every page.
+ * file; walking preview. The manual, the light check's list, the publish book and leaving sit in the bottom row,
+ * reachable from every page, so a builder who threw the manual or a book away opens or takes it again here.
  */
 final class ToolboxMenu {
     /** The toolbox's marker pages are the lobby's areas ({@link Group}); each shows its marker at a glance. */
@@ -75,7 +75,7 @@ final class ToolboxMenu {
             case MAIN -> {
                 var building = new ArrayList<Button>();
                 for (var g : Group.values()) building.add(new Button(icon(g), "标记：" + g.label, "group", g.name(), List.of(g.summary, "点击查看并领取标记物品")));
-                building.add(new Button(Items.STICK, "领取绑定杖", "wand", ""));
+                building.add(new Button(Items.STICK, "领取绑定杖", "wand", "", List.of("放回快捷栏第 6 格")));
                 var range = new ArrayList<Button>();
                 range.add(new Button(Items.RECOVERY_COMPASS, "把范围中心设到我这里", "center", "",
                         List.of("现在：中心 " + draft.borderCenterX() + " " + draft.borderCenterZ() + "，直径 " + draft.borderDiameter())));
@@ -102,7 +102,7 @@ final class ToolboxMenu {
             case CHECKLIST -> {
                 var result = workshop.checks().result(draft.id()).orElse(null);
                 if (result == null) out.add(new Button(Items.CLOCK, "正在检查…", "info", ""));
-                else if (result.problems().isEmpty()) out.add(new Button(Items.EMERALD, "附近没有发现问题", "info", "", List.of("工坊管理员：快捷栏第 7 格的书与笔签名即发布")));
+                else if (result.problems().isEmpty()) out.add(new Button(Items.EMERALD, "附近没有发现问题", "info", "", List.of("工坊管理员：" + Checklist.SIGN_HINT)));
                 else for (int i = 0; i < result.problems().size(); i++) out.add(problem(result.problems().get(i), i));
                 out.add(new Button(Items.ARROW, "返回", "back", ""));
             }
@@ -146,14 +146,15 @@ final class ToolboxMenu {
         var draft = workshop.buildingIn(player).orElse(null);
         if (draft == null) return List.of();
         var result = workshop.checks().result(draft.id()).orElse(null);
-        // The icon is what hotbar slot 7 holds (PublishBook): a book and quill only for an administrator who can sign it.
-        boolean signable = result != null && result.errors() == 0 && HardRushPermissions.isWorkshopAdmin(player);
+        // The publish book's icon is what it is in the hotbar: a book and quill only for an administrator who can sign it.
+        var book = workshop.checks().book(workshop, draft.id(), player, HotbarBooks.Book.PUBLISH);
         return List.of(
                 new Button(Items.KNOWLEDGE_BOOK, "工坊手册", "manual", "", List.of("建营地的几个窍门")),
-                new Button(signable ? Items.WRITABLE_BOOK : Items.WRITTEN_BOOK,
+                new Button(Items.WRITTEN_BOOK,
                         result == null ? "验收清单（检查中…）" : result.errors() > 0 ? "验收清单：还缺 " + result.errors() + " 项" : "验收清单：可以发布",
-                        "checklist", "", List.of("只统计附近已加载区域里的标记", "正式发布时会检查整个范围",
-                                "没有挡着发布的问题时，工坊管理员签名第 7 格的书与笔即发布")),
+                        "checklist", "", List.of("点击查看每个问题，点问题传送过去", Checklist.NEARBY, "正式发布时会检查整个范围")),
+                new Button(book.getItem(), book.getHoverName().getString(), "publish-book", "",
+                        List.of("放回快捷栏第 8 格", Toolkit.heldHint(player, book).orElse(""))),
                 new Button(Items.OAK_DOOR, "离开工坊", "leave", "", List.of("回到营地")));
     }
 
@@ -223,8 +224,15 @@ final class ToolboxMenu {
                 else { Notices.hint(player, "开始贴入 " + Notices.key(button.value())); player.closeContainer(); }
             }
             case "wand" -> {
-                if (!player.getInventory().add(Toolkit.wand())) Notices.refuse(player, "背包满了");
-                else player.inventoryMenu.sendAllDataToRemote();
+                Toolkit.giveBack(player, Toolkit.wand(), Toolkit.WAND_SLOT);
+                Notices.hint(player, "绑定杖在快捷栏第 6 格");
+            }
+            case "publish-book" -> {
+                var draft = workshop.buildingIn(player).orElse(null);
+                if (draft == null) return;
+                Toolkit.giveBack(player, workshop.checks().book(workshop, draft.id(), player, HotbarBooks.Book.PUBLISH), Toolkit.PUBLISH_SLOT);
+                player.closeContainer();
+                Notices.hint(player, "发布书在快捷栏第 8 格 · 拿在手里右键翻开");
             }
             case "leave" -> { player.closeContainer(); workshop.leave(player, null); }
             default -> { }

@@ -150,7 +150,7 @@ final class WorkshopMenu {
         if (!admin) out.add(Button.disabled("发布", Workshop.NEEDS_ADMIN));
         else {
             var label = "发布：进草稿在书上签名";
-            var lore = new ArrayList<>(List.of("验收清单没有问题时，快捷栏第 7 格变成书与笔", "翻开可改署名和简介，签名即发布", "签名时填的书名就是大厅名"));
+            var lore = new ArrayList<>(List.of("验收清单没有问题时，快捷栏第 8 格的发布书变成书与笔", "翻开可改署名和简介，签名即发布", "签名时填的书名就是大厅名"));
             var description = PackShelf.summary(draft.look());
             lore.add(description.isEmpty() ? "现在的简介：还没写" : "现在的简介：" + description.getFirst());
             out.add(enterRefusal == null ? new Button(Items.WRITABLE_BOOK, label, "enter", draft.id(), lore)

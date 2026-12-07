@@ -252,17 +252,18 @@ public final class WorkshopGameTest {
                     f.a.acknowledge();
                     test.assertValueEqual(tables(f.a.player), 0, "No workshop table inside a draft");
                     // A hotbar stack the tools push aside, and the checklist in hand.
-                    f.a.player.getInventory().setItem(0, new ItemStack(Items.DIAMOND_BLOCK, 64));
+                    f.a.player.getInventory().setItem(Toolkit.MANUAL_SLOT + 1, new ItemStack(Items.DIAMOND_BLOCK, 64));
                     f.a.player.getInventory().setSelectedSlot(Toolkit.CHECKLIST_SLOT);
                     f.a.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
                 })
                 .thenIdle(2)
                 .thenExecute(() -> {
                     var inventory = f.a.player.getInventory();
-                    for (int i = 0; i < Toolkit.CHECKLIST_SLOT; i++)
-                        test.assertTrue(inventory.getItem(i).is(Items.ARMOR_STAND), "The checklist fills the free hotbar with missing markers: slot " + i + " " + inventory.getItem(i));
-                    test.assertTrue(inventory.getItem(1).getHoverName().getString().contains("集结区"),
-                            "…free slots first, in problem order: " + inventory.getItem(1).getHoverName().getString());
+                    for (int i = Toolkit.MANUAL_SLOT + 1; i < Toolkit.WAND_SLOT; i++)
+                        test.assertTrue(inventory.getItem(i).is(Items.ARMOR_STAND), "The checklist fills the hotbar between the manual and the wand with missing markers: slot " + i + " " + inventory.getItem(i));
+                    test.assertTrue(inventory.getItem(Toolkit.MANUAL_SLOT + 2).getHoverName().getString().contains("集结区"),
+                            "…free slots first, in problem order: " + inventory.getItem(Toolkit.MANUAL_SLOT + 2).getHoverName().getString());
+                    test.assertTrue(toolsInPlace(inventory), "…leaving the manual and the wand where they are");
                     test.assertValueEqual(inventory.countItem(Items.DIAMOND_BLOCK), 64, "The pushed-aside stack moved to the backpack");
                     boolean ominous = false;
                     for (int i = 9; i < 36; i++) {
@@ -482,9 +483,15 @@ public final class WorkshopGameTest {
         var inventory = f.a.player.getInventory();
         int items = 0;
         for (int i = 0; i < inventory.getContainerSize(); i++) if (!inventory.getItem(i).isEmpty()) items++;
-        test.assertTrue(items == 3 && Toolkit.kind(inventory.getItem(Toolkit.TOOLBOX_SLOT)).orElse("").equals("toolbox")
+        test.assertTrue(items == 5 && toolsInPlace(inventory), "…holding only the manual, the wand, the checklist, the publish book and the toolbox");
+    }
+    /** The manual in hotbar slot 1, then the wand, the checklist, the publish book and the toolbox in slots 6 to 9. */
+    static boolean toolsInPlace(net.minecraft.world.entity.player.Inventory inventory) {
+        return Toolkit.kind(inventory.getItem(Toolkit.MANUAL_SLOT)).orElse("").equals("manual")
+                && Toolkit.kind(inventory.getItem(Toolkit.WAND_SLOT)).orElse("").equals("wand")
                 && Toolkit.kind(inventory.getItem(Toolkit.CHECKLIST_SLOT)).orElse("").equals("checklist")
-                && Toolkit.kind(inventory.getItem(Toolkit.WAND_SLOT)).orElse("").equals("wand"), "…holding only the toolbox, the checklist and the wand");
+                && Toolkit.kind(inventory.getItem(Toolkit.PUBLISH_SLOT)).orElse("").equals("publish")
+                && Toolkit.kind(inventory.getItem(Toolkit.TOOLBOX_SLOT)).orElse("").equals("toolbox");
     }
     /** Workshop tables on the body, the cursor included. */
     static int tables(ServerPlayer player) {
