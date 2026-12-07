@@ -116,9 +116,20 @@ class LobbyPlanTest {
         var problems = draft.problems();
         assertEquals(List.of(ProblemKind.CAPACITY), kinds(problems), "Only seats: publishable, with a reminder");
         assertEquals(Severity.WARNING, problems.getFirst().severity());
-        assertEquals("【集结区】只有 4 个席位，最多 4 人能准备", problems.getFirst().message());
+        assertEquals("【集结区】只有 4 个席位，最多 4 人能准备，建议至少 8 个", problems.getFirst().message());
         draft.zone(ASSEMBLY, Zone.box(new Cell(0, 64, -16), 3, 2, 3));
         assertEquals(List.of(), draft.problems(), "Seats beside a zone hold no limit");
+    }
+    @Test void eightAssemblySeatsAreEnough() {
+        var draft = new Draft();
+        draft.zones.remove(ASSEMBLY);
+        var seats = new ArrayList<Seat>();
+        for (int i = 0; i < 4; i++) seats.add(new Seat.Ride(new Point(3.5 + 2 * i, 65, 3.5, 0), 2));
+        draft.seats.put(ASSEMBLY, seats);
+        assertEquals(8, draft.build().seatCapacity(ASSEMBLY));
+        assertEquals(List.of(), draft.problems(), "Eight places hold a full lobby: no reminder");
+        draft.seats.put(ASSEMBLY, new ArrayList<>(seats.subList(0, 3)));
+        assertEquals(List.of(ProblemKind.CAPACITY), kinds(draft.problems()), "Six places still get one");
     }
     @Test void anAltarOfSeatsAloneIsComplete() {
         var draft = new Draft();

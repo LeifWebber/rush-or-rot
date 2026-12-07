@@ -12,6 +12,8 @@ import java.util.*;
 public final class LobbyPlanValidator {
     /** Below this many display slots a full round's targets no longer fit on one page. */
     public static final int COMFORTABLE_DISPLAY_SLOTS = 6;
+    /** An assembly of seats alone that holds fewer players than this gets a reminder; this many is plenty. */
+    public static final int COMFORTABLE_ASSEMBLY_SEATS = 8;
     private static final List<LobbyFunction> LANDINGS = List.of(LANDING_CENTRAL, LANDING_MONSTER, LANDING_ALTAR, DISPLAY_SLOT);
     private static final List<LobbyFunction> KEEP_CLEAR = List.of(ASSEMBLY, ALTAR_PAD);
 
@@ -98,16 +100,16 @@ public final class LobbyPlanValidator {
     }
 
     /**
-     * A function that takes seats but has only seats can hold only as many players as they seat; not wrong, but worth
-     * knowing before publishing. Not said of the altar, which revives one player at a time on a pad too.
+     * An assembly of seats alone holds only as many players as they seat; not wrong, but worth knowing before
+     * publishing when that is fewer than {@link #COMFORTABLE_ASSEMBLY_SEATS}. Not said of the altar, which revives one
+     * player at a time on a pad too.
      */
     private static void seatsOnly(LobbyPlan plan, List<Problem> problems) {
-        for (var f : LobbyFunction.values()) {
-            if (f == ALTAR_PAD || !f.bindings().contains(Binding.SEAT) || plan.seats(f).isEmpty() || !plan.zones(f).isEmpty()) continue;
-            int n = plan.seatCapacity(f);
-            var what = f == ASSEMBLY ? "能准备" : "能同时使用";
-            problems.add(Problem.warning(CAPACITY, f, null, "【" + f.displayName() + "】只有 " + n + " 个席位，最多 " + n + " 人" + what));
-        }
+        if (plan.seats(ASSEMBLY).isEmpty() || !plan.zones(ASSEMBLY).isEmpty()) return;
+        int n = plan.seatCapacity(ASSEMBLY);
+        if (n < COMFORTABLE_ASSEMBLY_SEATS)
+            problems.add(Problem.warning(CAPACITY, ASSEMBLY, null, "【" + ASSEMBLY.displayName() + "】只有 " + n + " 个席位，最多 "
+                    + n + " 人能准备，建议至少 " + COMFORTABLE_ASSEMBLY_SEATS + " 个"));
     }
 
     /**

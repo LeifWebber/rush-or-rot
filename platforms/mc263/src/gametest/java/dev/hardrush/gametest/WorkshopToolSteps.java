@@ -464,7 +464,7 @@ final class WorkshopToolSteps {
                         check(test, seat.entityTags().equals(Set.of("hardrush.fn.assembly")), "One batch tags the cushion and the boat: " + seat.entityTags());
                     var problems = workshop(f).checkNow("draft1").orElseThrow();
                     checkNot(test, problems.stream().anyMatch(p -> p.severity() == Severity.ERROR), "Seats alone are an assembly: " + problems);
-                    check(test, problems.stream().anyMatch(p -> p.severity() == Severity.WARNING && p.message().matches("【集结区】只有 \\d+ 个席位，最多 \\d+ 人能准备")),
+                    check(test, problems.stream().anyMatch(p -> p.severity() == Severity.WARNING && p.message().matches("【集结区】只有 \\d+ 个席位，最多 \\d+ 人能准备，建议至少 8 个")),
                             "…that tells how many it seats: " + problems);
                     check(test, workshop(f).publish(f.a.player, "draft1").isEmpty(), "Publishing the seats-only camp starts");
                 })
