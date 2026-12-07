@@ -47,9 +47,11 @@ public final class ButtonMenuGameTest {
             access.open(player);
             player.containerMenu.clicked(0, 0, ContainerInput.PICKUP, player);
             test.assertValueEqual(access.actions.size(), 1, "Closing and reopening cannot bypass the button throttle");
+            for (int slot = 45; slot < 54; slot++)
+                test.assertTrue(player.containerMenu.getSlot(slot).getItem().isEmpty(), "A single page without a footer leaves the bottom row empty");
             player.containerMenu.clicked(51, 0, ContainerInput.PICKUP, player);
-            test.assertFalse(ButtonMenu.isMenu(player), "The native close control closes the menu");
-            test.assertValueEqual(access.actions.size(), 1, "Closing is never an application action");
+            test.assertTrue(ButtonMenu.isMenu(player), "An empty bottom-row slot is no control");
+            test.assertValueEqual(access.actions.size(), 1, "An empty bottom-row slot is never an application action");
         } finally {
             player.closeContainer();
             server.getPlayerList().remove(player);
@@ -64,12 +66,21 @@ public final class ButtonMenuGameTest {
         var access = new FixtureAccess();
         access.buttons.clear();
         for (int index = 0; index < 48; index++) access.buttons.add(button("Target " + index, "target-" + index));
+        access.footer.add(button("Footer A", "footer-a"));
+        access.footer.add(button("Footer B", "footer-b"));
         try {
             access.open(player);
             var menu = player.containerMenu;
             ItemStack firstIcon = menu.getSlot(0).getItem();
-            menu.clicked(53, 0, ContainerInput.PICKUP, player);
+            test.assertValueEqual(menu.getSlot(46).getItem().getHoverName().getString(), "第 1 / 2 页", "More than one page shows the page number");
+            test.assertValueEqual(menu.getSlot(52).getItem().getHoverName().getString(), "Footer A", "The footer ends at the bottom row's right end");
+            test.assertValueEqual(menu.getSlot(53).getItem().getHoverName().getString(), "Footer B", "The footer keeps its order");
+            menu.clicked(47, 0, ContainerInput.PICKUP, player);
             test.assertValueEqual(menu.getSlot(0).getItem().getHoverName().getString(), "Target 45", "Next page reaches target 46");
+            test.assertValueEqual(menu.getSlot(53).getItem().getHoverName().getString(), "Footer B", "The footer stays on every page");
+            menu.clicked(53, 0, ContainerInput.PICKUP, player);
+            test.assertValueEqual(access.actions, List.of("read:footer-b"), "A footer button dispatches like any other");
+            access.actions.clear();
             test.assertTrue(firstIcon != menu.getSlot(0).getItem(), "Pages never share mutable icon stacks");
             menu.clicked(0, 1, ContainerInput.PICKUP, player);
             test.assertValueEqual(access.actions, List.of("read:target-45"), "Secondary pickup has server-owned read dispatch");
@@ -137,6 +148,7 @@ public final class ButtonMenuGameTest {
         boolean available = true;
         boolean configured = true;
         final List<ButtonMenu.Button> buttons = new ArrayList<>(List.of(button("阅读章节", "target")));
+        final List<ButtonMenu.Button> footer = new ArrayList<>();
         final List<String> actions = new ArrayList<>();
 
         boolean open(ServerPlayer player) {
@@ -144,6 +156,7 @@ public final class ButtonMenuGameTest {
             return ButtonMenu.open(player, Component.literal("Fixture"), throttle, new ButtonMenu.Spec() {
                 @Override public boolean valid(ServerPlayer owner) { return configured && available && opened.equals(round); }
                 @Override public List<ButtonMenu.Button> buttons(ServerPlayer owner) { return List.copyOf(buttons); }
+                @Override public List<ButtonMenu.Button> footer(ServerPlayer owner) { return List.copyOf(footer); }
                 @Override public void act(ServerPlayer owner, ButtonMenu.Button button) {
                     if (!configured || !available || !opened.equals(round)) throw new AssertionError("Unvalidated application action");
                     actions.add(button.action() + ":" + button.value());
