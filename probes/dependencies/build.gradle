@@ -29,7 +29,17 @@ subprojects {
             include "${module}:${selected}"
         }
     }
-    dependencyLocking { lockAllConfigurations() }
+    dependencyLocking {
+        lockAllConfigurations()
+        // Mojang's library rules pick these per OS (macOS objc-bridge and kqueue, Linux epoll, freetype and vulkan
+        // builds), and Loom feeds them into the classpaths too, so a lock written on one OS fails on every other.
+        // The probes run only the server; versions stay pinned by the Minecraft manifest and checksums by
+        // verification-metadata.xml.
+        ignoredDependencies.addAll(['ca.weblite:java-objc-bridge', 'io.netty:netty-transport-native-*', 'org.lwjgl:*'])
+    }
+    // verification-metadata.xml trusts net.minecraft:minecraft-merged-* instead of pinning it: Loom builds that JAR in
+    // loom-cache from the Mojang JARs it checks against the version manifest, and its bytes differ between machines.
+    // (Gradle rewrites the XML file and drops comments there, so the reason lives here.)
     java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
     tasks.withType(JavaCompile).configureEach { options.release = 25; options.encoding = 'UTF-8' }
     sourceSets.main.resources.srcDir rootProject.file('src/main/resources')
