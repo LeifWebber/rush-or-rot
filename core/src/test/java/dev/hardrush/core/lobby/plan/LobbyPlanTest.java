@@ -290,6 +290,11 @@ class LobbyPlanTest {
         assertEquals(List.of(ProblemKind.CAPACITY), kinds(problems));
         assertEquals(Severity.WARNING, problems.getFirst().severity());
     }
+    @Test void sixDisplaySlotsAreEnough() {
+        var draft = new Draft();
+        draft.points.put(DISPLAY_SLOT, new ArrayList<>(draft.points.get(DISPLAY_SLOT).subList(0, 6)));
+        assertEquals(List.of(), kinds(draft.problems()));
+    }
 
     /** Design 4.6: a rank two stands share blocks publishing at the second; one no stand can reach only warns. */
     @Test void archiveRanks() {
