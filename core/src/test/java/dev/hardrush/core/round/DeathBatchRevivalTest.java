@@ -460,8 +460,9 @@ class DeathBatchRevivalTest {
         long challenge = engine.view().challengeNanos();
         apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.SETTLING, engine.view().phase());
-        assertEquals(30_000, engine.view().remainingPhaseMillis());
-        clock.seconds(29);
+        long display = engine.view().rules().failureDisplayMillis();
+        assertEquals(display, engine.view().remainingPhaseMillis());
+        clock.seconds(display / 1_000 - 1);
         apply(engine, TestTicks.tick(engine));
         assertEquals(RoundPhase.SETTLING, engine.view().phase());
         assertEquals(1_000, engine.view().remainingPhaseMillis());

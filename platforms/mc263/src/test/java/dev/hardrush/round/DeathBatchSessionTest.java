@@ -233,9 +233,10 @@ class DeathBatchSessionTest {
             pump(() -> !session.mutationPending());
             var failed = session.snapshot().orElseThrow();
             assertEquals(RoundPhase.SETTLING, failed.phase());
-            assertEquals(29_000, failed.remainingPhaseMillis());
+            long display = failed.rules().failureDisplayMillis();
+            assertEquals(display - 1_000, failed.remainingPhaseMillis());
             assertTrue(dev.hardrush.core.record.RoundTab.from(failed, 0, null).header().contains("挑战失败"));
-            clock.addAndGet(TimeUnit.SECONDS.toNanos(28));
+            clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(display - 2_000));
             session.tick();
             pump(() -> !session.mutationPending());
             assertEquals(RoundPhase.SETTLING, session.snapshot().orElseThrow().phase());
