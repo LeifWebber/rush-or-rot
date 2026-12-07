@@ -2,7 +2,6 @@ package dev.hardrush.lobby;
 
 import dev.hardrush.core.lobby.*;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
-import dev.hardrush.core.lobby.plan.LobbyPlan;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.record.RoundResultText;
 import dev.hardrush.core.round.*;
@@ -11,7 +10,6 @@ import dev.hardrush.notice.StatusBars;
 import dev.hardrush.round.RoundSession;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.world.LobbyWorld;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -27,12 +25,11 @@ public final class PlayerFeedback {
     private static final long FROZEN_HINT_DELAY_MILLIS = 2000;
     /** A facility tip is taught on the first approach of a round and stays this long; afterwards its sign speaks. */
     private static final long FACILITY_TIP_MILLIS = 4000;
-    /** Height of the altar beam a totem holder sees, in blocks above the gold pad. */
-    private static final int BEAM_HEIGHT = 14;
     private static final java.util.Map<ServerPlayer, Long> FROZEN_SINCE = new java.util.WeakHashMap<>();
     private PlayerFeedback() {}
     public static void close(MinecraftServer server) {
         PLACES.remove(server);
+        CampErrands.close(server);
         var bar = BARS.remove(server);
         if (bar != null) StatusBars.hideEverywhere(server, bar);
     }
@@ -110,7 +107,7 @@ public final class PlayerFeedback {
             } else FROZEN_SINCE.remove(player);
             boolean holdsTotem = p != null && p.role() == ParticipantRole.MONSTER_LOBBY && p.revivalEntitled()
                     && dev.hardrush.core.round.MonsterCoins.enabled(r.rules());
-            if (holdsTotem && !suspended && lobby.ready() && LobbyWorld.isLobby(player.level()) && server.getTickCount() % 10 == 0) altarBeam(player, lobby);
+            CampErrands.update(player, p, r, suspended, hints, now);
             dev.hardrush.world.FarLandings.arrived(player).ifPresent(text -> hints.offer("landing", LobbyHints.Priority.TARGET, text, now + 6000));
             // Absent humans are waited for as a rescue, which speaks through its stage bar; see RoundEngine.live.
             // Only the winner is told how to end the celebration; everyone else sees what is happening for themselves.
@@ -129,6 +126,7 @@ public final class PlayerFeedback {
             // New lines go out at once; ongoing ones are refreshed every 5 ticks, within the client's 3-second display.
             hints.render(now, server.getTickCount() % 5 == 0).ifPresent(text -> player.connection.send(new ClientboundSetActionBarTextPacket(Notices.format(text))));
         }
+        CampErrands.retain(server, server.getPlayerList().getPlayers().stream().map(ServerPlayer::getUUID).toList());
     }
 
     /** How near a facility a player must come to be taught it. */
@@ -201,27 +199,5 @@ public final class PlayerFeedback {
             case ARCHIVE_INDEX -> "右键打开历届轮次，选一轮让档案区换成那一轮";
             default -> null;
         };
-    }
-
-    /**
-     * Where the altar beam rises for someone at {@code from}: the nearest pad or seat of the altar, by its anchor. A pad's
-     * anchor stands on the pad itself, even when its centre is over a gap; a seat's is its entity's feet or above its
-     * bed's head half (issue #161). Public as a test seam.
-     */
-    public static java.util.Optional<Point> altarBeamBase(LobbyPlan plan, net.minecraft.world.phys.Vec3 from) {
-        return plan.anchors(LobbyFunction.ALTAR_PAD).stream().min(java.util.Comparator.comparingDouble(p -> from.distanceToSqr(LobbyWorld.position(p))));
-    }
-
-    /**
-     * A beacon-like column over the altar, sent to the totem holder alone so the whole camp shows where to go.
-     * {@code overrideLimiter} lifts vanilla's 32-block particle range to 512 (ServerLevel.sendParticles).
-     */
-    private static void altarBeam(ServerPlayer player, LobbyWorld lobby) {
-        var level = (net.minecraft.server.level.ServerLevel) player.level();
-        var pad = altarBeamBase(lobby.plan(), player.position()).orElse(null);
-        if (pad == null) return;
-        for (int y = 0; y < BEAM_HEIGHT; y++) {
-            level.sendParticles(player, ParticleTypes.END_ROD, true, true, pad.x(), pad.y() + y, pad.z(), 1, .06, .4, .06, 0);
-        }
     }
 }
