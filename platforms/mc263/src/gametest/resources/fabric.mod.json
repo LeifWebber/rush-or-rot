@@ -30,6 +30,7 @@
       "dev.hardrush.gametest.CampSeatGameTest",
       "dev.hardrush.gametest.AssemblySeatGameTest",
       "dev.hardrush.gametest.AltarSeatGameTest",
+      "dev.hardrush.gametest.CampErrandGameTest",
       "dev.hardrush.gametest.LobbyFoundationGameTest",
       "dev.hardrush.gametest.CombatGameTest",
       "dev.hardrush.gametest.MeleeProvenanceGameTest",

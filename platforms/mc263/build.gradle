@@ -250,6 +250,9 @@ def gameTestSuites = [
     // Altar seats (issue #161): a bed and a cushion as the whole altar, swapped in on the production camp, through a
     // hardcore round in which a fallen player revives from the bed. Its own JVM: it replaces the live plan.
     altarSeats       : [competition: true, mode: 'hardcore', filter: 'altar_seat_game_test*', storage: 'altar-seats'],
+    // The way to each camp errand (docs/plan/营地去处引导.md): the assembly, the wall of quarries and the altar on the
+    // production camp, through a hardcore round in which a fallen player holds a totem.
+    campErrands      : [competition: true, mode: 'hardcore', filter: 'camp_errand_game_test*', storage: 'camp-errands'],
     // The champion's crown ceremony and career cards (issue #131) on the production camp, through a hardcore round.
     campCeremony     : [competition: true, mode: 'hardcore', filter: 'camp_ceremony_game_test*', storage: 'camp-ceremony'],
     // Installing and rolling back lobby packs replaces the production lobby dimension.

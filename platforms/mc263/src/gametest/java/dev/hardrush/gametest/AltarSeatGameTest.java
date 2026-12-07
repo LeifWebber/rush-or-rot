@@ -12,9 +12,9 @@ import dev.hardrush.core.lobby.plan.Zone;
 import dev.hardrush.core.round.Participant;
 import dev.hardrush.core.round.ParticipantRole;
 import dev.hardrush.core.round.RoundPhase;
+import dev.hardrush.lobby.CampErrands;
 import dev.hardrush.lobby.HumanEntry;
 import dev.hardrush.lobby.LobbyInteractions;
-import dev.hardrush.lobby.PlayerFeedback;
 import dev.hardrush.lobby.RevivalAltar;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.player.PlayerProfiles;
@@ -113,7 +113,7 @@ public final class AltarSeatGameTest {
                 })
                 .thenWaitUntil(() -> f.await(f.a.arrived(), "A beside the bed of rebirth"))
                 .thenExecute(() -> {
-                    var base = PlayerFeedback.altarBeamBase(f.world().plan(), f.a.player.position()).orElseThrow();
+                    var base = CampErrands.altarBase(f.world().plan(), f.a.player.position()).orElseThrow();
                     test.assertValueEqual(base, f.bed().anchor(), "The beam rises from the bed's anchor");
                     f.a.client.clearPackets();
                 })
