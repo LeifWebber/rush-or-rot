@@ -451,8 +451,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 processResources {
-    inputs.property 'version', project.version
-    filesMatching('fabric.mod.json') { expand version: project.version }
+    def modVersion = project.version
+    inputs.property 'version', modVersion
+    filesMatching('fabric.mod.json') { expand version: modVersion }
 }
 
 tasks.named('jar') {
