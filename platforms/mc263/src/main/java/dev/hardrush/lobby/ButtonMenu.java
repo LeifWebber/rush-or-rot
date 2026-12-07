@@ -73,6 +73,20 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
         private Button shifted() { return new Button(item, label, shiftAction, value, lore, head, glint, null, dim); }
     }
 
+    /** An empty slot in a button list, for laying buttons out in rows ({@link #rows}); it is never a button. */
+    public static final Button GAP = new Button(Items.AIR, "", "", "");
+
+    /** {@code rows} laid out one under another, each starting a new row of the chest; a row longer than nine wraps. */
+    public static List<Button> rows(List<List<Button>> rows) {
+        var out = new java.util.ArrayList<Button>();
+        for (var row : rows) {
+            if (row.isEmpty()) continue;
+            while (out.size() % 9 != 0) out.add(GAP);
+            out.addAll(row);
+        }
+        return out;
+    }
+
     /** What a menu shows and does. Called on the server thread only. */
     public interface Spec {
         /** Checked on every click and tick; false closes the menu. */
@@ -251,6 +265,7 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
     }
 
     private void place(int slot, Button button) {
+        if (button.equals(GAP)) return;
         actions.put(slot, button);
         var icon = icon(button.item(), button.label(), button.lore());
         if (button.dim()) icon.set(DataComponents.CUSTOM_NAME, Component.literal(button.label()).withStyle(ChatFormatting.GRAY));
