@@ -4,6 +4,7 @@
   "player_predicate": {
     "type": "all"
   },
+  "player_recording_name": "{username}",
   "record_hotbar": true,
   "notify_admins_of_status": false
 }
