@@ -22,5 +22,9 @@ public enum ProblemKind {
     /** Two archive stands of one rank, or a rank beyond the number of stands (design 4.6). */
     RANK,
     /** Stands set so close that the plaques over their figures get in each other's way. */
-    CROWDED
+    CROWDED,
+    /** A display slot no courtyard spot reaches, or a monster landing outside the courtyard (design 工坊标记说明 4). */
+    OUT_OF_COURTYARD,
+    /** Credit stands that do not match the credits: more people than stands, or stands for nobody. */
+    CREDITS
 }

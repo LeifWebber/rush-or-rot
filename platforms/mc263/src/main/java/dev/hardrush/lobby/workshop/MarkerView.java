@@ -25,7 +25,8 @@ import net.minecraft.world.phys.Vec3;
  * with materials, the floor they pick), block
  * and seat markers the outline of their block, entities bound by tag (seats, click and text triggers) the outline of
  * their box; markers the light check flagged ({@link WorkshopChecks}) glow red. At most
- * {@link #BUDGET} particles per builder per round, nearest markers first. Floors come from the light check's
+ * {@link #BUDGET} particles per builder per round, nearest markers first. Markers in view also get their current name
+ * and head ({@link MarkerStands#refresh}). Floors come from the light check's
  * {@link WorkshopChecks#floors}, so a marker's floor is searched once per check round between the two.
  */
 final class MarkerView {
@@ -58,6 +59,8 @@ final class MarkerView {
                 continue;
             }
             var spec = ok.spec();
+            // A marker placed before its function's or form's look changed takes the look of today's toolbox item.
+            MarkerStands.refresh(marker, spec);
             var points = new ArrayList<Vec3>();
             int color;
             Cell target = cell;

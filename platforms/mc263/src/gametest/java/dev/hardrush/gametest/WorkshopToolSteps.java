@@ -184,7 +184,8 @@ final class WorkshopToolSteps {
                 .thenExecute(() -> {
                     click(test, f, "移除绑定 【战绩】");
                     check(test, s.statue.entityTags().isEmpty(), "Unbound again: " + s.statue.entityTags());
-                    // Issue #168: an entity installing would drop gets no binding menu, and is told why at once.
+                    // Issue #168: an entity that cannot carry a function gets no binding menu, and is told why at once. A
+                    // cow goes into the pack but walks away from any anchor.
                     var cow = java.util.Objects.requireNonNull(EntityTypes.COW.create(draft(f, "draft1"), net.minecraft.world.entity.EntitySpawnReason.COMMAND));
                     cow.setNoAi(true);
                     cow.snapTo(SITE.getX() + 1.5, SITE.getY() + 1, SITE.getZ() + 1.5, 0, 0);
@@ -192,7 +193,7 @@ final class WorkshopToolSteps {
                     interact(f, cow);
                     checkNot(test, ButtonMenu.isMenu(f.a.player), "The wand on a cow opens no menu: " + labels(f.a.player));
                     var told = dev.hardrush.lobby.LobbyInteractions.get(f.server).orElseThrow().hints(f.a.player).current(System.nanoTime() / 1_000_000).orElse("");
-                    check(test, told.contains("进不了大厅包"), "…and says why: " + told);
+                    check(test, told.contains("生物会走动"), "…and says why: " + told);
                     check(test, cow.entityTags().stream().noneMatch(t -> t.startsWith(MarkerTags.PREFIX)), "The cow carries no binding: " + cow.entityTags());
                     // Old tags on such an entity (an older draft, a command): the wand offers their removal and nothing else.
                     cow.addTag(MarkerTags.FUNCTION + LobbyFunction.RULES.id());
@@ -248,6 +249,30 @@ final class WorkshopToolSteps {
                     f.a.player.getInventory().setItem(Toolkit.TOOLBOX_SLOT, ItemStack.EMPTY);
                 })
                 .thenWaitUntil(() -> f.await(Toolkit.kind(f.a.player.getInventory().getItem(Toolkit.TOOLBOX_SLOT)).isPresent(), "The toolbox returns"))
+                .thenExecute(() -> {
+                    // Every other tool may be thrown away for good.
+                    for (int slot : new int[] {Toolkit.MANUAL_SLOT, Toolkit.WAND_SLOT, Toolkit.CHECKLIST_SLOT, Toolkit.PUBLISH_SLOT})
+                        f.a.player.getInventory().setItem(slot, ItemStack.EMPTY);
+                })
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    var inventory = f.a.player.getInventory();
+                    for (int slot : new int[] {Toolkit.MANUAL_SLOT, Toolkit.WAND_SLOT, Toolkit.CHECKLIST_SLOT, Toolkit.PUBLISH_SLOT})
+                        check(test, inventory.getItem(slot).isEmpty(), "A thrown-away tool stays away: slot " + slot + " " + inventory.getItem(slot));
+                    inventory.setSelectedSlot(Toolkit.TOOLBOX_SLOT);
+                    f.a.player.connection.handleUseItem(new net.minecraft.network.protocol.game.ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
+                    var labels = labels(f.a.player);
+                    check(test, labels.get(0).startsWith("标记：") && labels.get(6).equals("领取绑定杖") && labels.get(9).startsWith("把范围中心")
+                            && labels.get(18).startsWith("环境") && labels.get(20).equals("贴入建筑文件") && labels.get(21).equals("大厅信息") && labels.get(27).startsWith("步行预览"),
+                            "The toolbox goes row by row: " + labels);
+                    check(test, labels.get(50).equals("工坊手册") && labels.get(51).startsWith("验收清单") && labels.get(52).startsWith("发布书")
+                            && labels.get(53).equals("离开工坊"), "Its bottom row: " + labels.subList(45, 54));
+                    click(test, f, "领取绑定杖");
+                    check(test, Toolkit.kind(inventory.getItem(Toolkit.WAND_SLOT)).filter("wand"::equals).isPresent(), "The wand is back in its slot");
+                    f.a.player.containerMenu.clicked(52, 0, ContainerInput.PICKUP, f.a.player);
+                    check(test, Toolkit.kind(inventory.getItem(Toolkit.PUBLISH_SLOT)).filter("publish"::equals).isPresent(), "The publish book is back in its slot");
+                    checkNot(test, ButtonMenu.isMenu(f.a.player), "…and the toolbox closed for it to be opened");
+                })
                 .thenExecute(() -> {
                     // Issue #162: a block in hand gives a box marker materials the way it does a flood marker.
                     f.a.player.getInventory().setSelectedSlot(0);
@@ -309,7 +334,7 @@ final class WorkshopToolSteps {
                     // Just what the toolbox's flood marker placed on this block makes (see aMarkerItemPlacesTheSameMarkerAsSpawningOne).
                     test.assertValueEqual(marker.entityTags(), MarkerTags.format(spec), "The toolbox flood marker's tags");
                     test.assertValueEqual(marker.position(), Vec3.atBottomCenterOf(target.above()), "Standing on the block's top centre");
-                    test.assertValueEqual(marker.getCustomName().getString(), "【集结区】", "Named like the toolbox marker");
+                    test.assertValueEqual(marker.getCustomName().getString(), "【集结区】连片区域", "Named like the toolbox marker");
                     check(test, Math.abs(marker.getYRot() % 45) < 1e-3, "Facing the builder in 45° steps: " + marker.getYRot());
                     var floor = MarkerScan.previewFloor(draft(f, "draft1"), new Box(cell(SITE.offset(-16, -16, -16)), cell(SITE.offset(16, 16, 16))),
                             cell(marker.blockPosition()), spec);
@@ -455,6 +480,11 @@ final class WorkshopToolSteps {
                     level.setBlockAndUpdate(NEW_LECTERN, Blocks.LECTERN.defaultBlockState());
                     teleport(f, NEW_LECTERN.getX() + .5, NEW_LECTERN.getY() + 2, NEW_LECTERN.getZ() + 3.5);
                     f.a.player.getInventory().setItem(0, MarkerStands.item(MarkerSpec.simple(LobbyFunction.RULES, Binding.CLICK)));
+                    // Design 工坊标记说明: the marker says what it is for, in hand and in its description alike.
+                    var purpose = dev.hardrush.core.lobby.workshop.FunctionGuide.purpose(LobbyFunction.RULES);
+                    test.assertValueEqual(dev.hardrush.lobby.HeldItemHints.of(f.a.player), java.util.Optional.of(purpose), "A marker in hand says what it is for");
+                    test.assertValueEqual(f.a.player.getMainHandItem().get(net.minecraft.core.component.DataComponents.LORE).lines().getFirst().getString(),
+                            purpose, "…as the first line of its description");
                     // An empty lectern takes the click itself; like a player, sneak to place on it.
                     f.a.player.setShiftKeyDown(true);
                     useOn(f, NEW_LECTERN);
@@ -489,7 +519,7 @@ final class WorkshopToolSteps {
                                 && ride.anchor().cell().equals(cell(seat.blockPosition())) && ride.capacity() == (seat == s.boat ? 2 : 1)),
                                 "The cushion seats one and the boat two: " + seats);
                     check(test, contents.plan().zones(LobbyFunction.ASSEMBLY).size() > 0, "…beside the assembly's zones");
-                    check(test, contents.manifest().authors().contains(f.a.player.getScoreboardName()), "The builder is an author");
+                    check(test, contents.manifest().credits().names().contains(f.a.player.getScoreboardName()), "The builder is an author");
                     test.assertValueEqual(contents.manifest().look(), LOOK, "The pack carries the icon, shimmer and description set on the draft's page");
                     var published = workshop(f).draft("draft1").orElseThrow();
                     test.assertValueEqual(published.packId() + "-v" + published.publishedVersion() + ".hrlobby", s.first.getFileName().toString(),
@@ -595,7 +625,7 @@ final class WorkshopToolSteps {
                     var tiles = new java.util.HashMap<dev.hardrush.lobby.pack.TileKey, net.minecraft.nbt.CompoundTag>();
                     first.tiles().forEach((k, t) -> tiles.put(new dev.hardrush.lobby.pack.TileKey(k.x() + FAR_TILES, k.y(), k.z()), t));
                     // Its author built nothing here; it keeps the camp's icon and says what it is.
-                    var manifest = new PackManifest(m.format(), "far", "远处的营地", FAR_AUTHORS, 1, m.created(), m.modVersion(), m.dataVersion(), bounds, FAR_LOOK);
+                    var manifest = new PackManifest(m.format(), "far", "远处的营地", dev.hardrush.core.lobby.plan.PackCredits.authors(FAR_AUTHORS), 1, m.created(), m.modVersion(), m.dataVersion(), bounds, FAR_LOOK);
                     // …at midnight on the moon's second day, in a thunderstorm, snowy plains but for one cell of cherry
                     // grove at the bottom corner (issue 146).
                     int cellX = (bounds.min().x() >> 4) * 4, cellZ = (bounds.min().z() >> 4) * 4;
@@ -621,7 +651,7 @@ final class WorkshopToolSteps {
                     test.assertValueEqual(draft.packId() + " v" + draft.publishedVersion(), "far v1", "A revision of a library pack continues it");
                     test.assertValueEqual(draft.name(), "远处的营地", "…still named as the pack once read");
                     check(test, !draft.newLobby(), "…as its next version");
-                    test.assertValueEqual(draft.credits().lines(), FAR_AUTHORS, "…crediting the pack's authors first");
+                    test.assertValueEqual(draft.credits().credits().names(), FAR_AUTHORS, "…crediting the pack's authors first");
                     test.assertValueEqual(draft.look(), FAR_LOOK, "…with its icon, shimmer and description");
                     var bounds = s.far.bounds();
                     var range = draft.range(bounds.min().y(), bounds.max().y());
@@ -649,8 +679,8 @@ final class WorkshopToolSteps {
                     test.assertValueEqual(file.getFileName().toString(), "far-v2.hrlobby", "The library pack's next version");
                     // The authors are the draft's credits, a name that never built in it included; the description goes along.
                     var draft = workshop(f).draft("draft5").orElseThrow();
-                    test.assertValueEqual(read(file).manifest().authors(), draft.authors(), "The pack credits the draft's authors");
-                    check(test, read(file).manifest().authors().containsAll(FAR_AUTHORS), "…the original author first among them: " + read(file).manifest().authors());
+                    test.assertValueEqual(read(file).manifest().credits().names(), draft.credited().names(), "The pack credits the draft's authors");
+                    check(test, read(file).manifest().credits().names().containsAll(FAR_AUTHORS), "…the original author first among them: " + read(file).manifest().credits().names());
                     test.assertValueEqual(read(file).manifest().look(), FAR_LOOK, "The pack carries the draft's icon, shimmer and description");
                     test.assertValueEqual(read(file).plan(), s.far, "Republishing keeps the far lobby's plan");
                     test.assertValueEqual(read(file).environment(), FAR_ENVIRONMENT, "…its time and weather");
@@ -726,7 +756,7 @@ final class WorkshopToolSteps {
                     test.assertValueEqual(blueprint.packId() + " v" + blueprint.publishedVersion(), "far v2", "A new lobby built on a pack knows the pack");
                     test.assertValueEqual(blueprint.name(), "远处的营地", "…and is named as the pack");
                     check(test, blueprint.newLobby() && blueprint.continuedPackId() == null, "…and starts a new id with its first publish");
-                    check(test, blueprint.credits().lines() == null && blueprint.authors().isEmpty(), "…crediting nobody but its builders: " + blueprint.authors());
+                    check(test, blueprint.credits().credits() == null && blueprint.credited().names().isEmpty(), "…crediting nobody but its builders: " + blueprint.credited().names());
                     test.assertValueEqual(blueprint.look(), FAR_LOOK, "…and keeps the pack's icon, shimmer and description");
                     for (var outcome : s.installed) {
                         if (!(outcome instanceof LobbyInstall.Outcome.Installed done)) throw new AssertionError("The pack with pictures installs: " + outcome);
@@ -959,35 +989,39 @@ final class WorkshopToolSteps {
     }
 
     /**
-     * Draft1's look set the way a builder does: on its page a click on an item in the own inventory makes it the
-     * icon (and the item stays) and the shimmer button flips; the description is written in the publish book, which
-     * the page has no button for. A must be building in draft1 as a workshop administrator.
+     * Draft1's look set the way a builder does, in the lobby info dialog the toolbox opens: the shimmer is a checkbox
+     * and the description a box, both saved on leaving the page; the icon is picked in a chest, where a click on an
+     * item in the own inventory makes it the icon (and the item stays), and the dialog comes back. A must be building
+     * in draft1 as a workshop administrator.
      */
     private static void lookThroughMenu(GameTestHelper test, HumanEntryGameTest.Fixture f) {
         var player = f.a.player;
-        workshop(f).openMenu(player);
-        click(test, f, workshop(f).draft("draft1").orElseThrow().name());
-        check(test, labels(player).contains("图标") && labels(player).contains("图标光效：关"), "The draft's page offers icon and shimmer: " + labels(player));
-        checkNot(test, labels(player).stream().anyMatch(l -> l.startsWith("简介")), "…but no description button: " + labels(player));
+        InfoDialogs.use(player, Toolkit.TOOLBOX_SLOT);
+        click(test, f, "大厅信息");
+        checkNot(test, ButtonMenu.isMenu(player), "The dialog replaces the toolbox");
+        check(test, InfoDialogs.page(f.a).startsWith("大厅信息"), "The toolbox opens the lobby info dialog: " + InfoDialogs.page(f.a));
+        InfoDialogs.press(test, f.a, "换图标", java.util.Map.of("glint", true, "description", LOOK.description()));
+        var saved = workshop(f).draft("draft1").orElseThrow().look();
+        check(test, saved.glint() && LOOK.description().equals(saved.description()), "Leaving the page for the icon saves shimmer and description: " + saved);
+        check(test, ButtonMenu.isMenu(player) && labels(player).contains("图标"), "The icon is picked in a chest: " + labels(player));
+        check(test, InfoDialogs.showing(f.a).isEmpty(), "…which replaces the dialog");
         var inventory = player.getInventory();
         int free = -1;
         for (int i = 9; i < 36 && free < 0; i++) if (inventory.getItem(i).isEmpty()) free = i;
         check(test, free >= 0, "A free inventory slot for the sapling");
         inventory.setItem(free, new ItemStack(Items.CHERRY_SAPLING, 3));
+        var chest = player.containerMenu;
         // The chest's 54 slots, then the main inventory (inventory 9–35), then the hotbar.
-        player.containerMenu.clicked(54 + free - 9, 0, ContainerInput.PICKUP, player);
+        chest.clicked(54 + free - 9, 0, ContainerInput.PICKUP, player);
         test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look().icon(), "minecraft:cherry_sapling", "Clicking an inventory item makes it the icon");
         test.assertValueEqual(inventory.getItem(free).getCount(), 3, "…and the item stays where it was");
-        check(test, player.containerMenu.getCarried().isEmpty(), "…not on the cursor");
-        check(test, player.containerMenu.getSlot(labels(player).indexOf("图标")).getItem().is(Items.CHERRY_SAPLING), "The icon button shows the new icon");
+        check(test, chest.getCarried().isEmpty(), "…not on the cursor");
         inventory.setItem(free, ItemStack.EMPTY);
-        click(test, f, "图标光效：关");
-        check(test, workshop(f).draft("draft1").orElseThrow().look().glint(), "The shimmer button turns it on");
-        check(test, labels(player).contains("图标光效：开"), "…and says so");
-        player.closeContainer();
-        var draft = workshop(f).draft("draft1").orElseThrow();
-        workshop(f).editPublishBook(player, dev.hardrush.core.lobby.workshop.PublishBookText.pages("", draft.authors(), LOOK.description()));
-        test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look(), LOOK, "Closing the publish book sets the description beside icon and shimmer");
+        check(test, !ButtonMenu.isMenu(player) && InfoDialogs.icon(f.a).is(Items.CHERRY_SAPLING), "The dialog comes back showing the new icon: " + InfoDialogs.page(f.a));
+        check(test, InfoDialogs.icon(f.a).hasFoil(), "…with its shimmer");
+        InfoDialogs.press(test, f.a, "保存并关闭", java.util.Map.of());
+        check(test, InfoDialogs.showing(f.a).isEmpty(), "Saving closes the dialog");
+        test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look(), LOOK, "The draft carries icon, shimmer and description");
     }
 
     /** The new-draft page lists each pack under its own name and icon, an older version after its newest, greyed. */

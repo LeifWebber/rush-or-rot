@@ -39,6 +39,8 @@ public final class PublishBlockers {
             case CAPACITY -> f + "数量偏少";
             case RANK -> f + "名次有误";
             case CROWDED -> f + "摆得太密";
+            case CREDITS -> f + "和署名对不上";
+            case OUT_OF_COURTYARD -> f + (p.function() == LobbyFunction.LANDING_MONSTER ? "不在庭院里" : "离庭院太远");
         };
     }
 

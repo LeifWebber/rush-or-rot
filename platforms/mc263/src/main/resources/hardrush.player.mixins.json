@@ -21,7 +21,7 @@
     "PlayerLevelLoadMixin",
     "PlayerLevelChangeMixin",
     "WorkshopToolMixin",
-    "PublishBookMixin"
+    "WorkshopMarkerPlacementMixin"
   ],
   "injectors": {
     "defaultRequire": 1

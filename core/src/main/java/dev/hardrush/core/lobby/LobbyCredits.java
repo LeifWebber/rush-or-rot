@@ -1,55 +1,75 @@
 package dev.hardrush.core.lobby;
 
+import dev.hardrush.core.lobby.plan.Credit;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * What the {@code credits} text slots say (design 3): the installed pack's name, version and builders. A sign has
- * four lines of about 90 pixels; whatever does not fit is cut, and a builder list that is cut ends with “等”. A text
- * display has room for everything.
+ * What the {@code credits} text slots say (design 作者展位 5): the installed pack's name, version, authors and co-authors,
+ * each by their shown name. A sign has four lines of about 90 pixels; whatever does not fit is cut, and a list that is
+ * cut ends with “等”. Authors and co-authors take a line each; a pack crediting only one of the two gives it both. A
+ * text display has room for everything.
  */
 public final class LobbyCredits {
     /** {@code SignBlockEntity.getMaxTextLineWidth()} in vanilla. */
     public static final int SIGN_LINE_WIDTH = 90;
-    private static final String BUILDERS = "建设者：", SEPARATOR = "、", MORE = "等", CUT = "…";
+    private static final String AUTHORS = "作者：", COAUTHORS = "共同作者：", SEPARATOR = "、", MORE = "等", CUT = "…";
 
     private LobbyCredits() {}
 
-    /** Four sign lines: the name, the version and up to two lines of builders. */
-    public static List<String> signLines(String name, int version, List<String> authors) {
+    /** Four sign lines: the name, the version and two lines of credits. */
+    public static List<String> signLines(String name, int version, PackCredits credits) {
         var lines = new ArrayList<String>();
         lines.add(fit("大厅：" + name, CUT));
         lines.add("v" + version);
-        var builders = new String[]{"", ""};
-        if (!authors.isEmpty()) {
-            builders[0] = BUILDERS;
-            int line = 0;
-            boolean cut = false;
-            for (var author : authors) {
-                var first = builders[line].isEmpty() || builders[line].equals(BUILDERS);
-                var piece = first ? author : SEPARATOR + author;
-                if (width(builders[line] + piece) <= SIGN_LINE_WIDTH) { builders[line] += piece; continue; }
-                if (line == 0 && !first) {
-                    line = 1;
-                    if (width(author) <= SIGN_LINE_WIDTH) { builders[1] = author; continue; }
-                }
-                cut = true;
-                // Room for part of a name only when nothing else is on the line yet.
-                if (builders[line].isEmpty() || builders[line].equals(BUILDERS)) builders[line] += author;
-                break;
-            }
-            if (cut) builders[line] = fit(builders[line], MORE);
-        }
-        lines.add(builders[0]);
-        lines.add(builders[1]);
+        var authors = names(credits.authors());
+        var coauthors = names(credits.coauthors());
+        if (!authors.isEmpty() && !coauthors.isEmpty()) {
+            lines.add(rows(AUTHORS, authors, 1).getFirst());
+            lines.add(rows(COAUTHORS, coauthors, 1).getFirst());
+        } else if (!authors.isEmpty()) lines.addAll(rows(AUTHORS, authors, 2));
+        else if (!coauthors.isEmpty()) lines.addAll(rows(COAUTHORS, coauthors, 2));
+        else { lines.add(""); lines.add(""); }
         return List.copyOf(lines);
     }
 
-    /** One text for a text display, a line break between the pack and its builders. */
-    public static String display(String name, int version, List<String> authors) {
-        var text = "大厅：" + name + " v" + version;
-        return authors.isEmpty() ? text : text + "\n" + BUILDERS + String.join(SEPARATOR, authors);
+    /**
+     * {@code names} after {@code label} over {@code count} sign lines: the first line starts with the label, the next
+     * ones go on without it; a name that does not fit moves to the next line, and when none is left the list is cut.
+     */
+    private static List<String> rows(String label, List<String> names, int count) {
+        var rows = new String[count];
+        java.util.Arrays.fill(rows, "");
+        rows[0] = label;
+        int line = 0;
+        boolean cut = false;
+        for (var author : names) {
+            var first = rows[line].isEmpty() || rows[line].equals(label);
+            var piece = first ? author : SEPARATOR + author;
+            if (width(rows[line] + piece) <= SIGN_LINE_WIDTH) { rows[line] += piece; continue; }
+            if (line + 1 < count && !first) {
+                line++;
+                if (width(author) <= SIGN_LINE_WIDTH) { rows[line] = author; continue; }
+            }
+            cut = true;
+            // Room for part of a name only when nothing else is on the line yet.
+            if (rows[line].isEmpty() || rows[line].equals(label)) rows[line] += author;
+            break;
+        }
+        if (cut) rows[line] = fit(rows[line], MORE);
+        return List.of(rows);
     }
+
+    /** One text for a text display: the pack, then a line of authors and a line of co-authors, each left out when there is nobody. */
+    public static String display(String name, int version, PackCredits credits) {
+        var text = new StringBuilder("大厅：" + name + " v" + version);
+        if (!credits.authors().isEmpty()) text.append("\n").append(AUTHORS).append(String.join(SEPARATOR, names(credits.authors())));
+        if (!credits.coauthors().isEmpty()) text.append("\n").append(COAUTHORS).append(String.join(SEPARATOR, names(credits.coauthors())));
+        return text.toString();
+    }
+
+    private static List<String> names(List<Credit> credits) { return credits.stream().map(Credit::name).toList(); }
 
     /**
      * {@code text} if it fits a sign line; otherwise as much as fits followed by {@code ending}. With {@link #MORE}

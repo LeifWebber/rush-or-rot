@@ -1,6 +1,5 @@
 package dev.hardrush.gametest;
 
-import static dev.hardrush.gametest.WorkshopGameTest.deop;
 import static dev.hardrush.gametest.WorkshopGameTest.enter;
 import static dev.hardrush.gametest.WorkshopGameTest.op;
 import static dev.hardrush.gametest.WorkshopGameTest.workshop;
@@ -8,33 +7,31 @@ import static dev.hardrush.gametest.WorkshopGameTest.workshop;
 import dev.hardrush.HardRushProperties;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.core.lobby.workshop.DraftCredits;
-import dev.hardrush.core.lobby.workshop.PublishBookText;
+import dev.hardrush.core.lobby.workshop.CreditsEdit;
 import dev.hardrush.lobby.pack.PackContents;
 import dev.hardrush.lobby.pack.PackFile;
 import dev.hardrush.lobby.pack.PackLimits;
 import dev.hardrush.lobby.workshop.Toolkit;
+import dev.hardrush.lobby.workshop.Workshop;
 import dev.hardrush.player.PlayerProfiles;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.Set;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
-import net.minecraft.network.protocol.game.ServerboundEditBookPacket;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.network.Filterable;
 import net.minecraft.server.permissions.PermissionLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.WritableBookContent;
 
 /**
- * The publish book's server side (signing is publishing): what {@link dev.hardrush.lobby.workshop.Workshop#editPublishBook}
- * keeps of the credits and description pages, and what {@link dev.hardrush.lobby.workshop.Workshop#signPublishBook}
- * refuses, renames and publishes, first with the pages handed in as a client sends them; then the book item in
- * hotbar slot 7 as administrators and builders see it, and vanilla's book packets reaching it: closing and signing it
- * save and publish, it never turns into a plain written book, and other books stay vanilla.
+ * Publishing from the publish book: the lobby info dialog as a vanilla client drives it. First what the workshop keeps
+ * and refuses of a draft's info and credits, and who may change which; then the book item in hotbar slot 7 as
+ * administrators and builders see it, the dialog it opens (name, description, credits one person a page, the icon
+ * picked in a chest), and the confirmation that publishes: under the name as saved, with the credits and description
+ * of that moment, while edits made during a publish wait for the next.
  * Runs after {@link WorkshopToolSteps}: A is a 2-level operator and builder, B a builder, both in camp; draft1 is the
  * published camp, draft2 the blank draft A has entered before and B has not.
  */
@@ -43,8 +40,7 @@ final class WorkshopPublishBookSteps {
 
     private static final class State {
         String name;
-        Path signed;
-        String signedAuthors;
+        Path published;
     }
 
     private WorkshopPublishBookSteps() {}
@@ -54,50 +50,46 @@ final class WorkshopPublishBookSteps {
         sequence.thenWaitUntil(() -> f.await(!PlayerProfiles.building(f.a.player) && !PlayerProfiles.building(f.b.player), "Both builders are in camp"))
                 .thenExecute(() -> {
                     enter(test, f, "draft2");
-                    var before = workshop(f).draft("draft2").orElseThrow();
+                    var first = workshop(f).draft("draft2").orElseThrow();
                     workshop(f).checkNow("draft2");
-                    // A builder who is no administrator: the book changes nothing and signing is refused.
-                    workshop(f).editPublishBook(f.a.player, pages("甲"));
-                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow(), before, "A builder's book edit changes nothing");
-                    test.assertValueEqual(workshop(f).signPublishBook(f.a.player, "别的名字", pages("甲")).orElse(""), "需要工坊管理员权限",
-                            "A builder cannot sign to publish");
-                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow(), before, "…and changes nothing");
+                    // A builder who is no administrator: the credits and publishing are refused, the rest is theirs.
+                    test.assertValueEqual(workshop(f).editCredits(f.a.player, "draft2", c -> CreditsEdit.add(c, "甲", "", true)).orElse(""), "需要工坊管理员权限",
+                            "A builder cannot change the credits");
+                    test.assertValueEqual(workshop(f).publishHere(f.a.player).orElse(""), "需要工坊管理员权限", "A builder cannot publish");
+                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow(), first, "…and neither changes anything");
+                    InfoDialogs.use(f.a.player, Toolkit.TOOLBOX_SLOT);
+                    f.a.player.containerMenu.clicked(WorkshopGameTest.labels(f.a.player).indexOf("大厅信息"), 0, net.minecraft.world.inventory.ContainerInput.PICKUP, f.a.player);
+                    var page = InfoDialogs.page(f.a);
+                    test.assertTrue(page.contains("发布需要工坊管理员") && page.contains("署名只有工坊管理员能改") && !page.contains("修改署名") && !page.contains("发布…"),
+                            "A builder's info page offers neither credits nor publishing: " + page);
+                    // Another builder saves a description while A's page is open: A saves only the box they changed.
+                    test.assertTrue(workshop(f).editInfo(f.b.player, "draft2", new Workshop.InfoEdit(null, null, "B 写的简介")).isEmpty(), "B, a builder, writes the description");
+                    InfoDialogs.press(test, f.a, "保存并关闭", Map.of("glint", true));
+                    test.assertTrue(InfoDialogs.showing(f.a).isEmpty(), "Saving closes the dialog");
+                    var both = workshop(f).draft("draft2").orElseThrow();
+                    test.assertTrue(both.look().glint(), "A changed only the shimmer, which is saved");
+                    test.assertValueEqual(both.look().description(), "B 写的简介", "…and B's description stays, though A's page showed none");
+                    test.assertTrue(workshop(f).editInfo(f.a.player, "draft2", new Workshop.InfoEdit(null, false, null)).isEmpty(), "The shimmer is turned off again");
+                    var before = workshop(f).draft("draft2").orElseThrow();
                     op(f, f.a, PermissionLevel.OWNERS);
                     var participants = before.participants().stream().map(p -> p.name()).toList();
                     test.assertValueEqual(participants, List.of(f.a.profile.name()), "A built in draft2 before");
-                    test.assertValueEqual(before.authors(), participants, "Credits follow the participants until edited");
-                    // A opens the book; B first enters while it is open; A closes it as it was: B is credited all the
-                    // same and the credits still follow the participants.
-                    workshop(f).openedPublishBook(f.a.player);
+                    test.assertValueEqual(before.credited().names(), participants, "Credits follow the participants until edited");
                     var refusal = workshop(f).enter(f.b.player, "draft2");
                     test.assertTrue(refusal.isEmpty(), "B enters draft2: " + refusal.orElse(""));
                     f.b.acknowledge();
-                    workshop(f).editPublishBook(f.a.player, pages(f.a.profile.name()));
-                    var unchanged = workshop(f).draft("draft2").orElseThrow();
-                    test.assertValueEqual(unchanged.credits(), DraftCredits.FOLLOW, "A book closed as opened leaves the credits following");
-                    test.assertValueEqual(unchanged.authors(), List.of(f.a.profile.name(), f.b.profile.name()), "…so B, who joined meanwhile, is credited");
-                    // Closing the book with A's and B's lines replaced strikes both from the credits.
-                    workshop(f).openedPublishBook(f.a.player);
-                    workshop(f).editPublishBook(f.a.player, pages("甲"));
-                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().authors(), List.of("甲"), "A struck both out for 甲");
-                    // Closing it unchanged changes nothing.
-                    var edited = workshop(f).draft("draft2").orElseThrow();
-                    workshop(f).openedPublishBook(f.a.player);
-                    workshop(f).editPublishBook(f.a.player, pages("甲"));
-                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow(), edited, "An unchanged book changes nothing");
-                    // Two administrators open the book at once; each saves only what they changed.
-                    op(f, f.b, PermissionLevel.OWNERS);
-                    workshop(f).openedPublishBook(f.a.player);
-                    workshop(f).openedPublishBook(f.b.player);
-                    workshop(f).editPublishBook(f.a.player, pages("甲\n乙"));
-                    workshop(f).editPublishBook(f.b.player, pages("甲", PublishBookText.DESCRIPTION_HEADER + "\nB 写的简介"));
-                    var both = workshop(f).draft("draft2").orElseThrow();
-                    test.assertValueEqual(both.authors(), List.of("甲", "乙"), "B changed only the description: A's credits stay");
-                    test.assertValueEqual(both.look().description(), "B 写的简介", "…and B's description is saved");
-                    workshop(f).editPublishBook(f.a.player, pages("甲\n乙"));
-                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().look().description(), "B 写的简介",
-                            "A closing their book again, its description untouched, keeps B's");
-                    deop(f, f.b);
+                    var joined = workshop(f).draft("draft2").orElseThrow();
+                    test.assertValueEqual(joined.credits(), DraftCredits.FOLLOW, "Nobody edited the credits: they still follow");
+                    test.assertValueEqual(joined.credited().names(), List.of(f.a.profile.name(), f.b.profile.name()), "…so B, who joined, is credited");
+                    // A refused change keeps them following; a real one makes them the editor's.
+                    test.assertTrue(workshop(f).editCredits(f.a.player, "draft2", c -> CreditsEdit.add(c, "", "", true)).isPresent(), "Nobody typed is refused");
+                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().credits(), DraftCredits.FOLLOW, "…and leaves the credits following");
+                    var b = joined.credited().coauthors().getFirst();
+                    test.assertTrue(workshop(f).editCredits(f.a.player, "draft2", c -> CreditsEdit.remove(c, b)).isEmpty(), "A strikes B out");
+                    test.assertTrue(workshop(f).editCredits(f.a.player, "draft2", c -> CreditsEdit.add(c, "甲", "", true)).isEmpty(), "…and credits 甲");
+                    test.assertValueEqual(workshop(f).draft("draft2").orElseThrow().credited().names(), List.of(f.a.profile.name(), "甲"), "The credits are the editor's now");
+                    test.assertValueEqual(workshop(f).editCredits(f.a.player, "draft2", c -> CreditsEdit.remove(c, b)).orElse(""), CreditsEdit.GONE,
+                            "Somebody already struck out cannot be struck out again");
                     workshop(f).leave(f.a.player, null);
                     workshop(f).leave(f.b.player, null);
                 })
@@ -107,22 +99,27 @@ final class WorkshopPublishBookSteps {
                     enter(test, f, "draft2");
                     var problems = workshop(f).checkNow("draft2").orElseThrow();
                     test.assertTrue(problems.stream().anyMatch(p -> p.severity() == Severity.ERROR), "The blank draft cannot be published: " + problems);
-                    var name = workshop(f).draft("draft2").orElseThrow().name();
-                    // Signing with problems left is refused, but what the book says is kept.
-                    var refusal = workshop(f).signPublishBook(f.a.player, "别的名字", pages("甲\n乙", "【简介】写给装这个大厅的人看\n空白的简介"));
-                    test.assertTrue(refusal.filter(r -> r.contains("挡着发布")).isPresent(), "Signing with blocking problems is refused: " + refusal);
-                    var draft = workshop(f).draft("draft2").orElseThrow();
-                    test.assertValueEqual(draft.authors(), List.of("甲", "乙"), "…the credits are saved");
-                    test.assertValueEqual(draft.look().description(), "空白的简介", "…and so is the description");
-                    test.assertValueEqual(draft.name(), name, "…but the title renames nothing");
+                    var refusal = workshop(f).publishHere(f.a.player);
+                    test.assertTrue(refusal.filter(r -> r.contains("挡着发布")).isPresent(), "Publishing with blocking problems is refused: " + refusal);
                     test.assertTrue(workshop(f).publishState("draft2").isEmpty(), "…and nothing is published");
                 })
-                .thenIdle(2)
+                .thenIdle(10)
                 .thenExecute(() -> {
-                    // With problems left even an administrator holds the checklist.
+                    // With problems left the checklist names them, and not even an administrator's publish book or info page publishes.
+                    var checklist = f.a.player.getInventory().getItem(Toolkit.CHECKLIST_SLOT);
+                    test.assertTrue(checklist.is(Items.WRITTEN_BOOK) && checklist.getHoverName().getString().contains("挡着发布"),
+                            "The checklist lists the problems while they block publishing: " + checklist.getHoverName().getString());
                     var book = book(f.a);
-                    test.assertTrue(book.is(Items.WRITTEN_BOOK) && book.getHoverName().getString().contains("挡着发布"),
-                            "An administrator's book lists the problems while they block publishing: " + book.getHoverName().getString());
+                    test.assertTrue(book.is(Items.WRITTEN_BOOK) && book.getHoverName().getString().contains("验收还没通过"),
+                            "An administrator's publish book waits for the checklist: " + book.getHoverName().getString());
+                    InfoDialogs.use(f.a.player, Toolkit.PUBLISH_SLOT);
+                    test.assertTrue(InfoDialogs.showing(f.a).isEmpty(), "…and opens no dialog");
+                    InfoDialogs.use(f.a.player, Toolkit.TOOLBOX_SLOT);
+                    f.a.player.containerMenu.clicked(WorkshopGameTest.labels(f.a.player).indexOf("大厅信息"), 0, net.minecraft.world.inventory.ContainerInput.PICKUP, f.a.player);
+                    var page = InfoDialogs.page(f.a);
+                    test.assertTrue(page.contains("验收清单还有问题挡着发布") && !page.contains("发布…") && page.contains("修改署名"),
+                            "…though the credits are theirs to change: " + page);
+                    InfoDialogs.press(test, f.a, "不保存，关闭", Map.of());
                     workshop(f).leave(f.a.player, null);
                 })
                 .thenWaitUntil(() -> f.await(!PlayerProfiles.building(f.a.player) && PlayerProfiles.canMoveInLobby(f.a.player), "A is back in camp"))
@@ -138,101 +135,114 @@ final class WorkshopPublishBookSteps {
                 .thenIdle(2)
                 .thenExecute(() -> {
                     s.name = workshop(f).draft("draft1").orElseThrow().name();
-                    var draft = workshop(f).draft("draft1").orElseThrow();
-                    // Nothing blocks publishing: an administrator holds the book and quill that signs it.
+                    // Nothing blocks publishing: an administrator holds the publish book, which only looks like a book and quill.
                     var book = book(f.a);
-                    test.assertTrue(book.is(Items.WRITABLE_BOOK), "An administrator holds a book and quill once nothing blocks publishing: " + book);
-                    var pages = pages(book);
-                    test.assertTrue(pages.size() >= 3 && pages.getFirst().contains(s.name), "Page 1 explains, naming the lobby: " + pages);
-                    test.assertTrue(PublishBookText.fits(pages.getFirst()), "…on one page the client shows whole: " + pages.getFirst());
-                    test.assertValueEqual(pages.subList(1, pages.size()), PublishBookText.pages("", draft.authors(), draft.look().description()).subList(1, pages.size()),
-                            "Then the credits and the description");
-                    var read = PublishBookText.parse(pages);
-                    test.assertValueEqual(read.authors(), draft.authors(), "…reading back as the draft's credits");
-                    // Either may be null (no description yet), which assertValueEqual cannot compare.
-                    test.assertTrue(java.util.Objects.equals(read.description(), draft.look().description()),
-                            "…and description: " + read.description() + " / " + draft.look().description());
+                    test.assertTrue(book.is(Items.WRITTEN_BOOK) && Toolkit.kind(book).filter("publish"::equals).isPresent()
+                                    && book.getHoverName().getString().startsWith("发布书：" + s.name), "An administrator holds the publish book: " + book);
+                    test.assertTrue(java.util.Objects.equals(book.get(DataComponents.ITEM_MODEL), Items.WRITABLE_BOOK.components().get(DataComponents.ITEM_MODEL)),
+                            "…looking like a book and quill");
+                    test.assertTrue(book.get(DataComponents.WRITABLE_BOOK_CONTENT) == null && book.get(DataComponents.WRITTEN_BOOK_CONTENT) == null,
+                            "…with nothing the client would open as a book by itself");
                     // A builder who is no administrator is asked to find one.
                     var refusal = workshop(f).enter(f.b.player, "draft1");
                     test.assertTrue(refusal.isEmpty(), "B enters draft1: " + refusal.orElse(""));
                     f.b.acknowledge();
-                    // Closing the book sends vanilla's packet: page 2 and 3 are saved, page 1 is not read.
-                    s.signedAuthors = f.a.profile.name() + "\n外援";
-                    f.a.player.connection.handleEditBook(new ServerboundEditBookPacket(Toolkit.CHECKLIST_SLOT,
-                            List.of("改掉的说明页", PublishBookText.AUTHORS_HEADER + "\n" + s.signedAuthors, PublishBookText.DESCRIPTION_HEADER + "\n书里写的简介"),
-                            Optional.empty()));
                 })
-                .thenWaitUntil(() -> f.await("书里写的简介".equals(workshop(f).draft("draft1").orElseThrow().look().description()), "The closed book is saved"))
                 .thenIdle(2)
                 .thenExecute(() -> {
-                    var draft = workshop(f).draft("draft1").orElseThrow();
-                    test.assertValueEqual(draft.authors(), List.of(f.a.profile.name(), "外援"), "The closed book's credits are saved");
-                    var book = book(f.a);
-                    test.assertTrue(book.is(Items.WRITABLE_BOOK) && Toolkit.kind(book).filter("checklist"::equals).isPresent(), "…and the slot keeps the tool: " + book);
-                    test.assertValueEqual(PublishBookText.parse(pages(book)).authors(), draft.authors(), "…rewritten from the draft");
-                    test.assertFalse(pages(book).getFirst().contains("改掉的说明页"), "…its explanation page the server's own");
                     var other = book(f.b);
-                    test.assertTrue(other.is(Items.WRITTEN_BOOK) && other.getHoverName().getString().equals("验收清单：可以发布"),
+                    test.assertTrue(other.is(Items.WRITTEN_BOOK) && other.getHoverName().getString().equals("发布书：可以发布"),
                             "A builder who is no administrator holds a written book saying it can be published: " + other.getHoverName().getString());
-                    test.assertTrue(lore(other).contains("请工坊管理员签名发布"), "…asking an administrator to sign: " + lore(other));
+                    test.assertTrue(lore(other).contains("请工坊管理员发布"), "…asking an administrator to publish: " + lore(other));
+                    InfoDialogs.use(f.b.player, Toolkit.PUBLISH_SLOT);
+                    test.assertTrue(InfoDialogs.showing(f.b).isEmpty(), "…and their book opens no dialog");
                     workshop(f).leave(f.b.player, null);
-                    // Signing sends the title with the pages: publishing starts under the name as it is.
-                    f.a.player.connection.handleEditBook(new ServerboundEditBookPacket(Toolkit.CHECKLIST_SLOT,
-                            List.of("说明页", PublishBookText.AUTHORS_HEADER + "\n" + s.signedAuthors, "签名发布的简介"), Optional.of(s.name)));
-                })
-                .thenWaitUntil(() -> f.await("签名发布的简介".equals(workshop(f).draft("draft1").orElseThrow().look().description()), "The signature reaches the workshop"))
-                .thenIdle(1)
-                .thenExecute(() -> {
-                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().name(), s.name, "Signing the same name keeps it");
+                    // Right-clicking the publish book opens the info page with its publish button.
+                    InfoDialogs.use(f.a.player, Toolkit.PUBLISH_SLOT);
+                    var page = InfoDialogs.page(f.a);
+                    test.assertTrue(page.startsWith("大厅信息") && page.contains("发布为 ") && page.contains("发布…") && page.contains(f.a.profile.name()),
+                            "The publish book opens the info page, naming the file and the credits: " + page);
+                    test.assertValueEqual(InfoDialogs.box(f.a, "name"), s.name, "…the name in its box");
+                    // Leaving for the credits saves the page first.
+                    InfoDialogs.press(test, f.a, "修改署名", Map.of("description", "  对话框里写的简介\n第二行  "));
+                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look().description(), "对话框里写的简介\n第二行", "The description is saved, stripped");
+                    page = InfoDialogs.page(f.a);
+                    test.assertTrue(page.startsWith("署名名单") && page.contains("作者 · " + f.a.profile.name()) && page.contains("＋ 添加一位"), "The credits, a button a person: " + page);
+                    // A person is a nickname and a player name, typed apart.
+                    InfoDialogs.press(test, f.a, "＋ 添加一位", Map.of());
+                    test.assertTrue(InfoDialogs.page(f.a).startsWith("添加署名"), "The page for a new person: " + InfoDialogs.page(f.a));
+                    InfoDialogs.press(test, f.a, "保存", Map.of("nickname", "坏名字", "account", "有 空格"));
+                    page = InfoDialogs.page(f.a);
+                    test.assertTrue(page.startsWith("添加署名") && page.contains("游戏 ID 最多 16 个字符"), "A player name that cannot be one is refused on the page: " + page);
+                    test.assertValueEqual(InfoDialogs.box(f.a, "nickname"), "坏名字", "…which keeps what was typed");
+                    InfoDialogs.press(test, f.a, "保存", Map.of("nickname", "外援", "account", ""));
+                    page = InfoDialogs.page(f.a);
+                    test.assertTrue(page.startsWith("署名名单") && page.contains("共同作者 · 外援"), "A new person is a co-author unless chosen otherwise: " + page);
+                    InfoDialogs.press(test, f.a, "＋ 添加一位", Map.of());
+                    InfoDialogs.press(test, f.a, "保存", Map.of("nickname", "三葉Leaves", "account", "3Leaves", "role", "author"));
+                    var credits = workshop(f).draft("draft1").orElseThrow().credited();
+                    test.assertValueEqual(credits.names(), List.of(f.a.profile.name(), "三葉Leaves", f.b.profile.name(), "外援"), "An author goes after the authors, before B who entered and the co-author added");
+                    test.assertValueEqual(credits.authors().getLast().account(), "3Leaves", "…with the player name kept beside the nickname");
+                    // The person's own page: changed, moved forward, struck out.
+                    InfoDialogs.press(test, f.a, "作者 · 三葉Leaves @3Leaves", Map.of());
+                    test.assertTrue(InfoDialogs.page(f.a).startsWith("修改署名"), "A person's button opens their page: " + InfoDialogs.page(f.a));
+                    test.assertValueEqual(InfoDialogs.box(f.a, "account"), "3Leaves", "…with their player name in its box");
+                    InfoDialogs.press(test, f.a, "往前挪一位", Map.of());
+                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().credited().names(), List.of("三葉Leaves", f.a.profile.name(), f.b.profile.name(), "外援"), "Moved one place forward");
+                    InfoDialogs.press(test, f.a, "作者 · 三葉Leaves @3Leaves", Map.of());
+                    InfoDialogs.press(test, f.a, "移除这位", Map.of());
+                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().credited().names(), List.of(f.a.profile.name(), f.b.profile.name(), "外援"), "Struck out");
+                    InfoDialogs.press(test, f.a, "返回", Map.of());
+                    page = InfoDialogs.page(f.a);
+                    test.assertTrue(page.startsWith("大厅信息") && page.contains("外援"), "Back on the info page, with the credits as edited: " + page);
+                    // Publishing asks once more, showing what the pack will say about itself.
+                    InfoDialogs.press(test, f.a, "发布…", Map.of());
+                    page = InfoDialogs.page(f.a);
+                    test.assertTrue(page.startsWith("确认发布") && page.contains(s.name) && page.contains("外援") && page.contains("对话框里写的简介"), "The confirmation: " + page);
+                    test.assertTrue(workshop(f).publishState("draft1").filter(state -> !state.startsWith("DONE") && !state.startsWith("FAILED")).isEmpty(),
+                            "…before which nothing is published: " + workshop(f).publishState("draft1"));
+                    InfoDialogs.press(test, f.a, "确认发布", Map.of());
+                    test.assertTrue(InfoDialogs.showing(f.a).isEmpty(), "Confirming closes the dialog");
                     test.assertTrue(workshop(f).publishState("draft1").filter(state -> !state.startsWith("DONE") && !state.startsWith("FAILED")).isPresent(),
-                            "The signature publishes: " + workshop(f).publishState("draft1"));
-                    var book = book(f.a);
-                    test.assertTrue(Toolkit.kind(book).filter("checklist"::equals).isPresent() && book.is(Items.WRITTEN_BOOK)
-                                    && book.getHoverName().getString().startsWith("发布中") && book.get(DataComponents.WRITTEN_BOOK_CONTENT) == null,
-                            "The signed book is no plain written book but the tool showing the progress: " + book.getHoverName().getString());
-                    test.assertTrue(workshop(f).signPublishBook(f.a.player, s.name, pages("外援")).filter(r -> r.contains("正在发布")).isPresent(),
-                            "Signing again while it runs is refused");
-                    test.assertTrue(workshop(f).signPublishBook(f.a.player, "不该用的名字", pages("外援")).filter(r -> r.contains("正在发布")).isPresent(),
-                            "Signing another title while it runs is refused");
-                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().name(), s.name, "…and renames nothing");
-                    // The book's edits while it runs are kept for the next publish, not this one.
-                    workshop(f).editPublishBook(f.a.player, pages(f.a.profile.name() + "\n外援", "下次的简介"));
-                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().look().description(), "下次的简介", "Edits are saved while publishing");
+                            "…and publishes: " + workshop(f).publishState("draft1"));
                 })
-                .thenWaitUntil(() -> f.await(done(f), "The signed draft is published"))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    var book = book(f.a);
+                    test.assertTrue(Toolkit.kind(book).filter("publish"::equals).isPresent() && book.is(Items.WRITTEN_BOOK)
+                                    && book.getHoverName().getString().startsWith("发布中"), "While it publishes the book shows the progress: " + book.getHoverName().getString());
+                    test.assertTrue(workshop(f).publishHere(f.a.player).filter(r -> r.contains("正在发布")).isPresent(), "Publishing again while it runs is refused");
+                    // The info is saved while it runs, for the next publish, not this one.
+                    test.assertTrue(workshop(f).editInfo(f.a.player, "draft1", new Workshop.InfoEdit(null, null, "下次的简介")).isEmpty(), "Edits are saved while publishing");
+                })
+                .thenWaitUntil(() -> f.await(done(f), "The draft is published"))
                 .thenExecute(() -> {
                     test.assertTrue(workshop(f).publishState("draft1").orElse("").startsWith("DONE"), "Published: " + workshop(f).publishState("draft1"));
                     var contents = read(workshop(f).publishedFile("draft1").orElseThrow());
-                    test.assertValueEqual(contents.manifest().name(), s.name, "The pack is named as signed");
-                    test.assertValueEqual(contents.manifest().authors(), List.of(f.a.profile.name(), "外援"), "The pack credits the book's names");
-                    test.assertValueEqual(contents.manifest().look().description(), "签名发布的简介", "…and carries the description it was signed with");
-                    test.assertValueEqual(contents.manifest().look().icon(), "minecraft:cherry_sapling", "…beside the icon set on the draft's page");
-                    s.signed = workshop(f).publishedFile("draft1").orElseThrow();
-                    // Signing another title renames the draft and the pack.
-                    var refusal = workshop(f).signPublishBook(f.a.player, "签名营地", pages(f.a.profile.name(), "下次的简介"));
-                    test.assertTrue(refusal.isEmpty(), "Signing another title publishes: " + refusal.orElse(""));
-                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().name(), "签名营地", "The title renames the draft");
+                    test.assertValueEqual(contents.manifest().name(), s.name, "The pack is named as the draft");
+                    test.assertValueEqual(contents.manifest().credits().names(), List.of(f.a.profile.name(), f.b.profile.name(), "外援"), "The pack credits who the dialog named");
+                    test.assertValueEqual(contents.manifest().look().description(), "对话框里写的简介\n第二行", "…and carries the description it was published with");
+                    test.assertValueEqual(contents.manifest().look().icon(), "minecraft:cherry_sapling", "…beside the icon picked earlier");
+                    s.published = workshop(f).publishedFile("draft1").orElseThrow();
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    // A name typed on the way to publishing renames the draft and the pack.
+                    InfoDialogs.use(f.a.player, Toolkit.PUBLISH_SLOT);
+                    test.assertValueEqual(InfoDialogs.box(f.a, "description"), "下次的简介", "The book opens the info page again, with the description saved meanwhile");
+                    InfoDialogs.press(test, f.a, "发布…", Map.of("name", "对话框营地"));
+                    test.assertValueEqual(workshop(f).draft("draft1").orElseThrow().name(), "对话框营地", "The name is saved on the way to the confirmation");
+                    test.assertTrue(InfoDialogs.page(f.a).contains("对话框营地"), "…which shows it: " + InfoDialogs.page(f.a));
+                    InfoDialogs.press(test, f.a, "确认发布", Map.of());
                 })
                 .thenWaitUntil(() -> f.await(done(f), "The renamed draft is published"))
                 .thenExecute(() -> {
                     test.assertTrue(workshop(f).publishState("draft1").orElse("").startsWith("DONE"), "Published: " + workshop(f).publishState("draft1"));
                     var file = workshop(f).publishedFile("draft1").orElseThrow();
-                    test.assertTrue(!file.equals(s.signed), "A new version is written");
+                    test.assertTrue(!file.equals(s.published), "A new version is written");
                     var contents = read(file);
-                    test.assertValueEqual(contents.manifest().name(), "签名营地", "The pack carries the signed name");
+                    test.assertValueEqual(contents.manifest().name(), "对话框营地", "The pack carries the new name");
                     test.assertValueEqual(contents.manifest().look().description(), "下次的简介", "…and the description edited meanwhile");
-                    // Any other book and quill stays vanilla: signing it makes a written book.
-                    var plain = new ItemStack(Items.WRITABLE_BOOK);
-                    plain.set(DataComponents.WRITABLE_BOOK_CONTENT, new WritableBookContent(List.of(Filterable.passThrough("普通的一页"))));
-                    f.a.player.getInventory().setItem(0, plain);
-                    f.a.player.connection.handleEditBook(new ServerboundEditBookPacket(0, List.of("普通的一页"), Optional.of("普通书")));
-                })
-                .thenWaitUntil(() -> f.await(f.a.player.getInventory().getItem(0).is(Items.WRITTEN_BOOK), "A plain book and quill is signed"))
-                .thenExecute(() -> {
-                    var content = f.a.player.getInventory().getItem(0).get(DataComponents.WRITTEN_BOOK_CONTENT);
-                    test.assertTrue(content != null && content.title().raw().equals("普通书") && Toolkit.kind(f.a.player.getInventory().getItem(0)).isEmpty(),
-                            "Vanilla signs a plain book as before: " + content);
-                    f.a.player.getInventory().setItem(0, ItemStack.EMPTY);
                     force(f, false);
                     workshop(f).leave(f.a.player, null);
                     op(f, f.a, PermissionLevel.GAMEMASTERS);
@@ -241,24 +251,10 @@ final class WorkshopPublishBookSteps {
     }
 
     /** What {@code peer} carries in the publish book's slot. */
-    private static ItemStack book(HumanEntryGameTest.Fixture.Peer peer) { return peer.player.getInventory().getItem(Toolkit.CHECKLIST_SLOT); }
-
-    private static List<String> pages(ItemStack book) {
-        var content = book.get(DataComponents.WRITABLE_BOOK_CONTENT);
-        return content == null ? List.of() : content.getPages(false).toList();
-    }
+    private static ItemStack book(HumanEntryGameTest.Fixture.Peer peer) { return peer.player.getInventory().getItem(Toolkit.PUBLISH_SLOT); }
 
     private static List<String> lore(ItemStack stack) {
         return stack.getOrDefault(DataComponents.LORE, net.minecraft.world.item.component.ItemLore.EMPTY).lines().stream().map(c -> c.getString()).toList();
-    }
-
-    /** The pages as the book carries them: page 1 the server's explanation, page 2 the credits, then the description. */
-    private static List<String> pages(String authors, String... description) {
-        var pages = new java.util.ArrayList<String>();
-        pages.add("说明页");
-        pages.add(PublishBookText.AUTHORS_HEADER + "\n" + authors);
-        pages.addAll(List.of(description));
-        return pages;
     }
 
     private static boolean done(HumanEntryGameTest.Fixture f) {

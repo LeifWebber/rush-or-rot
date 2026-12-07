@@ -285,7 +285,7 @@ class RoundEngineTest {
         assertThrows(IllegalStateException.class, () -> engine.proposeCelebrationComplete(UUID.randomUUID()));
         apply(engine, engine.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.FAILED, null, "failed")));
         assertThrows(IllegalStateException.class, () -> engine.proposeCelebrationComplete(UUID.randomUUID()));
-        assertEquals(30_000, engine.view().remainingPhaseMillis());
+        assertEquals(engine.view().rules().failureDisplayMillis(), engine.view().remainingPhaseMillis());
     }
 
     @Test void legacyFailedCelebrationRestoresAsFailureDisplayWithoutResettingItsTimer() {

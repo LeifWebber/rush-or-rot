@@ -27,7 +27,8 @@ class LobbyPlanTest {
             zone(ALTAR_PAD, new Zone.Floor(Set.of(new Cell(20, 64, -15), new Cell(21, 64, -15))));
             point(LANDING_CENTRAL, 0.5, 65, 0.5);
             point(LANDING_MONSTER, 20.5, 65, 10.5);
-            for (int i = 0; i < 12; i++) point(DISPLAY_SLOT, 15.5 + i % 4 * 3, 65, 20.5 + i / 4 * 3);
+            // Three rows of four inside the courtyard, where a monster can click them.
+            for (int i = 0; i < 12; i++) point(DISPLAY_SLOT, 15.5 + i % 4 * 3, 65, 5.5 + i / 4 * 3);
             for (var f : List.of(RULES, HISTORY, PAGE_PREV, PAGE_NEXT)) block(f, -10 - triggers.size(), "minecraft:lectern");
             block(VAULT, 27, "minecraft:vault");
             block(OMINOUS_VAULT, 29, "minecraft:vault");
@@ -230,9 +231,47 @@ class LobbyPlanTest {
         var draft = new Draft();
         draft.point(LANDING_MONSTER, 0.5, 64, -16.5);
         draft.point(DISPLAY_SLOT, 20.5, 65, -14.5);
-        var problems = draft.problems();
+        // Both are far from the courtyard too, which has its own test.
+        var problems = draft.problems().stream().filter(p -> p.kind() != ProblemKind.OUT_OF_COURTYARD).toList();
         assertEquals(List.of(ProblemKind.ZONE, ProblemKind.ZONE), kinds(problems));
         assertEquals(List.of(LANDING_MONSTER, DISPLAY_SLOT), problems.stream().map(Problem::function).toList());
+    }
+    /** Design 工坊标记说明 4: monsters hunt from the courtyard, so its display slots and landings belong in or by it. */
+    @Test void displaySlotsAndMonsterLandingsBelongToTheCourtyard() {
+        // The courtyard spans x 15..25, z 5..15 from y 64; a slot three blocks out is still clicked from inside.
+        var near = new Draft();
+        near.point(DISPLAY_SLOT, 20.5, 65, 18.5);
+        near.point(DISPLAY_SLOT, 27.5, 65, 10.5);
+        assertEquals(List.of(), near.problems());
+
+        var far = new Draft();
+        far.point(DISPLAY_SLOT, 20.5, 65, 19.5);
+        far.point(DISPLAY_SLOT, 40.5, 65, 10.5);
+        far.point(DISPLAY_SLOT, 20.5, 70, 10.5);
+        far.point(LANDING_MONSTER, 40.5, 65, 0.5);
+        var problems = far.problems();
+        assertEquals(List.of(ProblemKind.OUT_OF_COURTYARD, ProblemKind.OUT_OF_COURTYARD), kinds(problems));
+        var slots = problems.getFirst();
+        assertEquals(Severity.ERROR, slots.severity());
+        assertEquals(DISPLAY_SLOT, slots.function());
+        assertEquals(new Cell(40, 65, 10), slots.where(), "The first in display order");
+        assertTrue(slots.message().startsWith("有 3 个【追猎目标展位】离【怪物庭院】超过 3 格"), slots.message());
+        var landing = problems.get(1);
+        assertEquals(Severity.WARNING, landing.severity());
+        assertEquals(LANDING_MONSTER, landing.function());
+        assertEquals(new Cell(40, 65, 0), landing.where());
+        assertEquals("【庭院落点】不在庭院里", PublishBlockers.label(landing));
+        assertEquals("【追猎目标展位】离庭院太远", PublishBlockers.label(slots));
+    }
+    @Test void aFloorCourtyardReachesTheSlotsBesideIt() {
+        var draft = new Draft();
+        var floor = new HashSet<Cell>();
+        for (int x = 15; x <= 25; x++) for (int z = 5; z <= 15; z++) floor.add(new Cell(x, 64, z));
+        draft.zones.put(COURTYARD, new ArrayList<>(List.of(new Zone.Floor(floor))));
+        draft.point(DISPLAY_SLOT, 20.5, 66, 18.5);
+        assertEquals(List.of(), draft.problems(), "A slot one block up on a plinth beside the floor");
+        draft.point(DISPLAY_SLOT, 20.5, 68, 10.5);
+        assertEquals(List.of(ProblemKind.OUT_OF_COURTYARD), kinds(draft.problems()), "A slot on a balcony above the floor");
     }
     @Test void boundsSizeAndContent() {
         var draft = new Draft();
@@ -250,6 +289,11 @@ class LobbyPlanTest {
         var problems = draft.problems();
         assertEquals(List.of(ProblemKind.CAPACITY), kinds(problems));
         assertEquals(Severity.WARNING, problems.getFirst().severity());
+    }
+    @Test void sixDisplaySlotsAreEnough() {
+        var draft = new Draft();
+        draft.points.put(DISPLAY_SLOT, new ArrayList<>(draft.points.get(DISPLAY_SLOT).subList(0, 6)));
+        assertEquals(List.of(), kinds(draft.problems()));
     }
 
     /** Design 4.6: a rank two stands share blocks publishing at the second; one no stand can reach only warns. */

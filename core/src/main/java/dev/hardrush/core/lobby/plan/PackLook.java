@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  */
 public record PackLook(String icon, boolean glint, String description) {
     public static final PackLook NONE = new PackLook(null, false, null);
-    /** In code points. Written in the publish book, at most 1000 characters. */
+    /** In code points. */
     public static final int MAX_DESCRIPTION = 1000;
     public static final Pattern ICON = Pattern.compile("[a-z0-9_.-]{1,64}:[a-z0-9_./-]{1,128}");
 

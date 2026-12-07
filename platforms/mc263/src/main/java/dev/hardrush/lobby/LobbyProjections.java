@@ -282,6 +282,19 @@ public final class LobbyProjections {
         return Optional.of(new View(page.generation, page.page, page.pages,
                 page.models.values().stream().map(Model::selection).sorted(Comparator.comparingInt(Selection::entityId)).toList()));
     }
+    /**
+     * Where the models on {@code observer}'s page stand that show somebody: not an empty or closed slot, nor a human who
+     * just fell. The way to the wall of quarries leads to one of these (docs/plan/营地去处引导.md 3).
+     */
+    public List<Vec3> occupied(ServerPlayer observer) {
+        router.requireThread();
+        var page = current(observer);
+        if (page == null) return List.of();
+        return page.models.values().stream().filter(m -> switch (m.target.state) {
+            case EMPTY, CLOSED, DEAD -> false;
+            case AVAILABLE, AWAY, RESTORING, SHELTERED -> true;
+        }).map(m -> m.entity.position()).toList();
+    }
     /** Whether the selected model is a late entrant's sheltered first life. */
     public boolean sheltered(ServerPlayer observer, Selection selected) {
         var page = current(observer);

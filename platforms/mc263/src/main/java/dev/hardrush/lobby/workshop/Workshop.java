@@ -1,8 +1,9 @@
 package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.HardRushProperties;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import dev.hardrush.core.lobby.workshop.DraftCredits;
-import dev.hardrush.core.lobby.workshop.PublishBookText;
+import dev.hardrush.core.lobby.workshop.CreditsEdit;
 import dev.hardrush.dialog.DialogClicks;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.pack.BundledPacks;
@@ -13,6 +14,7 @@ import dev.hardrush.notice.Notices;
 import dev.hardrush.notice.StatusBars;
 import dev.hardrush.permission.HardRushPermissions;
 import dev.hardrush.player.PlayerProfiles;
+import dev.hardrush.player.ProfileLookup;
 import dev.hardrush.world.LobbyDimension;
 import dev.hardrush.world.LobbyWorld;
 import java.io.IOException;
@@ -23,7 +25,6 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -113,14 +114,13 @@ public final class Workshop {
     private final ImportFolder importFolder;
     private final WorkshopChecks checks = new WorkshopChecks();
     private final MarkerView view = new MarkerView();
+    private final MarkerPreview markerPreview = new MarkerPreview();
     private final Map<String, PublishJob> publishes = new HashMap<>();
     /** Building files being pasted into a draft, and who asked. */
     private final Map<String, DraftImport> pastes = new HashMap<>();
     private final Map<String, UUID> pasters = new HashMap<>();
     /** Builders without their toolbox or checklist, and for how many ticks. */
     private final Map<Toolkit.Missing, Integer> missingTools = new HashMap<>();
-    /** What each workshop administrator's publish book showed when they last opened it ({@link #openedPublishBook}). */
-    private final Map<UUID, BookOpening> bookOpenings = new HashMap<>();
 
     private Workshop(MinecraftServer server, PlayerProfiles profiles) {
         this.server = server;
@@ -288,7 +288,7 @@ public final class Workshop {
         // The pack the draft continues; a library pack's is read with it, in tickImports.
         String packId = null;
         int packVersion = 0;
-        List<String> packAuthors = List.of();
+        PackCredits packCredits = PackCredits.EMPTY;
         boolean newLobby = false;
         switch (seed) {
             case Seed.CurrentLobby current -> {
@@ -301,7 +301,7 @@ public final class Workshop {
                 if (!BundledPacks.ships(installed.pack().id())) {
                     packId = installed.pack().id();
                     packVersion = installed.pack().version();
-                    packAuthors = installed.pack().authors();
+                    packCredits = installed.pack().credits();
                     newLobby = current.newLobby();
                 }
                 loader = DraftImport.pack(LobbyInstall.Source.file(copy), HardRushProperties.lobbyMaxSize());
@@ -337,7 +337,7 @@ public final class Workshop {
         }
         var draft = Draft.create(id, name, source, HardRushProperties.lobbyMaxSize());
         // A library pack is only known once read: until then the draft carries the choice alone (tickImports).
-        draft = packId != null ? continuing(draft, packId, packVersion, packAuthors, newLobby) : draft.withNewLobby(newLobby);
+        draft = packId != null ? continuing(draft, packId, packVersion, packCredits, newLobby) : draft.withNewLobby(newLobby);
         drafts.put(id, draft);
         importers.put(id, actor.getUUID());
         persist(draft);
@@ -363,17 +363,19 @@ public final class Workshop {
         var level = openLevel(draft);
         if (level == null) return Optional.of("草稿正在保存，稍后再试");
         if (!profiles.startBuilding(player, level, entryPoint(draft))) return Optional.of("现在不能进入工坊");
-        Toolkit.give(player, checks.publishBook(this, id, player));
-        var updated = draft.withParticipant(player.getUUID(), player.getScoreboardName());
+        Toolkit.give(player, checks.book(this, id, player, HotbarBooks.Book.CHECKLIST), checks.book(this, id, player, HotbarBooks.Book.PUBLISH));
+        var updated = draft.withParticipant(player.getUUID(), player.getScoreboardName(), dev.hardrush.record.PlayerSkins.of(player));
         if (updated != draft) { drafts.put(id, updated); persist(updated); }
         LOGGER.info("{} 进入草稿 {}", player.getScoreboardName(), id);
         return Optional.empty();
     }
 
+    /** A player left the server: the dialog they had open answers nothing any more. */
+    public static void disconnected(ServerPlayer player) { LobbyInfoDialog.forget(player); }
+
     /** Sends a builder back to the lobby; {@code reason} is told to them when not null. */
     public void leave(ServerPlayer player, String reason) {
         missingTools.keySet().removeIf(key -> key.player().equals(player.getUUID()));
-        bookOpenings.remove(player.getUUID());
         if (!profiles.stopBuilding(player)) return;
         if (reason != null) Notices.personal(player, reason);
     }
@@ -389,22 +391,52 @@ public final class Workshop {
         return Optional.empty();
     }
 
+    /** What a builder saved on the lobby info page; a null field is one they left as it was shown. */
+    public record InfoEdit(String name, Boolean glint, String description) {}
+
     /**
-     * Renames a draft (builders); its next publish carries the new name as the pack name. A blank name keeps
-     * the old one. Returns why it cannot.
+     * Saves a draft's name, icon shimmer and description (builders): what its next publish carries as the pack's.
+     * A blank name keeps the old one. Everything is saved or, when a field cannot be kept, nothing is: returns why.
      */
-    public Optional<String> rename(ServerPlayer actor, String id, String name) {
+    public Optional<String> editInfo(ServerPlayer actor, String id, InfoEdit edit) {
         if (!HardRushPermissions.isWorkshopBuilder(actor)) return Optional.of(NEEDS_BUILDER);
         var draft = drafts.get(id);
         if (draft == null) return Optional.of("草稿不存在了");
-        var stripped = name.strip();
-        if (stripped.isEmpty() || stripped.equals(draft.name())) return Optional.empty();
-        Draft updated;
-        try { updated = draft.withName(stripped); }
-        catch (IllegalArgumentException invalid) { return Optional.of(invalid.getMessage()); }
+        Draft updated = draft;
+        try {
+            if (edit.name() != null && !edit.name().isBlank()) updated = updated.withName(edit.name().strip());
+            var look = updated.look();
+            if (edit.glint() != null) look = look.withGlint(edit.glint());
+            if (edit.description() != null) look = look.withDescription(edit.description());
+            updated = updated.withLook(look);
+        } catch (IllegalArgumentException invalid) { return Optional.of(invalid.getMessage()); }
+        if (updated.equals(draft)) return Optional.empty();
         drafts.put(id, updated);
         persist(updated);
-        LOGGER.info("{} 把草稿 {} 从「{}」改名为「{}」", actor.getScoreboardName(), id, draft.name(), stripped);
+        if (!updated.name().equals(draft.name()))
+            LOGGER.info("{} 把草稿 {} 从「{}」改名为「{}」", actor.getScoreboardName(), id, draft.name(), updated.name());
+        else LOGGER.info("{} 修改了草稿 {} 的大厅信息", actor.getScoreboardName(), id);
+        return Optional.empty();
+    }
+
+    /**
+     * Changes who a draft credits (workshop administrators): {@code change} is applied to the credits as they are now
+     * ({@link CreditsEdit}), so two administrators editing at once never undo each other; whoever it names that took
+     * part in the draft is found right away ({@link DraftCredits#matchParticipants}). Returns why it cannot.
+     */
+    public Optional<String> editCredits(ServerPlayer actor, String id, java.util.function.Function<PackCredits, CreditsEdit.Outcome> change) {
+        if (!HardRushPermissions.isWorkshopAdmin(actor)) return Optional.of(NEEDS_ADMIN);
+        var draft = drafts.get(id);
+        if (draft == null) return Optional.of("草稿不存在了");
+        var before = draft.credited();
+        var outcome = change.apply(before);
+        if (outcome.refused()) return Optional.of(outcome.refusal());
+        var credits = DraftCredits.distinct(DraftCredits.matchParticipants(outcome.credits(), draft.contributors()));
+        if (credits.equals(before)) return Optional.empty();
+        var updated = draft.withCredits(DraftCredits.edited(credits, participantIds(draft)));
+        drafts.put(id, updated);
+        persist(updated);
+        LOGGER.info("{} 修改了草稿 {} 的署名", actor.getScoreboardName(), id);
         return Optional.empty();
     }
 
@@ -413,11 +445,6 @@ public final class Workshop {
         if (item.isEmpty()) return Optional.empty();
         var icon = dev.hardrush.lobby.pack.PackIcons.id(item);
         return changeLook(actor, id, look -> look.withIcon(icon), "图标改为 " + icon);
-    }
-
-    /** Turns the shimmer of the draft's icon on or off. */
-    public Optional<String> toggleGlint(ServerPlayer actor, String id) {
-        return changeLook(actor, id, look -> look.withGlint(!look.glint()), "切换图标光效");
     }
 
     private Optional<String> changeLook(ServerPlayer actor, String id, java.util.function.UnaryOperator<dev.hardrush.core.lobby.plan.PackLook> change, String what) {
@@ -475,8 +502,9 @@ public final class Workshop {
     }
 
     /**
-     * Removes every loaded non-player entity inside the build range that installing would drop anyway (design 19.1):
-     * saves bring their animals and mobs. What {@link #keptByClearMobs} names stays. Returns how many went.
+     * Removes every loaded non-player entity inside the build range but the decorations (design 19.1): saves bring
+     * their animals and mobs, and dropped items and the like. Mobs go too, though a pack carries them: the button is for
+     * clearing them. What {@link #keptByClearMobs} names stays. Returns how many went.
      */
     public Optional<String> clearMobs(ServerPlayer player, java.util.function.IntConsumer removedCount) {
         var draft = buildingIn(player).orElse(null);
@@ -494,7 +522,7 @@ public final class Workshop {
         return Optional.empty();
     }
     /**
-     * What a draft keeps when its mobs are cleared: whatever a pack can carry ({@code TileSanitizer.PACKABLE_ENTITIES}),
+     * What a draft keeps when its mobs are cleared: the decorations a pack carries ({@code TileSanitizer.DECORATIONS}),
      * and leash knots besides (issue #168). A pack holds no knot, since vanilla never saves one ({@code EntityTypes.LEASH_KNOT}
      * is noSave), and installing ties a boat to its fence again from the boat's own {@code leash}. A draft's knot is
      * alive though: with it gone, the boat's next {@code Leashable.tickLeash} finds its holder removed and drops the
@@ -502,7 +530,7 @@ public final class Workshop {
      */
     private static boolean keptByClearMobs(net.minecraft.world.entity.Entity entity) {
         return entity.getType() == net.minecraft.world.entity.EntityTypes.LEASH_KNOT
-                || dev.hardrush.lobby.pack.TileSanitizer.PACKABLE_ENTITIES.contains(
+                || dev.hardrush.lobby.pack.TileSanitizer.DECORATIONS.contains(
                         net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString());
     }
     private static List<net.minecraft.world.entity.Entity> toList(Iterable<net.minecraft.world.entity.Entity> entities) {
@@ -551,13 +579,7 @@ public final class Workshop {
      * Starts publishing a draft as it is now (workshop administrators); returns why it cannot. The job stays, finished
      * or failed, until the next publish of the draft or its deletion: the draft page shows the last outcome.
      */
-    public Optional<String> publish(ServerPlayer actor, String id) { return publish(actor, id, null); }
-
-    /**
-     * Starts publishing a draft under {@code newName} (null or blank keeps its name), as {@link #publish(ServerPlayer, String)}.
-     * The draft is renamed only once nothing refuses the publish: a refused publish changes nothing.
-     */
-    public Optional<String> publish(ServerPlayer actor, String id, String newName) {
+    public Optional<String> publish(ServerPlayer actor, String id) {
         if (!HardRushPermissions.isWorkshopAdmin(actor)) return Optional.of(NEEDS_ADMIN);
         var draft = drafts.get(id);
         if (draft == null) return Optional.of("草稿不存在了");
@@ -565,92 +587,28 @@ public final class Workshop {
         var last = publishes.get(id);
         if (publishing(id)) return Optional.of("这个草稿正在发布");
         if (pastes.containsKey(id)) return Optional.of("草稿正在贴入建筑，完成后再发布");
-        var name = newName == null ? "" : newName.strip();
-        var named = draft;
-        if (!name.isEmpty() && !name.equals(draft.name())) {
-            try { named = draft.withName(name); }
-            catch (IllegalArgumentException invalid) { return Optional.of(invalid.getMessage()); }
-        }
         var level = openLevel(draft);
         if (level == null) return Optional.of("草稿正在保存，稍后再试");
-        if (named != draft) {
-            drafts.put(id, named);
-            persist(named);
-            LOGGER.info("{} 把草稿 {} 从「{}」改名为「{}」", actor.getScoreboardName(), id, draft.name(), name);
-        }
         if (last != null) StatusBars.hideEverywhere(server, last.bar);
-        publishes.put(id, new PublishJob(named, actor.getUUID(), level, HardRushProperties.lobbyMaxSize(), packs(), io));
+        publishes.put(id, new PublishJob(draft, actor.getUUID(), level, HardRushProperties.lobbyMaxSize(), packs(), io, ProfileLookup.of(server)));
         LOGGER.info("{} 开始发布草稿 {}", actor.getScoreboardName(), id);
         return Optional.empty();
-    }
-
-    /**
-     * What a publish book showed its holder when they opened it: the credits and description as an unchanged book
-     * reads back ({@link #shown}), and who had taken part in the draft then.
-     */
-    private record BookOpening(String draftId, List<String> authors, Set<UUID> participants, String description) {}
-
-    /**
-     * {@code player} right-clicked the publish book as a book and quill, so their client opens it now: what it shows
-     * is remembered until they open it again or leave the draft, for {@link #editPublishBook} to tell what they
-     * changed. Server thread.
-     */
-    public void openedPublishBook(ServerPlayer player) {
-        var draft = buildingIn(player).orElse(null);
-        if (draft == null || !HardRushPermissions.isWorkshopAdmin(player)) { bookOpenings.remove(player.getUUID()); return; }
-        var shown = shown(draft);
-        bookOpenings.put(player.getUUID(), new BookOpening(draft.id(), shown.authors(), Set.copyOf(participantIds(draft)), shown.description()));
-    }
-
-    /** The credits and description of {@code draft}'s publish book as reading it back unchanged gives them. */
-    private static PublishBookText.Parsed shown(Draft draft) {
-        return PublishBookText.parse(PublishBookText.pages("", draft.authors(), draft.look().description()));
     }
 
     private static List<UUID> participantIds(Draft draft) { return draft.participants().stream().map(Draft.Participant::id).toList(); }
 
     /**
-     * A workshop administrator closed the publish book of the draft they build in without signing: the credits and
-     * the description pages are read ({@link PublishBookText#parse}; page 1 is the server's own explanation), and only
-     * what the player changed since opening the book ({@link #openedPublishBook}) is saved, so two administrators
-     * editing at once do not undo each other, and credits edited from a book opened before somebody first joined still
-     * add them. Without a record of the opening, the draft as it is now is what was shown. Saved for the next publish
-     * even while one runs. Anybody else's book changes nothing. Server thread.
+     * A workshop administrator publishes the draft they build in from its publish book: only once the checklist has
+     * nothing left that blocks it. Returns why it does not start. Server thread.
      */
-    public void editPublishBook(ServerPlayer player, List<String> pages) {
+    public Optional<String> publishHere(ServerPlayer player) {
         var draft = buildingIn(player).orElse(null);
-        if (draft == null || !HardRushPermissions.isWorkshopAdmin(player)) return;
-        var parsed = PublishBookText.parse(pages);
-        var opening = bookOpenings.get(player.getUUID());
-        if (opening == null || !opening.draftId().equals(draft.id())) {
-            var shown = shown(draft);
-            opening = new BookOpening(draft.id(), shown.authors(), Set.copyOf(participantIds(draft)), shown.description());
-        }
-        var updated = draft;
-        if (!parsed.authors().equals(opening.authors())) updated = updated.withCredits(DraftCredits.edited(parsed.authors(), opening.participants()));
-        if (!Objects.equals(parsed.description(), opening.description())) updated = updated.withLook(updated.look().withDescription(parsed.description()));
-        if (!updated.equals(draft)) {
-            drafts.put(draft.id(), updated);
-            persist(updated);
-        }
-        if (!parsed.notes().isEmpty()) Notices.personal(player, "发布书已保存 · " + String.join("；", parsed.notes()));
-    }
-
-    /**
-     * A workshop administrator signed the publish book of the draft they build in: the pages are saved as by
-     * {@link #editPublishBook}, the title names the lobby ({@link PublishBookText#signedName}) and publishing starts.
-     * Returns why it does not; the caller tells the player. A refused signature keeps the pages but not the title.
-     * Server thread.
-     */
-    public Optional<String> signPublishBook(ServerPlayer player, String title, List<String> pages) {
-        editPublishBook(player, pages);
-        var draft = buildingIn(player).orElse(null);
-        if (draft == null) return Optional.of("只能在工坊里签名发布");
+        if (draft == null) return Optional.of("只能在工坊里发布");
         if (!HardRushPermissions.isWorkshopAdmin(player)) return Optional.of(NEEDS_ADMIN);
         var result = checks.result(draft.id()).orElse(null);
-        if (result == null) return Optional.of("还在检查，稍等再签名");
+        if (result == null) return Optional.of("还在检查，稍等再发布");
         if (!result.blocking().isEmpty()) return Optional.of("还有 " + result.blocking().size() + " 项问题挡着发布，先按验收清单处理");
-        return publish(player, draft.id(), PublishBookText.signedName(title, draft.name()));
+        return publish(player, draft.id());
     }
 
     /**
@@ -693,11 +651,11 @@ public final class Workshop {
 
     /**
      * {@code draft} continuing the pack {@code packId} at {@code version}: as its next version, crediting the pack's
-     * authors before the draft's builders, or as a new lobby built on it.
+     * authors and co-authors as they were, the draft's builders after them as co-authors, or as a new lobby built on it.
      */
-    private static Draft continuing(Draft draft, String packId, int version, List<String> authors, boolean newLobby) {
+    private static Draft continuing(Draft draft, String packId, int version, PackCredits credits, boolean newLobby) {
         var updated = draft.withPack(packId, version).withNewLobby(newLobby);
-        return newLobby ? updated : updated.withCredits(DraftCredits.seeded(authors));
+        return newLobby ? updated : updated.withCredits(DraftCredits.seeded(credits));
     }
 
     /** The light check found the draft's first central landing: builders arrive there from now on. */
@@ -744,6 +702,7 @@ public final class Workshop {
         WorkshopTable.tick(server);
         checks.tick(this, server.getTickCount());
         view.tick(this, server.getTickCount());
+        markerPreview.tick(this, server.getTickCount());
         tickDimensions();
     }
 
@@ -793,9 +752,10 @@ public final class Workshop {
             if (job.stage() == PublishJob.Stage.DONE) {
                 var published = job.published();
                 var file = published.file().getFileName().toString();
-                // The draft continues what it was just published as, a new lobby's id included.
+                // The draft continues what it was just published as, a new lobby's id included, and remembers whom the
+                // credits turned out to be, so the next publish need not look them up again.
                 draft(id).ifPresent(d -> {
-                    var updated = d.withPack(published.packId(), published.version());
+                    var updated = d.withPack(published.packId(), published.version()).withCredits(d.credits().withIdentities(job.credits()));
                     drafts.put(id, updated);
                     persist(updated);
                 });
@@ -804,6 +764,9 @@ public final class Workshop {
                     var message = Notices.format("草稿 " + Notices.key(name) + " 已发布为 " + Notices.key(file) + " ").copy().append(installLink(file));
                     if (!job.warnings().isEmpty())
                         message.append(Notices.format("\n提醒（不影响发布）：\n· " + String.join("\n· ", PublishJob.shown(job.warnings()))));
+                    var unfound = job.unfound();
+                    if (!unfound.isEmpty())
+                        message.append(Notices.format("\n这些署名没找到对应的玩家，会显示默认皮肤：" + String.join("、", unfound)));
                     publisher.sendSystemMessage(message);
                 }
             } else if (publisher != null) {
@@ -846,7 +809,7 @@ public final class Workshop {
             var pack = content.manifest();
             if (pack != null && ready.packId() == null) {
                 ready = BundledPacks.ships(pack.id()) ? ready.withNewLobby(false)
-                        : continuing(ready, pack.id(), pack.version(), pack.authors(), ready.newLobby());
+                        : continuing(ready, pack.id(), pack.version(), pack.credits(), ready.newLobby());
             }
             // Its icon and description come along too, unless a builder already chose them while it was importing.
             if (pack != null && ready.look().equals(dev.hardrush.core.lobby.plan.PackLook.NONE)) {
@@ -892,11 +855,6 @@ public final class Workshop {
     }
 
     private void tickBuilders() {
-        // A book opened elsewhere, or by somebody gone, says nothing about the next edit.
-        bookOpenings.entrySet().removeIf(entry -> {
-            var player = server.getPlayerList().getPlayer(entry.getKey());
-            return player == null || buildingIn(player).filter(d -> d.id().equals(entry.getValue().draftId())).isEmpty();
-        });
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
             var key = profiles.buildingLevel(player).orElse(null);
             if (key == null) continue;
@@ -905,7 +863,10 @@ public final class Workshop {
                 leave(player, reason.get() + " · 已回到营地");
                 continue;
             }
-            if (PlayerProfiles.building(player)) Toolkit.keep(player, missingTools, checks.publishBook(this, draftId(key).orElse(""), player));
+            if (PlayerProfiles.building(player)) {
+                var id = draftId(key).orElse("");
+                Toolkit.keep(player, missingTools, checks.book(this, id, player, HotbarBooks.Book.CHECKLIST), checks.book(this, id, player, HotbarBooks.Book.PUBLISH));
+            }
             // Nobody dies in a workshop; a fall into the void ends back at the entry.
             if (player.level().dimension().equals(key) && player.getY() < player.level().getMinY() - VOID_MARGIN) {
                 var draft = buildingIn(player).orElse(null);

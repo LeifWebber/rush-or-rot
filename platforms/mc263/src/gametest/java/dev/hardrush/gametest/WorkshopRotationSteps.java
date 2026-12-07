@@ -144,9 +144,7 @@ final class WorkshopRotationSteps {
         test.assertTrue(player.getAbilities().mayfly, what + ": able to fly");
         var inventory = player.getInventory();
         test.assertValueEqual(inventory.countItem(Items.DIAMOND_BLOCK), 64, what + ": the creative inventory is untouched");
-        test.assertTrue(Toolkit.kind(inventory.getItem(Toolkit.TOOLBOX_SLOT)).orElse("").equals("toolbox")
-                && Toolkit.kind(inventory.getItem(Toolkit.CHECKLIST_SLOT)).orElse("").equals("checklist")
-                && Toolkit.kind(inventory.getItem(Toolkit.WAND_SLOT)).orElse("").equals("wand"), what + ": the tools are in place");
+        test.assertTrue(WorkshopGameTest.toolsInPlace(inventory), what + ": the tools are in place");
     }
 
     /** Stacks that only a draft hands out. */

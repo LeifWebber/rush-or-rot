@@ -65,7 +65,8 @@ import xyz.nucleoid.fantasy.RuntimeLevelConfig;
  */
 public final class LobbyAdminGameTest {
     private static final String PACK_NAME = "测试营地";
-    private static final List<String> AUTHORS = List.of("甲", "乙");
+    private static final dev.hardrush.core.lobby.plan.PackCredits AUTHORS = new dev.hardrush.core.lobby.plan.PackCredits(
+            List.of(dev.hardrush.core.lobby.plan.Credit.named("甲")), List.of(dev.hardrush.core.lobby.plan.Credit.named("乙")));
     /** Round 7 won in 1:02:03.456, as the podium's model says under the champion's name. */
     /** The champion's record close by: round and time, to the second. */
     private static final String PODIUM_SUBTITLE = "第 7 轮 · 1:02:03";
@@ -288,7 +289,7 @@ public final class LobbyAdminGameTest {
             while (System.nanoTime() < until) java.util.concurrent.locks.LockSupport.parkNanos(5_000_000L);
             a.player.containerMenu.clicked(slot, 0, ContainerInput.PICKUP, a.player);
         }
-        void refresh() { if (ButtonMenu.isMenu(a.player)) a.player.containerMenu.clicked(49, 0, ContainerInput.PICKUP, a.player); }
+        void refresh() { if (a.player.containerMenu instanceof ButtonMenu menu) menu.refresh(); }
         dev.hardrush.core.round.RoundSnapshot round() { return session.snapshot().orElseThrow(); }
         boolean idle() { return !session.mutationPending(); }
         void place(Peer peer, Landing landing) { profiles.placeInLobby(peer.player, landing); peer.client.acknowledge(); }
@@ -366,11 +367,10 @@ public final class LobbyAdminGameTest {
             test.assertValueEqual(lobby.installation().orElseThrow().pack().name(), name, "Switched to " + name);
             test.assertFalse(lobby.key().equals(oldKey), "A new dimension");
             test.assertValueEqual(readCurrent(this), lobby.installation().orElseThrow(), "current.json names the live lobby");
-            var central = LobbyWorld.position(LandingRules.candidates(lobby.plan(), Landing.CENTRAL).getFirst());
             for (var peer : List.of(a, b)) {
                 test.assertTrue(peer.player.level() == lobby.holdingLevel(), peer.profile.name() + " was moved into the new lobby");
-                // Vanilla's scatter picks any column of the respawn_radius (10) square: a corner is ~14.2 blocks away.
-                test.assertTrue(peer.player.position().distanceTo(central) < 15,peer.profile.name() + " stands by the central landing: " + peer.player.position());
+                test.assertTrue(LobbyPlanFixtures.atCentralLanding(lobby.plan(), peer.player.position()),
+                        peer.profile.name() + " stands on a central landing: " + peer.player.position());
                 test.assertTrue(PlayerProfiles.canMoveInLobby(peer.player), peer.profile.name() + " can still move");
             }
         }

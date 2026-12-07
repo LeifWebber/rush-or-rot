@@ -25,11 +25,16 @@ import net.minecraft.world.item.component.ResolvableProfile;
 
 /**
  * A vanilla six-row chest of server-owned buttons: a button list, a click callback and a validity check. Every action
- * comes from a server-side slot mapping, never from item metadata; every inventory transfer is sealed. Pages of 45,
- * with previous/refresh/close/next controls on the bottom row; the list is rebuilt every second.
+ * comes from a server-side slot mapping, never from item metadata; every inventory transfer is sealed. Pages of 45;
+ * the bottom row holds the page controls at its left end, only when there is more than one page, and the menu's
+ * {@linkplain Spec#footer footer} at its right end. The list is rebuilt every second, and the vanilla close key closes
+ * it, so neither needs a button.
  */
 public final class ButtonMenu extends ChestMenu implements GuardedMenu {
     public static final int PAGE_SIZE = 45;
+    /** The bottom row: previous page, page number, next page, then the footer from the right end. */
+    private static final int PREVIOUS = 45, PAGE_NUMBER = 46, NEXT = 47, LAST_SLOT = 53;
+    public static final int FOOTER_SIZE = LAST_SLOT - NEXT;
     public static final long BUTTON_COOLDOWN_NANOS = 250_000_000L;
 
     /**
@@ -68,12 +73,31 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
         private Button shifted() { return new Button(item, label, shiftAction, value, lore, head, glint, null, dim); }
     }
 
+    /** An empty slot in a button list, for laying buttons out in rows ({@link #rows}); it is never a button. */
+    public static final Button GAP = new Button(Items.AIR, "", "", "");
+
+    /** {@code rows} laid out one under another, each starting a new row of the chest; a row longer than nine wraps. */
+    public static List<Button> rows(List<List<Button>> rows) {
+        var out = new java.util.ArrayList<Button>();
+        for (var row : rows) {
+            if (row.isEmpty()) continue;
+            while (out.size() % 9 != 0) out.add(GAP);
+            out.addAll(row);
+        }
+        return out;
+    }
+
     /** What a menu shows and does. Called on the server thread only. */
     public interface Spec {
         /** Checked on every click and tick; false closes the menu. */
         boolean valid(ServerPlayer owner);
         List<Button> buttons(ServerPlayer owner);
         void act(ServerPlayer owner, Button button);
+        /**
+         * Buttons kept at the bottom row's right end on every page, at most {@link #FOOTER_SIZE}, in order; clicks
+         * reach {@link #act} like any other button. Most menus have none.
+         */
+        default List<Button> footer(ServerPlayer owner) { return List.of(); }
         /**
          * A plain click on a stack in the owner's own inventory, below the chest. Nothing moves: the menu only learns
          * which item was clicked (a copy). Returns whether the page used it; most pages do not.
@@ -181,25 +205,17 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
         if (selected != null) {
             var chosen = shift ? selected.shifted() : selected;
             // A state/permission change can remove a displayed action before the next periodic rebuild.
-            if (!List.copyOf(spec.buttons(owner)).contains(selected)) {
+            if (!List.copyOf(spec.buttons(owner)).contains(selected) && !List.copyOf(spec.footer(owner)).contains(selected)) {
                 rebuild();
             } else if (throttle.accept(playerId, chosen.action() + "\0" + chosen.value())) {
                 spec.act(owner, chosen);
                 if (owner.containerMenu == this && stillValid(owner)) rebuild();
             }
-        } else if (slot == 51) {
-            owner.connection.send(new net.minecraft.network.protocol.game.ClientboundSoundPacket(
-                    net.minecraft.sounds.SoundEvents.NOTE_BLOCK_HAT, net.minecraft.sounds.SoundSource.PLAYERS,
-                    owner.getX(), owner.getY(), owner.getZ(), .3f, 1f, 0));
-            owner.closeContainer();
-            return;
-        } else if (slot == 45 && page > 0 && throttle.accept(playerId, "ui:previous")) {
+        } else if (slot == PREVIOUS && page > 0 && throttle.accept(playerId, "ui:previous")) {
             page--;
             rebuild();
-        } else if (slot == 53 && page + 1 < pageCount && throttle.accept(playerId, "ui:next")) {
+        } else if (slot == NEXT && page + 1 < pageCount && throttle.accept(playerId, "ui:next")) {
             page++;
-            rebuild();
-        } else if (slot == 49 && throttle.accept(playerId, "ui:refresh")) {
             rebuild();
         }
         if (owner.containerMenu == this) sendAllDataToRemote();
@@ -222,28 +238,40 @@ public final class ButtonMenu extends ChestMenu implements GuardedMenu {
         super.broadcastChanges();
     }
 
+    /** Rebuilds the buttons now rather than at the next second's refresh. */
+    public void refresh() {
+        if (owner.containerMenu == this && stillValid(owner)) {
+            rebuild();
+            sendAllDataToRemote();
+        }
+    }
+
     private void rebuild() {
         List<Button> buttons = List.copyOf(spec.buttons(owner));
+        List<Button> footer = List.copyOf(spec.footer(owner));
+        if (footer.size() > FOOTER_SIZE) throw new IllegalStateException("A footer holds at most " + FOOTER_SIZE + " buttons");
         pageCount = Math.max(1, (buttons.size() + PAGE_SIZE - 1) / PAGE_SIZE);
         page = Math.min(page, pageCount - 1);
         actions.clear();
         getContainer().clearContent();
         int start = page * PAGE_SIZE;
         for (int index = start; index < Math.min(start + PAGE_SIZE, buttons.size()); index++) {
-            Button button = buttons.get(index);
-            int slot = index - start;
-            actions.put(slot, button);
-            var icon = icon(button.item(), button.label(), button.lore());
-            if (button.dim()) icon.set(DataComponents.CUSTOM_NAME, Component.literal(button.label()).withStyle(ChatFormatting.GRAY));
-            if (button.head() != null) icon.set(DataComponents.PROFILE, button.head());
-            if (button.glint()) icon.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
-            getContainer().setItem(slot, icon);
+            place(index - start, buttons.get(index));
         }
-        if (page > 0) getContainer().setItem(45, icon(Items.ARROW, "上一页", List.of()));
-        getContainer().setItem(49, icon(Items.COMPASS, "刷新", List.of()));
-        getContainer().setItem(50, icon(Items.PAPER, "第 " + (page + 1) + " / " + pageCount + " 页", List.of()));
-        getContainer().setItem(51, icon(Items.BARRIER, "关闭", List.of()));
-        if (page + 1 < pageCount) getContainer().setItem(53, icon(Items.ARROW, "下一页", List.of()));
+        if (pageCount > 1) getContainer().setItem(PAGE_NUMBER, icon(Items.PAPER, "第 " + (page + 1) + " / " + pageCount + " 页", List.of()));
+        if (page > 0) getContainer().setItem(PREVIOUS, icon(Items.ARROW, "上一页", List.of()));
+        if (page + 1 < pageCount) getContainer().setItem(NEXT, icon(Items.ARROW, "下一页", List.of()));
+        for (int index = 0; index < footer.size(); index++) place(LAST_SLOT + 1 - footer.size() + index, footer.get(index));
+    }
+
+    private void place(int slot, Button button) {
+        if (button.equals(GAP)) return;
+        actions.put(slot, button);
+        var icon = icon(button.item(), button.label(), button.lore());
+        if (button.dim()) icon.set(DataComponents.CUSTOM_NAME, Component.literal(button.label()).withStyle(ChatFormatting.GRAY));
+        if (button.head() != null) icon.set(DataComponents.PROFILE, button.head());
+        if (button.glint()) icon.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        getContainer().setItem(slot, icon);
     }
 
     private static ItemStack icon(Item item, String label, List<String> lore) {

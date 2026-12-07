@@ -2,10 +2,12 @@ package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.Cell;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.lobby.workshop.DraftCredits;
+import dev.hardrush.core.round.PlayerSkin;
 import dev.hardrush.world.LobbyDimension;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,14 +22,14 @@ import java.util.UUID;
  * @param name            shown in the workshop and written as the pack name on publish: not blank, at most
  *                        {@link PackManifest#MAX_NAME} characters
  * @param source          where the draft came from, for people ("当前大厅 默认大厅 v1", "空白")
- * @param participants    builders who entered at least once, in order of first entry
+ * @param participants    builders who entered at least once, in order of first entry, with their skin as they last entered
  * @param publishedVersion the last version of {@code packId} published or inherited, 0 when there is none yet
  * @param packId          the pack id the next publish continues: inherited from the pack a draft was made from,
  *                        else null until the first publish makes one up (design 11.5)
  * @param bottomY         blocks below it are left out when publishing (imported saves); null when unset
  * @param entry           where builders arrive: the first central landing marker the light check saw, else the
  *                        import's guess; null for {@link Workshop#DEFAULT_ENTRY}
- * @param credits         who the next publish credits ({@link #authors})
+ * @param credits         who the next publish credits ({@link #credited})
  * @param newLobby        whether the next publish starts a new lobby (a fresh id at v1) instead of continuing {@code packId}
  * @param look            the icon and description the next publish gives the pack: inherited from the pack a draft
  *                        was made from; the icon and glint are set on the draft's page, the description in the publish
@@ -38,8 +40,10 @@ public record Draft(String id, String name, String source, List<Participant> par
                     DraftCredits credits, boolean newLobby, State state, PackLook look) {
     /** {@code IMPORTING} until the draft's world is complete; such a draft cannot be entered. */
     public enum State { IMPORTING, READY }
-    public record Participant(UUID id, String name) {
+    /** {@code skin} null when unknown: an offline server, or a draft from before skins were kept. */
+    public record Participant(UUID id, String name, PlayerSkin skin) {
         public Participant { Objects.requireNonNull(id); Objects.requireNonNull(name); }
+        DraftCredits.Contributor contributor() { return new DraftCredits.Contributor(id, name, skin); }
     }
 
     public Draft {
@@ -89,10 +93,11 @@ public record Draft(String id, String name, String source, List<Participant> par
                 credits, newLobby, state, look);
     }
 
-    /** The authors the next publish credits: {@link #credits} applied to the participants. */
-    public List<String> authors() {
-        return credits.authors(participants.stream().map(p -> new DraftCredits.Contributor(p.id(), p.name())).toList());
-    }
+    /** Who the next publish credits: {@link #credits} applied to the participants ({@link DraftCredits#resolve}). */
+    public PackCredits credited() { return credits.resolve(contributors()); }
+
+    /** The participants as the credits see them. */
+    public List<DraftCredits.Contributor> contributors() { return participants.stream().map(Participant::contributor).toList(); }
 
     /** The pack id the next publish continues, null when it makes up a new one (no pack yet, or {@link #newLobby}). */
     public String continuedPackId() { return newLobby ? null : packId; }
@@ -103,15 +108,18 @@ public record Draft(String id, String name, String source, List<Participant> par
     public Draft withBottomY(Integer y) { return with(participants, publishedVersion, borderCenterX, borderCenterZ, borderDiameter, y, entry, state); }
     public Draft withEntry(Point at) { return with(participants, publishedVersion, borderCenterX, borderCenterZ, borderDiameter, bottomY, at, state); }
 
-    /** Records a builder's first entry; a later entry under another name updates the name. */
-    public Draft withParticipant(UUID player, String playerName) {
+    /**
+     * Records a builder's first entry; a later entry under another name or skin updates them. A {@code skin} of null
+     * (none this time) keeps the one known.
+     */
+    public Draft withParticipant(UUID player, String playerName, PlayerSkin skin) {
         var list = new ArrayList<Participant>();
         boolean seen = false;
         for (var p : participants) {
-            if (p.id().equals(player)) { list.add(new Participant(player, playerName)); seen = true; }
+            if (p.id().equals(player)) { list.add(new Participant(player, playerName, skin != null ? skin : p.skin())); seen = true; }
             else list.add(p);
         }
-        if (!seen) list.add(new Participant(player, playerName));
+        if (!seen) list.add(new Participant(player, playerName, skin));
         var updated = with(list, publishedVersion, borderCenterX, borderCenterZ, borderDiameter, bottomY, entry, state);
         return updated.equals(this) ? this : updated;
     }

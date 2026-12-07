@@ -174,9 +174,12 @@ public final class PlanWorldChecks {
 
     /** Solid ground under the feet and two free blocks for the body. */
     static Optional<Problem> standing(ServerLevel level, LobbyFunction f, Point at, Severity severity) {
-        if (RoundWorldBundle.safeStanding(level, BlockPos.containing(at.x(), at.y(), at.z()))) return Optional.empty();
+        if (RoundWorldBundle.safeStanding(level, at)) return Optional.empty();
         var c = at.cell();
-        var message = "【" + f.displayName() + "】（" + c.x() + " " + c.y() + " " + c.z() + "）站不住人：脚下要有实心方块，身体所在的两格要空着";
+        // Between blocks, every block the body overlaps counts: each needs its floor and its two free blocks.
+        var message = "【" + f.displayName() + "】（" + c.x() + " " + c.y() + " " + c.z() + "）站不住人："
+                + (at.footprint().size() > 1 ? "它站在几格中间，每一格脚下都要有实心方块、上面两格都要空着"
+                        : "脚下要有实心方块，身体所在的两格要空着");
         return Optional.of(severity == Severity.ERROR ? Problem.error(ProblemKind.STANDING, f, c, message)
                 : Problem.warning(ProblemKind.STANDING, f, c, message));
     }

@@ -57,6 +57,15 @@ public final class ClientEffects {
                 volume, pitch, player.getRandom().nextLong()));
     }
 
+    /**
+     * A registered sound heard from {@code at}, by this player alone, however far: the client places and fades it as its
+     * own (a volume above 1 only widens how far it carries), so the player hears which way it is.
+     */
+    public static void soundAt(ServerPlayer player, SoundEvent sound, SoundSource source, Vec3 at, float volume, float pitch) {
+        player.connection.send(new ClientboundSoundPacket(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(sound), source, at.x, at.y, at.z,
+                volume, pitch, player.getRandom().nextLong()));
+    }
+
     /** {@link #sound(ServerPlayer, Holder, SoundSource, float, float)} for a registered sound event. */
     public static void sound(ServerPlayer player, SoundEvent sound, SoundSource source, float volume, float pitch) {
         sound(player, BuiltInRegistries.SOUND_EVENT.wrapAsHolder(sound), source, volume, pitch);

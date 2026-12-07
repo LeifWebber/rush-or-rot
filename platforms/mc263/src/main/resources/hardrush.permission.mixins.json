@@ -12,7 +12,6 @@
     "DraftEntityTeleportMixin",
     "DraftExecuteModifierMixin",
     "DraftPacketMixin",
-    "DraftStructureSaveMixin",
     "WorkshopGrantMixin",
     "WorkshopGrantSyncMixin"
   ],

@@ -62,6 +62,8 @@ public final class BoothPlaque {
             var out = new ArrayList<Component>();
             int at = 0;
             for (int count : PlaqueLayout.pack(phrases.stream().map(Component::getString).toList(), separator, room)) {
+                // A lone phrase is the line itself, its style kept at the top.
+                if (count == 1) { out.add(phrases.get(at++)); continue; }
                 var line = Component.empty();
                 for (int i = 0; i < count; i++) {
                     if (i > 0) line.append(separator);

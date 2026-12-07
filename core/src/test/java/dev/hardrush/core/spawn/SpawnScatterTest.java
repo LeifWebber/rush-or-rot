@@ -49,6 +49,7 @@ class SpawnScatterTest {
         var plan = CampPlanFixture.build(8, 4, 8);
         var bounds = plan.bounds();
         for (var purpose : Landing.values()) {
+            if (!LandingRules.scatters(purpose)) continue;
             var point = LandingRules.candidates(plan, purpose).getFirst();
             int y = point.cell().y(), cells = 0;
             for (int x = bounds.min().x(); x <= bounds.max().x(); x++) for (int z = bounds.min().z(); z <= bounds.max().z(); z++) {
@@ -62,7 +63,6 @@ class SpawnScatterTest {
                 assertFalse(Math.abs(x + .5 - altar.x()) <= 2 && Math.abs(z + .5 - altar.z()) <= 2, "Never on the altar plinth");
                 boolean courtyard = plan.inZone(LobbyFunction.COURTYARD, x + .5, y, z + .5, false);
                 if (purpose == Landing.MONSTER) assertTrue(courtyard);
-                if (purpose == Landing.CENTRAL) assertFalse(courtyard);
                 for (var slot : plan.points(LobbyFunction.DISPLAY_SLOT)) assertFalse(slot.cell().equals(new Cell(x, y, z)), "Never inside a target model");
             }
             assertTrue(cells >= 9, purpose + " has room to scatter: " + cells);

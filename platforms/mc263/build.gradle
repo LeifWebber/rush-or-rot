@@ -250,12 +250,17 @@ def gameTestSuites = [
     // Altar seats (issue #161): a bed and a cushion as the whole altar, swapped in on the production camp, through a
     // hardcore round in which a fallen player revives from the bed. Its own JVM: it replaces the live plan.
     altarSeats       : [competition: true, mode: 'hardcore', filter: 'altar_seat_game_test*', storage: 'altar-seats'],
+    // The way to each camp errand (docs/plan/营地去处引导.md): the assembly, the wall of quarries and the altar on the
+    // production camp, through a hardcore round in which a fallen player holds a totem.
+    campErrands      : [competition: true, mode: 'hardcore', filter: 'camp_errand_game_test*', storage: 'camp-errands'],
     // The champion's crown ceremony and career cards (issue #131) on the production camp, through a hardcore round.
     campCeremony     : [competition: true, mode: 'hardcore', filter: 'camp_ceremony_game_test*', storage: 'camp-ceremony'],
     // Installing and rolling back lobby packs replaces the production lobby dimension.
     lobbyAdmin       : [competition: true, mode: 'normal', filter: 'lobby_admin_game_test*', storage: 'lobby-admin'],
     // The camp archive (issue #131) on a pack installed on the spot, then rolled back; it replaces the production lobby too.
     lobbyArchive     : [competition: true, mode: 'normal', filter: 'lobby_archive_game_test*', storage: 'lobby-archive'],
+    // The camp's credit stands (design 作者展位 3) on a pack installed on the spot, then rolled back; it replaces the production lobby too.
+    creditBooths     : [competition: true, mode: 'normal', filter: 'credit_booth_game_test*', storage: 'credit-booths'],
     // In-place revival by a held revival totem binds the combat runtime to the test world, so it never runs beside
     // other fixtures.
     totemSave        : [filter: 'totem_save_game_test*'],

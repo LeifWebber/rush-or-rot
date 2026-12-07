@@ -44,13 +44,38 @@ public final class TileSanitizer {
      * position, locator icon) is never kept; nor anything a save holds that is no decoration. The keys come from each
      * class's {@code addAdditionalSaveData} in 26.3; one not listed is dropped, whatever a pack writes.
      */
-    private static final Map<String, Set<String>> ENTITY_KEYS = entityKeys();
+    private static final Map<String, Set<String>> DECORATION_KEYS = decorationKeys();
     /**
-     * The entity types a pack may carry, and nothing more: decorations, and vehicles that only look the part (their
-     * chests are emptied, see {@link #CONTAINER}). Which of them can carry a function is {@link EntityBindings}'s; what
-     * a draft keeps when its mobs are cleared is the workshop's.
+     * What every kept mob keeps beyond {@link #COMMON_KEYS}, from 26.3's {@code LivingEntity} and {@code Mob}: what it
+     * wears ({@code equipment}, cleaned like an armor stand's), its hand, whether it stands still or is to stay, and a
+     * leash to a fence. Not its health, effects, attributes, brain, loot table, drop chances, whether it picks things up
+     * or where its home is (a world position; installing gives each mob its own, {@code CampMobs}).
      */
-    public static final Set<String> PACKABLE_ENTITIES = ENTITY_KEYS.keySet();
+    private static final Set<String> MOB_COMMON_KEYS = Set.of("equipment", "LeftHanded", "NoAI", "PersistenceRequired", "leash");
+    /**
+     * Per kept mob, its keys beyond {@link #MOB_COMMON_KEYS}: how it looks (variant, colour, size, age, pose), from
+     * each class's {@code addAdditionalSaveData} in 26.3. What it does is never kept: trades, inventories, owners,
+     * anger, a fuse, a trap, a raid, a conversion under way, a hive or a home, all world positions or behaviour.
+     */
+    private static final Map<String, Set<String>> MOB_KEYS = mobKeys();
+    /**
+     * The entity types that only look the part: decorations, and vehicles (their chests are emptied, see
+     * {@link #CONTAINER}). They can carry a function ({@link EntityBindings}), and clearing a draft's mobs keeps them.
+     */
+    public static final Set<String> DECORATIONS = DECORATION_KEYS.keySet();
+    /**
+     * The mobs a pack may carry: every one but those that cannot be a quiet part of a camp. Not the ender dragon or the
+     * wither (bosses: a boss bar for everyone near, a wither breaks blocks), the warden (it digs itself away after a
+     * minute alone), the creaking (it lives and dies with its creaking heart) or the copper golem (it turns into a
+     * statue block and carries items between chests). They never carry a function: a mob walks away from its anchor.
+     */
+    public static final Set<String> MOBS = MOB_KEYS.keySet();
+    /** The entity types a pack may carry, and nothing more. */
+    public static final Set<String> PACKABLE_ENTITIES = union(DECORATIONS, MOBS);
+    /** Whole pack, riders included; mobs think and move, decorations do not. */
+    public static final int MAX_MOBS = 64;
+    /** Every kept type's own keys. */
+    private static final Map<String, Set<String>> ENTITY_KEYS = merged(DECORATION_KEYS, MOB_KEYS);
     /**
      * How many riders may stack on a kept entity: a cushion with a mannequin on it is one. Deeper ones go, with
      * whatever rides them.
@@ -92,8 +117,13 @@ public final class TileSanitizer {
             WRITTEN_PAGE_SNBT = 32767 / 2;
     /** 26.3's {@code #minecraft:fences}: {@code #wooden_fences} and the nether brick fence. */
     private static final Set<String> FENCES = fences();
-    /** Allowed entities that are {@code Leashable}: boats and rafts ({@code AbstractBoat}). */
+    /** Allowed entities that are {@code Leashable}: boats and rafts ({@code AbstractBoat}), and every mob ({@code Mob}). */
     private static final Set<String> LEASHABLE_ENTITIES = leashable();
+    /**
+     * The largest saved {@code Size} a slime, magma cube or sulfur cube keeps (one less than its size, so a size-4 one,
+     * the largest a spawn egg or nature makes), and a phantom's {@code size} (0 for every phantom nature makes).
+     */
+    static final int MAX_CUBE_SIZE = 3, MAX_PHANTOM_SIZE = 3;
     /** A campfire's slots ({@code CampfireBlockEntity}: {@code new int[4]}). */
     private static final int CAMPFIRE_SLOTS = 4;
 
@@ -141,7 +171,7 @@ public final class TileSanitizer {
     }
 
     /** 26.3's {@code EntityTypeIds}, each with its own save keys. */
-    private static Map<String, Set<String>> entityKeys() {
+    private static Map<String, Set<String>> decorationKeys() {
         var table = new HashMap<String, Set<String>>();
         // ArmorStand (LivingEntity's equipment, cleaned in Run.entity).
         table.put("minecraft:armor_stand", Set.of("equipment", "Invisible", "Small", "ShowArms", "DisabledSlots", "NoBasePlate", "Marker", "Pose"));
@@ -181,6 +211,92 @@ public final class TileSanitizer {
         return Map.copyOf(table);
     }
 
+    /**
+     * 26.3's mobs ({@code EntityTypes}: every {@code Mob} but the five {@link #MOBS} leaves out), each with its look's
+     * keys. Keys a class reads that are not its own (an {@code Age} on a mob that never was a baby) are ignored by
+     * loading, so families share one set.
+     */
+    private static Map<String, Set<String>> mobKeys() {
+        // AgeableMob: a baby stays one while its age is negative; AgeLocked (a golden dandelion) stops it growing up.
+        var age = Set.of("Age", "AgeLocked");
+        // Zombies, piglins and the zoglin keep their own baby flag.
+        var baby = Set.of("IsBaby");
+        // VariantUtils.writeVariant's registry variant, and the sound variant beside it.
+        var variant = Set.of("variant", "sound_variant");
+        // Piglins and hoglins turn into zombified ones in the overworld unless immune; a builder may have made them so.
+        var immune = Set.of("IsImmuneToZombification");
+        var table = new HashMap<String, Set<String>>();
+        java.util.function.BiConsumer<String, Set<String>> put = (id, keys) -> table.put("minecraft:" + id, keys);
+        // Animals and other creatures.
+        put.accept("allay", Set.of());
+        put.accept("armadillo", keys(age, Set.of("state")));
+        put.accept("axolotl", keys(age, Set.of("Variant")));
+        put.accept("bat", Set.of("BatFlags"));
+        put.accept("bee", keys(age, Set.of("HasNectar")));
+        for (var id : List.of("camel", "camel_husk", "dolphin", "glow_squid", "squid", "happy_ghast", "nautilus", "ocelot",
+                "polar_bear", "skeleton_horse", "zombie_horse", "sniffer", "strider", "turtle", "wandering_trader"))
+            put.accept(id, age);
+        // Cat and wolf: TamableAnimal's Sitting (not its owner), a collar.
+        put.accept("cat", keys(age, variant, Set.of("CollarColor", "Sitting")));
+        put.accept("wolf", keys(age, variant, Set.of("CollarColor", "Sitting")));
+        for (var id : List.of("chicken", "cow", "pig", "frog")) put.accept(id, keys(age, variant));
+        put.accept("zombie_nautilus", variant);
+        // AbstractChestedHorse: the chest it shows (its Items go, see CONTAINER).
+        for (var id : List.of("donkey", "mule")) put.accept(id, keys(age, Set.of("ChestedHorse")));
+        for (var id : List.of("llama", "trader_llama")) put.accept(id, keys(age, Set.of("Variant", "ChestedHorse")));
+        put.accept("horse", keys(age, Set.of("Variant")));
+        put.accept("fox", keys(age, Set.of("Type", "Sitting", "Sleeping", "Crouching")));
+        put.accept("goat", keys(age, Set.of("IsScreamingGoat", "HasLeftHorn", "HasRightHorn")));
+        put.accept("hoglin", keys(age, immune));
+        // Not its stew_effects: a suspicious stew is an item.
+        put.accept("mooshroom", keys(age, Set.of("Type")));
+        put.accept("panda", keys(age, Set.of("MainGene", "HiddenGene")));
+        put.accept("parrot", keys(age, Set.of("Variant", "Sitting")));
+        put.accept("rabbit", keys(age, Set.of("RabbitType")));
+        put.accept("sheep", keys(age, Set.of("Color", "Sheared")));
+        put.accept("tadpole", age);
+        put.accept("cod", Set.of());
+        put.accept("pufferfish", Set.of("PuffState"));
+        put.accept("salmon", Set.of("type"));
+        put.accept("tropical_fish", Set.of("Variant"));
+        // A villager's type, profession and level, and its experience, without which an unemployed one forgets its
+        // profession. Not its trades, gossip or food.
+        put.accept("villager", keys(age, Set.of("VillagerData", "Xp")));
+        put.accept("iron_golem", Set.of("PlayerCreated"));
+        put.accept("snow_golem", Set.of("Pumpkin"));
+        // Monsters.
+        for (var id : List.of("blaze", "breeze", "cave_spider", "elder_guardian", "enderman", "endermite", "evoker", "ghast",
+                "giant", "guardian", "illusioner", "parched", "pillager", "ravager", "silverfish", "skeleton", "spider", "stray",
+                "vex", "vindicator", "witch", "wither_skeleton"))
+            put.accept(id, Set.of());
+        put.accept("bogged", Set.of("sheared"));
+        put.accept("creeper", Set.of("powered"));
+        for (var id : List.of("zombie", "husk", "drowned", "zombified_piglin", "zoglin")) put.accept(id, baby);
+        put.accept("zombie_villager", keys(baby, Set.of("VillagerData")));
+        put.accept("piglin", keys(baby, immune));
+        put.accept("piglin_brute", immune);
+        // AbstractCubeMob's size, capped in Run.entity: a crafted pack could ask for a slime as big as the camp.
+        for (var id : List.of("slime", "magma_cube", "sulfur_cube")) put.accept(id, Set.of("Size"));
+        put.accept("phantom", Set.of("size"));
+        put.accept("shulker", Set.of("AttachFace", "Peek", "Color"));
+        var withCommon = new HashMap<String, Set<String>>();
+        table.forEach((id, keys) -> withCommon.put(id, union(MOB_COMMON_KEYS, keys)));
+        return Map.copyOf(withCommon);
+    }
+
+    @SafeVarargs
+    private static Set<String> keys(Set<String>... sets) {
+        var all = new HashSet<String>();
+        for (var set : sets) all.addAll(set);
+        return Set.copyOf(all);
+    }
+
+    private static Map<String, Set<String>> merged(Map<String, Set<String>> a, Map<String, Set<String>> b) {
+        var all = new HashMap<>(a);
+        all.putAll(b);
+        return Map.copyOf(all);
+    }
+
     private static Set<String> union(Set<String> a, Set<String> b) {
         var all = new HashSet<>(a);
         all.addAll(b);
@@ -191,6 +307,11 @@ public final class TileSanitizer {
     static Set<String> keptKeys(String id) {
         var own = ENTITY_KEYS.get(id);
         return own == null ? Set.of() : union(COMMON_KEYS, own);
+    }
+
+    /** Whether installing keeps an entity of this type. */
+    public static boolean packable(net.minecraft.world.entity.EntityType<?> type) {
+        return PACKABLE_ENTITIES.contains(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type).toString());
     }
 
     private static Set<String> fences() {
@@ -204,7 +325,8 @@ public final class TileSanitizer {
 
     private static Set<String> leashable() {
         var ids = new HashSet<String>();
-        for (var id : PACKABLE_ENTITIES) if (id.endsWith("_boat") || id.endsWith("_raft")) ids.add(id);
+        for (var id : DECORATIONS) if (id.endsWith("_boat") || id.endsWith("_raft")) ids.add(id);
+        ids.addAll(MOBS);
         return Set.copyOf(ids);
     }
 
@@ -225,18 +347,29 @@ public final class TileSanitizer {
     }
 
     public static void checkTotals(Collection<CompoundTag> tiles) throws PackException {
-        long blockEntities = 0, entities = 0;
+        long blockEntities = 0, entities = 0, mobs = 0;
         for (var tile : tiles) {
             for (var block : tile.getListOrEmpty("blocks")) {
                 if (block instanceof CompoundTag b && b.contains("nbt")) blockEntities++;
             }
-            for (var entity : tile.getListOrEmpty("entities"))
+            for (var entity : tile.getListOrEmpty("entities")) {
                 entities += entity instanceof CompoundTag e ? withPassengers(e.getCompoundOrEmpty("nbt")) : 1;
+                if (entity instanceof CompoundTag e) mobs += mobs(e.getCompoundOrEmpty("nbt"));
+            }
         }
         if (blockEntities > MAX_BLOCK_ENTITIES)
             throw new PackException("大厅包里的方块实体太多：" + blockEntities + " 个，最多 " + MAX_BLOCK_ENTITIES + " 个");
         if (entities > MAX_ENTITIES)
             throw new PackException("大厅包里的实体太多：" + entities + " 个，最多 " + MAX_ENTITIES + " 个");
+        if (mobs > MAX_MOBS)
+            throw new PackException("大厅包里的生物太多：" + mobs + " 只，最多 " + MAX_MOBS + " 只");
+    }
+
+    /** The mobs among the entity and everything riding it. */
+    static int mobs(CompoundTag nbt) {
+        int n = MOBS.contains(entityId(nbt)) ? 1 : 0;
+        for (var rider : nbt.getListOrEmpty("Passengers")) if (rider instanceof CompoundTag r) n += mobs(r);
+        return n;
     }
 
     /** The entity and everything riding it, however deep. */
@@ -470,7 +603,12 @@ public final class TileSanitizer {
             // A mannequin's label under its feet; its profile (the skin) is display data, like a player head's.
             if (id.equals("minecraft:mannequin")) text(nbt, "description");
             leash(nbt, id);
-            // Armor stands and mannequins keep equipment as {slot: stack}; frames use "Item", item displays "item".
+            // A pack's mobs are there to stay: an endermite would otherwise wear itself out in two minutes.
+            if (MOBS.contains(id)) nbt.putBoolean("PersistenceRequired", true);
+            // Vanilla clamps a cube mob to 127 (a slime 66 blocks wide); keep it to what spawn eggs and nature make.
+            capSize(nbt, "Size", MAX_CUBE_SIZE);
+            capSize(nbt, "size", MAX_PHANTOM_SIZE);
+            // Armor stands, mannequins and mobs keep equipment as {slot: stack}; frames use "Item", item displays "item".
             nbt.getCompound("equipment").ifPresent(equipment -> {
                 for (var slot : List.copyOf(equipment.keySet())) {
                     var stack = equipment.getCompound(slot);
@@ -481,6 +619,10 @@ public final class TileSanitizer {
             boolean frame = PackMapIO.FRAMES.contains(id);
             for (var key : List.of("Item", "item"))
                 nbt.getCompound(key).ifPresent(stack -> nbt.put(key, item(stack, frame && key.equals("Item"))));
+        }
+
+        private static void capSize(CompoundTag nbt, String key, int max) {
+            if (nbt.get(key) instanceof NumericTag size) nbt.putInt(key, Math.clamp(size.intValue(), 0, max));
         }
 
         /**
@@ -496,7 +638,7 @@ public final class TileSanitizer {
         }
 
         /**
-         * A boat tied to a fence stays tied (issue 158). {@code Leashable.LeashData.CODEC} stores either
+         * A boat or a mob tied to a fence stays tied (issue 158). {@code Leashable.LeashData.CODEC} stores either
          * {@code {UUID}} (an entity holder) or a block position, an int array; {@code restoreLeashFromSave} ties the
          * second to {@code LeashFenceKnotEntity.getOrCreateKnot} on the entity's first tick, without looking for a
          * fence, and drops a lead after 100 ticks when the first finds nobody. So only a block position is kept, made

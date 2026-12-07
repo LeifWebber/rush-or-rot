@@ -87,7 +87,7 @@ public final class LobbyPackBuildGameTest {
         private final long started = System.nanoTime();
         private Stage stage = Stage.HOLDING;
         private String id, name;
-        private List<String> authors;
+        private dev.hardrush.core.lobby.plan.PackCredits credits;
         private int version;
         private PackLook look;
         private Path building;
@@ -249,12 +249,9 @@ public final class LobbyPackBuildGameTest {
                 throw new SourceException("读不了 " + SOURCE_MANIFEST + "：" + e.getMessage());
             }
             name = string(json.get("name"), "name");
-            authors = new ArrayList<>();
-            var list = json.get("authors");
-            if (list != null && !list.isJsonNull()) {
-                if (!list.isJsonArray()) throw new SourceException(SOURCE_MANIFEST + " 的 authors 应当是字符串数组");
-                for (var author : list.getAsJsonArray()) authors.add(string(author, "authors"));
-            }
+            // authors and coauthors as pack.json has them; a name alone may stand for a credit.
+            try { credits = LobbyPlanJson.creditsFromJson(json); }
+            catch (PackException e) { throw new SourceException(SOURCE_MANIFEST + "：" + e.getMessage()); }
             var number = json.get("version");
             if (number == null || !number.isJsonPrimitive() || !number.getAsJsonPrimitive().isNumber())
                 throw new SourceException(SOURCE_MANIFEST + " 的 version 应当是整数");
@@ -267,7 +264,7 @@ public final class LobbyPackBuildGameTest {
             if (look.icon() != null && dev.hardrush.lobby.pack.PackIcons.item(look.icon()).isEmpty())
                 throw new SourceException(SOURCE_MANIFEST + " 的 icon.item 不是本版本的物品：" + look.icon());
             // The real bounds come from the scan, which checks them itself; a one-block stand-in leaves only the header's own problems.
-            var header = new PackManifest(PackManifest.FORMAT, id, name, authors, version, "", "", PackTiles.currentDataVersion(),
+            var header = new PackManifest(PackManifest.FORMAT, id, name, credits, version, "", "", PackTiles.currentDataVersion(),
                     new Box(new Cell(0, 0, 0), new Cell(0, 0, 0)), look);
             var wrong = header.problems(maxSize, PackTiles.currentDataVersion());
             if (!wrong.isEmpty()) throw new SourceException(SOURCE_MANIFEST + "：" + String.join("；", wrong));
@@ -295,7 +292,7 @@ public final class LobbyPackBuildGameTest {
         /** Writes and reads back the pack on another thread (2.3 steps 3–4); a pack that does not read back is removed. */
         private void write(PackBuild.Captured captured) {
             var created = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
-            var manifest = captured.manifest(id, name, authors, version, created, look);
+            var manifest = captured.manifest(id, name, credits, version, created, look);
             var target = out.resolve(manifest.fileName());
             stage = Stage.WRITING;
             writing = CompletableFuture.supplyAsync(() -> {

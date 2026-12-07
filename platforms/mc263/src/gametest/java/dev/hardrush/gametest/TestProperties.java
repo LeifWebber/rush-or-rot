@@ -8,6 +8,7 @@ public final class TestProperties {
     public static final String CAMP_HONOUR = "hardrush.test.campHonour";
     public static final String ASSEMBLY_SEATS = "hardrush.test.assemblySeats";
     public static final String ALTAR_SEATS = "hardrush.test.altarSeats";
+    public static final String CAMP_ERRANDS = "hardrush.test.campErrands";
     public static final String CAMP_SEATS = "hardrush.test.campSeats";
     public static final String CAMP_HONOUR_DISPLAY = "hardrush.test.campHonourDisplay";
     public static final String CAMP_REPLAY = "hardrush.test.campReplay";
@@ -16,6 +17,7 @@ public final class TestProperties {
     public static final String CAMP_CEREMONY = "hardrush.test.campCeremony";
     public static final String COMBAT_DEPARTURE = "hardrush.test.combatDeparture";
     public static final String CREEPER_UNLOCK = "hardrush.test.creeperUnlock";
+    public static final String CREDIT_BOOTHS = "hardrush.test.creditBooths";
     public static final String CRASH_BOUNDARY = "hardrush.test.crash.boundary";
     public static final String CRASH_SCENARIO = "hardrush.test.crash.scenario";
     /** Where the edited built-in default lobby pack is written (DefaultLobbyEditGameTest); unset, that test is inert. */

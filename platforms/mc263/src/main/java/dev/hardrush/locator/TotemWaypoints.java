@@ -26,6 +26,7 @@ import net.minecraft.world.waypoints.WaypointTransmitter;
  * Revival totems on the vanilla locator bar (issues #110 §4 and #115), drawn in the one shape a vanilla player never
  * uses, the bowtie, at any distance: a gold bowtie is a totem lying on the ground; a bowtie of any other colour is a
  * human carrying totems, in that player's round colour. Gold is the floor totems' alone ({@link MarkerColors}).
+ * Neither is ever in the camp, whose bowties are each player's own way to its errand ({@link ErrandWaypoints}).
  *
  * <p><b>Floor totems.</b> Every registered loose totem is a positional waypoint, keyed by its drop token, sent to whoever
  * may take it: an online active human of the round or a monster out hunting, never the human life that released it,

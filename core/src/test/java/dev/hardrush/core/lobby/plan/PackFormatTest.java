@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class PackFormatTest {
     static final Box BOUNDS = new Box(new Cell(-24, 63, -16), new Cell(39, 70, 31));
     static PackManifest manifest(int format, String id, String name, List<String> authors, int version, int dataVersion, Box bounds) {
-        return new PackManifest(format, id, name, authors, version, "2026-11-13T08:00:00Z", "1.0.0", dataVersion, bounds, null);
+        return new PackManifest(format, id, name, authors == null ? null : PackCredits.authors(authors), version, "2026-11-13T08:00:00Z", "1.0.0", dataVersion, bounds, null);
     }
 
     @Test void validManifest() {
@@ -27,7 +27,7 @@ class PackFormatTest {
         // Another mod's item is a valid id: the menu shows the default icon for what this server does not know.
         assertEquals(List.of(), new PackLook("othermod:gem", false, null).problems());
         var m = manifest(1, "a", "n", List.of(), 1, 0, BOUNDS);
-        var bad = new PackManifest(m.format(), m.id(), m.name(), m.authors(), m.version(), m.created(), m.modVersion(), m.dataVersion(),
+        var bad = new PackManifest(m.format(), m.id(), m.name(), m.credits(), m.version(), m.created(), m.modVersion(), m.dataVersion(),
                 m.bounds(), new PackLook("stone", false, null));
         assertEquals(1, bad.problems(256, 0).size());
         assertEquals(PackLook.NONE, m.look());
@@ -43,10 +43,23 @@ class PackFormatTest {
         assertEquals(1, manifest(1, "a", "n", List.of(), 1, 4001, BOUNDS).problems(256, 4000).size());
         assertEquals(1, manifest(1, "a", "n", List.of(), 1, 0, BOUNDS).problems(63, 0).size());
         assertEquals(1, manifest(1, "a", "n", List.of(), 1, 0, null).problems(256, 0).size());
-        assertEquals(List.of(), manifest(1, "a", "n", null, 1, 0, BOUNDS).authors());
+        assertEquals(PackCredits.EMPTY, manifest(1, "a", "n", null, 1, 0, BOUNDS).credits());
         for (var author : Arrays.asList("", "  ", "名".repeat(33)))
             assertEquals(1, manifest(1, "a", "n", List.of("ok", author), 1, 0, BOUNDS).problems(256, 0).size(), author);
         assertEquals(List.of(), manifest(1, "a", "n", List.of("名".repeat(32), "😀".repeat(32)), 1, 0, BOUNDS).problems(256, 0));
+    }
+    @Test void creditsCountBothGroupsAndCheckAccounts() {
+        var sixteen = Collections.nCopies(16, Credit.named("a"));
+        assertEquals(List.of(), withCredits(new PackCredits(sixteen, sixteen)).problems(256, 0));
+        assertEquals(1, withCredits(new PackCredits(sixteen, Collections.nCopies(17, Credit.named("a")))).problems(256, 0).size());
+        assertEquals(List.of(), withCredits(new PackCredits(List.of(new Credit("小叶", "LeifWebber", UUID.randomUUID(), null)),
+                List.of(new Credit("只有昵称", null, null, null)))).problems(256, 0));
+        for (var account : List.of("a b", "x".repeat(17), " "))
+            assertEquals(1, withCredits(new PackCredits(List.of(), List.of(new Credit("名", account, null, null)))).problems(256, 0).size(), account);
+        assertEquals(1, withCredits(new PackCredits(List.of(), List.of(new Credit("", "a", null, null)))).problems(256, 0).size());
+    }
+    private static PackManifest withCredits(PackCredits credits) {
+        return new PackManifest(1, "a", "n", credits, 1, "2026-11-13T08:00:00Z", "1.0.0", 0, BOUNDS, null);
     }
     @Test void descriptionIsOptionalAndCapped() {
         assertEquals(List.of(), withDescription(null).problems(256, 0));
@@ -54,7 +67,7 @@ class PackFormatTest {
         assertEquals(List.of("大厅包简介太长，最多 1000 个字"), withDescription("字".repeat(1001)).problems(256, 0));
     }
     private static PackManifest withDescription(String description) {
-        return new PackManifest(1, "a", "n", List.of(), 1, "2026-11-13T08:00:00Z", "1.0.0", 0, BOUNDS, new PackLook(null, false, description));
+        return new PackManifest(1, "a", "n", PackCredits.EMPTY, 1, "2026-11-13T08:00:00Z", "1.0.0", 0, BOUNDS, new PackLook(null, false, description));
     }
     @Test void boundsMustLieInTheWorld() {
         // int arithmetic made this box 0 wide, which passed the horizontal limit.

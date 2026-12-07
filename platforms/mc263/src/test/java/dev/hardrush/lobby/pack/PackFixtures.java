@@ -21,7 +21,7 @@ final class PackFixtures {
 
     static PackManifest manifest() { return manifest(PackManifest.FORMAT, DATA_VERSION, BOUNDS); }
     static PackManifest manifest(int format, int dataVersion, Box bounds) {
-        return new PackManifest(format, "default", "默认营地", List.of("LeifWebber", "粉丝"), 3, "2026-11-13T08:00:00Z",
+        return new PackManifest(format, "default", "默认营地", dev.hardrush.core.lobby.plan.PackCredits.authors(List.of("LeifWebber", "粉丝")), 3, "2026-11-13T08:00:00Z",
                 "1.0.0", dataVersion, bounds, null);
     }
 

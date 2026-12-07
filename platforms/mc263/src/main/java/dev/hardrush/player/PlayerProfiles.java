@@ -2027,7 +2027,7 @@ public final class PlayerProfiles implements AutoCloseable {
         leaveDraft(player);
         var camp = dev.hardrush.world.LobbyWorld.open(server);
         if (!camp.ready() || !camp.safeLanding(purpose)) throw new IllegalStateException("大厅落点未就绪：" + purpose);
-        var spot = camp.scatteredLanding(purpose);
+        var spot = camp.landingSpot(purpose);
         placeInLobby(player, spot.position(), spot.yaw());
     }
 

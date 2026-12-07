@@ -1,12 +1,16 @@
 package dev.hardrush.lobby.workshop;
 
+import dev.hardrush.core.lobby.plan.Credit;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import dev.hardrush.core.lobby.plan.PackIds;
 import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
+import dev.hardrush.core.lobby.workshop.DraftCredits;
 import dev.hardrush.lobby.pack.MarkerScan;
 import dev.hardrush.lobby.pack.PackBuild;
+import dev.hardrush.player.ProfileLookup;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -14,6 +18,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -27,10 +32,16 @@ import net.minecraft.world.BossEvent;
 /**
  * Publishing a draft (design 11.5), spread over ticks: {@link PackBuild} loads, scans, checks and captures the draft's
  * build range; then {@code hardrush/lobby/packs/<id>-v<version>.hrlobby} is written on the IO thread at once. What
- * the pack says is taken from the draft when the job starts: its name, {@link Draft#authors}, look (icon, glint and description) and the id
+ * the pack says is taken from the draft when the job starts: its name, {@link Draft#credited}, look (icon, glint and description) and the id
  * it continues ({@link Draft#continuedPackId}, at its next version), or for a draft without one, an id made up from
  * its name at version 1. Any failure, or the draft being deleted, ends the job and drops its chunk tickets. A finished
  * job keeps only its outcome (the problems as text and the file written), not the build and its captured blocks.
+ *
+ * <p>Credits (design 作者展位 2.3): the draft's participants are found among them at once
+ * ({@link DraftCredits#matchParticipants}); whoever is left without a UUID but has a player name is looked up
+ * ({@link ProfileLookup#byNames}) while the draft loads and is scanned, and the write waits for that, at most
+ * {@link ProfileLookup#TOTAL_SECONDS}. Anybody still not found is credited all the same, without a skin
+ * ({@link #unfound}); a player found under two lines keeps only the first, authors first ({@link DraftCredits#published}).
  */
 final class PublishJob {
     enum Stage { LOADING, SCANNING, CAPTURING, WRITING, DONE, FAILED }
@@ -57,20 +68,25 @@ final class PublishJob {
     /** What the manifest says, as the draft was when the job started. */
     private final String name, packId;
     private final PackLook look;
-    private final List<String> authors;
+    /** The credits as the draft's participants identify them, then as the lookup found the rest ({@link #write}). */
+    private PackCredits credits;
+    /** The lookup of every credit {@link #credits} could not identify, by lower-cased account. */
+    private final CompletableFuture<Map<String, ProfileLookup.Found>> lookups;
     /** The version to try first; a version the library already holds is skipped. */
     private final int firstVersion;
     /** The pack library, where the ids and versions already taken are read from. */
     private final Path packs;
     private final Executor io;
 
-    PublishJob(Draft draft, UUID publisher, ServerLevel level, int maxSize, Path packs, Executor io) {
+    PublishJob(Draft draft, UUID publisher, ServerLevel level, int maxSize, Path packs, Executor io, ProfileLookup lookup) {
         this.packs = packs;
         this.io = io;
         this.draftId = draft.id();
         this.publisher = publisher;
         this.name = draft.name();
-        this.authors = draft.authors();
+        this.credits = DraftCredits.matchParticipants(draft.credited(), draft.contributors());
+        this.lookups = lookup.byNames(credits.all().stream()
+                .filter(c -> c.id() == null && Credit.isPlayerName(c.account())).map(Credit::account).toList());
         this.look = draft.look();
         var continued = draft.continuedPackId();
         this.packId = continued != null ? continued : freshId(draft.name(), packs);
@@ -97,6 +113,14 @@ final class PublishJob {
     /** The pack file once written, else null. */
     Path written() { return written == null ? null : written.file(); }
     Published published() { return written; }
+    /** The credits the pack was written with, ids and skins found; final once the job is {@link Stage#WRITING}. */
+    PackCredits credits() { return credits; }
+
+    /** Who the written pack credits without a player found for them, as {@code 阿明（@AMing2024）}: they show the default skin. */
+    List<String> unfound() {
+        return credits.all().stream().filter(c -> c.id() == null)
+                .map(c -> c.account() == null ? c.name() : c.name() + "（@" + c.account() + "）").toList();
+    }
 
     /**
      * The file the draft's next publish writes when it continues a pack: {@link Draft#continuedPackId} at the first
@@ -152,7 +176,8 @@ final class PublishJob {
                     case LOADING -> { }
                     case SCANNING -> stage = Stage.SCANNING;
                     case CAPTURING -> stage = Stage.CAPTURING;
-                    case CAPTURED -> write();
+                    // The credits' lookup has its own time limit, so this waits at most that long.
+                    case CAPTURED -> { if (lookups.isDone()) write(); }
                     case FAILED -> fail(null);
                 }
             }
@@ -172,6 +197,8 @@ final class PublishJob {
 
     /** Writes the captured pack on the IO thread. */
     private void write() {
+        var found = lookups.join();
+        credits = DraftCredits.published(new PackCredits(identify(credits.authors(), found), identify(credits.coauthors(), found)));
         var captured = build.captured();
         var created = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
         next(Stage.WRITING);
@@ -181,7 +208,7 @@ final class PublishJob {
                 for (int version = firstFree(packs, packId, firstVersion); ; version = firstFree(packs, packId, version + 1)) {
                     if (version > PackManifest.MAX_VERSION)
                         throw new java.io.IOException("版本号已到上限 " + PackManifest.MAX_VERSION + "，请在草稿页改为作为新大厅发布");
-                    var manifest = captured.manifest(packId, name, authors, version, created, look);
+                    var manifest = captured.manifest(packId, name, credits, version, created, look);
                     var file = packs.resolve(manifest.fileName());
                     if (Files.exists(file)) continue;
                     captured.write(file, manifest);
@@ -193,6 +220,14 @@ final class PublishJob {
         }, io);
     }
 
+    /** {@code credits} with whom the lookup found filled in. */
+    private static List<Credit> identify(List<Credit> credits, Map<String, ProfileLookup.Found> found) {
+        return credits.stream().map(c -> {
+            var player = c.id() != null || c.account() == null ? null : found.get(c.account().toLowerCase(java.util.Locale.ROOT));
+            return player == null ? c : c.withIdentity(player.id(), player.skin() != null ? player.skin() : c.skin());
+        }).toList();
+    }
+
     void cancel() {
         if (!finished()) finish(Stage.FAILED);
     }
@@ -200,7 +235,7 @@ final class PublishJob {
     /** For the bar and the menu. */
     String progress() {
         return switch (stage) {
-            case LOADING, SCANNING, CAPTURING -> build.progress();
+            case LOADING, SCANNING, CAPTURING -> build.stage() == PackBuild.Stage.CAPTURED ? "查找署名的玩家" : build.progress();
             case WRITING -> "写入文件";
             case DONE -> "完成";
             case FAILED -> "失败";

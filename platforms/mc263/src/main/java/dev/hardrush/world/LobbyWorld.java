@@ -126,6 +126,7 @@ public final class LobbyWorld {
             advance();
             if (ready) {
                 rescueFallen();
+                if (server.getTickCount() % CampMobs.RESCUE_INTERVAL == 0) CampMobs.rescue(level, plan.bounds());
                 texts.apply(level, plan, server.getTickCount());
             }
         } catch (RuntimeException error) {
@@ -152,7 +153,7 @@ public final class LobbyWorld {
             // A lobby whose landings cannot be stood on (say, region files lost) is not opened; its dimension is kept.
             for (var purpose : new Landing[]{Landing.CENTRAL, Landing.MONSTER})
                 if (LandingRules.candidates(reopening.plan(), purpose).stream()
-                        .noneMatch(p -> RoundWorldBundle.safeStanding(reopenHandle.asLevel(), BlockPos.containing(position(p)))))
+                        .noneMatch(p -> RoundWorldBundle.safeStanding(reopenHandle.asLevel(), p)))
                     throw new IllegalStateException("已安装的大厅落点不安全，保留维度等待修复：" + purpose);
             activate(reopening, reopenHandle, reopenChunks, player -> Landing.CENTRAL);
             reopening = null; reopenHandle = null; reopenChunks = null;
@@ -226,8 +227,8 @@ public final class LobbyWorld {
         ready = true;
         var pack = next.pack();
         texts.forget();
-        texts.set(LobbyFunction.CREDITS, new LobbyTexts.Content(LobbyCredits.signLines(pack.name(), pack.version(), pack.authors()),
-                LobbyCredits.display(pack.name(), pack.version(), pack.authors())));
+        texts.set(LobbyFunction.CREDITS, new LobbyTexts.Content(LobbyCredits.signLines(pack.name(), pack.version(), pack.credits()),
+                LobbyCredits.display(pack.name(), pack.version(), pack.credits())));
         LOGGER.info("大厅已就绪：{} v{}（{}，第 {} 代布局）", pack.name(), pack.version(), next.dimension(), generation);
         if (oldLevel == null || oldLevel == level) return;
         for (var player : List.copyOf(oldLevel.players())) {
@@ -254,7 +255,7 @@ public final class LobbyWorld {
             profiles.placeInLobby(player, purpose);
             return;
         }
-        var spot = scatteredLanding(purpose);
+        var spot = landingSpot(purpose);
         var p = spot.position();
         player.teleportTo(level, p.x, p.y, p.z, Set.of(), spot.yaw(), 0, true);
         player.setDeltaMovement(Vec3.ZERO);
@@ -267,17 +268,25 @@ public final class LobbyWorld {
      * back to the central landing. Spectators fly where they like: administrative spectators and observers are left alone.
      */
     private void rescueFallen() {
-        var bounds = plan.bounds();
-        int floor = bounds.min().y() - FALL_MARGIN;
         for (var player : List.copyOf(level.players())) {
             if (player.isSpectator() || !player.isAlive()) continue;
-            boolean fell = player.getY() < floor;
-            boolean strayed = player.getX() < bounds.min().x() - FLIGHT_MARGIN || player.getX() >= bounds.max().x() + 1 + FLIGHT_MARGIN
-                    || player.getZ() < bounds.min().z() - FLIGHT_MARGIN || player.getZ() >= bounds.max().z() + 1 + FLIGHT_MARGIN
-                    || player.getY() >= bounds.max().y() + 1 + FLIGHT_MARGIN;
-            if (!fell && !strayed) continue;
-            LOGGER.info(fell ? "{} 掉出了大厅，送回中央落点" : "{} 飞出了大厅范围，送回中央落点", player.getScoreboardName());
+            var stray = Stray.of(player, plan.bounds());
+            if (stray == Stray.NO) continue;
+            LOGGER.info(stray == Stray.FELL ? "{} 掉出了大厅，送回中央落点" : "{} 飞出了大厅范围，送回中央落点", player.getScoreboardName());
             relocate(player, Landing.CENTRAL);
+        }
+    }
+
+    /** Whether an entity has left the camp: fallen {@link #FALL_MARGIN} below it, or flown {@link #FLIGHT_MARGIN} past it. */
+    enum Stray {
+        NO, FELL, FLEW;
+
+        static Stray of(net.minecraft.world.entity.Entity entity, dev.hardrush.core.lobby.plan.Box bounds) {
+            if (entity.getY() < bounds.min().y() - FALL_MARGIN) return FELL;
+            boolean flew = entity.getX() < bounds.min().x() - FLIGHT_MARGIN || entity.getX() >= bounds.max().x() + 1 + FLIGHT_MARGIN
+                    || entity.getZ() < bounds.min().z() - FLIGHT_MARGIN || entity.getZ() >= bounds.max().z() + 1 + FLIGHT_MARGIN
+                    || entity.getY() >= bounds.max().y() + 1 + FLIGHT_MARGIN;
+            return flew ? FLEW : NO;
         }
     }
 
@@ -320,7 +329,7 @@ public final class LobbyWorld {
         if (level == null || plan == null) return false;
         return LandingRules.candidates(plan, purpose).stream().anyMatch(this::safe);
     }
-    private boolean safe(Point point) { return RoundWorldBundle.safeStanding(level, BlockPos.containing(position(point))); }
+    private boolean safe(Point point) { return RoundWorldBundle.safeStanding(level, point); }
     /** The safe landing the next placement for {@code purpose} uses; candidates take turns, skipping unsafe ones. */
     public Optional<Point> landing(Landing purpose) {
         var candidates = LandingRules.candidates(plan(), purpose);
@@ -334,16 +343,18 @@ public final class LobbyWorld {
     /** Where a placement lands, and the facing that goes with it. */
     public record LandingSpot(Vec3 position, float yaw) {}
     /**
-     * Vanilla's respawn scatter around a purpose landing, so arrivals do not stack: the lobby's own
-     * {@code respawn_radius} on the landing's layer, limited to the purpose's zone and to open floor. Keeps
-     * the exact landing otherwise. Advances the purpose's rotation, so the next arrival tries another landing.
+     * Where the next {@code purpose} arrival stands. Advances the purpose's rotation, so the next arrival tries
+     * another landing. The central landing is exact ({@link LandingRules#scatters}); the others get vanilla's
+     * respawn scatter around the landing, so arrivals do not stack: the lobby's own {@code respawn_radius} on the
+     * landing's layer, limited to the purpose's zone and to open floor, keeping the exact landing when nothing fits.
      */
-    public LandingSpot scatteredLanding(Landing purpose) {
+    public LandingSpot landingSpot(Landing purpose) {
         var candidates = LandingRules.candidates(plan(), purpose);
         if (candidates.isEmpty()) throw new IllegalStateException("大厅缺少落点：" + purpose);
         // Without a safe landing, keep the first one: callers check safeLanding before teleporting.
         var chosen = landing(purpose).orElse(candidates.getFirst());
         rotation.put(purpose, (candidates.indexOf(chosen) + 1) % candidates.size());
+        if (!LandingRules.scatters(purpose)) return new LandingSpot(position(chosen), chosen.yaw());
         var exact = BlockPos.containing(position(chosen));
         var feet = NativeScatter.first(exact, NativeScatter.radius(level, exact), column -> {
             var standing = new BlockPos(column.getX(), exact.getY(), column.getZ());

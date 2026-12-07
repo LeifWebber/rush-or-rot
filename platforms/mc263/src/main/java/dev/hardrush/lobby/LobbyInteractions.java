@@ -43,6 +43,9 @@ public final class LobbyInteractions {
     private final LobbyPodium podium;
     private final CampHonourRoll honours;
     private final LobbyArchive archive;
+    private final CreditBooths credits;
+    /** Every packet-only booth, in {@link PacketBooth.Kind}'s order: each is ticked, clicked, left and cleared alike. */
+    private final List<PacketBooth<?, ?>> booths;
     private final CampHonourDisplay honourDisplay = new CampHonourDisplay();
     private UUID round;
     /** The lobby plan generation registrations were made against; a new lobby invalidates them like a new round. */
@@ -56,6 +59,8 @@ public final class LobbyInteractions {
         podium = new LobbyPodium(this, access::championStand);
         honours = new CampHonourRoll(this, access::honourRoll);
         archive = new LobbyArchive(this, access.archive());
+        credits = new CreditBooths(this);
+        booths = Arrays.stream(PacketBooth.Kind.values()).<PacketBooth<?, ?>>map(this::booth).toList();
     }
     public static LobbyInteractions configure(MinecraftServer server, Access access) {
         if (!server.isSameThread()) throw new IllegalStateException("Lobby configure requires server thread");
@@ -69,6 +74,15 @@ public final class LobbyInteractions {
     public LobbyPodium podium() { return podium; }
     public CampHonourRoll honours() { return honours; }
     public LobbyArchive archive() { return archive; }
+    public CreditBooths credits() { return credits; }
+    /** The camp's booth of {@code kind}. */
+    public PacketBooth<?, ?> booth(PacketBooth.Kind kind) {
+        return switch (kind) {
+            case PODIUM -> podium;
+            case ARCHIVE -> archive;
+            case CREDITS -> credits;
+        };
+    }
     /**
      * The settled records changed (a result was committed, or an administrator corrected them): everything in camp
      * that shows standing reads it again, the podium's champion and the honour roll alike.
@@ -138,10 +152,10 @@ public final class LobbyInteractions {
             if (consumed(result)) return result;
             result = service.projections.click(player, packet);
             if (consumed(result)) return result;
-            result = service.podium.click(player, packet);
-            if (consumed(result)) return result;
-            result = service.archive.click(player, packet);
-            if (consumed(result)) return result;
+            for (var booth : service.booths) {
+                result = booth.click(player, packet);
+                if (consumed(result)) return result;
+            }
             result = CampCareerCards.click(service, player, packet);
             return consumed(result) ? result : service.taggedEntity(player, packet);
         });
@@ -176,9 +190,11 @@ public final class LobbyInteractions {
         if (service == null || !player.level().getServer().isSameThread()) return Result.UNREGISTERED;
         return service.dispatch(player, packet, () -> {
             var result = service.projections.attack(player, packet.entityId());
-            if (consumed(result)) return result;
-            result = service.podium.attack(player, packet.entityId());
-            return consumed(result) ? result : service.archive.attack(player, packet.entityId());
+            for (var booth : service.booths) {
+                if (consumed(result)) return result;
+                result = booth.attack(player, packet.entityId());
+            }
+            return result;
         });
     }
     private Result dispatch(ServerPlayer player, Object packet, java.util.function.Supplier<Result> action) {
@@ -195,7 +211,7 @@ public final class LobbyInteractions {
         UUID current = round();
         int generation = LobbyWorld.planGeneration(server);
         if (!Objects.equals(round, current) || generation != planGeneration) {
-            blocks.clear(); dispatches.clear(); projections.clear(); roleModels.clear(); podium.clear(); archive.clear(); hints.clear();
+            blocks.clear(); dispatches.clear(); projections.clear(); roleModels.clear(); booths.forEach(PacketBooth::clear); hints.clear();
             round = current; planGeneration = generation;
         }
     }
@@ -205,8 +221,8 @@ public final class LobbyInteractions {
     }
     public static void tick(MinecraftServer server) {
         var service = SERVICES.get(server); if (service == null) return;
-        service.synchronizeRound(); service.projections.tick(); service.roleModels.tick(server); service.podium.tick(server);
-        service.archive.tick(server);
+        service.synchronizeRound(); service.projections.tick(); service.roleModels.tick(server);
+        for (var booth : service.booths) booth.tick(server);
         service.honours.tick(server);
         service.honourDisplay.tick(server, service.honours.current());
         // Quarantine skips vanilla player doTick, including container invalidation. Still close stale button menus.
@@ -219,14 +235,15 @@ public final class LobbyInteractions {
     }
     public static void disconnected(ServerPlayer player) {
         var service = SERVICES.get(player.level().getServer()); if (service == null) return;
-        service.projections.remove(player); service.roleModels.remove(player); service.podium.remove(player); service.archive.remove(player);
+        service.projections.remove(player); service.roleModels.remove(player);
+        for (var booth : service.booths) booth.remove(player);
         service.dispatches.remove(player.getUUID()); service.hints.remove(player.getUUID());
         CampHonourDisplay.disconnected(player);
     }
     public static void close(MinecraftServer server) {
         var service = SERVICES.remove(server);
         if (service != null) {
-            service.requireThread(); service.projections.clear(); service.roleModels.clear(); service.podium.close(); service.archive.close(); service.honours.close();
+            service.requireThread(); service.projections.clear(); service.roleModels.clear(); service.booths.forEach(PacketBooth::close); service.honours.close();
             service.honourDisplay.close(server);
             service.blocks.clear(); service.dispatches.clear(); service.hints.clear(); service.closed = true;
         }

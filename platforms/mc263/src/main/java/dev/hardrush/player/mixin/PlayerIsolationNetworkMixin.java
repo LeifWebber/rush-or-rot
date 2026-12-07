@@ -49,7 +49,6 @@ public abstract class PlayerIsolationNetworkMixin {
     // Book edits are read on the network thread and applied on the server thread, after their text is filtered, by
     // updateBookContents (closed) or signBook (signed): they are held there, on the same terms as the gates above
     // (sealed bodies; a frozen competition). The client already shows its own edit, so the inventory is sent again.
-    // Runs before PublishBookMixin: a held player neither edits nor signs the workshop's publish book.
     @Inject(method = {"updateBookContents", "signBook"}, at = @At("HEAD"), cancellable = true)
     private void hardrush$holdBook(CallbackInfo ci) {
         if (PlayerProfiles.sealed(player) || CombatRuntime.competitionFrozen(player.level())) {

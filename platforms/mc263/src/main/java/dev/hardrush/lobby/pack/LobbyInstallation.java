@@ -1,9 +1,9 @@
 package dev.hardrush.lobby.pack;
 
 import dev.hardrush.core.lobby.plan.LobbyPlan;
+import dev.hardrush.core.lobby.plan.PackCredits;
 import dev.hardrush.core.lobby.plan.PackLook;
 import dev.hardrush.core.lobby.plan.PackManifest;
-import java.util.List;
 import java.util.Objects;
 
 /**
@@ -16,15 +16,15 @@ public record LobbyInstallation(int seq, String dimension, Pack pack, LobbyPlan 
     public enum State { COMPLETE }
 
     /** {@code look} null reads as {@link PackLook#NONE}: installations recorded before packs had one. */
-    public record Pack(String id, String name, int version, List<String> authors, String sha256, PackLook look) {
+    public record Pack(String id, String name, int version, PackCredits credits, String sha256, PackLook look) {
         public Pack {
-            authors = List.copyOf(authors);
+            if (credits == null) credits = PackCredits.EMPTY;
             if (look == null) look = PackLook.NONE;
         }
         public static Pack of(PackManifest manifest, String sha256) {
-            return new Pack(manifest.id(), manifest.name(), manifest.version(), manifest.authors(), sha256, manifest.look());
+            return new Pack(manifest.id(), manifest.name(), manifest.version(), manifest.credits(), sha256, manifest.look());
         }
-        public Pack withSha256(String sha256) { return new Pack(id, name, version, authors, sha256, look); }
+        public Pack withSha256(String sha256) { return new Pack(id, name, version, credits, sha256, look); }
     }
 
     public LobbyInstallation {

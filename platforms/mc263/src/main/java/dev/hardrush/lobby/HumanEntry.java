@@ -72,8 +72,7 @@ public final class HumanEntry {
         var round = s == null ? null : s.session.snapshot().orElse(null);
         if (round == null) return java.util.Optional.of("比赛模式尚未启用。");
         if (!s.verified(player)) return java.util.Optional.of("这名玩家不在营地，或档案仍在核验中。");
-        boolean open = s.worldReady() && !s.session.recoveringCountdown()
-                && (round.phase() == RoundPhase.WAITING || round.phase() == RoundPhase.COUNTDOWN) && s.eligible(player, round);
+        boolean open = s.prepareOpen(player, round);
         if (!open && !s.midroundOpen(player, round)) {
             return java.util.Optional.of("集结区现在不对这名玩家开放：" + s.closedReason(player, round));
         }
@@ -227,8 +226,7 @@ public final class HumanEntry {
                 hint(player, RESTART_WAIT);
                 continue;
             }
-            boolean open = worldReady() && !session.recoveringCountdown()
-                    && (round.phase() == RoundPhase.WAITING || round.phase() == RoundPhase.COUNTDOWN) && eligible(player, round);
+            boolean open = prepareOpen(player, round);
             var presence = lobby.presence(player, LobbyFunction.ASSEMBLY, intent.inside);
             boolean inside = presence.isPresent();
             if (!open) {
@@ -279,8 +277,8 @@ public final class HumanEntry {
     /** Shared with the altar and the observation refusals: a request of the same player is still in flight. */
     public static final String STEP_PENDING = "上一步还没完成，稍等片刻";
     static final String RESTART_WAIT = "正在等待重启前已准备的玩家回来";
-    /** How near the circle a passer-by must come to be taught it. */
-    private static final double GUIDE_RANGE_SQR = 144;
+    /** How near the circle a passer-by must come to be taught it; coming this near is also having found it ({@link CampErrands}). */
+    static final double GUIDE_RANGE_SQR = 144;
     private static final long GUIDE_MILLIS = 4000;
     private void hint(ServerPlayer player, String message) {
         long now = System.nanoTime() / 1_000_000;
@@ -290,13 +288,31 @@ public final class HumanEntry {
     /** An operation tip near the circle, taught once per player and round; the circle's sign repeats it afterwards. */
     private void guide(ServerPlayer player, RoundSnapshot round, String tip, String message) {
         var router = LobbyInteractions.get(server).orElse(null); if (router == null) return;
-        var lobby = LobbyWorld.open(server);
-        // A circle of seats alone is taught near its nearest seat.
-        var circle = lobby.landing(Landing.RESTORE_READY).map(LobbyWorld::position).or(() -> lobby.plan().seats(LobbyFunction.ASSEMBLY).stream()
-                .map(s -> LobbyWorld.position(s.anchor())).min(Comparator.comparingDouble(p -> p.distanceToSqr(player.position())))).orElse(null);
+        var circle = circle(LobbyWorld.open(server), player.position()).orElse(null);
         if (circle == null || player.position().distanceToSqr(circle) > GUIDE_RANGE_SQR) return;
         if (dev.hardrush.notice.Notices.firstInRound(player, round.roundId(), tip))
             router.hints(player).offer("assembly", LobbyHints.Priority.FACILITY, message, System.nanoTime() / 1_000_000 + GUIDE_MILLIS);
+    }
+    /**
+     * Where the assembly is, for someone at {@code from}: its restore landing, near the middle of its zones; a circle of
+     * seats alone is its seat nearest {@code from}. Taught near here, and pointed to from afar (docs/plan/营地去处引导.md 3).
+     */
+    static Optional<net.minecraft.world.phys.Vec3> circle(LobbyWorld lobby, net.minecraft.world.phys.Vec3 from) {
+        return lobby.landing(Landing.RESTORE_READY).map(LobbyWorld::position).or(() -> lobby.plan().seats(LobbyFunction.ASSEMBLY).stream()
+                .map(s -> LobbyWorld.position(s.anchor())).min(Comparator.comparingDouble(p -> p.distanceToSqr(from))));
+    }
+    /**
+     * What the assembly offers {@code player} now, as its own tick judges it: preparing before the start to someone who
+     * has not prepared yet, a mid-round join, else nothing (docs/plan/营地去处引导.md 1).
+     */
+    static CampErrand.Assembly offer(ServerPlayer player) {
+        var s = SERVICES.get(player.level().getServer());
+        var round = s == null ? null : s.session.snapshot().orElse(null);
+        if (round == null || !s.verified(player)) return CampErrand.Assembly.CLOSED;
+        var participant = round.participants().get(player.getUUID());
+        boolean open = s.prepareOpen(player, round);
+        if (open) return participant != null && participant.ready() ? CampErrand.Assembly.CLOSED : CampErrand.Assembly.PREPARE;
+        return s.midroundOpen(player, round) ? CampErrand.Assembly.JOIN : CampErrand.Assembly.CLOSED;
     }
     /** Why standing in the circle does nothing right now; only shown to someone inside it. */
     private String closedReason(ServerPlayer player, RoundSnapshot round) {
@@ -326,6 +342,11 @@ public final class HumanEntry {
             // Running with a temporary lock (checkpoint save, pending terminal result) or an in-flight identity change.
             default -> eligible(player, round) ? "服务器正忙，稍后再试" : STEP_PENDING;
         };
+    }
+    /** Whether {@code player} may prepare in the circle now: before the start, with the worlds ready and nobody awaited back. */
+    private boolean prepareOpen(ServerPlayer player, RoundSnapshot round) {
+        return worldReady() && !session.recoveringCountdown()
+                && (round.phase() == RoundPhase.WAITING || round.phase() == RoundPhase.COUNTDOWN) && eligible(player, round);
     }
     private boolean midroundOpen(ServerPlayer player, RoundSnapshot round) {
         return (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE)

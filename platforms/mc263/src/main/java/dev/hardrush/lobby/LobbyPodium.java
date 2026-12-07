@@ -2,13 +2,11 @@ package dev.hardrush.lobby;
 
 import com.mojang.datafixers.util.Pair;
 import com.mojang.math.Transformation;
-import dev.hardrush.core.lobby.LobbyContext;
 import dev.hardrush.core.lobby.LobbyHints;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.record.ChampionStand;
 import dev.hardrush.notice.Notices;
-import dev.hardrush.player.ClientLevelLoad;
 import dev.hardrush.record.ItemLooks;
 import dev.hardrush.record.PlayerSkins;
 import dev.hardrush.world.LobbyWorld;
@@ -26,8 +24,6 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.network.ServerGamePacketListenerImpl;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
@@ -60,7 +56,7 @@ import org.slf4j.LoggerFactory;
  * not open) is tried again a few seconds later. A new champion, name or skin rebuilds every viewer's models; a new
  * plaque or outfit for the same body is sent in place.
  */
-public final class LobbyPodium {
+public final class LobbyPodium extends PacketBooth<LobbyPodium.PodiumStand, LobbyPodium.PodiumViewer> {
     private static final Logger LOGGER = LoggerFactory.getLogger("hardrush-lobby");
     /** A refused or failed read of the champion is tried again after this long. */
     private static final int RETRY_TICKS = 100;
@@ -87,39 +83,32 @@ public final class LobbyPodium {
         }
     }
     /** What one podium point shows one viewer: the champion's model, or the egg; either under its plaque. */
-    private static final class Stand {
-        final Point point;
-        /** The line width of this podium's plaque: the room beside it. */
-        final int lineWidth;
-        Mannequin model;
+    static final class PodiumStand extends PacketBooth.Stand {
         Display.BlockDisplay egg;
-        BoothPlaque plaque;
-        Stand(Point point, int lineWidth) { this.point = point; this.lineWidth = lineWidth; }
-        Stream<Entity> entities() {
+        PodiumStand(Point point, int lineWidth) { super(point, lineWidth); }
+        @Override Stream<Entity> entities() {
             return Stream.of(model, egg, plaque == null ? null : plaque.entity()).filter(Objects::nonNull);
         }
+        /** Any entity of the podium: the champion, the egg or the plaque. */
+        @Override boolean struck(int entityId) { return ids().anyMatch(id -> id == entityId); }
+        @Override void forget() { super.forget(); egg = null; }
     }
-    private static final class Viewer {
-        final ServerPlayer owner;
-        final ServerGamePacketListenerImpl connection;
-        /** The client level the models were spawned into; see {@link ClientLevelLoad#hardrush$levelEpoch()}. */
-        final int epoch;
-        final UUID round;
-        final List<Stand> stands = new ArrayList<>();
+    /**
+     * One viewer's podiums, all brought to the kept champion at once ({@link #refresh}): a podium has few points, and the
+     * same champion in a new outfit is restyled in place rather than rebuilt.
+     */
+    static final class PodiumViewer extends PacketBooth.Viewer<PodiumStand> {
         /** The team colouring this viewer's champion models gold, while there are any. */
         PlayerTeam goldTeam;
         Crowned shown;
         long version;
-        Viewer(ServerPlayer owner, UUID round) {
-            this.owner = owner; connection = owner.connection; epoch = ClientLevelLoad.epoch(owner); this.round = round;
-        }
-        IntStream ids() { return stands.stream().flatMap(Stand::entities).mapToInt(Entity::getId); }
+        PodiumViewer(ServerPlayer owner, UUID round, List<PodiumStand> stands) { super(owner, round, stands); }
+        /** Entities disappear on dimension changes; teams live on the connection's scoreboard until taken back. */
+        @Override void departing() { ungild(this, connection::send); }
     }
 
-    private final LobbyInteractions router;
     private final Supplier<CompletionStage<Optional<ChampionStand>>> production;
     private Supplier<CompletionStage<Optional<ChampionStand>>> source;
-    private final Map<UUID, Viewer> viewers = new HashMap<>();
     /** Whether the champion has been read at least once; nothing is shown before. */
     private boolean known;
     private Crowned crowned;
@@ -129,10 +118,10 @@ public final class LobbyPodium {
     private long wanted = 1, fetched;
     private boolean reading;
     private int retryAt;
-    private boolean closed;
 
     LobbyPodium(LobbyInteractions router, Supplier<CompletionStage<Optional<ChampionStand>>> source) {
-        this.router = router; production = Objects.requireNonNull(source); this.source = production;
+        super(router);
+        production = Objects.requireNonNull(source); this.source = production;
     }
 
     /** The champion may have changed: read again on the next tick, and show any change to every viewer. */
@@ -146,67 +135,38 @@ public final class LobbyPodium {
     }
 
     /** Every podium entity this exact connection currently shows, in no particular order; empty when it shows none. */
-    public List<Integer> view(ServerPlayer observer) {
-        router.requireThread();
-        var viewer = current(observer);
-        return viewer == null ? List.of() : viewer.ids().boxed().toList();
+    public List<Integer> view(ServerPlayer observer) { return entities(observer); }
+
+    /** After the models, as live ({@link #dress}): a client finds an entity's team by its UUID when it draws it. */
+    @Override
+    void restateAfter(PodiumViewer viewer, Consumer<Packet<?>> out) {
+        if (viewer.goldTeam != null) out.accept(ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(viewer.goldTeam, true));
     }
 
-    /**
-     * The packets that bring a client that has only the server's own state to what {@code observer}'s client is shown
-     * of the podium right now, none of which the world holds: each stand's champion model or egg, and its plaque as
-     * shown now, then the gold team of the champion models. Empty while this exact connection shows no podium. Server
-     * thread; it only reads, and sends nothing.
-     */
-    public List<Packet<?>> restatement(ServerPlayer observer) {
-        var viewer = current(observer);
-        if (viewer == null) return List.of();
-        var packets = new ArrayList<Packet<?>>();
-        for (var stand : viewer.stands) stand.entities().forEach(entity -> CampMannequins.pairing(entity, packets::add));
-        // After the models, as live (dress): a client finds an entity's team by its UUID when it draws it.
-        if (viewer.goldTeam != null) packets.add(ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(viewer.goldTeam, true));
-        return packets;
-    }
-
-    /** The plaque over podium entity {@code under} (the champion's model or the egg) on this exact connection. */
-    public OptionalInt plaque(ServerPlayer observer, int under) {
-        router.requireThread();
-        var viewer = current(observer);
-        return viewer == null ? OptionalInt.empty() : viewer.stands.stream()
-                .filter(s -> s.plaque != null && (s.model != null && s.model.getId() == under || s.egg != null && s.egg.getId() == under))
-                .mapToInt(s -> s.plaque.id()).findFirst();
-    }
-
+    @Override
     void tick(MinecraftServer server) {
         router.requireThread();
         var lobby = LobbyWorld.open(server);
         var points = lobby.ready() ? lobby.plan().points(LobbyFunction.PODIUM) : List.<Point>of();
         // A pack without a podium never reads the champion; installing one that has reads it then.
         if (!points.isEmpty()) read(server);
-        for (var viewer : List.copyOf(viewers.values())) {
-            // A display the client may have dropped is rebuilt below with fresh IDs, in this same tick.
-            if (points.isEmpty() || !available(viewer.owner, viewer.round) || current(viewer.owner) != viewer) remove(viewer.owner);
-        }
+        // A display the client may have dropped is rebuilt below with fresh IDs, in this same tick.
+        if (points.isEmpty()) clear(); else prune();
         if (points.isEmpty() || !known) return;
         boolean hint = server.getTickCount() % 5 == 0;
-        for (var viewer : viewers.values()) {
+        for (var viewer : viewers()) {
             List<Packet<? super ClientGamePacketListener>> packets = new ArrayList<>();
             if (viewer.version != version) refresh(viewer, packets::add);
             var eye = viewer.owner.getEyePosition();
             for (var stand : viewer.stands) if (stand.plaque != null) stand.plaque.approach(eye, packets::add);
             packets.forEach(viewer.connection::send);
-            if (hint) aimed(viewer).ifPresent(stand -> router.hints(viewer.owner).offer("podium", LobbyHints.Priority.TARGET,
+            if (hint) aimedChampion(viewer).ifPresent(stand -> router.hints(viewer.owner).offer("podium", LobbyHints.Priority.TARGET,
                     Notices.key(stand.champion().playerName()) + " · " + stand.cardHint(), System.nanoTime() / 1_000_000 + 300));
         }
-        var round = router.round();
-        for (var observer : server.getPlayerList().getPlayers()) {
-            if (viewers.containsKey(observer.getUUID()) || !available(observer, round)) continue;
-            var viewer = new Viewer(observer, round);
+        admit(server, (observer, round) -> {
             var widths = BoothPlaque.lineWidths(points);
-            for (int i = 0; i < points.size(); i++) viewer.stands.add(new Stand(points.get(i), widths[i]));
-            viewers.put(observer.getUUID(), viewer);
-            dress(viewer, observer.connection::send);
-        }
+            return new PodiumViewer(observer, round, IntStream.range(0, points.size()).mapToObj(i -> new PodiumStand(points.get(i), widths[i])).toList());
+        }, viewer -> dress(viewer, viewer.connection::send));
     }
 
     /** Starts a read of the champion when one is due and none is running. */
@@ -260,7 +220,7 @@ public final class LobbyPodium {
     }
 
     /** Brings a viewer to the kept champion: what changed in place for the same body, everything anew otherwise. */
-    private void refresh(Viewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
+    private void refresh(PodiumViewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
         var before = viewer.shown;
         if (before != null && crowned != null && before.sameBody(crowned)) {
             for (var stand : viewer.stands) {
@@ -274,12 +234,12 @@ public final class LobbyPodium {
         var ids = viewer.ids().toArray();
         if (ids.length > 0) send.accept(new ClientboundRemoveEntitiesPacket(ids));
         ungild(viewer, send);
-        for (var stand : viewer.stands) { stand.model = null; stand.egg = null; stand.plaque = null; }
+        for (var stand : viewer.stands) stand.forget();
         dress(viewer, send);
     }
 
     /** Spawns every stand of a viewer as the kept champion, or the egg when there is none. */
-    private void dress(Viewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
+    private void dress(PodiumViewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
         var level = viewer.owner.level();
         var eye = viewer.owner.getEyePosition();
         for (var stand : viewer.stands) {
@@ -290,7 +250,7 @@ public final class LobbyPodium {
                 stand.plaque = BoothPlaque.over(level, stand.point, stand.lineWidth, crowned.plaque, DETAIL_LINES, eye);
             } else {
                 var egg = new Display.BlockDisplay(EntityTypes.BLOCK_DISPLAY, level);
-                claim(egg);
+                CampMannequins.claim(egg);
                 egg.setPos(at);
                 ((BlockDisplayAccessor) egg).hardrush$setBlockState(Blocks.DRAGON_EGG.defaultBlockState());
                 // A block display draws its block from the entity's position as corner; this centres the egg on the point.
@@ -299,7 +259,7 @@ public final class LobbyPodium {
                 stand.egg = egg;
                 stand.plaque = new BoothPlaque(level, at.add(0, LABEL_HEIGHT, 0), stand.lineWidth, WAITING, DETAIL_LINES, eye);
             }
-            stand.entities().forEach(entity -> spawn(entity, send));
+            stand.entities().forEach(entity -> CampMannequins.spawn(entity, send));
         }
         gild(viewer, send);
         viewer.shown = crowned;
@@ -321,7 +281,7 @@ public final class LobbyPodium {
      * Colours the viewer's champion models gold: the glow bit is already on them, and a native client draws an outline
      * in the colour of the team the entity's UUID is in. One team per viewer, named after one of its own fresh IDs.
      */
-    private static void gild(Viewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
+    private static void gild(PodiumViewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
         var models = viewer.stands.stream().map(stand -> stand.model).filter(Objects::nonNull).toList();
         if (models.isEmpty()) return;
         var scoreboard = new Scoreboard();
@@ -332,81 +292,21 @@ public final class LobbyPodium {
         viewer.goldTeam = team;
     }
 
-    private static void ungild(Viewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
+    private static void ungild(PodiumViewer viewer, Consumer<Packet<? super ClientGamePacketListener>> send) {
         if (viewer.goldTeam == null) return;
         send.accept(ClientboundSetPlayerTeamPacket.createRemovePacket(viewer.goldTeam));
         viewer.goldTeam = null;
     }
 
     /** The champion whose model the viewer's crosshair is on, within reach. */
-    private Optional<ChampionStand> aimed(Viewer viewer) {
+    private Optional<ChampionStand> aimedChampion(PodiumViewer viewer) {
         if (crowned == null) return Optional.empty();
-        var eye = viewer.owner.getEyePosition();
-        var end = eye.add(viewer.owner.getViewVector(1).scale(5));
-        return viewer.stands.stream().anyMatch(stand -> stand.model != null
-                && stand.model.getBoundingBox().inflate(.15).clip(eye, end).isPresent()) ? Optional.of(crowned.stand) : Optional.empty();
+        return aimed(viewer).isPresent() ? Optional.of(crowned.stand) : Optional.empty();
     }
 
     /** Right-clicking the champion opens the card of the round they won; the egg and its label take no clicks. */
-    LobbyInteractions.Result click(ServerPlayer observer, ServerboundInteractPacket packet) {
-        var viewer = current(observer);
-        if (viewer == null) return LobbyInteractions.Result.UNREGISTERED;
-        var stand = viewer.stands.stream().filter(candidate -> candidate.model != null && candidate.model.getId() == packet.entityId())
-                .findFirst().orElse(null);
-        if (stand == null) return LobbyInteractions.Result.UNREGISTERED;
-        var result = router.validate(observer, viewer.round, LobbyContext.HISTORY, stand.model.position().add(0, 1, 0));
-        var hit = packet.location();
-        if (result == LobbyInteractions.Result.ACCEPTED && (packet.hand() != InteractionHand.MAIN_HAND
-                || hit != null && (!Double.isFinite(hit.lengthSqr()) || hit.lengthSqr() > 9)))
-            result = LobbyInteractions.Result.INPUT;
-        if (result == LobbyInteractions.Result.ACCEPTED && viewer.shown != null)
-            dev.hardrush.record.RecordDesk.openCard(observer, viewer.shown.stand.champion().round().roundId());
-        return result;
+    @Override
+    void open(ServerPlayer observer, PodiumViewer viewer, PodiumStand stand) {
+        if (viewer.shown != null) dev.hardrush.record.RecordDesk.openCard(observer, viewer.shown.stand.champion().round().roundId());
     }
-
-    /** A left click on the champion does nothing, and nothing else sees it. */
-    LobbyInteractions.Result attack(ServerPlayer observer, int entityId) {
-        var viewer = current(observer);
-        if (viewer == null || viewer.ids().noneMatch(id -> id == entityId)) return LobbyInteractions.Result.UNREGISTERED;
-        return LobbyInteractions.Result.ACCEPTED;
-    }
-
-    /**
-     * Any verified camp body: a waiting player, a monster in the courtyard, someone who withdrew and stayed. An
-     * administrator spectating is not a camp body and sees no podium, like the courtyard's models.
-     */
-    private boolean available(ServerPlayer observer, UUID round) {
-        return router.validate(observer, round, LobbyContext.HISTORY, observer.getEyePosition()) == LobbyInteractions.Result.ACCEPTED;
-    }
-
-    /** This exact connection's display, as long as no respawn packet since it spawned may have dropped its models. */
-    private Viewer current(ServerPlayer observer) {
-        var viewer = viewers.get(observer.getUUID());
-        return viewer != null && viewer.owner == observer && viewer.connection == observer.connection
-                && viewer.epoch == ClientLevelLoad.epoch(observer) ? viewer : null;
-    }
-
-    void remove(ServerPlayer observer) {
-        router.requireThread();
-        var viewer = viewers.get(observer.getUUID());
-        if (viewer == null || viewer.owner != observer) return;
-        viewers.remove(observer.getUUID());
-        if (!viewer.connection.isAcceptingMessages()) return;
-        // Entities disappear on dimension changes; teams live on the connection's scoreboard until taken back.
-        ungild(viewer, viewer.connection::send);
-        if (viewer.connection == observer.connection && LobbyWorld.isLobby(observer.level())) {
-            var ids = viewer.ids().toArray();
-            if (ids.length > 0) viewer.connection.send(new ClientboundRemoveEntitiesPacket(ids));
-        }
-    }
-
-    /** Takes every model down; the kept champion stays, so they come back next tick for whoever may see them. */
-    void clear() { router.requireThread(); for (var viewer : List.copyOf(viewers.values())) remove(viewer.owner); }
-
-    /** The interaction service is closing: models go, and a read still running is ignored when it answers. */
-    void close() { clear(); closed = true; }
-
-    private static void claim(Entity entity) { CampMannequins.claim(entity); }
-
-    private static void spawn(Entity entity, Consumer<Packet<? super ClientGamePacketListener>> send) { CampMannequins.spawn(entity, send); }
 }

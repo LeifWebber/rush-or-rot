@@ -18,6 +18,10 @@ final class LobbyPlanFixtures {
     static Vec3 landing(MinecraftServer server, Landing purpose) {
         return LobbyWorld.position(LandingRules.candidates(plan(server), purpose).getFirst());
     }
+    /** Whether {@code position} is exactly one of the central landings: central arrivals do not scatter. */
+    static boolean atCentralLanding(LobbyPlan plan, Vec3 position) {
+        return LandingRules.candidates(plan, Landing.CENTRAL).stream().anyMatch(p -> LobbyWorld.position(p).distanceToSqr(position) < 1e-6);
+    }
     /** The assembly zone's most central standing point. */
     static Vec3 inAssembly(MinecraftServer server) { return landing(server, Landing.RESTORE_READY); }
     /** A standing point well clear of the assembly zone. */

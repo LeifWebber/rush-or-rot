@@ -4,6 +4,7 @@ import dev.hardrush.core.lobby.plan.Binding;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
+import dev.hardrush.core.lobby.workshop.FunctionGuide;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.EntityBindings;
@@ -63,7 +64,8 @@ final class WandMenus {
                             return out;
                         }
                         for (var offer : Toolkit.blockOffers(level, target))
-                            out.add(new Button(MarkerStands.icon(offer.spec().function()), offer.label(), "bind", offer.key(), offer.form().lore()));
+                            out.add(new Button(MarkerStands.icon(offer.spec()), offer.label(), "bind", offer.key(),
+                                    withPurpose(offer.spec().function(), offer.form().lore())));
                         if (dev.hardrush.protection.LobbyInteractive.bed(state))
                             for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.SEAT))
                                 out.add(new Button(Items.BED.red(), "批量：附近 " + Toolkit.BATCH_RADIUS + " 格内没绑定的床都绑定为【" + f.displayName() + "】席位",
@@ -79,7 +81,7 @@ final class WandMenus {
                     }
                     default -> {
                         for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.CLICK))
-                            out.add(new Button(MarkerStands.icon(f), "点击范围绑定为【" + f.displayName() + "】", "click", f.id()));
+                            out.add(new Button(MarkerStands.icon(f), "点击范围绑定为【" + f.displayName() + "】", "click", f.id(), List.of(FunctionGuide.purpose(f))));
                         out.add(new Button(Items.ARROW, "返回", "back", ""));
                     }
                 }
@@ -124,13 +126,21 @@ final class WandMenus {
         });
     }
 
+    /** A binding choice's description: what the function is for, then how this form binds it. */
+    private static List<String> withPurpose(LobbyFunction function, List<String> how) {
+        var lines = new ArrayList<String>();
+        lines.add(FunctionGuide.purpose(function));
+        lines.addAll(how);
+        return lines;
+    }
+
     // ---- Wand on an entity ---------------------------------------------------------------------------------------
 
     static void entity(ServerPlayer player, Entity entity) {
         var workshop = Workshop.get(player.level().getServer()).orElse(null);
         if (workshop == null) return;
         var name = entity.getType().getDescription().getString();
-        var title = EntityBindings.bindable(entity) ? "绑定实体 " + name : name + "：" + Toolkit.UNBIND_ONLY;
+        var title = EntityBindings.bindable(entity) ? "绑定实体 " + name : name + "：" + Toolkit.unbindOnly(entity);
         ButtonMenu.open(player, Component.literal(title), workshop.throttle, new Spec(workshop) {
             @Override boolean stillThere(ServerPlayer owner) {
                 return !entity.isRemoved() && entity.level() == owner.level() && Toolkit.reachable(owner, entity.position());
@@ -141,20 +151,21 @@ final class WandMenus {
                 if (!bound.isEmpty()) {
                     var function = bound.stream().filter(t -> t.startsWith(MarkerTags.FUNCTION)).findFirst()
                             .flatMap(t -> LobbyFunction.byId(t.substring(MarkerTags.FUNCTION.length()))).map(f -> "【" + f.displayName() + "】").orElse(String.join(" ", bound));
-                    // An entity installing drops gets here only with old tags (issue #168): unbinding is all it can do.
+                    // An entity that cannot carry a function gets here only with old tags (issue #168): unbinding is all it can do.
                     out.add(new Button(Items.BARRIER, "移除绑定 " + function, "unbind", "",
-                            EntityBindings.bindable(entity) ? List.of() : List.of(Toolkit.UNBIND_ONLY, "发布时会报“安装时会被移除”")));
+                            EntityBindings.bindable(entity) ? List.of() : List.of(Toolkit.unbindOnly(entity),
+                                    EntityBindings.mob(entity) ? "发布时会报错" : "发布时会报“安装时会被移除”")));
                     return out;
                 }
                 for (var offer : EntityBindings.offers(entity)) {
                     var f = offer.function();
                     var binding = offer.binding();
-                    out.add(new Button(MarkerStands.icon(f), "绑定为【" + f.displayName() + "】" + (binding == Binding.SEAT ? "席位" : ""), "bind", f.id(),
-                            List.of(switch (binding) {
+                    out.add(new Button(MarkerStands.icon(MarkerSpec.simple(f, binding)), "绑定为【" + f.displayName() + "】" + (binding == Binding.SEAT ? "席位" : ""), "bind", f.id(),
+                            withPurpose(f, List.of(switch (binding) {
                                 case SEAT -> "骑乘类席位：坐上它就算在【" + f.displayName() + "】";
                                 case CLICK -> "右键这个实体触发";
                                 default -> "模组会把文字写进这个展示实体";
-                            })));
+                            }))));
                 }
                 if (EntityBindings.takes(entity, Binding.SEAT))
                     for (var f : LobbyFunction.values()) if (f.bindings().contains(Binding.SEAT))
@@ -206,7 +217,7 @@ final class WandMenus {
             @Override public List<Button> buttons(ServerPlayer owner) {
                 var spec = current();
                 var out = new ArrayList<Button>();
-                out.add(new Button(MarkerStands.icon(spec.function()), MarkerStands.name(spec) + " 宽 " + (spec.boxX() * 2 + 1) + " 高 " + (spec.boxY() + 1)
+                out.add(new Button(MarkerStands.icon(spec), MarkerStands.title(spec) + " 宽 " + (spec.boxX() * 2 + 1) + " 高 " + (spec.boxY() + 1)
                         + " 深 " + (spec.boxZ() * 2 + 1), "info", "", List.of("宽、深向两边各延伸，高从标记脚下往上", "每项 0–" + MarkerTags.MAX_BOX)));
                 for (var axis : List.of("x", "y", "z")) {
                     var name = switch (axis) { case "x" -> "宽"; case "y" -> "高"; default -> "深"; };

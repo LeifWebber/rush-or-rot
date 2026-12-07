@@ -4,6 +4,7 @@ import static dev.hardrush.core.lobby.plan.LobbyFunction.*;
 
 import dev.hardrush.core.lobby.plan.*;
 import dev.hardrush.gametest.TestTeardown;
+import dev.hardrush.world.LobbyDimension;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -165,6 +166,132 @@ public final class PackRoundTripGameTest {
                 .thenSucceed();
     }
 
+    /**
+     * Mobs a builder placed travel with the pack into a fresh lobby dimension, which is peaceful like every camp: a
+     * charged creeper (made there at all only because lobby dimensions allow monsters in peaceful), a baby librarian, a
+     * red sheep and a horse tied to a fence. They keep their look, stay a while later (peaceful removes no monster
+     * there), are told to stay ({@code PersistenceRequired}) and get their spot as their home ({@code CampMobs.settle}; a
+     * tied one its fence, as vanilla has it).
+     * A wither stays out. One that falls out of the lobby is put back at its home; one without a home goes.
+     */
+    @GameTest(maxTicks = 60000)
+    public void mobsTravelIntoAPeacefulLobbyAndStayThere(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        var source = LobbyDimension.openTemporary(server);
+        var target = LobbyDimension.openTemporary(server);
+        var warm = List.of(new ChunkWarmup(source.asLevel(), AREA), new ChunkWarmup(target.asLevel(), AREA));
+        for (var handle : List.of(source, target)) TestTeardown.atEnd(test, handle::delete);
+        for (var w : warm) TestTeardown.atEnd(test, w::close);
+        var spots = new IdentityHashMap<Entity, BlockPos>();
+        test.startSequence()
+                .thenWaitUntil(() -> {
+                    boolean ready = true;
+                    for (var w : warm) ready &= w.tick();
+                    test.assertTrue(ready, "Both lobby dimensions and their entity sections are loaded");
+                })
+                .thenExecute(() -> {
+                    test.assertValueEqual(target.asLevel().getDifficulty(), Difficulty.PEACEFUL, "A fresh lobby dimension is peaceful");
+                    populate(test, source.asLevel());
+                    Path directory = null;
+                    try {
+                        directory = Files.createDirectories(server.getWorldPath(LevelResource.ROOT).resolve("hardrush-test")
+                                .resolve("pack-mobs-" + UUID.randomUUID()));
+                        var scan = MarkerScan.scan(source.asLevel(), AREA, OptionalInt.empty(), MAX_SIZE);
+                        test.assertTrue(scan.plan() != null, "The scan found content: " + scan.problems());
+                        var bounds = scan.contentBounds();
+                        var tiles = PackCapture.captureAll(source.asLevel(), bounds, OptionalInt.empty());
+                        var dryRun = SanitizeReport.EMPTY;
+                        for (var tile : tiles.values()) dryRun = dryRun.plus(TileSanitizer.sanitize(tile.copy(), SanitizeMode.INSTALL));
+                        test.assertValueEqual(dryRun.removedIds(), Set.of("minecraft:wither"), "Only the wither stays out");
+                        var manifest = new PackManifest(PackManifest.FORMAT, "mobs", "生物往返", dev.hardrush.core.lobby.plan.PackCredits.authors(List.of("gametest")), 1,
+                                "2026-12-06T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds, null);
+                        var file = directory.resolve(manifest.fileName());
+                        PackFile.write(file, manifest, scan.plan(), tiles);
+                        var prepared = PreparedPack.read(LobbyInstall.Source.file(file), PackLimits.forServer(MAX_SIZE), SanitizeMode.INSTALL);
+                        var placed = new ArrayList<Entity>();
+                        for (var tile : prepared.tiles().entrySet()) placed.addAll(PackPlacer.place(target.asLevel(), tile.getKey(), tile.getValue(), bounds));
+                        dev.hardrush.world.CampMobs.settle(placed);
+                        for (var entity : placed) spots.put(entity, entity.blockPosition());
+                    } catch (IOException | PackException e) {
+                        throw new IllegalStateException("Mob round trip failed", e);
+                    } finally {
+                        deleteRecursively(directory);
+                    }
+                    // Ticking, as a camp with players in it does.
+                    target.asLevel().setChunkForced(0, 0, true);
+                    target.asLevel().setChunkForced(-1, 0, true);
+                })
+                .thenIdle(100)
+                .thenExecute(() -> checkMobs(test, target.asLevel(), spots))
+                .thenSucceed();
+    }
+
+    private static final Cell PADDOCK = new Cell(6, STAND, 2);
+
+    private static void populate(GameTestHelper test, ServerLevel level) {
+        for (int x = -2; x <= 8; x++)
+            for (int z = -2; z <= 8; z++) level.setBlock(new BlockPos(x, FLOOR, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+        level.setBlock(pos(PADDOCK), Blocks.OAK_FENCE.defaultBlockState(), 3);
+        // A monster in a peaceful lobby dimension: vanilla's EntityType.create would refuse it.
+        var creeper = EntityTypes.CREEPER.create(level, EntitySpawnReason.SPAWN_ITEM_USE);
+        test.assertTrue(creeper != null, "A lobby dimension lets a builder place a monster in peaceful");
+        // Charged as lightning would: through its save, the one way in from outside.
+        var charged = save(creeper);
+        charged.putBoolean("powered", true);
+        creeper.load(net.minecraft.world.level.storage.TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), charged));
+        put(level, creeper, 0.5, 0.5);
+        var villager = put(level, EntityTypes.VILLAGER.create(level, EntitySpawnReason.SPAWN_ITEM_USE), 2.5, 0.5);
+        villager.setVillagerData(villager.getVillagerData().withProfession(level.registryAccess(), net.minecraft.world.entity.npc.villager.VillagerProfession.LIBRARIAN).withLevel(3));
+        villager.setAge(-24000);
+        villager.setNoAi(true);
+        var sheep = put(level, EntityTypes.SHEEP.create(level, EntitySpawnReason.SPAWN_ITEM_USE), 4.5, 0.5);
+        sheep.setColor(DyeColor.RED);
+        var horse = put(level, EntityTypes.HORSE.create(level, EntitySpawnReason.SPAWN_ITEM_USE), 6.5, 4.5);
+        horse.setLeashedTo(LeashFenceKnotEntity.getOrCreateKnot(level, pos(PADDOCK)), true);
+        put(level, EntityTypes.WITHER.create(level, EntitySpawnReason.COMMAND), 0.5, 6.5).setNoAi(true);
+    }
+
+    private static <T extends Entity> T put(ServerLevel level, T entity, double x, double z) {
+        if (entity == null) throw new IllegalStateException("No entity to put down");
+        entity.snapTo(x, STAND, z, 0, 0);
+        level.addFreshEntity(entity);
+        return entity;
+    }
+
+    private static void checkMobs(GameTestHelper test, ServerLevel level, Map<Entity, BlockPos> spots) {
+        var box = new AABB(-8, FLOOR - 4, -8, 12, FLOOR + 8, 12);
+        var mobs = level.getEntitiesOfClass(net.minecraft.world.entity.Mob.class, box);
+        var creeper = mobs.stream().filter(m -> m instanceof net.minecraft.world.entity.monster.Creeper).map(net.minecraft.world.entity.monster.Creeper.class::cast).findFirst();
+        test.assertTrue(creeper.isPresent() && creeper.get().isPowered(), "The charged creeper is still there in peaceful: " + mobs);
+        var villager = mobs.stream().filter(m -> m instanceof net.minecraft.world.entity.npc.villager.Villager).map(net.minecraft.world.entity.npc.villager.Villager.class::cast).findFirst().orElseThrow();
+        test.assertTrue(villager.getVillagerData().profession().is(net.minecraft.world.entity.npc.villager.VillagerProfession.LIBRARIAN)
+                && villager.getVillagerData().level() == 3 && villager.isBaby(), "The villager keeps its profession, level and youth: " + villager.getVillagerData());
+        test.assertTrue(mobs.stream().anyMatch(m -> m instanceof net.minecraft.world.entity.animal.sheep.Sheep s && s.getColor() == DyeColor.RED), "The sheep is still red");
+        var knot = level.getEntitiesOfClass(LeashFenceKnotEntity.class, box).stream().filter(k -> k.getPos().equals(pos(PADDOCK))).toList();
+        test.assertTrue(knot.size() == 1 && mobs.stream().anyMatch(m -> m.getType() == EntityTypes.HORSE && m.getLeashHolder() == knot.getFirst()),
+                "The horse is tied to its fence again: " + mobs);
+        test.assertTrue(mobs.stream().noneMatch(m -> m.getType() == EntityTypes.WITHER), "No wither");
+        test.assertValueEqual(mobs.size(), 4, "Four mobs, none doubled: " + mobs);
+        for (var mob : mobs) {
+            test.assertTrue(mob.isPersistenceRequired(), mob + " is told to stay");
+            // A tied mob's home is its knot, as vanilla sets it (PathfinderMob.whenLeashedTo).
+            if (mob.isLeashed()) test.assertTrue(mob.hasHome() && mob.getHomePosition().equals(pos(PADDOCK)), mob + " stays by its fence: " + mob.getHomePosition());
+            else test.assertTrue(mob.hasHome() && mob.getHomeRadius() == dev.hardrush.world.CampMobs.HOME_RADIUS
+                    && mob.getHomePosition().equals(spots.get(mob)), mob + " has the spot it was placed at as its home: " + mob.getHomePosition() + " / " + spots.get(mob));
+            test.assertTrue(mob.getItemBySlot(EquipmentSlot.MAINHAND).isEmpty(), mob + " holds nothing");
+        }
+        // Fallen out of the lobby: back home. Gone, for a mob without a home.
+        var bounds = new Box(new Cell(-2, FLOOR, -2), new Cell(8, STAND + 2, 8));
+        var fallen = creeper.get();
+        fallen.teleportTo(0.5, FLOOR - 30, 0.5);
+        var bat = put(level, EntityTypes.BAT.create(level, EntitySpawnReason.SPAWN_ITEM_USE), 0.5, 0.5);
+        // Past the bounds and their flight margin, still in a loaded chunk, where the camp can see it.
+        bat.teleportTo(28.5, STAND, 0.5);
+        dev.hardrush.world.CampMobs.rescue(level, bounds);
+        test.assertTrue(fallen.blockPosition().equals(fallen.getHomePosition()), "The fallen creeper is back home: " + fallen.blockPosition());
+        test.assertTrue(bat.isRemoved(), "A mob without a home that flew off goes");
+    }
+
     private static final Cell SHELF = new Cell(1, STAND, 1), CAMPFIRE = new Cell(-1, STAND, 1), FENCE = new Cell(5, STAND, -5);
 
     private static void decorate(ServerLevel level) {
@@ -224,7 +351,7 @@ public final class PackRoundTripGameTest {
         for (var tile : tiles.values()) dryRun = dryRun.plus(TileSanitizer.sanitize(tile.copy(), SanitizeMode.INSTALL));
         test.assertValueEqual(dryRun.installWarnings(), List.of("安装时将清空 1 个容器的物品：minecraft:oak_chest_boat"), "Publish warnings");
 
-        var manifest = new PackManifest(PackManifest.FORMAT, "decorations", "装饰往返", List.of("gametest"), 1,
+        var manifest = new PackManifest(PackManifest.FORMAT, "decorations", "装饰往返", dev.hardrush.core.lobby.plan.PackCredits.authors(List.of("gametest")), 1,
                 "2026-12-06T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds, null);
         var file = directory.resolve(manifest.fileName());
         PackFile.write(file, manifest, scan.plan(), tiles);
@@ -296,12 +423,112 @@ public final class PackRoundTripGameTest {
         for (var key : MarkerStands.data(spec).keySet())
             test.assertValueEqual(b.get(key), a.get(key), "Same " + key + " whether spawned or placed from the item");
         test.assertTrue(item.isSmall() && item.isNoGravity() && !item.showBasePlate() && item.isCustomNameVisible(), "Marker look");
-        test.assertValueEqual(item.getCustomName().getString(), "【集结区】", "Named after the function");
-        test.assertTrue(item.getItemBySlot(EquipmentSlot.HEAD).is(Items.WOOL.lime()), "Wears the function's icon");
+        test.assertValueEqual(item.getCustomName().getString(), "【集结区】连片区域", "Named after the function and its form");
+        test.assertTrue(item.getItemBySlot(EquipmentSlot.HEAD).is(Items.CARPET.green()), "Wears the form's icon: " + item.getItemBySlot(EquipmentSlot.HEAD));
+        // A fresh item: placing it used this one up.
+        var fresh = MarkerStands.item(spec);
+        test.assertValueEqual(fresh.get(DataComponents.ITEM_MODEL), new ItemStack(Items.CARPET.green()).get(DataComponents.ITEM_MODEL),
+                "The item is drawn as what the stand wears");
+        test.assertValueEqual(fresh.getHoverName().getString(), "【集结区】连片区域标记", "The item names the form too");
         test.assertTrue(!item.isPushable(), "Cannot be pushed");
         spawned.discard();
         item.discard();
         test.succeed();
+    }
+
+    /**
+     * Every marker the toolbox hands out looks like what it places: each form of a function its own icon, which the
+     * item is drawn as and the stand wears. A marker from before a look changed gets today's name and head back.
+     */
+    @GameTest
+    public void eachMarkerFormHasItsOwnLook(GameTestHelper test) {
+        for (var f : dev.hardrush.core.lobby.plan.LobbyFunction.values()) {
+            var forms = dev.hardrush.core.lobby.workshop.FunctionGuide.forms(f);
+            var icons = new java.util.HashSet<net.minecraft.world.item.Item>();
+            for (var spec : forms) {
+                var icon = MarkerStands.icon(spec);
+                test.assertTrue(icons.add(icon), f.id() + ": two forms look alike: " + icon);
+                var stack = MarkerStands.item(spec);
+                test.assertTrue(stack.is(Items.ARMOR_STAND), f.id() + ": still an armor stand to vanilla");
+                test.assertValueEqual(stack.get(DataComponents.ITEM_MODEL), new ItemStack(icon).get(DataComponents.ITEM_MODEL), f.id() + ": drawn as its icon");
+            }
+            if (forms.size() == 1) test.assertValueEqual(MarkerStands.title(forms.getFirst()), "【" + f.displayName() + "】", f.id() + ": one form, no form in the name");
+        }
+        test.assertTrue(MarkerStands.icon(MarkerSpec.simple(ASSEMBLY, Binding.SEAT)) == Items.BED.green(), "The assembly's seat is a green bed");
+        test.assertTrue(MarkerStands.icon(MarkerSpec.simple(ROLE_ZOMBIE, Binding.MODEL)) == Items.ZOMBIE_SPAWN_EGG, "A model is its mob's spawn egg");
+
+        var level = test.getLevel();
+        var at = test.absolutePos(new BlockPos(1, 1, 1));
+        var spec = MarkerSpec.simple(ASSEMBLY, Binding.SEAT);
+        var stand = MarkerStands.spawn(level, spec, at.getX() + .5, at.getY(), at.getZ() + .5, 0);
+        stand.setCustomName(net.minecraft.network.chat.Component.literal("【集结区】"));
+        stand.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.WOOL.lime()));
+        MarkerStands.refresh(stand, spec);
+        test.assertValueEqual(stand.getCustomName().getString(), "【集结区】席位", "An old marker gets today's name");
+        test.assertTrue(stand.getItemBySlot(EquipmentSlot.HEAD).is(Items.BED.green()), "…and today's head");
+        stand.discard();
+        test.succeed();
+    }
+
+    /**
+     * Point and model marker items follow the click on a block's top face to its centre, an edge or the corner of a
+     * 2×2 plinth, where vanilla always takes the centre; block-bound markers, side faces and plain armor stands keep
+     * vanilla's spot, a corner needs all four blocks above the plinth clear, and the standing check asks all four.
+     */
+    @GameTest
+    public void standingMarkersSnapToEdgesAndCornersOfTheClickedBlock(GameTestHelper test) {
+        var level = test.getLevel();
+        var plinth = test.absolutePos(new BlockPos(1, 0, 1));
+        for (int dx = 0; dx <= 1; dx++) for (int dz = 0; dz <= 1; dz++) level.setBlockAndUpdate(plinth.offset(dx, 0, dz), Blocks.STONE.defaultBlockState());
+        int x = plinth.getX(), y = plinth.getY() + 1, z = plinth.getZ();
+        Player player = test.makeMockPlayer(GameType.CREATIVE);
+        var booth = MarkerStands.item(MarkerSpec.simple(DISPLAY_SLOT, Binding.POINT));
+
+        var corner = place(test, player, booth, plinth, Direction.UP, x + .95, z + .95);
+        test.assertValueEqual(corner == null ? null : corner.position(), new Vec3(x + 1, y, z + 1), "A click near the corner: where the four blocks meet");
+        var at = new Point(corner.getX(), corner.getY(), corner.getZ(), corner.getYRot());
+        test.assertValueEqual(PlanWorldChecks.standing(level, DISPLAY_SLOT, at, Severity.ERROR), Optional.<Problem>empty(), "Every block under it is floor");
+        level.setBlockAndUpdate(plinth.offset(1, 0, 1), Blocks.AIR.defaultBlockState());
+        test.assertTrue(PlanWorldChecks.standing(level, DISPLAY_SLOT, at, Severity.ERROR).isPresent(), "One of the four blocks gone: it cannot be stood on");
+        level.setBlockAndUpdate(plinth.offset(1, 0, 1), Blocks.STONE.defaultBlockState());
+        corner.discard();
+
+        var edge = place(test, player, booth, plinth, Direction.UP, x + .5, z + .9);
+        test.assertValueEqual(edge == null ? null : edge.position(), new Vec3(x + .5, y, z + 1), "A click near the edge: between two blocks");
+        edge.discard();
+        var centre = place(test, player, booth, plinth, Direction.UP, x + .7, z + .3);
+        test.assertValueEqual(centre == null ? null : centre.position(), new Vec3(x + .5, y, z + .5), "Anywhere else: the block's centre");
+        centre.discard();
+        var model = place(test, player, MarkerStands.item(MarkerSpec.simple(ROLE_ZOMBIE, Binding.MODEL)), plinth, Direction.UP, x + .05, z + .95);
+        test.assertValueEqual(model == null ? null : model.position(), new Vec3(x, y, z + 1), "Model markers snap too");
+        model.discard();
+
+        var rules = place(test, player, MarkerStands.item(MarkerSpec.simple(RULES, Binding.CLICK)), plinth, Direction.UP, x + .95, z + .95);
+        test.assertValueEqual(rules == null ? null : rules.position(), new Vec3(x + .5, y, z + .5), "A marker binding a block stays on it");
+        rules.discard();
+        var plain = place(test, player, new ItemStack(Items.ARMOR_STAND), plinth, Direction.UP, x + .95, z + .95);
+        test.assertValueEqual(plain == null ? null : plain.position(), new Vec3(x + .5, y, z + .5), "A plain armor stand is vanilla's");
+        plain.discard();
+        var side = place(test, player, booth, plinth, Direction.NORTH, x + .95, z);
+        test.assertValueEqual(side == null ? null : side.position(), new Vec3(x + .5, y - 1, z - .5), "A side face places in front of it, centred");
+        side.discard();
+
+        level.setBlockAndUpdate(plinth.offset(1, 1, 1), Blocks.STONE.defaultBlockState());
+        test.assertTrue(place(test, player, booth, plinth, Direction.UP, x + .95, z + .95) == null, "A corner with one block above taken is refused");
+        test.succeed();
+    }
+
+    /** Uses {@code stack} on {@code face} of {@code block} at the horizontal click {@code (cx, cz)}; the stand it placed, if any. */
+    private static ArmorStand place(GameTestHelper test, Player player, ItemStack stack, BlockPos block, Direction face, double cx, double cz) {
+        var level = test.getLevel();
+        var before = Set.copyOf(level.getEntitiesOfClass(ArmorStand.class, new AABB(block).inflate(3)));
+        player.setItemInHand(InteractionHand.MAIN_HAND, stack.copy());
+        double cy = face == Direction.UP ? block.getY() + 1 : block.getY() + .5;
+        var hit = new BlockHitResult(new Vec3(cx, cy, cz), face, block, false);
+        player.getItemInHand(InteractionHand.MAIN_HAND).useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hit));
+        var placed = level.getEntitiesOfClass(ArmorStand.class, new AABB(block).inflate(3), e -> !before.contains(e));
+        test.assertTrue(placed.size() <= 1, "At most one stand per click: " + placed);
+        return placed.isEmpty() ? null : placed.getFirst();
     }
 
     /**
@@ -493,7 +720,8 @@ public final class PackRoundTripGameTest {
         MarkerStands.spawn(level, MarkerSpec.box(COURTYARD, 2, 3, 2), 4.5, STAND, 4.5, 0);
         MarkerStands.spawn(level, MarkerSpec.simple(LANDING_CENTRAL, Binding.POINT), 0.5, STAND, 0.5, 90);
         MarkerStands.spawn(level, MarkerSpec.simple(LANDING_MONSTER, Binding.POINT), 5.5, STAND, 5.5, 180);
-        MarkerStands.spawn(level, MarkerSpec.simple(DISPLAY_SLOT, Binding.POINT), -4.5, STAND, 4.5, 0);
+        // Beside the courtyard box, where a monster inside it can click the figure.
+        MarkerStands.spawn(level, MarkerSpec.simple(DISPLAY_SLOT, Binding.POINT), 7.5, STAND, 4.5, 0);
         MarkerStands.spawn(level, MarkerSpec.simple(RULES, Binding.CLICK), LECTERN.x() + .5, STAND + 1, LECTERN.z() + .5, 0);
         MarkerStands.spawn(level, MarkerSpec.simple(STATUS, Binding.TEXT), SIGN.x() + .5, STAND, SIGN.z() + .5, 0);
     }
@@ -545,7 +773,7 @@ public final class PackRoundTripGameTest {
         var tiles = new LinkedHashMap<TileKey, CompoundTag>();
         for (var key : keys) PackCapture.capture(source, key, bounds, OptionalInt.empty()).ifPresent(tile -> tiles.put(key, tile));
         test.assertValueEqual(tiles.size(), 6, "The two upper tiles over z < 0 hold nothing and are left out");
-        var manifest = new PackManifest(PackManifest.FORMAT, "roundtrip", "往返测试", List.of("gametest"), 1,
+        var manifest = new PackManifest(PackManifest.FORMAT, "roundtrip", "往返测试", dev.hardrush.core.lobby.plan.PackCredits.authors(List.of("gametest")), 1,
                 "2026-11-14T00:00:00Z", "test", PackTiles.currentDataVersion(), bounds, null);
         var file = directory.resolve(manifest.fileName());
         PackFile.write(file, manifest, plan, tiles);

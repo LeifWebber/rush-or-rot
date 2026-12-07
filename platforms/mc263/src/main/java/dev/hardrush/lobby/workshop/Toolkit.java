@@ -2,6 +2,7 @@ package dev.hardrush.lobby.workshop;
 
 import dev.hardrush.core.lobby.plan.ArchiveStands;
 import dev.hardrush.core.lobby.plan.Binding;
+import dev.hardrush.core.lobby.plan.CreditStands;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
@@ -9,11 +10,13 @@ import dev.hardrush.core.lobby.plan.Point;
 import dev.hardrush.core.lobby.plan.Problem;
 import dev.hardrush.core.lobby.plan.Severity;
 import dev.hardrush.core.lobby.plan.ZoneShape;
+import dev.hardrush.core.lobby.workshop.FunctionGuide;
 import dev.hardrush.lobby.ButtonMenu;
 import dev.hardrush.lobby.ButtonMenu.Button;
 import dev.hardrush.lobby.pack.EntityBindings;
 import dev.hardrush.lobby.pack.MarkerScan;
 import dev.hardrush.lobby.pack.MarkerStands;
+import dev.hardrush.notice.ItemText;
 import dev.hardrush.notice.Notices;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.protection.LobbyInteractive;
@@ -48,28 +51,28 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
-import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.component.TypedEntityData;
 import net.minecraft.world.level.block.SignBlock;
 
 /**
- * The builder's tools (design 4.4), all vanilla items marked with {@code minecraft:custom_data}: the toolbox (a chest
- * in hotbar slot 9 that opens the workshop's tool chest instead of being placed), the {@link PublishBook} in slot 7
- * (the {@link Checklist} naming what blocks publishing, or for a workshop administrator, once nothing does, a book and
- * quill they sign to publish), marker items (armor stands vanilla places as markers) and the binding wand (a stick:
- * right-click a block or entity to bind it). Right-clicking a marker armor stand edits it instead of dressing it. The
- * network adapters ({@code WorkshopToolMixin}, and {@code PublishBookMixin} for book edits and signatures) route
+ * The builder's tools (design 4.4), all vanilla items marked with {@code minecraft:custom_data}. A builder arrives with
+ * the workshop manual in hotbar slot 1, then the binding wand (a stick: right-click a block or entity to bind it), the
+ * {@link Checklist} naming what blocks publishing, the {@link PublishBook} (for a workshop administrator, once nothing
+ * blocks, the book that opens the publish dialog) and the toolbox (a chest that opens the workshop's tool chest
+ * instead of being placed) in slots 6 to 9. Only the toolbox always comes back; the others may be thrown away and
+ * opened or taken again from the toolbox. Marker items are armor stands vanilla places as markers; right-clicking a
+ * marker armor stand edits it instead of dressing it. The network adapter ({@code WorkshopToolMixin}) routes
  * builders' clicks here; everything else stays vanilla.
  */
 public final class Toolkit {
     static final String TOOL = "hardrush_tool";
-    static final String TOOLBOX = "toolbox", WAND = "wand", CHECKLIST = "checklist";
-    public static final int TOOLBOX_SLOT = 8, WAND_SLOT = 7, CHECKLIST_SLOT = 6;
+    static final String TOOLBOX = "toolbox", WAND = "wand", CHECKLIST = "checklist", PUBLISH = "publish", MANUAL = "manual";
+    public static final int MANUAL_SLOT = 0, WAND_SLOT = 5, CHECKLIST_SLOT = 6, PUBLISH_SLOT = 7, TOOLBOX_SLOT = 8;
     /** A kept tool missing from a builder, counted in ticks until it is given back. */
     record Missing(UUID player, String kind) {}
     /** Generous creative reach: the client already limits it, this only rejects nonsense. */
     private static final double REACH = 10;
-    /** A toolbox or checklist missing this long is given back; shorter gaps are a creative inventory move in progress. */
+    /** A toolbox missing this long is given back; shorter gaps are a creative inventory move in progress. */
     static final int RESTORE_TICKS = 10;
     static final int INTERACTION_SIZES[][] = {{1, 1}, {1, 2}, {2, 2}, {3, 3}};
 
@@ -79,12 +82,17 @@ public final class Toolkit {
 
     public static ItemStack toolbox() {
         return tool(new ItemStack(Items.CHEST), TOOLBOX, "工坊工具箱",
-                List.of("右键打开：标记、验收清单、步行预览、范围设置", "丢掉或放进箱子后会自动回到快捷栏"));
+                List.of("右键打开：标记、范围、环境、验收清单、发布书", "丢掉或放进箱子后会自动回到快捷栏"));
     }
 
     public static ItemStack wand() {
         return tool(new ItemStack(Items.STICK), WAND, "绑定杖",
-                List.of("右键方块：把它绑定为某个功能", "右键实体：给它绑定或解除功能"));
+                List.of("右键方块：把它绑定为某个功能", "右键实体：给它绑定或解除功能", "丢掉了可以在工具箱里再领"));
+    }
+
+    /** The workshop manual as a book to carry; right-clicking it opens it like any written book. */
+    static ItemStack manual() {
+        return tool(WorkshopManual.book(), MANUAL, WorkshopManual.TITLE, List.of("右键翻开：建营地的几个窍门", "丢掉了可以在工具箱里再翻开"));
     }
 
     static ItemStack tool(ItemStack stack, String kind, String name, List<String> lore) {
@@ -92,7 +100,7 @@ public final class Toolkit {
         data.putString(TOOL, kind);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
         stack.set(DataComponents.ITEM_NAME, Component.literal(name));
-        stack.set(DataComponents.LORE, new ItemLore(lore.stream().map(l -> (Component) Component.literal(l)).toList()));
+        ItemText.lore(stack, lore);
         stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         return stack;
     }
@@ -105,38 +113,69 @@ public final class Toolkit {
     }
     static boolean is(ItemStack stack, String kind) { return kind(stack).filter(kind::equals).isPresent(); }
 
-    /** Hands a builder who just arrived the toolbox, the publish book and the wand. */
-    static void give(ServerPlayer player, ItemStack checklist) {
-        player.getInventory().setItem(TOOLBOX_SLOT, toolbox());
-        player.getInventory().setItem(CHECKLIST_SLOT, checklist.copy());
-        player.getInventory().setItem(WAND_SLOT, wand());
+    /**
+     * What a workshop item in hand is for, on the action bar over its name ({@code HeldItemHints}): a marker's purpose,
+     * which is also its description's first line, or a tool's first description line.
+     */
+    public static Optional<String> heldHint(ServerPlayer player, ItemStack stack) {
+        var spec = MarkerStands.spec(stack);
+        if (spec.isPresent()) return Optional.of(FunctionGuide.purpose(spec.get().function()));
+        if (kind(stack).isEmpty()) return Optional.empty();
+        var lore = stack.get(DataComponents.LORE);
+        return lore == null || lore.lines().isEmpty() ? Optional.empty() : Optional.of(lore.lines().getFirst().getString());
+    }
+
+    /** Hands a builder who just arrived (with an empty inventory) the manual, the wand, both books and the toolbox. */
+    static void give(ServerPlayer player, ItemStack checklist, ItemStack publishBook) {
+        var inventory = player.getInventory();
+        inventory.setItem(MANUAL_SLOT, manual());
+        inventory.setItem(WAND_SLOT, wand());
+        inventory.setItem(CHECKLIST_SLOT, checklist.copy());
+        inventory.setItem(PUBLISH_SLOT, publishBook.copy());
+        inventory.setItem(TOOLBOX_SLOT, toolbox());
         player.inventoryMenu.sendAllDataToRemote();
     }
 
     /**
-     * Keeps every builder's toolbox and publish book: taken back out of any other container they have open, dropped
-     * copies vanish, a builder without one gets it back in its slot after {@link #RESTORE_TICKS}, and a book that no
-     * longer reads like {@code checklist} (the {@link PublishBook} for this builder now, after any edit they saved) is
-     * rewritten in place, whatever item it has become.
+     * Puts {@code tool} into hotbar slot {@code home}, replacing any copy the builder carries; what was there moves
+     * elsewhere in the inventory. For the tools a builder may throw away and take again from the toolbox.
      */
-    static void keep(ServerPlayer player, java.util.Map<Missing, Integer> missing, ItemStack checklist) {
+    static void giveBack(ServerPlayer player, ItemStack tool, int home) {
+        var kind = kind(tool).orElseThrow();
+        var inventory = player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize(); i++) if (is(inventory.getItem(i), kind)) inventory.setItem(i, ItemStack.EMPTY);
+        var displaced = inventory.getItem(home);
+        inventory.setItem(home, tool.copy());
+        // A full creative inventory loses the displaced stack; creative items cost nothing.
+        if (!displaced.isEmpty()) inventory.add(displaced);
+        player.inventoryMenu.sendAllDataToRemote();
+    }
+
+    /**
+     * Keeps every builder's tools in the builder's hands: any tool is taken back out of any other container they have
+     * open (it must never be published into a lobby), dropped copies vanish, and only the toolbox, gone for
+     * {@link #RESTORE_TICKS}, comes back in its slot. The books are rewritten in place when they no longer read like
+     * {@code checklist} and {@code publishBook} (for this builder now, after any edit they saved), whatever item they
+     * have become.
+     */
+    static void keep(ServerPlayer player, java.util.Map<Missing, Integer> missing, ItemStack checklist, ItemStack publishBook) {
         var menu = player.containerMenu;
         if (menu != player.inventoryMenu && !(menu instanceof ButtonMenu)) {
             for (var slot : menu.slots)
-                if (slot.container != player.getInventory() && (is(slot.getItem(), TOOLBOX) || is(slot.getItem(), CHECKLIST))) slot.set(ItemStack.EMPTY);
+                if (slot.container != player.getInventory() && kind(slot.getItem()).isPresent()) slot.set(ItemStack.EMPTY);
         }
         var level = (ServerLevel) player.level();
         for (var item : level.getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(16), e -> kind(e.getItem()).isPresent()))
             item.discard();
-        keepOne(player, missing, TOOLBOX, TOOLBOX_SLOT, Toolkit::toolbox, null);
-        keepOne(player, missing, CHECKLIST, CHECKLIST_SLOT, checklist::copy, checklist);
+        if (keepOne(player, TOOLBOX, null)) missing.remove(new Missing(player.getUUID(), TOOLBOX));
+        else restore(player, missing, TOOLBOX, TOOLBOX_SLOT, Toolkit::toolbox);
+        keepOne(player, CHECKLIST, checklist);
+        keepOne(player, PUBLISH, publishBook);
     }
 
-    /** One kept tool: duplicates go, a stale copy is refreshed to {@code current} (when given), a lost one comes back. */
-    private static void keepOne(ServerPlayer player, java.util.Map<Missing, Integer> missing, String kind, int home,
-                                java.util.function.Supplier<ItemStack> make, ItemStack current) {
+    /** One tool: duplicates go and a stale copy is refreshed to {@code current} (when given). Returns whether one is left. */
+    private static boolean keepOne(ServerPlayer player, String kind, ItemStack current) {
         var inventory = player.getInventory();
-        var key = new Missing(player.getUUID(), kind);
         int found = is(player.containerMenu.getCarried(), kind) ? 1 : 0;
         for (int i = 0; i < inventory.getContainerSize(); i++) {
             var stack = inventory.getItem(i);
@@ -144,7 +183,14 @@ public final class Toolkit {
             if (found++ > 0) inventory.setItem(i, ItemStack.EMPTY);
             else if (current != null && !ItemStack.isSameItemSameComponents(stack, current)) inventory.setItem(i, current.copy());
         }
-        if (found > 0) { missing.remove(key); return; }
+        return found > 0;
+    }
+
+    /** A kept tool the builder has lost: back in its {@code home} slot once it has been gone {@link #RESTORE_TICKS}. */
+    private static void restore(ServerPlayer player, java.util.Map<Missing, Integer> missing, String kind, int home,
+                                java.util.function.Supplier<ItemStack> make) {
+        var inventory = player.getInventory();
+        var key = new Missing(player.getUUID(), kind);
         int ticks = missing.merge(key, 1, Integer::sum);
         if (ticks < RESTORE_TICKS) return;
         missing.remove(key);
@@ -157,16 +203,24 @@ public final class Toolkit {
 
     // ---- Network entry points (server thread) -------------------------------------------------------------------
 
-    /**
-     * A right-click in the air. Consumed when it was the toolbox or the publish book; the client opens a book and
-     * quill by itself, so that one only notes what the book shows now.
-     */
+    /** A right-click in the air. Consumed when it was the toolbox, one of the books or the manual. */
     public static boolean useItem(ServerPlayer player, InteractionHand hand) {
         if (!PlayerProfiles.building(player)) return false;
         var held = player.getItemInHand(hand);
-        if (is(held, TOOLBOX)) openToolbox(player);
-        else if (is(held, CHECKLIST)) useChecklist(player, held);
-        else return false;
+        var kind = kind(held).orElse(null);
+        return kind != null && !kind.equals(WAND) && use(player, kind);
+    }
+
+    /** The toolbox, a book or the manual used; returns whether {@code kind} is one of them. */
+    private static boolean use(ServerPlayer player, String kind) {
+        var workshop = Workshop.get(player.level().getServer()).orElse(null);
+        switch (kind) {
+            case TOOLBOX -> openToolbox(player);
+            case MANUAL -> WorkshopManual.open(player);
+            case CHECKLIST -> { if (workshop != null) Checklist.use(workshop, player); }
+            case PUBLISH -> { if (workshop != null) PublishBook.use(workshop, player); }
+            default -> { return false; }
+        }
         return true;
     }
 
@@ -184,12 +238,10 @@ public final class Toolkit {
         // A tool in the main hand owns the click; the off-hand packet that follows must not place anything either.
         if (main != null && packet.hand() != InteractionHand.MAIN_HAND) return true;
         var kind = main != null ? main : held;
-        var stack = main != null ? player.getMainHandItem() : player.getItemInHand(packet.hand());
         var pos = hit.getBlockPos();
-        if (kind.equals(TOOLBOX)) openToolbox(player);
-        else if (kind.equals(CHECKLIST)) useChecklist(player, stack);
-        else if (kind.equals(WAND) && reachable(player, net.minecraft.world.phys.Vec3.atCenterOf(pos)))
-            WandMenus.block(player, pos);
+        if (kind.equals(WAND)) {
+            if (reachable(player, net.minecraft.world.phys.Vec3.atCenterOf(pos))) WandMenus.block(player, pos);
+        } else use(player, kind);
         return true;
     }
 
@@ -207,45 +259,17 @@ public final class Toolkit {
         if (!marker && !wand) return false;
         if (packet.hand() != InteractionHand.MAIN_HAND || !reachable(player, entity.position())) return true;
         if (marker) markerClick(player, (ArmorStand) entity);
-        else if (!EntityBindings.bindable(entity) && entity.entityTags().stream().noneMatch(MarkerTags::ours)) Notices.refuse(player, UNBINDABLE);
+        else if (!EntityBindings.bindable(entity) && entity.entityTags().stream().noneMatch(MarkerTags::ours)) Notices.refuse(player, unbindable(entity));
         else WandMenus.entity(player, entity);
         return true;
     }
 
     /**
-     * The client closed a book in {@code slot} without signing it; vanilla applies that on the server thread. Consumed
-     * when the slot holds the publish book, whatever it reads now: a tool never takes the pages. Inside a draft the
-     * pages are saved as the draft's credits and description ({@link Workshop#editPublishBook}), and the book is
-     * rewritten from the draft on the next tick.
+     * The wand on an entity that cannot carry a function ({@link EntityBindings#bindable}): one installing would drop,
+     * or a mob, which stays but walks away from its spot. One already bound can only be unbound.
      */
-    public static boolean editBook(ServerPlayer player, int slot, List<String> pages) {
-        if (!is(player.getInventory().getItem(slot), CHECKLIST)) return false;
-        var workshop = Workshop.get(player.level().getServer()).orElse(null);
-        if (workshop != null && PlayerProfiles.building(player)) workshop.editPublishBook(player, pages);
-        // The client already shows its own edit; the server's book is what counts.
-        player.inventoryMenu.sendAllDataToRemote();
-        return true;
-    }
-
-    /**
-     * The client signed the book in {@code slot}; vanilla applies that on the server thread. Consumed when the slot
-     * holds the publish book, which never becomes a written book: inside a draft the signature publishes it
-     * ({@link Workshop#signPublishBook}), and the player is told whether it started.
-     */
-    public static boolean signBook(ServerPlayer player, int slot, String title, List<String> pages) {
-        if (!is(player.getInventory().getItem(slot), CHECKLIST)) return false;
-        var workshop = Workshop.get(player.level().getServer()).orElse(null);
-        if (workshop == null || !PlayerProfiles.building(player)) Notices.refuse(player, "只能在工坊里签名发布");
-        else {
-            var refusal = workshop.signPublishBook(player, title, pages);
-            if (refusal.isPresent()) Notices.refuse(player, refusal.get());
-            else Notices.hint(player, "已签名，开始发布 " + Notices.key(workshop.buildingIn(player).map(Draft::name).orElse("")) + " · 完成后聊天栏会通知");
-        }
-        player.inventoryMenu.sendAllDataToRemote();
-        return true;
-    }
-    /** The wand on an entity installing would drop ({@link EntityBindings#bindable}); one already bound can only be unbound. */
-    static final String UNBINDABLE = "这种实体进不了大厅包，不能绑定", UNBIND_ONLY = "这种实体进不了大厅包，只能解绑";
+    static String unbindable(Entity entity) { return EntityBindings.mob(entity) ? "生物会走动，不能绑定功能" : "这种实体进不了大厅包，不能绑定"; }
+    static String unbindOnly(Entity entity) { return EntityBindings.mob(entity) ? "生物会走动，只能解绑" : "这种实体进不了大厅包，只能解绑"; }
 
     static boolean reachable(ServerPlayer player, net.minecraft.world.phys.Vec3 at) {
         return player.getEyePosition().distanceToSqr(at) <= REACH * REACH;
@@ -324,7 +348,7 @@ public final class Toolkit {
         var points = new ArrayList<Point>();
         Point self = null;
         for (var m : markers) {
-            var at = new Point(m.stand().getX(), m.stand().getY(), m.stand().getZ(), m.stand().getYRot());
+            var at = m.at();
             points.add(at);
             if (m.spec().rank() != 0) ranks.put(at, m.spec().rank());
             if (m.stand() == stand) self = at;
@@ -334,10 +358,15 @@ public final class Toolkit {
                 + " · 潜行右键可指定第 1–" + ArchiveStands.MAX_RANK + " 名";
     }
 
-    private record ArchiveMarker(ArmorStand stand, MarkerSpec spec) {}
+    private record StandMarker(ArmorStand stand, MarkerSpec spec) {
+        Point at() { return new Point(stand.getX(), stand.getY(), stand.getZ(), stand.getYRot()); }
+    }
 
     /** The loaded archive stand markers of the draft {@code player} builds in, or of the area around them outside one. */
-    private static List<ArchiveMarker> archiveMarkers(ServerPlayer player) {
+    private static List<StandMarker> archiveMarkers(ServerPlayer player) { return markers(player, ArchiveStands::ranked); }
+
+    /** The loaded markers of the functions {@code which} accepts, in the draft {@code player} builds in or around them outside one. */
+    private static List<StandMarker> markers(ServerPlayer player, java.util.function.Predicate<LobbyFunction> which) {
         var level = (ServerLevel) player.level();
         var draft = Workshop.get(level.getServer()).flatMap(w -> w.buildingIn(player)).orElse(null);
         net.minecraft.world.phys.AABB box;
@@ -346,11 +375,29 @@ public final class Toolkit {
             box = new net.minecraft.world.phys.AABB(range.min().x(), range.min().y(), range.min().z(),
                     range.max().x() + 1, range.max().y() + 1, range.max().z() + 1);
         } else box = player.getBoundingBox().inflate(64);
-        var out = new ArrayList<ArchiveMarker>();
+        var out = new ArrayList<StandMarker>();
         for (var stand : level.getEntitiesOfClass(ArmorStand.class, box, MarkerStands::is))
-            if (MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok && ArchiveStands.ranked(ok.spec().function()))
-                out.add(new ArchiveMarker(stand, ok.spec()));
+            if (MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok && which.test(ok.spec().function()))
+                out.add(new StandMarker(stand, ok.spec()));
         return out;
+    }
+
+    /**
+     * Who stands on the credit stand {@code stand} by the draft's credits as they are now (design 作者展位 4), placed
+     * among the loaded stands of its function as the lobby will place them ({@link CreditStands#order}); null
+     * outside a draft.
+     */
+    static String creditText(ServerPlayer player, ArmorStand stand, LobbyFunction function) {
+        var draft = Workshop.get(player.level().getServer()).flatMap(w -> w.buildingIn(player)).orElse(null);
+        if (draft == null) return null;
+        var points = new ArrayList<Point>();
+        Point self = null;
+        for (var m : markers(player, f -> f == function)) {
+            points.add(m.at());
+            if (m.stand() == stand) self = m.at();
+        }
+        var credit = self == null ? null : CreditStands.at(function, points, self, draft.credited());
+        return credit == null ? "按当前署名，这里空着" : "按当前署名，这里会站：" + credit.name() + "（" + CreditStands.role(function) + "）";
     }
 
     /** Sets a box zone marker's size tag. */
@@ -359,7 +406,7 @@ public final class Toolkit {
         stand.addTag(MarkerTags.BOX + x + "." + y + "." + z);
     }
 
-    /** Chat: what the marker is, how it binds, its block, and what the light check has against it. */
+    /** Chat: what the marker is and is for, how it binds, its block, and what the light check has against it. */
     static void describe(ServerPlayer player, ArmorStand stand) {
         var lines = new ArrayList<String>();
         var level = (ServerLevel) player.level();
@@ -371,8 +418,13 @@ public final class Toolkit {
             }
             case MarkerTags.Ok ok -> {
                 var spec = ok.spec();
-                lines.add(Notices.key(MarkerStands.name(spec)) + " 绑定形态：" + MarkerTags.bindingName(spec.binding())
-                        + " · 位置 " + at.getX() + " " + at.getY() + " " + at.getZ());
+                // A spot to stand may sit between blocks; its exact coordinates say which.
+                var where = MarkerStands.standing(spec.binding())
+                        ? coordinate(stand.getX()) + " " + coordinate(stand.getY()) + " " + coordinate(stand.getZ())
+                        : at.getX() + " " + at.getY() + " " + at.getZ();
+                lines.add(Notices.key(MarkerStands.name(spec)) + " 绑定形态：" + MarkerTags.bindingName(spec.binding()) + " · 位置 " + where);
+                lines.add("用途：" + FunctionGuide.purpose(spec.function()));
+                for (var tip : FunctionGuide.tips(spec.function())) lines.add("· " + tip);
                 switch (spec.binding()) {
                     case CLICK, BLOCK, TEXT, SEAT -> {
                         var target = MarkerStands.target(level, at);
@@ -386,6 +438,10 @@ public final class Toolkit {
                     default -> {
                         lines.add("站立点：玩家会站在这里，面朝盔甲架的朝向");
                         if (ArchiveStands.ranked(spec.function())) lines.add("名次：" + rankText(player, stand, spec));
+                        if (CreditStands.FUNCTIONS.contains(spec.function())) {
+                            var credit = creditText(player, stand, spec.function());
+                            if (credit != null) lines.add(credit);
+                        }
                     }
                 }
             }
@@ -399,6 +455,12 @@ public final class Toolkit {
                     lines.add((p.severity() == Severity.ERROR ? "问题：" : "提醒：") + p.message());
         }
         Notices.personal(player, String.join("\n", lines));
+    }
+
+    /** A coordinate to a tenth, without a trailing {@code .0}: {@code 10}, {@code 10.5}. */
+    static String coordinate(double v) {
+        double tenths = Math.round(v * 10) / 10.0;
+        return tenths == Math.rint(tenths) ? Long.toString((long) tenths) : Double.toString(tenths);
     }
 
     /** The marker bindings that name a block: {@link MarkerStands#target} resolves them to the block they bind. */
@@ -523,8 +585,6 @@ public final class Toolkit {
         String bound() { return MarkerStands.name(spec) + form.noun(); }
     }
 
-    static final List<String> FLOOD_LORE = List.of("放在地板上：同一层相连的同材质方块都算", "手持方块右键标记可加入更多材质");
-
     static final List<BlockForm> BLOCK_FORMS = List.of(
             new BlockForm("block", Binding.BLOCK,
                     (f, level, pos) -> f.block().map(r -> { var state = level.getBlockState(pos); return r.matches(MarkerScan.blockId(state), MarkerScan.properties(state)); }).orElse(false),
@@ -542,8 +602,8 @@ public final class Toolkit {
                     List.of("绑定形态：" + MarkerTags.bindingName(Binding.SEAT), "躺上这张床就算在场，一张床一个席位", "会在床头上方放一个标记"), Toolkit::bindBed),
             // Where the toolbox's flood marker would stand: on top of the block, in a cell a player could stand in.
             new BlockForm("flood", Binding.ZONE, (f, level, pos) -> level.getBlockState(pos.above()).getCollisionShape(level, pos.above()).isEmpty(),
-                    f -> newZone(f, ZoneShape.FLOOD), "以这个方块为起点绑定为", "连片区域",
-                    FLOOD_LORE, Toolkit::standOn));
+                    f -> FunctionGuide.newZone(f, ZoneShape.FLOOD), "以这个方块为起点绑定为", "连片区域",
+                    FunctionGuide.placement(MarkerSpec.flood(LobbyFunction.ASSEMBLY, Set.of())), Toolkit::standOn));
 
     /** What the wand offers on the block at {@code pos}, form by form in {@link #BLOCK_FORMS} order, then by function. */
     static List<BlockOffer> blockOffers(ServerLevel level, BlockPos pos) {
@@ -559,11 +619,6 @@ public final class Toolkit {
         return MarkerStands.spawn((ServerLevel) player.level(), spec, target.getX() + .5, target.getY() + 1, target.getZ() + .5, facing(player));
     }
 
-    /** A fresh zone marker of {@code shape}, as the toolbox hands it out: no materials, a box 5×3×5. */
-    static MarkerSpec newZone(LobbyFunction f, ZoneShape shape) {
-        return shape == ZoneShape.FLOOD ? MarkerSpec.flood(f, Set.of()) : MarkerSpec.box(f, 2, 2, 2);
-    }
-
     /** Markers face the builder who placed them, like vanilla armor stands. */
     static float facing(ServerPlayer player) { return Math.round((player.getYRot() + 180) / 45f) * 45f % 360; }
 
@@ -577,51 +632,25 @@ public final class Toolkit {
     }
 
     /**
-     * The publish book right-clicked: the checklist's written book acts; the book and quill is the client's to open,
-     * which it does right after this packet, so what it shows is remembered ({@link Workshop#openedPublishBook}).
+     * The marker items of one area of the lobby, in the area's order: each function in each of its forms
+     * ({@link FunctionGuide#forms}). A button shows the item it hands out: its look, its name and its description.
      */
-    static void useChecklist(ServerPlayer player, ItemStack book) {
-        var workshop = Workshop.get(player.level().getServer()).orElse(null);
-        if (workshop == null) return;
-        if (book.is(Items.WRITABLE_BOOK)) workshop.openedPublishBook(player);
-        else Checklist.use(workshop, player);
-    }
-
-    /** The marker items of one toolbox category, in function order. */
-    static List<Button> markerButtons(ToolboxMenu.Category category) {
+    static List<Button> markerButtons(FunctionGuide.Group group) {
         var out = new ArrayList<Button>();
-        for (var f : LobbyFunction.values()) {
-            for (var binding : f.bindings()) {
-                if (ToolboxMenu.Category.of(binding) != category) continue;
-                if (binding == Binding.ZONE) {
-                    out.add(new Button(MarkerStands.icon(f), MarkerStands.name(newZone(f, ZoneShape.FLOOD)) + "连片区域", "marker",
-                            f.id() + ":flood", FLOOD_LORE));
-                    out.add(new Button(MarkerStands.icon(f), MarkerStands.name(newZone(f, ZoneShape.BOX)) + "方框区域", "marker",
-                            f.id() + ":box", List.of("以标记为底面中心的方框，默认 5×3×5", "空手右键标记调整大小",
-                                    "手持方块右键标记：只算方框里这些材质的方块")));
-                } else {
-                    out.add(new Button(MarkerStands.icon(f), MarkerStands.name(MarkerSpec.simple(f, binding)) + MarkerTags.bindingName(binding),
-                            "marker", f.id() + ":" + binding.tagName(), ToolboxMenu.Category.hint(binding)));
-                }
-            }
-        }
+        for (var f : group.functions)
+            for (var spec : FunctionGuide.forms(f))
+                out.add(new Button(MarkerStands.icon(spec), MarkerStands.title(spec), "marker", key(spec), FunctionGuide.lore(spec)));
         return out;
     }
+    /** A {@code marker} button's value: the function and the form, as {@link #markerItem} reads it back. */
+    private static String key(MarkerSpec spec) {
+        return spec.function().id() + ":" + (spec.binding() == Binding.ZONE ? spec.shape().tagName() : spec.binding().tagName());
+    }
 
-    /** The marker item a {@code marker} button hands out. */
+    /** The marker item a {@code marker} button hands out: the form of the function its value names. */
     static Optional<ItemStack> markerItem(String value) {
-        var parts = value.split(":", 2);
-        if (parts.length != 2) return Optional.empty();
-        var f = LobbyFunction.byId(parts[0]).orElse(null);
-        if (f == null) return Optional.empty();
-        MarkerSpec spec = switch (parts[1]) {
-            case "flood" -> newZone(f, ZoneShape.FLOOD);
-            case "box" -> newZone(f, ZoneShape.BOX);
-            default -> {
-                var binding = java.util.Arrays.stream(Binding.values()).filter(b -> b.tagName().equals(parts[1])).findFirst().orElse(null);
-                yield binding == null || !f.bindings().contains(binding) || binding == Binding.ZONE ? null : MarkerSpec.simple(f, binding);
-            }
-        };
-        return Optional.ofNullable(spec).map(MarkerStands::item);
+        return LobbyFunction.byId(value.split(":", 2)[0])
+                .flatMap(f -> FunctionGuide.forms(f).stream().filter(spec -> key(spec).equals(value)).findFirst())
+                .map(MarkerStands::item);
     }
 }
