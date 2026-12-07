@@ -1,0 +1,82 @@
+package dev.hardrush.core.lobby.workshop;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.hardrush.core.lobby.plan.Credit;
+import dev.hardrush.core.lobby.plan.PackCredits;
+import dev.hardrush.core.lobby.plan.PackManifest;
+import dev.hardrush.core.round.PlayerSkin;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+class CreditsEditTest {
+    private static final Credit ALEX = new Credit("Alex", "Alex", new UUID(0, 1), new PlayerSkin("skin", "sig"));
+    private static final Credit BEA = new Credit("Bea", "Bea", new UUID(0, 2), null), CY = new Credit("Cy", "Cy", new UUID(0, 3), null);
+    private static final PackCredits CREDITS = new PackCredits(List.of(ALEX), List.of(BEA, CY));
+
+    @Test void aNicknameAndAPlayerNameAreTypedApart() {
+        var added = CreditsEdit.add(CREDITS, " 三葉Leaves ", "3Leaves", false);
+        assertFalse(added.refused());
+        assertEquals(new Credit("三葉Leaves", "3Leaves", null, null), added.credits().coauthors().getLast());
+        assertEquals(new Credit("3Leaves", "3Leaves", null, null), CreditsEdit.add(CREDITS, "", "@3Leaves", true).credits().authors().getLast(),
+                "no nickname shows the player name; a typed @ is dropped");
+        assertEquals(new Credit("只有昵称", null, null, null), CreditsEdit.add(CREDITS, "只有昵称", " ", true).credits().authors().getLast());
+        assertEquals(new Credit("a b", null, null, null), CreditsEdit.add(CREDITS, "a\nb§", "", true).credits().authors().getLast(), "typed text is cleaned");
+    }
+
+    @Test void whatCannotBeKeptIsRefusedNotCut() {
+        assertTrue(CreditsEdit.add(CREDITS, "", "", true).refused());
+        assertTrue(CreditsEdit.add(CREDITS, "小叶", "叶子", true).refused(), "not a player name");
+        assertTrue(CreditsEdit.add(CREDITS, "小叶", "a b", true).refused());
+        assertTrue(CreditsEdit.add(CREDITS, "小叶", "x".repeat(17), true).refused());
+        assertTrue(CreditsEdit.add(CREDITS, "名".repeat(PackManifest.MAX_AUTHOR_LENGTH + 1), "", true).refused());
+        assertFalse(CreditsEdit.add(CREDITS, "名".repeat(PackManifest.MAX_AUTHOR_LENGTH), "", true).refused());
+        assertTrue(CreditsEdit.add(CREDITS, "另一个名字", "alex", false).refused(), "the same player twice, whatever the case");
+        assertTrue(CreditsEdit.add(CREDITS, "Bea", "", true).refused(), "written alike");
+        assertSame(CREDITS, CreditsEdit.add(CREDITS, "", "", true).credits(), "a refusal changes nothing");
+        var full = new ArrayList<Credit>();
+        for (int i = 0; i < PackManifest.MAX_AUTHORS; i++) full.add(new Credit("人" + i, null, null, null));
+        assertTrue(CreditsEdit.add(new PackCredits(full, List.of()), "多一位", "", true).refused());
+    }
+
+    @Test void aChangedPersonKeepsTheirPlayerWhileThePlayerNameStays() {
+        var renamed = CreditsEdit.change(CREDITS, ALEX, "小A", "alex", true).credits();
+        assertEquals(List.of(new Credit("小A", "alex", ALEX.id(), ALEX.skin())), renamed.authors(), "in place, the same player");
+        var other = CreditsEdit.change(CREDITS, ALEX, "小A", "Someone", true).credits();
+        assertEquals(new Credit("小A", "Someone", null, null), other.authors().getFirst(), "another player name is looked up afresh");
+        assertNull(CreditsEdit.change(CREDITS, ALEX, "小A", "", true).credits().authors().getFirst().id(), "no player name: nobody to find");
+        assertFalse(CreditsEdit.change(CREDITS, BEA, "Bea", "Bea", false).refused(), "saving a person as they are clashes with nobody");
+        assertTrue(CreditsEdit.change(CREDITS, BEA, "Bea", "Cy", false).refused(), "but taking somebody else's player does");
+    }
+
+    @Test void changingTheRoleMovesToTheOtherGroup() {
+        var promoted = CreditsEdit.change(CREDITS, CY, "Cy", "Cy", true).credits();
+        assertEquals(List.of(ALEX, CY), promoted.authors());
+        assertEquals(List.of(BEA), promoted.coauthors());
+        var kept = CreditsEdit.change(CREDITS, BEA, "B", "Bea", false).credits();
+        assertEquals(List.of("B", "Cy"), kept.coauthors().stream().map(Credit::name).toList(), "the same role keeps the place");
+        assertTrue(CreditsEdit.author(CREDITS, ALEX));
+        assertFalse(CreditsEdit.author(CREDITS, BEA));
+    }
+
+    @Test void removingAndMovingForward() {
+        assertEquals(new PackCredits(List.of(), List.of(BEA, CY)), CreditsEdit.remove(CREDITS, ALEX).credits());
+        assertEquals(List.of(CY, BEA), CreditsEdit.forward(CREDITS, CY).credits().coauthors());
+        assertEquals(CREDITS, CreditsEdit.forward(CREDITS, BEA).credits(), "the first co-author stays a co-author");
+        assertEquals(CREDITS, CreditsEdit.forward(CREDITS, ALEX).credits());
+    }
+
+    @Test void somebodyAlreadyChangedOrGoneIsRefused() {
+        var stale = new Credit("Alex", "Alex", null, null);
+        assertEquals(CreditsEdit.GONE, CreditsEdit.change(CREDITS, stale, "x", "", true).refusal());
+        assertEquals(CreditsEdit.GONE, CreditsEdit.remove(CREDITS, stale).refusal());
+        assertEquals(CreditsEdit.GONE, CreditsEdit.forward(CREDITS, stale).refusal());
+    }
+
+    @Test void typedTextIsCleaned() {
+        assertEquals("a b", InfoText.line(" a\nb\u0007 "));
+        assertEquals("一行\n\n二行", InfoText.text("一行  \r\n\n二行§"));
+    }
+}

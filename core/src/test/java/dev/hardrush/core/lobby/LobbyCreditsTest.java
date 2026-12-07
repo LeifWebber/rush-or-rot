@@ -35,7 +35,7 @@ class LobbyCreditsTest {
     }
 
     @Test void theNicknameIsShown() {
-        var credits = new PackCredits(List.of(Credit.parseLine("小叶 @LeifWebber")), List.of());
+        var credits = new PackCredits(List.of(new Credit("小叶", "LeifWebber", null, null)), List.of());
         assertEquals("作者：小叶", LobbyCredits.signLines("营地", 1, credits).get(2));
     }
 

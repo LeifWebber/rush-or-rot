@@ -7,7 +7,7 @@ import dev.hardrush.core.round.PlayerSkin;
 import java.util.*;
 
 /**
- * Who a draft credits when it is published (design 作者展位 2.2). Until someone edits the credits pages or the draft
+ * Who a draft credits when it is published (design 作者展位 2.2). Until someone edits the credits or the draft
  * revises a pack, {@code credits} is null and the credits follow the participants: the first to enter is the author,
  * everyone after a co-author. Otherwise they are the edited (or inherited) credits, and of the participants only
  * those not in {@code known} and not credited yet are added, as co-authors; {@code known} holds who took part when the
@@ -90,7 +90,7 @@ public record DraftCredits(PackCredits credits, Set<UUID> known) {
      * The credits a publish writes once everyone has been looked for (design 2.3): a credit nobody was found for keeps
      * no skin (it shows the default, as the publish warns), and the same player credited twice, which only finding
      * them can reveal, keeps the first place only, authors first ({@link #distinct}), so nobody takes two stands and the
-     * same book publishes the same credits every time.
+     * same credits publish the same every time.
      */
     public static PackCredits published(PackCredits found) {
         java.util.function.Function<List<Credit>, List<Credit>> settle =
@@ -99,9 +99,8 @@ public record DraftCredits(PackCredits credits, Set<UUID> known) {
     }
 
     /**
-     * {@code read}, as read back from the publish book, with who each line was before: a credit without an id takes
-     * the id and skin of the first credit of {@code before} with the same name and account. The book never shows ids,
-     * so an unchanged line keeps its player and a changed one is looked up afresh.
+     * {@code read} with who each credit was {@code before}: a credit without an id takes the id and skin of the first
+     * credit of {@code before} with the same name and account.
      */
     public static PackCredits reconcile(PackCredits read, PackCredits before) {
         return new PackCredits(reconcile(read.authors(), before), reconcile(read.coauthors(), before));

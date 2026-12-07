@@ -58,11 +58,11 @@ import net.minecraft.world.level.block.SignBlock;
  * The builder's tools (design 4.4), all vanilla items marked with {@code minecraft:custom_data}. A builder arrives with
  * the workshop manual in hotbar slot 1, then the binding wand (a stick: right-click a block or entity to bind it), the
  * {@link Checklist} naming what blocks publishing, the {@link PublishBook} (for a workshop administrator, once nothing
- * blocks, a book and quill they sign to publish) and the toolbox (a chest that opens the workshop's tool chest
+ * blocks, the book that opens the publish dialog) and the toolbox (a chest that opens the workshop's tool chest
  * instead of being placed) in slots 6 to 9. Only the toolbox always comes back; the others may be thrown away and
  * opened or taken again from the toolbox. Marker items are armor stands vanilla places as markers; right-clicking a
- * marker armor stand edits it instead of dressing it. The network adapters ({@code WorkshopToolMixin}, and
- * {@code PublishBookMixin} for book edits and signatures) route builders' clicks here; everything else stays vanilla.
+ * marker armor stand edits it instead of dressing it. The network adapter ({@code WorkshopToolMixin}) routes
+ * builders' clicks here; everything else stays vanilla.
  */
 public final class Toolkit {
     static final String TOOL = "hardrush_tool";
@@ -203,25 +203,22 @@ public final class Toolkit {
 
     // ---- Network entry points (server thread) -------------------------------------------------------------------
 
-    /**
-     * A right-click in the air. Consumed when it was the toolbox, one of the books or the manual; the client opens a
-     * book and quill by itself, so that one only notes what the book shows now.
-     */
+    /** A right-click in the air. Consumed when it was the toolbox, one of the books or the manual. */
     public static boolean useItem(ServerPlayer player, InteractionHand hand) {
         if (!PlayerProfiles.building(player)) return false;
         var held = player.getItemInHand(hand);
         var kind = kind(held).orElse(null);
-        return kind != null && !kind.equals(WAND) && use(player, kind, held);
+        return kind != null && !kind.equals(WAND) && use(player, kind);
     }
 
     /** The toolbox, a book or the manual used; returns whether {@code kind} is one of them. */
-    private static boolean use(ServerPlayer player, String kind, ItemStack held) {
+    private static boolean use(ServerPlayer player, String kind) {
         var workshop = Workshop.get(player.level().getServer()).orElse(null);
         switch (kind) {
             case TOOLBOX -> openToolbox(player);
             case MANUAL -> WorkshopManual.open(player);
             case CHECKLIST -> { if (workshop != null) Checklist.use(workshop, player); }
-            case PUBLISH -> { if (workshop != null) PublishBook.use(workshop, player, held); }
+            case PUBLISH -> { if (workshop != null) PublishBook.use(workshop, player); }
             default -> { return false; }
         }
         return true;
@@ -241,11 +238,10 @@ public final class Toolkit {
         // A tool in the main hand owns the click; the off-hand packet that follows must not place anything either.
         if (main != null && packet.hand() != InteractionHand.MAIN_HAND) return true;
         var kind = main != null ? main : held;
-        var stack = main != null ? player.getMainHandItem() : player.getItemInHand(packet.hand());
         var pos = hit.getBlockPos();
         if (kind.equals(WAND)) {
             if (reachable(player, net.minecraft.world.phys.Vec3.atCenterOf(pos))) WandMenus.block(player, pos);
-        } else use(player, kind, stack);
+        } else use(player, kind);
         return true;
     }
 
@@ -268,38 +264,6 @@ public final class Toolkit {
         return true;
     }
 
-    /**
-     * The client closed a book in {@code slot} without signing it; vanilla applies that on the server thread. Consumed
-     * when the slot holds the publish book, whatever it reads now: a tool never takes the pages. Inside a draft the
-     * pages are saved as the draft's credits and description ({@link Workshop#editPublishBook}), and the book is
-     * rewritten from the draft on the next tick.
-     */
-    public static boolean editBook(ServerPlayer player, int slot, List<String> pages) {
-        if (!is(player.getInventory().getItem(slot), PUBLISH)) return false;
-        var workshop = Workshop.get(player.level().getServer()).orElse(null);
-        if (workshop != null && PlayerProfiles.building(player)) workshop.editPublishBook(player, pages);
-        // The client already shows its own edit; the server's book is what counts.
-        player.inventoryMenu.sendAllDataToRemote();
-        return true;
-    }
-
-    /**
-     * The client signed the book in {@code slot}; vanilla applies that on the server thread. Consumed when the slot
-     * holds the publish book, which never becomes a written book: inside a draft the signature publishes it
-     * ({@link Workshop#signPublishBook}), and the player is told whether it started.
-     */
-    public static boolean signBook(ServerPlayer player, int slot, String title, List<String> pages) {
-        if (!is(player.getInventory().getItem(slot), PUBLISH)) return false;
-        var workshop = Workshop.get(player.level().getServer()).orElse(null);
-        if (workshop == null || !PlayerProfiles.building(player)) Notices.refuse(player, "只能在工坊里签名发布");
-        else {
-            var refusal = workshop.signPublishBook(player, title, pages);
-            if (refusal.isPresent()) Notices.refuse(player, refusal.get());
-            else Notices.hint(player, "已签名，开始发布 " + Notices.key(workshop.buildingIn(player).map(Draft::name).orElse("")) + " · 完成后聊天栏会通知");
-        }
-        player.inventoryMenu.sendAllDataToRemote();
-        return true;
-    }
     /**
      * The wand on an entity that cannot carry a function ({@link EntityBindings#bindable}): one installing would drop,
      * or a mob, which stays but walks away from its spot. One already bound can only be unbound.

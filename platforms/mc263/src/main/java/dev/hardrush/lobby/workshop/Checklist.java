@@ -23,13 +23,13 @@ import net.minecraft.world.item.component.BlockItemStateProperties;
  * The builder's checklist (design 9) in hotbar slot 7 ({@link HotbarBooks}): a written book whose name says how many
  * problems still block publishing and whose description names them. Right-clicking it re-checks the draft, puts the
  * marker items and blocks that fix the missing functions into the hotbar (the rest into the backpack), and lists every
- * problem in chat; while the draft publishes it tells the progress instead. Signing happens in the
+ * problem in chat; while the draft publishes it tells the progress instead. Publishing starts from the
  * {@link PublishBook} beside it. The toolbox's checklist page keeps the per-problem teleports.
  */
 final class Checklist {
     static final String USAGE = "右键：补齐缺项用的标记放进快捷栏，并列出所有问题";
     static final String NEARBY = "只统计附近已加载区域里的标记";
-    static final String SIGN_HINT = "在快捷栏第 8 格的发布书上签名即发布";
+    static final String PUBLISH_HINT = "右键快捷栏第 8 格的发布书发布";
     /** Problems named in the item's description before "and N more"; chat lines of problems, missing functions folded into one. */
     static final int SHOWN_IN_LORE = 6, SHOWN_IN_CHAT = 6;
     /** Hotbar slots tools may take: the ones between the manual and the wand. */
@@ -52,7 +52,7 @@ final class Checklist {
         var blocking = result.blocking();
         if (blocking.isEmpty()) {
             Notices.hint(player, "附近没有挡着发布的问题" + (result.warnings() > 0 ? " · " + result.warnings() + " 条提醒在工具箱的验收清单里" : "")
-                    + (HardRushPermissions.isWorkshopAdmin(player) ? " · " + SIGN_HINT : " · 请工坊管理员签名发布"));
+                    + (HardRushPermissions.isWorkshopAdmin(player) ? " · " + PUBLISH_HINT : " · 请工坊管理员发布"));
             return;
         }
         var tools = tools(PublishBlockers.needs(blocking, result::count));
@@ -80,7 +80,7 @@ final class Checklist {
                 yield written("验收清单：还有 " + blocking.size() + " 项挡着发布", lore);
             }
             case PASSED, SIGNABLE -> {
-                lore.add(input.admin() ? SIGN_HINT : "请工坊管理员签名发布");
+                lore.add(input.admin() ? PUBLISH_HINT : "请工坊管理员发布");
                 PublishBook.warnings(lore, input.problems());
                 lore.add(NEARBY);
                 yield written("验收清单：可以发布", lore);
