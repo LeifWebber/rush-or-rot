@@ -761,12 +761,15 @@ public final class Workshop {
                 });
                 LOGGER.info("草稿 {} 已发布为 {}", id, file);
                 if (publisher != null) {
-                    var message = Notices.format("草稿 " + Notices.key(name) + " 已发布为 " + Notices.key(file) + " ").copy().append(installLink(file));
+                    // Reminders first and the outcome with its install link last, so the link sits at the bottom of
+                    // chat where the eye lands, not scrolled up behind a long list of reminders.
+                    var message = Component.empty();
                     if (!job.warnings().isEmpty())
-                        message.append(Notices.format("\n提醒（不影响发布）：\n· " + String.join("\n· ", PublishJob.shown(job.warnings()))));
+                        message.append(Notices.format("提醒（不影响发布）：\n· " + String.join("\n· ", PublishJob.shown(job.warnings())) + "\n"));
                     var unfound = job.unfound();
                     if (!unfound.isEmpty())
-                        message.append(Notices.format("\n这些署名没找到对应的玩家，会显示默认皮肤：" + String.join("、", unfound)));
+                        message.append(Notices.format("这些署名没找到对应的玩家，会显示默认皮肤：" + String.join("、", unfound) + "\n"));
+                    message.append(Notices.format("草稿 " + Notices.key(name) + " 已发布为 " + Notices.key(file) + " ")).append(installLink(file));
                     publisher.sendSystemMessage(message);
                 }
             } else if (publisher != null) {
