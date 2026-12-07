@@ -259,7 +259,8 @@ public final class ReplayCompatScenario {
     /**
      * Issue #156: the round's moments become markers in every Flashback recording's metadata. The player a moment changes
      * gets its own version, in its own colour, instead of everybody's; two moments of one tick are joined into one
-     * marker; a paused recording gets none.
+     * marker; a paused recording gets none. The same metadata titles each recording with the name of the player it films,
+     * which is what Flashback lists it under.
      */
     public static void roundMomentsAreMarkedOnTheTimelines(GameTestHelper test) {
         var server = test.getLevel().getServer();
@@ -307,6 +308,10 @@ public final class ReplayCompatScenario {
                     test.assertTrue(aliceRecorder.resume(), "Alice's recording resumes in a new chunk");
                 })
                 .thenWaitUntil(() -> {
+                    test.assertValueEqual(metadata(test, aliceDirectory, "Alice's own recording").get("name").getAsString(),
+                            aliceName, "The title of Alice's own recording");
+                    test.assertValueEqual(metadata(test, bobDirectory, "Bob's recording").get("name").getAsString(),
+                            bob.getGameProfile().name(), "The title of Bob's recording");
                     assertMarkers(test, aliceDirectory, List.of(
                             new Marker("【本人】→ 怪物：苦力怕" + ReplayTimeline.JOINER + "本轮开始", ReplayTimeline.SELF),
                             new Marker("【本人】→ 人类", ReplayTimeline.SELF),
@@ -330,15 +335,7 @@ public final class ReplayCompatScenario {
      * Throws (and so is retried by a wait) until the metadata is written with them.
      */
     private static void assertMarkers(GameTestHelper test, Path directory, List<Marker> expected, String where) {
-        JsonObject markers = null;
-        // A recording writes into a dated folder of its own below the directory; its writer thread may be rewriting the
-        // metadata right now.
-        try (var files = Files.walk(directory)) {
-            var file = files.filter(path -> path.getFileName().toString().equals("metadata.json")).findFirst();
-            test.assertTrue(file.isPresent(), "The metadata of " + where + " is written");
-            markers = JsonParser.parseString(Files.readString(file.orElseThrow())).getAsJsonObject().getAsJsonObject("markers");
-        }
-        catch (IOException | RuntimeException failure) { test.assertTrue(false, "The metadata of " + where + " is readable: " + failure); }
+        var markers = metadata(test, directory, where).getAsJsonObject("markers");
         test.assertTrue(markers != null, "The metadata of " + where + " has markers");
         var actual = markers.entrySet().stream().sorted(Comparator.comparingInt(entry -> Integer.parseInt(entry.getKey())))
                 .map(entry -> entry.getValue().getAsJsonObject()).toList();
@@ -346,6 +343,23 @@ public final class ReplayCompatScenario {
                 marker.get("colour").getAsInt())).toList();
         test.assertValueEqual(found, expected, "The markers of " + where);
         for (var marker : actual) test.assertTrue(marker.has("position"), "Every marker of " + where + " has a place: " + marker);
+    }
+
+    /**
+     * The Flashback metadata written below {@code directory}. Throws (and so is retried by a wait) until it is written.
+     */
+    private static JsonObject metadata(GameTestHelper test, Path directory, String where) {
+        // A recording writes into a dated folder of its own below the directory; its writer thread may be rewriting the
+        // metadata right now.
+        try (var files = Files.walk(directory)) {
+            var file = files.filter(path -> path.getFileName().toString().equals("metadata.json")).findFirst();
+            test.assertTrue(file.isPresent(), "The metadata of " + where + " is written");
+            return JsonParser.parseString(Files.readString(file.orElseThrow())).getAsJsonObject();
+        }
+        catch (IOException | RuntimeException failure) {
+            test.assertTrue(false, "The metadata of " + where + " is readable: " + failure);
+            throw new AssertionError(failure);
+        }
     }
 
     /** Every entity-data packet {@code written} holds for {@code monster} names it, and there is at least one. */

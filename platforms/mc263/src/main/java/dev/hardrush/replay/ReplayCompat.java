@@ -18,6 +18,7 @@ import net.casual.arcade.replay.io.ReplayFormat;
 import net.casual.arcade.replay.recorder.ReplayRecorder;
 import net.casual.arcade.replay.recorder.player.ReplayPlayerRecorder;
 import net.casual.arcade.replay.recorder.player.ReplayPlayerRecorders;
+import net.casual.arcade.replay.util.flashback.FlashbackMeta;
 import net.casual.arcade.utils.entity.EntityUtilsKt;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
@@ -37,7 +38,8 @@ import org.slf4j.LoggerFactory;
  * its player's client is shown that no packet of the server's own state carries (packet-only entities, teams and
  * player-list text: {@link ObserverView#restatements}). The filmed player itself is written as its own client shows
  * it, in the skin of its monster form (issue #154). On top of that, and never shown to a client, a player disguised as a monster carries their name above its head in the footage (issue #155). The round's
- * moments are marked on the recordings' timelines ({@link ReplayTimeline}, issue #156).
+ * moments are marked on the recordings' timelines ({@link ReplayTimeline}, issue #156), and each Flashback replay is
+ * titled with the name of the player it films ({@link #titled}).
  *
  * <p>Loaded only from the replay mixins and from {@link #install}, which HardRush calls only where
  * {@link ReplayMixinPlugin} found a verified Arcade Replay; nothing else in HardRush refers to this class.
@@ -167,6 +169,24 @@ public final class ReplayCompat {
         var server = recorder.getServer();
         if (!server.isSameThread()) return null;
         return server.getPlayerList().getPlayer(recorder.getRecordingPlayerUUID());
+    }
+
+    /**
+     * The metadata a new Flashback replay starts with, named after the player {@code recorder} films: Flashback lists a
+     * replay under its metadata's name, which Arcade leaves at "Unnamed" for every one, so a folder of everybody's
+     * recordings could not be told apart. The writer is created inside the recorder's constructor, where only the
+     * fields of {@link ReplayRecorder} itself are set; the profile is one of them. Anything but a player recorder keeps
+     * its metadata. Never throws: a replay that cannot be named is still recorded, as Arcade would.
+     */
+    public static FlashbackMeta titled(ReplayRecorder recorder, FlashbackMeta meta) {
+        try {
+            if (!(recorder instanceof ReplayPlayerRecorder)) return meta;
+            return meta.copy(meta.getUuid(), recorder.getProfile().name(), meta.getVersion(), meta.getWorldName(),
+                    meta.getDataVersion(), meta.getProtocolVersion(), meta.getTotalTicks(), meta.getMarkers(), meta.getChunks());
+        } catch (RuntimeException | LinkageError failure) {
+            failed("录像的名字", failure);
+            return meta;
+        }
     }
 
     /**
