@@ -68,7 +68,8 @@ public final class LobbyAdminGameTest {
     private static final dev.hardrush.core.lobby.plan.PackCredits AUTHORS = new dev.hardrush.core.lobby.plan.PackCredits(
             List.of(dev.hardrush.core.lobby.plan.Credit.named("甲")), List.of(dev.hardrush.core.lobby.plan.Credit.named("乙")));
     /** Round 7 won in 1:02:03.456, as the podium's model says under the champion's name. */
-    private static final String PODIUM_SUBTITLE = "第 7 轮 · 1:02:03.456";
+    /** The champion's record close by: round and time, to the second. */
+    private static final String PODIUM_SUBTITLE = "第 7 轮 · 1:02:03";
 
     @GameTest(maxTicks = 60000)
     public void installWaitsForTheRoundSwitchesEveryoneAndRollsBack(GameTestHelper test) {
@@ -170,7 +171,8 @@ public final class LobbyAdminGameTest {
                 .thenWaitUntil(() -> f.await(f.models(f.a).size() == 1 && f.models(f.b).size() == 1, "The champion stands on the podium"))
                 .thenExecute(f::checkChampion)
                 .thenExecute(() -> f.crown(f.firstChampion(1)))
-                .thenWaitUntil(() -> f.await(f.texts(f.a, f.championId).contains(PODIUM_SUBTITLE + " · 已守擂 1 轮"), "A defence is added to the subtitle"))
+                .thenWaitUntil(() -> f.await(f.texts(f.a, f.championId).equals(List.of("Lin", "已守擂 1 轮", PODIUM_SUBTITLE)),
+                        "A defence shows under the name, whole on one line, the record still close by"))
                 .thenExecute(f::checkDefence)
                 .thenWaitUntil(() -> f.await(f.hint(f.a).contains("右键查看第 8 轮成绩卡"), "Aiming at the new champion says what a click does"))
                 .thenExecute(f::clickChampion)
@@ -516,7 +518,7 @@ public final class LobbyAdminGameTest {
                         "In the champion's gold");
                 test.assertValueEqual(profile(peer, model.getId()), Optional.of(championId), "Wearing the champion's profile");
                 var texts = texts(peer, championId);
-                test.assertTrue(texts.contains("Lin") && texts.contains(PODIUM_SUBTITLE), "Name, then round and time under it: " + texts);
+                test.assertValueEqual(texts, List.of("Lin", PODIUM_SUBTITLE), "Name, then round and time under it");
                 var worn = worn(peer, model.getId());
                 test.assertTrue(worn.stream().anyMatch(p -> p.getFirst() == net.minecraft.world.entity.EquipmentSlot.MAINHAND && p.getSecond().is(Items.BED.red())),
                         "The kill item in the main hand, not the sword: " + worn);
@@ -551,7 +553,7 @@ public final class LobbyAdminGameTest {
             test.assertTrue(model.getId() != championModel, "A new body is a new model");
             test.assertTrue(worn(a, model.getId()).stream().allMatch(p -> p.getSecond().isEmpty()),
                     "A champion named by correction does not wear the recorded finisher's gear");
-            test.assertTrue(texts(a, challengerId).contains("第 8 轮 · 1:02:03.456"), "The new subtitle");
+            test.assertTrue(texts(a, challengerId).contains("第 8 轮 · 1:02:03"), "The new record: " + texts(a, challengerId));
             // A has stood two blocks in front of the podium, looking at it, since the challenger was crowned.
             test.assertFalse(PodiumPackets.turned(a.client, model.getId()) || PodiumPackets.turned(a.client, championModel),
                     "The champion's head never turns toward a viewer");

@@ -280,7 +280,7 @@ public final class LobbyFoundationGameTest {
                             || d.value() instanceof java.util.Optional<?> o && o.orElse(null) instanceof net.minecraft.network.chat.Component),
                     "The model itself has no name tag and no line under it");
             test.assertValueEqual(PlaquePackets.lines(f.a.client, plaque), List.of(f.a.profile.name(), "初入荒野"), "A sheltered model is named for it, under the name");
-            java.util.function.Function<String, LobbyProjections.Look> clock = time -> new LobbyProjections.Look(new BoothPlaque.Text(List.of(
+            java.util.function.Function<String, LobbyProjections.Look> clock = time -> new LobbyProjections.Look(BoothPlaque.Text.lines(List.of(
                     net.minecraft.network.chat.Component.literal(f.a.profile.name()), LobbyProjections.unavailable("初入荒野 " + time)), List.of()),
                     false, java.util.Map.of());
             router.projections().decorate(f.a.player, java.util.Map.of(f.a.profile.id(), clock.apply("4:32")));
@@ -302,7 +302,7 @@ public final class LobbyFoundationGameTest {
          */
         void details() {
             var name = net.minecraft.network.chat.Component.literal(f.a.profile.name());
-            java.util.function.Function<Integer, LobbyProjections.Look> lines = n -> new LobbyProjections.Look(new BoothPlaque.Text(List.of(name),
+            java.util.function.Function<Integer, LobbyProjections.Look> lines = n -> new LobbyProjections.Look(BoothPlaque.Text.lines(List.of(name),
                     java.util.stream.IntStream.range(0, n).mapToObj(i -> (net.minecraft.network.chat.Component) net.minecraft.network.chat.Component.literal("D" + i)).toList()),
                     false, java.util.Map.of());
             aView = router.projections().show(f.a.player, router.round(), List.of(new LobbyProjections.Target(f.a.profile, 1, LobbyProjections.State.AVAILABLE)),

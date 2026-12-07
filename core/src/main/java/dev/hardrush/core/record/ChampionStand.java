@@ -50,14 +50,22 @@ public record ChampionStand(Champion champion, Optional<FinisherLook> look) {
     }
 
     /**
-     * The line under the model's name: round and time, then whether the time is in doubt and how many rounds the
-     * title has held since, e.g. {@code 第 42 轮 · 0:37:12.084 · 已守擂 2 轮}.
+     * How long the champion has held the title, shown from afar under their name, e.g. {@code 已守擂 2 轮}; nothing
+     * before the first defence.
      */
-    public String subtitle() {
+    public Optional<String> defended() {
+        return champion.defenses() > 0 ? Optional.of("已守擂 " + champion.defenses() + " 轮") : Optional.empty();
+    }
+
+    /**
+     * The champion's record, shown close by under their name, one phrase each: the round, the time to the second (the
+     * round's card has it to the millisecond) and whether the time is in doubt, e.g. {@code [第 42 轮, 0:37:12]}.
+     */
+    public List<String> record() {
         var round = champion.round();
-        return "第 " + round.sequence() + " 轮 · " + RaceTime.format(round.challengeMillis())
-                + (round.timingUncertain() ? "（计时存疑）" : "")
-                + (champion.defenses() > 0 ? " · 已守擂 " + champion.defenses() + " 轮" : "");
+        var phrases = new ArrayList<>(List.of("第 " + round.sequence() + " 轮", RecordText.clock(round.challengeMillis())));
+        if (round.timingUncertain()) phrases.add(RaceTime.IN_DOUBT);
+        return List.copyOf(phrases);
     }
 
     /** What aiming at the model says a right click does. */

@@ -2,6 +2,7 @@ package dev.hardrush.core.lobby;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class PlaqueLayoutTest {
@@ -24,5 +25,21 @@ class PlaqueLayoutTest {
         assertEquals(0, PlaqueLayout.lift(3, 5, true), 1e-9, "More than the room: the foot on the base, the headline pushed up");
         assertEquals(0, PlaqueLayout.lift(0, 0, false), 1e-9);
         assertThrows(IllegalArgumentException.class, () -> PlaqueLayout.lift(-1, 0, true));
+    }
+    @Test void widthsAreThe263ClientsGlyphs() {
+        assertEquals(6 * 3 + 4 + 9, PlaqueLayout.width("Abc 中"), "Most ASCII six pixels, a space four, a Chinese character nine");
+        assertEquals(6 * 8 + 2 * 3, PlaqueLayout.width("1:23:45.678"), "Digits six, colon and point two");
+        assertEquals(2 + 3 + 4, PlaqueLayout.width("il" + "t"));
+        assertEquals(4 + 2 + 4, PlaqueLayout.width(" · "));
+    }
+    @Test void phrasesShareALineWhileTheyFitAndNeverSplit() {
+        // 第 4 轮 (9+4+6+4+9 = 32), 1:23:45 (6*5+2*2 = 34), 已守擂 4 轮 (27+4+6+4+9 = 50); a separator is 10.
+        var podium = List.of("第 4 轮", "1:23:45", "已守擂 4 轮");
+        assertEquals(List.of(3), PlaqueLayout.pack(podium, " · ", 200), "Wide enough: one line");
+        assertEquals(List.of(2, 1), PlaqueLayout.pack(podium, " · ", 76), "32 + 10 + 34 fits 76; the third phrase starts a line");
+        assertEquals(List.of(1, 1, 1), PlaqueLayout.pack(podium, " · ", 60));
+        assertEquals(List.of(1), PlaqueLayout.pack(List.of("第一个屠龙通关的人将站上颁奖台"), "", 60), "A phrase wider than the room stays whole");
+        assertEquals(List.of(1, 1), PlaqueLayout.pack(List.of("苦力怕", "只追三星以上"), "", 70), "81 > 70: broken between the two words");
+        assertThrows(IllegalArgumentException.class, () -> PlaqueLayout.pack(List.of(), " · ", 100));
     }
 }

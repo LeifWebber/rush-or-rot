@@ -48,7 +48,7 @@ public final class LobbyProjections {
         public static Look plain(Target target) {
             var name = Component.literal(target.originalProfile.name());
             return new Look(target.state == State.AVAILABLE ? BoothPlaque.Text.of(name)
-                    : new BoothPlaque.Text(List.of(name, unavailable(stateText(target.state))), List.of()), false, Map.of());
+                    : BoothPlaque.Text.lines(List.of(name, unavailable(stateText(target.state))), List.of()), false, Map.of());
         }
         ItemStack worn(EquipmentSlot slot) { return gear.getOrDefault(slot, ItemStack.EMPTY); }
     }

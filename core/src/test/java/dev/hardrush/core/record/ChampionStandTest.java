@@ -26,11 +26,13 @@ class ChampionStandTest {
         return new FinisherLook(player, Arrays.asList("head", "chest", null, "feet", "sword", "shield"), killItem);
     }
 
-    @Test void subtitleTellsRoundTimeDoubtAndDefenses() {
-        assertEquals("第 42 轮 · 0:37:12.084", new ChampionStand(champion(42, 2_232_084, false, 0), Optional.empty()).subtitle());
-        assertEquals("第 42 轮 · 0:37:12.084 · 已守擂 1 轮", new ChampionStand(champion(42, 2_232_084, false, 1), Optional.empty()).subtitle());
-        assertEquals("第 7 轮 · 1:02:03.456（计时存疑） · 已守擂 3 轮",
-                new ChampionStand(champion(7, 3_723_456, true, 3), Optional.empty()).subtitle());
+    @Test void theRecordTellsRoundTimeToTheSecondAndDoubtTheHeadlineTheDefences() {
+        var fresh = new ChampionStand(champion(42, 2_232_084, false, 0), Optional.empty());
+        assertEquals(List.of("第 42 轮", "0:37:12"), fresh.record());
+        assertEquals(Optional.empty(), fresh.defended(), "No defence yet, nothing under the name");
+        var held = new ChampionStand(champion(7, 3_723_456, true, 3), Optional.empty());
+        assertEquals(List.of("第 7 轮", "1:02:03", "计时存疑"), held.record());
+        assertEquals(Optional.of("已守擂 3 轮"), held.defended());
         assertEquals("右键查看第 7 轮成绩卡", new ChampionStand(champion(7, 1, false, 0), Optional.empty()).cardHint());
     }
 

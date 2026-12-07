@@ -39,11 +39,13 @@ public final class ArchiveLineup {
      * One model on one stand.
      *
      * @param skin the recorded skin; {@code null} draws the default one
+     * @param subtitle the line under the name, one phrase each, never split across lines (e.g. {@code [第 1 名, 0:40:00.000]})
      * @param wear item texts in {@link FinisherLook}'s slot order, an empty slot {@code null}
      */
-    public record Figure(UUID playerId, String name, PlayerSkin skin, String subtitle, List<String> wear) {
+    public record Figure(UUID playerId, String name, PlayerSkin skin, List<String> subtitle, List<String> wear) {
         public Figure {
-            Objects.requireNonNull(playerId); Objects.requireNonNull(name); Objects.requireNonNull(subtitle);
+            Objects.requireNonNull(playerId); Objects.requireNonNull(name); subtitle = List.copyOf(subtitle);
+            if (subtitle.isEmpty()) throw new IllegalArgumentException("A figure has a line under its name");
             if (wear.size() != FinisherLook.SLOTS) throw new IllegalArgumentException("A figure wears six slots");
             wear = Collections.unmodifiableList(new ArrayList<>(wear));
         }
@@ -72,7 +74,7 @@ public final class ArchiveLineup {
     /** The head of the fastest-clear board, one place per stand. */
     public static Lineup board(List<LeaderboardEntry> rows, int stands) {
         var figures = rows.stream().limit(Math.max(0, stands)).map(entry -> new Figure(entry.playerId(), entry.playerName(), entry.skin(),
-                "第 " + entry.rank() + " 名 · " + RaceTime.format(entry.challengeMillis()), BARE)).toList();
+                List.of("第 " + entry.rank() + " 名", RaceTime.format(entry.challengeMillis())), BARE)).toList();
         var second = rows.isEmpty() ? "还没有通关成绩" : "前 " + figures.size() + " 名";
         var sign = List.of(BOARD_TITLE, second, "", "右键模型看生涯");
         var display = BOARD_TITLE + "\n" + (rows.isEmpty() ? second : "前 " + figures.size() + " 名 · 右键模型查看生涯");
@@ -112,14 +114,15 @@ public final class ArchiveLineup {
      * the podium's when it is); a title of the round; having reached the End; the humans killed as a monster; otherwise
      * how long they lived as a human, or that they ended as a monster.
      */
-    static String subtitle(ParticipantRecord p, boolean won, RoundHistory round, RoundHighlights highlights) {
-        if (won) return "胜者 · " + RaceTime.format(round.challengeMillis()) + doubt(round);
+    static List<String> subtitle(ParticipantRecord p, boolean won, RoundHistory round, RoundHighlights highlights) {
+        if (won) return round.timingUncertain() ? List.of("胜者", RaceTime.format(round.challengeMillis()), RaceTime.IN_DOUBT)
+                : List.of("胜者", RaceTime.format(round.challengeMillis()));
         var title = title(p, highlights);
-        if (title.isPresent()) return title.get();
-        if (p.reachedEnd()) return "到过末地";
-        if (p.finalRole().isMonster() && p.monsterKills() > 0) return "猎杀 " + p.monsterKills() + " 人";
-        if (p.finalRole().isMonster()) return "以怪物身份结束";
-        return "人类存活 " + RecordText.clock(p.humanMillis());
+        if (title.isPresent()) return List.of(title.get());
+        if (p.reachedEnd()) return List.of("到过末地");
+        if (p.finalRole().isMonster() && p.monsterKills() > 0) return List.of("猎杀 " + p.monsterKills() + " 人");
+        if (p.finalRole().isMonster()) return List.of("以怪物身份结束");
+        return List.of("人类存活 " + RecordText.clock(p.humanMillis()));
     }
 
     /** The first title {@code p} holds, in the score card's order. */
@@ -150,8 +153,8 @@ public final class ArchiveLineup {
                 heading + " · " + result + "\n用时 " + RaceTime.format(round.challengeMillis()) + doubt(round) + "\n" + count);
     }
 
-    /** The podium's mark of a time in doubt ({@link ChampionStand#subtitle()}), or nothing. */
-    private static String doubt(RoundHistory round) { return round.timingUncertain() ? "（计时存疑）" : ""; }
+    /** The title's mark of a time in doubt, or nothing. */
+    private static String doubt(RoundHistory round) { return round.timingUncertain() ? "（" + RaceTime.IN_DOUBT + "）" : ""; }
 
     /** One word for the result: a won round, a failed one, one an administrator stopped, or one whose result was voided. */
     public static String result(RoundHistory round) {

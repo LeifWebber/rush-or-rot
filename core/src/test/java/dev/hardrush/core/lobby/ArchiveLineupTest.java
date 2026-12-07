@@ -52,7 +52,7 @@ class ArchiveLineupTest {
         var lineup = ArchiveLineup.board(rows, 5);
         assertEquals(ArchivePages.FASTEST, lineup.page());
         assertEquals(List.of("P1", "P2", "P3", "P4", "P5"), names(lineup));
-        assertEquals("第 1 名 · 0:01:00.000", lineup.figures().getFirst().subtitle());
+        assertEquals(List.of("第 1 名", "0:01:00.000"), lineup.figures().getFirst().subtitle());
         assertTrue(lineup.figures().stream().allMatch(f -> f.wear().stream().allMatch(java.util.Objects::isNull)));
         assertEquals("全服最快通关榜", lineup.title().sign().getFirst());
         assertEquals("前 5 名", lineup.title().sign().get(1));
@@ -94,7 +94,7 @@ class ArchiveLineupTest {
         var data = new ArchiveRound(round(3, RoundResult.Kind.FAILED, null, 30 * MINUTE), List.of(a, b), Optional.empty());
         var lineup = ArchiveLineup.round(data, 5);
         assertEquals(List.of("B", "A"), names(lineup));
-        assertTrue(lineup.figures().stream().noneMatch(f -> f.subtitle().startsWith("胜者")));
+        assertTrue(lineup.figures().stream().noneMatch(f -> f.subtitle().getFirst().equals("胜者")));
         assertEquals("失败", lineup.title().sign().get(1));
         var aborted = new ArchiveRound(round(5, RoundResult.Kind.ABORTED, null, MINUTE), List.of(a), Optional.empty());
         assertEquals("中止", ArchiveLineup.round(aborted, 5).title().sign().get(1));
@@ -120,7 +120,7 @@ class ArchiveLineupTest {
         var data = new ArchiveRound(round(9, RoundResult.Kind.COMPLETED, id(1), 37 * MINUTE + 12_084_000_000L),
                 List.of(winner, pioneer, traveller, bigHunter, smallHunter, quiet, human), Optional.empty());
         var bySubtitle = new java.util.HashMap<String, String>();
-        for (var f : ArchiveLineup.round(data, 10).figures()) bySubtitle.put(f.name(), f.subtitle());
+        for (var f : ArchiveLineup.round(data, 10).figures()) bySubtitle.put(f.name(), String.join(" · ", f.subtitle()));
         assertEquals("胜者 · 0:37:12.084", bySubtitle.get("Win"));
         assertEquals("末地先锋", bySubtitle.get("Pioneer"));
         assertEquals("到过末地", bySubtitle.get("Traveller"));
@@ -136,11 +136,11 @@ class ArchiveLineupTest {
         var doubtful = new RoundHistory(certain.roundId(), certain.sequence(), certain.seed(), certain.rules(), certain.result(),
                 certain.challengeNanos(), true, certain.trustedWinner(), certain.edition(), certain.advancementSetFingerprints());
         var lineup = ArchiveLineup.round(new ArchiveRound(doubtful, List.of(winner), Optional.empty()), 5);
-        assertEquals("胜者 · 0:37:12.084（计时存疑）", lineup.figures().getFirst().subtitle());
+        assertEquals(List.of("胜者", "0:37:12.084", "计时存疑"), lineup.figures().getFirst().subtitle());
         assertEquals(List.of("第 6 轮", "胜利（计时存疑）", "用时 0:37:12", "共 1 人参赛"), lineup.title().sign());
         assertEquals("第 6 轮 · 胜利\n用时 0:37:12.084（计时存疑）\n共 1 人参赛", lineup.title().display());
         var plain = ArchiveLineup.round(new ArchiveRound(certain, List.of(winner), Optional.empty()), 5);
-        assertEquals("胜者 · 0:37:12.084", plain.figures().getFirst().subtitle());
+        assertEquals(List.of("胜者", "0:37:12.084"), plain.figures().getFirst().subtitle());
         assertEquals("第 6 轮 · 胜利\n用时 0:37:12.084\n共 1 人参赛", plain.title().display());
         assertFalse(plain.title().sign().stream().anyMatch(line -> line.contains("存疑")));
     }
@@ -154,7 +154,7 @@ class ArchiveLineupTest {
         var lineup = ArchiveLineup.round(new ArchiveRound(voided, List.of(winner), Optional.of(look)), 5);
         assertEquals("第 8 轮", lineup.title().sign().getFirst());
         assertEquals("成绩已作废", lineup.title().sign().get(1));
-        assertFalse(lineup.figures().getFirst().subtitle().startsWith("胜者"));
+        assertFalse(lineup.figures().getFirst().subtitle().getFirst().equals("胜者"));
         assertTrue(lineup.figures().getFirst().wear().stream().allMatch(java.util.Objects::isNull), "Nobody is dressed as the winner");
     }
 

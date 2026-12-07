@@ -674,7 +674,7 @@ public final class PersonalHuntGameTest {
                 var said=router.projections().said(c.player,model(c,p)).orElseThrow();
                 test.assertTrue(said.headline().getFirst().getString().contains(p.player.getGameProfile().name()),"The name heads the plaque: "+said);
                 test.assertValueEqual(said.headline().get(1).getString(),stars(p),"The stars under the name");
-                var biome=said.details().getFirst();
+                var biome=said.details().getFirst().phrases().getFirst();
                 var colour=p==a?net.minecraft.ChatFormatting.GREEN:net.minecraft.ChatFormatting.RED;
                 test.assertValueEqual(biome.getStyle().getColor(),net.minecraft.network.chat.TextColor.fromLegacyFormat(colour),"The biome in its dimension's colour: "+biome);
                 test.assertFalse(biome.getString().contains("主世界")||biome.getString().contains("下界 ·")||biome.getString().contains(" · "),"No dimension name: "+biome.getString());
