@@ -59,7 +59,9 @@ public final class AdminFaults {
         }
         if (state == RoundSession.State.OPEN && round != null && round.phase() == RoundPhase.RECOVERY_REQUIRED) {
             return Optional.of(new Fault(Kind.QUARANTINED,
-                    "比赛已暂停：服务器上次没有正常关闭，这一轮没法自动接着打，所有人留在营地。",
+                    dev.hardrush.HardRushProperties.recoveryAutoVoid()
+                            ? "服务器上次没有正常关闭，这一轮没法自动接着打，正在自动作废并准备下一轮。"
+                            : "比赛已暂停：服务器上次没有正常关闭，这一轮没法自动接着打，所有人留在营地。",
                     startupNote.isBlank() ? problem : startupNote));
         }
         if (worldFailure.isPresent()) {

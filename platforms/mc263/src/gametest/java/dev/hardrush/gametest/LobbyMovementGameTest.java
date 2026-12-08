@@ -123,11 +123,7 @@ public final class LobbyMovementGameTest {
                     f.session.recheckStorage("fixture", "大厅回归核验", f.reply::set);
                 })
                 .thenWaitUntil(() -> f.await(f.reply.get() != null && f.reply.get().success(), "Storage recheck committed"))
-                .thenExecute(() -> {
-                    test.assertValueEqual(RoundRuntime.snapshot(f.server).orElseThrow().phase(), RoundPhase.RECOVERY_REQUIRED, "Recheck keeps recovery isolation");
-                    f.a.assertFrozen(); f.b.assertFrozen(); f.reply.set(null);
-                    f.session.closeRecovery("fixture", "大厅回归结束恢复轮", f.reply::set);
-                })
+                // The recheck leaves an unresumable round, which the server voids on its own.
                 .thenWaitUntil(() -> f.await(RoundRuntime.snapshot(f.server).orElseThrow().sequence() == 2
                         && RoundRuntime.snapshot(f.server).orElseThrow().phase() == RoundPhase.WAITING
                         && PlayerProfiles.canMoveInLobby(f.a.player) && PlayerProfiles.canMoveInLobby(f.b.player), "Rotation returns verified peers to the same lobby"))

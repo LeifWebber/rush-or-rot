@@ -62,7 +62,7 @@ public final class ServerCrashRegression implements ModInitializer {
             require(Set.of("AWARD", "CONSUME", "TERMINAL").contains(scenario), "known crash scenario");
             require(Set.of("SNAPSHOT", "INDEX", "COMMIT").contains(boundary), "known crash boundary");
             details.addProperty("scenario", scenario); details.addProperty("boundary", boundary);
-            if (operation.equals("write")) writeCrash(); else recoverCrash();
+            if (operation.equals("write")) writeCrash(); else if (operation.equals("void")) voidCrash(); else recoverCrash();
         }
 
         @Override void tick() {
@@ -271,6 +271,23 @@ public final class ServerCrashRegression implements ModInitializer {
             });
         }
 
+        /**
+         * The production default, after the quarantine runs above kept it (-Dhardrush.recovery.autoVoid=false): the
+         * killed writer's round cannot be resumed, so the server voids it on its own and opens the next round.
+         */
+        void voidCrash() {
+            act("read the killed writer's checkpoint", () -> {
+                try {
+                    var data = JsonParser.parseString(Files.readString(directory.resolve("kill-ready.json"))).getAsJsonObject();
+                    expected = RoundSnapshotCodec.decode(Base64.getDecoder().decode(data.get("checkpoint").getAsString()));
+                    details.addProperty("roundId", expected.roundId().toString());
+                } catch (Exception error) { throw new IllegalStateException(error); }
+            });
+            waitFor("unresumable round voided and the next one open", () -> idle() && round().sequence() == expected.sequence() + 1
+                    && round().phase() == RoundPhase.WAITING);
+            act("stop after the void", () -> { stopping = true; server.halt(false); });
+        }
+
         void quarantinedLogin(Actor actor) {
             act("prepare quarantined UUID", actor.client::beginLogin);
             waitFor("load quarantined UUID", actor.client::finishLogin);
@@ -282,8 +299,21 @@ public final class ServerCrashRegression implements ModInitializer {
 
         @Override void stopped() {
             try {
-                require(failure == null && stopping && steps.isEmpty() && operation.equals("recover"), "only completed recovery may stop normally");
-                try (var store = new SqliteRoundStore(database, "test")) {
+                require(failure == null && stopping && steps.isEmpty() && !operation.equals("write"), "only completed recovery may stop normally");
+                if (operation.equals("void")) {
+                    try (var store = new SqliteRoundStore(database, "test")) {
+                        store.checkIntegrity();
+                        var history = store.history(10, 0);
+                        require(history.size() == 1 && history.getFirst().roundId().equals(expected.roundId()), "the voided round owns exactly one history");
+                        var result = expected.result() != null ? expected.result()
+                                : new dev.hardrush.core.round.RoundResult(dev.hardrush.core.round.RoundResult.Kind.ABORTED, null, dev.hardrush.core.round.RoundResult.UNRESUMABLE);
+                        require(history.getFirst().result().equals(result) && history.getFirst().timingUncertain(), "an earlier terminal is kept, otherwise the void is recorded");
+                        require(store.audits(null, 10, 0).getFirst().action().equals("AUTO_VOID_RECOVERY")
+                                && store.audits(null, 10, 0).getFirst().actor().equals(RoundSession.AUTOMATIC_ACTOR), "the server's own void is audited");
+                        var latest = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
+                        require(!latest.roundId().equals(expected.roundId()) && latest.sequence() == expected.sequence() + 1, "the next round replaced it");
+                    }
+                } else try (var store = new SqliteRoundStore(database, "test")) {
                     store.checkIntegrity();
                     var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                     require(Arrays.equals(RoundSnapshotCodec.encode(expected), store.latest().orElseThrow().payload()) && !saved.cleanShutdown(),
@@ -293,7 +323,8 @@ public final class ServerCrashRegression implements ModInitializer {
                 }
                 details.addProperty("status", "PASS");
             } catch (Throwable error) { details.addProperty("status", "FAIL"); details.addProperty("error", error.toString()); error.printStackTrace(); }
-            try { Files.writeString(directory.resolve("recover-result.json"), new GsonBuilder().setPrettyPrinting().create().toJson(details) + "\n"); }
+            // recover-result.json or void-result.json, the marker scripts/server-crash.py waits for.
+            try { Files.writeString(directory.resolve(operation + "-result.json"), new GsonBuilder().setPrettyPrinting().create().toJson(details) + "\n"); }
             catch (Exception error) { throw new IllegalStateException(error); }
         }
     }

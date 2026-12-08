@@ -81,34 +81,21 @@ public final class LobbyFoundationGameTest {
                     f.session.recheckStorage("fixture", "第1轮恢复门槛验证", f.reply::set);
                 })
                 .thenWaitUntil(() -> f.await(f.reply.get() != null && f.reply.get().success(), "Storage recheck complete"))
+                // The recheck never resumes competition: the quarantined round it leaves is voided by the server itself.
+                .thenWaitUntil(() -> f.await(f.session.snapshot().orElseThrow().sequence() == 2
+                        && f.session.snapshot().orElseThrow().phase() == RoundPhase.WAITING
+                        && PlayerProfiles.canMoveInLobby(f.a.player) && PlayerProfiles.canMoveInLobby(f.b.player), "New round ready"))
                 .thenExecute(() -> {
-                    test.assertValueEqual(f.session.snapshot().orElseThrow().phase(), RoundPhase.RECOVERY_REQUIRED, "Recheck never resumes competition");
-                    int rulesBefore = scenario.rulesOpened();
-                    scenario.useBlock(f.a.player, scenario.rules, 78, InteractionHand.MAIN_HAND);
-                    test.assertValueEqual(scenario.rulesOpened(), rulesBefore + 1, "Verified body can read rules after storage recheck in recovery");
-                    var camp = LobbyWorld.open(f.server);
                     var history = LobbyPlanFixtures.block(f.server, dev.hardrush.core.lobby.plan.LobbyFunction.HISTORY);
                     scenario.teleport(f.a.player, LobbyPlanFixtures.before(history));
                     f.deskDialogs = f.a.client.packets(net.minecraft.network.protocol.common.ClientboundShowDialogPacket.class).size();
                     scenario.useBlock(f.a.player, history, 781, InteractionHand.MAIN_HAND);
                     test.assertFalse(ButtonMenu.isMenu(f.a.player), "The record desk is a dialog, never a chest");
                     scenario.teleport(f.a.player, LobbyPlanFixtures.outsideAssembly(f.server));
-                    f.historyDrain = f.session.history(1, 0);
                 })
-                // Close-recovery refuses while any IO is in flight, including the session's own once-a-second checkpoint;
-                // the next step runs in this same tick, so the session is still idle when it asks.
-                .thenWaitUntil(() -> f.await(f.historyDrain.isDone() && !f.session.mutationPending()
-                        && f.a.client.packets(net.minecraft.network.protocol.common.ClientboundShowDialogPacket.class).size() > f.deskDialogs
+                .thenWaitUntil(() -> f.await(f.a.client.packets(net.minecraft.network.protocol.common.ClientboundShowDialogPacket.class).size() > f.deskDialogs
                         && dev.hardrush.record.DeskScreens.page(f.a.client.packets()).contains("现任冠军"),
-                        "Rechecked healthy history service answers the real record desk during recovery; its IO drained before audited recovery close"))
-                .thenExecute(() -> {
-                    f.historyDrain.join();
-                    f.reply.set(null); f.session.closeRecovery("fixture", "第1轮轮换清理验证", f.reply::set);
-                })
-                .thenWaitUntil(() -> f.await(f.reply.get()!=null && f.reply.get().success(), "Recovery close committed after read-only IO"))
-                .thenWaitUntil(() -> f.await(f.session.snapshot().orElseThrow().sequence() == 2
-                        && f.session.snapshot().orElseThrow().phase() == RoundPhase.WAITING
-                        && PlayerProfiles.canMoveInLobby(f.a.player) && PlayerProfiles.canMoveInLobby(f.b.player), "New round ready"))
+                        "The rechecked history service answers the real record desk"))
                 .thenExecute(() -> {
                     test.assertTrue(scenario.router.projections().view(f.a.player).isEmpty(), "Rotation leaves no old page");
                     int before = scenario.ruleClicks;
@@ -343,7 +330,6 @@ public final class LobbyFoundationGameTest {
         final AtomicReference<RoundSession.Reply> reply = new AtomicReference<>();
         final Peer a, b;
         RoundSession session;
-        java.util.concurrent.CompletableFuture<?> historyDrain;
         int deskDialogs;
         PlayerProfiles profiles;
         BlockPos rules;

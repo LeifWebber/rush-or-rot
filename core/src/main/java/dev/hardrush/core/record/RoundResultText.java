@@ -16,7 +16,8 @@ public final class RoundResultText {
 
     /**
      * Player-facing explanation of a settled result. {@link RoundResult#reason()} holds either an engine code or
-     * free text typed by an administrator (abort, recovery close, completed-result revision); neither is shown to
+     * free text typed by an administrator (abort, recovery close, completed-result revision), or
+     * {@link RoundResult#UNRESUMABLE} for a faulted round the server voided on its own; neither is shown to
      * players verbatim, and an unknown failure code falls back to a generic sentence.
      * Administrators still read the raw reason through the audit and history detail commands.
      */
@@ -29,7 +30,8 @@ public final class RoundResultText {
                 case "NO_ELIGIBLE_PARTICIPANTS" -> "没有还能继续挑战的玩家";
                 default -> "本轮挑战未能完成";
             };
-            case ABORTED -> "管理员中止了本轮";
+            case ABORTED -> result.reason().equals(RoundResult.UNRESUMABLE)
+                    ? "服务器出了故障，这一轮没法接着打，已自动作废" : "管理员中止了本轮";
             case COMPLETED -> result.reason().equals("FIRST_DRAGON_HUMAN_FINAL_HIT") ? "胜者对末影龙打出了最后一击"
                     : result.winner() == null ? "末影龙已被击败，胜者有待管理员核实" : "末影龙已被击败";
         };

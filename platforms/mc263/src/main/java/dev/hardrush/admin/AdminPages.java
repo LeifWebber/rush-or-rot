@@ -274,6 +274,7 @@ public final class AdminPages {
             case "RETRY_WORLD" -> "重试世界准备";
             case "RECHECK_STORAGE" -> "重新核验存储";
             case "CLOSE_RECOVERY" -> "放弃故障轮";
+            case "AUTO_VOID_RECOVERY" -> "自动作废故障轮";
             case "RECOVER_CHECKPOINT" -> "恢复到存档";
             case "NEXT_RULES" -> "修改下轮规则";
             case "REVIVAL_ADJUST" -> "调整复生图腾";

@@ -684,7 +684,9 @@ public final class RoundRuntime {
         String headline = aborted ? "本轮已中止" : "挑战失败";
         dev.hardrush.notice.Notices.broadcast(server, dev.hardrush.notice.Notices.key(headline) + "：" + reason + "。所有人回到营地，稍后开始新一轮");
         for (var player : server.getPlayerList().getPlayers()) dev.hardrush.notice.Notices.title(player, headline, aborted ? "" : reason);
-        if (aborted) dev.hardrush.notice.Notices.operators(server, "中止原因：" + result.reason());
+        if (aborted) dev.hardrush.notice.Notices.operators(server, result.reason().equals(dev.hardrush.core.round.RoundResult.UNRESUMABLE)
+                ? "这一轮在故障后无法自动续局，服务器已自动作废；需要改判时可修正或作废这条历史记录"
+                : "中止原因：" + result.reason());
     }
 
     /** Titles for the celebration are sent by {@link CelebrationRuntime} once everybody stands at the pool. */

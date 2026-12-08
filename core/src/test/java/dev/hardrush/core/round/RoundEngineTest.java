@@ -232,6 +232,18 @@ class RoundEngineTest {
         assertTrue(restored.view().timingUncertain());
     }
 
+    @Test void anUnresumableRoundIsVoidedByTheServerAndRotates() {
+        RoundEngine engine = running();
+        apply(engine, engine.proposeCheckpoint(UUID.randomUUID(), false));
+        RoundEngine restored = RoundEngine.restore(engine.committed(), clock);
+        assertThrows(IllegalStateException.class, () -> engine.proposeVoidUnresumable(UUID.randomUUID()),
+                "Only a quarantined round may be voided this way");
+        apply(restored, restored.proposeVoidUnresumable(UUID.randomUUID()));
+        assertEquals(RoundPhase.ROTATING, restored.view().phase());
+        assertEquals(new RoundResult(RoundResult.Kind.ABORTED, null, RoundResult.UNRESUMABLE), restored.view().result());
+        assertTrue(restored.view().timingUncertain());
+    }
+
     @Test void stopKeepsCountdownRemainderAndDoesNotCountServerDowntime() {
         RoundEngine engine = waiting();
         apply(engine, TestJoins.ready(engine, A, "Alice"));

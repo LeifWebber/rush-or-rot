@@ -76,6 +76,11 @@ public final class RecoveryRuntime implements AutoCloseable {
     private CompletableFuture<FullCheckpoint.Search> search;
     private CompletableFuture<Void> work;
     private boolean closed;
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("hardrush-recovery");
+    private static final long VOID_RETRY_NANOS = TimeUnit.SECONDS.toNanos(5);
+    private boolean voiding;
+    private long nextVoidAttempt = System.nanoTime();
+    private String lastVoidFailure = "";
 
     public RecoveryRuntime(MinecraftServer server, RoundSession session, PlayerProfiles profiles,
             Supplier<RoundWorldBundle> worlds, Consumer<RoundWorldBundle> replaceWorlds,
@@ -135,15 +140,7 @@ public final class RecoveryRuntime implements AutoCloseable {
         };
         Runnable close = () -> {
             if (!authorized(source)) { failure(source, "管理权限已变化，请重新执行命令。"); return; }
-            try { service.profiles.resumeAfterRecoveryFailure(service.session.snapshot().orElseThrow()); }
-            catch (Exception error) { failure(source, "故障档案尚不能安全释放：" + error.getMessage()); return; }
-            service.session.closeRecovery(owner(source), reason, result -> {
-                if (result.success()) {
-                    try { service.checkpoints.abandonRecoveryTransaction(); }
-                    catch (Exception error) { service.session.onlineRecoveryFailed(error); failure(source, "中止决策已保存，但恢复事务标记未安全封存：" + error.getMessage()); return; }
-                }
-                reply.accept(result);
-            });
+            service.retire(answer -> service.session.closeRecovery(owner(source), reason, answer), reply);
         };
         if (service.session.state() == RoundSession.State.FAILED) {
             service.session.recheckStorage(owner(source), reason, result -> { if (result.success()) close.run(); else reply.accept(result); });
@@ -154,6 +151,49 @@ public final class RecoveryRuntime implements AutoCloseable {
     public static boolean tick(MinecraftServer server) {
         var service = SERVICES.get(server);
         return service != null && service.tick();
+    }
+
+    /**
+     * Ends the quarantined round for good, by whichever {@code decision} (an owner's close or the server's own void):
+     * releases the held profiles first, then seals any interrupted restore once the decision is durable.
+     */
+    private void retire(Consumer<Consumer<RoundSession.Reply>> decision, Consumer<RoundSession.Reply> reply) {
+        try { profiles.resumeAfterRecoveryFailure(session.snapshot().orElseThrow()); }
+        catch (Exception error) { reply.accept(new RoundSession.Reply(false, "故障档案尚不能安全释放：" + error.getMessage())); return; }
+        decision.accept(result -> {
+            if (result.success()) {
+                try { checkpoints.abandonRecoveryTransaction(); }
+                catch (Exception error) {
+                    session.onlineRecoveryFailed(error);
+                    reply.accept(new RoundSession.Reply(false, "中止决策已保存，但恢复事务标记未安全封存：" + error.getMessage()));
+                    return;
+                }
+            }
+            reply.accept(result);
+        });
+    }
+
+    /**
+     * A quarantined round never holds the server hostage: once no write is under way and nobody is restoring a
+     * checkpoint, the server voids it itself and the next round follows. Owners can still void or correct its history.
+     * A storage fault ({@link RoundSession.State#FAILED}) still waits for an owner: once their recheck brings the round
+     * back to quarantine, it is voided here too, unless they restore a checkpoint straight from the fault instead.
+     */
+    private void voidUnresumable() {
+        if (stage != Stage.IDLE || voiding || !dev.hardrush.HardRushProperties.recoveryAutoVoid()
+                || !session.unresumableVoidable() || FullCheckpointRuntime.publishing(server)) return;
+        long now = System.nanoTime();
+        if (now - nextVoidAttempt < 0) return;
+        nextVoidAttempt = now + VOID_RETRY_NANOS;
+        voiding = true;
+        retire(session::voidUnresumable, result -> {
+            voiding = false;
+            if (result.success()) LOGGER.info("Voided an unresumable round on its own: {}", result.message());
+            else if (!result.message().equals(lastVoidFailure)) {
+                LOGGER.warn("Automatic void of an unresumable round was refused: {}", result.message());
+            }
+            lastVoidFailure = result.success() ? "" : result.message();
+        });
     }
 
     public static boolean busy(MinecraftServer server) {
@@ -230,6 +270,7 @@ public final class RecoveryRuntime implements AutoCloseable {
 
     private boolean tick() {
         if (closed) return false;
+        voidUnresumable();
         try {
             if (stage == Stage.SEARCH && search.isDone()) {
                 var found = search.join();
@@ -325,7 +366,7 @@ public final class RecoveryRuntime implements AutoCloseable {
     /** Tells the panel; a panel fault never stops the recovery itself. */
     private void report(Progress progress) {
         try { watcher.accept(progress); }
-        catch (RuntimeException error) { org.slf4j.LoggerFactory.getLogger("hardrush-recovery").warn("Recovery panel update failed", error); }
+        catch (RuntimeException error) { LOGGER.warn("Recovery panel update failed", error); }
     }
 
     private void requireUnloaded() {

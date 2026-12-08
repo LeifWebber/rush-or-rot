@@ -1199,6 +1199,26 @@ public final class RoundSession implements AutoCloseable {
     }
 
     public void closeRecovery(String actor, String reason, Consumer<Reply> reply) {
+        closeRecovery(actor, reason, "CLOSE_RECOVERY", () -> engine.proposeCloseRecovery(UUID.randomUUID(), reason), reply);
+    }
+
+    /** Audit actor of {@link #voidUnresumable}: the server itself, never a person. */
+    public static final String AUTOMATIC_ACTOR = "server:auto-recovery";
+
+    /**
+     * {@link #closeRecovery} without waiting for anybody: a quarantined round can no longer be resumed automatically,
+     * so it is voided at once and the next round follows; the history can still be voided or corrected afterwards.
+     */
+    public void voidUnresumable(Consumer<Reply> reply) {
+        closeRecovery(AUTOMATIC_ACTOR, "服务器故障后本轮无法自动续局，自动作废并开始新轮", "AUTO_VOID_RECOVERY",
+                () -> engine.proposeVoidUnresumable(UUID.randomUUID()), reply);
+    }
+
+    /** Whether {@link #voidUnresumable} would be accepted now: a quarantined round, with no write still under way. */
+    public boolean unresumableVoidable() { return state == State.OPEN && canRetryRecovery(); }
+
+    private void closeRecovery(String actor, String reason, String action, java.util.function.Supplier<RoundTransition> proposal,
+            Consumer<Reply> reply) {
         if (state != State.OPEN || stopping || shutdownBoundary != null || engine == null
                 || engine.committed().phase() != RoundPhase.RECOVERY_REQUIRED) {
             reply.accept(new Reply(false, "仅允许结束当前 RECOVERY_REQUIRED 轮次；FAILED 需先重新核验存储。")); return;
@@ -1208,8 +1228,8 @@ public final class RoundSession implements AutoCloseable {
         }
         try {
             validateAdminMetadata(actor, reason);
-            var transition = engine.proposeCloseRecovery(UUID.randomUUID(), reason);
-            var audit = new AdminAudit(transition.eventId(), transition.after().roundId(), actor, "CLOSE_RECOVERY", reason,
+            var transition = proposal.get();
+            var audit = new AdminAudit(transition.eventId(), transition.after().roundId(), actor, action, reason,
                     adminValue(transition.before()), adminValue(transition.after()), System.currentTimeMillis());
             submit(transition, audit, result -> {
                 if (result.success()) { unsupportedPhase = false; recordsChanged.run(); }

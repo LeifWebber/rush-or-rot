@@ -21,6 +21,11 @@ final class RoundResultTextTest {
         assertEquals("末影龙已被击败", RoundResultText.reason(new RoundResult(Kind.COMPLETED, UUID.randomUUID(), "人工改判")));
     }
 
+    @Test void anUnresumableRoundSaysTheServerVoidedIt() {
+        assertEquals("服务器出了故障，这一轮没法接着打，已自动作废",
+                RoundResultText.reason(new RoundResult(Kind.ABORTED, null, RoundResult.UNRESUMABLE)));
+    }
+
     @Test void completionExplainsWhetherTheWinnerIsVerified() {
         assertEquals("胜者对末影龙打出了最后一击",
                 RoundResultText.reason(new RoundResult(Kind.COMPLETED, UUID.randomUUID(), "FIRST_DRAGON_HUMAN_FINAL_HIT")));

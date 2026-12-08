@@ -46,12 +46,15 @@ public final class PlayerFeedback {
         boolean displaying = round.phase() == RoundPhase.SETTLING || round.phase() == RoundPhase.CELEBRATING;
         boolean completed = displaying && round.result().kind() == RoundResult.Kind.COMPLETED;
         boolean celebrating = round.phase() == RoundPhase.CELEBRATING && completed;
-        boolean recovery = round.phase() == RoundPhase.RECOVERY_REQUIRED || dev.hardrush.round.RoundRuntime.sessionState(server)
-                .filter(state -> state != RoundSession.State.OPEN).isPresent();
+        boolean faulted = dev.hardrush.round.RoundRuntime.sessionState(server).filter(state -> state != RoundSession.State.OPEN).isPresent();
+        // A quarantined round of an open session is voided by the server within seconds (RecoveryRuntime).
+        boolean voiding = !faulted && round.phase() == RoundPhase.RECOVERY_REQUIRED && dev.hardrush.HardRushProperties.recoveryAutoVoid();
+        boolean recovery = faulted || voiding;
         boolean paused = round.adminPaused();
         boolean visible = recovery || paused || rescue || displaying;
         String text;
-        if (recovery) text = "比赛已暂停 · 等待管理员处理";
+        if (voiding) text = "这一轮没法接着打 · 正在作废并准备下一轮";
+        else if (recovery) text = "比赛已暂停 · 等待管理员处理";
         else if (paused) text = "比赛已暂停 · 管理员暂停了比赛，计时已冻结";
         else if (rescue) text = (round.awaitingReconnect() ? "人类全部离线 · 等待重连或救场"
                 : rescueText(round))
