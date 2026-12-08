@@ -50,4 +50,10 @@ public final class ReplayCompatGameTest {
         if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
         dev.hardrush.revival.TotemTabReplayScenario.snapshotsKeepTheChargesTheViewerSees(test);
     }
+
+    @GameTest(maxTicks = 400)
+    public void snapshotsAreWrittenFromLoadedChunksOnly(GameTestHelper test) {
+        if (!Boolean.getBoolean(TestProperties.REPLAY_COMPAT)) { test.succeed(); return; }
+        ReplayCompatScenario.snapshotsAreWrittenFromLoadedChunksOnly(test);
+    }
 }
