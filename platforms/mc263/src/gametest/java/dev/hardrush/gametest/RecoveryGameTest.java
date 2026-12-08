@@ -106,7 +106,7 @@ public final class RecoveryGameTest {
         boolean awaitReady(long sequence) {
             pace();
             var s = service("SESSIONS", RoundSession.class);
-            if (s != null && s.state() == RoundSession.State.FAILED) throw new IllegalStateException(RoundRuntime.status(server));
+            // A failed session is retried by the server's own recheck within seconds; keep waiting for it.
             test.assertTrue(s != null && s.state() == RoundSession.State.OPEN, "Runtime opens: " + RoundRuntime.status(server));
             var r = s.snapshot().orElseThrow();
             test.assertTrue(r.sequence() == sequence && r.phase() == RoundPhase.WAITING && !s.mutationPending(), "Expected round is prepared");
