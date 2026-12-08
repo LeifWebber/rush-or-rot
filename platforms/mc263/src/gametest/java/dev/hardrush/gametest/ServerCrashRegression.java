@@ -307,7 +307,9 @@ public final class ServerCrashRegression implements ModInitializer {
                         require(history.size() == 1 && history.getFirst().roundId().equals(expected.roundId()), "the voided round owns exactly one history");
                         var result = expected.result() != null ? expected.result()
                                 : new dev.hardrush.core.round.RoundResult(dev.hardrush.core.round.RoundResult.Kind.ABORTED, null, dev.hardrush.core.round.RoundResult.UNRESUMABLE);
-                        require(history.getFirst().result().equals(result) && history.getFirst().timingUncertain(), "an earlier terminal is kept, otherwise the void is recorded");
+                        // A terminal committed before the crash keeps its own history, timing included.
+                        require(history.getFirst().result().equals(result) && (expected.result() != null || history.getFirst().timingUncertain()),
+                                "an earlier terminal is kept, otherwise the void is recorded with uncertain timing");
                         require(store.audits(null, 10, 0).getFirst().action().equals("AUTO_VOID_RECOVERY")
                                 && store.audits(null, 10, 0).getFirst().actor().equals(RoundSession.AUTOMATIC_ACTOR), "the server's own void is audited");
                         var latest = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
