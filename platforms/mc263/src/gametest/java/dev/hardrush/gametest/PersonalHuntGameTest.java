@@ -735,6 +735,8 @@ public final class PersonalHuntGameTest {
             test.assertValueEqual(server.getPlayerList().getPlayerCount(),4,"Offline fixture candidates never count as native connections");
         }
         void prepareFault() {
+            // The faulted round itself is inspected afterwards: keep it, as an owner who turned the automatic void off would.
+            System.setProperty(dev.hardrush.HardRushProperties.RECOVERY_AUTO_VOID,"false");
             if(!System.getProperty(TestProperties.PERSONAL_HUNT_FAULT,"adapter").equals("storage")) { ioTask=java.util.concurrent.CompletableFuture.completedFuture(null); return; }
             var database=server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve(dev.hardrush.storage.RoundStoragePaths.DATABASE);
             ioTask=java.util.concurrent.CompletableFuture.runAsync(() -> {

@@ -29,7 +29,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -68,22 +67,18 @@ public final class LobbyFoundationGameTest {
                 .thenExecute(() -> { scenario.beforeReconnect = scenario.aView.entities().getFirst().entityId(); f.a.disconnect(); })
                 .thenExecute(() -> test.assertTrue(scenario.router.projections().view(f.b.player).isPresent(), "A disconnect preserves B mapping"));
         f.a.login(sequence);
-        sequence.thenExecute(() -> { scenario.reconnected(); f.reply.set(null); f.session.adapterFailure("Foundation recovery fixture", new IllegalStateException("controlled fault")); })
-                .thenWaitUntil(() -> f.await(f.session.state() == RoundSession.State.FAILED
-                        && scenario.router.projections().view(f.a.player).isEmpty()
-                        && scenario.router.projections().view(f.b.player).isEmpty(), "Recovery isolation"))
-                .thenExecute(() -> {
-                    test.assertTrue(scenario.router.projections().view(f.a.player).isEmpty()
-                            && scenario.router.projections().view(f.b.player).isEmpty(), "Recovery removes both observer projections");
+        sequence.thenExecute(() -> {
+                    scenario.reconnected();
+                    f.session.adapterFailure("Foundation recovery fixture", new IllegalStateException("controlled fault"));
                     int rulesBefore = scenario.rulesOpened();
                     scenario.useBlock(f.a.player, scenario.rules, 77, InteractionHand.MAIN_HAND);
                     test.assertValueEqual(scenario.rulesOpened(), rulesBefore, "Unavailable session cannot open rules");
-                    f.session.recheckStorage("fixture", "第1轮恢复门槛验证", f.reply::set);
                 })
-                .thenWaitUntil(() -> f.await(f.reply.get() != null && f.reply.get().success(), "Storage recheck complete"))
-                // The recheck never resumes competition: the quarantined round it leaves is voided by the server itself.
+                // The server rechecks the storage and voids the faulted round on its own; competition never resumes.
                 .thenWaitUntil(() -> f.await(f.session.snapshot().orElseThrow().sequence() == 2
                         && f.session.snapshot().orElseThrow().phase() == RoundPhase.WAITING
+                        && scenario.router.projections().view(f.a.player).isEmpty()
+                        && scenario.router.projections().view(f.b.player).isEmpty()
                         && PlayerProfiles.canMoveInLobby(f.a.player) && PlayerProfiles.canMoveInLobby(f.b.player), "New round ready"))
                 .thenExecute(() -> {
                     var history = LobbyPlanFixtures.block(f.server, dev.hardrush.core.lobby.plan.LobbyFunction.HISTORY);
@@ -327,7 +322,6 @@ public final class LobbyFoundationGameTest {
         final GameTestHelper test;
         final MinecraftServer server;
         final AtomicLong clock = new AtomicLong(System.nanoTime());
-        final AtomicReference<RoundSession.Reply> reply = new AtomicReference<>();
         final Peer a, b;
         RoundSession session;
         int deskDialogs;

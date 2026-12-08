@@ -78,6 +78,7 @@ public final class RecoveryRuntime implements AutoCloseable {
     private boolean closed;
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("hardrush-recovery");
     private static final long VOID_RETRY_NANOS = TimeUnit.SECONDS.toNanos(5);
+    private static final long RECHECK_RETRY_NANOS = TimeUnit.SECONDS.toNanos(15);
     private boolean voiding;
     private long nextVoidAttempt = System.nanoTime();
     private String lastVoidFailure = "";
@@ -174,26 +175,42 @@ public final class RecoveryRuntime implements AutoCloseable {
     }
 
     /**
-     * A quarantined round never holds the server hostage: once no write is under way and nobody is restoring a
-     * checkpoint, the server voids it itself and the next round follows. Owners can still void or correct its history.
-     * A storage fault ({@link RoundSession.State#FAILED}) still waits for an owner: once their recheck brings the round
-     * back to quarantine, it is voided here too, unless they restore a checkpoint straight from the fault instead.
+     * A faulted round never holds the server hostage: once no write is under way and nobody is restoring a checkpoint,
+     * the server ends it itself and the next round follows; owners can still void or correct its history. A quarantined
+     * round is voided at once. A failed session first has its storage rechecked, as an owner's close-recovery does;
+     * while that recheck keeps failing (the disk is still broken) it is tried again every {@link #RECHECK_RETRY_NANOS}.
      */
     private void voidUnresumable() {
         if (stage != Stage.IDLE || voiding || !dev.hardrush.HardRushProperties.recoveryAutoVoid()
-                || !session.unresumableVoidable() || FullCheckpointRuntime.publishing(server)) return;
+                || FullCheckpointRuntime.publishing(server)) return;
+        boolean failed = session.state() == RoundSession.State.FAILED && session.canRetryRecovery();
+        if (!failed && !session.unresumableVoidable()) return;
         long now = System.nanoTime();
         if (now - nextVoidAttempt < 0) return;
-        nextVoidAttempt = now + VOID_RETRY_NANOS;
+        nextVoidAttempt = now + (failed ? RECHECK_RETRY_NANOS : VOID_RETRY_NANOS);
         voiding = true;
-        retire(session::voidUnresumable, result -> {
+        Consumer<RoundSession.Reply> done = result -> {
             voiding = false;
             if (result.success()) LOGGER.info("Voided an unresumable round on its own: {}", result.message());
             else if (!result.message().equals(lastVoidFailure)) {
-                LOGGER.warn("Automatic void of an unresumable round was refused: {}", result.message());
+                LOGGER.warn("Automatic void of a faulted round was refused: {}", result.message());
             }
             lastVoidFailure = result.success() ? "" : result.message();
+        };
+        if (!failed) { retire(session::voidUnresumable, done); return; }
+        session.recheckStorage(RoundSession.AUTOMATIC_ACTOR, "服务器自动核验存储，准备作废故障轮", result -> {
+            if (result.success()) retire(session::voidUnresumable, done); else done.accept(result);
         });
+    }
+
+    /**
+     * The server's own attempt to end a faulted round was refused last time and the session is still failed: its
+     * storage did not pass the recheck, so play waits for the next attempt or an owner.
+     */
+    public static boolean autoVoidStalled(MinecraftServer server) {
+        var service = SERVICES.get(server);
+        return service != null && dev.hardrush.HardRushProperties.recoveryAutoVoid() && !service.lastVoidFailure.isEmpty()
+                && service.session.state() == RoundSession.State.FAILED;
     }
 
     public static boolean busy(MinecraftServer server) {

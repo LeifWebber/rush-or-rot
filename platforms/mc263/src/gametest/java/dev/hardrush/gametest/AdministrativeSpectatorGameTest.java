@@ -159,8 +159,8 @@ public final class AdministrativeSpectatorGameTest {
         sequence.thenExecute(() -> f.session.adapterFailure("管理旁观隔离回归", new IllegalStateException("intentional fixture")))
                 .thenWaitUntil(() -> f.await(LobbyWorld.isLobby(f.b.player.level()) && f.b.player.gameMode() == GameType.ADVENTURE
                         && !PlayerProfiles.isAdministrativeSpectator(f.b.player), "A runtime failure revokes observation and evacuates the round"))
-                // No camera survives the failure: the former spectator is an ordinary camp body again, which may walk
-                // the camp while the session waits for an owner, and nothing else.
+                // No camera survives the failure: the former spectator is an ordinary camp body again, which walks the
+                // camp like everyone while the faulted round is voided, and nothing else.
                 .thenWaitUntil(() -> f.await(PlayerProfiles.canMoveInLobby(f.b.player), "The former spectator walks the camp like everyone"))
                 .thenExecute(() -> {
                     test.assertTrue(!PlayerProfiles.isAdministrativeSpectator(f.b.player) && !f.b.player.isSpectator()

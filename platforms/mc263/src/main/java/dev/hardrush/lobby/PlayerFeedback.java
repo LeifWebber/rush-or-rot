@@ -47,9 +47,11 @@ public final class PlayerFeedback {
         boolean completed = displaying && round.result().kind() == RoundResult.Kind.COMPLETED;
         boolean celebrating = round.phase() == RoundPhase.CELEBRATING && completed;
         boolean faulted = dev.hardrush.round.RoundRuntime.sessionState(server).filter(state -> state != RoundSession.State.OPEN).isPresent();
-        // A quarantined round of an open session is voided by the server within seconds (RecoveryRuntime).
-        boolean voiding = !faulted && round.phase() == RoundPhase.RECOVERY_REQUIRED && dev.hardrush.HardRushProperties.recoveryAutoVoid();
-        boolean recovery = faulted || voiding;
+        boolean recovery = faulted || round.phase() == RoundPhase.RECOVERY_REQUIRED;
+        // The server ends a faulted round within seconds (RecoveryRuntime), unless an owner is restoring a checkpoint or
+        // the storage keeps failing its recheck; only then does anybody actually wait for an owner.
+        boolean voiding = recovery && dev.hardrush.HardRushProperties.recoveryAutoVoid()
+                && !dev.hardrush.storage.RecoveryRuntime.busy(server) && !dev.hardrush.storage.RecoveryRuntime.autoVoidStalled(server);
         boolean paused = round.adminPaused();
         boolean visible = recovery || paused || rescue || displaying;
         String text;
