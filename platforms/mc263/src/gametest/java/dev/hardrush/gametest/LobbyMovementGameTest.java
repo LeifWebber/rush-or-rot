@@ -118,8 +118,12 @@ public final class LobbyMovementGameTest {
                     f.session.adapterFailure("大厅移动回归的故障隔离验证", new IllegalStateException("intentional test failure"));
                 })
                 .thenWaitUntil(() -> f.await(LobbyWorld.isLobby(f.a.player.level()) && PlayerProfiles.isLocked(f.a.player), "Failed round returns to the permanent lobby"))
+                // Waiting for an owner never pins anybody in place: the camp bodies walk on while the session has failed.
+                .thenWaitUntil(() -> f.await(PlayerProfiles.canMoveInLobby(f.a.player) && PlayerProfiles.canMoveInLobby(f.b.player),
+                        "Failed session keeps camp movement"))
                 .thenExecute(() -> {
-                    f.a.assertFrozen(); f.b.assertFrozen();
+                    test.assertValueEqual(f.session.state(), RoundSession.State.FAILED, "The session still waits for an owner");
+                    f.a.move(.2, 0, 60, 0, true); f.b.move(-.2, 0, 120, 0, true);
                     f.session.recheckStorage("fixture", "大厅回归核验", f.reply::set);
                 })
                 .thenWaitUntil(() -> f.await(f.reply.get() != null && f.reply.get().success(), "Storage recheck committed"))

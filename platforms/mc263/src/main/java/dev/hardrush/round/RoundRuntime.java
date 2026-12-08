@@ -863,7 +863,23 @@ public final class RoundRuntime {
                 && PlayerProfiles.verifiedLobbyBody(player);
     }
 
-    /** Movement is separate from competition admission: a healthy, verified lobby body may simulate. */
+    /**
+     * Walking around camp is separate from the competition: a verified lobby body keeps moving while the round is
+     * quarantined or the session has failed, as nothing it does there reaches the round (every facility that would
+     * checks the session itself). Only a recheck or a checkpoint restore, which replaces the bodies, holds them still.
+     */
+    public static boolean lobbyMovementAllowed(ServerPlayer player) {
+        var server = player.level().getServer();
+        var session = SESSIONS.get(server);
+        var profiles = PROFILES.get(server);
+        if (session == null || profiles == null || session.admissionReserved(player.getUUID())
+                || !profiles.manages(player) || !LobbyWorld.isLobby(player.level())
+                || session.snapshot().filter(round -> profiles.isReady(player.getUUID(), round)).isEmpty()) return false;
+        return session.state() == RoundSession.State.OPEN
+                || session.state() == RoundSession.State.FAILED && PlayerProfiles.verifiedLobbyBody(player);
+    }
+
+    /** The camp's competitive displays (courtyard models, vaults, the witch): a lobby body of a healthy, open round. */
     public static boolean lobbyActivityAllowed(ServerPlayer player) {
         var server = player.level().getServer();
         var session = SESSIONS.get(server);

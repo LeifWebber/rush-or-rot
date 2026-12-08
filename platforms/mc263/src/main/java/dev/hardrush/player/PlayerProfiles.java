@@ -151,7 +151,7 @@ public final class PlayerProfiles implements AutoCloseable {
                 && (!dev.hardrush.participation.ParticipationControl.disabled(player.level().getServer(), player.getUUID()) || entry.exclusionInitialized)
                 && !entry.deathHeld && !entry.awaitingRespawn && !entry.deathScreenPermit
                 && player.isAlive() && player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE
-                && dev.hardrush.round.RoundRuntime.lobbyActivityAllowed(player);
+                && dev.hardrush.round.RoundRuntime.lobbyMovementAllowed(player);
     }
 
     /** A verified, safe lobby body may read rules even while the competition is quarantined. */
