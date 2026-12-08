@@ -15,18 +15,16 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.LevelResource;
 
 /** Opt-in real runtime repair and release; closed-world recovery is injected, not a process crash claim. */
 public final class RecoveryGameTest {
     @GameTest(maxTicks = 60000)
-    public void failedStorageRepairsIntoQuarantineAndRetiresLoadedAndAlreadyClosedWorlds(GameTestHelper test) {
+    public void failedStorageRepairsIntoAnAutomaticVoidAndRetiresLoadedAndAlreadyClosedWorlds(GameTestHelper test) {
         if (!Boolean.getBoolean(TestProperties.RECOVERY)) { test.succeed(); return; }
         var f = new Fixture(test);
         test.startSequence()
@@ -36,8 +34,6 @@ public final class RecoveryGameTest {
                 f.first = f.service("WORLDS", RoundWorldBundle.class);
                 f.old = f.round();
                 f.oldLevels = List.of(f.first.level(Level.OVERWORLD), f.first.level(Level.NETHER), f.first.level(Level.END));
-                f.marker = f.first.spawn().offset(2, 1, 2);
-                f.first.level(Level.OVERWORLD).setBlockAndUpdate(f.marker, Blocks.GOLD_BLOCK.defaultBlockState());
                 f.task = f.sql("CREATE TRIGGER fault_refuse_audit BEFORE INSERT ON admin_audits BEGIN SELECT RAISE(ABORT,'Injected recovery storage failure'); END");
             })
             .thenWaitUntil(() -> f.awaitIo())
@@ -46,57 +42,48 @@ public final class RecoveryGameTest {
             .thenExecute(() -> {
                 test.assertValueEqual(f.session.state(), RoundSession.State.FAILED, "Write failure freezes the real runtime");
                 test.assertTrue(f.first.ready(), "Storage failure retains the three actual worlds");
-                f.reply.set(null); f.session.recheckStorage("fixture", "故障尚未修复", f.reply::set);
             })
-            .thenWaitUntil(() -> f.awaitReply(false))
+            // The server rechecks the storage on its own; the audit refusal still in place fails that recheck.
+            .thenWaitUntil(() -> f.awaitStalled())
             .thenExecute(() -> {
-                test.assertValueEqual(f.session.state(), RoundSession.State.FAILED, "Unrepaired audit failure remains frozen");
+                test.assertValueEqual(f.round().roundId(), f.old.roundId(), "An unrepaired storage never retires the round");
                 f.task = f.sql("DROP TRIGGER fault_refuse_audit");
             })
             .thenWaitUntil(() -> f.awaitIo())
-            .thenExecute(() -> { f.reply.set(null); f.session.recheckStorage("fixture", "存储已修复", f.reply::set); })
-            .thenWaitUntil(() -> f.awaitReply(true))
-            .thenExecute(() -> {
-                test.assertValueEqual(f.round().phase(), RoundPhase.RECOVERY_REQUIRED, "Repair does not resume competition");
-                test.assertValueEqual(f.round().roundId(), f.old.roundId(), "Repair retains the original round");
-                test.assertTrue(f.session.competitionLocked(), "All native competition gates remain closed");
-                test.assertValueEqual(f.first.level(Level.OVERWORLD).getBlockState(f.marker).getBlock(), Blocks.GOLD_BLOCK, "Repair retains actual terrain");
-                f.reply.set(null); f.session.closeRecovery("fixture", "核对后结束恢复轮", f.reply::set);
-            })
-            .thenWaitUntil(() -> f.awaitReply(true))
+            // The next automatic recheck passes and the quarantined round it leaves is voided at once.
             .thenWaitUntil(() -> f.awaitReady(2))
             .thenExecute(() -> {
                 f.assertReleased(f.first, f.oldLevels, f.old.roundId());
                 f.second = f.service("WORLDS", RoundWorldBundle.class);
                 f.closed = f.round();
                 f.closedLevels = List.of(f.second.level(Level.OVERWORLD), f.second.level(Level.NETHER), f.second.level(Level.END));
-                f.session.adapterFailure("模拟上一进程已关闭世界", new IllegalStateException("closed-world recovery fixture"));
-                f.reply.set(null); f.session.recheckStorage("fixture", "核验第二轮原数据库", f.reply::set);
+                f.task = f.sql("CREATE TRIGGER fault_refuse_audit BEFORE INSERT ON admin_audits BEGIN SELECT RAISE(ABORT,'Injected recovery storage failure'); END");
             })
-            .thenWaitUntil(() -> f.awaitReply(true))
-            .thenExecute(() -> {
-                f.task = f.second.saveAndClose().toCompletableFuture();
-            })
+            .thenWaitUntil(() -> f.awaitIo())
+            .thenExecute(() -> f.session.adapterFailure("模拟上一进程已关闭世界", new IllegalStateException("closed-world recovery fixture")))
+            // Held failed by the refused recheck while the worlds close, as a previous process would have left them.
+            .thenWaitUntil(() -> f.awaitStalled())
+            .thenExecute(() -> f.task = f.second.saveAndClose().toCompletableFuture())
             .thenWaitUntil(() -> { f.second.tick(); f.awaitIo(); })
             .thenExecute(() -> {
                 // Model the previous process's closed worlds without pretending this is a forced JVM exit.
                 f.removeWorldService();
-                f.reply.set(null); f.session.closeRecovery("fixture", "核验上一进程已关闭世界", f.reply::set);
+                f.task = f.sql("DROP TRIGGER fault_refuse_audit");
             })
-            .thenWaitUntil(() -> {
-                f.assertUnloaded(f.closedLevels);
-                f.awaitReply(true);
-            })
+            .thenWaitUntil(() -> { f.assertUnloaded(f.closedLevels); f.awaitIo(); })
             .thenWaitUntil(() -> { f.assertUnloaded(f.closedLevels); f.awaitReady(3); })
             .thenExecute(() -> {
                 f.assertReleased(f.second, f.closedLevels, f.closed.roundId());
                 f.task = CompletableFuture.runAsync(() -> {
                     try (var store = new SqliteRoundStore(f.database, "test")) {
                         var audits = store.audits(null, 10, 0);
-                        test.assertValueEqual(audits.size(), 4, "Only two successful repairs and two recovery decisions are audited");
+                        test.assertValueEqual(audits.stream().map(a -> a.action()).toList(),
+                                List.of("AUTO_VOID_RECOVERY", "RECHECK_STORAGE", "AUTO_VOID_RECOVERY", "RECHECK_STORAGE"),
+                                "Only the server's two successful rechecks and two voids are audited");
                         test.assertValueEqual(store.history(10, 0).size(), 2, "Each retired round owns exactly one aborted history");
                         for (var row : store.history(10, 0)) {
-                            test.assertValueEqual(row.result().kind(), RoundResult.Kind.ABORTED, "Unfinished rounds never become completed results");
+                            test.assertValueEqual(row.result(), new RoundResult(RoundResult.Kind.ABORTED, null, RoundResult.UNRESUMABLE),
+                                    "Unfinished rounds are voided by the server, never completed");
                             test.assertTrue(row.timingUncertain(), "Retired unfinished rounds remain uncertain");
                         }
                     } catch (Exception error) { throw new java.util.concurrent.CompletionException(error); }
@@ -110,7 +97,7 @@ public final class RecoveryGameTest {
         final GameTestHelper test; final MinecraftServer server; final Path root, database;
         final AtomicReference<RoundSession.Reply> reply = new AtomicReference<>();
         RoundSession session; RoundWorldBundle first, second; RoundSnapshot old, closed;
-        List<ServerLevel> oldLevels, closedLevels; BlockPos marker; CompletableFuture<?> task;
+        List<ServerLevel> oldLevels, closedLevels; CompletableFuture<?> task;
         Fixture(GameTestHelper test) {
             this.test = test; server = test.getLevel().getServer();
             root = server.getWorldPath(LevelResource.ROOT); database = root.resolve(dev.hardrush.storage.RoundStoragePaths.DATABASE);
@@ -119,7 +106,7 @@ public final class RecoveryGameTest {
         boolean awaitReady(long sequence) {
             pace();
             var s = service("SESSIONS", RoundSession.class);
-            if (s != null && s.state() == RoundSession.State.FAILED) throw new IllegalStateException(RoundRuntime.status(server));
+            // A failed session is retried by the server's own recheck within seconds; keep waiting for it.
             test.assertTrue(s != null && s.state() == RoundSession.State.OPEN, "Runtime opens: " + RoundRuntime.status(server));
             var r = s.snapshot().orElseThrow();
             test.assertTrue(r.sequence() == sequence && r.phase() == RoundPhase.WAITING && !s.mutationPending(), "Expected round is prepared");
@@ -128,6 +115,11 @@ public final class RecoveryGameTest {
         boolean awaitReply(boolean success) {
             pace(); test.assertTrue(reply.get() != null, "IO reply completed");
             if (reply.get().success() != success) throw new IllegalStateException("Unexpected recovery result: " + reply.get().message());
+            return true;
+        }
+        boolean awaitStalled() {
+            pace(); test.assertTrue(session.state() == RoundSession.State.FAILED && dev.hardrush.storage.RecoveryRuntime.autoVoidStalled(server),
+                    "The automatic storage recheck was refused: " + RoundRuntime.status(server));
             return true;
         }
         boolean awaitIo() {

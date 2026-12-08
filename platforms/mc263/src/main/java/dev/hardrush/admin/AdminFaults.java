@@ -54,12 +54,15 @@ public final class AdminFaults {
             return Optional.of(new Fault(Kind.CHECKING, "正在重新核验比赛数据，请稍候。", ""));
         }
         if (state == RoundSession.State.FAILED) {
-            return Optional.of(new Fault(Kind.FROZEN,
-                    "比赛已冻结：服务器在保存比赛数据或处理世界、玩家档案时出错，所有人已回到营地。", problem));
+            return Optional.of(new Fault(Kind.FROZEN, dev.hardrush.HardRushProperties.recoveryAutoVoid()
+                    ? "比赛已冻结：服务器在保存比赛数据或处理世界、玩家档案时出错，所有人已回到营地。服务器会自动核验存储并作废这一轮，核验不通过时每 15 秒重试。"
+                    : "比赛已冻结：服务器在保存比赛数据或处理世界、玩家档案时出错，所有人已回到营地。", problem));
         }
         if (state == RoundSession.State.OPEN && round != null && round.phase() == RoundPhase.RECOVERY_REQUIRED) {
             return Optional.of(new Fault(Kind.QUARANTINED,
-                    "比赛已暂停：服务器上次没有正常关闭，这一轮没法自动接着打，所有人留在营地。",
+                    dev.hardrush.HardRushProperties.recoveryAutoVoid()
+                            ? "服务器上次没有正常关闭，这一轮没法自动接着打，正在自动作废并准备下一轮。"
+                            : "比赛已暂停：服务器上次没有正常关闭，这一轮没法自动接着打，所有人留在营地。",
                     startupNote.isBlank() ? problem : startupNote));
         }
         if (worldFailure.isPresent()) {

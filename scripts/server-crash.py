@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SIGKILL a headless dedicated server at a real SQLite boundary; recover in two fresh JVMs."""
+"""SIGKILL a headless dedicated server at a real SQLite boundary; recover in two fresh JVMs, then void in a third."""
 
 from pathlib import Path
 import argparse
@@ -164,12 +164,16 @@ def profile_marker(directory, pid, boundary):
 
 
 def launch(spec, directory, scenario, boundary, operation, attempt, timeout):
-    label = 'write' if operation == 'write' else f'recover-{attempt}'
-    properties = ('-Dhardrush.test.restart.', '-Dhardrush.round.initialMode=', '-Dhardrush.storage.fullCheckpointIntervalSeconds=', '-Dhardrush.test.crash.', '-Dhardrush.test.profileCrash.', '-agentlib:jdwp=')
+    label = {'write': 'write', 'void': 'void'}.get(operation, f'recover-{attempt}')
+    properties = ('-Dhardrush.test.restart.', '-Dhardrush.round.initialMode=', '-Dhardrush.storage.fullCheckpointIntervalSeconds=', '-Dhardrush.test.crash.', '-Dhardrush.test.profileCrash.', '-agentlib:jdwp=',
+                  '-Dhardrush.recovery.autoVoid=')
     args = [arg for arg in spec['jvmArgs'] if not arg.startswith(properties)]
     args += [f'-Dhardrush.test.restart.phase=RUNNING', f'-Dhardrush.test.restart.operation={operation}',
              f'-Dhardrush.test.restart.directory={directory}', '-Dhardrush.round.initialMode=hardcore',
              '-Dhardrush.storage.fullCheckpointIntervalSeconds=0']
+    # The quarantine itself is under test until the last JVM, which runs the production default and voids the round.
+    if operation != 'void':
+        args += ['-Dhardrush.recovery.autoVoid=false']
     if scenario == 'PROFILE':
         args += [f'-Dhardrush.test.profileCrash.boundary={boundary}']
         if operation == 'write':
@@ -181,7 +185,7 @@ def launch(spec, directory, scenario, boundary, operation, attempt, timeout):
     evidence = {'status': 'RUNNING', 'operation': operation, 'scenario': scenario, 'boundary': boundary,
                 'command': command, 'log': f'{label}.log'}
     evidence_path = directory / f'{label}-evidence.json'
-    marker_path = directory / ('kill-ready.json' if operation == 'write' else 'recover-result.json')
+    marker_path = directory / ('kill-ready.json' if operation == 'write' else f'{operation}-result.json')
     if marker_path.exists() or marker_path.is_symlink():
         raise RuntimeError('Refusing stale fixture marker before launching a JVM')
     started = time.monotonic()
@@ -289,7 +293,10 @@ def main():
                         raise RuntimeError('Recovery changed durable events, records or the original terminal')
                     if retained(directory) != inventory:
                         raise RuntimeError('Quarantine changed or deleted retained worlds/profile evidence')
-                if len(set(pids)) != 3:
+                if scenario != 'PROFILE':
+                    # Last, as it leaves the quarantine for good: the production default voids the round on its own.
+                    pids.append(launch(spec, directory, scenario, boundary, 'void', 0, args.timeout)['pid'])
+                if len(set(pids)) != len(pids):
                     raise RuntimeError('Every recovery requires a different JVM PID')
                 summary['scenarios'].append({'scenario': scenario, 'boundary': boundary, 'status': 'PASS',
                                              'pids': pids, 'retainedFileCount': len(inventory)})

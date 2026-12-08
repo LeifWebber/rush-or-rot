@@ -19,6 +19,14 @@ public final class HardRushProperties {
     public static String minimumFreeBytes() { return System.getProperty(STORAGE_MINIMUM_FREE_BYTES); }
 
     /**
+     * Whether a round that cannot be resumed after a fault is voided by the server at once, so play goes on with the
+     * next round; on unless set to false, which keeps it quarantined for an owner's {@code /hardrush admin recovery}
+     * or {@code close-recovery}, as the crash regressions need to inspect it.
+     */
+    public static final String RECOVERY_AUTO_VOID = "hardrush.recovery.autoVoid";
+    public static boolean recoveryAutoVoid() { return Boolean.parseBoolean(System.getProperty(RECOVERY_AUTO_VOID, "true")); }
+
+    /**
      * Whether ServerReplay footage shows each player disguised as a monster with their name above its head; on unless
      * set to false. Never affects what a client is shown in the game itself.
      */

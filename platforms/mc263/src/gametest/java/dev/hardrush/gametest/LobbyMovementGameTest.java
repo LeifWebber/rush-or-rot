@@ -15,7 +15,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -115,19 +114,24 @@ public final class LobbyMovementGameTest {
                         test.assertTrue(peer.player.getAbilities().mayBuild, "Competition restores survival building");
                     }
                     f.a.player.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 3));
-                    f.session.adapterFailure("大厅移动回归的故障隔离验证", new IllegalStateException("intentional test failure"));
+                    // A storage that keeps refusing audits fails the server's own recheck, so the session stays failed.
+                    f.io = f.sql("CREATE TRIGGER lobby_refuse_audit BEFORE INSERT ON admin_audits BEGIN SELECT RAISE(ABORT,'Injected storage failure'); END");
                 })
+                .thenWaitUntil(() -> f.await(f.io.isDone(), "Storage fault installed"))
+                .thenExecute(() -> { f.io.join(); f.session.adapterFailure("大厅移动回归的故障隔离验证", new IllegalStateException("intentional test failure")); })
                 .thenWaitUntil(() -> f.await(LobbyWorld.isLobby(f.a.player.level()) && PlayerProfiles.isLocked(f.a.player), "Failed round returns to the permanent lobby"))
+                // Waiting for an owner never pins anybody in place: the camp bodies walk on while the storage stays broken.
+                .thenWaitUntil(() -> f.await(dev.hardrush.storage.RecoveryRuntime.autoVoidStalled(f.server)
+                        && PlayerProfiles.canMoveInLobby(f.a.player) && PlayerProfiles.canMoveInLobby(f.b.player),
+                        "Failed session keeps camp movement while the automatic recheck is refused"))
                 .thenExecute(() -> {
-                    f.a.assertFrozen(); f.b.assertFrozen();
-                    f.session.recheckStorage("fixture", "大厅回归核验", f.reply::set);
+                    test.assertValueEqual(f.session.state(), RoundSession.State.FAILED, "The session still waits for a working storage");
+                    f.a.move(.2, 0, 60, 0, true); f.b.move(-.2, 0, 120, 0, true);
+                    f.io = f.sql("DROP TRIGGER lobby_refuse_audit");
                 })
-                .thenWaitUntil(() -> f.await(f.reply.get() != null && f.reply.get().success(), "Storage recheck committed"))
-                .thenExecute(() -> {
-                    test.assertValueEqual(RoundRuntime.snapshot(f.server).orElseThrow().phase(), RoundPhase.RECOVERY_REQUIRED, "Recheck keeps recovery isolation");
-                    f.a.assertFrozen(); f.b.assertFrozen(); f.reply.set(null);
-                    f.session.closeRecovery("fixture", "大厅回归结束恢复轮", f.reply::set);
-                })
+                .thenWaitUntil(() -> f.await(f.io.isDone(), "Storage repaired"))
+                .thenExecute(() -> f.io.join())
+                // The next automatic recheck passes and the round it leaves is voided on its own.
                 .thenWaitUntil(() -> f.await(RoundRuntime.snapshot(f.server).orElseThrow().sequence() == 2
                         && RoundRuntime.snapshot(f.server).orElseThrow().phase() == RoundPhase.WAITING
                         && PlayerProfiles.canMoveInLobby(f.a.player) && PlayerProfiles.canMoveInLobby(f.b.player), "Rotation returns verified peers to the same lobby"))
@@ -138,8 +142,15 @@ public final class LobbyMovementGameTest {
     private static final class Fixture {
         final GameTestHelper test;
         final MinecraftServer server;
+        java.util.concurrent.CompletableFuture<?> io;
+        java.util.concurrent.CompletableFuture<Void> sql(String statement) {
+            var database = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve(dev.hardrush.storage.RoundStoragePaths.DATABASE);
+            return java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try (var connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + database); var sql = connection.createStatement()) { sql.execute(statement); }
+                catch (java.sql.SQLException error) { throw new java.util.concurrent.CompletionException(error); }
+            });
+        }
         final AtomicLong clock = new AtomicLong(System.nanoTime());
-        final AtomicReference<RoundSession.Reply> reply = new AtomicReference<>();
         final Peer a, b;
         RoundSession session;
         PlayerProfiles profiles;

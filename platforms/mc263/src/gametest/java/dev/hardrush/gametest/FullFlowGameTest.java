@@ -551,6 +551,8 @@ public final class FullFlowGameTest {
             catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
         }
         void revivalFault(){
+            // The faulted round itself is inspected below: keep it, as an owner who turned the automatic void off would.
+            System.setProperty(dev.hardrush.HardRushProperties.RECOVERY_AUTO_VOID,"false");
             var db=f.server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve(dev.hardrush.storage.RoundStoragePaths.DATABASE);
             io=java.util.concurrent.CompletableFuture.runAsync(()->{
                 try(var connection=java.sql.DriverManager.getConnection("jdbc:sqlite:"+db);var sql=connection.createStatement()){

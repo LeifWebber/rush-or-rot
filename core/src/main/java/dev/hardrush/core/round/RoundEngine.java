@@ -1437,11 +1437,23 @@ public final class RoundEngine {
 
     /** Retire an uncertain round without replaying any life, entitlement or native effect. */
     public RoundTransition proposeCloseRecovery(UUID eventId, String reason) {
+        return closeRecovery(eventId, AdminText.reason(reason));
+    }
+
+    /**
+     * {@link #proposeCloseRecovery} by the server itself, the moment a faulted round turns out unresumable: an unsettled
+     * round ends as {@link RoundResult#UNRESUMABLE}, a settled one keeps its result. Either way the history stays open
+     * to the usual void and correction afterwards.
+     */
+    public RoundTransition proposeVoidUnresumable(UUID eventId) {
+        return closeRecovery(eventId, RoundResult.UNRESUMABLE);
+    }
+
+    private RoundTransition closeRecovery(UUID eventId, String reason) {
         RoundSnapshot before = capture();
         requirePhase(before, RoundPhase.RECOVERY_REQUIRED);
-        String checkedReason = AdminText.reason(reason);
         RoundResult result = before.result() == null
-                ? new RoundResult(RoundResult.Kind.ABORTED, null, checkedReason) : before.result();
+                ? new RoundResult(RoundResult.Kind.ABORTED, null, reason) : before.result();
         return proposal(eventId, "RECOVERY_CLOSE", before, RoundPhase.ROTATING, 0,
                 withoutTrophies(before.participants()), result, false, true);
     }

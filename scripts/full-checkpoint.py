@@ -21,8 +21,11 @@ spec.loader.exec_module(RESTART)
 
 def launch(specification, directory, operation):
     arguments = [value for value in specification['jvmArgs']
-                 if not value.startswith(('-Dhardrush.test.restart.', '-Dhardrush.test.fullCheckpoint', '-Dhardrush.storage.fullCheckpointIntervalSeconds='))]
+                 if not value.startswith(('-Dhardrush.test.restart.', '-Dhardrush.test.fullCheckpoint', '-Dhardrush.storage.fullCheckpointIntervalSeconds=',
+                                          '-Dhardrush.recovery.autoVoid='))]
+    # The owner's recovery commands are under test here: a quarantined round must wait for them, not void itself.
     arguments += ['-Dhardrush.test.fullCheckpoint=true', '-Dhardrush.storage.fullCheckpointIntervalSeconds=3600',
+                  '-Dhardrush.recovery.autoVoid=false',
                   '-Dhardrush.test.restart.phase=RUNNING', f'-Dhardrush.test.restart.operation={operation}',
                   f'-Dhardrush.test.restart.directory={directory}']
     command = [specification['java'], *arguments, '-cp', os.pathsep.join(specification['classpath']),

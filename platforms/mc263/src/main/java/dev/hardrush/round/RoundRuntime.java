@@ -684,7 +684,9 @@ public final class RoundRuntime {
         String headline = aborted ? "本轮已中止" : "挑战失败";
         dev.hardrush.notice.Notices.broadcast(server, dev.hardrush.notice.Notices.key(headline) + "：" + reason + "。所有人回到营地，稍后开始新一轮");
         for (var player : server.getPlayerList().getPlayers()) dev.hardrush.notice.Notices.title(player, headline, aborted ? "" : reason);
-        if (aborted) dev.hardrush.notice.Notices.operators(server, "中止原因：" + result.reason());
+        if (aborted) dev.hardrush.notice.Notices.operators(server, result.reason().equals(dev.hardrush.core.round.RoundResult.UNRESUMABLE)
+                ? "这一轮在故障后无法自动续局，服务器已自动作废；需要改判时可修正或作废这条历史记录"
+                : "中止原因：" + result.reason());
     }
 
     /** Titles for the celebration are sent by {@link CelebrationRuntime} once everybody stands at the pool. */
@@ -861,7 +863,23 @@ public final class RoundRuntime {
                 && PlayerProfiles.verifiedLobbyBody(player);
     }
 
-    /** Movement is separate from competition admission: a healthy, verified lobby body may simulate. */
+    /**
+     * Walking around camp is separate from the competition: a verified lobby body keeps moving while the round is
+     * quarantined or the session has failed, as nothing it does there reaches the round (every facility that would
+     * checks the session itself). Only a recheck or a checkpoint restore, which replaces the bodies, holds them still.
+     */
+    public static boolean lobbyMovementAllowed(ServerPlayer player) {
+        var server = player.level().getServer();
+        var session = SESSIONS.get(server);
+        var profiles = PROFILES.get(server);
+        if (session == null || profiles == null || session.admissionReserved(player.getUUID())
+                || !profiles.manages(player) || !LobbyWorld.isLobby(player.level())
+                || session.snapshot().filter(round -> profiles.isReady(player.getUUID(), round)).isEmpty()) return false;
+        return session.state() == RoundSession.State.OPEN
+                || session.state() == RoundSession.State.FAILED && PlayerProfiles.verifiedLobbyBody(player);
+    }
+
+    /** The camp's competitive displays (courtyard models, vaults, the witch): a lobby body of a healthy, open round. */
     public static boolean lobbyActivityAllowed(ServerPlayer player) {
         var server = player.level().getServer();
         var session = SESSIONS.get(server);
