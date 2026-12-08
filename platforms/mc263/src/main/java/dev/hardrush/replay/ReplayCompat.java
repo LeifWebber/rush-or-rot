@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import net.casual.arcade.events.GlobalEventHandler;
 import net.casual.arcade.events.phase.BuiltInEventPhases;
 import net.casual.arcade.events.threading.ThreadingTarget;
@@ -26,6 +27,7 @@ import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -85,6 +87,41 @@ public final class ReplayCompat {
         } catch (RuntimeException | LinkageError failure) {
             failed("录像写入的数据包", failure);
             return packet;
+        }
+    }
+
+    /**
+     * The chunks a player recorder's snapshot is written from: only those loaded right now. Arcade walks the server's
+     * whole view distance around the filmed player (some 400 chunks at 10) and asks the chunk source for each, on the
+     * server thread: one that is not loaded it has loaded, and one a ticket already reaches it waits for, until it has
+     * been generated. A snapshot opens every chunk of a Flashback replay: every five minutes, and on the tick after each
+     * dimension change, when the player's own tickets have just asked for everything around it and none of it is there
+     * yet. Entering a round world (the opening, a late join, an altar revival, which lands in terrain nobody has seen)
+     * so froze the server until the whole view distance had been generated: 7 to 9 seconds on the daily test server,
+     * with every client held on its loading screen and whatever the arrival shows (titles, the totem) held back with it.
+     *
+     * <p>Nothing the filmed player's client sees is lost: a chunk that is not loaded has not been sent to it either,
+     * and reaches the footage through the connection once it is, like every other live packet. Farther out than the
+     * client's own render distance the server loads chunks all the same, and a snapshot still carries those; one still
+     * being generated when a snapshot is taken is only in the next.
+     *
+     * <p>A chunk that is not loaded is left out altogether. Arcade would first look for it in its writer's cache of
+     * chunks the footage has seen, but it reads that cache here, on the server thread, while the writer's own thread
+     * adds every chunk it writes to it: the map is not made for that and at times fails with an
+     * {@link ArrayIndexOutOfBoundsException}, in the middle of the server's tick. Leaving the chunk out never reads it.
+     *
+     * <p>Off the server thread {@code send} is returned as it is: the chunk source answers only there. Never throws.
+     */
+    public static Consumer<ChunkPos> loadedChunksOnly(ReplayPlayerRecorder recorder, Consumer<ChunkPos> send) {
+        try {
+            if (!recorder.getServer().isSameThread()) return send;
+            var chunks = recorder.getLevel().getChunkSource();
+            return pos -> {
+                if (chunks.getChunkNow(pos.x(), pos.z()) != null) send.accept(pos);
+            };
+        } catch (RuntimeException | LinkageError failure) {
+            failed("录像快照的区块范围", failure);
+            return send;
         }
     }
 

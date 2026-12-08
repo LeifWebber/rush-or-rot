@@ -17,12 +17,22 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
+import net.casual.arcade.events.GlobalEventHandler;
+import net.casual.arcade.events.phase.BuiltInEventPhases;
+import net.casual.arcade.events.threading.ThreadingTarget;
+import net.casual.arcade.replay.events.player.ReplayPlayerRecorderSnapshotEvent;
 import net.casual.arcade.replay.io.ReplayFormat;
 import net.casual.arcade.replay.recorder.ReplayRecorder;
 import net.casual.arcade.replay.recorder.player.ReplayPlayerRecorders;
@@ -31,19 +41,27 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
+import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 
 /**
  * The replayCompat suite's scenarios, which touch Arcade Replay: loaded only by {@code ReplayCompatGameTest} when the
  * suite runs with the locked ServerReplay beside HardRush.
  */
 public final class ReplayCompatScenario {
+    /** Snapshots Arcade reported for the recorders a test put here; see {@link #watchSnapshots}. */
+    private static final Map<ReplayRecorder, AtomicInteger> SNAPSHOT_COUNTS = new ConcurrentHashMap<>();
+    private static final AtomicBoolean SNAPSHOTS_WATCHED = new AtomicBoolean();
+
     private ReplayCompatScenario() {}
 
     /**
@@ -331,6 +349,68 @@ public final class ReplayCompatScenario {
     private record Marker(String description, int colour) {}
 
     /**
+     * A snapshot is written from the chunks loaded around the filmed player when it is taken, and never waits for one:
+     * Arcade asks the chunk source for every chunk of the server's view distance, on the server thread, and a snapshot
+     * follows every dimension change, when the player's tickets have just asked for all of them and none is there yet.
+     * Entering a round world froze the server that way until the whole view distance had been generated.
+     */
+    public static void snapshotsAreWrittenFromLoadedChunksOnly(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        test.assertTrue(ReplayMixinPlugin.active(), "The compatibility layer is active beside the locked ServerReplay");
+        var filmed = TestClient.mockPlayer(test);
+        var nether = server.getLevel(Level.NETHER);
+        // Terrain nobody has been to: nothing of it exists, and no other test comes near.
+        var landing = new ChunkPos(2500, -2500);
+        var inView = new ArrayList<ChunkPos>();
+        ChunkTrackingView.of(landing, server.getPlayerList().getViewDistance()).forEach(inView::add);
+        Path directory = server.getServerDirectory().resolve("replay-compat").resolve(UUID.randomUUID().toString());
+        var recorder = ReplayPlayerRecorders.create(filmed, directory, ReplayFormat.Flashback, SimpleRecorderSettings.Companion.getDEFAULT());
+        var written = RecordedPackets.watch(recorder);
+        var snapshots = new AtomicInteger();
+        SNAPSHOT_COUNTS.put(recorder, snapshots);
+        watchSnapshots();
+        var removed = new AtomicBoolean();
+        TestTeardown.atEnd(test, () -> {
+            RecordedPackets.forget(recorder);
+            SNAPSHOT_COUNTS.remove(recorder);
+            if (!recorder.getStopped()) recorder.stop(false).whenComplete((length, failure) -> delete(directory, removed));
+        });
+        test.startSequence()
+                .thenExecute(() -> {
+                    test.assertTrue(recorder.start(ReplayRecorder.StartingMode.Start), "The recorder starts with its first snapshot");
+                    test.assertValueEqual(snapshots.get(), 1, "Snapshots taken by starting");
+                    var home = filmed.chunkPosition();
+                    test.assertTrue(chunks(written).anyMatch(chunk -> chunk.x() == home.x() && chunk.z() == home.z()),
+                            "A snapshot carries the loaded chunk its player stands in");
+                })
+                // The writer learns which dimension it films in on its first tick; only then can it see a change.
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    written.clear();
+                    test.assertTrue(filmed.teleportTo(nether, landing.getMiddleBlockX() + .5, 80, landing.getMiddleBlockZ() + .5,
+                            Set.of(), 0, 0, true), "The filmed player changes dimension");
+                    // Still within the tick of the arrival: no chunk around the landing can have been loaded yet.
+                    var walked = new ArrayList<ChunkPos>();
+                    recorder.forEachChunk(walked::add);
+                    test.assertTrue(walked.stream().allMatch(pos -> nether.getChunkSource().getChunkNow(pos.x(), pos.z()) != null),
+                            "The chunks a snapshot is written from are loaded");
+                    test.assertTrue(walked.size() < inView.size(), "Of the " + inView.size()
+                            + " chunks in view at the landing, a snapshot taken on arrival walks only those loaded, not " + walked.size());
+                })
+                .thenWaitUntil(() -> test.assertValueEqual(snapshots.get(), 2, "Snapshots taken once the dimension has changed"))
+                .thenExecute(() -> {
+                    // One tick after the arrival; generating the whole view distance takes hundreds of times longer.
+                    long carried = chunks(written).filter(chunk -> inView.contains(new ChunkPos(chunk.x(), chunk.z()))).count();
+                    test.assertTrue(carried < inView.size(),
+                            "The snapshot after a dimension change did not wait for all " + inView.size() + " chunks in view, yet it carries " + carried);
+                    RecordedPackets.forget(recorder);
+                    recorder.stop(false).whenComplete((length, failure) -> delete(directory, removed));
+                })
+                .thenWaitUntil(() -> test.assertTrue(removed.get(), "The stopped recording is removed"))
+                .thenSucceed();
+    }
+
+    /**
      * The markers the Flashback metadata below {@code directory} holds, by tick, are {@code expected} in order, each with a place.
      * Throws (and so is retried by a wait) until the metadata is written with them.
      */
@@ -425,6 +505,21 @@ public final class ReplayCompatScenario {
         test.assertFalse(spawns.isEmpty(), "The disguised player is written into " + where);
         for (var spawn : spawns) test.assertValueEqual(spawn.getType(), EntityTypes.CREEPER,
                 "The disguised player is written into " + where + " as the creeper the filmed player sees");
+    }
+
+    /** Counts the snapshots Arcade reports for the recorders in {@link #SNAPSHOT_COUNTS}. Registered once: its listeners cannot be removed. */
+    private static void watchSnapshots() {
+        if (!SNAPSHOTS_WATCHED.compareAndSet(false, true)) return;
+        GlobalEventHandler.Server.register(ReplayPlayerRecorderSnapshotEvent.class, 0, BuiltInEventPhases.DEFAULT,
+                ThreadingTarget.UseCurrentThread, event -> {
+                    var count = SNAPSHOT_COUNTS.get(event.getRecorder());
+                    if (count != null) count.incrementAndGet();
+                });
+    }
+
+    private static Stream<ClientboundLevelChunkWithLightPacket> chunks(List<Packet<?>> packets) {
+        return packets.stream().filter(packet -> packet instanceof ClientboundLevelChunkWithLightPacket)
+                .map(packet -> (ClientboundLevelChunkWithLightPacket) packet);
     }
 
     private static void delete(Path directory, AtomicBoolean removed) {
