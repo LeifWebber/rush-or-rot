@@ -1,10 +1,11 @@
 # HardRush 第三方组件
 
-HardRush 自身代码采用 [MIT License](LICENSE)。本文件记录本项目使用的第三方组件，这些组件保留各自的授权条件。
+HardRush 自身代码版权归 LeifWebber 所有，以 [GNU LGPL v3（仅限第 3 版）](LICENSE)授权；LGPL 引用的 [GNU GPL v3](licenses/GPL-3.0.txt) 随附在仓库和模组 JAR 中。“HardRush”名称和标识的使用方式见[品牌声明](TRADEMARK.md)。本文件记录本项目使用的第三方组件，这些组件保留各自的授权条件。
 
 | 组件 | 版本 | 使用方式 | 上游与许可证 |
 | --- | --- | --- | --- |
 | Fantasy | `0.8.4+26.3` | 未修改的上游 JAR，嵌入模组 JAR 的 `META-INF/jars/` | [固定版本源代码](https://github.com/NucleoidMC/fantasy/tree/v0.8.4%2B26.3)，[LGPL v3](licenses/Fantasy-LGPL-3.0.txt)及其引用的 [GPL v3](licenses/GPL-3.0.txt) |
+| fabric-permissions-api | `0.7.2` | 未修改的上游 JAR，嵌入模组 JAR 的 `META-INF/jars/` | [固定版本源代码](https://github.com/lucko/fabric-permissions-api/tree/v0.7.2)，[MIT](licenses/fabric-permissions-api-MIT.txt) |
 | Gradle Wrapper | `9.6.0` | 仓库内启动脚本、Wrapper JAR；按校验值下载构建工具 | [Gradle 源代码](https://github.com/gradle/gradle/tree/v9.6.0)，[Apache 2.0](licenses/Gradle-Apache-2.0.txt) |
 | Fabric Loader | `0.19.5` | 服务端外部依赖 | [源代码／Apache 2.0](https://github.com/FabricMC/fabric-loader) |
 | Fabric API | `0.162.0+26.3` | 服务端外部依赖 | [源代码／Apache 2.0](https://github.com/FabricMC/fabric) |
