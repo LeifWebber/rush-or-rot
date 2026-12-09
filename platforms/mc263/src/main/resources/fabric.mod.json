@@ -3,7 +3,7 @@
   "id": "hardrush",
   "version": "${version}",
   "name": "HardRush",
-  "license": "MIT",
+  "license": "LGPL-3.0-only",
   "description": "Server-only race rounds, command-free camp, monster hunts and revival.",
   "environment": "server",
   "entrypoints": {

@@ -1,6 +1,6 @@
 # HardRush 第三方组件
 
-HardRush 自身代码采用 [MIT License](LICENSE)。本文件记录本项目使用的第三方组件，这些组件保留各自的授权条件。
+HardRush 自身代码版权归 LeifWebber 所有，以 [GNU LGPL v3（仅限第 3 版）](LICENSE)授权；LGPL 引用的 [GNU GPL v3](licenses/GPL-3.0.txt) 随附在仓库和模组 JAR 中。“HardRush”名称和标识的使用方式见[品牌声明](TRADEMARK.md)。本文件记录本项目使用的第三方组件，这些组件保留各自的授权条件。
 
 | 组件 | 版本 | 使用方式 | 上游与许可证 |
 | --- | --- | --- | --- |
