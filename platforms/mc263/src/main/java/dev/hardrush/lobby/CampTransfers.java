@@ -93,7 +93,10 @@ public final class CampTransfers {
         return transfers == null ? List.of() : transfers.pendingDrops.getOrDefault(player.getUUID(), List.of());
     }
 
-    /** Only native Q / Ctrl+Q over a coin, coin bag or head slot escapes the isolated camp inventory lock. */
+    /**
+     * Native Q / Ctrl+Q over a coin, coin bag or head slot escapes the isolated camp inventory lock; the only other way
+     * through is arranging one's own inventory ({@link CampKit#arranges}), which never throws.
+     */
     public static boolean throwsFromInventory(ServerPlayer player, ServerboundContainerClickPacket packet) {
         var menu = player.inventoryMenu;
         return player.containerMenu == menu && packet.containerInput() == ContainerInput.THROW

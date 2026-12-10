@@ -15,10 +15,13 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
+import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -48,9 +51,12 @@ public final class CampKit {
     private static final Map<MinecraftServer, CampAccess> INSTANCES = new IdentityHashMap<>();
     /** Players watching a vault animation; their new gear appears when it flies into the backpack. */
     private static final Set<UUID> HELD = new HashSet<>();
-    /** Players whose newly put-on vault piece is being committed as the worn one; their arrangement stays meanwhile. */
+    /** Players whose vault piece just put on or taken off is being committed; their arrangement stays meanwhile. */
     private static final Set<UUID> WEARING = new HashSet<>();
-    /** What the projection last wore on each body: only a different piece in that slot is the player's own choice. */
+    /**
+     * What the projection last wore on each body in the camp: only a different piece in that slot, or none, is the
+     * player's own choice. Forgotten whenever the body leaves the camp's projection.
+     */
     private static final Map<ServerPlayer, Map<EquipmentSlot, String>> PROJECTED_WORN = new WeakHashMap<>();
 
     private CampKit() {}
@@ -174,6 +180,7 @@ public final class CampKit {
             if (HELD.contains(player.getUUID())) continue;
             var p = r == null ? null : r.participants().get(player.getUUID());
             boolean shown = p != null && access.eligible(player);
+            if (!shown) PROJECTED_WORN.remove(player);
             var wants = shown ? desired(player, r.rules(), p) : List.<Want>of();
             if (!shown || !wear(access, player, r, p, wants)) converge(player, wants, shown ? trophies(player, p) : List.of());
         }
@@ -194,8 +201,9 @@ public final class CampKit {
 
     /**
      * Native equipping (a right click, a drag or a shift click onto the armour slot) of another piece the role can
-     * wear there makes that piece the worn one in the wallet, instead of the projection taking it off again. True while
-     * a choice waits to commit: converging then would undo it.
+     * wear there makes that piece the worn one in the wallet, instead of the projection taking it off again; taking the
+     * worn piece off into the backpack or onto the cursor leaves that slot bare. True while a choice waits to commit:
+     * converging then would undo it.
      */
     private static boolean wear(CampAccess access, ServerPlayer player, dev.hardrush.core.round.RoundSnapshot r, Participant p,
                                 List<Want> wants) {
@@ -203,21 +211,38 @@ public final class CampKit {
         var projected = PROJECTED_WORN.get(player);
         if (projected == null) return false;
         for (var want : wants) {
-            if (want.fits == null || want.slot == want.fits || !want.key.equals(tag(player.getItemBySlot(want.fits)))) continue;
+            if (want.fits == null) continue;
+            var on = player.getItemBySlot(want.fits);
             // A newer vault piece replaces the one the projection itself put on; that one is no choice.
-            if (want.key.equals(projected.get(want.fits))) continue;
+            boolean putOn = want.slot == null && want.key.equals(tag(on)) && !want.key.equals(projected.get(want.fits));
+            boolean takenOff = want.slot != null && takenOff(player, want, projected);
+            if (!putOn && !takenOff) continue;
             if (access.busy(p.id()) || access.session().mutationPending()) return true;
             WEARING.add(player.getUUID());
             int serial = Integer.parseInt(want.key.substring(GEAR.length()));
-            access.session().requestGearWorn(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), serial, reply -> {
+            access.session().requestGearWorn(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), serial, putOn, reply -> {
                 WEARING.remove(player.getUUID());
-                // Another write got in first: the piece stays on and the next tick asks again.
+                // Another write got in first: the arrangement stays and the next tick asks again.
                 if (!reply.success() && reply.refusal() == dev.hardrush.core.round.Refusal.BUSY) return;
-                if (!reply.success()) Notices.hint(player, dev.hardrush.notice.Replies.text(reply, "没能换上这件装备"));
+                if (!reply.success()) Notices.hint(player, dev.hardrush.notice.Replies.text(reply, putOn ? "没能换上这件装备" : "没能脱下这件装备"));
                 refresh(player);
             });
             return true;
         }
+        return false;
+    }
+
+    /**
+     * The worn piece the projection put on is gone from its slot and the player holds it elsewhere: taken off. The
+     * winners' honour elytra takes the chest slot on its own and keeps the worn chest piece in the backpack, so a bare
+     * chest there is only the elytra on its way back.
+     */
+    private static boolean takenOff(ServerPlayer player, Want want, Map<EquipmentSlot, String> projected) {
+        if (!player.getItemBySlot(want.slot).isEmpty() || !want.key.equals(projected.get(want.slot))) return false;
+        if (want.slot == EquipmentSlot.CHEST && CampHonours.wearsElytra(player)) return false;
+        if (want.key.equals(tag(player.containerMenu.getCarried()))) return true;
+        var inventory = player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize(); i++) if (want.key.equals(tag(inventory.getItem(i)))) return true;
         return false;
     }
 
@@ -230,6 +255,35 @@ public final class CampKit {
         if (!key.startsWith(GEAR)) return false;
         var projected = PROJECTED_WORN.get(player);
         return WEARING.contains(player.getUUID()) || projected == null || !key.equals(projected.get(slot));
+    }
+
+    /**
+     * A camp monster arranges its own inventory despite the camp's inventory lock: the armour, backpack, hotbar and
+     * off-hand slots, so it can put on the vault piece it wants the way it would anywhere else. Everything there is
+     * projected or tracked on its own and converges back to the record, so no arrangement keeps anything it should not.
+     * Never the crafting grid, whose recipes (repairs among them) would turn projections into real items, and never a
+     * throw: that is {@link CampTransfers}' to judge.
+     */
+    public static boolean arranges(ServerPlayer player, ServerboundContainerClickPacket packet) {
+        var access = INSTANCES.get(player.level().getServer());
+        var menu = player.inventoryMenu;
+        if (access == null || player.containerMenu != menu || packet.containerId() != menu.containerId
+                || HELD.contains(player.getUUID()) || !access.eligible(player)) return false;
+        var input = packet.containerInput();
+        if (input == ContainerInput.THROW || input == ContainerInput.CLONE) return false;
+        int slot = packet.slotNum();
+        // A drag starts and ends with control packets outside any slot; each slot it covers comes on its own.
+        if (input == ContainerInput.QUICK_CRAFT && slot < 0) return true;
+        return slot >= InventoryMenu.ARMOR_SLOT_START && slot <= InventoryMenu.SHIELD_SLOT;
+    }
+
+    /**
+     * A camp monster closes the inventory it may arrange natively, so a stack still on the cursor goes back into the
+     * backpack; the camp's lock otherwise ignores the close of a sealed body.
+     */
+    public static boolean closesInventory(ServerPlayer player) {
+        var access = INSTANCES.get(player.level().getServer());
+        return access != null && player.containerMenu == player.inventoryMenu && access.eligible(player);
     }
 
     /** Immediately re-project after a purchase or vault opening, even with the shop menu open. */
@@ -282,13 +336,15 @@ public final class CampKit {
                             : "以 " + Notices.key(roles(offer.roles())) + " 出击时才会带上",
                             List.of("已购 ×" + Notices.key(entry.getValue()) + " · 出击结束时用剩的作废，返回营地则随身暂存"))));
         }
-        // Each slot shows the newest wearable piece on the body, the one last put on; the rest wait in the backpack.
+        // Each slot shows the piece the monster put on, if any; the rest wait in the backpack.
         for (var piece : MonsterVaultGear.arrange(player.level().registryAccess(), wallet.gear(), p.monsterRole())) {
             var fits = piece.usable() && piece.armor() ? piece.slot() : null;
             String key = GEAR + piece.source().serial();
-            String verb = piece.armor() ? "穿上" : "带上";
-            wants.add(new Want(key, tagged(piece.stack(), key, piece.usable() ? "下次出击时" + verb + "，只用一次"
-                    : "以 " + Notices.key(roles(piece.source().roles())) + " 出击时才会" + verb, List.of()), piece.worn() ? fits : null, fits));
+            // The text never depends on whether it is worn: the projection keeps a stack by its key and count alone.
+            String usage = !piece.usable() ? "以 " + Notices.key(roles(piece.source().roles())) + " 出击时才会带上"
+                    : !piece.armor() ? "下次出击时带上，只用一次" : "营地里穿上，下次出击就穿着它";
+            wants.add(new Want(key, tagged(piece.stack(), key, usage, fits != null ? List.of("脱下就不穿，也会带进背包 · 只用一次")
+                    : List.of()), piece.worn() ? fits : null, fits));
         }
         return wants;
     }
