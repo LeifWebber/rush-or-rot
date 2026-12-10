@@ -14,7 +14,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import net.minecraft.gametest.framework.GameTestSequence;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import net.minecraft.network.HashedStack;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
+import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
+import net.minecraft.network.protocol.game.ServerboundContainerClosePacket;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -63,6 +68,82 @@ final class CampGearFixtures {
                             "A world helmet is not worn in the camp, and the client is corrected");
                     player.setItemInHand(InteractionHand.MAIN_HAND, stick);
                 });
+        swapInInventory(sequence, f, m);
+    }
+
+    /**
+     * The same choice made in the open inventory, as a player arranges it: the worn helmet comes off onto the cursor and
+     * stays off until another goes on, by clicks or by shift clicks; one put away with nothing in its place goes back on
+     * when the inventory closes. Ends with the iron helmet worn again.
+     */
+    private static void swapInInventory(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
+        sequence.thenExecute(() -> {
+            var player = m.current();
+            click(player, HEAD_SLOT, ContainerInput.PICKUP);
+            CampKit.tick(f.server);
+            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).isEmpty() && player.containerMenu.getCarried().is(Items.IRON_HELMET),
+                    "The worn helmet comes off onto the cursor: head=" + player.getItemBySlot(EquipmentSlot.HEAD)
+                            + ", cursor=" + player.containerMenu.getCarried() + ", sealed=" + dev.hardrush.player.PlayerProfiles.sealed(player));
+            // The crafting grid stays locked: its recipes would make real items of projections.
+            click(player, CRAFT_SLOT, ContainerInput.PICKUP);
+            f.test.assertTrue(player.inventoryMenu.getSlot(CRAFT_SLOT).getItem().isEmpty() && player.containerMenu.getCarried().is(Items.IRON_HELMET),
+                    "Nothing goes into the crafting grid in the camp");
+            click(player, menuSlot(player.getInventory().getFreeSlot()), ContainerInput.PICKUP);
+            CampKit.tick(f.server);
+            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).isEmpty() && player.containerMenu.getCarried().isEmpty(),
+                    "Put away in the backpack, it stays off while the inventory is open");
+            player.connection.handleContainerClose(new ServerboundContainerClosePacket(player.inventoryMenu.containerId));
+            CampKit.tick(f.server);
+            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET), "With nothing in its place, it goes back on at closing");
+
+            click(player, HEAD_SLOT, ContainerInput.PICKUP);
+            click(player, menuSlot(find(player, Items.GOLDEN_HELMET)), ContainerInput.PICKUP);
+            CampKit.tick(f.server);
+            click(player, HEAD_SLOT, ContainerInput.PICKUP);
+            CampKit.tick(f.server);
+            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET) && player.containerMenu.getCarried().isEmpty()
+                    && find(player, Items.IRON_HELMET) >= 0, "Clicks swap the golden helmet on and leave the iron one in the backpack");
+        }).thenWaitUntil(() -> f.await(!f.session.mutationPending() && newestHelmet(f, m).is(Items.GOLDEN_HELMET),
+                "The helmet put on by clicks is committed as the worn one"))
+                .thenExecute(() -> {
+                    var player = m.current();
+                    CampKit.tick(f.server);
+                    f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET), "The clicked choice stays on");
+                    click(player, HEAD_SLOT, ContainerInput.QUICK_MOVE);
+                    CampKit.tick(f.server);
+                    f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).isEmpty(), "A shift click takes the worn helmet off");
+                    click(player, menuSlot(find(player, Items.IRON_HELMET)), ContainerInput.QUICK_MOVE);
+                    CampKit.tick(f.server);
+                    f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET), "A shift click puts the other one on");
+                })
+                .thenWaitUntil(() -> f.await(!f.session.mutationPending() && newestHelmet(f, m).is(Items.IRON_HELMET),
+                        "The helmet put on by a shift click is committed as the worn one"))
+                .thenExecute(() -> {
+                    var player = m.current();
+                    player.connection.handleContainerClose(new ServerboundContainerClosePacket(player.inventoryMenu.containerId));
+                    CampKit.tick(f.server);
+                    f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET)
+                            && find(player, Items.GOLDEN_HELMET) >= 0, "Closing keeps the choice");
+                });
+    }
+
+    private static final int CRAFT_SLOT = 1, HEAD_SLOT = 5;
+
+    private static void click(ServerPlayer player, int slot, ContainerInput input) {
+        var menu = player.inventoryMenu;
+        player.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(), (short) slot, (byte) 0,
+                input, new Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
+    }
+
+    /** The inventory menu's slot showing backpack index {@code index}: the hotbar comes last in the menu. */
+    private static int menuSlot(int index) {
+        if (index < 0) throw new IllegalStateException("No such backpack slot");
+        return index < 9 ? 36 + index : index;
+    }
+
+    private static int find(ServerPlayer player, Item item) {
+        for (int i = 0; i < 36; i++) if (player.getInventory().getItem(i).is(item)) return i;
+        return -1;
     }
 
     /** Right after the first deployment: the sortie wears the camp's choice and can still swap natively. */

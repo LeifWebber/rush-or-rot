@@ -15,10 +15,13 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
+import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -52,6 +55,11 @@ public final class CampKit {
     private static final Set<UUID> WEARING = new HashSet<>();
     /** What the projection last wore on each body: only a different piece in that slot is the player's own choice. */
     private static final Map<ServerPlayer, Map<EquipmentSlot, String>> PROJECTED_WORN = new WeakHashMap<>();
+    /**
+     * Bodies whose own inventory is open: from their first click in it until the client closes it. A worn vault piece
+     * taken off meanwhile leaves its slot empty for the piece put on next, instead of going straight back on.
+     */
+    private static final Set<ServerPlayer> ARRANGING = Collections.newSetFromMap(new WeakHashMap<>());
 
     private CampKit() {}
 
@@ -174,6 +182,7 @@ public final class CampKit {
             if (HELD.contains(player.getUUID())) continue;
             var p = r == null ? null : r.participants().get(player.getUUID());
             boolean shown = p != null && access.eligible(player);
+            if (!shown) ARRANGING.remove(player);
             var wants = shown ? desired(player, r.rules(), p) : List.<Want>of();
             if (!shown || !wear(access, player, r, p, wants)) converge(player, wants, shown ? trophies(player, p) : List.of());
         }
@@ -231,6 +240,45 @@ public final class CampKit {
         var projected = PROJECTED_WORN.get(player);
         return WEARING.contains(player.getUUID()) || projected == null || !key.equals(projected.get(slot));
     }
+
+    /**
+     * A camp monster arranges its own inventory despite the camp's inventory lock: the armour, backpack, hotbar and
+     * off-hand slots, so it can put on the vault piece it wants the way it would anywhere else. Everything there is
+     * projected or tracked on its own and converges back to the record, so no arrangement keeps anything it should not.
+     * Never the crafting grid, whose recipes (repairs among them) would turn projections into real items, and never a
+     * throw: that is {@link CampTransfers}' to judge.
+     */
+    public static boolean arranges(ServerPlayer player, ServerboundContainerClickPacket packet) {
+        var access = INSTANCES.get(player.level().getServer());
+        var menu = player.inventoryMenu;
+        if (access == null || player.containerMenu != menu || packet.containerId() != menu.containerId
+                || HELD.contains(player.getUUID()) || !access.eligible(player)) return false;
+        var input = packet.containerInput();
+        if (input == ContainerInput.THROW || input == ContainerInput.CLONE) return false;
+        int slot = packet.slotNum();
+        // A drag starts and ends with control packets outside any slot; each slot it covers comes on its own.
+        if (input == ContainerInput.QUICK_CRAFT && slot < 0) return true;
+        return slot >= InventoryMenu.ARMOR_SLOT_START && slot <= InventoryMenu.SHIELD_SLOT;
+    }
+
+    /**
+     * A click the server handled. The native client says nothing when its own inventory opens, so the first click in it
+     * stands for that; the menu it acted on decides.
+     */
+    public static void clicked(ServerPlayer player) {
+        if (player.containerMenu == player.inventoryMenu) ARRANGING.add(player);
+    }
+
+    /**
+     * The client closes the inventory it has been arranging: natively, so the cursor's stack goes back into the
+     * backpack. The camp's lock otherwise ignores the close of a sealed body.
+     */
+    public static boolean closesArranged(ServerPlayer player) {
+        return ARRANGING.contains(player) && player.containerMenu == player.inventoryMenu;
+    }
+
+    /** The client closed whatever it had open; a worn slot still empty is filled again on the next tick. */
+    public static void closed(ServerPlayer player) { ARRANGING.remove(player); }
 
     /** Immediately re-project after a purchase or vault opening, even with the shop menu open. */
     public static void refresh(ServerPlayer player) {
@@ -321,22 +369,38 @@ public final class CampKit {
         for (int i = 0; i < craft.getContainerSize(); i++) extra |= count(present, craft.getItem(i), coinTemplates);
         extra |= count(present, player.containerMenu.getCarried(), coinTemplates);
         var expected = new HashMap<String, Integer>();
-        boolean matches = !extra;
+        boolean matches = !extra, rewore = false;
         for (var want : wants) {
             expected.put(want.key, want.stack.getCount());
+            if (want.slot == null) continue;
+            var on = player.getItemBySlot(want.slot);
             // A winner's honour elytra stands in for the worn chest piece, which then waits in the backpack.
-            if (want.slot != null && !want.key.equals(tag(player.getItemBySlot(want.slot)))
-                    && !CampHonours.isElytra(player.getItemBySlot(want.slot))) matches = false;
+            if (want.key.equals(tag(on)) || CampHonours.isElytra(on)) continue;
+            // Taken off in the open inventory: the slot waits for whichever piece goes on next (see wear).
+            if (on.isEmpty() && ARRANGING.contains(player)) continue;
+            if (on.isEmpty() && rewear(player, want)) { rewore = true; continue; }
+            matches = false;
         }
+        if (rewore) Notices.hint(player, "营地里这一格总会穿着一件宝库装备 · 把另一件放上去即可更换");
         var worn = new EnumMap<EquipmentSlot, String>(EquipmentSlot.class);
         for (var want : wants) if (want.slot != null) worn.put(want.slot, want.key);
         PROJECTED_WORN.put(player, worn);
-        if (matches && expected.equals(present)) return;
+        if (matches && expected.equals(present)) {
+            if (rewore) player.inventoryMenu.broadcastChanges();
+            return;
+        }
+        // Slots the player took off in the open inventory stay empty; the ones the rebuild empties itself are filled.
+        var takenOff = EnumSet.noneOf(EquipmentSlot.class);
+        if (ARRANGING.contains(player)) for (var want : wants) {
+            if (want.slot != null && player.getItemBySlot(want.slot).isEmpty()) takenOff.add(want.slot);
+        }
         for (int i = 0; i < inventory.getContainerSize(); i++) if (isKit(inventory.getItem(i))) inventory.setItem(i, ItemStack.EMPTY);
         for (int i = 0; i < craft.getContainerSize(); i++) if (isKit(craft.getItem(i))) craft.setItem(i, ItemStack.EMPTY);
         if (isKit(player.containerMenu.getCarried())) player.containerMenu.setCarried(ItemStack.EMPTY);
         for (var want : wants) {
-            if (want.slot != null && player.getItemBySlot(want.slot).isEmpty()) { player.setItemSlot(want.slot, want.stack.copy()); continue; }
+            if (want.slot != null && player.getItemBySlot(want.slot).isEmpty() && !takenOff.contains(want.slot)) {
+                player.setItemSlot(want.slot, want.stack.copy()); continue;
+            }
             var stack = want.stack.copy();
             while (!stack.isEmpty()) {
                 var part = stack.split(Math.min(stack.getCount(), stack.getMaxStackSize()));
@@ -346,6 +410,22 @@ public final class CampKit {
             }
         }
         player.inventoryMenu.broadcastChanges();
+    }
+
+    /**
+     * Puts the worn piece left in the backpack back into its empty slot, moving nothing else; false if it is not there
+     * as one whole stack, which then takes a rebuild.
+     */
+    private static boolean rewear(ServerPlayer player, Want want) {
+        var items = player.getInventory().getNonEquipmentItems();
+        for (int i = 0; i < items.size(); i++) {
+            var stack = items.get(i);
+            if (!isKit(stack) || !want.key.equals(tag(stack)) || stack.getCount() != want.stack.getCount()) continue;
+            items.set(i, ItemStack.EMPTY);
+            player.setItemSlot(want.slot, stack);
+            return true;
+        }
+        return false;
     }
 
     /** Returns true for a projected stack that no longer belongs to the current projection format. */
