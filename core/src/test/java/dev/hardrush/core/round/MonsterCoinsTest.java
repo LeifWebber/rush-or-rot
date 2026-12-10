@@ -139,26 +139,32 @@ class MonsterCoinsTest {
         assertEquals(3, creeper.nextPrice(RULES, ShopOffer.TRIAL_KEY));
     }
 
-    @Test void wearingAPieceMakesItTheNewestOfItsSlotAndSurvivesDeploymentAndCancellation() {
+    @Test void openedArmourIsUnwornUntilPutOnAndTakingItOffLeavesTheSlotBare() {
         var wallet = chosen(200)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE), "iron")
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE), "gold");
-        var worn = wallet.wearGear(0);
-        assertEquals(3, worn.nextGearSerial());
-        assertEquals(List.of("gold", "iron"), worn.gear().stream().map(MonsterWallet.GearPiece::item).toList());
-        assertEquals(2, worn.gear().get(1).serial(), "the chosen piece is now the newest helmet");
-        assertEquals(wallet.gear().get(0).paid(), worn.gear().get(1).paid(), "its price still counts as investment");
-        var deployed = worn.deploy(RULES, MonsterRole.ZOMBIE);
-        var newest = deployed.activeGear().stream().max(java.util.Comparator.comparingInt(MonsterWallet.GearPiece::serial)).orElseThrow();
-        assertEquals("iron", newest.item());
-        var cancelled = deployed.cancelDeploy(RULES);
-        assertEquals("iron", cancelled.gear().get(cancelled.gear().size() - 1).item());
-        assertThrows(IllegalStateException.class, () -> wallet.wearGear(9));
+        assertTrue(wallet.gear().stream().noneMatch(MonsterWallet.GearPiece::worn), "nothing is put on for the monster");
+        var iron = wallet.wearGear(0, true);
+        assertEquals(List.of(true, false), worn(iron.gear()));
+        assertEquals(wallet.nextGearSerial(), iron.nextGearSerial(), "wearing keeps every serial");
+        var gold = iron.wearGear(1, true);
+        assertEquals(List.of(false, true), worn(gold.gear()), "putting one on takes the other of its slot off");
+        var deployed = gold.deploy(RULES, MonsterRole.ZOMBIE);
+        assertEquals(List.of(false, true), worn(deployed.activeGear()));
+        assertEquals(worn(gold.gear()), worn(deployed.cancelDeploy(RULES).gear()), "a cancelled deployment keeps the choice");
+        var bare = gold.wearGear(1, false);
+        assertEquals(List.of(false, false), worn(bare.gear()), "a piece taken off leaves the slot bare");
+        assertEquals(List.of(false, false), worn(bare.deploy(RULES, MonsterRole.ZOMBIE).activeGear()));
+        assertThrows(IllegalStateException.class, () -> wallet.wearGear(9, true));
         var sword = chosen(10).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.MAINHAND, Set.of(MonsterRole.ZOMBIE), "sword");
-        assertThrows(IllegalArgumentException.class, () -> sword.wearGear(0));
+        assertThrows(IllegalArgumentException.class, () -> sword.wearGear(0, true));
+    }
+
+    private static List<Boolean> worn(List<MonsterWallet.GearPiece> gear) {
+        return gear.stream().map(MonsterWallet.GearPiece::worn).toList();
     }
 
     @Test void deploymentFreezesTheKitRefundsUnopenedKeysAndCancellationRestoresIt() {

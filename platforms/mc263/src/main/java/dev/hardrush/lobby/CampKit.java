@@ -51,15 +51,13 @@ public final class CampKit {
     private static final Map<MinecraftServer, CampAccess> INSTANCES = new IdentityHashMap<>();
     /** Players watching a vault animation; their new gear appears when it flies into the backpack. */
     private static final Set<UUID> HELD = new HashSet<>();
-    /** Players whose newly put-on vault piece is being committed as the worn one; their arrangement stays meanwhile. */
+    /** Players whose vault piece just put on or taken off is being committed; their arrangement stays meanwhile. */
     private static final Set<UUID> WEARING = new HashSet<>();
-    /** What the projection last wore on each body: only a different piece in that slot is the player's own choice. */
-    private static final Map<ServerPlayer, Map<EquipmentSlot, String>> PROJECTED_WORN = new WeakHashMap<>();
     /**
-     * Bodies whose own inventory is open: from their first click in it until the client closes it. A worn vault piece
-     * taken off meanwhile leaves its slot empty for the piece put on next, instead of going straight back on.
+     * What the projection last wore on each body in the camp: only a different piece in that slot, or none, is the
+     * player's own choice. Forgotten whenever the body leaves the camp's projection.
      */
-    private static final Set<ServerPlayer> ARRANGING = Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Map<ServerPlayer, Map<EquipmentSlot, String>> PROJECTED_WORN = new WeakHashMap<>();
 
     private CampKit() {}
 
@@ -182,7 +180,7 @@ public final class CampKit {
             if (HELD.contains(player.getUUID())) continue;
             var p = r == null ? null : r.participants().get(player.getUUID());
             boolean shown = p != null && access.eligible(player);
-            if (!shown) ARRANGING.remove(player);
+            if (!shown) PROJECTED_WORN.remove(player);
             var wants = shown ? desired(player, r.rules(), p) : List.<Want>of();
             if (!shown || !wear(access, player, r, p, wants)) converge(player, wants, shown ? trophies(player, p) : List.of());
         }
@@ -203,8 +201,9 @@ public final class CampKit {
 
     /**
      * Native equipping (a right click, a drag or a shift click onto the armour slot) of another piece the role can
-     * wear there makes that piece the worn one in the wallet, instead of the projection taking it off again. True while
-     * a choice waits to commit: converging then would undo it.
+     * wear there makes that piece the worn one in the wallet, instead of the projection taking it off again; taking the
+     * worn piece off into the backpack or onto the cursor leaves that slot bare. True while a choice waits to commit:
+     * converging then would undo it.
      */
     private static boolean wear(CampAccess access, ServerPlayer player, dev.hardrush.core.round.RoundSnapshot r, Participant p,
                                 List<Want> wants) {
@@ -212,21 +211,38 @@ public final class CampKit {
         var projected = PROJECTED_WORN.get(player);
         if (projected == null) return false;
         for (var want : wants) {
-            if (want.fits == null || want.slot == want.fits || !want.key.equals(tag(player.getItemBySlot(want.fits)))) continue;
+            if (want.fits == null) continue;
+            var on = player.getItemBySlot(want.fits);
             // A newer vault piece replaces the one the projection itself put on; that one is no choice.
-            if (want.key.equals(projected.get(want.fits))) continue;
+            boolean putOn = want.slot == null && want.key.equals(tag(on)) && !want.key.equals(projected.get(want.fits));
+            boolean takenOff = want.slot != null && takenOff(player, want, projected);
+            if (!putOn && !takenOff) continue;
             if (access.busy(p.id()) || access.session().mutationPending()) return true;
             WEARING.add(player.getUUID());
             int serial = Integer.parseInt(want.key.substring(GEAR.length()));
-            access.session().requestGearWorn(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), serial, reply -> {
+            access.session().requestGearWorn(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), serial, putOn, reply -> {
                 WEARING.remove(player.getUUID());
-                // Another write got in first: the piece stays on and the next tick asks again.
+                // Another write got in first: the arrangement stays and the next tick asks again.
                 if (!reply.success() && reply.refusal() == dev.hardrush.core.round.Refusal.BUSY) return;
-                if (!reply.success()) Notices.hint(player, dev.hardrush.notice.Replies.text(reply, "没能换上这件装备"));
+                if (!reply.success()) Notices.hint(player, dev.hardrush.notice.Replies.text(reply, putOn ? "没能换上这件装备" : "没能脱下这件装备"));
                 refresh(player);
             });
             return true;
         }
+        return false;
+    }
+
+    /**
+     * The worn piece the projection put on is gone from its slot and the player holds it elsewhere: taken off. The
+     * winners' honour elytra takes the chest slot on its own and keeps the worn chest piece in the backpack, so a bare
+     * chest there is only the elytra on its way back.
+     */
+    private static boolean takenOff(ServerPlayer player, Want want, Map<EquipmentSlot, String> projected) {
+        if (!player.getItemBySlot(want.slot).isEmpty() || !want.key.equals(projected.get(want.slot))) return false;
+        if (want.slot == EquipmentSlot.CHEST && CampHonours.wearsElytra(player)) return false;
+        if (want.key.equals(tag(player.containerMenu.getCarried()))) return true;
+        var inventory = player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize(); i++) if (want.key.equals(tag(inventory.getItem(i)))) return true;
         return false;
     }
 
@@ -262,23 +278,13 @@ public final class CampKit {
     }
 
     /**
-     * A click the server handled. The native client says nothing when its own inventory opens, so the first click in it
-     * stands for that; the menu it acted on decides.
+     * A camp monster closes the inventory it may arrange natively, so a stack still on the cursor goes back into the
+     * backpack; the camp's lock otherwise ignores the close of a sealed body.
      */
-    public static void clicked(ServerPlayer player) {
-        if (player.containerMenu == player.inventoryMenu) ARRANGING.add(player);
+    public static boolean closesInventory(ServerPlayer player) {
+        var access = INSTANCES.get(player.level().getServer());
+        return access != null && player.containerMenu == player.inventoryMenu && access.eligible(player);
     }
-
-    /**
-     * The client closes the inventory it has been arranging: natively, so the cursor's stack goes back into the
-     * backpack. The camp's lock otherwise ignores the close of a sealed body.
-     */
-    public static boolean closesArranged(ServerPlayer player) {
-        return ARRANGING.contains(player) && player.containerMenu == player.inventoryMenu;
-    }
-
-    /** The client closed whatever it had open; a worn slot still empty is filled again on the next tick. */
-    public static void closed(ServerPlayer player) { ARRANGING.remove(player); }
 
     /** Immediately re-project after a purchase or vault opening, even with the shop menu open. */
     public static void refresh(ServerPlayer player) {
@@ -330,13 +336,15 @@ public final class CampKit {
                             : "以 " + Notices.key(roles(offer.roles())) + " 出击时才会带上",
                             List.of("已购 ×" + Notices.key(entry.getValue()) + " · 出击结束时用剩的作废，返回营地则随身暂存"))));
         }
-        // Each slot shows the newest wearable piece on the body, the one last put on; the rest wait in the backpack.
+        // Each slot shows the piece the monster put on, if any; the rest wait in the backpack.
         for (var piece : MonsterVaultGear.arrange(player.level().registryAccess(), wallet.gear(), p.monsterRole())) {
             var fits = piece.usable() && piece.armor() ? piece.slot() : null;
             String key = GEAR + piece.source().serial();
-            String verb = piece.armor() ? "穿上" : "带上";
-            wants.add(new Want(key, tagged(piece.stack(), key, piece.usable() ? "下次出击时" + verb + "，只用一次"
-                    : "以 " + Notices.key(roles(piece.source().roles())) + " 出击时才会" + verb, List.of()), piece.worn() ? fits : null, fits));
+            // The text never depends on whether it is worn: the projection keeps a stack by its key and count alone.
+            String usage = !piece.usable() ? "以 " + Notices.key(roles(piece.source().roles())) + " 出击时才会带上"
+                    : !piece.armor() ? "下次出击时带上，只用一次" : "营地里穿上，下次出击就穿着它";
+            wants.add(new Want(key, tagged(piece.stack(), key, usage, fits != null ? List.of("脱下就不穿，也会带进背包 · 只用一次")
+                    : List.of()), piece.worn() ? fits : null, fits));
         }
         return wants;
     }
@@ -369,38 +377,22 @@ public final class CampKit {
         for (int i = 0; i < craft.getContainerSize(); i++) extra |= count(present, craft.getItem(i), coinTemplates);
         extra |= count(present, player.containerMenu.getCarried(), coinTemplates);
         var expected = new HashMap<String, Integer>();
-        boolean matches = !extra, rewore = false;
+        boolean matches = !extra;
         for (var want : wants) {
             expected.put(want.key, want.stack.getCount());
-            if (want.slot == null) continue;
-            var on = player.getItemBySlot(want.slot);
             // A winner's honour elytra stands in for the worn chest piece, which then waits in the backpack.
-            if (want.key.equals(tag(on)) || CampHonours.isElytra(on)) continue;
-            // Taken off in the open inventory: the slot waits for whichever piece goes on next (see wear).
-            if (on.isEmpty() && ARRANGING.contains(player)) continue;
-            if (on.isEmpty() && rewear(player, want)) { rewore = true; continue; }
-            matches = false;
+            if (want.slot != null && !want.key.equals(tag(player.getItemBySlot(want.slot)))
+                    && !CampHonours.isElytra(player.getItemBySlot(want.slot))) matches = false;
         }
-        if (rewore) Notices.hint(player, "营地里这一格总会穿着一件宝库装备 · 把另一件放上去即可更换");
         var worn = new EnumMap<EquipmentSlot, String>(EquipmentSlot.class);
         for (var want : wants) if (want.slot != null) worn.put(want.slot, want.key);
         PROJECTED_WORN.put(player, worn);
-        if (matches && expected.equals(present)) {
-            if (rewore) player.inventoryMenu.broadcastChanges();
-            return;
-        }
-        // Slots the player took off in the open inventory stay empty; the ones the rebuild empties itself are filled.
-        var takenOff = EnumSet.noneOf(EquipmentSlot.class);
-        if (ARRANGING.contains(player)) for (var want : wants) {
-            if (want.slot != null && player.getItemBySlot(want.slot).isEmpty()) takenOff.add(want.slot);
-        }
+        if (matches && expected.equals(present)) return;
         for (int i = 0; i < inventory.getContainerSize(); i++) if (isKit(inventory.getItem(i))) inventory.setItem(i, ItemStack.EMPTY);
         for (int i = 0; i < craft.getContainerSize(); i++) if (isKit(craft.getItem(i))) craft.setItem(i, ItemStack.EMPTY);
         if (isKit(player.containerMenu.getCarried())) player.containerMenu.setCarried(ItemStack.EMPTY);
         for (var want : wants) {
-            if (want.slot != null && player.getItemBySlot(want.slot).isEmpty() && !takenOff.contains(want.slot)) {
-                player.setItemSlot(want.slot, want.stack.copy()); continue;
-            }
+            if (want.slot != null && player.getItemBySlot(want.slot).isEmpty()) { player.setItemSlot(want.slot, want.stack.copy()); continue; }
             var stack = want.stack.copy();
             while (!stack.isEmpty()) {
                 var part = stack.split(Math.min(stack.getCount(), stack.getMaxStackSize()));
@@ -410,22 +402,6 @@ public final class CampKit {
             }
         }
         player.inventoryMenu.broadcastChanges();
-    }
-
-    /**
-     * Puts the worn piece left in the backpack back into its empty slot, moving nothing else; false if it is not there
-     * as one whole stack, which then takes a rebuild.
-     */
-    private static boolean rewear(ServerPlayer player, Want want) {
-        var items = player.getInventory().getNonEquipmentItems();
-        for (int i = 0; i < items.size(); i++) {
-            var stack = items.get(i);
-            if (!isKit(stack) || !want.key.equals(tag(stack)) || stack.getCount() != want.stack.getCount()) continue;
-            items.set(i, ItemStack.EMPTY);
-            player.setItemSlot(want.slot, stack);
-            return true;
-        }
-        return false;
     }
 
     /** Returns true for a projected stack that no longer belongs to the current projection format. */

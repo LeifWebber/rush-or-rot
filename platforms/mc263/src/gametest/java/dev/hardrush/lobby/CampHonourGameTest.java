@@ -291,7 +291,7 @@ public final class CampHonourGameTest {
                             + monster.getItemBySlot(EquipmentSlot.CHEST));
                     test.assertValueEqual(f.count(monster, Items.DIAMOND_CHESTPLATE), 1, "The vault chestplate waits in the backpack");
                     test.assertTrue(f.participant(f.a).wallet().gear().stream().anyMatch(piece -> piece.slot() == MonsterWallet.GearSlot.CHEST),
-                            "The wallet still holds the piece the next sortie wears");
+                            "The wallet still holds the piece");
                     refs.sync = f.a.client.packets(net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket.class).size()
                             + f.a.client.packets(net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket.class).size();
                 })

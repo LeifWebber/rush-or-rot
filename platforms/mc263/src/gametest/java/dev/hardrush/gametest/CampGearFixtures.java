@@ -8,7 +8,6 @@ import dev.hardrush.monster.MonsterGacha;
 import dev.hardrush.monster.MonsterItems;
 import dev.hardrush.monster.MonsterRoles;
 import dev.hardrush.round.RoundSession;
-import java.util.Comparator;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -29,7 +28,10 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-/** Two vault helmets: the camp monster puts the older one on natively, and that is the one its sortie wears. */
+/**
+ * Two vault helmets, neither put on for the camp monster: it chooses natively, by a right click or in its inventory,
+ * takes the helmet off again or wears none, and its sortie wears what it last chose.
+ */
 final class CampGearFixtures {
     private CampGearFixtures() {}
 
@@ -40,19 +42,19 @@ final class CampGearFixtures {
         sequence.thenExecute(() -> {
             var player = m.current();
             CampKit.tick(f.server);
-            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET), "The newest vault helmet is worn in the camp");
+            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).isEmpty() && find(player, Items.IRON_HELMET) >= 0
+                    && find(player, Items.GOLDEN_HELMET) >= 0, "Drawn helmets wait in the backpack, neither put on for the monster");
             hold(player, stack -> stack.is(Items.IRON_HELMET));
             int packets = m.client.packets().size();
             player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
-            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET) && player.getMainHandItem().is(Items.GOLDEN_HELMET),
-                    "A right click swaps the older vault helmet on natively: head=" + player.getItemBySlot(EquipmentSlot.HEAD)
+            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET) && player.getMainHandItem().isEmpty(),
+                    "A right click puts the iron helmet on natively: head=" + player.getItemBySlot(EquipmentSlot.HEAD)
                             + ", hand=" + player.getMainHandItem() + ", protected=" + dev.hardrush.protection.ProtectionRuntime.protectedEntity(player)
-                            + ", sealed=" + dev.hardrush.player.PlayerProfiles.sealed(player) + ", mode=" + player.gameMode.getGameModeForPlayer()
-                            + ", predicted=" + dev.hardrush.player.NativeArmorSwap.predicted(player.getMainHandItem()));
+                            + ", sealed=" + dev.hardrush.player.PlayerProfiles.sealed(player) + ", mode=" + player.gameMode.getGameModeForPlayer());
             f.test.assertTrue(resynced(m, packets), "The swap is sent back to the client");
             CampKit.tick(f.server);
             f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET), "The projection does not take the chosen helmet off");
-        }).thenWaitUntil(() -> f.await(!f.session.mutationPending() && newestHelmet(f, m).is(Items.IRON_HELMET),
+        }).thenWaitUntil(() -> f.await(!f.session.mutationPending() && wornHelmet(f, m).is(Items.IRON_HELMET),
                 "The chosen helmet is committed as the worn one"))
                 .thenExecute(() -> {
                     var player = m.current();
@@ -68,15 +70,15 @@ final class CampGearFixtures {
                             "A world helmet is not worn in the camp, and the client is corrected");
                     player.setItemInHand(InteractionHand.MAIN_HAND, stick);
                 });
-        swapInInventory(sequence, f, m);
+        chooseInInventory(sequence, f, m);
     }
 
     /**
-     * The same choice made in the open inventory, as a player arranges it: the worn helmet comes off onto the cursor and
-     * stays off until another goes on, by clicks or by shift clicks; one put away with nothing in its place goes back on
-     * when the inventory closes. Ends with the iron helmet worn again.
+     * The same choice made in the open inventory, as a player arranges it: the worn helmet taken off onto the cursor
+     * leaves the head bare, and stays off once put away; clicks or shift clicks put a helmet on. Ends with the iron
+     * helmet worn again.
      */
-    private static void swapInInventory(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
+    private static void chooseInInventory(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
         sequence.thenExecute(() -> {
             var player = m.current();
             click(player, HEAD_SLOT, ContainerInput.PICKUP);
@@ -88,23 +90,23 @@ final class CampGearFixtures {
             click(player, CRAFT_SLOT, ContainerInput.PICKUP);
             f.test.assertTrue(player.inventoryMenu.getSlot(CRAFT_SLOT).getItem().isEmpty() && player.containerMenu.getCarried().is(Items.IRON_HELMET),
                     "Nothing goes into the crafting grid in the camp");
-            click(player, menuSlot(player.getInventory().getFreeSlot()), ContainerInput.PICKUP);
-            CampKit.tick(f.server);
-            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).isEmpty() && player.containerMenu.getCarried().isEmpty(),
-                    "Put away in the backpack, it stays off while the inventory is open");
-            player.connection.handleContainerClose(new ServerboundContainerClosePacket(player.inventoryMenu.containerId));
-            CampKit.tick(f.server);
-            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET), "With nothing in its place, it goes back on at closing");
+        }).thenWaitUntil(() -> f.await(!f.session.mutationPending() && wornHelmet(f, m).isEmpty(), "Taking the helmet off is committed"))
+                .thenExecute(() -> {
+                    var player = m.current();
+                    // Closed with the helmet still on the cursor: natively, it goes back into the backpack.
+                    player.connection.handleContainerClose(new ServerboundContainerClosePacket(player.inventoryMenu.containerId));
+                    CampKit.tick(f.server);
+                    f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).isEmpty() && player.containerMenu.getCarried().isEmpty()
+                            && find(player, Items.IRON_HELMET) >= 0, "The head stays bare and the helmet waits in the backpack");
 
-            click(player, HEAD_SLOT, ContainerInput.PICKUP);
-            click(player, menuSlot(find(player, Items.GOLDEN_HELMET)), ContainerInput.PICKUP);
-            CampKit.tick(f.server);
-            click(player, HEAD_SLOT, ContainerInput.PICKUP);
-            CampKit.tick(f.server);
-            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET) && player.containerMenu.getCarried().isEmpty()
-                    && find(player, Items.IRON_HELMET) >= 0, "Clicks swap the golden helmet on and leave the iron one in the backpack");
-        }).thenWaitUntil(() -> f.await(!f.session.mutationPending() && newestHelmet(f, m).is(Items.GOLDEN_HELMET),
-                "The helmet put on by clicks is committed as the worn one"))
+                    click(player, menuSlot(find(player, Items.GOLDEN_HELMET)), ContainerInput.PICKUP);
+                    click(player, HEAD_SLOT, ContainerInput.PICKUP);
+                    CampKit.tick(f.server);
+                    f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET) && player.containerMenu.getCarried().isEmpty(),
+                            "Clicks put the golden helmet on");
+                })
+                .thenWaitUntil(() -> f.await(!f.session.mutationPending() && wornHelmet(f, m).is(Items.GOLDEN_HELMET),
+                        "The helmet put on by clicks is committed as the worn one"))
                 .thenExecute(() -> {
                     var player = m.current();
                     CampKit.tick(f.server);
@@ -112,11 +114,15 @@ final class CampGearFixtures {
                     click(player, HEAD_SLOT, ContainerInput.QUICK_MOVE);
                     CampKit.tick(f.server);
                     f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).isEmpty(), "A shift click takes the worn helmet off");
+                })
+                .thenWaitUntil(() -> f.await(!f.session.mutationPending() && wornHelmet(f, m).isEmpty(), "The shift click's take-off is committed"))
+                .thenExecute(() -> {
+                    var player = m.current();
                     click(player, menuSlot(find(player, Items.IRON_HELMET)), ContainerInput.QUICK_MOVE);
                     CampKit.tick(f.server);
                     f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET), "A shift click puts the other one on");
                 })
-                .thenWaitUntil(() -> f.await(!f.session.mutationPending() && newestHelmet(f, m).is(Items.IRON_HELMET),
+                .thenWaitUntil(() -> f.await(!f.session.mutationPending() && wornHelmet(f, m).is(Items.IRON_HELMET),
                         "The helmet put on by a shift click is committed as the worn one"))
                 .thenExecute(() -> {
                     var player = m.current();
@@ -163,27 +169,36 @@ final class CampGearFixtures {
         f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET), "The loadout keeps the monster's own choice");
     }
 
-    /** While the sortie that wears the golden helmet is paused: a new helmet and a chestplate, both worn in the camp. */
+    /**
+     * While the sortie that wears the golden helmet is paused: a new helmet and a chestplate, neither put on for the
+     * monster; it puts the helmet on and leaves the chestplate off.
+     */
     static void drawArmorDuringPause(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
         draw(sequence, f, m, MonsterWallet.GearSlot.HEAD, Items.DIAMOND_HELMET);
         draw(sequence, f, m, MonsterWallet.GearSlot.CHEST, Items.DIAMOND_CHESTPLATE);
         sequence.thenExecute(() -> {
+            var player = m.current();
             CampKit.tick(f.server);
-            f.test.assertTrue(m.current().getItemBySlot(EquipmentSlot.HEAD).is(Items.DIAMOND_HELMET)
-                    && m.current().getItemBySlot(EquipmentSlot.CHEST).is(Items.DIAMOND_CHESTPLATE), "The camp wears what was drawn during the pause");
-        });
+            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).isEmpty() && player.getItemBySlot(EquipmentSlot.CHEST).isEmpty(),
+                    "What was drawn during the pause waits in the backpack");
+            hold(player, stack -> stack.is(Items.DIAMOND_HELMET));
+            player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
+            CampKit.tick(f.server);
+        }).thenWaitUntil(() -> f.await(!f.session.mutationPending() && wornHelmet(f, m).is(Items.DIAMOND_HELMET),
+                "The new helmet is committed as the worn one"));
     }
 
     static void assertResumeWearsChoice(LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
         var player = m.player;
-        for (var slot : new EquipmentSlot[] {EquipmentSlot.HEAD, EquipmentSlot.CHEST}) {
-            var stack = player.getItemBySlot(slot);
-            f.test.assertTrue(stack.is(slot == EquipmentSlot.HEAD ? Items.DIAMOND_HELMET : Items.DIAMOND_CHESTPLATE)
-                    && MonsterItems.matches(player, stack, "gear"), "The resumed sortie wears the camp's " + slot + ": " + stack);
+        var head = player.getItemBySlot(EquipmentSlot.HEAD);
+        f.test.assertTrue(head.is(Items.DIAMOND_HELMET) && MonsterItems.matches(player, head, "gear"), "The resumed sortie wears the camp's helmet: " + head);
+        f.test.assertTrue(!player.getItemBySlot(EquipmentSlot.CHEST).is(Items.DIAMOND_CHESTPLATE),
+                "The chestplate nobody put on is not worn for the monster");
+        for (var item : java.util.List.of(Items.GOLDEN_HELMET, Items.DIAMOND_CHESTPLATE)) {
+            boolean kept = java.util.stream.IntStream.range(0, 36).mapToObj(player.getInventory()::getItem)
+                    .anyMatch(stack -> stack.is(item) && MonsterItems.matches(player, stack, "gear"));
+            f.test.assertTrue(kept, "Waits in the backpack: " + item);
         }
-        boolean kept = java.util.stream.IntStream.range(0, 36).mapToObj(player.getInventory()::getItem)
-                .anyMatch(stack -> stack.is(Items.GOLDEN_HELMET) && MonsterItems.matches(player, stack, "gear"));
-        f.test.assertTrue(kept, "The helmet it replaced waits in the backpack");
     }
 
     /** Pays for one trial key and opens it into exactly {@code item}. */
@@ -200,10 +215,10 @@ final class CampGearFixtures {
                 Set.of(MonsterRole.ZOMBIE), MonsterGacha.encode(f.server.registryAccess(), new ItemStack(item)), reply));
     }
 
-    private static ItemStack newestHelmet(LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
-        return m.participant().wallet().gear().stream().filter(piece -> piece.slot() == MonsterWallet.GearSlot.HEAD)
-                .max(Comparator.comparingInt(MonsterWallet.GearPiece::serial))
-                .map(piece -> MonsterGacha.decode(f.server.registryAccess(), piece.item())).orElse(ItemStack.EMPTY);
+    /** The helmet the wallet records as worn, or empty for a bare head. */
+    private static ItemStack wornHelmet(LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
+        return m.participant().wallet().gear().stream().filter(piece -> piece.slot() == MonsterWallet.GearSlot.HEAD && piece.worn())
+                .findFirst().map(piece -> MonsterGacha.decode(f.server.registryAccess(), piece.item())).orElse(ItemStack.EMPTY);
     }
 
     private static boolean resynced(LobbyRuntimeGameTest.Fixture.Peer m, int from) {

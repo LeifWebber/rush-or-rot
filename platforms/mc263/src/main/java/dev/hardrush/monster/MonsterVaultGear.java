@@ -20,12 +20,15 @@ public final class MonsterVaultGear {
 
     private MonsterVaultGear() {}
 
-    /** {@code worn}: the newest piece of its slot that the role can use; the others are spares. */
+    /**
+     * {@code worn}: armour the monster put on in the camp, or the newest weapon, that the role can use; the others are
+     * spares. Armour nobody put on is never worn for the monster.
+     */
     public record Piece(GearPiece source, ItemStack stack, EquipmentSlot slot, boolean usable, boolean worn) {
         public boolean armor() { return slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR; }
     }
 
-    /** Newest first; pieces that no longer decode are left out. */
+    /** Newest first; pieces that no longer decode are left out. At most one piece a slot is worn. */
     public static List<Piece> arrange(HolderLookup.Provider registries, List<GearPiece> gear, MonsterRole role) {
         var sorted = new ArrayList<>(gear);
         sorted.sort(Comparator.comparingInt(GearPiece::serial).reversed());
@@ -36,7 +39,8 @@ public final class MonsterVaultGear {
             if (stack.isEmpty()) continue;
             var slot = MonsterGacha.equipmentSlot(piece.slot());
             boolean usable = piece.wearableBy(role);
-            result.add(new Piece(piece, stack, slot, usable, usable && taken.add(slot)));
+            boolean chosen = slot.getType() != EquipmentSlot.Type.HUMANOID_ARMOR || piece.worn();
+            result.add(new Piece(piece, stack, slot, usable, usable && chosen && taken.add(slot)));
         }
         return result;
     }

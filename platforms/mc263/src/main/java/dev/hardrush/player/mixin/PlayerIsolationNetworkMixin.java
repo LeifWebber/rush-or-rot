@@ -207,18 +207,7 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = "handleContainerClose", at = @At("HEAD"), cancellable = true)
     private void hardrush$lobbyMenuClose(CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && PlayerProfiles.sealed(player)
-                && !dev.hardrush.lobby.GuardedMenu.isOpen(player) && !dev.hardrush.lobby.CampKit.closesArranged(player)) ci.cancel();
-    }
-
-    // Only clicks and closes the server went on to handle: a camp monster arranging its own inventory.
-    @Inject(method = "handleContainerClick", at = @At("RETURN"))
-    private void hardrush$campKitClicked(CallbackInfo ci) {
-        if (player.level().getServer().isSameThread()) dev.hardrush.lobby.CampKit.clicked(player);
-    }
-
-    @Inject(method = "handleContainerClose", at = @At("RETURN"))
-    private void hardrush$campKitClosed(CallbackInfo ci) {
-        if (player.level().getServer().isSameThread()) dev.hardrush.lobby.CampKit.closed(player);
+                && !dev.hardrush.lobby.GuardedMenu.isOpen(player) && !dev.hardrush.lobby.CampKit.closesInventory(player)) ci.cancel();
     }
 
     @Inject(method = "handleSetCreativeModeSlot", at = @At("HEAD"), cancellable = true)
