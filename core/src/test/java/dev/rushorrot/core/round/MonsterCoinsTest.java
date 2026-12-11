@@ -267,7 +267,7 @@ class MonsterCoinsTest {
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
                 List.of(new RoundDeath(human, 1, 0, Optional.of(lethal(human, bite)))), null));
         var owner = engine.committed().participants().get(monster);
-        assertEquals(0, owner.wallet().coins(), "Killing a human earns no coins");
+        assertEquals(16, owner.wallet().coins(), "Even a one-star head pays a small bounty");
         assertEquals(1, owner.revivalCharges());
         assertEquals(ParticipantRole.MONSTER_LOBBY, owner.role(), "The hunter is sent back to the camp at once");
         for (var attempt : List.<java.util.function.Supplier<RoundTransition>>of(
@@ -474,12 +474,34 @@ class MonsterCoinsTest {
         var next = RulesConfig.decode(rules(values).encode()).forNewRound();
         assertEquals(64.0, next.combatValues().get("coin.limit.trialKey"));
         assertEquals(5.0, next.combatValues().get("coin.limit.ominousKey"));
-        assertEquals(18.0, next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
+        assertEquals(19.0, next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
         assertEquals(next, next.forNewRound(), "Migrated rules are stable");
 
         var current = new TreeMap<>(RULES.combatValues());
         current.put("coin.limit.trialKey", 16.0); // chosen after revision 18: an earlier default is a choice too
         assertEquals(16.0, rules(current).forNewRound().combatValues().get("coin.limit.trialKey"));
+    }
+
+    @Test void headBountiesDoubleFromSixteenPerStarUpToOneTradesCeiling() {
+        assertEquals(List.of(16, 32, 64, 96, 128), java.util.stream.IntStream.rangeClosed(1, 5)
+                .mapToObj(stars -> MonsterCoins.headBounty(RULES, stars)).toList());
+    }
+
+    @Test void revisionNineteenLowersHeadBountiesStillOnTheOldDefaults() {
+        var values = new TreeMap<>(RULES.combatValues());
+        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 18.0);
+        values.remove("coin.headBounty.star1");
+        values.put("coin.headBounty.star2", 40.0);
+        values.put("coin.headBounty.star3", 80.0);
+        values.put("coin.headBounty.star4", 150.0);
+        values.put("coin.headBounty.star5", 200.0); // an operator's own bounty is kept
+        var next = RulesConfig.decode(rules(values).encode()).forNewRound();
+        assertEquals(16.0, next.combatValues().get("coin.headBounty.star1"), "One star pays a bounty now");
+        assertEquals(32.0, next.combatValues().get("coin.headBounty.star2"));
+        assertEquals(64.0, next.combatValues().get("coin.headBounty.star3"));
+        assertEquals(96.0, next.combatValues().get("coin.headBounty.star4"));
+        assertEquals(200.0, next.combatValues().get("coin.headBounty.star5"));
+        assertEquals(next, next.forNewRound(), "Migrated rules are stable");
     }
 
     @Test void theCreeperBoothSellsTheUnlockAndTheChargeAndTheWitchNoLongerSellsAChargedSortie() {

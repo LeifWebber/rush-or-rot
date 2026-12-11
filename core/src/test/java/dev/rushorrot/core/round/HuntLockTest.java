@@ -185,7 +185,7 @@ class HuntLockTest {
     }
 
     @Test void aHumansHeadPaysItsStarsToTheMonsterThatTookIt() {
-        for (var entry : Map.of(HumanThreat.NONE, 0, NETHER, 80).entrySet()) {
+        for (var entry : Map.of(HumanThreat.NONE, 16, NETHER, 64).entrySet()) {
             var engine = deployed(entry.getKey(), HumanThreat.NONE);
             var claw = new CombatOrigin(round, UUID.randomUUID(), new CombatActor(monster, ParticipantRole.MONSTER_DEPLOYED, 1, 3),
                     AttackKind.MELEE, Optional.empty(), List.of());
