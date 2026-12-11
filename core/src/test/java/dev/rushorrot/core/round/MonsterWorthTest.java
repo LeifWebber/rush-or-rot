@@ -91,9 +91,26 @@ class MonsterWorthTest {
         var restored = withoutSpoils().withEconomyDefaults();
         assertEquals(5.0, restored.combatValues().get(MonsterWorth.COINS_PER_LEVEL));
         assertEquals(100.0, restored.combatValues().get(MonsterWorth.PERMANENT_PERMILLE));
-        assertEquals(7.0, restored.combatValues().get(MonsterWorth.LEVELS_PER_IRON));
+        assertEquals(6.0, restored.combatValues().get(MonsterWorth.LEVELS_PER_IRON));
         assertTrue(MonsterWorth.spoilsEnabled(restored));
         assertSame(RULES, RULES.withEconomyDefaults());
+    }
+
+    @Test void revisionSeventeenMovesIronFromSevenToSixLevelsUnlessAnOperatorChoseIt() {
+        var values = new TreeMap<>(RULES.combatValues());
+        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 16.0);
+        values.put(MonsterWorth.LEVELS_PER_IRON, 7.0);
+        var migrated = rules(values).withEconomyDefaults();
+        assertEquals(6.0, migrated.combatValues().get(MonsterWorth.LEVELS_PER_IRON));
+        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY),
+                migrated.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
+
+        values.put(MonsterWorth.LEVELS_PER_IRON, 8.0);
+        assertEquals(8.0, rules(values).withEconomyDefaults().combatValues().get(MonsterWorth.LEVELS_PER_IRON));
+        // Seven set after the revision is the operator's own.
+        var current = new TreeMap<>(RULES.combatValues());
+        current.put(MonsterWorth.LEVELS_PER_IRON, 7.0);
+        assertEquals(7.0, rules(current).withEconomyDefaults().combatValues().get(MonsterWorth.LEVELS_PER_IRON));
     }
 
     static RulesConfig withoutSpoils() {
