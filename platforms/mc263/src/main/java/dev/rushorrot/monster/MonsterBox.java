@@ -2,6 +2,7 @@ package dev.rushorrot.monster;
 
 import dev.rushorrot.core.round.MonsterBoxPool;
 import dev.rushorrot.core.round.MonsterBoxPool.Result;
+import dev.rushorrot.monster.mixin.CreeperPoweredAccessor;
 import dev.rushorrot.notice.Notices;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
@@ -31,8 +32,9 @@ import net.minecraft.world.phys.BlockHitResult;
 
 /**
  * A zombie's monster box (docs/plan/怪物盲盒.md): a bound spawn egg that lets out a random creature drawn by the
- * soulcatcher's tier. Everything it lets out is the owner's companion, like a hatched egg's zombie: it never aims at
- * its owner, its damage and kills credit the owner, and it dies without loot when the owner's sortie ends.
+ * soulcatcher's tier. What it lets out is the owner's companion, like a hatched egg's zombie: it never aims at its
+ * owner, its damage and kills credit the owner, and it dies without loot when the owner's sortie ends. The one
+ * exception is the backfire, which comes out wild and after its owner.
  */
 public final class MonsterBox {
     public static final String PURPOSE = "monster_box";
@@ -42,6 +44,10 @@ public final class MonsterBox {
     private static final Rarity[] RARITIES = {Rarity.COMMON, Rarity.UNCOMMON, Rarity.RARE, Rarity.EPIC};
     /** The sculk shrieker's warden search (SculkShriekerBlockEntity → SpawnUtil.trySpawnMob): 20 tries, ±5 across, ±6 up and down. */
     private static final int WARDEN_ATTEMPTS = 20, WARDEN_RANGE_XZ = 5, WARDEN_RANGE_Y = 6;
+
+    private static final java.util.Set<EntityType<?>> OFF_HAND_SHOWN = java.util.Set.of(EntityTypes.ZOMBIE, EntityTypes.HUSK,
+            EntityTypes.DROWNED, EntityTypes.ZOMBIE_VILLAGER, EntityTypes.SKELETON, EntityTypes.STRAY, EntityTypes.BOGGED,
+            EntityTypes.PARCHED, EntityTypes.WITHER_SKELETON, EntityTypes.PIGLIN_BRUTE);
 
     private MonsterBox() {}
 
@@ -107,18 +113,72 @@ public final class MonsterBox {
         player.inventoryMenu.broadcastChanges();
         var level = player.level();
         level.gameEvent(player, GameEvent.ENTITY_PLACE, landing.pos());
-        if (result.notable()) level.playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.VAULT_EJECT_ITEM, SoundSource.BLOCKS, 1, 1);
+        if (result.companion()) {
+            for (Entity body : mob.getSelfAndPassengers().toList())
+                if (body instanceof Mob companion && showsOffHand(companion) && player.getRandom().nextInt(100) < MonsterBoxPool.TOTEM_PERCENT) handTotem(companion);
+        }
+        announce(level, mob, result.fanfare(MonsterSoulcatcher.tier(player)));
         String told = "开出：" + Notices.key(result.title());
-        Notices.hint(player, result == Result.WITHER ? told + " · 正在蓄力，快离开" : told);
+        Notices.hint(player, switch (result) {
+            case WITHER -> told + " · 正在蓄力，快离开";
+            case IRON_GOLEM -> told + " · 它冲你来了，快跑";
+            default -> told;
+        });
         return true;
     }
 
     /**
-     * Builds {@code result} at the landing and lets it out as the owner's companions, riders and mounts alike. Null
-     * when the level refuses the creature (e.g. a hostile in peaceful), in which case nothing is left behind.
+     * Whether players see what this creature holds in its off hand. Only the species drawn with the humanoid model
+     * show both hands: the zombies, the skeletons and the piglin brute. A totem nobody can see would be a death that
+     * nobody can read, so the rest (no hands at all, or a model that shows only the main hand, like the illagers'
+     * and the witch's) never get one.
+     */
+    static boolean showsOffHand(Mob mob) { return OFF_HAND_SHOWN.contains(mob.getType()); }
+
+    /**
+     * A totem of undying in the off hand, never told to the owner: any creature holding one is saved by it once
+     * (LivingEntity.checkTotemDeathProtection reads both hands of every living entity). Dying spends it, so it never
+     * drops. An off hand the native spawn already filled is left alone.
+     */
+    static boolean handTotem(Mob mob) {
+        if (!mob.getOffhandItem().isEmpty()) return false;
+        mob.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.TOTEM_OF_UNDYING));
+        return true;
+    }
+
+    /**
+     * Sounds in the level, so the humans nearby hear them too. A notable result clinks like a vault; a jackpot
+     * carries twice as far; a backfire lands like an anvil.
+     */
+    private static void announce(ServerLevel level, Mob mob, MonsterBoxPool.Fanfare fanfare) {
+        switch (fanfare) {
+            case NOTABLE -> level.playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.VAULT_EJECT_ITEM, SoundSource.HOSTILE, 1, 1);
+            case JACKPOT -> level.playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.HOSTILE, 2, 1);
+            case BACKFIRE -> level.playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.ANVIL_LAND, SoundSource.HOSTILE, 1, .8F);
+            case NONE -> {}
+        }
+    }
+
+    /**
+     * Builds {@code result} at the landing and lets it out: as the owner's companions, riders and mounts alike, or for
+     * a backfire wild and angry at the owner. Null when the level refuses the creature (e.g. a hostile in peaceful), in
+     * which case nothing is left behind.
      */
     static Mob letOut(ServerPlayer player, MonsterCompanions.Landing landing, Result result) {
-        return letOut(player, build(player, landing, result));
+        var root = build(player, landing, result);
+        return result.companion() ? letOut(player, root) : turnLoose(player, root);
+    }
+
+    /**
+     * Lets {@code root} out as nobody's: it keeps its native allegiances, earns its opener nothing and outlives the
+     * sortie. It starts on the opener, who stands nearest; after that its own goals choose, and those already take a
+     * monster player for the species it wears (NearestSpeciesTargetMixin), so an iron golem hunts a zombie player and
+     * the zombies around them as it hunts any zombie.
+     */
+    private static Mob turnLoose(ServerPlayer player, Mob root) {
+        if (root == null || !player.level().addFreshEntity(root)) return null;
+        root.setTarget(player);
+        return root;
     }
 
     /**
@@ -169,10 +229,21 @@ public final class MonsterBox {
                 yield wither;
             }
             case WARDEN -> warden(player, landing);
+            case CHARGED_CREEPER -> {
+                // As lightning leaves one (Creeper.thunderHit), without the bolt.
+                var creeper = placed(player, landing, EntityTypes.CREEPER, EntitySpawnReason.SPAWN_ITEM_USE, null);
+                if (creeper != null) creeper.getEntityData().set(CreeperPoweredAccessor.ror$poweredData(), true);
+                yield creeper;
+            }
+            case BABY_RABBIT, BABY_VILLAGER -> {
+                var young = placed(player, landing, simpleType(result), EntitySpawnReason.SPAWN_ITEM_USE, null);
+                if (young != null) young.setBaby(true);
+                yield young;
+            }
             // Listed one by one, with no default: a result added to the pool fails to compile until it is built here.
             case SKELETON, SPIDER, STRAY, BOGGED, PARCHED, CAVE_SPIDER, SLIME, MAGMA_CUBE,
                  CREEPER, WITCH, PILLAGER, VINDICATOR, WITHER_SKELETON, BLAZE,
-                 EVOKER, BREEZE, PIGLIN_BRUTE, RAVAGER, CHICKEN, PIG, VILLAGER ->
+                 EVOKER, BREEZE, PIGLIN_BRUTE, RAVAGER, IRON_GOLEM, CHICKEN, PIG, VILLAGER ->
                     placed(player, landing, simpleType(result), EntitySpawnReason.SPAWN_ITEM_USE, null);
         };
     }
@@ -300,7 +371,9 @@ public final class MonsterBox {
             case RAVAGER -> EntityTypes.RAVAGER;
             case CHICKEN -> EntityTypes.CHICKEN;
             case PIG -> EntityTypes.PIG;
-            case VILLAGER -> EntityTypes.VILLAGER;
+            case VILLAGER, BABY_VILLAGER -> EntityTypes.VILLAGER;
+            case BABY_RABBIT -> EntityTypes.RABBIT;
+            case IRON_GOLEM -> EntityTypes.IRON_GOLEM;
             default -> throw new IllegalArgumentException("Not a single creature: " + result);
         };
     }

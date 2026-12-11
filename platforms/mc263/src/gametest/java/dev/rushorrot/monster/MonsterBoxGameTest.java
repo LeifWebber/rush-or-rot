@@ -17,6 +17,8 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.targeting.TargetingConditions;
 import net.minecraft.world.entity.animal.chicken.Chicken;
+import net.minecraft.world.entity.animal.golem.IronGolem;
+import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.warden.Warden;
@@ -40,8 +42,9 @@ public final class MonsterBoxGameTest {
                     test.assertTrue(root != null, result + " comes out");
                     var bodies = root.getSelfAndPassengers().toList();
                     for (Entity body : bodies) {
-                        test.assertTrue(owner.getUUID().equals(MonsterCompanions.owner(body)), result + ": every body is the owner's companion");
-                        test.assertTrue(body instanceof Mob mob && mob.isPersistenceRequired() && !body.isRemoved(), result + ": persistent and in the world");
+                        test.assertTrue(result.companion() == owner.getUUID().equals(MonsterCompanions.owner(body)),
+                                result + ": every body is the owner's companion, unless it backfires");
+                        test.assertTrue(body instanceof Mob mob && (mob.isPersistenceRequired() || !mob.removeWhenFarAway(0)) && !body.isRemoved(), result + ": never despawns, and in the world");
                     }
                     switch (result) {
                         case ZOMBIE -> test.assertTrue(root instanceof Zombie zombie && !zombie.isBaby() && bodies.size() == 1, "A plain adult zombie");
@@ -56,10 +59,64 @@ public final class MonsterBoxGameTest {
                         case WITHER -> test.assertTrue(root instanceof WitherBoss wither && wither.getInvulnerableTicks() == 220
                                 && wither.getHealth() < wither.getMaxHealth() / 2, "The wither comes out charging from a third of its health");
                         case WARDEN -> test.assertTrue(root instanceof Warden warden && warden.hasPose(Pose.EMERGING), "The warden digs its way out");
+                        case CHARGED_CREEPER -> test.assertTrue(root instanceof Creeper creeper && creeper.isPowered(), "A creeper already charged");
+                        case BABY_RABBIT -> test.assertTrue(root.getType() == EntityTypes.RABBIT && root.isBaby(), "A baby rabbit");
+                        case BABY_VILLAGER -> test.assertTrue(root.getType() == EntityTypes.VILLAGER && root.isBaby(), "A baby villager");
+                        case VILLAGER -> test.assertTrue(!root.isBaby(), "A grown villager");
+                        case IRON_GOLEM -> test.assertTrue(root instanceof IronGolem golem && !golem.isPlayerCreated()
+                                && golem.getTarget() == owner && golem.canAttack(owner),
+                                "A wild iron golem that starts on whoever opened the box");
                         default -> {}
                     }
+                    // A totem only goes where players can see it held: humanoid bodies, riders included.
+                    var bearers = bodies.stream().filter(body -> MonsterBox.showsOffHand((Mob) body)).map(Entity::getType).toList();
+                    var expected = switch (result) {
+                        case ZOMBIE, BABY_ZOMBIE, HUSK, DROWNED, ZOMBIE_VILLAGER, ZOMBIE_HORSEMAN, CHICKEN_JOCKEY, SKELETON, STRAY,
+                             BOGGED, PARCHED, SPIDER_JOCKEY, WITHER_SKELETON, PIGLIN_BRUTE -> 1;
+                        default -> 0;
+                    };
+                    test.assertValueEqual(bearers.size(), expected, result + ": bodies that may hold a totem (" + bearers + ")");
                     bodies.forEach(Entity::discard);
                 }
+            } finally { clean(owner); }
+            test.succeed();
+        });
+    }
+
+    /** The backfire is wild: its own goals keep it hunting, and the opener's sortie ending does not clear it. */
+    @GameTest(maxTicks = 300)
+    public void theBackfireGolemKeepsAfterItsOpenerAndOutlivesTheSortie(GameTestHelper test) {
+        var owner = MonsterRoleGameTest.actor(test);
+        test.runAfterDelay(80, () -> {
+            MonsterRoles.select(owner, "zombie");
+            var golem = MonsterBox.letOut(owner, landing(owner), Result.IRON_GOLEM);
+            test.runAfterDelay(40, () -> {
+                try {
+                    // Whom it hunts by now is its own choice: tests run side by side, and another's zombie may stand nearer.
+                    test.assertTrue(golem.isAlive() && golem.getTarget() != null && MonsterCompanions.owner(golem) == null,
+                            "Two seconds on, the golem is still hunting monsters on its own account");
+                    MonsterCompanions.clearOwner(owner);
+                    test.assertTrue(golem.isAlive(), "Nobody's companion: the sortie ending does not clear it");
+                } finally { golem.discard(); clean(owner); }
+                test.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 200)
+    public void aTotemInTheOffHandSavesABoxCreatureOnce(GameTestHelper test) {
+        var owner = MonsterRoleGameTest.actor(test);
+        test.runAfterDelay(80, () -> {
+            try {
+                MonsterRoles.select(owner, "zombie");
+                var zombie = MonsterBox.letOut(owner, landing(owner), Result.ZOMBIE);
+                test.assertTrue(MonsterBox.handTotem(zombie) && zombie.getOffhandItem().is(Items.TOTEM_OF_UNDYING), "The totem goes in the off hand");
+                test.assertTrue(!MonsterBox.handTotem(zombie), "A filled off hand is left alone");
+                zombie.hurtServer(owner.level(), owner.level().damageSources().generic(), 1_000);
+                test.assertTrue(zombie.isAlive() && zombie.getOffhandItem().isEmpty(), "The first death spends the totem instead");
+                // Inside the hurt cooldown only the excess over the last blow lands; a far larger one still kills.
+                zombie.hurtServer(owner.level(), owner.level().damageSources().generic(), 3_000);
+                test.assertTrue(zombie.isDeadOrDying(), "The second death is final");
             } finally { clean(owner); }
             test.succeed();
         });
@@ -89,9 +146,15 @@ public final class MonsterBoxGameTest {
                 test.assertTrue(promise.toFlatList().stream().anyMatch(part -> part.getString().equals("更疯狂的东西")
                         && net.minecraft.network.chat.TextColor.fromLegacyFormat(net.minecraft.ChatFormatting.WHITE).equals(part.getStyle().getColor())),
                         "…with its wildest words highlighted");
+                var before = near(owner);
                 test.assertTrue(MonsterBox.useOn(owner, InteractionHand.MAIN_HAND, hit(owner.blockPosition().east(2).below())), "A box opens on a block");
                 test.assertValueEqual(owner.getMainHandItem().getCount(), 1, "Opening spends one box");
-                test.assertTrue(!owned(owner).isEmpty(), "What came out is the owner's");
+                // Not asked whose it is: the draw is random, and a backfire is nobody's.
+                // Only what landed on this box's own block; tests run side by side and their creatures are in reach.
+                var spot = Vec3.atBottomCenterOf(owner.blockPosition().east(2));
+                var came = near(owner).stream().filter(mob -> !before.contains(mob) && mob.getRootVehicle().position().distanceToSqr(spot) < 1).toList();
+                test.assertTrue(!came.isEmpty(), "Something came out");
+                came.forEach(Entity::discard);
             } finally { clean(owner); }
             test.succeed();
         });
@@ -205,6 +268,9 @@ public final class MonsterBoxGameTest {
 
     private static MonsterCompanions.Landing landing(ServerPlayer owner) {
         return MonsterCompanions.landingOn(owner, hit(owner.blockPosition().east(2).below()));
+    }
+    private static List<Mob> near(ServerPlayer owner) {
+        return owner.level().getEntitiesOfClass(Mob.class, owner.getBoundingBox().inflate(16));
     }
     private static List<Mob> owned(ServerPlayer owner) {
         return owner.level().getEntitiesOfClass(Mob.class, owner.getBoundingBox().inflate(16)).stream()
