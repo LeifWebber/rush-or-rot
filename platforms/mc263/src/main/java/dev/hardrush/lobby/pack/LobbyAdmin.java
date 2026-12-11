@@ -208,8 +208,7 @@ public final class LobbyAdmin {
                 var pack = done.installation().pack();
                 Notices.workshopAdmins(server, "已切换到大厅 " + pack.name() + " v" + pack.version());
                 if (!done.fallbacks().functions().isEmpty())
-                    Notices.workshopAdmins(server, "大厅包缺少：" + String.join("、", done.fallbacks().functions().stream()
-                            .map(LobbyFunction::displayName).toList()) + "，已在中央落点旁放置临时设施");
+                    Notices.workshopAdmins(server, FallbackFacilities.notice(done.fallbacks()));
                 if (!done.warnings().isEmpty())
                     Notices.workshopAdmins(server, "大厅包验收警告：" + String.join("；", done.warnings().stream().map(Problem::message).toList()));
             }

@@ -70,4 +70,109 @@ class FallbackSitesTest {
         for (var cell : List.of(new Cell(-31, 65, 9), new Cell(-30, 65, 9), new Cell(-31, 65, 10), new Cell(-30, 65, 10)))
             assertTrue(taken.contains(cell), cell.toString());
     }
+
+    // Locker stand-ins (design 寄存柜 6), on the built-in camp without its locker: vaults at (27 65 1) and (29 65 1),
+    // inside the courtyard.
+    private static final Cell TRIAL = new Cell(27, 65, 1), OMINOUS = new Cell(29, 65, 1);
+    private static final double REACH = LobbyPlanValidator.LOCKER_REACH;
+
+    private static LobbyPlan withoutLocker(List<Trigger> vaults) {
+        var plan = CampPlanFixture.build(0, 65, 0);
+        var triggers = new ArrayList<>(plan.triggers().stream().filter(t -> t.function() != LobbyFunction.LOCKER
+                && (vaults == null || (t.function() != LobbyFunction.VAULT && t.function() != LobbyFunction.OMINOUS_VAULT))).toList());
+        if (vaults != null) triggers.addAll(vaults);
+        return new LobbyPlan(plan.bounds(), triggers, plan.models(), plan.points(), plan.zones(), plan.altarLights(), plan.texts(), plan.seats());
+    }
+    private static Trigger vault(LobbyFunction f, Cell c) {
+        return new Trigger(f, c, "minecraft:vault", new Point(c.x() + .5, c.y() + 1, c.z() + .5, 90));
+    }
+    private static double distance(Cell a, Cell b) {
+        return Math.sqrt(Math.pow(a.x() - b.x(), 2) + Math.pow(a.y() - b.y(), 2) + Math.pow(a.z() - b.z(), 2));
+    }
+    private static List<Problem> far(LobbyPlan plan, List<FallbackSites.Locker> lockers) {
+        var effective = plan.withAdditions(lockers.stream().map(l -> new Trigger(LobbyFunction.LOCKER, l.cell(), "minecraft:ender_chest",
+                new Point(l.cell().x() + .5, l.cell().y() + 1, l.cell().z() + .5, l.yaw()))).toList(), List.of());
+        return LobbyPlanValidator.validate(effective, 64).stream().filter(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER).toList();
+    }
+
+    @Test void aroundRunsNearestFirstWithinReachOnThreeLayers() {
+        var cells = FallbackSites.around(TRIAL, REACH);
+        double last = 0;
+        for (var c : cells) {
+            double d = distance(c, TRIAL);
+            assertTrue(d > 0 && d <= REACH, c.toString());
+            assertTrue(Math.abs(c.y() - TRIAL.y()) <= 1, c.toString());
+            assertTrue(d >= last, "nearest first");
+            last = d;
+        }
+        assertEquals(new Cell(27, 65, 0), cells.getFirst(), "the target's layer first, then by z");
+    }
+
+    @Test void vaultsSideBySideShareOneLockerBesideThem() {
+        var plan = withoutLocker(null);
+        var lockers = FallbackSites.lockers(plan, CENTER, List.of(), cell -> true);
+        assertEquals(1, lockers.size(), "one locker serves both: " + lockers);
+        var cell = lockers.getFirst().cell();
+        assertTrue(distance(cell, TRIAL) <= REACH && distance(cell, OMINOUS) <= REACH, "within reach of both: " + cell);
+        assertTrue(plan.inZone(LobbyFunction.COURTYARD, cell.x() + .5, cell.y(), cell.z() + .5, false), "the courtyard is no obstacle: " + cell);
+        for (var taken : FallbackSites.occupied(plan))
+            assertTrue(distance(taken, cell) >= 2, "clear of " + taken + ": " + cell);
+        assertEquals(List.of(), far(plan, lockers));
+    }
+
+    @Test void theLockerFacesTheVaultItServes() {
+        var plan = withoutLocker(null);
+        var locker = FallbackSites.lockers(plan, CENTER, List.of(), cell -> true).getFirst();
+        assertEquals(FallbackSites.facing(locker.cell(), new Point(TRIAL.x() + .5, TRIAL.y(), TRIAL.z() + .5, 0)), locker.yaw(), 1e-4);
+    }
+
+    @Test void vaultsApartEachGetTheirOwn() {
+        var west = new Cell(-26, 65, 15);
+        var plan = withoutLocker(List.of(vault(LobbyFunction.VAULT, west), vault(LobbyFunction.OMINOUS_VAULT, OMINOUS)));
+        var lockers = FallbackSites.lockers(plan, CENTER, List.of(), cell -> true);
+        assertEquals(2, lockers.size(), lockers.toString());
+        assertTrue(distance(lockers.get(0).cell(), west) <= REACH, "the trial vault's: " + lockers);
+        assertTrue(distance(lockers.get(1).cell(), OMINOUS) <= REACH, "the ominous vault's: " + lockers);
+        assertEquals(List.of(), far(plan, lockers));
+    }
+
+    @Test void aLockerThePlanAlreadyHasServesItsVault() {
+        var plan = withoutLocker(null);
+        var own = new Trigger(LobbyFunction.LOCKER, new Cell(28, 65, 3), "minecraft:ender_chest", new Point(28.5, 66, 3.5, 0));
+        var with = plan.withAdditions(List.of(own), List.of());
+        assertEquals(List.of(), FallbackSites.lockers(with, CENTER, List.of(), cell -> true));
+    }
+
+    @Test void noRoomInReachFallsBackToTheNearestRoomFurtherOffAndIsReportedFar() {
+        var plan = withoutLocker(null);
+        FallbackSites.Ground ground = cell -> distance(cell, TRIAL) > REACH && distance(cell, OMINOUS) > REACH;
+        var lockers = FallbackSites.lockers(plan, CENTER, List.of(), ground);
+        assertFalse(lockers.isEmpty(), "never left without a locker");
+        var first = lockers.getFirst().cell();
+        assertTrue(distance(first, TRIAL) <= FallbackSites.LOCKER_SEARCH, "the nearest room further off: " + first);
+        assertTrue(distance(first, TRIAL) < 8, "not beside the central landing: " + first);
+        assertFalse(far(plan, lockers).isEmpty(), "acceptance reports the locker as far");
+    }
+
+    @Test void noRoomNearAnyVaultFallsBackToTheCentralLanding() {
+        var plan = withoutLocker(null);
+        FallbackSites.Ground ground = cell -> distance(cell, TRIAL) > FallbackSites.LOCKER_SEARCH && distance(cell, OMINOUS) > FallbackSites.LOCKER_SEARCH;
+        var lockers = FallbackSites.lockers(plan, CENTER, List.of(), ground);
+        assertEquals(1, lockers.size(), "one locker so there always is one: " + lockers);
+        var cell = lockers.getFirst().cell();
+        assertEquals(FallbackSites.find(plan, CENTER, List.of(), ground).orElseThrow(), cell, "beside the central landing");
+        assertEquals(FallbackSites.facing(cell, CENTER), lockers.getFirst().yaw(), 1e-4, "facing the landing");
+        assertEquals(2, far(plan, lockers).size(), "both vaults are reported far");
+    }
+
+    @Test void noRoomAnywhereMeansNoLocker() {
+        assertTrue(FallbackSites.lockers(withoutLocker(null), CENTER, List.of(), cell -> false).isEmpty());
+    }
+
+    @Test void earlierStandInsAreKeptClearOf() {
+        var plan = withoutLocker(null);
+        var first = FallbackSites.lockers(plan, CENTER, List.of(), cell -> true).getFirst().cell();
+        var next = FallbackSites.lockers(plan, CENTER, List.of(first), cell -> true).getFirst().cell();
+        assertTrue(distance(first, next) >= 2, first + " / " + next);
+    }
 }

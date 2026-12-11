@@ -69,7 +69,7 @@ class FunctionGuideTest {
         assertEquals("可选", FunctionGuide.count(ARCHIVE_INDEX));
         assertEquals("必需 · 不放时安装会补一个临时讲台", FunctionGuide.count(RULES));
         assertEquals("必需 · 不放时安装会补一个临时宝库", FunctionGuide.count(OMINOUS_VAULT));
-        assertEquals("必需 · 不放时安装会补一个临时寄存柜", FunctionGuide.count(LOCKER));
+        assertEquals("必需 · 不放时安装会在宝库旁补一个临时寄存柜", FunctionGuide.count(LOCKER));
     }
 
     @Test void zonesNameTheirShape() {

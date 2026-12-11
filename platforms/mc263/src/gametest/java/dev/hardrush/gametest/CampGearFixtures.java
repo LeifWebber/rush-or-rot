@@ -431,7 +431,7 @@ final class CampGearFixtures {
         return pos;
     }
 
-    /** A spot two blocks from the facility with room to stand: stand-ins go wherever the central landing has room. */
+    /** A spot two blocks from the facility with room to stand: stand-ins go wherever there is room, beside the central landing or the vaults. */
     private static Vec3 stand(net.minecraft.server.level.ServerLevel level, net.minecraft.core.BlockPos facility) {
         for (var side : java.util.List.of(Direction.SOUTH, Direction.NORTH, Direction.EAST, Direction.WEST)) {
             var feet = facility.relative(side, 2);

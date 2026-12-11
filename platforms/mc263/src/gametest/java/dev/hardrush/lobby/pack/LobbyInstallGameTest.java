@@ -88,20 +88,17 @@ public final class LobbyInstallGameTest {
             if (f.required()) test.assertTrue(plan.count(f) >= f.min(), "The default lobby has 【" + f.displayName() + "】");
         var problems = new ArrayList<>(LobbyPlanValidator.validate(plan, MAX_SIZE));
         problems.addAll(PlanWorldChecks.check(level, plan));
-        // The locker stand-in beside the central landing is far from the vaults; installing does not report that.
-        test.assertValueEqual(problems.stream().filter(p -> p.kind() != ProblemKind.FAR_FROM_LOCKER).toList(), List.<Problem>of(),
-                "No acceptance problem, not even a warning, but the stand-in locker's distance");
+        test.assertValueEqual(problems, List.<Problem>of(), "No acceptance problem, not even a warning");
+        test.assertValueEqual(done.warnings(), List.<Problem>of(), "The install reported no warning");
         var locker = plan.triggers(LobbyFunction.LOCKER);
+        // The two vaults stand side by side: one stand-in beside them serves both (design 寄存柜 6).
         test.assertValueEqual(locker.size(), 1, "One locker, the stand-in");
         var cell = locker.getFirst().block();
-        // The stand-in really is out of a vault's reach, so the empty install warnings below do leave a reminder out.
-        boolean far = java.util.stream.Stream.of(LobbyFunction.VAULT, LobbyFunction.OMINOUS_VAULT).flatMap(v -> plan.triggers(v).stream())
+        boolean near = java.util.stream.Stream.of(LobbyFunction.VAULT, LobbyFunction.OMINOUS_VAULT).flatMap(v -> plan.triggers(v).stream())
                 .map(dev.hardrush.core.lobby.plan.Trigger::block).filter(java.util.Objects::nonNull)
-                .anyMatch(v -> Math.sqrt(Math.pow(v.x() - cell.x(), 2) + Math.pow(v.y() - cell.y(), 2) + Math.pow(v.z() - cell.z(), 2))
-                        > dev.hardrush.core.lobby.plan.LobbyPlanValidator.LOCKER_REACH);
-        test.assertTrue(far, "The default pack's stand-in locker stands beyond reach of a vault");
-        test.assertTrue(problems.stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER), "Acceptance does find the stand-in too far: " + problems);
-        test.assertValueEqual(done.warnings(), List.<Problem>of(), "The install reported no warning, the stand-in's distance included");
+                .allMatch(v -> Math.sqrt(Math.pow(v.x() - cell.x(), 2) + Math.pow(v.y() - cell.y(), 2) + Math.pow(v.z() - cell.z(), 2))
+                        <= LobbyPlanValidator.LOCKER_REACH);
+        test.assertTrue(near, "The default pack's stand-in locker stands within reach of both vaults: " + cell);
         var chest = new BlockPos(cell.x(), cell.y(), cell.z());
         test.assertTrue(level.getBlockState(chest).is(Blocks.ENDER_CHEST), "An ender chest stands in for the locker at " + chest);
 
@@ -273,9 +270,8 @@ public final class LobbyInstallGameTest {
                         var plan = done.installation().plan();
                         test.assertValueEqual(EnumSet.copyOf(done.fallbacks().functions()), EnumSet.copyOf(missing), "Every missing function got a stand-in");
                         var central = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
-                        for (var f : missing) test.assertValueEqual(plan.count(f), 1, "The effective plan has 【" + f.displayName() + "】");
-                        var expected = Map.of(LobbyFunction.HISTORY, Blocks.LECTERN, LobbyFunction.PAGE_NEXT, Blocks.OAK_SIGN, LobbyFunction.OMINOUS_VAULT, Blocks.VAULT,
-                                LobbyFunction.LOCKER, Blocks.ENDER_CHEST);
+                        for (var f : missing) if (f != LobbyFunction.LOCKER) test.assertValueEqual(plan.count(f), 1, "The effective plan has 【" + f.displayName() + "】");
+                        var expected = Map.of(LobbyFunction.HISTORY, Blocks.LECTERN, LobbyFunction.PAGE_NEXT, Blocks.OAK_SIGN, LobbyFunction.OMINOUS_VAULT, Blocks.VAULT);
                         expected.forEach((f, block) -> {
                             var cell = plan.triggers(f).getFirst().block();
                             var pos = new BlockPos(cell.x(), cell.y(), cell.z());
@@ -283,6 +279,18 @@ public final class LobbyInstallGameTest {
                             double dx = cell.x() + .5 - central.x(), dz = cell.z() + .5 - central.z();
                             test.assertTrue(dx * dx + dz * dz <= 81, f.id() + " stands beside the central landing");
                         });
+                        // The locker goes beside the vaults instead (design 寄存柜 6): the pack's trial vault and the
+                        // ominous stand-in by the landing each get one within reach unless one already serves both.
+                        var lockers = plan.triggers(LobbyFunction.LOCKER).stream().map(Trigger::block).toList();
+                        test.assertTrue(!lockers.isEmpty() && lockers.size() <= 2, "One locker stand-in per group of vaults: " + lockers);
+                        for (var c : lockers) test.assertTrue(level.getBlockState(new BlockPos(c.x(), c.y(), c.z())).is(Blocks.ENDER_CHEST),
+                                "An ender chest stands in for the locker at " + c);
+                        for (var v : List.of(LobbyFunction.VAULT, LobbyFunction.OMINOUS_VAULT)) {
+                            var at = plan.triggers(v).getFirst().block();
+                            test.assertTrue(lockers.stream().anyMatch(c -> Math.pow(c.x() - at.x(), 2) + Math.pow(c.y() - at.y(), 2) + Math.pow(c.z() - at.z(), 2)
+                                    <= LobbyPlanValidator.LOCKER_REACH * LobbyPlanValidator.LOCKER_REACH), "A locker within reach of " + v.id() + " at " + at + ": " + lockers);
+                        }
+                        test.assertFalse(done.warnings().stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER), "No vault is far from a locker: " + done.warnings());
                         var vault = plan.triggers(LobbyFunction.OMINOUS_VAULT).getFirst().block();
                         test.assertTrue(level.getBlockState(new BlockPos(vault.x(), vault.y(), vault.z()))
                                 .getValue(net.minecraft.world.level.block.VaultBlock.OMINOUS), "The ominous vault stand-in is ominous");

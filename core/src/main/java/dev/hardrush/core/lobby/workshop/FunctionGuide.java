@@ -122,7 +122,7 @@ public final class FunctionGuide {
             case SIGN -> "必需 · 不放时安装会补一个临时告示牌";
             case MODEL -> "必需 · 不放时安装会补一个临时模型";
             case VAULT -> "必需 · 不放时安装会补一个临时宝库";
-            case ENDER_CHEST -> "必需 · 不放时安装会补一个临时寄存柜";
+            case ENDER_CHEST -> "必需 · 不放时安装会在宝库旁补一个临时寄存柜";
         };
     }
 

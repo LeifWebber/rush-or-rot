@@ -238,18 +238,9 @@ public final class LobbyInstall {
             LOGGER.info("大厅包 {} 缺少 {}，已放置临时设施", source.name(), missing.stream().map(LobbyFunction::id).toList());
         }
         var found = new ArrayList<>(reconciled.warnings());
-        problems.stream().filter(p -> p.severity() == Severity.WARNING && !placedApart(p, fallbacks)).forEach(found::add);
+        problems.stream().filter(p -> p.severity() == Severity.WARNING).forEach(found::add);
         warnings = List.copyOf(found);
         if (!warnings.isEmpty()) LOGGER.warn("大厅包 {} 验收警告：{}", source.name(), warnings.stream().map(Problem::message).toList());
-    }
-    /**
-     * A vault-to-locker distance reminder that only a stand-in caused: stand-ins go beside the central landing, wherever
-     * the pack's own vaults or lockers are, and an operator installing an old pack can do nothing about it.
-     */
-    private static boolean placedApart(Problem p, FallbackFacilities.Placed fallbacks) {
-        if (p.kind() != ProblemKind.FAR_FROM_LOCKER) return false;
-        return fallbacks.functions().contains(LobbyFunction.LOCKER)
-                || fallbacks.triggers().stream().anyMatch(t -> p.where() != null && p.where().equals(t.block()));
     }
     /**
      * The new lobby's time, weather and biomes become the pack's (issue 146), before anyone is moved in. A pack
