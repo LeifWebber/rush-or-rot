@@ -194,8 +194,8 @@ public final class SafeDeploymentGameTest {
                 "In the nether a zombie lands on foot");
         test.assertTrue(dev.rushorrot.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE, onFoot, false) == null,
                 "After a quarry on foot nobody rides");
-        test.assertTrue(dev.rushorrot.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE, riding, true) == null,
-                "A retrack keeps the body it has: a hunter with none is no horseman");
+        test.assertValueEqual(dev.rushorrot.monster.MonsterRoles.landingHorseman(fixture.hunter, MonsterRole.ZOMBIE, riding, true), horse,
+                "A retrack's landing is judged as a sortie's");
         test.succeed();
     }
 

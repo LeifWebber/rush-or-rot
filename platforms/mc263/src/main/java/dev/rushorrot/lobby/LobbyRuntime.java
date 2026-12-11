@@ -819,10 +819,10 @@ public final class LobbyRuntime {
         if (!r.player.teleportTo(level, landing.x, landing.y, landing.z, java.util.Set.of(), r.search.yaw(SafeDeployment.footing(target)), 0, true)) {
             Notices.hint(r.player, "落点失效，循迹取消"); sound(r.player, false); return;
         }
-        // A retrack into water does not rise as a drowned (docs/plan/追猎出场与重新循迹.md): the water converts it natively
-        // from here on. Every other landing still decides the species as a sortie's does.
-        // Only a landing chosen with room for a mount makes a rider or brings one's mount along.
-        boolean turned = MonsterRoles.settle(r.player, result.submerged(), pursuit(target, result), true, result.mounted());
+        // The landing decides the species afresh, as a sortie's does: a drowned put down ashore is a zombie again, and a
+        // zombie put down under water rises as a drowned. Only a landing chosen with room for a mount makes a rider or
+        // brings one's mount along; a rider already in the saddle's form stays one on foot without it.
+        boolean turned = MonsterRoles.settle(r.player, result.submerged(), SafeDeployment.travel(target), result.mounted());
         HuntRetracks.retracked(r.player, target, result.burrowed());
         // Followers stay where they are while it hides: there is no room around a burrow but the quarry's tunnel.
         if (!result.burrowed()) MonsterCompanions.regroup(r.player);

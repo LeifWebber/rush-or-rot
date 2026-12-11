@@ -13,8 +13,10 @@ import net.minecraft.world.level.biome.Biome;
 
 /**
  * Which body a monster lands in (docs/plan/怪物环境变种.md §1): the variant vanilla would have spawned at the
- * landing site instead. Judged only when a body is put down somewhere new, never along the way: a sortie's landing
- * always judges afresh ({@link #sortie}), a retrack's keeps a variant the sortie already is ({@link #retrack}).
+ * landing site instead. Judged only when a body is put down somewhere new, never along the way, and every such landing
+ * judges afresh ({@link #sortie}): a sortie's, a parked body's resume and a retrack's alike. Whatever variant the body
+ * was before, the site alone decides: a drowned retracked ashore is a zombie again (2026-12-11), as a parked drowned
+ * resuming ashore always was.
  */
 public final class MonsterHabitat {
     private MonsterHabitat() {}
@@ -41,7 +43,7 @@ public final class MonsterHabitat {
         /**
          * This site with everything another dry spot nearby might add: the sky open, snow falling, every form's species
          * native. What the site shares with every spot of its dimension and its quarry (water, the nether, how the
-         * quarry travels) stays. No {@linkplain MonsterForm.Landing landing} asks for what a site lacks, so a form that
+         * quarry travels) stays. No {@linkplain MonsterForm#landing landing} asks for what a site lacks, so a form that
          * lands nowhere here lands on no nearby spot either.
          */
         public Site widest() {
@@ -49,6 +51,8 @@ public final class MonsterHabitat {
             for (var form : MonsterForm.values()) all.add(form.type);
             return new Site(submerged, nether, true, true, travel, all);
         }
+        /** This site met by a quarry on foot: what the same spot makes of a body that brings no mount along. */
+        public Site afoot() { return new Site(submerged, nether, snowing, openSky, Travel.AFOOT, natives); }
     }
 
     /**
@@ -72,40 +76,15 @@ public final class MonsterHabitat {
     }
 
     /**
-     * The form a body of {@code current}'s role lands as at {@code site} on a sortie, a parked body's resume
-     * included: whatever variant it was before, the site alone decides, starting from the role's base form. A
-     * lightning charge is no form and stays with a parked creeper.
+     * The form a body of {@code current}'s role lands as at {@code site}, on any landing: whatever variant it was
+     * before, the site alone decides, starting from the role's base form. The first variant of the role, in
+     * {@link MonsterForm} declaration order, whose {@linkplain MonsterForm#landing landing} suits the site; else the base
+     * form. A lightning charge is no form and stays with a creeper.
      */
-    public static MonsterForm sortie(MonsterForm current, Site site) { return landing(current.baseForm(), site, false); }
-
-    /**
-     * The form a body that is {@code current} lands as at {@code site} on a retrack. A variant keeps itself for the
-     * rest of the sortie unless it may not {@linkplain MonsterForm#staysAt stay} there, as a zombified piglin outside
-     * the nether; then, like a base form, it takes the first landing {@linkplain MonsterForm.Landing#onRetrack made
-     * for a retrack} that suits the site. Two exceptions, both about a rider: a variant that a rider rides in the
-     * body of mounts up where that rider lands (a drowned after a quarry under sail turns drowned rider), and a rider
-     * that may not stay falls back to the variant it rides in the body of where that one may stay (a drowned rider
-     * put down ashore is a drowned again), as a horseman falls back to its base form.
-     */
-    public static MonsterForm retrack(MonsterForm current, Site site) {
-        for (var form : MonsterForm.values()) {
-            var landing = form.landing();
-            if (form != current && form.body() == current && !current.base && landing != null && landing.onRetrack()
-                    && landing.where().test(site)) return form;
-        }
-        if (!current.base && current.staysAt(site)) return current;
-        var body = current.body();
-        if (body != current && !body.base && body.staysAt(site)) return body;
-        return landing(current.baseForm(), site, true);
-    }
-
-    /** The first variant of {@code base}'s role, in {@link MonsterForm} declaration order, whose landing suits {@code site}; else {@code base}. */
-    private static MonsterForm landing(MonsterForm base, Site site, boolean retrack) {
-        for (var form : MonsterForm.values()) {
-            var landing = form.landing();
-            if (form.role != base.role || landing == null || retrack && !landing.onRetrack()) continue;
-            if (landing.where().test(site)) return form;
-        }
+    public static MonsterForm sortie(MonsterForm current, Site site) {
+        var base = current.baseForm();
+        for (var form : MonsterForm.values())
+            if (form.role == base.role && form.landing() != null && form.landing().test(site)) return form;
         return base;
     }
 }

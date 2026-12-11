@@ -102,23 +102,24 @@ public final class MonsterDrownedRiderGameTest {
                 test.assertFalse(item.getItem().is(Items.SADDLE), "Its saddle is no prize");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.DROWNED_RIDER, "Unseated it is still a drowned rider");
             test.assertValueEqual(count(p, MonsterRoles.SEA_TRIDENT), 1, "with its trident");
-            test.assertFalse(MonsterRoles.settle(p, true, Travel.SAILING, true), "A retrack keeps the rider");
+            test.assertFalse(MonsterRoles.settle(p, true, Travel.SAILING), "A retrack after a quarry still under sail keeps the rider");
             test.assertTrue(MonsterMounts.mount(p) == null, "but a dead nautilus is never replaced");
         }).thenSucceed();
     }
 
+    /** A retrack's landing is judged as a sortie's (2026-12-11): the sea makes a drowned, and the shore takes it back. */
     @GameTest(maxTicks = 200)
-    public void aRetrackUnderSailMountsADrownedAndAshoreItIsADrownedAgain(GameTestHelper test) {
+    public void aRetrackLandsAsASortieWouldAtSeaAndAshore(GameTestHelper test) {
         var p = MonsterRoleGameTest.actor(test);
         TestTeardown.atEnd(test, () -> remove(p));
         var mounts = new ArrayList<Entity>();
         test.startSequence().thenExecute(() -> {
             MonsterRoles.select(p, "zombie");
-            test.assertTrue(MonsterRoles.settle(p, true, Travel.AFOOT, true) == false
-                    && MonsterRoles.currentForm(p) == MonsterForm.ZOMBIE, "A retrack into water beside a slow boat makes no drowned");
-            MonsterRoles.convert(p, MonsterForm.DROWNED);
+            test.assertTrue(MonsterRoles.settle(p, true, Travel.AFOOT), "A zombie retracked into water beside a slow boat turns");
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.DROWNED, "into a drowned at once");
+            test.assertTrue(MonsterItems.matches(p, p.getMainHandItem(), MonsterRoles.SEA_TRIDENT), "with its trident in hand");
             eggs(p, 3, 1);
-            test.assertTrue(MonsterRoles.settle(p, true, Travel.SAILING, true), "A drowned retracked onto a quarry under sail turns");
+            test.assertTrue(MonsterRoles.settle(p, true, Travel.SAILING), "A drowned retracked onto a quarry under sail turns");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.DROWNED_RIDER, "into a drowned rider");
             mounts.add(nautilus(test, p));
             test.assertValueEqual(count(p, MonsterCompanions.HORSEMAN_EGG), 2, "Three own adult eggs make two rider eggs");
@@ -129,18 +130,24 @@ public final class MonsterDrownedRiderGameTest {
                 test.assertValueEqual(stack.getHoverName().getString(), "溺尸骑兵", "and is called 溺尸骑兵");
             }
         }).thenWaitUntil(() -> test.assertTrue(p.getVehicle() == MonsterMounts.mount(p), "on its nautilus")).thenExecute(() -> {
-            test.assertFalse(MonsterRoles.settle(p, true, Travel.AFOOT, true), "A retrack under water beside a slow boat keeps the rider");
-            test.assertTrue(MonsterMounts.mount(p) == mounts.getFirst(), "and its own nautilus comes along");
-
-            test.assertTrue(MonsterRoles.settle(p, false, Travel.AFOOT, true), "A retrack ashore turns the rider");
-            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.DROWNED, "into a drowned again, not a zombie");
+            test.assertTrue(MonsterRoles.settle(p, true, Travel.AFOOT), "A retrack under water beside a slow boat turns the rider");
+            test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.DROWNED, "into a drowned on foot");
             test.assertTrue(mounts.getFirst().isRemoved() && MonsterMounts.mount(p) == null, "Its nautilus is gone at once");
             test.assertFalse(p.isPassenger(), "and the drowned is on its own");
             test.assertValueEqual(count(p, MonsterRoles.SEA_TRIDENT), 1, "It keeps the one trident");
             test.assertValueEqual(count(p, MonsterCompanions.HORSEMAN_EGG), 0, "No rider egg is left");
             test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 2, "Each turns back into one adult egg");
+
+            // The GameTest world is all desert: ashore under the open sky the zombie it is again lands as a husk.
+            var ashore = MonsterHabitat.sortie(MonsterForm.ZOMBIE,
+                    MonsterHabitat.at((ServerLevel) p.level(), p.blockPosition(), false, Travel.AFOOT));
+            test.assertTrue(MonsterRoles.settle(p, false, Travel.AFOOT), "A retrack ashore turns the drowned");
+            test.assertValueEqual(MonsterRoles.currentForm(p), ashore, "into what the shore makes of a zombie, no drowned");
+            test.assertValueEqual(count(p, MonsterRoles.SEA_TRIDENT), 0, "Its trident is taken back");
+            test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 2, "Its eggs stay");
+            test.assertValueEqual(count(p, MonsterCompanions.BABY_EGG), 1, "every one of them");
             for (var stack : stacks(p)) if (MonsterItems.matches(p, stack, MonsterCompanions.ADULT_EGG))
-                test.assertTrue(stack.is(Items.DROWNED_SPAWN_EGG), "hatching drowned: " + stack);
+                test.assertTrue(stack.is(ashore.egg), "hatching its own species: " + stack);
 
             MonsterRoles.clear(p);
             MonsterRoles.select(p, "zombie");
@@ -152,9 +159,9 @@ public final class MonsterDrownedRiderGameTest {
             TestTeardown.atEnd(test, () -> net.minecraft.server.commands.FillBiomeCommand.fill(level, from, to, original));
             net.minecraft.server.commands.FillBiomeCommand.fill(level, from, to, level.registryAccess()
                     .lookupOrThrow(net.minecraft.core.registries.Registries.BIOME).getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS));
-            test.assertTrue(MonsterRoles.settle(p, false, Travel.RIDING, true), "A zombie horseman first");
+            test.assertTrue(MonsterRoles.settle(p, false, Travel.RIDING), "A zombie horseman first");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.ZOMBIE_HORSEMAN, "on plains");
-            test.assertTrue(MonsterRoles.settle(p, true, Travel.SAILING, true), "then out at sea after a quarry under sail");
+            test.assertTrue(MonsterRoles.settle(p, true, Travel.SAILING), "then out at sea after a quarry under sail");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.DROWNED_RIDER, "it leaves its horse for a nautilus");
             test.assertValueEqual(MonsterMounts.mount(p).getType(), EntityTypes.ZOMBIE_NAUTILUS, "Its mount is a nautilus now");
         }).thenSucceed();

@@ -275,7 +275,7 @@ public final class SafeDeployment {
         private final RandomGenerator random;
         private final LongSupplier clock;
         private final long started, wait;
-        /** Lands a hunter already out on its sortie ({@link MonsterHabitat#retrack}) rather than one setting out. */
+        /** Lands a hunter already out on its sortie, which may already ride its mount, rather than one setting out. */
         private final boolean retrack;
         private final Sweep.Walker walker;
         private final SeaLanding sea;
@@ -318,8 +318,8 @@ public final class SafeDeployment {
             this(level, player, kind, quarry, humans, random, clock, startedNanos, waitNanos, false);
         }
         /**
-         * {@code retrack}: the landing is a retrack's, so the body it lands as, and with it whether a horse must fit
-         * there too ({@link #cavalry}), follows {@link MonsterHabitat#retrack} rather than a sortie's rule.
+         * {@code retrack}: the landing is a retrack's. The body lands as a sortie's would ({@link MonsterHabitat#sortie}),
+         * but a rider whose mount is dead needs no room for one there ({@link #cavalry}): it is never replaced.
          */
         public Search(ServerLevel level, ServerPlayer player, MonsterRole kind, Quarry quarry, List<Vec3> humans,
                       RandomGenerator random, LongSupplier clock, long startedNanos, long waitNanos, boolean retrack) {

@@ -785,60 +785,49 @@ public final class MonsterRoles {
             + Notices.key(MonsterNativeWeapons.TRIDENT_INTERVAL_TICKS / 20) + " 秒一次";
 
     /**
-     * The body just put down at its current position lands as the form the site gives ({@link MonsterHabitat}),
-     * without the conversion: it never was the other species here. It has just arrived holding nothing it is
-     * using, so a form weapon goes straight into its hand. A body that already is the right form keeps it, and
-     * one that parked without its gear takes it now; a horseman's live mount comes along.
+     * The body just put down at its current position by a retrack lands as the form the site gives
+     * ({@link MonsterHabitat#sortie}), judged afresh as a sortie's landing is, whatever variant it was: a drowned put
+     * down ashore is a zombie again. No conversion: it never was the other species here. It has just arrived holding
+     * nothing it is using, so a form weapon goes straight into its hand. A body that already is the right form keeps it,
+     * and one without its gear takes it now; a rider's live mount comes along. The landing has room for a mount.
      * @param submerged the landing is under water ({@code SafeDeployment.Result.submerged()})
-     * @param travel how the quarry gets away ({@code SafeDeployment.travel}), {@code AFOOT} unless the landing has room
-     *        for a mount ({@code SafeDeployment.Result.mounted()}): only then does a body turn into a rider
+     * @param travel how the quarry gets away ({@code SafeDeployment.travel})
      * @return whether the body changed form
      */
     public static boolean settle(ServerPlayer player, boolean submerged, MonsterHabitat.Travel travel) {
-        return settle(player, submerged, travel, false);
+        return settle(player, submerged, travel, true);
     }
     /**
-     * {@link #settle(ServerPlayer, boolean, MonsterHabitat.Travel)} for a sortie's landing ({@link MonsterHabitat#sortie})
-     * or, with {@code retrack}, a retrack's ({@link MonsterHabitat#retrack}). The landing has room for a mount.
+     * {@link #settle(ServerPlayer, boolean, MonsterHabitat.Travel)}; {@code stable}: the landing was chosen with room for
+     * the hunter's mount ({@code SafeDeployment.Result.mounted()}). Without it no fresh mount comes out: a body that
+     * would turn into a rider there lands as it would after a quarry on foot. One that already is that rider stays one on
+     * foot and leaves its live mount where it was, still its own (docs/plan/骑兵形态.md §4); the next landing with room
+     * brings the mount along again.
      */
-    public static boolean settle(ServerPlayer player, boolean submerged, MonsterHabitat.Travel travel, boolean retrack) {
-        return settle(player, submerged, travel, retrack, true);
-    }
-    /**
-     * {@link #settle(ServerPlayer, boolean, MonsterHabitat.Travel, boolean)}; {@code stable}: the landing was chosen with
-     * room for the hunter's mount ({@code SafeDeployment.Result.mounted()}). Without it a rider landing there leaves its
-     * live mount where it was, still its own, and stays a rider on foot (docs/plan/骑兵形态.md §4); the next landing
-     * with room brings the mount along again.
-     */
-    public static boolean settle(ServerPlayer player, boolean submerged, MonsterHabitat.Travel travel, boolean retrack, boolean stable) {
+    public static boolean settle(ServerPlayer player, boolean submerged, MonsterHabitat.Travel travel, boolean stable) {
         var role = ROLES.get(player.getUUID());
         if (role == null || !(player.level() instanceof ServerLevel level)) return false;
         var site = MonsterHabitat.at(level, player.blockPosition(), submerged, travel);
-        var form = landing(role.form, site, retrack);
+        var form = MonsterHabitat.sortie(role.form, site);
+        if (!stable && form.mount() != null && form != role.form) form = MonsterHabitat.sortie(role.form, site.afoot());
         if (form != role.form) { convert(player, form, true); return true; }
         if (form.gear != null) { formGear(player, form, true); repairLoadout(player); }
         // A teleport throws the rider off; a live mount is brought along, a dead one stays dead (docs/plan/骑兵形态.md §1).
         if (form.mount() != null && stable) MonsterMounts.follow(player);
         return false;
     }
-    /** The form a body that is {@code current} lands as at {@code site}: a retrack's landing or a sortie's. */
-    private static MonsterForm landing(MonsterForm current, MonsterHabitat.Site site, boolean retrack) {
-        return retrack ? MonsterHabitat.retrack(current, site) : MonsterHabitat.sortie(current, site);
-    }
     /**
      * The rider form {@code player} would land as at {@code site} with its {@linkplain MonsterForm#mount mount} (and
      * the {@linkplain MonsterForm#pillion rider behind it}) under it, exactly as {@link #deploy} and {@link #settle} will
-     * decide it there; null when it would land on foot. A sortie lands as whatever the site makes of the role's base
-     * form; a retrack keeps the form it is, and an existing rider only brings its mount along while that still lives
-     * ({@link MonsterMounts#follow}).
+     * decide it there; null when it would land on foot. Every landing lands as whatever the site makes of the role's
+     * base form; on a retrack, a body that already is that rider only brings its mount along while that still lives
+     * ({@link MonsterMounts#follow}): a dead mount is never replaced, so it needs no room.
      */
     public static MonsterForm landingHorseman(ServerPlayer player, dev.rushorrot.core.round.MonsterRole kind,
                                               MonsterHabitat.Site site, boolean retrack) {
-        var current = retrack ? currentForm(player) : MonsterForm.base(kind);
-        if (current == null || current.role != kind) return null;
-        var form = landing(current, site, retrack);
+        var form = MonsterHabitat.sortie(MonsterForm.base(kind), site);
         if (form.mount() == null) return null;
-        if (form == current && MonsterMounts.mount(player) == null) return null;
+        if (retrack && form == currentForm(player) && MonsterMounts.mount(player) == null) return null;
         return form;
     }
     /** The environment turns the body: water makes a zombie a drowned, powder snow a skeleton a stray. */
