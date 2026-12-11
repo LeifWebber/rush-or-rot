@@ -160,8 +160,8 @@ def prepare(bundle, mode, port, bind='127.0.0.1'):
         'enable-rcon=false', 'enable-query=false', 'white-list=false',
         'level-name=world', 'level-seed=12345', 'gamemode=survival', 'difficulty=hard',
         'max-players=20', 'spawn-protection=0', 'view-distance=6', 'simulation-distance=4',
-        'pause-when-empty-seconds=0', 'motd=Rush or Rot 26.3 local MVP demo', '',
-    )))
+        'pause-when-empty-seconds=0', 'motd=怪猎速通 26.3 本地演示', '',
+    )), encoding='utf-8')
     write_json(run / 'demo.json', dict(schema=1, bundle=bundle.name, initialMode=mode, port=port, bind=bind))
     print(f'Demo 实例：{run}\n启动：python3 scripts/demo.py run {run.name}\n监听：{bind}:{port}', flush=True)
     return run
