@@ -1,6 +1,7 @@
 package dev.rushorrot.gametest;
 
 import dev.rushorrot.core.round.Bounty;
+import dev.rushorrot.core.round.BowProfile;
 import dev.rushorrot.core.round.MonsterRole;
 import dev.rushorrot.core.round.RoundPhase;
 import dev.rushorrot.core.round.ShopOffer;
@@ -24,6 +25,7 @@ import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -70,10 +72,6 @@ final class SkeletonArmsFixtures {
      * wallet must agree with), T's stars are locked, and M hunts T. The sequence ends with sortie 1 landed.
      */
     static GameTestSequence armedSkeleton(GameTestHelper test, LobbyRuntimeGameTest.Fixture f, Map<ShopOffer, Integer> purchases, int stars) {
-        int total = purchases.values().stream().mapToInt(Integer::intValue).sum();
-        int cost = 0;
-        for (int n = 0; n < total; n++) cost += ladderPrice(n);
-        int grant = cost;
         var sequence = test.startSequence()
                 .thenWaitUntil(() -> f.await(RoundRuntime.sessionState(f.server).filter(s -> s == RoundSession.State.OPEN).isPresent(), "Runtime bootstrap"))
                 .thenExecute(f::installClock);
@@ -103,29 +101,7 @@ final class SkeletonArmsFixtures {
                 })
                 .thenWaitUntil(() -> f.await(f.monster.participant().monsterRole() == MonsterRole.SKELETON && !f.session.mutationPending(),
                         "The skeleton role is saved"));
-        step(sequence, f, "Grant " + grant + " coins for the bow upgrades", reply -> {
-            var m = f.monster.participant();
-            f.session.adminCoins(f.round().roundId(), m.id(), m.lifeSequence(), m.wallet().coins(), grant, "gametest", "专武", reply);
-        });
-        int n = 0;
-        for (var entry : purchases.entrySet()) for (int i = 0; i < entry.getValue(); i++) {
-            var offer = entry.getKey();
-            int price = ladderPrice(n++);
-            int[] before = new int[1];
-            step(sequence, f, "Buy " + offer + " at " + price, reply -> {
-                var m = f.monster.participant();
-                test.assertValueEqual(m.wallet().nextPrice(f.round().rules(), offer), price, "The shared ladder's next price for " + offer);
-                before[0] = m.wallet().coins();
-                f.session.requestShopPurchase(f.round().roundId(), m.id(), m.lifeSequence(), m.monsterDeploymentSequence(), offer, price, reply);
-            });
-            sequence.thenExecute(() -> test.assertValueEqual(f.monster.participant().wallet().coins(), before[0] - price,
-                    "The engine took exactly the ladder price for " + offer));
-        }
-        sequence.thenExecute(() -> {
-            var wallet = f.monster.participant().wallet();
-            for (var entry : purchases.entrySet())
-                test.assertValueEqual(wallet.bought(entry.getKey()), entry.getValue(), "Bought " + entry.getKey());
-        });
+        buy(test, sequence, f, purchases, 0);
         lockStars(sequence, f, stars);
         return sequence.thenExecute(() -> {
                     f.clock.addAndGet(TimeUnit.SECONDS.toNanos(45));
@@ -162,6 +138,66 @@ final class SkeletonArmsFixtures {
                 .thenExecute(() -> test.assertValueEqual(MonsterRoundRuntime.sortieTier(f.monster.player), stars, "The resumed sortie hunts at the lower tier"));
     }
 
+    /**
+     * M, in the camp, is granted the coins and buys each offer of {@code purchases} that many times on top of
+     * {@code alreadyBought} bow upgrades, each at the shared ladder's next price (which the wallet must agree with).
+     */
+    private static void buy(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f,
+                            Map<ShopOffer, Integer> purchases, int alreadyBought) {
+        int total = purchases.values().stream().mapToInt(Integer::intValue).sum();
+        int cost = 0;
+        for (int n = alreadyBought; n < alreadyBought + total; n++) cost += ladderPrice(n);
+        int grant = cost;
+        var owned = new java.util.EnumMap<ShopOffer, Integer>(ShopOffer.class);
+        step(sequence, f, "Grant " + grant + " coins for the bow upgrades", reply -> {
+            var m = f.monster.participant();
+            for (var offer : purchases.keySet()) owned.put(offer, m.wallet().bought(offer));
+            f.session.adminCoins(f.round().roundId(), m.id(), m.lifeSequence(), m.wallet().coins(), grant, "gametest", "专武", reply);
+        });
+        int n = alreadyBought;
+        for (var entry : purchases.entrySet()) for (int i = 0; i < entry.getValue(); i++) {
+            var offer = entry.getKey();
+            int price = ladderPrice(n++);
+            int[] before = new int[1];
+            step(sequence, f, "Buy " + offer + " at " + price, reply -> {
+                var m = f.monster.participant();
+                test.assertValueEqual(m.wallet().nextPrice(f.round().rules(), offer), price, "The shared ladder's next price for " + offer);
+                before[0] = m.wallet().coins();
+                f.session.requestShopPurchase(f.round().roundId(), m.id(), m.lifeSequence(), m.monsterDeploymentSequence(), offer, price, reply);
+            });
+            sequence.thenExecute(() -> test.assertValueEqual(f.monster.participant().wallet().coins(), before[0] - price,
+                    "The engine took exactly the ladder price for " + offer));
+        }
+        sequence.thenExecute(() -> {
+            var wallet = f.monster.participant().wallet();
+            for (var entry : purchases.entrySet())
+                test.assertValueEqual(wallet.bought(entry.getKey()), owned.get(entry.getKey()) + entry.getValue(), "Bought " + entry.getKey());
+        });
+    }
+
+    /**
+     * M returns to the camp of its own accord, buys {@code purchases} on top of {@code alreadyBought} bow upgrades while
+     * its sortie is paused, and resumes onto T locked at {@code stars} as sortie {@code sortie}. A resumed sortie never
+     * climbs, so {@code stars} must not be above the tier it paused at; the upgrades are the wallet's, so the resumed
+     * body shoots with them at once.
+     */
+    static void rearm(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f,
+                      Map<ShopOffer, Integer> purchases, int alreadyBought, int stars, int sortie) {
+        sequence.thenExecute(() -> {
+                    test.assertTrue(dev.rushorrot.lobby.LobbyRuntime.useReturn(f.monster.player), "The skeleton channels a voluntary return");
+                    f.ageReturnChannel();
+                })
+                .thenWaitUntil(() -> f.await(f.monsterReady(false), "The voluntary return enters the camp"))
+                .thenExecute(() -> f.monster.player = f.monster.current());
+        buy(test, sequence, f, purchases, alreadyBought);
+        lockStars(sequence, f, stars);
+        sequence.thenExecute(() -> f.monster.hunt(f.target.profile.id()))
+                .thenWaitUntil(() -> f.await(f.deployed(sortie), "The rearmed skeleton resumes its sortie"))
+                .thenIdle(5)
+                .thenExecute(() -> test.assertValueEqual(MonsterRoundRuntime.sortieTier(f.monster.player), stars,
+                        "The resumed sortie keeps its tier"));
+    }
+
     /** Locks T's stars through the administrator's bounty lock, the one way to reach any star count at once. */
     static void lockStars(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, int stars) {
         step(sequence, f, "Lock the human at " + stars + " stars", reply -> {
@@ -180,13 +216,21 @@ final class SkeletonArmsFixtures {
      * +x; {@code check} receives the arrow's speed off the bow, without the shooter's own motion it carries.
      */
     static void fullDrawShot(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, int drawTicks, Consumer<Shot> check) {
-        var motion = new AtomicReference<Vec3>();
+        startDraw(test, sequence, f, -90, 0);
+        sequence.thenIdle(drawTicks);
+        release(test, sequence, f, true, check);
+    }
+
+    /**
+     * M, standing still where it is and not sneaking, faces {@code yRot}/{@code xRot} and starts drawing the bow in its
+     * main hand; any arrow it shot before is cleared first. {@link #release} looses it.
+     */
+    static void startDraw(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, float yRot, float xRot) {
         sequence.thenExecute(() -> {
                     var player = f.monster.player;
-                    f.monster.move(player.position());
+                    stand(f, f.monster, player.position(), yRot, xRot);
                     player.setDeltaMovement(Vec3.ZERO);
                     player.setShiftKeyDown(false);
-                    player.setYRot(-90); player.setXRot(0);
                     clearArrows(f);
                 })
                 .thenIdle(5)
@@ -195,23 +239,51 @@ final class SkeletonArmsFixtures {
                     test.assertTrue(player.getMainHandItem().is(Items.BOW) && MonsterBow.volleyBow(player, player.getMainHandItem()),
                             "The sortie's own bow is in hand");
                     test.assertFalse(player.getCooldowns().isOnCooldown(player.getMainHandItem()), "The bow is not resting before the draw");
+                    player.setYRot(yRot); player.setXRot(xRot); player.setYHeadRot(yRot);
                     test.assertTrue(MonsterRoles.useControl(player, InteractionHand.MAIN_HAND), "The skeleton draws its bow");
-                })
-                .thenIdle(drawTicks)
-                .thenExecute(() -> {
-                    var player = f.monster.player;
-                    player.setShiftKeyDown(false);
-                    var known = player.getKnownMovement();
-                    motion.set(new Vec3(known.x, player.onGround() ? 0 : known.y, known.z));
-                    MonsterBow.release(player);
-                    var arrows = f.level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(4),
-                            arrow -> arrow.getOwner() == player && !arrow.isRemoved());
-                    test.assertValueEqual(arrows.size(), 1, "One release looses one arrow");
-                    var arrow = arrows.getFirst();
-                    check.accept(new Shot(arrow, arrow.getDeltaMovement().subtract(motion.get()).length(),
-                            player.getCooldowns().isOnCooldown(player.getMainHandItem())));
-                    arrow.discard();
                 });
+    }
+
+    /**
+     * M, not sneaking, releases the bow {@link #startDraw} drew; {@code check} receives the arrow's speed off the bow,
+     * without the shooter's own motion it carries. A {@code discard}ed arrow is removed after the check; otherwise it
+     * flies on.
+     */
+    static void release(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, boolean discard, Consumer<Shot> check) {
+        sequence.thenExecute(() -> {
+            var player = f.monster.player;
+            player.setShiftKeyDown(false);
+            var known = player.getKnownMovement();
+            var motion = new Vec3(known.x, player.onGround() ? 0 : known.y, known.z);
+            MonsterBow.release(player);
+            var arrows = f.level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(4),
+                    arrow -> arrow.getOwner() == player && !arrow.isRemoved());
+            test.assertValueEqual(arrows.size(), 1, "One release looses one arrow");
+            var arrow = arrows.getFirst();
+            check.accept(new Shot(arrow, arrow.getDeltaMovement().subtract(motion).length(),
+                    player.getCooldowns().isOnCooldown(player.getMainHandItem())));
+            if (discard) arrow.discard();
+        });
+    }
+
+    /**
+     * Teleports {@code peer} to {@code position} facing {@code yRot}/{@code xRot}, and its client applies the turn too,
+     * so the client's later moves keep it; the head turns with it (shield blocking reads the head's yaw).
+     */
+    static void stand(LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer peer, Vec3 position, float yRot, float xRot) {
+        peer.player.teleport(new TeleportTransition(f.level, position, Vec3.ZERO, yRot, xRot, TeleportTransition.DO_NOTHING));
+        peer.acknowledge();
+        peer.player.setYHeadRot(yRot);
+    }
+
+    /**
+     * The bow M's sortie shoots with now, as {@code MonsterBow} builds it: the wallet's upgrades at the sortie's tier,
+     * from the rules' draw time. The rest between shots is left at 0: these tests read the rest off the bow's cooldown.
+     */
+    static BowProfile profile(LobbyRuntimeGameTest.Fixture f) {
+        var draw = f.round().rules().combatValues().getOrDefault("skeleton.bowChargeTicks", 20.0);
+        return f.monster.participant().wallet().bowArms().profile(draw.intValue(), 0, f.level.getDifficulty().getId(),
+                MonsterRoundRuntime.sortieTier(f.monster.player));
     }
 
     private static void clearArrows(LobbyRuntimeGameTest.Fixture f) {

@@ -42,6 +42,8 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
     public static final int QUIVER_TICKS = 100;
     /** Overdraw from which an arrow knocks back like Punch I, and from which like Punch II and disables a shield. */
     public static final double PUNCH_ONE_SECONDS = 1, PUNCH_TWO_SECONDS = 4, SHIELD_BREAK_SECONDS = 4;
+    /** How long a shield an overdrawn arrow breaks stays disabled, as an axe's blow disables it (Items.AXE's weapon). */
+    public static final float SHIELD_DISABLE_SECONDS = 5;
     /** Charge counts in ticks; overdraw in seconds. */
     static final int TICKS_PER_SECOND = 20;
     /** Slack for fractional charge summed tick by tick, so a threshold reached on paper is reached. */
@@ -121,6 +123,13 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
 
     /** The most charge the bow holds: a full draw, plus the overdraw it allows. */
     public double maxCharge() { return fullDrawTicks + overdrawSeconds * TICKS_PER_SECOND; }
+
+    /**
+     * The charge of a draw held for {@code heldTicks}, of which sneaking with the held breath added {@code sneakBonus}
+     * beyond one per tick ({@link #chargeRate} − 1 for each such tick), capped at {@link #maxCharge}. Without a bonus it
+     * is the ticks held, as far as the bow goes.
+     */
+    public double charge(int heldTicks, double sneakBonus) { return Math.min(maxCharge(), Math.max(0, heldTicks) + sneakBonus); }
 
     /** Whether charging further still adds anything: false once the bow is at {@link #maxCharge}. */
     public boolean charging(double charge) { return charge < maxCharge() - EPSILON; }

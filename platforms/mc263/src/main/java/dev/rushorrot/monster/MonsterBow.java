@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.MinecraftServer;
@@ -30,18 +32,20 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * A skeleton player's bow: drawing, releasing, the sneak-release volley and the native shot itself, with a player's
- * bow feel (docs/plan/骷髅专武.md §2, §3): a weak release looses a weak arrow, the rest after a shot is the vanilla
- * item cooldown, and the arrow leaves from the player's own eyes carrying its motion. The body it
+ * A skeleton player's bow: drawing, releasing, the heavy bow's overdraw, the sneak-release volley and the native shot
+ * itself, with a player's bow feel (docs/plan/骷髅专武.md §2, §3, §4.4): a weak release looses a weak arrow, the rest
+ * after a shot is the vanilla item cooldown, and the arrow leaves from the player's own eyes carrying its motion. The body it
  * shoots from is the {@link MonsterRoles} role ({@link Body}); this class keeps no per-player state of its own
  * besides the volley's cooldown memory outside a formal round.
  */
@@ -74,13 +78,31 @@ public final class MonsterBow {
     /** The bow's state for one role. */
     static final class State {
         private long nextBurstAt;
-        private int chargeTick = -1, burstRemaining, arrowsFired;
+        /**
+         * The server tick the draw began at, or -1 while the bow is not drawn; the last tick its charge accrued; and the
+         * charge sneaking with the held breath added beyond one per tick ({@link BowProfile#charge}).
+         */
+        private int chargeTick = -1, chargedTo;
+        private double sneakCharge;
+        private int burstRemaining, arrowsFired;
+        /** The overdraw thresholds this draw has chimed for, one bit per {@link MonsterBowDisplay.OverdrawCue}. */
+        private int overdrawCues;
         private InteractionHand bowHand = InteractionHand.MAIN_HAND;
-        private boolean volleyCued, volleyPose;
+        /** overdrawing: this draw borrows the experience bar ({@link MonsterBowGauge}). */
+        private boolean volleyCued, volleyPose, overdrawing;
     }
+
+    /** Ours alone: an overdrawn arrow trails crit particles for show, without the native crit's extra damage. */
+    static final String OVERDRAWN = "ror.shot-overdrawn";
+    /** Ours alone: an arrow overdrawn long enough to disable the shield that blocks it. */
+    static final String SHIELD_BREAKER = "ror.shot-shield-breaker";
+    /** How far from the owner's eyes, forward and down, the overdraw's particles gather: about where the bow is. */
+    private static final double PARTICLE_FORWARD = 0.6, PARTICLE_DOWN = 0.3;
 
     /** Dresses the sortie bow and raises the native body's bow while the volley lasts; runs whether or not the body may act. */
     static void show(ServerPlayer player, Body body) {
+        // A draw that ended without a release (cancelled, dropped, or the body may not act) gives the bar back here.
+        if (body.bow().chargeTick < 0) endOverdraw(player, body.bow());
         if (body.form().skeleton()) {
             var arms = arms(player);
             int tier = MonsterRoundRuntime.sortieTier(player);
@@ -91,14 +113,27 @@ public final class MonsterBow {
         boolean aiming = volleying(player);
         if (aiming != bow.volleyPose) { bow.volleyPose = aiming; MonsterDisguise.refreshMetadata(player); }
     }
-    /** A tick in which the body may act: drops a draw that ended, cues a full draw and looses the volley's next arrow. */
+    /**
+     * A tick in which the body may act: drops a draw that ended, charges the draw, cues a full draw, shows the overdraw
+     * and looses the volley's next arrow.
+     */
     static void tick(ServerPlayer player, Body body, MinecraftServer server) {
         var bow = body.bow();
         if (bow.chargeTick >= 0 && (!player.isUsingItem() || !player.getItemInHand(bow.bowHand).is(Items.BOW))) bow.chargeTick = -1;
-        if (bow.chargeTick >= 0 && !bow.volleyCued && player.isShiftKeyDown()
-                && volleyBow(player, player.getItemInHand(bow.bowHand)) && burstCooldownRemaining(player) <= 0
-                && profile(player, body).fullyDrawn(server.getTickCount() - bow.chargeTick)) {
-            bow.volleyCued = true; MonsterBowDisplay.fullDrawCue(player);
+        if (bow.chargeTick >= 0) {
+            var profile = profile(player, body);
+            int now = server.getTickCount();
+            // Each tick drawn adds the charge rate; only the held breath, while sneaking, adds more than the tick itself.
+            if (now > bow.chargedTo) {
+                if (profile.charging(charge(bow, profile, now))) bow.sneakCharge += profile.chargeRate(player.isShiftKeyDown()) - 1;
+                bow.chargedTo = now;
+            }
+            double charge = charge(bow, profile, now);
+            if (!bow.volleyCued && player.isShiftKeyDown() && volleyBow(player, player.getItemInHand(bow.bowHand))
+                    && burstCooldownRemaining(player) <= 0 && profile.fullyDrawn(charge)) {
+                bow.volleyCued = true; MonsterBowDisplay.fullDrawCue(player);
+            }
+            overdraw(player, bow, profile, charge, now - bow.chargeTick);
         }
         if (bow.burstRemaining > 0 && System.nanoTime() >= bow.nextBurstAt) {
             // The volley is loosed from the bow in hand; switching it away cancels the unfired arrows.
@@ -114,15 +149,69 @@ public final class MonsterBow {
     static boolean busy(Body body) { return body.bow().burstRemaining > 0 || body.bow().chargeTick >= 0; }
     /** The bow's part of {@link MonsterRoles#status}. */
     static String status(Body body) { return "burstRemaining=" + body.bow().burstRemaining + "; arrowsFired=" + body.bow().arrowsFired; }
-    /** Forgets every volley cooldown and bow dressing when the server stops. */
-    static void reset() { BURST_READY.clear(); MonsterBowDisplay.clearAll(); }
+    /** Forgets every volley cooldown, bow dressing and borrowed experience bar when the server stops. */
+    static void reset() { BURST_READY.clear(); MonsterBowDisplay.clearAll(); MonsterBowGauge.clearAll(); }
     /**
-     * The body is left: its bow's dressing goes, and so does the rest after its last shot, which the vanilla cooldown
-     * keeps by item kind and would otherwise follow the player back to a human's bow.
+     * The body is left: its bow's dressing and any borrowed experience bar go, and so does the rest after its last
+     * shot, which the vanilla cooldown keeps by item kind and would otherwise follow the player back to a human's bow.
      */
     static void leave(ServerPlayer player) {
-        MonsterBowDisplay.clear(player);
+        // The role and its bow state are already gone; only the owner's presentation is left to take back.
+        MonsterBowDisplay.clear(player); MonsterBowGauge.clear(player);
         player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(new ItemStack(Items.BOW)));
+    }
+
+    /** The draw's charge at {@code now}: the ticks held plus what the held breath added, as far as the bow goes. */
+    private static double charge(State bow, BowProfile profile, int now) { return profile.charge(now - bow.chargeTick, bow.sneakCharge); }
+
+    /**
+     * The overdraw of a draw at {@code charge}, {@code heldTicks} into it (docs/plan/骷髅专武.md §4.4): from the full draw
+     * on, a bow that may overdraw borrows the experience bar for the charge in milliseconds, so the reading starts at
+     * 1000 and never flickers on and off at the threshold; the owner hears each threshold once; and once past the
+     * full draw, others see the bow gather particles.
+     */
+    private static void overdraw(ServerPlayer player, State bow, BowProfile profile, double charge, int heldTicks) {
+        if (profile.overdrawSeconds() <= 0 || !profile.fullyDrawn(charge)) return;
+        bow.overdrawing = true;
+        MonsterBowGauge.show(player, profile.chargeMillis(charge), (float) profile.overdrawProgress(charge));
+        var shot = profile.shot(charge);
+        MonsterBowDisplay.OverdrawCue loudest = null;
+        for (var cue : MonsterBowDisplay.OverdrawCue.values()) {
+            boolean reached = switch (cue) {
+                case PUNCH_ONE -> shot.punch() >= 1;
+                case PUNCH_TWO -> shot.punch() >= 2 || shot.breaksShield();
+                case FULL -> !profile.charging(charge);
+            };
+            int bit = 1 << cue.ordinal();
+            if (reached && (bow.overdrawCues & bit) == 0) { bow.overdrawCues |= bit; loudest = cue; }
+        }
+        // Thresholds crossed in one tick chime once, at the highest pitch.
+        if (loudest != null) MonsterBowDisplay.overdrawCue(player, loudest);
+        double seconds = profile.overdraw(charge);
+        if (seconds > 0 && heldTicks % 2 == 0) overdrawParticles(player, seconds);
+    }
+
+    /**
+     * The overdraw's particles where the bow is, more of them the longer it is held, for every other player within the
+     * native particle range ({@code ServerLevel.sendParticles} for one player: 32 blocks). Never for the owner: in the
+     * first person they would cloud the crosshair, and the experience bar tells the owner the same.
+     */
+    private static void overdrawParticles(ServerPlayer player, double seconds) {
+        var level = player.level();
+        var look = player.getLookAngle();
+        double x = player.getX() + look.x * PARTICLE_FORWARD;
+        double y = player.getEyeY() - PARTICLE_DOWN + look.y * PARTICLE_FORWARD;
+        double z = player.getZ() + look.z * PARTICLE_FORWARD;
+        int count = seconds >= BowProfile.PUNCH_TWO_SECONDS ? 4 : seconds >= BowProfile.PUNCH_ONE_SECONDS ? 2 : 1;
+        for (var other : level.players())
+            if (other != player) level.sendParticles(other, ParticleTypes.ENCHANTED_HIT, false, false, x, y, z, count, 0.15, 0.15, 0.15, 0);
+    }
+
+    /** The draw no longer borrows the experience bar; a later reading of its own (the quiver) is left alone. */
+    private static void endOverdraw(ServerPlayer player, State bow) {
+        if (!bow.overdrawing) return;
+        bow.overdrawing = false;
+        MonsterBowGauge.clear(player);
     }
 
     /**
@@ -135,7 +224,8 @@ public final class MonsterBow {
                 || player.getCooldowns().isOnCooldown(player.getItemInHand(hand))) {
             refuse(player); return false;
         }
-        bow.chargeTick = player.level().getServer().getTickCount(); bow.bowHand = hand; bow.volleyCued = false;
+        bow.chargeTick = player.level().getServer().getTickCount(); bow.chargedTo = bow.chargeTick; bow.sneakCharge = 0;
+        bow.overdrawCues = 0; bow.bowHand = hand; bow.volleyCued = false;
         player.startUsingItem(hand); return true;
     }
     /**
@@ -153,11 +243,12 @@ public final class MonsterBow {
         var body = MonsterRoles.bowBody(player); if (body == null) return;
         var bow = body.bow();
         int started = bow.chargeTick; bow.chargeTick = -1;
+        endOverdraw(player, bow);
         boolean holding = player.getItemInHand(bow.bowHand).is(Items.BOW);
         player.stopUsingItem();
         if (!MonsterRoundRuntime.canAct(player) || !body.form().skeleton() || !holding || started < 0 || bow.burstRemaining > 0) return;
         var profile = profile(player, body);
-        int held = player.level().getServer().getTickCount() - started;
+        double held = profile.charge(player.level().getServer().getTickCount() - started, bow.sneakCharge);
         // Too weak a release looses nothing and rests nothing, as a player's bow (BowItem.releaseUsing).
         if (!profile.looses(held)) return;
         // Sneak is read at release: crouching mid-draw still looses the volley from a full draw; a cooling volley or a
@@ -223,7 +314,7 @@ public final class MonsterBow {
     }
     private static void startBurst(ServerPlayer player, Body body, InteractionHand hand) {
         var bow = body.bow();
-        player.stopUsingItem(); bow.chargeTick = -1; bow.bowHand = hand;
+        player.stopUsingItem(); bow.chargeTick = -1; endOverdraw(player, bow); bow.bowHand = hand;
         shootFullDraw(player, body, player.getItemInHand(hand));
         bow.burstRemaining = (int) body.value("skeleton.burstCount") - 1;
         bow.nextBurstAt = System.nanoTime() + (long) body.value("skeleton.burstIntervalMillis") * 1_000_000L;
@@ -287,6 +378,8 @@ public final class MonsterBow {
      * damage is then rescaled so the upgrades' extra speed adds no damage of its own ({@link BowProfile#baseDamageScale}).
      * It leaves from the player's own eyes and carries the player's motion, as an arrow from a player's bow does
      * ({@code Projectile.shootFromRotation}), and the bow rests ({@link BowProfile#restTicks}) as a vanilla item cooldown.
+     * An overdrawn arrow also knocks back by its {@link BowProfile.Shot#punch}, may disable a shield
+     * ({@link #breaksShield}) and trails crit particles that add no damage ({@link #overdrawn}).
      */
     private static void shoot(ServerPlayer player, Body body, BowProfile profile, ItemStack weapon, double charge) {
         if (weapon.isEmpty()) return;
@@ -295,14 +388,21 @@ public final class MonsterBow {
         var ammunition = selectedArrow(player);
         // The endless arrow is the native plain arrow; the projectile carries none of its sortie markings.
         var template = MonsterItems.matches(player, ammunition, ENDLESS_ARROW) ? new ItemStack(Items.ARROW) : ammunition;
-        AbstractArrow arrow = ((MonsterSkeletonAccessor) body.model()).ror$getArrow(template, (float) profile.power(charge), weapon);
+        // The arrow keeps a copy of the weapon it was fired from, and its knockback reads Punch off that copy
+        // (AbstractArrow.doKnockback): an overdrawn arrow is fired from a punching copy, the held bow stays as it is.
+        var firedFrom = shot.punch() > 0 ? punching(player, weapon, shot.punch()) : weapon;
+        AbstractArrow arrow = ((MonsterSkeletonAccessor) body.model()).ror$getArrow(template, (float) profile.power(charge), firedFrom);
         arrow.setBaseDamage(((MonsterArrowAccessor) arrow).ror$getBaseDamage() * profile.baseDamageScale(charge));
         if (body.form().arrowEffect() != null) capOwnEffect(arrow, body.form().arrowEffect());
         // Bought tipped arrows are real ammunition; any other arrow stays an unlimited native template.
         if (MonsterItems.matches(player, ammunition, SHOP_ARROW)) ammunition.shrink(1);
         arrow.setOwner(player); MonsterCombatRuntime.stampSource(arrow, player);
         MonsterRoles.tagShot(arrow, player, body);
-        arrow.pickup = AbstractArrow.Pickup.DISALLOWED; arrow.setCritArrow(false);
+        // An overdrawn arrow trails the native crit particles; MonsterArrowMixin leaves out the crit's extra damage.
+        boolean overdrawn = profile.overdraw(charge) > 0;
+        if (overdrawn) arrow.entityTags().add(OVERDRAWN);
+        if (shot.breaksShield()) arrow.entityTags().add(SHIELD_BREAKER);
+        arrow.pickup = AbstractArrow.Pickup.DISALLOWED; arrow.setCritArrow(overdrawn);
         // The native model made it at the model's eyes; a player's arrow leaves from the player's (AbstractArrow's owner constructor).
         arrow.setPos(player.getX(), player.getEyeY() - 0.1F, player.getZ());
         Vec3 aim = player.getLookAngle();
@@ -315,6 +415,19 @@ public final class MonsterBow {
         body.bow().arrowsFired++;
         player.level().playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.SKELETON_SHOOT, SoundSource.HOSTILE, 1, 1);
     }
+
+    /** A copy of {@code weapon} with Punch at {@code level} at least, to fire an overdrawn arrow from. */
+    private static ItemStack punching(ServerPlayer player, ItemStack weapon, int level) {
+        var copy = weapon.copy();
+        copy.enchant(player.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.PUNCH), level);
+        return copy;
+    }
+
+    /** Whether {@code entity} is an overdrawn arrow, whose crit is only for show ({@link #OVERDRAWN}). */
+    public static boolean overdrawn(Entity entity) { return entity instanceof AbstractArrow && entity.entityTags().contains(OVERDRAWN); }
+
+    /** Whether {@code entity} is an arrow that disables the shield blocking it ({@link #SHIELD_BREAKER}). */
+    public static boolean breaksShield(Entity entity) { return entity instanceof AbstractArrow && entity.entityTags().contains(SHIELD_BREAKER); }
 
     /**
      * The damage a hit on a player may deal, after the difficulty's scaling and before the shield, the invulnerability

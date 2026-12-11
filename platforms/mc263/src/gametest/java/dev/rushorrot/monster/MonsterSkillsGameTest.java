@@ -533,6 +533,57 @@ public final class MonsterSkillsGameTest {
         });
     }
 
+    /**
+     * An overdrawn arrow trails crit particles but its hit adds none of the native crit's random damage
+     * (docs/plan/骷髅专武.md §4.4; AbstractArrow.onHitEntity adds {@code nextInt(damage / 2 + 2)} to a crit). Identical
+     * arrows hit an armourless cow from the same spot at the same speed: two plain ones fix the native damage, then
+     * four overdrawn crit arrows must each deal exactly that. Were the crit not left out, each would add 0 to 10 at
+     * random, and all four adding 0 has a chance of 1 in 20736.
+     */
+    @GameTest(maxTicks = 400)
+    public void overdrawnArrowsTrailCritsWithoutTheCritsDamage(GameTestHelper test) {
+        var level = test.getLevel();
+        var cow = test.spawn(EntityTypes.COW, new BlockPos(3, 2, 1));
+        cow.setNoAi(true);
+        cow.getAttribute(Attributes.MAX_HEALTH).setBaseValue(1000); cow.setHealth(1000);
+        var spot = cow.position();
+        var damages = new ArrayList<Float>();
+        var sequence = test.startSequence().thenIdle(5);
+        for (int i = 0; i < 6; i++) {
+            boolean overdrawn = i >= 2;
+            var arrow = new net.minecraft.world.entity.projectile.arrow.Arrow[1];
+            float[] before = new float[1];
+            // Past the hurt window of the arrow before (LivingEntity.hurtServer), so every hit counts in full.
+            sequence.thenIdle(12).thenExecute(() -> {
+                        cow.teleportTo(spot.x, spot.y, spot.z); cow.setDeltaMovement(Vec3.ZERO);
+                        before[0] = cow.getHealth();
+                        var shot = new net.minecraft.world.entity.projectile.arrow.Arrow(level, spot.x - 1.5, spot.y + 0.5, spot.z,
+                                new ItemStack(Items.ARROW), null);
+                        shot.setBaseDamage(10);
+                        shot.setDeltaMovement(2, 0, 0);
+                        shot.pickup = AbstractArrow.Pickup.DISALLOWED;
+                        if (overdrawn) { shot.setCritArrow(true); shot.entityTags().add(MonsterBow.OVERDRAWN); }
+                        test.assertTrue(MonsterBow.overdrawn(shot) == overdrawn, "Only the tagged arrow reads as overdrawn");
+                        test.assertTrue(level.addFreshEntity(shot), "The arrow enters the world");
+                        arrow[0] = shot;
+                    })
+                    .thenWaitUntil(() -> test.assertTrue(arrow[0].isRemoved(),
+                            "The arrow hits the cow and is gone: at " + arrow[0].position() + ", cow at " + cow.position()
+                                    + ", damages so far " + damages + ", cow health " + cow.getHealth()))
+                    .thenExecute(() -> {
+                        if (overdrawn) test.assertTrue(arrow[0].isCritArrow(), "The overdrawn arrow still trails crits");
+                        damages.add(before[0] - cow.getHealth());
+                    });
+        }
+        sequence.thenExecute(() -> {
+            float plain = damages.getFirst();
+            test.assertTrue(plain > 0 && damages.get(1) == plain, "Two plain arrows deal the same native damage: " + damages);
+            for (int i = 2; i < damages.size(); i++)
+                test.assertTrue(damages.get(i) == plain, "Every overdrawn crit arrow deals the plain damage, no crit bonus: " + damages);
+            cow.discard();
+        }).thenSucceed();
+    }
+
     private static final class Fixture implements AutoCloseable {
         final GameTestHelper test;
         final ServerLevel level;

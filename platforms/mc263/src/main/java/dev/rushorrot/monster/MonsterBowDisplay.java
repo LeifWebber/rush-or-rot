@@ -127,6 +127,25 @@ public final class MonsterBowDisplay {
     /** A private "full draw" click: releasing now looses the volley. */
     static void fullDrawCue(ServerPlayer player) { cue(player, SoundEvents.CROSSBOW_QUICK_CHARGE_3, 1.2F); }
 
+    /** The overdraw's thresholds, in the order of their rising chimes. */
+    enum OverdrawCue {
+        /** The arrow knocks back like Punch I. */
+        PUNCH_ONE(0.84F),
+        /** Like Punch II, and it disables a shield. */
+        PUNCH_TWO(1.12F),
+        /** The bow holds no more. */
+        FULL(1.5F);
+
+        final float pitch;
+        OverdrawCue(float pitch) { this.pitch = pitch; }
+    }
+
+    /**
+     * A private chime as the overdraw crosses {@code cue} (docs/plan/骷髅专武.md §4.4): the owner aims at the quarry, not
+     * at the experience bar.
+     */
+    static void overdrawCue(ServerPlayer player, OverdrawCue cue) { cue(player, SoundEvents.NOTE_BLOCK_PLING, cue.pitch); }
+
     private static void cue(ServerPlayer player, net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent> sound, float pitch) {
         player.connection.send(new ClientboundSoundPacket(sound, SoundSource.PLAYERS,
                 player.getX(), player.getY(), player.getZ(), 0.8F, pitch, player.getRandom().nextLong()));

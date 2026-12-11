@@ -189,6 +189,24 @@ class BowProfileTest {
     }
 
     @Test
+    void chargeIsTheTicksHeldPlusTheBreathsBonusUpToTheBowsLimit() {
+        var plain = BowProfile.base(20, 20, 3);
+        for (int held = 0; held <= 20; held++) assertEquals(held, plain.charge(held, 0), "Without a bonus the charge is the ticks held");
+        assertEquals(20, plain.charge(35, 0), "A bow without overdraw holds no more than a full draw");
+        var heavy = new BowProfile(4, 0, 3.2, 0, 4, 1.33, 9, 2, Set.of(BowSkill.BREATH));
+        assertEquals(184, heavy.maxCharge());
+        // Sneaking throughout with the breath at five stars: each tick held adds 2.
+        for (int held = 1; held <= 50; held++) assertEquals(2.0 * held, heavy.charge(held, held), 1e-9);
+        assertEquals(184, heavy.charge(150, 150), "The breath charges no further than the bow's limit");
+        assertEquals(0, heavy.charge(-3, 0), "A draw cannot hold negative ticks");
+    }
+
+    @Test
+    void anOverdrawnShieldBreakDisablesTheShieldAsAnAxeDoes() {
+        assertEquals(5, BowProfile.SHIELD_DISABLE_SECONDS);
+    }
+
+    @Test
     void fractionalChargeFollowsTheSameCurve() {
         var bow = BowProfile.base(20, 20, 3);
         assertEquals(bow.power(10), bow.power(10.0));
