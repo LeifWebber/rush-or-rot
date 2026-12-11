@@ -364,6 +364,9 @@ def tower(b, feet):
     b.set(x1 - 1, feet, 45, "minecraft:vault[facing=west,ominous=true]", f"{part}/宝物间")
     b.bound("vault", "block", (x1 - 1, feet, 43), "minecraft:vault")
     b.bound("ominous_vault", "block", (x1 - 1, feet, 45), "minecraft:vault")
+    # 寄存柜：夹在两只宝库中间，背靠塔墙
+    b.set(x1 - 1, feet, 44, "minecraft:ender_chest[facing=west]", f"{part}/宝物间")
+    b.bound("locker", "block", (x1 - 1, feet, 44), "minecraft:ender_chest")
     for z in (42, 46):
         b.set(62, feet + 3, z, rod("down"), f"{part}/宝物间")
     b.fill(x0 + 1, feet - 1, z0 + 1, x1 - 1, feet - 1, z1 - 1, PURPUR, f"{part}/宝物间")

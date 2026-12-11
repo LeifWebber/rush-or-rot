@@ -40,6 +40,7 @@
     {"function": "role_creeper", "as": "model", "at": [83, 24, 71], "yaw": 180},
     {"function": "vault", "as": "block", "at": [93, 23, 56]},
     {"function": "ominous_vault", "as": "block", "at": [93, 23, 60]},
+    {"function": "locker", "as": "block", "at": [93, 23, 57]},
     {"function": "merchant", "as": "model", "at": [91, 24, 69], "yaw": 135},
     {"function": "courtyard", "as": "zone", "at": [80, 23, 58], "shape": "box", "box": [17, 16, 18]}
   ],

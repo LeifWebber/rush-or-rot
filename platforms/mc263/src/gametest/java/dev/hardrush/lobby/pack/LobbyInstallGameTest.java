@@ -37,9 +37,9 @@ public final class LobbyInstallGameTest {
     private static final int MAX_SIZE = 256;
     /**
      * Every marker of the default pack: 3 zones, 35 points (three of each landing, the podium and the five archive stands among them), 4 models,
-     * 9 triggers, the altar light, the status sign and the archive's title sign.
+     * 10 triggers (the locker between the vaults among them), the altar light, the status sign and the archive's title sign.
      */
-    private static final int DEFAULT_MARKERS = 54;
+    private static final int DEFAULT_MARKERS = 55;
 
     /** GameTests tick unthrottled; chunk generation and entity IO run on worker threads by wall clock. */
     @GameTest(maxTicks = 60000)
@@ -58,8 +58,8 @@ public final class LobbyInstallGameTest {
                 .thenExecute(() -> {
                     if (!(outcome.get() instanceof LobbyInstall.Outcome.Installed done))
                         throw new AssertionError("The default pack installs: " + outcome.get());
-                    // The default pack predates the locker (design 寄存柜 6), so it gets that stand-in and no other.
-                    test.assertValueEqual(done.fallbacks().functions(), List.of(LobbyFunction.LOCKER), "The default pack needs only the locker's stand-in");
+                    // The default pack has every required function itself, the locker included (design 寄存柜 6).
+                    test.assertValueEqual(done.fallbacks(), FallbackFacilities.Placed.NONE, "The default pack needs no stand-in");
                     try {
                         check(test, storage, key, done);
                     } catch (IOException | PackException e) {
@@ -91,16 +91,16 @@ public final class LobbyInstallGameTest {
         test.assertValueEqual(problems, List.<Problem>of(), "No acceptance problem, not even a warning");
         test.assertValueEqual(done.warnings(), List.<Problem>of(), "The install reported no warning");
         var locker = plan.triggers(LobbyFunction.LOCKER);
-        // The two vaults stand side by side: one stand-in beside them serves both (design 寄存柜 6).
-        test.assertValueEqual(locker.size(), 1, "One locker, the stand-in");
+        // The pack's own locker, between the two vaults it serves (design 寄存柜 6).
+        test.assertValueEqual(locker.size(), 1, "One locker, the pack's own");
         var cell = locker.getFirst().block();
         boolean near = java.util.stream.Stream.of(LobbyFunction.VAULT, LobbyFunction.OMINOUS_VAULT).flatMap(v -> plan.triggers(v).stream())
                 .map(dev.hardrush.core.lobby.plan.Trigger::block).filter(java.util.Objects::nonNull)
                 .allMatch(v -> Math.sqrt(Math.pow(v.x() - cell.x(), 2) + Math.pow(v.y() - cell.y(), 2) + Math.pow(v.z() - cell.z(), 2))
                         <= LobbyPlanValidator.LOCKER_REACH);
-        test.assertTrue(near, "The default pack's stand-in locker stands within reach of both vaults: " + cell);
+        test.assertTrue(near, "The default pack's locker stands within reach of both vaults: " + cell);
         var chest = new BlockPos(cell.x(), cell.y(), cell.z());
-        test.assertTrue(level.getBlockState(chest).is(Blocks.ENDER_CHEST), "An ender chest stands in for the locker at " + chest);
+        test.assertTrue(level.getBlockState(chest).is(Blocks.ENDER_CHEST), "The locker is the pack's ender chest at " + chest);
 
         // Markers are stripped; nothing unsafe was in the pack.
         test.assertValueEqual(done.sanitized().removedEntities(), DEFAULT_MARKERS, "Every marker is stripped on install");
@@ -220,7 +220,8 @@ public final class LobbyInstallGameTest {
         var directory = scratch(server, "lobby-install-fallback");
         var storage = new LobbyStorage(directory);
         var key = testKey();
-        // The default pack lacks the locker already, so it is among the missing.
+        // The locker is taken out with the rest, so its stand-ins stay covered now that the default pack has its own;
+        // its ender chest stays in the tiles, unbound, so the stand-ins have to find other room beside the vaults.
         var missing = List.of(LobbyFunction.HISTORY, LobbyFunction.PAGE_NEXT, LobbyFunction.ROLE_ZOMBIE, LobbyFunction.OMINOUS_VAULT, LobbyFunction.LOCKER);
         Path partial;
         try (var in = LobbyInstall.Source.builtIn().open()) {

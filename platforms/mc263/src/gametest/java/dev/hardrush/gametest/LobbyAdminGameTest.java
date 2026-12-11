@@ -114,8 +114,7 @@ public final class LobbyAdminGameTest {
                 .thenExecute(() -> {
                     var summary = LobbyAdmin.library(f.server).packs().stream().filter(p -> p.file().equals(f.pack)).findFirst().orElseThrow();
                     test.assertTrue(summary.installable(), "The test pack can be installed: " + summary.problems());
-                    // The locker too: the default pack the test pack is cut from predates it.
-                    test.assertValueEqual(summary.fallbacks(), List.of(LobbyFunction.HISTORY, LobbyFunction.LOCKER), "The library says history gets a stand-in");
+                    test.assertValueEqual(summary.fallbacks(), List.of(LobbyFunction.HISTORY), "The library says history gets a stand-in");
                     test.assertValueEqual(summary.manifest().orElseThrow().name(), PACK_NAME, "Name from pack.json");
                     // Ready in the circle: the countdown runs (on a frozen clock), so no switch is allowed.
                     f.place(f.a, Landing.RESTORE_READY);

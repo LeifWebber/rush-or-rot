@@ -352,6 +352,9 @@ def cargo(b):
         b.box(part, 5, 11, z - 1, 6, 11, z + 1, "polished_tuff")
         b.put(part, 6, 12, z, "vault[facing=east,ominous=" + ominous + "]")
         b.marker(fn, "block", 6, 12, z)
+    # 寄存柜：两座宝库台座之间的地上，离两只宝库都不过 4 格
+    b.put(yard + "/海关/寄存柜", 6, 11, 41, "ender_chest[facing=east]")
+    b.marker("locker", "block", 6, 11, 41)
     # A portal frame announces the active courtyard boundary; all paths between facilities stay inside.
     for z in (37, 47):
         b.box(yard + "/海关门架", 31, 11, z, 31, 15, z, GREEN)

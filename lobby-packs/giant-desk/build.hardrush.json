@@ -39,6 +39,7 @@
     {"function": "merchant", "as": "model", "at": [14, 8, 79], "yaw": 180},
     {"function": "vault", "as": "block", "at": [30, 7, 78]},
     {"function": "ominous_vault", "as": "block", "at": [34, 7, 78]},
+    {"function": "locker", "as": "block", "at": [32, 7, 78]},
     {"function": "courtyard", "as": "zone", "at": [23, 7, 57], "shape": "box", "box": [20, 20, 31]},
     {"function": "assembly", "as": "zone", "at": [103, 7, 55], "shape": "flood", "materials": ["minecraft:green_concrete", "minecraft:lime_concrete"]},
     {"function": "altar_light", "as": "block", "at": [110, 7, 20]},

@@ -390,6 +390,9 @@ def piece_box(b):
     b.set(34, FEET, 78, "minecraft:vault[facing=north,ominous=true]", f"{part}/宝库")
     b.bound("vault", "block", (30, FEET, 78), "minecraft:vault[facing=north,ominous=false")
     b.bound("ominous_vault", "block", (34, FEET, 78), "minecraft:vault[facing=north,ominous=true")
+    # 寄存柜：两只宝库中间，离两边各 2 格
+    b.set(32, FEET, 78, "minecraft:ender_chest[facing=north]", f"{part}/寄存柜")
+    b.bound("locker", "block", (32, FEET, 78), "minecraft:ender_chest")
     for x, z, kind in ((28, 80, "quartz_block"), (36, 80, "polished_blackstone"), (32, 80, "polished_blackstone")):
         b.fill(x, FEET, z, x, FEET + 1, z, f"minecraft:{kind}", f"{part}/吃掉的棋子")
     b.set(37, FEET, 77, "minecraft:polished_blackstone_slab[type=bottom]", f"{part}/吃掉的棋子")

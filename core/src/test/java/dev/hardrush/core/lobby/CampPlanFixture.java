@@ -30,7 +30,7 @@ public final class CampPlanFixture {
         triggers.add(at.trigger(LobbyFunction.PAGE_NEXT, 29, 8, 0, LECTERN));
         triggers.add(at.trigger(LobbyFunction.VAULT, 27, 1, 90, VAULT));
         triggers.add(at.trigger(LobbyFunction.OMINOUS_VAULT, 29, 1, 90, VAULT));
-        // Not in default.hrlobby, which predates the locker and gets a stand-in: between the two vaults it serves.
+        // Between the two vaults it serves, as in default.hrlobby since v5.
         triggers.add(at.trigger(LobbyFunction.LOCKER, 28, 1, 90, ENDER_CHEST));
         triggers.add(at.trigger(LobbyFunction.ARCHIVE_INDEX, -19, 5, 0, LECTERN));
         triggers.add(at.trigger(LobbyFunction.ARCHIVE_PREV, -20, 8, 180, BUTTON));

@@ -394,8 +394,18 @@ final class WorkshopToolSteps {
                     check(test, draft.borderCenterX() == CENTER && draft.borderCenterZ() == CENTER && draft.borderDiameter() == DIAMETER, "Range recorded: " + draft);
                     test.assertValueEqual(draft(f, "draft1").getWorldBorder().getSize(), (double) DIAMETER, "The world border follows");
                 })
-                // The default pack predates the locker (design 寄存柜 6): bound beside the vaults, the camp can publish.
+                // The default pack's own locker stands between its vaults (design 寄存柜 6). Taken away, with its marker,
+                // the draft lacks one; bound again beside the vaults, the camp can publish.
                 .thenWaitUntil(() -> f.await(settled(f, "draft1", LobbyPlanFixtures.block(f.server, LobbyFunction.VAULT)), "The vaults are loaded"))
+                .thenExecute(() -> {
+                    var level = draft(f, "draft1");
+                    var own = LobbyPlanFixtures.block(f.server, LobbyFunction.LOCKER);
+                    check(test, level.getBlockState(own).is(Blocks.ENDER_CHEST), "The draft has the default pack's locker at " + own);
+                    var bound = markers(level, new AABB(own).inflate(1)).stream().filter(m -> m.entityTags().contains("hardrush.fn.locker")).toList();
+                    check(test, bound.size() == 1, "…bound by one marker: " + bound);
+                    bound.forEach(Entity::discard);
+                    level.setBlockAndUpdate(own, Blocks.AIR.defaultBlockState());
+                })
                 // A locker bound too far from a vault is only a reminder (design 寄存柜 6): it never blocks publishing.
                 .thenExecute(() -> farLocker.set(placeLocker(test, f, draft(f, "draft1"), false)))
                 .thenWaitUntil(() -> f.await(workshop(f).checkNow("draft1").orElseThrow().stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER),
@@ -988,8 +998,8 @@ final class WorkshopToolSteps {
 
     /** The chunks around {@code at} are loaded with their entities. */
     /**
-     * The default pack predates the locker (design 寄存柜 6), so a draft made from it cannot publish until one is bound:
-     * an ender chest on the vaults' layer, on free floor within {@link LobbyPlanValidator#LOCKER_REACH} of both vaults and
+     * A draft made from the default pack whose own locker was taken away cannot publish until one is bound again
+     * (design 寄存柜 6): an ender chest on the vaults' layer, on free floor within {@link LobbyPlanValidator#LOCKER_REACH} of both vaults and
      * clear of every facility, with its block marker placed as the wand places it; or, not {@code near}, more than that
      * from the first vault, for the distance reminder. The draft keeps the live camp's
      * coordinates, so the live plan says where the vaults are.

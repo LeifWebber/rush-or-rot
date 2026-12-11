@@ -30,6 +30,8 @@
     {"function": "page_next", "as": "click", "at": [52, 23, 61]},
     {"function": "vault", "as": "block", "at": [42, 23, 34]},
     {"function": "ominous_vault", "as": "block", "at": [50, 23, 34]},
+    {"function": "locker", "as": "block", "at": [40, 23, 34]},
+    {"function": "locker", "as": "block", "at": [52, 23, 34]},
     {"function": "landing_monster", "as": "point", "at": [43, 22, 39], "yaw": 0},
     {"function": "landing_monster", "as": "point", "at": [46, 22, 39], "yaw": 0},
     {"function": "landing_monster", "as": "point", "at": [49, 22, 39], "yaw": 0},
