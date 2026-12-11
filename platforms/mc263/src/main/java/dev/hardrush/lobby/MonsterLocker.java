@@ -271,7 +271,9 @@ public final class MonsterLocker {
 
     /**
      * The native six-row chest of the locker: its 54 slots take only projected vault pieces; the player's backpack and
-     * hotbar below behave natively. Nothing is thrown from it, and nothing on its cursor ever falls to the ground.
+     * hotbar below behave natively for the camp's projections and revival totems, while anything real there (a history
+     * book, an honour rocket) stays put, so only those ever reach the cursor. Nothing is thrown from it, and nothing on
+     * its cursor ever falls to the ground.
      */
     public static final class Menu extends AbstractContainerMenu implements GuardedMenu {
         private final SimpleContainer locker = new SimpleContainer(SLOTS);
@@ -289,7 +291,26 @@ public final class MonsterLocker {
                     @Override public boolean mayPlace(ItemStack stack) { return CampKit.isGear(stack); }
                 });
             }
-            addStandardInventorySlots(inventory, 8, 18 + 6 * 18 + 13);
+            // AbstractContainerMenu#addStandardInventorySlots' layout: the backpack rows, then the hotbar.
+            int top = 18 + 6 * 18 + 13;
+            for (int row = 0; row < 3; row++) for (int column = 0; column < 9; column++)
+                addSlot(new Backpack(inventory, column + (row + 1) * 9, 8 + column * 18, top + row * 18));
+            for (int column = 0; column < 9; column++) addSlot(new Backpack(inventory, column, 8 + column * 18, top + 58));
+        }
+
+        /**
+         * A backpack or hotbar slot under the locker. A real stack there never comes onto the cursor: closing the screen
+         * would otherwise hand it to the native drop of a full backpack, onto the camp's floor. Every click that takes a
+         * stack from a slot (a click, a shift click, a number key onto a filled slot, a double click gathering stacks)
+         * asks {@link #mayPickup} first; a number key may still swap two backpack slots, which never touches the cursor.
+         */
+        private static final class Backpack extends Slot {
+            Backpack(Inventory inventory, int index, int x, int y) { super(inventory, index, x, y); }
+
+            @Override public boolean mayPickup(Player player) {
+                var stack = getItem();
+                return stack.isEmpty() || CampKit.is(stack) || dev.hardrush.revival.RevivalTotems.is(stack);
+            }
         }
 
         /** The piece in locker slot {@code slot}, for tests and the projection. */

@@ -141,6 +141,7 @@ public final class LobbyRuntimeGameTest {
                 .thenExecute(f::assertWitchPurchase);
         CampGearFixtures.wearOlderHelmetInCamp(sequence, f, f.monster);
         CampGearFixtures.lockerInCamp(sequence, f, f.monster);
+        CampGearFixtures.realItemsStayPutInLocker(sequence, f, f.monster);
         sequence.thenExecute(() -> {
                     f.monster.hunt(f.target.profile.id());
                     f.test.assertValueEqual(f.monster.participant().role(), ParticipantRole.MONSTER_LOBBY, "Early deploy cannot bypass the first deploy wait");

@@ -630,4 +630,43 @@ final class CampGearFixtures {
                 .thenWaitUntil(() -> f.await(done.get() != null && !f.session.mutationPending(), "Answered: " + what))
                 .thenExecute(() -> f.test.assertTrue(done.get().success(), what + ": " + done.get().message()));
     }
+
+    /**
+     * After {@link #lockerInCamp}, the iron helmet worn and the golden one in the backpack: a real item in the backpack
+     * does not come onto the locker's cursor, nor does a shift click move it, so closing the locker can never drop it.
+     * It is taken out again afterwards, and the backpack still agrees with the wallet.
+     */
+    static void realItemsStayPutInLocker(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
+        sequence.thenExecute(() -> {
+            var player = m.current();
+            CampKit.tick(f.server);
+            var inventory = player.getInventory();
+            int paper = freeBackpack(player);
+            inventory.setItem(paper, new ItemStack(Items.PAPER));
+            try {
+                use(player, LobbyFunction.LOCKER);
+                var menu = locker(f, player);
+                click(player, lockerMenuSlot(paper), ContainerInput.PICKUP);
+                f.test.assertTrue(menu.getCarried().isEmpty() && inventory.getItem(paper).is(Items.PAPER),
+                        "A real item in the backpack does not come onto the locker's cursor");
+                click(player, lockerMenuSlot(paper), ContainerInput.QUICK_MOVE);
+                f.test.assertTrue(inventory.getItem(paper).is(Items.PAPER) && inLocker(menu, Items.PAPER) < 0, "Nor does a shift click move it");
+                player.connection.handleContainerClose(new ServerboundContainerClosePacket(menu.containerId));
+                f.test.assertTrue(player.containerMenu == player.inventoryMenu && inventory.getItem(paper).is(Items.PAPER),
+                        "The locker closes with the paper where it was");
+            } finally {
+                inventory.setItem(paper, ItemStack.EMPTY);
+            }
+            f.test.assertTrue(player.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    player.getBoundingBox().inflate(8), item -> item.getItem().is(Items.PAPER)).isEmpty(), "Nothing falls to the ground");
+            CampKit.tick(f.server);
+            f.test.assertValueEqual(count(player, Items.GOLDEN_HELMET), 1, "The backpack shows the golden helmet once");
+            f.test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET) && wornHelmet(f, m).is(Items.IRON_HELMET),
+                    "The iron helmet is still worn, as recorded");
+            long shown = java.util.stream.IntStream.range(0, 36).mapToObj(inventory::getItem).filter(CampKit::isGear).count();
+            long carried = m.participant().wallet().gear().stream().filter(piece -> !piece.stored() && !piece.worn()).count();
+            f.test.assertValueEqual(shown, carried, "The backpack shows exactly the vault pieces the wallet carries");
+            clearNotice(player);
+        });
+    }
 }
