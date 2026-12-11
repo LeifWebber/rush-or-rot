@@ -365,7 +365,53 @@ class RoundSnapshotCodecMigrationTest {
      * where {@code entered} participants entered play. A schema bump adds its step here only.
      */
     static byte[] currentAsV22(byte[] current, int entered) {
-        return asSchemaTwentyTwo(asSchemaTwentyThree(asSchemaTwentyFour(asSchemaTwentyFive(asSchemaTwentySix(current)))), entered);
+        return asSchemaTwentyTwo(asSchemaTwentyThree(asSchemaTwentyFour(asSchemaTwentyFive(asSchemaTwentySix(
+                asSchemaTwentySeven(current))))), entered);
+    }
+
+    /** The v28 banked spending count, written after the v26 bounty locks and before the v21 heads. */
+    static final int BANKED_SPENDING = 4;
+
+    /** {@code v28}, of a round without heads where no earlier monster life banked spending, without its empty v28 count. */
+    static byte[] asSchemaTwentySeven(byte[] v28) {
+        int at = v28.length - TROPHY_TAIL - BANKED_SPENDING;
+        assertEquals(0, ByteBuffer.wrap(v28).getLong(v28.length - TROPHY_TAIL), "Only a round without heads");
+        assertEquals(0, ByteBuffer.wrap(v28).getInt(at), "Only a round where no earlier life banked spending");
+        byte[] v27 = new byte[v28.length - BANKED_SPENDING];
+        System.arraycopy(v28, 0, v27, 0, at);
+        System.arraycopy(v28, at + BANKED_SPENDING, v27, at, v28.length - at - BANKED_SPENDING);
+        ByteBuffer.wrap(v27).putInt(4, 27);
+        return v27;
+    }
+
+    @Test void bankedSpendingRoundTripsAndSchemaTwentySevenAndEarlierBankNone() {
+        var guide = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false)
+                .withWitch(WitchRecord.NONE.withGuideSeen().withSpent(180));
+        var bare = new Participant(VICTIM, "Victim", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false)
+                .withWitch(WitchRecord.NONE.withSpent(40));
+        var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
+                900_000, 0, Map.of(KILLER, guide, VICTIM, bare), false, false, null);
+        byte[] bytes = RoundSnapshotCodec.encode(snapshot);
+        var decoded = RoundSnapshotCodec.decode(bytes);
+        assertEquals(snapshot, decoded);
+        assertEquals(180, decoded.participants().get(KILLER).witch().spent());
+        assertEquals(40, decoded.participants().get(VICTIM).witch().spent(), "Spending alone is remembered");
+
+        var forgotten = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
+                900_000, 0, Map.of(KILLER, guide.withWitch(WitchRecord.NONE.withGuideSeen()), VICTIM, bare.withWitch(WitchRecord.NONE)),
+                false, false, null);
+        byte[] v27 = asSchemaTwentySeven(RoundSnapshotCodec.encode(forgotten));
+        assertEquals(27, ByteBuffer.wrap(v27).getInt(4));
+        assertEquals(forgotten, RoundSnapshotCodec.decode(v27));
+
+        int countAt = bytes.length - TROPHY_TAIL - (BANKED_SPENDING + 2 * (16 + 4));
+        assertEquals(2, ByteBuffer.wrap(bytes).getInt(countAt));
+        byte[] none = bytes.clone();
+        ByteBuffer.wrap(none).putInt(countAt + 4 + 16, 0);
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(none), "A banked entry of nothing is corrupt");
+        byte[] repeated = bytes.clone();
+        System.arraycopy(bytes, countAt + 4, repeated, countAt + 4 + 16 + 4, 16);
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(repeated));
     }
 
     /** {@code v27} without the worn flag after each gear piece's key price. */
@@ -407,7 +453,7 @@ class RoundSnapshotCodecMigrationTest {
                 "parked-body", CreeperTicket.NONE, 0, 0);
         var snapshot = withTotems(Map.of(), wallet);
         assertEquals(snapshot, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(snapshot)), "an unworn kit stays unworn");
-        byte[] v26 = asSchemaTwentySix(RoundSnapshotCodec.encode(snapshot));
+        byte[] v26 = asSchemaTwentySix(asSchemaTwentySeven(RoundSnapshotCodec.encode(snapshot)));
         assertEquals(26, ByteBuffer.wrap(v26).getInt(4));
         var migrated = RoundSnapshotCodec.decode(v26).participants().get(VICTIM).wallet();
         assertEquals(List.of(false, true, false), migrated.gear().stream().map(MonsterWallet.GearPiece::worn).toList());

@@ -79,8 +79,9 @@ class JoinOrderTest {
         var migrated = RoundSnapshotCodec.decode(RoundSnapshotCodecMigrationTest.currentAsV22(bytes, 3));
         assertEquals(List.of(A, C, D), migrated.joinOrder());
 
-        // The order sits just before the two empty v24 counts, the empty v25 and v26 ones and the heads' two: a count, then the ids.
-        int countAt = bytes.length - 8 - RoundSnapshotCodecMigrationTest.BOUNTY_LOCKS - RoundSnapshotCodecMigrationTest.HUMAN_KILLS
+        // The order sits just before the two empty v24 counts, the empty v25, v26 and v28 ones and the heads' two: a count, then the ids.
+        int countAt = bytes.length - 8 - RoundSnapshotCodecMigrationTest.BANKED_SPENDING - RoundSnapshotCodecMigrationTest.BOUNTY_LOCKS
+                - RoundSnapshotCodecMigrationTest.HUMAN_KILLS
                 - RoundSnapshotCodecMigrationTest.HONOURS - (4 + 3 * 16);
         assertEquals(3, ByteBuffer.wrap(bytes).getInt(countAt));
         for (int count : new int[] {-1, 4}) {

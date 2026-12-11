@@ -16,7 +16,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 27;
+    static final int SCHEMA = 28;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -99,9 +99,9 @@ public final class RoundSnapshotCodec {
                 out.writeInt(locks.size());
                 for (var lock : locks) { writeUuid(out, lock.getKey()); out.writeLong(lock.getValue()); }
             }
-            // Schema 14: only players the witch remembers anything of.
+            // Schema 14: only players the witch remembers anything of; what earlier lives spent is schema 28's.
             var witches = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
-                    .filter(entry -> !entry.getValue().witch().equals(WitchRecord.NONE)).toList();
+                    .filter(entry -> !entry.getValue().witch().withSpent(0).equals(WitchRecord.NONE)).toList();
             out.writeInt(witches.size());
             for (var entry : witches) { writeUuid(out, entry.getKey()); writeWitch(out, entry.getValue().witch()); }
             // Schema 15: each monster's personal hunt, whom it is out on and its tier, or a paused one's tier.
@@ -154,6 +154,11 @@ public final class RoundSnapshotCodec {
                     .filter(entry -> entry.getValue().threat().locked()).toList();
             out.writeInt(locks.size());
             for (var entry : locks) { writeUuid(out, entry.getKey()); out.writeInt(entry.getValue().threat().lockedStars()); }
+            // Schema 28: what earlier monster lives spent toward the witch's totem trade, completing the witch records.
+            var banked = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+                    .filter(entry -> entry.getValue().witch().spent() > 0).toList();
+            out.writeInt(banked.size());
+            for (var entry : banked) { writeUuid(out, entry.getKey()); out.writeInt(entry.getValue().witch().spent()); }
             out.flush();
             if (bytes.size() > limit) throw new IllegalArgumentException("Snapshot exceeds size limit");
             // Schema 21: the heads, last and outside that limit, bounded by their number instead.
@@ -193,7 +198,7 @@ public final class RoundSnapshotCodec {
             if (ShopOffer.retired(id)) continue;
             if (supply.put(ShopOffer.fromId(id), value) != null) throw new IOException("Duplicate revival supply");
         }
-        try { return new WitchRecord(seen, life, supply, landed); }
+        try { return new WitchRecord(seen, life, supply, landed, 0); }
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid witch record", invalid); }
     }
 
@@ -523,6 +528,20 @@ public final class RoundSnapshotCodec {
                         players.put(playerId, p.withThreat(new HumanThreat(t.lifeSequence(), t.monsterKills(), t.humanKillPoints(),
                                 t.milestones(), stars)));
                     } catch (IllegalArgumentException invalid) { throw new IOException("Invalid bounty lock", invalid); }
+                }
+            }
+            // Schemas 1–27 forgot a monster's spending at its revival: no earlier life counts toward the totem trade.
+            if (schema >= 28) {
+                int banked = in.readInt();
+                if (banked < 0 || banked > players.size()) throw new IOException("Invalid banked spending count");
+                var seen = new java.util.HashSet<UUID>();
+                for (int i = 0; i < banked; i++) {
+                    UUID playerId = readUuid(in);
+                    Participant p = players.get(playerId);
+                    if (p == null || !seen.add(playerId)) throw new IOException("Banked spending for an unknown or repeated participant");
+                    int spent = in.readInt();
+                    if (spent <= 0) throw new IOException("Banked spending of a player that banked none");
+                    players.put(playerId, p.withWitch(p.witch().withSpent(spent)));
                 }
             }
             // Schemas 1–20 predate trophies: nobody owns a head.

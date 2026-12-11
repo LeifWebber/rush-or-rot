@@ -205,6 +205,21 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public boolean revivalEntitled() { return revivalCharges > 0; }
 
     /**
+     * Progress toward the witch's totem trade ({@link TotemTrade}): this round's net spending at the witch and the
+     * creeper booth since the player last bought a totem from her, across monster lives. A revival keeps it and only
+     * that trade starts it over; a totem won any other way leaves it as it is.
+     */
+    public int totemSpending() {
+        return (int) Math.min(Integer.MAX_VALUE, (long) witch.spent() + wallet.netSpent());
+    }
+
+    /** One revival totem bought from the witch: one coin, one charge, and the progress that opened the trade used up. */
+    Participant tradeTotem() {
+        var paid = wallet.tradeTotem();
+        return addRevivalCharges(1).copy(c -> { c.wallet = paid; c.witch = witch.withSpent(0); });
+    }
+
+    /**
      * Became a human after the challenge clock had started. A join while the clock still stood at zero (humans
      * still entering, or all of them away) counts as an opening entrant, like those who joined at the start: that
      * clock only stands still before anyone plays, which is always inside the dusk pact, so nothing is lost.
@@ -349,7 +364,8 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         // Revival supplies are the one purchase that outlives the monster: they go with the life the altar starts.
         var supplies = new java.util.EnumMap<ShopOffer, Integer>(ShopOffer.class);
         wallet.order().forEach((offer, count) -> { if (offer.revival()) supplies.put(offer, count); });
-        var record = supplies.isEmpty() ? witch : witch.supplied(life, supplies);
+        // The witch remembers what this monster spent: the wallet goes, the progress toward her totem trade stays.
+        var record = (supplies.isEmpty() ? witch : witch.supplied(life, supplies)).withSpent(totemSpending());
         return copy(c -> {
             c.role = ParticipantRole.HUMAN_ACTIVE; c.online = false; c.ready = false;
             c.lifeSequence = life; c.revivalCharges = revivalCharges - 1;

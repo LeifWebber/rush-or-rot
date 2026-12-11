@@ -30,7 +30,7 @@ class ParticipantCopyTest {
     private static final MonsterWallet OTHER_WALLET = new MonsterWallet(11, false,
             Map.of(), Map.of(ShopOffer.SWIFTNESS, 4), Map.of(), List.of(), List.of(), 0, Map.of());
     private static final HumanThreat THREAT = new HumanThreat(3, 2, 0, Set.of());
-    private static final WitchRecord WITCH = new WitchRecord(true, 1, Map.of(ShopOffer.IRON_BUCKET, 1), true);
+    private static final WitchRecord WITCH = new WitchRecord(true, 1, Map.of(ShopOffer.IRON_BUCKET, 1), true, 0);
     private static final Trophy HELD = new Trophy(new UUID(7, 1), QUARRY, "Quarry", 3, "nether", 400, "\"held\"", "skin");
     private static final Trophy CARRIED = new Trophy(new UUID(7, 2), OTHER, "Other", 0, "end", 300, "\"carried\"", "");
     private static final Trophies TROPHIES = new Trophies(List.of(HELD), 2, List.of(CARRIED));
@@ -176,7 +176,8 @@ class ParticipantCopyTest {
     }
 
     @Test void reviveStartsANewLifeThatForgetsTheMonsterAndTheShelterWaiver() {
-        var supplied = new WitchRecord(true, 3, Map.of(ShopOffer.BONUS_CHEST, 2), false);
+        // The witch banks what the monster life spent (WALLET's 21) toward her totem trade.
+        var supplied = new WitchRecord(true, 3, Map.of(ShopOffer.BONUS_CHEST, 2), false, 21);
         // Online: offline and entering until the platform confirms the landing.
         var base = camp();
         assertChanged(base, base.revive(), "role", ParticipantRole.HUMAN_ACTIVE, "online", false, "lifeSequence", 3,
@@ -187,9 +188,9 @@ class ParticipantCopyTest {
         assertChanged(away, away.revive(), "role", ParticipantRole.HUMAN_ACTIVE, "lifeSequence", 4,
                 "revivalCharges", 3, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
                 "entering", false, "huntLocks", Map.of(),
-                "witch", new WitchRecord(true, 4, Map.of(ShopOffer.BONUS_CHEST, 2), false),
+                "witch", new WitchRecord(true, 4, Map.of(ShopOffer.BONUS_CHEST, 2), false, 21),
                 "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 4, List.of(HELD)));
-        // Nothing revival-related on order: the witch's record stays as it was.
+        // Nothing revival-related on order and nothing spent: the witch's record stays as it was.
         var plain = deployed().withWallet(OTHER_WALLET);
         assertChanged(plain, plain.revive(), "role", ParticipantRole.HUMAN_ACTIVE, "lifeSequence", 4,
                 "revivalCharges", 3, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
