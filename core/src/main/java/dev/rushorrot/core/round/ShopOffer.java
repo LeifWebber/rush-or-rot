@@ -5,8 +5,9 @@ import java.util.Set;
 
 /**
  * Witch merchant offers. Prices and limits come from the round's immutable rules; a round that
- * predates an offer simply does not stock it. Declaration order is the witch's shelf order, and the camp backpack's:
- * the native trading screen shows seven offers before it scrolls. Stored rounds name offers by id, never by ordinal.
+ * predates an offer simply does not stock it. Declaration order is the witch's sortie shelf order, and the camp
+ * backpack's: the native trading screen shows seven offers before it scrolls. The revival shelf runs by base price
+ * instead, declaration order breaking ties ({@link MonsterCoins#revivalShelf}). Stored rounds name offers by id, never by ordinal.
  */
 public enum ShopOffer {
     ADULT_EGG("adultEgg", "成年僵尸刷怪蛋", Kind.CARRIED, MonsterRole.ZOMBIE),
@@ -34,17 +35,20 @@ public enum ShopOffer {
     // Each purchase raises the soulcatcher one rarity, in order; the limit is the number of steps.
     SOULCATCHER_TIER("soulcatcherTier", "拘魂袋升阶", Kind.PERMANENT, MonsterRole.ZOMBIE),
     SOULCATCHER_CAPACITY("soulcatcherCapacity", "拘魂袋扩容", Kind.PERMANENT, MonsterRole.ZOMBIE),
-    // Revival supplies (docs/plan/复生补给与女巫说明.md): only a monster holding a revival totem is offered them.
-    BONUS_CHEST("bonusChest", "奖励箱", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
-    LONGER_BLESSING("longerBlessing", "延长庇护", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
-    IRON_BUCKET("ironBucket", "铁桶", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
+    // Revival supplies (docs/plan/复生补给与女巫说明.md): only a monster holding a revival totem is offered them. Their
+    // shelf runs by base price (MonsterCoins.revivalShelf); declared here in that order at the default prices.
     OAK_LOGS("oakLogs", "橡木原木 ×5", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
-    IRON_PICKAXE("ironPickaxe", "铁镐", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
-    COAL("coal", "煤炭 ×8", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
-    SHIELD("shield", "盾牌", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
+    IRON_BUCKET("ironBucket", "铁桶", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
     // A bell rung near monster players makes them glow (docs/plan/钟声显形.md); vanilla never crafts one.
     BELL("bell", "钟", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
-    BREAD("bread", "面包 ×8", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER);
+    COAL("coal", "煤炭 ×8", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
+    ARROWS("arrows", "箭 ×8", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
+    BREAD("bread", "面包 ×8", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
+    LONGER_BLESSING("longerBlessing", "延长庇护", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
+    BONUS_CHEST("bonusChest", "奖励箱", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
+    IRON_PICKAXE("ironPickaxe", "铁镐", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
+    SHIELD("shield", "盾牌", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
+    FLINT_AND_STEEL("flintAndSteel", "打火石", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER);
 
     /**
      * Carried goods ride the next sortie, keys open a camp vault, permanent upgrades last the whole round, and
@@ -75,9 +79,11 @@ public enum ShopOffer {
     /**
      * Every purchase costs the base price: the doubling ladder skips it. Vault keys each open a single random piece, so
      * the camp's gear cap, not a rising price, bounds them; a potion of harming or healing is a staple bought by the bottle.
-     * Bread and coal are staples of the revived life, and each longer blessing adds the same time as the last.
+     * Bread, coal and arrows are staples of the revived life, and each longer blessing adds the same time as the last.
      */
-    public boolean flatPrice() { return key() || this == INSTANT_HEALTH || this == BREAD || this == COAL || this == LONGER_BLESSING; }
+    public boolean flatPrice() {
+        return key() || this == INSTANT_HEALTH || this == BREAD || this == COAL || this == ARROWS || this == LONGER_BLESSING;
+    }
     /** Whether a sortie as {@code role} carries it; revival supplies never ride a sortie. */
     public boolean sellableTo(MonsterRole role) { return !revival() && roles.contains(role); }
     /** A bottle the witch brews, drunk by the monster itself on its next sortie (docs/plan/女巫药水与药水盲盒.md). */

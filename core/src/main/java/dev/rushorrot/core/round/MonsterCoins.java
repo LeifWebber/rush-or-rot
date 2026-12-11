@@ -101,6 +101,15 @@ public final class MonsterCoins {
                 && (offer != ShopOffer.MONSTER_BOX || soulcatcher(rules));
     }
 
+    /**
+     * The revival supplies {@code rules} stock, cheapest base price first; equal prices keep declaration order. Sorted
+     * from the round's own prices, so an operator's retuned price moves the offer along the shelf.
+     */
+    public static java.util.List<ShopOffer> revivalShelf(RulesConfig rules) {
+        return java.util.Arrays.stream(ShopOffer.values()).filter(offer -> offer.revival() && offered(rules, offer))
+                .sorted(java.util.Comparator.comparingInt(offer -> price(rules, offer, 0))).toList();
+    }
+
     public static int limit(RulesConfig rules, ShopOffer offer) { return amount(rules, offer.limitKey()); }
 
     /**

@@ -499,7 +499,9 @@ public final class LobbyRuntimeGameTest {
                     f.test.assertTrue(dev.rushorrot.lobby.MonsterShop.isShop(hunter.player), "The guide was already read: the shop opens at once");
                     var offers = ((net.minecraft.world.inventory.MerchantMenu) hunter.player.containerMenu).getOffers();
                     var sold = offers.stream().map(offer -> offer.getResult().getItem()).toList();
-                    f.test.assertValueEqual(sold.size(), 9, "Nine revival supplies on the shelf, the bell among them: " + sold);
+                    int revivalOffers = (int) java.util.Arrays.stream(dev.rushorrot.core.round.ShopOffer.values())
+                            .filter(dev.rushorrot.core.round.ShopOffer::revival).count();
+                    f.test.assertValueEqual(sold.size(), revivalOffers, "Every revival supply on the shelf, the bell among them: " + sold);
                     f.test.assertTrue(sold.contains(Items.BELL) && sold.contains(Items.COAL),
                             "The witch sells the bell and coal as revival supplies");
                     f.test.assertFalse(sold.contains(Items.ZOMBIE_SPAWN_EGG), "No sortie goods for a totem holder");
