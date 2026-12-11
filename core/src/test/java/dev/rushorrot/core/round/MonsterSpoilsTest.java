@@ -49,10 +49,10 @@ class MonsterSpoilsTest {
         assertEquals(22, roll(22_500, bound -> 0).bookLevel());
     }
 
-    @Test void anIronIngotPerSevenWholeLevels() {
+    @Test void anIronIngotPerSixWholeLevels() {
         // 9.999 never happens in play, since worth starts at level 10; it only pins the pure function's floor.
-        for (var entry : List.of(Map.entry(9_999, 1), Map.entry(10_000, 1), Map.entry(13_999, 1), Map.entry(14_000, 2),
-                Map.entry(27_000, 3), Map.entry(28_000, 4), Map.entry(30_000, 4))) {
+        for (var entry : List.of(Map.entry(9_999, 1), Map.entry(10_000, 1), Map.entry(11_999, 1), Map.entry(12_000, 2),
+                Map.entry(23_999, 3), Map.entry(24_000, 4), Map.entry(29_999, 4), Map.entry(30_000, 5))) {
             assertEquals(entry.getValue(), roll(entry.getKey(), bound -> 0).ironIngots(), entry.getKey() + " milli-levels");
         }
     }
