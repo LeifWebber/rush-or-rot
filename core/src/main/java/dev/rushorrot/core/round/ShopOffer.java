@@ -99,6 +99,8 @@ public enum ShopOffer {
     }
     public String priceKey() { return "coin.price." + id; }
     public String limitKey() { return "coin.limit." + id; }
+    /** Optional: the doubling ladder stops climbing at this price; rounds without it double all the way. */
+    public String capKey() { return "coin.cap." + id; }
 
     /**
      * Offers taken off the shelf; a stored count of one is dropped when an older round is read. The charged sortie

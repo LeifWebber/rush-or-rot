@@ -103,11 +103,17 @@ public final class MonsterCoins {
 
     public static int limit(RulesConfig rules, ShopOffer offer) { return amount(rules, offer.limitKey()); }
 
-    /** Each further purchase within one sortie window doubles the price, except for {@linkplain ShopOffer#flatPrice flat-priced} offers. */
+    /**
+     * Each further purchase within one sortie window doubles the price, except for {@linkplain ShopOffer#flatPrice
+     * flat-priced} offers; an offer with a {@linkplain ShopOffer#capKey cap} stops climbing there.
+     */
     public static int price(RulesConfig rules, ShopOffer offer, int bought) {
         if (bought < 0) throw new IllegalArgumentException("Negative purchase count");
-        if (offer.flatPrice()) return amount(rules, offer.priceKey());
-        return Math.multiplyExact(amount(rules, offer.priceKey()), 1 << Math.min(bought, 30));
+        int base = amount(rules, offer.priceKey());
+        if (offer.flatPrice()) return base;
+        long doubled = Math.min((long) base << Math.min(bought, 30), Integer.MAX_VALUE);
+        Double cap = rules.combatValues().get(offer.capKey());
+        return (int) (cap == null ? doubled : Math.min(doubled, Math.round(cap)));
     }
 
     /** Refunds unwind the most expensive (latest) purchases first. */

@@ -49,15 +49,15 @@ class MonsterInvestmentTest {
     }
 
     @Test void aFullSoulcatcherCountsATenthOfItsPriceForTheZombieAlone() {
-        var wallet = zombie(364);
-        for (int price : new int[] {32, 64, 128}) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SOULCATCHER_TIER, price);
+        var wallet = zombie(300);
+        for (int price : new int[] {32, 64, 64}) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SOULCATCHER_TIER, price);
         for (int price : new int[] {20, 40, 80}) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SOULCATCHER_CAPACITY, price);
         assertEquals(0, wallet.coins());
         var deployed = wallet.deploy(RULES, MonsterRole.ZOMBIE);
-        assertEquals(36_400, deployed.sortieInvestment());
+        assertEquals(30_000, deployed.sortieInvestment());
         // Every fresh sortie counts it again; a resumed one does not.
-        assertEquals(36_400, deployed.park("zombie-body").deploy(RULES, MonsterRole.ZOMBIE).sortieInvestment());
-        assertEquals(36_400, deployed.endSortie().deploy(RULES, MonsterRole.ZOMBIE).sortieInvestment());
+        assertEquals(30_000, deployed.park("zombie-body").deploy(RULES, MonsterRole.ZOMBIE).sortieInvestment());
+        assertEquals(30_000, deployed.endSortie().deploy(RULES, MonsterRole.ZOMBIE).sortieInvestment());
         assertEquals(0, wallet.chooseRole(RULES, MonsterRole.SKELETON).deploy(RULES, MonsterRole.SKELETON).sortieInvestment());
     }
 
