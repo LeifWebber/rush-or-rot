@@ -34,6 +34,9 @@ class FunctionGuideTest {
     @Test void theCourtyardKeepsItsLandingAndBoothsTogether() {
         var courtyard = FunctionGuide.Group.COURTYARD.functions;
         assertTrue(courtyard.containsAll(List.of(COURTYARD, LANDING_MONSTER, DISPLAY_SLOT, PAGE_PREV, PAGE_NEXT)));
+        assertEquals(List.of(VAULT, OMINOUS_VAULT, LOCKER), courtyard.subList(courtyard.indexOf(VAULT), courtyard.indexOf(LOCKER) + 1),
+                "The locker sits right after the vaults it serves");
+        assertTrue(FunctionGuide.tips(LOCKER).getFirst().contains("5 格"), FunctionGuide.tips(LOCKER).toString());
         assertEquals(FunctionGuide.Group.ALTAR, FunctionGuide.Group.of(LANDING_ALTAR));
     }
 
@@ -66,6 +69,7 @@ class FunctionGuideTest {
         assertEquals("可选", FunctionGuide.count(ARCHIVE_INDEX));
         assertEquals("必需 · 不放时安装会补一个临时讲台", FunctionGuide.count(RULES));
         assertEquals("必需 · 不放时安装会补一个临时宝库", FunctionGuide.count(OMINOUS_VAULT));
+        assertEquals("必需 · 不放时安装会补一个临时寄存柜", FunctionGuide.count(LOCKER));
     }
 
     @Test void zonesNameTheirShape() {

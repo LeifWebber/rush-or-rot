@@ -4,6 +4,7 @@ import static dev.hardrush.core.lobby.plan.LobbyFunction.*;
 
 import dev.hardrush.core.lobby.plan.Binding;
 import dev.hardrush.core.lobby.plan.LobbyFunction;
+import dev.hardrush.core.lobby.plan.LobbyPlanValidator;
 import dev.hardrush.core.lobby.plan.MarkerSpec;
 import dev.hardrush.core.lobby.plan.MarkerTags;
 import dev.hardrush.core.lobby.plan.ZoneShape;
@@ -34,7 +35,7 @@ public final class FunctionGuide {
         ENTRY("人类入场", "人类进营地、准备开局的地方", List.of(ASSEMBLY, LANDING_CENTRAL)),
         COURTYARD("怪物庭院", "怪物待命、选角色、发起追猎的地方",
                 List.of(LobbyFunction.COURTYARD, LANDING_MONSTER, DISPLAY_SLOT, PAGE_PREV, PAGE_NEXT,
-                        ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT, VAULT, OMINOUS_VAULT)),
+                        ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT, VAULT, OMINOUS_VAULT, LOCKER)),
         ALTAR("复生祭坛", "怪物带着复生图腾重返人间的地方", List.of(ALTAR_PAD, LANDING_ALTAR, ALTAR_LIGHT)),
         NOTICES("告示", "规则、战绩和营地状态", List.of(RULES, HISTORY, STATUS)),
         HONOURS("荣誉与档案", "冠军和历届成绩，全部可选", List.of(PODIUM, ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX, ARCHIVE_TITLE)),
@@ -68,6 +69,7 @@ public final class FunctionGuide {
             case MERCHANT -> "怪物右键女巫，用怪物币买出击增强";
             case VAULT -> "怪物手持试炼钥匙右键，开出一件装备";
             case OMINOUS_VAULT -> "怪物手持不祥试炼钥匙右键，开出一件装备";
+            case LOCKER -> "怪物把这次不想带的宝库装备存进去";
             case ALTAR_PAD -> "带着复生图腾的怪物站上去几秒，重返人间";
             case LANDING_ALTAR -> "击杀换得复生图腾的怪物被召到这里";
             case ALTAR_LIGHT -> "挑战进行时换成黄玻璃，信标光柱亮起";
@@ -97,6 +99,7 @@ public final class FunctionGuide {
             case PAGE_PREV, PAGE_NEXT -> List.of("只对自己生效；人类比展位多时才用得上");
             case ROLE_CREEPER -> List.of("挑战中要先花怪物币解锁");
             case VAULT, OMINOUS_VAULT -> List.of("只有僵尸和骷髅能开，钥匙向女巫购买");
+            case LOCKER -> List.of("建议放在宝库旁 " + (int) LobbyPlanValidator.LOCKER_REACH + " 格内");
             case ALTAR_PAD -> List.of("床、坐垫、船也能用绑定杖绑成席位", "不能和【集结区】重叠");
             case LANDING_ALTAR -> List.of("放在祭坛跟前 8 格内，别压在祭坛上", "轮流使用，免得多人同时传送时叠在一起");
             case ALTAR_LIGHT -> List.of("放在信标正上方的遮光玻璃上");
@@ -119,6 +122,7 @@ public final class FunctionGuide {
             case SIGN -> "必需 · 不放时安装会补一个临时告示牌";
             case MODEL -> "必需 · 不放时安装会补一个临时模型";
             case VAULT -> "必需 · 不放时安装会补一个临时宝库";
+            case ENDER_CHEST -> "必需 · 不放时安装会补一个临时寄存柜";
         };
     }
 

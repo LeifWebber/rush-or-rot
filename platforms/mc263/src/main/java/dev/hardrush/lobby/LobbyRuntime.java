@@ -1039,7 +1039,7 @@ public final class LobbyRuntime {
             case HISTORY -> LobbyContext.HISTORY;
             // The archive is read-only, like the record desk it opens; any camp body may turn its shared pages.
             case ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX -> LobbyContext.HISTORY;
-            case VAULT, OMINOUS_VAULT -> LobbyContext.DISPLAY;
+            case VAULT, OMINOUS_VAULT, LOCKER -> LobbyContext.DISPLAY;
             // The courtyard facilities explain their own refusal when used, so their click always gets through.
             case PAGE_PREV, PAGE_NEXT, ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT -> LobbyContext.RULES;
             default -> throw new IllegalArgumentException("Not a clickable lobby function: " + function.id());
@@ -1068,6 +1068,9 @@ public final class LobbyRuntime {
             case VAULT, OMINOUS_VAULT -> MonsterVaults.use(player, function == LobbyFunction.OMINOUS_VAULT
                     ? ShopOffer.OMINOUS_KEY : ShopOffer.TRIAL_KEY, java.util.Objects.requireNonNull(clicked, "vault position"));
             case PAGE_PREV, PAGE_NEXT, ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT -> courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);
+            // TODO: [Refactor] The locker's own menu (design 寄存柜 1) is not built yet. Until it is, registering the click
+            // only keeps vanilla from opening the player's real ender chest here; replace this with opening that menu.
+            case LOCKER -> { }
             default -> throw new IllegalArgumentException("Not a clickable lobby function: " + function.id());
         }
     }

@@ -26,6 +26,7 @@ class CampPlanFixtureTest {
             assertEquals("minecraft:lectern", plan.triggers(f).getFirst().blockId(), f.id());
         assertEquals(new Cell(35, 4, -7), plan.triggers(LobbyFunction.VAULT).getFirst().block());
         assertEquals("minecraft:vault", plan.triggers(LobbyFunction.OMINOUS_VAULT).getFirst().blockId());
+        assertEquals("minecraft:ender_chest", plan.triggers(LobbyFunction.LOCKER).getFirst().blockId());
         assertEquals(new Point(25.5, 4, -11.5, 0), plan.models(LobbyFunction.ROLE_ZOMBIE).getFirst().point());
         assertEquals(1, plan.models(LobbyFunction.MERCHANT).size());
         assertEquals(java.util.List.of(new Cell(29, 6, -23)), plan.altarLights());

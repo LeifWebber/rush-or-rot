@@ -15,7 +15,7 @@ class LobbyFunctionTest {
             else assertFalse(f.publishEnforced(), f.id());
         }
         assertEquals(enforced, EnumSet.copyOf(Arrays.stream(values()).filter(LobbyFunction::publishEnforced).toList()));
-        assertEquals(28, values().length);
+        assertEquals(29, values().length);
     }
     @Test void idsAreUniqueAndRoundTrip() {
         var ids = new HashSet<String>();
@@ -26,6 +26,14 @@ class LobbyFunctionTest {
         assertTrue(VAULT.block().orElseThrow().matches("minecraft:vault", Map.of("ominous", "false", "facing", "north")));
         assertFalse(VAULT.block().orElseThrow().matches("minecraft:vault", Map.of("ominous", "true")));
         assertTrue(OMINOUS_VAULT.block().orElseThrow().matches("minecraft:vault", Map.of("ominous", "true")));
+        assertTrue(LOCKER.block().orElseThrow().matches("minecraft:ender_chest", Map.of("facing", "north", "waterlogged", "false")));
+        assertFalse(LOCKER.block().orElseThrow().matches("minecraft:chest", Map.of()));
+        assertEquals(Set.of(Binding.BLOCK), LOCKER.bindings());
+        assertTrue(LOCKER.required());
+        assertEquals(Fallback.ENDER_CHEST, LOCKER.fallback());
+        assertFalse(LOCKER.publishEnforced(), "Like the vaults: a draft needs one, an old pack gets a stand-in");
+        assertEquals(1, LOCKER.min());
+        assertEquals(Integer.MAX_VALUE, LOCKER.max());
         assertTrue(ALTAR_LIGHT.block().orElseThrow().matches("minecraft:tinted_glass", Map.of()));
         assertTrue(STATUS.block().isEmpty() && CREDITS.block().isEmpty());
         assertEquals(Set.of(Binding.MODEL, Binding.CLICK), MERCHANT.bindings());

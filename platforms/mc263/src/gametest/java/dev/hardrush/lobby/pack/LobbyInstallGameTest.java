@@ -58,7 +58,8 @@ public final class LobbyInstallGameTest {
                 .thenExecute(() -> {
                     if (!(outcome.get() instanceof LobbyInstall.Outcome.Installed done))
                         throw new AssertionError("The default pack installs: " + outcome.get());
-                    test.assertTrue(done.fallbacks().functions().isEmpty(), "The default pack needs no stand-in");
+                    // The default pack predates the locker (design 寄存柜 6), so it gets that stand-in and no other.
+                    test.assertValueEqual(done.fallbacks().functions(), List.of(LobbyFunction.LOCKER), "The default pack needs only the locker's stand-in");
                     try {
                         check(test, storage, key, done);
                     } catch (IOException | PackException e) {
@@ -87,8 +88,15 @@ public final class LobbyInstallGameTest {
             if (f.required()) test.assertTrue(plan.count(f) >= f.min(), "The default lobby has 【" + f.displayName() + "】");
         var problems = new ArrayList<>(LobbyPlanValidator.validate(plan, MAX_SIZE));
         problems.addAll(PlanWorldChecks.check(level, plan));
-        test.assertValueEqual(problems, List.<Problem>of(), "No acceptance problem, not even a warning");
+        // The locker stand-in beside the central landing is far from the vaults; installing does not report that.
+        test.assertValueEqual(problems.stream().filter(p -> p.kind() != ProblemKind.FAR_FROM_LOCKER).toList(), List.<Problem>of(),
+                "No acceptance problem, not even a warning, but the stand-in locker's distance");
         test.assertValueEqual(done.warnings(), List.<Problem>of(), "The install reported no warning");
+        var locker = plan.triggers(LobbyFunction.LOCKER);
+        test.assertValueEqual(locker.size(), 1, "One locker, the stand-in");
+        var cell = locker.getFirst().block();
+        var chest = new BlockPos(cell.x(), cell.y(), cell.z());
+        test.assertTrue(level.getBlockState(chest).is(Blocks.ENDER_CHEST), "An ender chest stands in for the locker at " + chest);
 
         // Markers are stripped; nothing unsafe was in the pack.
         test.assertValueEqual(done.sanitized().removedEntities(), DEFAULT_MARKERS, "Every marker is stripped on install");
@@ -208,7 +216,8 @@ public final class LobbyInstallGameTest {
         var directory = scratch(server, "lobby-install-fallback");
         var storage = new LobbyStorage(directory);
         var key = testKey();
-        var missing = List.of(LobbyFunction.HISTORY, LobbyFunction.PAGE_NEXT, LobbyFunction.ROLE_ZOMBIE, LobbyFunction.OMINOUS_VAULT);
+        // The default pack lacks the locker already, so it is among the missing.
+        var missing = List.of(LobbyFunction.HISTORY, LobbyFunction.PAGE_NEXT, LobbyFunction.ROLE_ZOMBIE, LobbyFunction.OMINOUS_VAULT, LobbyFunction.LOCKER);
         Path partial;
         try (var in = LobbyInstall.Source.builtIn().open()) {
             var contents = PackFile.read(in, PackLimits.forServer(MAX_SIZE));
@@ -258,7 +267,8 @@ public final class LobbyInstallGameTest {
                         test.assertValueEqual(EnumSet.copyOf(done.fallbacks().functions()), EnumSet.copyOf(missing), "Every missing function got a stand-in");
                         var central = LandingRules.candidates(plan, Landing.CENTRAL).getFirst();
                         for (var f : missing) test.assertValueEqual(plan.count(f), 1, "The effective plan has 【" + f.displayName() + "】");
-                        var expected = Map.of(LobbyFunction.HISTORY, Blocks.LECTERN, LobbyFunction.PAGE_NEXT, Blocks.OAK_SIGN, LobbyFunction.OMINOUS_VAULT, Blocks.VAULT);
+                        var expected = Map.of(LobbyFunction.HISTORY, Blocks.LECTERN, LobbyFunction.PAGE_NEXT, Blocks.OAK_SIGN, LobbyFunction.OMINOUS_VAULT, Blocks.VAULT,
+                                LobbyFunction.LOCKER, Blocks.ENDER_CHEST);
                         expected.forEach((f, block) -> {
                             var cell = plan.triggers(f).getFirst().block();
                             var pos = new BlockPos(cell.x(), cell.y(), cell.z());

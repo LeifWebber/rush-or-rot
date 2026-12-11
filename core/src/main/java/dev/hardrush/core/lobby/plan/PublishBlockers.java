@@ -42,6 +42,7 @@ public final class PublishBlockers {
             case CREDITS -> f + "和署名对不上";
             case OUT_OF_COURTYARD -> f + (p.function() == LobbyFunction.LANDING_MONSTER ? "不在庭院里" : "离庭院太远");
             case FAR_FROM_ALTAR -> f + "离祭坛太远";
+            case FAR_FROM_LOCKER -> f + "离寄存柜太远";
         };
     }
 

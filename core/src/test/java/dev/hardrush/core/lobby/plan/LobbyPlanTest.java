@@ -36,6 +36,7 @@ class LobbyPlanTest {
             for (var f : List.of(RULES, HISTORY, PAGE_PREV, PAGE_NEXT)) block(f, -10 - triggers.size(), "minecraft:lectern");
             block(VAULT, 27, "minecraft:vault");
             block(OMINOUS_VAULT, 29, "minecraft:vault");
+            block(LOCKER, 28, "minecraft:ender_chest");
             for (var f : List.of(ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT)) models.add(new Model(f, new Point(17 + 4 * models.size(), 65, -4, 0)));
         }
         void zone(LobbyFunction f, Zone zone) { zones.computeIfAbsent(f, k -> new ArrayList<>()).add(zone); }
@@ -312,6 +313,55 @@ class LobbyPlanTest {
         bed.seats.put(ALTAR_PAD, List.of(new Seat.Bed(new Cell(40, 64, -15))));
         bed.points.put(LANDING_ALTAR, new ArrayList<>(List.of(new Point(42.5, 65, -14.5, 0), new Point(48.5, 65, -14.5, 0), new Point(40.5, 65, -5.5, 0))));
         assertEquals(List.of(new Cell(40, 65, -6)), bed.problems().stream().map(Problem::where).toList());
+    }
+    @Test void aMissingLockerBlocksPublishingAndHasAFallback() {
+        var draft = new Draft();
+        draft.triggers.removeIf(t -> t.function() == LOCKER);
+        var problems = draft.problems();
+        assertEquals(List.of(ProblemKind.MISSING), kinds(problems), "No locker, no distance reminder either");
+        assertEquals(Severity.ERROR, problems.getFirst().severity(), "The workshop does not publish without one");
+        assertEquals("缺少【寄存柜】：至少需要 1 个，现在 0 个", problems.getFirst().message());
+        assertEquals(List.of(LOCKER), LobbyPlanValidator.missingWithFallback(problems), "An old pack gets a stand-in");
+        assertEquals(List.of(new PublishBlockers.Need(LOCKER, Binding.BLOCK, 1, true)), PublishBlockers.needs(problems, f -> 0),
+                "The checklist hands out a marker and an ender chest");
+    }
+    @Test void aVaultFartherThanFiveBlocksFromEveryLockerIsWarnedAbout() {
+        // Vaults stand at (27, 65, 1) and (29, 65, 1); the draft's locker sits between them.
+        assertEquals(List.of(), farFromLocker(new Cell(32, 65, 1)), "Exactly five blocks from the vault is near enough");
+        assertEquals(List.of(), farFromLocker(new Cell(30, 69, 1)), "So is (3, 4, 0) from it, five on the diagonal");
+        var far = farFromLocker(new Cell(32, 65, 2));
+        assertEquals(1, far.size(), "Just over five, (5, 0, 1), from the vault only: " + far);
+        var problem = far.getFirst();
+        assertEquals(Severity.WARNING, problem.severity());
+        assertEquals(VAULT, problem.function());
+        assertEquals(new Cell(27, 65, 1), problem.where(), "Placed at the vault it names");
+        assertEquals("寄存柜距离试炼宝库（27 65 1）太远，玩家存东西可能不方便", problem.message());
+        assertEquals("【试炼宝库】离寄存柜太远", PublishBlockers.label(problem));
+
+        // Each vault is named on its own, by its own name.
+        var ominous = farFromLocker(new Cell(23, 65, 1));
+        assertEquals(List.of(OMINOUS_VAULT), ominous.stream().map(Problem::function).toList(), "Six from the ominous vault, four from the other");
+        assertEquals("寄存柜距离不祥宝库（29 65 1）太远，玩家存东西可能不方便", ominous.getFirst().message());
+        var both = farFromLocker(new Cell(40, 65, 1));
+        assertEquals(List.of(VAULT, OMINOUS_VAULT), both.stream().map(Problem::function).toList());
+        assertEquals(List.of(new Cell(27, 65, 1), new Cell(29, 65, 1)), both.stream().map(Problem::where).toList());
+
+        // The nearest of several lockers counts.
+        var draft = new Draft();
+        draft.triggers.removeIf(t -> t.function() == LOCKER);
+        // Five from one vault and farther from the other each, so every vault is near only its own nearest.
+        for (var c : List.of(new Cell(22, 65, 1), new Cell(34, 65, 1), new Cell(-20, 65, 1)))
+            draft.triggers.add(new Trigger(LOCKER, c, "minecraft:ender_chest", new Point(c.x() + .5, 66, c.z() + .5, 0)));
+        assertEquals(List.of(), draft.problems(), "Every vault has a locker within five blocks");
+    }
+    /** The problems of the draft with its one locker moved to {@code at}, all of them distance reminders. */
+    private static List<Problem> farFromLocker(Cell at) {
+        var draft = new Draft();
+        draft.triggers.removeIf(t -> t.function() == LOCKER);
+        draft.triggers.add(new Trigger(LOCKER, at, "minecraft:ender_chest", new Point(at.x() + .5, at.y() + 1, at.z() + .5, 0)));
+        var problems = draft.problems();
+        assertTrue(problems.stream().allMatch(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER), problems.toString());
+        return problems;
     }
     private static List<Problem> farFromAltar(double x, double y, double z) {
         var draft = new Draft();

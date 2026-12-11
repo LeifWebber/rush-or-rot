@@ -271,6 +271,7 @@ public final class WorkshopGameTest {
                         ominous |= inventory.getItem(i).is(Items.VAULT) && state != null && "true".equals(state.properties().get("ominous"));
                     }
                     test.assertTrue(ominous, "Missing vaults come with the vault block in the state they need");
+                    test.assertTrue(inventory.countItem(Items.ENDER_CHEST) >= 1, "The missing locker comes with an ender chest");
                     var checklist = inventory.getItem(Toolkit.CHECKLIST_SLOT).getHoverName().getString();
                     test.assertTrue(checklist.contains("挡着发布"), "The checklist's name counts the blocking problems: " + checklist);
                     var bar = dev.hardrush.notice.StatusBars.shown(f.a.player).map(b -> b.getName().getString()).orElse("");

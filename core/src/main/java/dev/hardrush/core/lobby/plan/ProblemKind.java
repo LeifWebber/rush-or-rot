@@ -27,6 +27,8 @@ public enum ProblemKind {
     OUT_OF_COURTYARD,
     /** An altar landing too far from every part of the altar (design 大厅包与工坊 祭坛落点). */
     FAR_FROM_ALTAR,
+    /** A vault farther than {@link LobbyPlanValidator#LOCKER_REACH} from every locker (design 寄存柜 6). */
+    FAR_FROM_LOCKER,
     /** Credit stands that do not match the credits: more people than stands, or stands for nobody. */
     CREDITS
 }

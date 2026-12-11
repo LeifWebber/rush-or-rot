@@ -224,6 +224,7 @@ public final class MarkerStands {
             case MERCHANT -> Items.POTION;
             case VAULT -> Items.TRIAL_KEY;
             case OMINOUS_VAULT -> Items.OMINOUS_TRIAL_KEY;
+            case LOCKER -> Items.ENDER_CHEST;
             case PAGE_PREV -> Items.ARROW;
             case PAGE_NEXT -> Items.SPECTRAL_ARROW;
             case STATUS -> Items.OAK_SIGN;

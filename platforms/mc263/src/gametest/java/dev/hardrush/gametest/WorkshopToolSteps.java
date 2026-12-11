@@ -10,6 +10,8 @@ import dev.hardrush.HardRushProperties;
 import dev.hardrush.core.lobby.plan.Binding;
 import dev.hardrush.core.lobby.plan.Box;
 import dev.hardrush.core.lobby.plan.Cell;
+import dev.hardrush.core.lobby.plan.FallbackSites;
+import dev.hardrush.core.lobby.plan.LobbyPlanValidator;
 import dev.hardrush.core.lobby.plan.LobbyPlan;
 import dev.hardrush.core.lobby.plan.Model;
 import dev.hardrush.core.lobby.plan.PackBiomes;
@@ -391,11 +393,16 @@ final class WorkshopToolSteps {
                     check(test, draft.borderCenterX() == CENTER && draft.borderCenterZ() == CENTER && draft.borderDiameter() == DIAMETER, "Range recorded: " + draft);
                     test.assertValueEqual(draft(f, "draft1").getWorldBorder().getSize(), (double) DIAMETER, "The world border follows");
                 })
+                // The default pack predates the locker (design 寄存柜 6): bound beside the vaults, the camp can publish.
+                .thenWaitUntil(() -> f.await(settled(f, "draft1", LobbyPlanFixtures.block(f.server, LobbyFunction.VAULT)), "The vaults are loaded"))
+                .thenExecute(() -> addLocker(test, f, draft(f, "draft1")))
                 // The light check sees the whole camp once its chunks and entities are loaded around the builder.
                 .thenWaitUntil(() -> f.await(workshop(f).checkNow("draft1").orElseThrow().stream().noneMatch(p -> p.severity() == Severity.ERROR),
                         "The camp passes the light check: " + workshop(f).checkNow("draft1").orElseThrow()))
                 .thenExecute(() -> {
                     check(test, workshop(f).draft("draft1").orElseThrow().entry() != null, "The central landing becomes the entry");
+                    checkNot(test, workshop(f).checkNow("draft1").orElseThrow().stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER),
+                            "The locker beside the vaults is near enough to both");
                     // Publishing without any assembly zone fails and writes nothing (design 9).
                     for (var marker : markers(draft(f, "draft1"), new AABB(-64, -64, -64, 80, 320, 80))) {
                         if (!marker.entityTags().contains("hardrush.fn.assembly")) continue;
@@ -964,6 +971,36 @@ final class WorkshopToolSteps {
     }
 
     /** The chunks around {@code at} are loaded with their entities. */
+    /**
+     * The default pack predates the locker (design 寄存柜 6), so a draft made from it cannot publish until one is bound:
+     * an ender chest on the vaults' layer, on free floor within {@link LobbyPlanValidator#LOCKER_REACH} of both vaults and
+     * clear of every facility, with its block marker placed as the wand places it. The draft keeps the live camp's
+     * coordinates, so the live plan says where the vaults are.
+     */
+    private static void addLocker(GameTestHelper test, HumanEntryGameTest.Fixture f, ServerLevel level) {
+        var plan = LobbyPlanFixtures.plan(f.server);
+        var vaults = List.of(LobbyFunction.VAULT, LobbyFunction.OMINOUS_VAULT).stream().map(v -> plan.triggers(v).getFirst().block()).toList();
+        var taken = new java.util.HashSet<>(FallbackSites.occupied(plan));
+        int reach = (int) LobbyPlanValidator.LOCKER_REACH;
+        var first = vaults.getFirst();
+        BlockPos spot = null;
+        int best = Integer.MAX_VALUE;
+        for (int dx = -reach; dx <= reach; dx++)
+            for (int dz = -reach; dz <= reach; dz++) {
+                var c = first.offset(dx, 0, dz);
+                if (taken.contains(c) || taken.contains(c.offset(0, -1, 0))) continue;
+                if (vaults.stream().anyMatch(v -> sqr(v.x() - c.x()) + sqr(v.y() - c.y()) + sqr(v.z() - c.z()) > reach * reach)) continue;
+                var pos = new BlockPos(c.x(), c.y(), c.z());
+                if (!level.getBlockState(pos).isAir() || !level.getBlockState(pos.above()).isAir()
+                        || !level.getBlockState(pos.below()).isCollisionShapeFullBlock(level, pos.below())) continue;
+                int d = dx * dx + dz * dz;
+                if (d < best) { best = d; spot = pos; }
+            }
+        check(test, spot != null, "Room for a locker beside the vaults " + vaults);
+        level.setBlockAndUpdate(spot, Blocks.ENDER_CHEST.defaultBlockState());
+        MarkerStands.spawnOn(level, MarkerSpec.simple(LobbyFunction.LOCKER, Binding.BLOCK), spot, 0);
+    }
+    private static int sqr(int v) { return v * v; }
     private static boolean settled(HumanEntryGameTest.Fixture f, String id, BlockPos at) {
         var level = draft(f, id);
         for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {

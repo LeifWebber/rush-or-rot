@@ -35,6 +35,12 @@ public enum LobbyFunction {
             new BlockRequirement("minecraft:vault", Map.of("ominous", "false"))),
     OMINOUS_VAULT("ominous_vault", "不祥宝库", Set.of(BLOCK), 1, Integer.MAX_VALUE, true, Fallback.VAULT,
             new BlockRequirement("minecraft:vault", Map.of("ominous", "true"))),
+    /**
+     * Where a monster stores the vault gear it does not want to take on its next sortie (design 寄存柜). Kept within
+     * {@link LobbyPlanValidator#LOCKER_REACH} of every vault, else a reminder.
+     */
+    LOCKER("locker", "寄存柜", Set.of(BLOCK), 1, Integer.MAX_VALUE, true, Fallback.ENDER_CHEST,
+            new BlockRequirement("minecraft:ender_chest", Map.of())),
     PAGE_PREV("page_prev", "上一页", Set.of(CLICK), 1, Integer.MAX_VALUE, true, Fallback.SIGN, null),
     PAGE_NEXT("page_next", "下一页", Set.of(CLICK), 1, Integer.MAX_VALUE, true, Fallback.SIGN, null),
     /**
