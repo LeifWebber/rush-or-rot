@@ -372,22 +372,39 @@ class MonsterCoinsTest {
                 RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()));
     }
 
+    @Test void aCapStopsTheDoublingLadderAndMustSitOnADoublingOfferAtOrAboveItsBase() {
+        assertEquals(64, MonsterCoins.price(RULES, ShopOffer.SOULCATCHER_TIER, 2));
+        assertEquals(80, MonsterCoins.price(RULES, ShopOffer.SOULCATCHER_CAPACITY, 2), "Offers without a cap keep doubling");
+        // A cap lets a base whose plain ladder would pass the trade's ceiling still load.
+        var steep = new TreeMap<>(RULES.combatValues());
+        steep.put("coin.price.soulcatcherTier", 48.0);
+        steep.put("coin.cap.soulcatcherTier", 96.0);
+        assertEquals(96, MonsterCoins.price(rules(steep), ShopOffer.SOULCATCHER_TIER, 2));
+        for (var bad : List.of(Map.entry("coin.cap.soulcatcherTier", 16.0), Map.entry("coin.cap.instantHealth", 8.0),
+                Map.entry("coin.cap.nothing", 8.0))) {
+            var values = new TreeMap<>(RULES.combatValues());
+            values.put(bad.getKey(), bad.getValue());
+            assertThrows(IllegalArgumentException.class, () -> rules(values), bad.getKey());
+        }
+    }
+
     @Test void soulcatcherUpgradesLastTheWholeMonsterLifeAndAreNeverQueued() {
         var wallet = chosen(400);
-        for (int price : new int[] {32, 64, 128}) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SOULCATCHER_TIER, price);
+        // The epic step is capped at the rare step's price.
+        for (int price : new int[] {32, 64, 64}) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SOULCATCHER_TIER, price);
         wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SOULCATCHER_CAPACITY, 20);
         assertEquals(3, wallet.owned(ShopOffer.SOULCATCHER_TIER));
         assertEquals(0, wallet.ordered(ShopOffer.SOULCATCHER_TIER));
         var topped = wallet;
         var error = assertThrows(IllegalStateException.class,
-                () -> topped.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SOULCATCHER_TIER, 256));
+                () -> topped.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SOULCATCHER_TIER, 64));
         assertTrue(error.getMessage().contains("升到顶"));
         // Deploying, ending sorties and choosing a role that cannot use it neither spend nor refund an upgrade.
         wallet = wallet.deploy(RULES, MonsterRole.ZOMBIE).endSortie().chooseRole(RULES, MonsterRole.SKELETON)
                 .chooseRole(RULES, MonsterRole.ZOMBIE).deploy(RULES, MonsterRole.ZOMBIE).endSortie();
         assertEquals(3, wallet.owned(ShopOffer.SOULCATCHER_TIER));
         assertEquals(1, wallet.owned(ShopOffer.SOULCATCHER_CAPACITY));
-        assertEquals(400 - 32 - 64 - 128 - 20, wallet.coins());
+        assertEquals(400 - 32 - 64 - 64 - 20, wallet.coins());
         assertEquals(40, wallet.nextPrice(RULES, ShopOffer.SOULCATCHER_CAPACITY), "The ladder continues across sorties");
         assertThrows(IllegalStateException.class, () -> chosen(100).buy(RULES, MonsterRole.SKELETON, ShopOffer.SOULCATCHER_TIER, 32));
     }

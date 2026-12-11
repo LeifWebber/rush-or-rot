@@ -84,9 +84,21 @@ public record RulesConfig(
             Double limit = copy.get(limitKey);
             // The highest price must still fit the trade's two payment slots, one native emerald stack each.
             boolean flat = offerLimitedBy(limitKey).filter(dev.rushorrot.core.round.ShopOffer::flatPrice).isPresent();
+            Double cap = copy.get("coin.cap." + key.substring("coin.price.".length()));
             int max = dev.rushorrot.core.round.MonsterCoins.MAX_PRICE;
-            if (limit == null || value * (flat ? 1 : Math.pow(2, limit - 1)) > max) {
+            double top = limit == null ? 0 : value * (flat ? 1 : Math.pow(2, limit - 1));
+            if (cap != null) top = Math.min(top, cap);
+            if (limit == null || top > max) {
                 throw new IllegalArgumentException("怪物币最高价不能超过 " + max + "，且需配置购买上限: " + key);
+            }
+        });
+        copy.forEach((key, value) -> {
+            if (!key.startsWith("coin.cap.")) return;
+            String id = key.substring("coin.cap.".length());
+            Double price = copy.get("coin.price." + id);
+            boolean flat = offerLimitedBy("coin.limit." + id).filter(dev.rushorrot.core.round.ShopOffer::flatPrice).isPresent();
+            if (price == null || flat || value < price) {
+                throw new IllegalArgumentException("封顶价只用于会翻倍的商品，且不能低于底价: " + key);
             }
         });
         var starters = java.util.stream.IntStream.rangeClosed(1, 5).mapToObj(star -> "coin.starter.star" + star).toList();
@@ -222,8 +234,9 @@ public record RulesConfig(
             // Keys keep one price; the limit matches the camp's gear cap (MonsterWallet.MAX_GEAR), so coins bound them.
             Map.entry("coin.price.trialKey", 3.0), Map.entry("coin.limit.trialKey", 16.0),
             Map.entry("coin.price.ominousKey", 8.0), Map.entry("coin.limit.ominousKey", 16.0),
-            // 32 is the highest base whose third step (128) still fits the trade's two payment slots.
+            // 32, then 64 for both the rare and the epic tier: the cap keeps the epic step off 128 (2026-12-11).
             Map.entry("coin.price.soulcatcherTier", 32.0), Map.entry("coin.limit.soulcatcherTier", 3.0),
+            Map.entry("coin.cap.soulcatcherTier", 64.0),
             Map.entry("coin.price.soulcatcherCapacity", 20.0), Map.entry("coin.limit.soulcatcherCapacity", 3.0),
             // Revival supplies (docs/plan/复生补给与女巫说明.md); longer blessings, bread and coal keep one price (ShopOffer.flatPrice).
             Map.entry("coin.price.bonusChest", 35.0), Map.entry("coin.limit.bonusChest", 1.0),
