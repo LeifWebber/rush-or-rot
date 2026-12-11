@@ -898,7 +898,8 @@ public final class RoundEngine {
 
     /**
      * The witch's totem trade (issue #110): a camp monster that has spent {@link TotemTrade#SPENT_THRESHOLD} net at
-     * her pays {@link TotemTrade#PRICE} coin for one revival totem from her stock, and then revives as any holder does.
+     * her ({@link Participant#totemSpending}, across its lives) pays {@link TotemTrade#PRICE} coin for one revival totem
+     * from her stock, which starts that spending over, and then revives as any holder does.
      * Refused with {@link Refusal#REVIVAL_FIRST} while it already holds one, {@link Refusal#TOTEM_SPENT_SHORT} before the
      * threshold (even with nothing in stock), {@link Refusal#TOTEM_OUT_OF_STOCK} and {@link Refusal#NOT_ENOUGH_COINS}.
      * The totem moves from the stock to the buyer, so {@link TotemLedger#total} is unchanged.
@@ -921,7 +922,7 @@ public final class RoundEngine {
             throw new IllegalStateException("图腾交易现在不可用：" + obstacles);
         }
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
-        players.put(playerId, player.withWallet(player.wallet().tradeTotem()).addRevivalCharges(1));
+        players.put(playerId, player.tradeTotem());
         return proposal(eventId, "TOTEM_TRADE", before, before.phase(), before.remainingPhaseNanos(), players,
                 before.result(), false, before.timingUncertain(), before.looseTotems(), before.adminPaused(),
                 before.witchTotemStock() - 1);

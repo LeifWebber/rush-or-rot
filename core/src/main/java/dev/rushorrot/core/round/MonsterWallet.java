@@ -32,8 +32,9 @@ import java.util.UUID;
  *                     only by the next fresh deployment, so a slain body's worth can still read it
  * @param netSpent     coins this monster life has spent at the witch and the creeper booth, less what the witch
  *                     refunded (issue #110); never below zero. Coins given away or taken by an administrator never
- *                     count, nor does any income. It unlocks the witch's totem trade ({@link TotemTrade}); a revival
- *                     empties the wallet and with it this progress
+ *                     count, nor does any income. Progress toward the witch's totem trade ({@link TotemTrade}): a
+ *                     revival banks it in the player's {@link WitchRecord#spent} before emptying the wallet, so it
+ *                     outlives the monster ({@link Participant#totemSpending}); buying a totem starts it over
  */
 public record MonsterWallet(int coins, boolean roleChosen,
                             Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
@@ -149,9 +150,15 @@ public record MonsterWallet(int coins, boolean roleChosen,
                 serial, damage, parked, creeperTicket, sortieInvestment, netSpent);
     }
 
-    /** This wallet with {@code delta} coins more (or, negative, fewer) net spent, never below zero. */
+    /**
+     * This wallet with {@code delta} coins more (or, negative, fewer) net spent, never below zero. A refund only ever
+     * undoes this life's purchases, so it never reaches into spending a revival banked.
+     */
     private MonsterWallet spent(long delta) {
-        int total = (int) Math.max(0, Math.min(Integer.MAX_VALUE, (long) netSpent + delta));
+        return withNetSpent((int) Math.max(0, Math.min(Integer.MAX_VALUE, (long) netSpent + delta)));
+    }
+
+    private MonsterWallet withNetSpent(int total) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
                 nextGearSerial, sortieDamage, parked, creeperTicket, sortieInvestment, total);
     }
@@ -244,15 +251,17 @@ public record MonsterWallet(int coins, boolean roleChosen,
     }
 
     /**
-     * Pays the witch {@link TotemTrade#PRICE} for a revival totem from her stock; it counts as spending. Whether the
-     * trade is open to this monster at all is the engine's ({@link TotemTrade#availability}).
+     * Pays the witch {@link TotemTrade#PRICE} for a revival totem from her stock. The trade uses up the progress that
+     * opened it, so this life's spending starts over at zero, the totem's own coin included; the participant clears
+     * what earlier lives banked ({@link Participant#tradeTotem}). Whether the trade is open to this monster at all is
+     * the engine's ({@link TotemTrade#availability}).
      */
     public MonsterWallet tradeTotem() {
         if (coins < TotemTrade.PRICE) {
             throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + TotemTrade.PRICE + "，现有 " + coins + "。");
         }
         return with(coins - TotemTrade.PRICE, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage)
-                .spent(TotemTrade.PRICE);
+                .withNetSpent(0);
     }
 
     /** Steps of a round-long upgrade bought so far. */

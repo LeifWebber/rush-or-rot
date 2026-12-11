@@ -42,7 +42,8 @@ import net.minecraft.world.item.trading.MerchantOffers;
  * goods into the next sortie.
  *
  * <p>The sortie shelf wears the native villager level: its experience is the buyer's net spending at the witch
- * ({@link dev.rushorrot.core.round.MonsterWallet#netSpent}), and at the last level her revival totem trade opens
+ * ({@link dev.rushorrot.core.round.Participant#totemSpending}, across its monster lives since it last bought a totem,
+ * as a villager remembers its trades), and at the last level her revival totem trade opens
  * ({@link TotemTrade}). A bought totem reaches the inventory through the revival projection like any other charge.
  */
 public final class MonsterShop {
@@ -214,7 +215,7 @@ public final class MonsterShop {
             var now = after.participants().get(player.getUUID());
             if (now == null) continue;
             if (stock || was == null || was.revivalEntitled() != now.revivalEntitled()
-                    || was.wallet().netSpent() != now.wallet().netSpent()) menu.refresh();
+                    || was.totemSpending() != now.totemSpending()) menu.refresh();
         }
     }
 
@@ -317,7 +318,7 @@ public final class MonsterShop {
             var built = new MerchantOffers();
             mapping.clear();
             totem = null;
-            xp = revival ? 0 : buyer.wallet().netSpent();
+            xp = revival ? 0 : buyer.totemSpending();
             for (var offer : ShopOffer.values()) {
                 if (offer.revival() != revival || !revival && !offer.sellableTo(role) || !MonsterCoins.offered(rules, offer)) continue;
                 int bought = buyer.wallet().bought(offer), limit = MonsterCoins.limit(rules, offer);

@@ -88,10 +88,54 @@ class TotemTradeTest {
         assertEquals(75, wallet.struckByLightning().useCreeperTicket().endSortie().netSpent());
     }
 
-    @Test void aRevivalEmptiesTheProgress() {
-        var monster = camp(buyer, 1, spent(10, 300));
+    // ---- Progress across lives ----
+
+    @Test void aRevivalKeepsTheProgressWhileTheWalletGoes() {
+        var monster = camp(buyer, 1, spent(10, 120)).withWitch(WitchRecord.NONE.withSpent(50));
+        assertEquals(170, monster.totemSpending());
         var revived = monster.revive();
-        assertEquals(0, revived.wallet().netSpent());
+        assertEquals(MonsterWallet.EMPTY, revived.wallet(), "Coins and goods still never outlive the monster");
+        assertEquals(170, revived.witch().spent());
+        assertEquals(170, revived.totemSpending());
+        // The next monster life spends on top of what the earlier ones did.
+        var again = revived.withWallet(spent(10, 30));
+        assertEquals(200, again.totemSpending());
+    }
+
+    @Test void aRefundInALaterLifeOnlyTakesBackThatLifesSpending() {
+        var wallet = MonsterWallet.EMPTY.credit(200).chooseRole(RULES, MonsterRole.ZOMBIE);
+        wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, wallet.nextPrice(RULES, ShopOffer.ADULT_EGG));
+        var monster = camp(buyer, 0, wallet).withWitch(WitchRecord.NONE.withSpent(200));
+        assertTrue(monster.totemSpending() > 200);
+        var refunded = monster.withWallet(monster.wallet().chooseRole(RULES, MonsterRole.SKELETON));
+        assertEquals(200, refunded.totemSpending(), "Returning this life's eggs leaves the earlier lives' spending alone");
+    }
+
+    @Test void aTotemWonAnyOtherWayRevivesWithTheProgressKept() {
+        // Its charge came from a kill: the altar takes it, and the witch still remembers what it spent.
+        var engine = engine(1, camp(buyer, 1, spent(5, 120)).withWitch(WitchRecord.NONE.withSpent(100)));
+        apply(engine, engine.proposeRevival(UUID.randomUUID(), round, buyer, 1, 3));
+        var revived = engine.view().participants().get(buyer);
+        assertEquals(ParticipantRole.HUMAN_ACTIVE, revived.role());
+        assertEquals(220, revived.totemSpending());
+        assertEquals(1, engine.view().witchTotemStock(), "Nothing was bought");
+    }
+
+    @Test void earlierLivesCountTowardTheTradeAndTheRescue() {
+        var engine = engine(1, camp(buyer, 0, spent(5, 10)).withWitch(WitchRecord.NONE.withSpent(240)));
+        assertTrue(TotemTrade.availability(engine.view(), buyer).available(), "240 banked and 10 now make 250");
+        assertTrue(TotemTrade.rescueInStock(RULES, 1, engine.view().participants().values()));
+        var short1 = engine(1, camp(buyer, 0, spent(5, 9)).withWitch(WitchRecord.NONE.withSpent(240)));
+        assertEquals(1, TotemTrade.availability(short1.view(), buyer).spentShort());
+    }
+
+    @Test void aNewRoundRemembersNoSpending() {
+        UUID next = UUID.randomUUID();
+        var engine = RoundEngine.create(next, 2, 7, RULES, clock);
+        apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
+        apply(engine, engine.proposeAssembly(UUID.randomUUID(), next, buyer, "Monster", null, true));
+        assertEquals(0, engine.view().participants().get(buyer).totemSpending());
+        assertEquals(WitchRecord.NONE, engine.view().participants().get(buyer).witch());
     }
 
     @Test void villagerLevelsFollowTheVanillaThresholds() {
@@ -112,15 +156,31 @@ class TotemTradeTest {
         apply(engine, trade);
         var after = engine.view().participants().get(buyer);
         assertEquals(4, after.wallet().coins());
-        assertEquals(251, after.wallet().netSpent());
+        assertEquals(0, after.totemSpending(), "The trade uses up the progress, its own coin included");
         assertEquals(1, after.revivalCharges());
         assertTrue(after.revivalEntitled(), "It now revives at the altar as any holder does");
         assertEquals(0, engine.view().witchTotemStock());
         assertEquals(total, TotemLedger.total(engine.view()));
-        assertEquals(Set.of(TotemTrade.Obstacle.HOLDS_TOTEM, TotemTrade.Obstacle.OUT_OF_STOCK),
+        assertEquals(Set.of(TotemTrade.Obstacle.HOLDS_TOTEM, TotemTrade.Obstacle.SPENT_SHORT, TotemTrade.Obstacle.OUT_OF_STOCK),
                 TotemTrade.availability(engine.view(), buyer).obstacles());
+        assertEquals(TotemTrade.SPENT_THRESHOLD, TotemTrade.availability(engine.view(), buyer).spentShort(), "The next totem asks the whole sum again");
         apply(engine, engine.proposeRevival(UUID.randomUUID(), round, buyer, 1, 3));
         assertEquals(ParticipantRole.HUMAN_ACTIVE, engine.view().participants().get(buyer).role());
+        assertEquals(0, engine.view().participants().get(buyer).totemSpending(), "Nothing is carried into the next life");
+    }
+
+    @Test void theTradeAlsoUsesUpWhatEarlierLivesSpent() {
+        var engine = engine(1, camp(buyer, 0, spent(5, 60)).withWitch(WitchRecord.NONE.withGuideSeen().withSpent(300)));
+        apply(engine, trade(engine, buyer));
+        var after = engine.view().participants().get(buyer);
+        assertEquals(0, after.totemSpending());
+        assertEquals(0, after.witch().spent());
+        assertTrue(after.witch().guideSeen(), "The rest of what the witch remembers stays");
+        // Revival supplies bought after the trade are spending again, and go with the revival into the next monster life.
+        var supplies = after.withWallet(after.wallet().credit(20));
+        int bread = supplies.wallet().nextPrice(RULES, ShopOffer.BREAD);
+        supplies = supplies.withWallet(supplies.wallet().buy(RULES, MonsterRole.ZOMBIE, ShopOffer.BREAD, bread));
+        assertEquals(bread, supplies.revive().totemSpending());
     }
 
     @Test void tooLittleSpendingIsRefusedBeforeAnEmptyStock() {

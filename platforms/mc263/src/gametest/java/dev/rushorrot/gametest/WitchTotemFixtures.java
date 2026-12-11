@@ -104,7 +104,7 @@ final class WitchTotemFixtures {
                     shelf.set(menu);
                     var p = t.participant();
                     before.set(p);
-                    assertProgress(f, t, menu, p.wallet().netSpent());
+                    assertProgress(f, t, menu, p.totemSpending());
                     var totem = totem(f, menu);
                     f.test.assertFalse(totem.isOutOfStock(), "A qualified buyer finds the totem trade open");
                     f.test.assertTrue(lore(totem).contains("女巫手上有 " + stock.get() + " 个"),
@@ -126,7 +126,7 @@ final class WitchTotemFixtures {
                     var p = t.participant();
                     f.test.assertValueEqual(f.round().witchTotemStock(), stock.get() - 1, "The totem came out of the witch's stock");
                     f.test.assertValueEqual(p.wallet().coins(), before.get().wallet().coins() - TotemTrade.PRICE, "The totem cost one coin");
-                    f.test.assertValueEqual(p.wallet().netSpent(), before.get().wallet().netSpent() + TotemTrade.PRICE, "The coin counts as spending");
+                    f.test.assertValueEqual(p.totemSpending(), 0, "The trade uses up the spending that opened it");
                     f.test.assertTrue(MonsterShop.isShop(t.player) && t.player.containerMenu != shelf.get(),
                             "The buyer is shown a fresh witch screen instead of a closed one");
                     var menu = (MerchantMenu) t.player.containerMenu;
@@ -185,7 +185,7 @@ final class WitchTotemFixtures {
             f.clickWitch(peer);
             f.test.assertTrue(MonsterShop.isShop(peer.player), who + " opens the witch's shop");
             var menu = (MerchantMenu) peer.player.containerMenu;
-            int spent = peer.participant().wallet().netSpent();
+            int spent = peer.participant().totemSpending();
             assertProgress(f, peer, menu, spent);
             int shortfall = TotemTrade.availability(f.round(), peer.profile.id()).spentShort();
             f.test.assertTrue(shortfall > 0, who + " has not spent enough yet: " + spent);
@@ -204,12 +204,12 @@ final class WitchTotemFixtures {
                         var p = peer.participant();
                         var rules = f.round().rules();
                         var wallet = p.wallet();
-                        if (wallet.netSpent() >= TotemTrade.SPENT_THRESHOLD) return;
+                        if (p.totemSpending() >= TotemTrade.SPENT_THRESHOLD) return;
                         var offer = Arrays.stream(ShopOffer.values())
                                 .filter(o -> o.sellableTo(p.monsterRole()) && MonsterCoins.offered(rules, o) && !wallet.soldOut(rules, o)
                                         && !refused.contains(o) && wallet.nextPrice(rules, o) <= wallet.coins())
                                 .max(Comparator.comparingInt(o -> wallet.nextPrice(rules, o)))
-                                .orElseThrow(() -> new IllegalStateException(who + " has nothing left to buy at " + wallet.netSpent() + " spent"));
+                                .orElseThrow(() -> new IllegalStateException(who + " has nothing left to buy at " + p.totemSpending() + " spent"));
                         asked.set(offer);
                         f.session.requestShopPurchase(f.round().roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(),
                                 offer, wallet.nextPrice(rules, offer), done::set);
@@ -220,9 +220,9 @@ final class WitchTotemFixtures {
                         if (done.get() != null && !done.get().success() && done.get().refusal() != Refusal.BUSY) refused.add(asked.get());
                     });
         }
-        sequence.thenExecute(() -> f.test.assertTrue(peer.participant().wallet().netSpent() >= TotemTrade.SPENT_THRESHOLD
+        sequence.thenExecute(() -> f.test.assertTrue(peer.participant().totemSpending() >= TotemTrade.SPENT_THRESHOLD
                 && peer.participant().wallet().coins() >= TotemTrade.PRICE,
-                who + " has spent past the threshold and kept a coin: " + peer.participant().wallet().netSpent()
+                who + " has spent past the threshold and kept a coin: " + peer.participant().totemSpending()
                         + " spent, " + peer.participant().wallet().coins() + " left"));
     }
 

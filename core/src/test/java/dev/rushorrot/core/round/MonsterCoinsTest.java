@@ -706,7 +706,7 @@ class MonsterCoinsTest {
             assertEquals(Math.min(300_000, 90_000 + 70_000L * bought), record.blessingMillis(3));
         }
         assertThrows(IllegalArgumentException.class, () -> WitchRecord.NONE.supplied(2, Map.of(ShopOffer.SWIFTNESS, 1)));
-        assertThrows(IllegalArgumentException.class, () -> new WitchRecord(false, 0, Map.of(ShopOffer.BREAD, 1), false));
+        assertThrows(IllegalArgumentException.class, () -> new WitchRecord(false, 0, Map.of(ShopOffer.BREAD, 1), false, 0));
     }
 
     @Test void revivalSupplyLimitsCannotSellWhatIsNeverDelivered() {
