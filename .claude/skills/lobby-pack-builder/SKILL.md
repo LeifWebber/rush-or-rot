@@ -1,18 +1,18 @@
 ---
 name: lobby-pack-builder
-description: 用 genMC（项目级 MCP `genmc`）建造 HardRush 的准备大厅／营地，并产出可分发的 `.hrlobby` 大厅包。当用户要求“做一个大厅包／营地包／示例大厅”“用 AI 建大厅”“改某个示例包的建筑或功能绑定”时使用。
+description: 用 genMC（项目级 MCP `genmc`）建造 Rush or Rot 的准备大厅／营地，并产出可分发的 `.rorlobby` 大厅包。当用户要求“做一个大厅包／营地包／示例大厅”“用 AI 建大厅”“改某个示例包的建筑或功能绑定”时使用。
 ---
 
 # 大厅包建设
 
-一个示例包是 `lobby-packs/<id>/` 下的一组源文件，加上一条命令构建出的 `.hrlobby`：
+一个示例包是 `lobby-packs/<id>/` 下的一组源文件，加上一条命令构建出的 `.rorlobby`：
 
 ```
 lobby-packs/<id>/generate.py           生成器：建筑和功能位的唯一来源（文本，可以 diff）
 lobby-packs/<id>/lobby.json            {"name": "…", "authors": ["…"], "coauthors": ["…"], "version": 1}
                                        可选："icon": {"item": "minecraft:…", "glint": false}、"description": "≤1000 字"
 lobby-packs/<id>/build.schem           由生成器经 genMC 导出，提交进仓库
-lobby-packs/<id>/build.hardrush.json   建筑清单，由生成器写出
+lobby-packs/<id>/build.ror.json   建筑清单，由生成器写出
 lobby-packs/<id>/preview.png           全景渲染
 lobby-packs/<id>/out/                  构建产物，不进版本库
 ```
@@ -23,8 +23,8 @@ lobby-packs/<id>/out/                  构建产物，不进版本库
 
 - `docs/plan/大厅包与工坊.md` 第 3 节（功能目录）、第 5 节（区域）、第 9 节（验收规则）。
 - `docs/plan/建筑清单与大厅包构建.md`（清单格式、坐标、构建命令与报告）。
-- 功能目录以 `core/src/main/java/dev/hardrush/core/lobby/plan/LobbyFunction.java` 为准，文档与它不一致时信代码。
-- 一份合格的 plan 长什么样：`unzip -p platforms/mc263/src/main/resources/hardrush/lobby/default.hrlobby pack.json`
+- 功能目录以 `core/src/main/java/dev/rushorrot/core/lobby/plan/LobbyFunction.java` 为准，文档与它不一致时信代码。
+- 一份合格的 plan 长什么样：`unzip -p platforms/mc263/src/main/resources/rush_or_rot/lobby/default.rorlobby pack.json`
 
 ## 1. 设计
 
@@ -106,7 +106,7 @@ lobby-packs/<id>/out/                  构建产物，不进版本库
 `generate.py`（只用标准库）同时输出建筑和清单，所有功能位的坐标都来自同一组变量，这样建筑改了清单不会对不上：
 
 - 建筑写成 GMV1：`{"format":"gmv1","palette":[方块 id，可带 [属性]],"parts":[部件路径],"runs":[[x,y,z,长度,调色板下标,部件下标],…]}`，每条 run 沿 +x 方向铺 `长度` 格，后写的覆盖先写的。坐标 x 东、y 上、z 南，都 ≥ 0。输出到 `out/build.gmv1.json`。
-- 清单写到 `build.hardrush.json`：`{"format": 1, "update_shapes": true, "markers": […], "signs": […]}`，**坐标直接用生成器里的坐标**，`origin` 由导出命令填。
+- 清单写到 `build.ror.json`：`{"format": 1, "update_shapes": true, "markers": […], "signs": […]}`，**坐标直接用生成器里的坐标**，`origin` 由导出命令填。
 - 第 1 节定下的氛围写在清单的可选字段 `environment` 里：`{"time": "day|noon|night|midnight 或 0–191999", "day_cycle": false, "weather": "clear|rain|thunder", "weather_cycle": false, "biome": "minecraft:cherry_grove"}`，每项都可省略（缺省正午、晴、不流转、不改群系）。群系 id 必须是 26.3 里真实存在的，写错构建时报 `IMPORT` 错误。不要顺手改已有示例包的氛围，那要用户决定。
 - 部件路径按对象分（`抵达区/门楼`、`庭院/选角/僵尸基座`、`自然/树/…`），genMC 里按它们浏览和隐藏。
 - 用固定的随机种子，同样的生成器产出同样的文件。
@@ -117,7 +117,7 @@ lobby-packs/<id>/out/                  构建产物，不进版本库
 
 - `point`、`model`、方框区域：`at` 是**脚所在的空气格**（地板上面那格）。
 - 连片区域、`block`、`click`、`text`：`at` 是**方块本身**。
-- 集结区席位 `{"function": "assembly", "as": "seat", "at": [x, y, z]}`：`at` 是**床的任意一半**（一张床一条，一张床一个席位），或者建筑里**坐垫、船、普通矿车所在的那一格**（一个实体一条；普通船和竹筏坐两人，其余一人）。建筑文件里的这些实体会随建筑导入，文件里它们自带的 `hardrush.*` 标签会被去掉，绑定只认清单；`build.schem` 里没有这个实体（或那一格没有床）时这条会跳过，并在导入提示里说明，构建报错。只有席位、没有地板区域的集结区也能发布，席位少于 8 人时验收会提醒“最多 N 人能准备”，席位要摆够人数。
+- 集结区席位 `{"function": "assembly", "as": "seat", "at": [x, y, z]}`：`at` 是**床的任意一半**（一张床一条，一张床一个席位），或者建筑里**坐垫、船、普通矿车所在的那一格**（一个实体一条；普通船和竹筏坐两人，其余一人）。建筑文件里的这些实体会随建筑导入，文件里它们自带的 `ror.*` 标签会被去掉，绑定只认清单；`build.schem` 里没有这个实体（或那一格没有床）时这条会跳过，并在导入提示里说明，构建报错。只有席位、没有地板区域的集结区也能发布，席位少于 8 人时验收会提醒“最多 N 人能准备”，席位要摆够人数。
 - 祭坛席位 `{"function": "altar_pad", "as": "seat", "at": [x, y, z]}`：写法同上。祭坛一次只复生一人，一张床就够，不会有人数提醒；光柱方块 `altar_light` 照常放在床附近的信标上。
 - `yaw`：0 南、90 西、180 北、-90 东。模型和落点要面朝访客来的方向。
 
@@ -172,4 +172,4 @@ python3 scripts/lobby-pack.py build <id>
 ## 5. 交付
 
 - 提交 `lobby-packs/<id>/` 下的源文件和 `preview.png`（`out/` 不进版本库）。提交说明里写上 genMC 工程的地址，方便以后接着改。
-- 自动验收只管“能发布、功能齐全、站得住”。观感、动线、手感，以及选定的时间、天气、群系下的实际效果（夜里够不够亮、雨雪里看不看得清功能位、草木颜色对不对）需要人进游戏看：把 `out/` 里的 `.hrlobby` 放进测试服的 `hardrush/lobby/packs/` 安装。
+- 自动验收只管“能发布、功能齐全、站得住”。观感、动线、手感，以及选定的时间、天气、群系下的实际效果（夜里够不够亮、雨雪里看不看得清功能位、草木颜色对不对）需要人进游戏看：把 `out/` 里的 `.rorlobby` 放进测试服的 `rush_or_rot/lobby/packs/` 安装。
