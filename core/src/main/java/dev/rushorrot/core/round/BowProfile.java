@@ -165,6 +165,18 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
                 damageMultiplier * interpolate(OVERDRAW_DAMAGE, c), punch, c >= SHIELD_BREAK_SECONDS - EPSILON);
     }
 
+    /**
+     * What the native arrow's base damage is multiplied by for a release at {@code charge}, so that its hit does about
+     * what a native skeleton's arrow of the same power would, times {@link Shot#damageMultiplier} (§4.3). A native hit is
+     * {@code ceil(speed × baseDamage)} (AbstractArrow.onHitEntity), so a faster arrow would otherwise hit harder; this
+     * scales the speed back out to {@link #BASE_VELOCITY}. Exactly 1 for a bow without upgrades; meaningful only where
+     * the release {@link #looses} an arrow.
+     */
+    public double baseDamageScale(double charge) {
+        var shot = shot(charge);
+        return shot.damageMultiplier() * BASE_VELOCITY * power(charge) / shot.velocity();
+    }
+
     /** A quiver arrow: a full draw without overdraw or the assault upgrade's added spread. */
     public Shot quiverShot() { return new Shot(velocity, quiverSpread(), damageMultiplier, 0, false); }
 

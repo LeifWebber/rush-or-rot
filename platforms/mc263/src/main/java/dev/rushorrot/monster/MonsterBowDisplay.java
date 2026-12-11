@@ -1,5 +1,11 @@
 package dev.rushorrot.monster;
 
+import static dev.rushorrot.notice.ItemText.number;
+
+import dev.rushorrot.core.round.BowArms;
+import dev.rushorrot.core.round.BowProfile;
+import dev.rushorrot.core.round.HuntPressure;
+import dev.rushorrot.notice.ItemText;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -32,13 +38,20 @@ public final class MonsterBowDisplay {
     /** The bow's usage, also the first line of its description. */
     static final String HOW_TO = "潜行时拉满弓松手，触发三连射";
     static final String COOLING = "三连射冷却中";
+    /** The description's last line while the bow has no upgrade. */
+    static final String UPGRADE_HINT = "女巫那里能买专武，升级这把弓";
     /** Pixel width of the vanilla item bar; the cooldown advances one visible pixel at a time. */
     static final int BAR_WIDTH = 13;
     private static final Map<UUID, Dressing> DRESSINGS = new ConcurrentHashMap<>();
     private MonsterBowDisplay() {}
 
-    /** filled is the lit bar width while cooling down; a ready bow has none and glints instead. */
-    record Look(String name, boolean ready, int filled) {}
+    /**
+     * filled is the lit bar width while cooling down; a ready bow has none and glints instead. arms are the description
+     * lines about the bow's upgrades ({@link #armsLines}), so a change of difficulty or tier resends the bow.
+     */
+    record Look(String name, boolean ready, int filled, List<String> arms) {
+        Look { arms = List.copyOf(arms); }
+    }
     /** The sortie binding is captured on the server thread so packet rewriting never reads role state. */
     private record Dressing(String sortie, Look look) {
         boolean dresses(ServerPlayer owner, ItemStack stack) {
@@ -49,16 +62,33 @@ public final class MonsterBowDisplay {
     /** Null for forms without a bow skill. */
     public static String bowName(MonsterForm form) { return form.bowName; }
 
-    static Look look(MonsterForm form, long remainingMillis, long cooldownMillis) {
-        if (remainingMillis <= 0 || cooldownMillis <= 0) return new Look(bowName(form), true, 0);
+    static Look look(MonsterForm form, long remainingMillis, long cooldownMillis, List<String> arms) {
+        if (remainingMillis <= 0 || cooldownMillis <= 0) return new Look(bowName(form), true, 0, arms);
         double recovered = 1 - Math.min(1, (double) remainingMillis / cooldownMillis);
-        return new Look(bowName(form), false, Math.clamp((int) Math.floor(recovered * BAR_WIDTH), 1, BAR_WIDTH - 1));
+        return new Look(bowName(form), false, Math.clamp((int) Math.floor(recovered * BAR_WIDTH), 1, BAR_WIDTH - 1), arms);
+    }
+
+    /**
+     * The description lines about the bow's upgrades (docs/plan/骷髅专武.md §8): where to buy them while it has none;
+     * otherwise each direction's level, the share of their gain this sortie's tier brings, and the numbers {@code profile}
+     * actually shoots with.
+     */
+    static List<String> armsLines(BowArms arms, BowProfile profile, int tier) {
+        if (!arms.upgraded()) return List.of(UPGRADE_HINT);
+        var lines = new ArrayList<String>();
+        lines.add("冲锋 **" + arms.assault() + "** 级 · 沉稳 **" + arms.steady() + "** 级 · 重弓 **" + arms.heavy() + "** 级");
+        lines.add("本次追 **★" + HuntPressure.tier(tier) + "**，专武发挥 **" + Math.round(HuntPressure.armsShare(tier) * 100) + "%**");
+        lines.add("拉满 **" + number(profile.fullDrawTicks() / 20.0) + "** 秒 · 射后间隔 **" + number(profile.restTicks() / 20.0)
+                + "** 秒 · 箭速 **" + number(profile.velocity()) + "** · 散布 **" + number(profile.spread()) + "**");
+        if (arms.heavy() > 1) lines.add("超蓄最长 **" + number(profile.overdrawSeconds()) + "** 秒");
+        return List.copyOf(lines);
     }
 
     static ItemStack dress(ItemStack bow, Look look) {
         var stack = bow.copy();
-        dev.rushorrot.notice.ItemText.lore(dev.rushorrot.notice.ItemText.name(stack, look.name()),
-                HOW_TO, look.ready() ? "三连射已就绪" : COOLING);
+        var lore = new ArrayList<String>(List.of(HOW_TO, look.ready() ? "三连射已就绪" : COOLING));
+        lore.addAll(look.arms());
+        ItemText.lore(ItemText.name(stack, look.name()), lore);
         stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, look.ready());
         if (stack.isDamageableItem()) {
             int max = stack.getMaxDamage();
@@ -68,9 +98,9 @@ public final class MonsterBowDisplay {
         return stack;
     }
 
-    /** Server thread. Resends the owner's bows only when the visible name, readiness or bar pixel changes. */
-    static void update(ServerPlayer player, MonsterForm form, long remainingMillis, long cooldownMillis) {
-        var next = new Dressing(MonsterRoles.binding(player), look(form, remainingMillis, cooldownMillis));
+    /** Server thread. Resends the owner's bows only when the visible name, readiness, bar pixel or description changes. */
+    static void update(ServerPlayer player, MonsterForm form, long remainingMillis, long cooldownMillis, List<String> arms) {
+        var next = new Dressing(MonsterRoles.binding(player), look(form, remainingMillis, cooldownMillis, arms));
         var previous = DRESSINGS.put(player.getUUID(), next);
         if (next.equals(previous)) return;
         refresh(player);

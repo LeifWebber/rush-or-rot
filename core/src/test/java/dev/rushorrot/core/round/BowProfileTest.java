@@ -196,4 +196,22 @@ class BowProfileTest {
         assertFalse(bow.fullyDrawn(19.9));
         assertTrue(bow.fullyDrawn(20.0));
     }
+
+    @Test
+    void baseDamageIsScaledToTheNativeSpeedTimesTheDamageMultiplier() {
+        var base = BowProfile.base(20, 20, 3);
+        for (double charge : new double[] {3, 10, 20, 40}) assertEquals(1, base.baseDamageScale(charge), 1e-9, "A bow as born keeps native damage");
+        for (int tier = 1; tier <= 5; tier++) assertEquals(1, BowArms.NONE.profile(20, 20, 3, tier).baseDamageScale(20), 1e-9);
+
+        var steady = new BowArms(1, 5, 1, Set.of()).profile(20, 20, 3, 5);
+        int full = steady.fullDrawTicks();
+        assertEquals(1.33 * 1.6 / 3.2, steady.baseDamageScale(full), 1e-9, "Steady five: ×1.33 at a native speed");
+        assertEquals(1.33 * 1.6 / 3.2, steady.baseDamageScale(full / 2.0), 1e-9, "A weak draw scales speed and native damage alike");
+
+        var heavy = new BowArms(1, 5, 5, Set.of()).profile(20, 20, 3, 5);
+        double overdrawn = heavy.fullDrawTicks() + 3 * 20;
+        assertEquals(1.33 * 1.7 * 1.6 / (3.2 + 1.4), heavy.baseDamageScale(overdrawn), 1e-9, "Three seconds of overdraw: ×1.7 more");
+        assertEquals(heavy.shot(overdrawn).damageMultiplier() * BowProfile.BASE_VELOCITY / heavy.shot(overdrawn).velocity(),
+                heavy.baseDamageScale(overdrawn), 1e-9);
+    }
 }

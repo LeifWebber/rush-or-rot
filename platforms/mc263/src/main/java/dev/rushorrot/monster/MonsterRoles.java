@@ -640,7 +640,7 @@ public final class MonsterRoles {
                 && player.level().getServer().getPlayerList().getPlayer(player.getUUID()) == player ? player : null;
     }
     public static ItemStack actualEquipment(ServerPlayer player, EquipmentSlot slot) {
-        return currentForm(player) == MonsterForm.CREEPER ? ItemStack.EMPTY : player.getItemBySlot(slot).copy();
+        return currentForm(player) == MonsterForm.CREEPER ? ItemStack.EMPTY : MonsterBow.observed(player, player.getItemBySlot(slot).copy());
     }
     public static boolean pickUpEquipment(ServerPlayer player, ItemEntity item) {
         if (!player.isAlive() || !MonsterRoundRuntime.canAct(player) || item.isRemoved() || item.hasPickUpDelay() || MonsterItems.bound(item.getItem())) return false;
@@ -1070,6 +1070,8 @@ public final class MonsterRoles {
         arrow.entityTags().add(SHOT_OWNER + player.getUUID()); arrow.entityTags().add(SHOT_BINDING + body.binding());
         arrow.entityTags().add(SHOT_FORM + body.form().id());
     }
+    /** Whether {@code entity} is an arrow a monster player's bow loosed ({@link #tagShot}). */
+    static boolean bowShot(Entity entity) { return entity instanceof AbstractArrow && taggedOwner(entity, SHOT_OWNER) != null; }
     /** Retained as a rejected historical prototype entry point, never a second egg supply. */
     @Deprecated public static boolean summon(ServerPlayer player) { return false; }
     public static boolean ignite(ServerPlayer player) { return MonsterCreeper.use(player, InteractionHand.MAIN_HAND); }

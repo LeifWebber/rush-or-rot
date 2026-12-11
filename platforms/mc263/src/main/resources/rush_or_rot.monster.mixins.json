@@ -18,6 +18,7 @@
     "MonsterFoodMixin",
     "SummonedZombieMixin",
     "MonsterArrowMixin",
+    "MonsterArrowAccessor",
     "SummonTargetMixin",
     "MonsterMountInventoryMixin",
     "MonsterMountDaylightMixin",

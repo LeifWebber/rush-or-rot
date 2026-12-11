@@ -1,5 +1,7 @@
 package dev.rushorrot.lobby;
 
+import static dev.rushorrot.notice.ItemText.number;
+
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.round.BowArm;
 import dev.rushorrot.core.round.BowArms;
@@ -211,11 +213,6 @@ public final class MonsterShop {
     /** The rules' full draw of a skeleton's bow; 20 ticks, a native bow's, where the round predates it. */
     private static int ruleDrawTicks(dev.rushorrot.core.config.RulesConfig rules) {
         return (int) Math.round(rules.combatValues().getOrDefault("skeleton.bowChargeTicks", 20.0));
-    }
-
-    /** "0.8", "2", "1.08": at most two decimals, no trailing zeros. */
-    private static String number(double value) {
-        return java.math.BigDecimal.valueOf(value).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
     private static String percent(double share) { return Math.round(share * 100) + "%"; }

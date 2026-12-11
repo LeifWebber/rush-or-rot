@@ -3,11 +3,13 @@ package dev.rushorrot.monster;
 import dev.rushorrot.combat.MonsterCombatRuntime;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.lobby.LobbyHints;
+import dev.rushorrot.core.round.BowArms;
 import dev.rushorrot.core.round.BowProfile;
 import dev.rushorrot.core.round.MonsterSkill;
 import dev.rushorrot.disguise.MonsterDisguise;
 import dev.rushorrot.lobby.LobbyInteractions;
 import dev.rushorrot.lobby.LobbyRuntime;
+import dev.rushorrot.monster.mixin.MonsterArrowAccessor;
 import dev.rushorrot.monster.mixin.MonsterLivingAccessor;
 import dev.rushorrot.monster.mixin.MonsterSkeletonAccessor;
 import dev.rushorrot.notice.ItemText;
@@ -26,6 +28,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -78,9 +81,12 @@ public final class MonsterBow {
 
     /** Dresses the sortie bow and raises the native body's bow while the volley lasts; runs whether or not the body may act. */
     static void show(ServerPlayer player, Body body) {
-        if (body.form().skeleton()) MonsterBowDisplay.update(player, body.form(), burstCooldownRemaining(player),
-                volleyCooldownMillis(player, body));
-        else MonsterBowDisplay.clear(player);
+        if (body.form().skeleton()) {
+            var arms = arms(player);
+            int tier = MonsterRoundRuntime.sortieTier(player);
+            var lines = body.model() == null ? List.<String>of() : MonsterBowDisplay.armsLines(arms, profile(player, body, arms, tier), tier);
+            MonsterBowDisplay.update(player, body.form(), burstCooldownRemaining(player), volleyCooldownMillis(player, body), lines);
+        } else MonsterBowDisplay.clear(player);
         var bow = body.bow();
         boolean aiming = volleying(player);
         if (aiming != bow.volleyPose) { bow.volleyPose = aiming; MonsterDisguise.refreshMetadata(player); }
@@ -97,7 +103,7 @@ public final class MonsterBow {
         if (bow.burstRemaining > 0 && System.nanoTime() >= bow.nextBurstAt) {
             // The volley is loosed from the bow in hand; switching it away cancels the unfired arrows.
             var stack = player.getItemInHand(bow.bowHand);
-            if (volleyBow(player, stack)) { shoot(player, body, stack, 1); bow.burstRemaining--; }
+            if (volleyBow(player, stack)) { shootFullDraw(player, body, stack); bow.burstRemaining--; }
             else bow.burstRemaining = 0;
             bow.nextBurstAt = System.nanoTime() + (long) body.value("skeleton.burstIntervalMillis") * 1_000_000L;
         }
@@ -165,7 +171,7 @@ public final class MonsterBow {
                 if (remaining > 0) volleyHint(player, "三连射冷却中 · " + Notices.key((remaining + 999) / 1000) + " 秒");
             }
         }
-        shoot(player, body, player.getItemInHand(bow.bowHand), profile.power(held));
+        shoot(player, body, profile, player.getItemInHand(bow.bowHand), held);
     }
     /** Remaining volley cooldown from the round record, the celebration memory or standalone tooling. */
     static long burstCooldownRemaining(ServerPlayer player) {
@@ -218,7 +224,7 @@ public final class MonsterBow {
     private static void startBurst(ServerPlayer player, Body body, InteractionHand hand) {
         var bow = body.bow();
         player.stopUsingItem(); bow.chargeTick = -1; bow.bowHand = hand;
-        shoot(player, body, player.getItemInHand(hand), 1);
+        shootFullDraw(player, body, player.getItemInHand(hand));
         bow.burstRemaining = (int) body.value("skeleton.burstCount") - 1;
         bow.nextBurstAt = System.nanoTime() + (long) body.value("skeleton.burstIntervalMillis") * 1_000_000L;
     }
@@ -252,32 +258,45 @@ public final class MonsterBow {
                 : effect).toList();
         stack.set(DataComponents.POTION_CONTENTS, new PotionContents(contents.potion(), contents.customColor(), effects, contents.customName()));
     }
-    /**
-     * This sortie's bow: the round's draw time, and the native model's own rest between shots
-     * (AbstractSkeleton.reassessWeaponGoal: bogged and parched are slower).
-     */
+    /** The bow upgrades this sortie bought from the witch; none outside a formal sortie. */
+    private static BowArms arms(ServerPlayer player) { return MonsterRoundRuntime.sortieKit(player).bowArms(); }
+    /** This sortie's bow: its upgrades at the sortie's tier ({@link #profile(ServerPlayer, Body, BowArms, int)}). */
     private static BowProfile profile(ServerPlayer player, Body body) {
-        var skeleton = (MonsterSkeletonAccessor) body.model();
-        var difficulty = player.level().getDifficulty();
-        return BowProfile.base((int) body.value("skeleton.bowChargeTicks"),
-                difficulty == Difficulty.HARD ? skeleton.ror$getHardAttackInterval() : skeleton.ror$getAttackInterval(),
-                difficulty.getId());
+        return profile(player, body, arms(player), MonsterRoundRuntime.sortieTier(player));
     }
     /**
-     * Looses one arrow at {@code power} (0.1 to 1) from {@code weapon}: the native model makes it, so its damage scales
-     * with power as a native skeleton's does ({@code AbstractArrow.setBaseDamageFromMob}), and its speed scales with
-     * power as a player's bow does. It leaves from the player's own eyes and carries the player's motion, as an arrow
-     * from a player's bow does ({@code Projectile.shootFromRotation}), and the bow rests ({@link BowProfile#restTicks})
-     * as a vanilla item cooldown.
+     * The bow {@code arms} make at {@code tier}, from the round's draw time and the native model's own rest between
+     * shots (AbstractSkeleton.reassessWeaponGoal: bogged and parched are slower).
      */
-    private static void shoot(ServerPlayer player, Body body, ItemStack weapon, double power) {
+    private static BowProfile profile(ServerPlayer player, Body body, BowArms arms, int tier) {
+        var skeleton = (MonsterSkeletonAccessor) body.model();
+        var difficulty = player.level().getDifficulty();
+        return arms.profile((int) body.value("skeleton.bowChargeTicks"),
+                difficulty == Difficulty.HARD ? skeleton.ror$getHardAttackInterval() : skeleton.ror$getAttackInterval(),
+                difficulty.getId(), tier);
+    }
+    /** A volley arrow: always a full draw, never overdrawn. */
+    private static void shootFullDraw(ServerPlayer player, Body body, ItemStack weapon) {
+        var profile = profile(player, body);
+        shoot(player, body, profile, weapon, profile.fullDrawTicks());
+    }
+    /**
+     * Looses one arrow drawn for {@code charge} ticks from {@code weapon}, as {@link BowProfile#shot} sets it: the
+     * native model makes it, so its damage scales with power as a native skeleton's does
+     * ({@code AbstractArrow.setBaseDamageFromMob}), and its speed scales with power as a player's bow does; the base
+     * damage is then rescaled so the upgrades' extra speed adds no damage of its own ({@link BowProfile#baseDamageScale}).
+     * It leaves from the player's own eyes and carries the player's motion, as an arrow from a player's bow does
+     * ({@code Projectile.shootFromRotation}), and the bow rests ({@link BowProfile#restTicks}) as a vanilla item cooldown.
+     */
+    private static void shoot(ServerPlayer player, Body body, BowProfile profile, ItemStack weapon, double charge) {
         if (weapon.isEmpty()) return;
         MonsterRoles.syncNativeContext(player);
-        var profile = profile(player, body);
+        var shot = profile.shot(charge);
         var ammunition = selectedArrow(player);
         // The endless arrow is the native plain arrow; the projectile carries none of its sortie markings.
         var template = MonsterItems.matches(player, ammunition, ENDLESS_ARROW) ? new ItemStack(Items.ARROW) : ammunition;
-        AbstractArrow arrow = ((MonsterSkeletonAccessor) body.model()).ror$getArrow(template, (float) power, weapon);
+        AbstractArrow arrow = ((MonsterSkeletonAccessor) body.model()).ror$getArrow(template, (float) profile.power(charge), weapon);
+        arrow.setBaseDamage(((MonsterArrowAccessor) arrow).ror$getBaseDamage() * profile.baseDamageScale(charge));
         if (body.form().arrowEffect() != null) capOwnEffect(arrow, body.form().arrowEffect());
         // Bought tipped arrows are real ammunition; any other arrow stays an unlimited native template.
         if (MonsterItems.matches(player, ammunition, SHOP_ARROW)) ammunition.shrink(1);
@@ -288,13 +307,32 @@ public final class MonsterBow {
         arrow.setPos(player.getX(), player.getEyeY() - 0.1F, player.getZ());
         Vec3 aim = player.getLookAngle();
         Vec3 motion = player.getKnownMovement();
-        Projectile.spawnProjectile(arrow, player.level(), weapon, shot -> {
-            shot.shoot(aim.x, aim.y, aim.z, (float) (profile.velocity() * power), (float) profile.spread());
-            shot.setDeltaMovement(shot.getDeltaMovement().add(motion.x, player.onGround() ? 0 : motion.y, motion.z));
+        Projectile.spawnProjectile(arrow, player.level(), weapon, projectile -> {
+            projectile.shoot(aim.x, aim.y, aim.z, (float) shot.velocity(), (float) shot.spread());
+            projectile.setDeltaMovement(projectile.getDeltaMovement().add(motion.x, player.onGround() ? 0 : motion.y, motion.z));
         });
         if (profile.restTicks() > 0) player.getCooldowns().addCooldown(weapon, profile.restTicks());
         body.bow().arrowsFired++;
         player.level().playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.SKELETON_SHOOT, SoundSource.HOSTILE, 1, 1);
+    }
+
+    /**
+     * The damage a hit on a player may deal, after the difficulty's scaling and before the shield, the invulnerability
+     * window and armour: a monster's bow arrow deals at most {@link BowProfile#MAX_ARROW_DAMAGE}, so no single arrow
+     * kills a human at full health (§6). The arrow's own potion is another damage path and is not capped here.
+     */
+    public static float capArrowDamage(DamageSource source, float damage) {
+        return damage > BowProfile.MAX_ARROW_DAMAGE && MonsterRoles.bowShot(source.getDirectEntity())
+                ? (float) BowProfile.MAX_ARROW_DAMAGE : damage;
+    }
+    /**
+     * {@code stack}, a copy of what {@code player} holds, as other players see it on the native body: the sortie's own
+     * bow glints once any of its directions is upgraded, as a native skeleton's enchanted bow would (§8). The owner's
+     * own glint means the volley is ready and comes from {@link MonsterBowDisplay} instead; a picked-up bow is as it is.
+     */
+    static ItemStack observed(ServerPlayer player, ItemStack stack) {
+        if (volleyBow(player, stack) && arms(player).upgraded()) stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        return stack;
     }
 
     /** The endless arrow a skeleton-line body carries ({@link #ENDLESS_ARROW}). */

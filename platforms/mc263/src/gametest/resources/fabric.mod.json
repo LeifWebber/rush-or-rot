@@ -57,6 +57,7 @@
       "dev.rushorrot.gametest.WorkshopGameTest",
       "dev.rushorrot.gametest.PersonalHuntGameTest",
       "dev.rushorrot.gametest.CreeperUnlockGameTest",
+      "dev.rushorrot.gametest.SkeletonArmsGameTest",
       "dev.rushorrot.gametest.FullFlowGameTest",
       "dev.rushorrot.gametest.StabilizationGameTest",
       "dev.rushorrot.gametest.MonsterAiIdentityGameTest",

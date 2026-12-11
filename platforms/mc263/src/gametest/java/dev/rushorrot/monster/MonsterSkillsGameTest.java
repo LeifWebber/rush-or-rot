@@ -301,6 +301,7 @@ public final class MonsterSkillsGameTest {
             var lore = shown.get(net.minecraft.core.component.DataComponents.LORE).lines();
             test.assertValueEqual(lore.get(0).getString(), MonsterBowDisplay.HOW_TO, "The bow explains the sneaking release");
             test.assertValueEqual(lore.get(1).getString(), "三连射已就绪", "The bow states readiness");
+            test.assertValueEqual(lore.get(2).getString(), MonsterBowDisplay.UPGRADE_HINT, "A bow outside a formal sortie has no upgrades");
             test.assertValueEqual(MonsterBowDisplay.heldHint(f.owner, f.owner.getInventory().getItem(slot)).orElseThrow(),
                     MonsterBowDisplay.HOW_TO, "A ready bow in hand tells how to loose the volley");
             var real = f.owner.getInventory().getItem(slot);
@@ -308,8 +309,10 @@ public final class MonsterSkillsGameTest {
                     && !real.has(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE)
                     && real.get(net.minecraft.core.component.DataComponents.LORE).lines().isEmpty() && real.getDamageValue() == 0,
                     "The authoritative bow stays vanilla");
-            test.assertFalse(MonsterRoles.actualEquipment(f.owner, EquipmentSlot.MAINHAND)
-                    .has(net.minecraft.core.component.DataComponents.CUSTOM_NAME), "Observers receive the real bow");
+            var observed = MonsterRoles.actualEquipment(f.owner, EquipmentSlot.MAINHAND);
+            test.assertFalse(observed.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME), "Observers receive the real bow");
+            test.assertFalse(observed.has(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE),
+                    "Observers see no glint on a bow without upgrades, whatever the owner's volley glint says");
             assertWorldBowUndressed(test, f.owner);
             ownerClient.clearPackets();
             test.assertTrue(MonsterBow.burst(f.owner), "The volley starts");
@@ -368,13 +371,46 @@ public final class MonsterSkillsGameTest {
         }).thenSucceed();
     }
 
+    /**
+     * A monster's bow arrow deals at most 19 before armour (docs/plan/骷髅专武.md §6), whatever its base damage; the
+     * same arrow without the bow's mark is not capped. An unarmoured victim with a thousand health loses exactly what
+     * reached armour.
+     */
+    @GameTest(maxTicks = 200)
+    public void aMonsterBowArrowDealsAtMostNineteenBeforeArmour(GameTestHelper test) {
+        var f = new Fixture(test, 2);
+        MonsterRoles.select(f.owner, "skeleton");
+        test.runAfterDelay(80, () -> {
+            try {
+                f.target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(1000);
+                for (boolean marked : List.of(true, false)) {
+                    f.prepareVictim(4, false);
+                    var arrow = EntityTypes.ARROW.create(f.level, EntitySpawnReason.COMMAND);
+                    arrow.snapTo(f.center); arrow.setBaseDamage(1000);
+                    if (marked) MonsterRoles.tagShot(arrow, f.owner, MonsterRoles.bowBody(f.owner));
+                    // No owner: the hit is judged by the arrow alone, so the unmarked one is no monster player's either.
+                    test.assertTrue(f.target.hurtServer(f.level, f.level.damageSources().arrow(arrow, arrow), 100),
+                            "The arrow hurts the human: marked=" + marked);
+                    float taken = 1000 - f.target.getHealth();
+                    if (marked) test.assertValueEqual(taken, (float) BowProfile.MAX_ARROW_DAMAGE, "A monster's bow arrow is capped at 19");
+                    else test.assertTrue(taken > BowProfile.MAX_ARROW_DAMAGE, "Any other arrow is not capped: " + taken);
+                    arrow.discard();
+                }
+            } finally {
+                f.target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(20);
+                f.close();
+            }
+            test.succeed();
+        });
+    }
+
     @GameTest
     public void everySkeletonFormNamesItsBowAndTheBarTracksTheCooldown(GameTestHelper test) {
         for (var form : MonsterForm.values())
             test.assertValueEqual(MonsterBowDisplay.bowName(form) != null, form.skeleton(), "Only skeleton forms carry a named bow: " + form);
         var bow = new ItemStack(Items.BOW);
         for (long remaining = 0; remaining <= 20_000; remaining += 250) {
-            var look = MonsterBowDisplay.look(MonsterForm.SKELETON, remaining, 20_000);
+            var look = MonsterBowDisplay.look(MonsterForm.SKELETON, remaining, 20_000, List.of(MonsterBowDisplay.UPGRADE_HINT));
             var shown = MonsterBowDisplay.dress(bow, look);
             if (remaining == 0) test.assertTrue(look.ready() && !shown.isBarVisible(), "A finished cooldown is a full bar");
             else test.assertTrue(!look.ready() && shown.isBarVisible() && shown.getBarWidth() == look.filled(),
