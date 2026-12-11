@@ -15,13 +15,20 @@ import java.util.UUID;
  * @param looseTotems     revival totems lying in the world, by token; at most {@link LooseTotem#MAX_REGISTERED}
  * @param witchTotemStock revival totems the witch holds for her totem trade ({@link TotemTrade}): loose totems nobody
  *                        took returned to her ({@link TotemExpiry})
+ * @param endPortals      the round's End portals counting down or revealed, and since when its End is occupied
+ *                        ({@link EndPortalReveal})
  */
-public record RoundCommons(Map<UUID, LooseTotem> looseTotems, int witchTotemStock) {
-    /** Nothing shared: no loose totem, and a witch holding none. */
+public record RoundCommons(Map<UUID, LooseTotem> looseTotems, int witchTotemStock, EndPortals endPortals) {
+    /** Nothing shared: no loose totem, a witch holding none, and no End portal known. */
     public static final RoundCommons EMPTY = new RoundCommons(Map.of(), 0);
 
+    /** Commons that know no End portal. */
+    public RoundCommons(Map<UUID, LooseTotem> looseTotems, int witchTotemStock) {
+        this(looseTotems, witchTotemStock, EndPortals.EMPTY);
+    }
+
     public RoundCommons {
-        Objects.requireNonNull(looseTotems);
+        Objects.requireNonNull(looseTotems); Objects.requireNonNull(endPortals);
         if (witchTotemStock < 0) throw new IllegalArgumentException("Invalid round counters");
         looseTotems.forEach((token, totem) -> { Objects.requireNonNull(token); Objects.requireNonNull(totem); });
         if (looseTotems.size() > LooseTotem.MAX_REGISTERED) throw new IllegalArgumentException("Too many loose totems");
@@ -29,10 +36,14 @@ public record RoundCommons(Map<UUID, LooseTotem> looseTotems, int witchTotemStoc
     }
 
     public RoundCommons withLooseTotems(Map<UUID, LooseTotem> looseTotems) {
-        return new RoundCommons(looseTotems, witchTotemStock);
+        return new RoundCommons(looseTotems, witchTotemStock, endPortals);
     }
 
     public RoundCommons withWitchTotemStock(int witchTotemStock) {
-        return new RoundCommons(looseTotems, witchTotemStock);
+        return new RoundCommons(looseTotems, witchTotemStock, endPortals);
+    }
+
+    public RoundCommons withEndPortals(EndPortals endPortals) {
+        return new RoundCommons(looseTotems, witchTotemStock, endPortals);
     }
 }

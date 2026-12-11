@@ -681,6 +681,25 @@ public final class RoundEngine {
         return proposal(eventId, "STRONGHOLD_FOUND", before, before.phase(), before.remainingPhaseNanos(), players, before.result(), false);
     }
 
+    /** Event type of {@link #proposeEndPortalEntry}. */
+    public static final String END_PORTAL_ENTRY = "END_PORTAL_ENTRY";
+
+    /**
+     * {@code playerId} entered the round's End from its overworld through the End portal centred on {@code place}
+     * (末地传送门公布). The change and what the platform says about it are {@link EndPortalReveal#enter} on this
+     * transition's {@code before}: the platform recomputes that {@link EndPortalReveal.Entry} from the committed
+     * transition. Like {@link #proposeStrongholdFound}, an entry that means nothing (not a valid human, a round no
+     * longer live) leaves the round untouched instead of failing; only a stale round id is refused.
+     */
+    public RoundTransition proposeEndPortalEntry(UUID eventId, UUID roundId, UUID playerId, EndPortalPlace place) {
+        Objects.requireNonNull(playerId); Objects.requireNonNull(place);
+        RoundSnapshot before = capture();
+        if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale End portal round");
+        var entry = EndPortalReveal.enter(before, playerId, place);
+        return proposal(eventId, END_PORTAL_ENTRY, before, before.phase(), before.remainingPhaseNanos(), before.participants(),
+                before.result(), false, before.timingUncertain(), before.commons().withEndPortals(entry.next()));
+    }
+
     /** The platform may apply the effect only after this cooldown reservation is durably accepted. */
     public RoundTransition proposeMonsterSkill(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence, MonsterSkill skill, long nowEpochMillis) {
@@ -1496,9 +1515,14 @@ public final class RoundEngine {
      * loose totems the platform found someone near ({@link TotemExpiry#attendRadius}); unregistered tokens are ignored.
      * A countdown that runs out here leaves its entrants entering until the platform confirms each landed
      * ({@link #proposeOnline}), so the time spent finding a spot and teleporting does not count.
+     * <p>
+     * {@code inEnd} holds the participants whose bodies stand in the round's End now ({@link EndPortalReveal#tick}:
+     * cancelled and revealed End portals, the End's occupancy). The portals a tick revealed are
+     * {@link EndPortalReveal#newlyRevealed}.
      */
-    public RoundTransition proposeTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems) {
-        Objects.requireNonNull(attendedTotems);
+    public RoundTransition proposeTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems,
+            java.util.Set<UUID> inEnd) {
+        Objects.requireNonNull(attendedTotems); Objects.requireNonNull(inEnd);
         RoundSnapshot before = capture();
         RoundPhase phase = before.phase();
         long remaining = before.remainingPhaseNanos();
@@ -1523,9 +1547,18 @@ public final class RoundEngine {
             phase = remaining == 0 ? RoundPhase.ROTATING
                     : before.result().kind() == RoundResult.Kind.COMPLETED ? RoundPhase.CELEBRATING : RoundPhase.SETTLING;
         }
+        var commons = withLooseTotems(before, looseTotems).withWitchTotemStock(Math.addExact(before.witchTotemStock(), returned))
+                .withEndPortals(EndPortalReveal.tick(before, inEnd));
         return proposal(eventId, returned > 0 ? TOTEM_RETURN : "TICK", before, phase, remaining, players, before.result(), false,
-                before.timingUncertain(), withLooseTotems(before, looseTotems)
-                        .withWitchTotemStock(Math.addExact(before.witchTotemStock(), returned)));
+                before.timingUncertain(), commons);
+    }
+
+    /**
+     * {@link #proposeTick(UUID, java.util.Set, java.util.Set, java.util.Set)} with nobody in the End: for tests that do
+     * not exercise it. The server always reports who stands in its End.
+     */
+    public RoundTransition proposeTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems) {
+        return proposeTick(eventId, eligible, attendedTotems, java.util.Set.of());
     }
 
     /**
@@ -1643,7 +1676,7 @@ public final class RoundEngine {
         return before.commons().withLooseTotems(retained);
     }
 
-    /** A settled round keeps nothing of its {@link RoundCommons}: no loose totem, no witch's stock outlives the race. */
+    /** A settled round keeps nothing of its {@link RoundCommons}: no loose totem, no witch's stock, no End portal outlives the race. */
     private static boolean settled(RoundPhase phase, RoundResult result) {
         return phase == RoundPhase.SETTLING || phase == RoundPhase.CELEBRATING || phase == RoundPhase.ROTATING || result != null;
     }

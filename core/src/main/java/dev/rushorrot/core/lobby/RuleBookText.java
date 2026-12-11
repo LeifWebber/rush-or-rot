@@ -28,7 +28,8 @@ public final class RuleBookText {
     public static List<String> pages(RulesConfig rules, Stay assembly, Stay altar) {
         boolean hardcore = rules.mode() == GameMode.HARDCORE;
         var pages = new ArrayList<String>();
-        pages.add("怪猎速通\n\n人类击败末影龙即通关，对末影龙打出最后一击的人类是胜者。\n\n本轮模式：" + (hardcore ? "极限挑战" : "普通模式"));
+        pages.add("怪猎速通\n\n人类击败末影龙即通关，对末影龙打出最后一击的人类是胜者。\n\n有人类进入末地后，其使用的末地传送门在 "
+                + dev.rushorrot.core.round.EndPortalReveal.delaySeconds(rules) + " 秒后公布给主世界的人类。\n\n本轮模式：" + (hardcore ? "极限挑战" : "普通模式"));
         pages.add("开局与加入\n\n开局前走进集结区即准备，走出即取消。\n\n挑战开始后，" + assembly.within("集结区", "4 秒") + "可以空手中途加入，落在远离出生点的荒野。"
                 + (LateShelter.enabled(rules) ? "落地后 " + LateShelter.duration(rules) + "内怪物无法追猎你，离线不计时。" : ""));
         pages.add("离线与救场\n\n人类离线时保留资格"
