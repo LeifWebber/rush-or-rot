@@ -248,8 +248,9 @@ public final class MonsterSkillsGameTest {
             test.assertValueEqual(shown.get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE), Boolean.FALSE,
                     "A bow without the quiver does not glint for its owner");
             test.assertFalse(shown.isBarVisible(), "A bow without the quiver shows a full, hidden bar");
-            var lore = shown.get(net.minecraft.core.component.DataComponents.LORE).lines().stream().map(line -> line.getString()).toList();
-            test.assertValueEqual(lore, List.of(MonsterBowDisplay.UPGRADE_HINT), "A bow outside a formal sortie has no skill and no upgrades");
+            var written = shown.get(net.minecraft.core.component.DataComponents.LORE);
+            var lore = written == null ? List.<String>of() : written.lines().stream().map(line -> line.getString()).toList();
+            test.assertValueEqual(lore, List.of(), "A bow outside a formal round has no skill, no upgrades, and no witch to send its owner to");
             test.assertTrue(MonsterBowDisplay.heldHint(f.owner, f.owner.getInventory().getItem(slot)).isEmpty(),
                     "A bow without the quiver says nothing in hand");
             var real = f.owner.getInventory().getItem(slot);

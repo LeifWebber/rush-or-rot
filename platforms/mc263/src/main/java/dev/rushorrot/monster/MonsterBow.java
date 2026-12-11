@@ -3,9 +3,11 @@ package dev.rushorrot.monster;
 import dev.rushorrot.combat.MonsterCombatRuntime;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.lobby.LobbyHints;
+import dev.rushorrot.core.round.BowArm;
 import dev.rushorrot.core.round.BowArms;
 import dev.rushorrot.core.round.BowProfile;
 import dev.rushorrot.core.round.BowSkill;
+import dev.rushorrot.core.round.MonsterCoins;
 import dev.rushorrot.core.round.MonsterSkill;
 import dev.rushorrot.disguise.MonsterDisguise;
 import dev.rushorrot.lobby.LobbyInteractions;
@@ -115,7 +117,7 @@ public final class MonsterBow {
             var arms = arms(player);
             int tier = MonsterRoundRuntime.sortieTier(player);
             MonsterBowDisplay.update(player, body.form(), arms, body.model() == null ? null : profile(player, body, arms, tier), tier,
-                    quiverCooldownRemaining(player), quiverCooldownMillis(player, body));
+                    armsForSale(player), quiverCooldownRemaining(player), quiverCooldownMillis(player, body));
         } else MonsterBowDisplay.clear(player);
         var bow = body.bow();
         boolean raised = raised(player);
@@ -150,8 +152,15 @@ public final class MonsterBow {
             else showQuiver(player, bow, now);
         }
     }
-    /** Drops the draw in progress and closes the quiver: the body may not act, died or is leaving. */
-    static void cancel(ServerPlayer player, Body body) { body.bow().chargeTick = -1; closeQuiver(player, body.bow()); }
+    /**
+     * Drops the draw in progress and closes the quiver: the body may not act, died or is leaving. Gives the experience
+     * bar back at once rather than on the next {@link #show}, which a dead or departed owner does not reach.
+     */
+    static void cancel(ServerPlayer player, Body body) {
+        body.bow().chargeTick = -1;
+        endOverdraw(player, body.bow());
+        closeQuiver(player, body.bow());
+    }
     /** Whether the bow is being drawn or the quiver is open. */
     static boolean busy(Body body) { return body.bow().quiverOpen || body.bow().chargeTick >= 0; }
     /** The bow's part of {@link MonsterRoles#status}. */
@@ -303,7 +312,9 @@ public final class MonsterBow {
     /**
      * Asks the round to open the quiver of the bow in {@code hand} once the cooldown is reserved; a cooling quiver only
      * says how long it has left. The window and the rest after it are reserved together, now
-     * ({@link MonsterSkill#cooldownMillis}). Outside a formal round no wallet carries upgrades, so no bow has the quiver.
+     * ({@link MonsterSkill#cooldownMillis}). Only a sortie's wallet carries upgrades, so no bow has the quiver without
+     * one; a sortie gathered into the winner's celebration keeps its wallet, and with it the quiver
+     * ({@link MonsterRoundRuntime#cast} then keeps the cooldown in memory).
      */
     private static void openQuiver(ServerPlayer player, Body body, InteractionHand hand, int restTicks) {
         long remaining = quiverCooldownRemaining(player);
@@ -386,8 +397,16 @@ public final class MonsterBow {
                 : effect).toList();
         stack.set(DataComponents.POTION_CONTENTS, new PotionContents(contents.potion(), contents.customColor(), effects, contents.customName()));
     }
-    /** The bow upgrades this sortie bought from the witch; none outside a formal sortie. */
+    /**
+     * The bow upgrades this sortie bought from the witch; none without a sortie's wallet. A sortie gathered into the
+     * winner's celebration keeps them, as it keeps its form and skills ({@link MonsterRoundRuntime#canAct}).
+     */
     private static BowArms arms(ServerPlayer player) { return MonsterRoundRuntime.sortieKit(player).bowArms(); }
+    /** Whether this round's witch sells bow upgrades at all: not in a round saved before them, nor without monster coins. */
+    private static boolean armsForSale(ServerPlayer player) {
+        return MonsterRoundRuntime.rules(player).filter(rules -> MonsterCoins.enabled(rules)
+                && java.util.Arrays.stream(BowArm.values()).anyMatch(arm -> MonsterCoins.offered(rules, arm.offer()))).isPresent();
+    }
     /** This sortie's bow: its upgrades at the sortie's tier ({@link #profile(ServerPlayer, Body, BowArms, int)}). */
     private static BowProfile profile(ServerPlayer player, Body body) {
         return profile(player, body, arms(player), MonsterRoundRuntime.sortieTier(player));

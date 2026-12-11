@@ -172,7 +172,10 @@ public final class MonsterShop {
 
     /**
      * What a bow upgrade to {@code level} brings, at its full gain against five stars, read from core's tables
-     * ({@link BowArms}); the top level also names the skill it grants, or why it grants none.
+     * ({@link BowArms}), then the skill the direction's top level grants, or why it will grant none. Every level says
+     * so, not only the last: a buyer reads what the direction leads to, and that a bow keeps only the first of its two
+     * sneaking skills, before paying for the levels on the way (docs/plan/骷髅专武.md 第 5 节). The longest charge reads
+     * as the experience bar counts it, the full draw included ({@link BowProfile#chargeMillis}).
      */
     private static List<String> armsDescription(BowArm arm, int level, dev.rushorrot.core.config.RulesConfig rules,
                                                 dev.rushorrot.core.round.MonsterWallet wallet) {
@@ -186,12 +189,11 @@ public final class MonsterShop {
                 yield "拉满 **" + number(draw / 20.0) + "** 秒 · 射后间隔 **−" + percent(BowArms.assaultRestCut(level))
                         + "** · 散布 **+" + number(BowArms.assaultSpread(level)) + "**";
             }
-            case STEADY -> "箭速 **" + String.format(Locale.ROOT, "%.1f", BowProfile.BASE_VELOCITY + BowArms.steadyVelocity(level))
+            case STEADY -> "箭速 **" + number(BowProfile.BASE_VELOCITY + BowArms.steadyVelocity(level))
                     + "** · 难度散布 **−" + percent(BowArms.steadySpreadCut(level)) + "** · 拉满和射后间隔 **−"
                     + number(BowArms.steadyTicks(level)) + "** tick · 伤害 **×" + number(1 + BowArms.steadyDamage(level)) + "**";
-            case HEAVY -> "拉满后继续按住可**超蓄**，最长 **" + number(BowArms.heavyOverdraw(level)) + "** 秒";
+            case HEAVY -> "拉满后继续按住可**超蓄**，最长蓄力 **" + number(1 + BowArms.heavyOverdraw(level)) + "** 秒";
         });
-        if (level < BowArm.MAX_LEVEL) return lines;
         var skill = arm.skill();
         var earlier = wallet.sneakSkill().filter(had -> skill.sneak() && had != skill);
         if (earlier.isPresent()) {
@@ -203,6 +205,7 @@ public final class MonsterShop {
             case GATHER -> "射中人类额外获得怪物币";
             case BREATH -> "潜行时蓄力加倍";
         });
+        if (skill.sneak() && wallet.sneakSkill().isEmpty()) lines.add("备箭和屏息只能有一个，先升满的方向才有");
         return lines;
     }
 

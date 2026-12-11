@@ -44,7 +44,9 @@ public final class MonsterBowDisplay {
     static final String QUIVER_READY = "备箭已就绪";
     static final String QUIVER_COOLING = "备箭冷却中";
     static final String GATHER_HOW_TO = "采集：射中人类额外获得怪物币";
-    /** The description's last line while the bow has no upgrade. */
+    /** A bow keeps only the sneaking skill it earned first: what the description says of the other one. */
+    static final String QUIVER_ONLY = "先有了备箭，重弓升满也没有屏息", BREATH_ONLY = "先有了屏息，冲锋升满也没有备箭";
+    /** The description's last line while the bow has no upgrade and the witch sells them. */
     static final String UPGRADE_HINT = "女巫那里能买专武，升级这把弓";
     /** Pixel width of the vanilla item bar; the cooldown advances one visible pixel at a time. */
     static final int BAR_WIDTH = 13;
@@ -83,42 +85,42 @@ public final class MonsterBowDisplay {
      * The bow's whole description (docs/plan/骷髅专武.md §5, §8): a line for each skill it has, the quiver's readiness,
      * the sneaking skill a later level 5 did not bring, then the upgrades ({@link #armsLines}).
      */
-    static List<String> lore(BowArms arms, BowProfile profile, int tier, boolean quiverReady) {
-        var lines = new ArrayList<>(skillLines(arms, profile, quiverReady));
-        lines.addAll(armsLines(arms, profile, tier));
+    static List<String> lore(BowArms arms, BowProfile profile, int tier, boolean armsForSale, boolean quiverReady) {
+        var lines = new ArrayList<>(skillLines(profile, quiverReady));
+        lines.addAll(armsLines(arms, profile, tier, armsForSale));
         return List.copyOf(lines);
     }
 
     /**
-     * The skill lines: the quiver or the held breath, then gathering; the quiver's readiness; and, once assault and
-     * heavy are both at the top, the sneaking skill the later one did not bring (a bow keeps only the first, §5).
+     * The skill lines: the quiver or the held breath, then gathering; the quiver's readiness; and, from the moment the
+     * bow has one sneaking skill, that the other direction will not bring its own (a bow keeps only the first, §5), so
+     * the owner reads it before paying for that direction's levels.
      */
-    static List<String> skillLines(BowArms arms, BowProfile profile, boolean quiverReady) {
+    static List<String> skillLines(BowProfile profile, boolean quiverReady) {
         var lines = new ArrayList<String>();
         if (profile.has(BowSkill.QUIVER)) lines.add(QUIVER_HOW_TO);
         if (profile.has(BowSkill.BREATH)) lines.add("屏息：潜行时蓄力速度 ×" + number(profile.chargeRate(true)));
         if (profile.has(BowSkill.GATHER)) lines.add(GATHER_HOW_TO);
         if (profile.has(BowSkill.QUIVER)) lines.add(quiverReady ? QUIVER_READY : QUIVER_COOLING);
-        if (arms.assault() == BowArm.MAX_LEVEL && arms.heavy() == BowArm.MAX_LEVEL) {
-            if (profile.has(BowSkill.QUIVER)) lines.add("先有了备箭，重弓升满也没有屏息");
-            else if (profile.has(BowSkill.BREATH)) lines.add("先有了屏息，冲锋升满也没有备箭");
-        }
+        if (profile.has(BowSkill.QUIVER)) lines.add(QUIVER_ONLY);
+        else if (profile.has(BowSkill.BREATH)) lines.add(BREATH_ONLY);
         return List.copyOf(lines);
     }
 
     /**
-     * The description lines about the bow's upgrades (docs/plan/骷髅专武.md §8): where to buy them while it has none;
-     * otherwise each direction's level, the share of their gain this sortie's tier brings, and the numbers {@code profile}
-     * actually shoots with.
+     * The description lines about the bow's upgrades (docs/plan/骷髅专武.md §8): where to buy them while it has none,
+     * if this round's witch sells them at all; otherwise each direction's level, the share of their gain this sortie's
+     * tier brings, and the numbers {@code profile} actually shoots with. The longest charge reads as the experience bar
+     * counts it, the full draw included ({@link BowProfile#chargeMillis}).
      */
-    static List<String> armsLines(BowArms arms, BowProfile profile, int tier) {
-        if (!arms.upgraded()) return List.of(UPGRADE_HINT);
+    static List<String> armsLines(BowArms arms, BowProfile profile, int tier, boolean armsForSale) {
+        if (!arms.upgraded()) return armsForSale ? List.of(UPGRADE_HINT) : List.of();
         var lines = new ArrayList<String>();
         lines.add("冲锋 **" + arms.assault() + "** 级 · 沉稳 **" + arms.steady() + "** 级 · 重弓 **" + arms.heavy() + "** 级");
         lines.add("本次追 **★" + HuntPressure.tier(tier) + "**，专武发挥 **" + Math.round(HuntPressure.armsShare(tier) * 100) + "%**");
         lines.add("拉满 **" + number(profile.fullDrawTicks() / 20.0) + "** 秒 · 射后间隔 **" + number(profile.restTicks() / 20.0)
                 + "** 秒 · 箭速 **" + number(profile.velocity()) + "** · 散布 **" + number(profile.spread()) + "**");
-        if (arms.heavy() > 1) lines.add("超蓄最长 **" + number(profile.overdrawSeconds()) + "** 秒");
+        if (arms.heavy() > 1) lines.add("最长蓄力 **" + number(profile.chargeMillis(profile.maxCharge()) / 1000.0) + "** 秒");
         return List.copyOf(lines);
     }
 
@@ -140,10 +142,10 @@ public final class MonsterBowDisplay {
      * nothing but its name. Resends the owner's bows only when the visible name, readiness, bar pixel or description
      * changes, and chimes privately when the quiver comes ready.
      */
-    static void update(ServerPlayer player, MonsterForm form, BowArms arms, BowProfile profile, int tier,
+    static void update(ServerPlayer player, MonsterForm form, BowArms arms, BowProfile profile, int tier, boolean armsForSale,
                        long remainingMillis, long cooldownMillis) {
         boolean quiver = profile != null && profile.has(BowSkill.QUIVER);
-        var lore = profile == null ? List.<String>of() : lore(arms, profile, tier, ready(remainingMillis, cooldownMillis));
+        var lore = profile == null ? List.<String>of() : lore(arms, profile, tier, armsForSale, ready(remainingMillis, cooldownMillis));
         var next = new Dressing(MonsterRoles.binding(player), look(form, quiver, remainingMillis, cooldownMillis, lore));
         var previous = DRESSINGS.put(player.getUUID(), next);
         if (next.equals(previous)) return;
