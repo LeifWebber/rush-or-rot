@@ -72,6 +72,14 @@ public final class HuntPressure {
 
     public static ArmorRoll armor(int tier) { return ARMOR[tier(tier) - 1]; }
 
+    private static final double[] ARMS_SHARE = {0.40, 0.55, 0.70, 0.85, 1.00};
+
+    /**
+     * How much of each bow upgrade's gain over level 1 a sortie of {@code tier} brings (docs/plan/骷髅专武.md 第 7 节):
+     * the skeleton's bow upgrades only come into their own against five stars.
+     */
+    public static double armsShare(int tier) { return ARMS_SHARE[tier(tier) - 1]; }
+
     /** A paused sortie never climbs: resuming onto a weaker human drops to its stars, onto a stronger one stays. */
     public static int resumedTier(int pausedTier, int quarryStars) { return Math.min(tier(pausedTier), tier(quarryStars)); }
 }

@@ -368,7 +368,12 @@ class RoundSnapshotCodecMigrationTest {
      */
     static byte[] currentAsV22(byte[] current, int entered) {
         return asSchemaTwentyTwo(asSchemaTwentyThree(asSchemaTwentyFour(asSchemaTwentyFive(asSchemaTwentySix(asSchemaTwentySeven(asSchemaTwentyEight(
-                asSchemaTwentyNine(current))))))), entered);
+                asSchemaTwentyNine(asSchemaThirty(current)))))))), entered);
+    }
+
+    /** {@code v31} without each wallet's sneaking bow skill and gathered hits; only for wallets with neither. */
+    static byte[] asSchemaThirty(byte[] v31) {
+        return rewriteGear(v31, 30, (in, out) -> copy(in, out, 1));
     }
 
     /**
@@ -429,7 +434,7 @@ class RoundSnapshotCodecMigrationTest {
         var forgotten = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(KILLER, guide.withWitch(WitchRecord.NONE.withGuideSeen()), VICTIM, bare.withWitch(WitchRecord.NONE)),
                 false, false, null);
-        byte[] v28 = asSchemaTwentyEight(asSchemaTwentyNine(RoundSnapshotCodec.encode(forgotten)));
+        byte[] v28 = asSchemaTwentyEight(asSchemaTwentyNine(asSchemaThirty(RoundSnapshotCodec.encode(forgotten))));
         assertEquals(28, ByteBuffer.wrap(v28).getInt(4));
         assertEquals(forgotten, RoundSnapshotCodec.decode(v28));
 
@@ -452,12 +457,19 @@ class RoundSnapshotCodecMigrationTest {
     private interface GearTail { void rewrite(ByteBuffer in, ByteArrayOutputStream out); }
 
     /**
-     * {@code from}, labelled {@code schema}, with each gear piece's tail after its key price rewritten. From schema 29
-     * down, each wallet's trailing count of the gear its parked body set out with is dropped.
+     * {@code from}, labelled {@code schema}, with each gear piece's tail after its key price rewritten. From schema 30
+     * down, each wallet's trailing sneaking bow skill and gathered hits are dropped (they must be none), and from 29
+     * down its count of the gear its parked body set out with.
      */
     private static byte[] rewriteGear(byte[] from, int schema, GearTail tail) {
+        return rewriteGear(from, schema, tail, (in, out) -> copy(in, out, 1));
+    }
+
+    /** {@link #rewriteGear(byte[], int, GearTail)}, with each schema-31 wallet's sneaking bow skill byte rewritten too. */
+    private static byte[] rewriteGear(byte[] from, int schema, GearTail tail, GearTail sneakSkill) {
         var in = ByteBuffer.wrap(from);
         boolean parkedGearIn = in.getInt(4) >= 30;
+        boolean bowArmsIn = in.getInt(4) >= 31;
         var out = new ByteArrayOutputStream();
         copy(in, out, 4 + 4 + 16 + 8 + 8 + 8);
         for (int i = 0; i < 3; i++) copyText(in, out); // Rules, phase, pause reason.
@@ -479,6 +491,13 @@ class RoundSnapshotCodecMigrationTest {
             copy(in, out, 1 + 8 + 4);
             if (parkedGearIn && schema >= 30) copy(in, out, 4);
             else if (parkedGearIn) in.getInt(); // The gear the parked body set out with.
+            if (bowArmsIn && schema >= 31) {
+                sneakSkill.rewrite(in, out);
+                for (int n = copyInt(in, out); n > 0; n--) copy(in, out, 16 + 8 + 8 + 4);
+            } else if (bowArmsIn) {
+                assertEquals(0, in.get(), "Schema 30 has no bow skill");
+                assertEquals(0, in.getInt(), "Schema 30 gathers nothing");
+            }
             copy(in, out, 8);
         }
         copy(in, out, in.remaining());
@@ -497,7 +516,7 @@ class RoundSnapshotCodecMigrationTest {
                 "parked-body", 0, CreeperTicket.NONE, 0, 0);
         var snapshot = withTotems(Map.of(), wallet);
         assertEquals(snapshot, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(snapshot)), "an unworn kit stays unworn");
-        byte[] v26 = asSchemaTwentySix(asSchemaTwentySeven(asSchemaTwentyEight(asSchemaTwentyNine(RoundSnapshotCodec.encode(snapshot)))));
+        byte[] v26 = asSchemaTwentySix(asSchemaTwentySeven(asSchemaTwentyEight(asSchemaTwentyNine(asSchemaThirty(RoundSnapshotCodec.encode(snapshot))))));
         assertEquals(26, ByteBuffer.wrap(v26).getInt(4));
         var migrated = RoundSnapshotCodec.decode(v26).participants().get(VICTIM).wallet();
         assertEquals(List.of(false, true, false), migrated.gear().stream().map(MonsterWallet.GearPiece::worn).toList());
@@ -517,7 +536,7 @@ class RoundSnapshotCodecMigrationTest {
                 piece(2, MonsterWallet.GearSlot.MAINHAND, carried), piece(3, MonsterWallet.GearSlot.FEET, carried)),
                 List.of(piece(4, MonsterWallet.GearSlot.CHEST, worn), piece(5, MonsterWallet.GearSlot.LEGS, carried)), 6, Map.of());
         var snapshot = withTotems(Map.of(), wallet);
-        byte[] v29 = asSchemaTwentyNine(RoundSnapshotCodec.encode(snapshot));
+        byte[] v29 = asSchemaTwentyNine(asSchemaThirty(RoundSnapshotCodec.encode(snapshot)));
         assertEquals(29, ByteBuffer.wrap(v29).getInt(4));
         assertEquals(snapshot, RoundSnapshotCodec.decode(v29), "the older feet stay off, as schema 29 recorded them");
         byte[] v27 = asSchemaTwentySeven(asSchemaTwentyEight(v29));
@@ -531,7 +550,7 @@ class RoundSnapshotCodecMigrationTest {
                 piece(1, MonsterWallet.GearSlot.HEAD, MonsterWallet.GearState.WORN),
                 piece(2, MonsterWallet.GearSlot.MAINHAND, MonsterWallet.GearState.STORED)), List.of(), 3, Map.of());
         var snapshot = withTotems(Map.of(), wallet);
-        byte[] v30 = RoundSnapshotCodec.encode(snapshot);
+        byte[] v30 = asSchemaThirty(RoundSnapshotCodec.encode(snapshot));
         assertEquals(30, ByteBuffer.wrap(v30).getInt(4));
         assertEquals(snapshot, RoundSnapshotCodec.decode(v30));
         for (byte bad : new byte[] {3, -1}) {
@@ -553,7 +572,7 @@ class RoundSnapshotCodecMigrationTest {
                 piece(0, MonsterWallet.GearSlot.HEAD, MonsterWallet.GearState.WORN)), List.of(), 9, Map.of(),
                 "parked-body", 7, CreeperTicket.NONE, 0, 0);
         var snapshot = withTotems(Map.of(), wallet);
-        byte[] v30 = RoundSnapshotCodec.encode(snapshot);
+        byte[] v30 = asSchemaThirty(RoundSnapshotCodec.encode(snapshot));
         assertEquals(snapshot, RoundSnapshotCodec.decode(v30));
         assertEquals(7, RoundSnapshotCodec.decode(v30).participants().get(VICTIM).wallet().parkedGear());
 
@@ -566,6 +585,43 @@ class RoundSnapshotCodecMigrationTest {
                 9, Map.of(), "parked-body"));
         assertEquals(expected, RoundSnapshotCodec.decode(v29));
         assertEquals(expected, RoundSnapshotCodec.decode(asSchemaTwentySeven(asSchemaTwentyEight(v29))));
+    }
+
+    @Test void schemaThirtyOneKeepsBowSkillsAndGatheringAndOlderSchemasReadNone() {
+        var assault = Map.of(ShopOffer.ARMS_ASSAULT, 4, ShopOffer.ARMS_STEADY, 4);
+        var gathered = Map.of(KILLER, new MonsterWallet.DamageCredit(3_000, 4_500, 4));
+        var wallet = new MonsterWallet(15, true, assault, Map.of(), Map.of(), List.of(), List.of(), 0,
+                Map.of(KILLER, new MonsterWallet.DamageCredit(2_000, 2_000, 2)), "", 0, CreeperTicket.NONE, 0, 0,
+                gathered, java.util.Optional.of(BowSkill.QUIVER));
+        var snapshot = withTotems(Map.of(), wallet);
+        byte[] v31 = RoundSnapshotCodec.encode(snapshot);
+        assertEquals(31, ByteBuffer.wrap(v31).getInt(4));
+        assertEquals(snapshot, RoundSnapshotCodec.decode(v31));
+        var decoded = RoundSnapshotCodec.decode(v31).participants().get(VICTIM).wallet();
+        assertEquals(new BowArms(5, 5, 1, java.util.Set.of(BowSkill.QUIVER, BowSkill.GATHER)), decoded.bowArms());
+        assertEquals(gathered, decoded.sortieGather());
+
+        var breath = withTotems(Map.of(), new MonsterWallet(15, true, Map.of(ShopOffer.ARMS_HEAVY, 4), Map.of(), Map.of(),
+                List.of(), List.of(), 0, Map.of(), "", 0, CreeperTicket.NONE, 0, 0, Map.of(), java.util.Optional.of(BowSkill.BREATH)));
+        assertEquals(breath, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(breath)));
+
+        for (byte bad : new byte[] {3, -1}) {
+            var error = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(
+                    rewriteGear(v31, 31, (in, out) -> copy(in, out, 1), (in, out) -> { in.get(); out.write(bad); })));
+            assertInstanceOf(java.io.IOException.class, error.getCause(), "a decoding error, not a stray exception");
+        }
+        // The held breath recorded for a wallet whose heavy bow is not at the top level.
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(
+                rewriteGear(v31, 31, (in, out) -> copy(in, out, 1), (in, out) -> { in.get(); out.write(2); })));
+
+        // Schema 30 never bought a bow upgrade: older wallets read no skill and nothing gathered.
+        var plain = withTotems(Map.of(), new MonsterWallet(15, true, Map.of(ShopOffer.SOULCATCHER_TIER, 1), Map.of(), Map.of(),
+                List.of(), List.of(), 0, Map.of(KILLER, new MonsterWallet.DamageCredit(2_000, 2_000, 2))));
+        byte[] v30 = asSchemaThirty(RoundSnapshotCodec.encode(plain));
+        assertEquals(30, ByteBuffer.wrap(v30).getInt(4));
+        assertEquals(RoundSnapshotCodec.encode(plain).length - 2 * (1 + 4), v30.length,
+                "both participants' wallets lose a skill byte and an empty count");
+        assertEquals(plain, RoundSnapshotCodec.decode(v30));
     }
 
     /** The v26 bounty lock count, written after the v25 human kill scores and before the v21 heads. */
@@ -849,7 +905,7 @@ class RoundSnapshotCodecMigrationTest {
         var plain = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false);
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(KILLER, plain), false, false, null);
-        byte[] v27 = asSchemaTwentySeven(asSchemaTwentyEight(asSchemaTwentyNine(RoundSnapshotCodec.encode(snapshot))));
+        byte[] v27 = asSchemaTwentySeven(asSchemaTwentyEight(asSchemaTwentyNine(asSchemaThirty(RoundSnapshotCodec.encode(snapshot)))));
         assertEquals(27, ByteBuffer.wrap(v27).getInt(4));
         var decoded = RoundSnapshotCodec.decode(v27);
         assertEquals(snapshot, decoded);

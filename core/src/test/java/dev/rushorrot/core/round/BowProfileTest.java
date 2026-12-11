@@ -2,6 +2,7 @@ package dev.rushorrot.core.round;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class BowProfileTest {
@@ -58,9 +59,14 @@ class BowProfileTest {
         assertTrue(quick.looses(2));
     }
 
+    /** A bow with {@code fullDrawTicks} and {@code overdrawSeconds}, otherwise as born on hard. */
+    private static BowProfile bow(int fullDrawTicks, double overdrawSeconds) {
+        return new BowProfile(fullDrawTicks, 20, 1.6, 2, 0, 1, overdrawSeconds, 1, Set.of());
+    }
+
     @Test
     void aBowWithoutDrawTimeIsAlwaysAtFullPower() {
-        var instant = new BowProfile(0, 20, 1.6, 2);
+        var instant = bow(0, 0);
         assertEquals(1, instant.power(0));
         assertTrue(instant.looses(0));
         assertTrue(instant.fullyDrawn(0));
@@ -68,12 +74,126 @@ class BowProfileTest {
 
     @Test
     void rejectsUnusableNumbers() {
-        assertThrows(IllegalArgumentException.class, () -> new BowProfile(-1, 20, 1.6, 2));
-        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, -1, 1.6, 2));
-        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 0, 2));
-        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, Double.NaN, 2));
-        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 1.6, -1));
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(-1, 20, 1.6, 2, 0, 1, 0, 1, Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, -1, 1.6, 2, 0, 1, 0, 1, Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 0, 2, 0, 1, 0, 1, Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, Double.NaN, 2, 0, 1, 0, 1, Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 5.1, 2, 0, 1, 0, 1, Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 1.6, -1, 0, 1, 0, 1, Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 1.6, 2, -1, 1, 0, 1, Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 1.6, 2, 0, 0, 0, 1, Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 1.6, 2, 0, 1, -1, 1, Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 1.6, 2, 0, 1, 9.5, 1, Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 1.6, 2, 0, 1, 0, 2, Set.of()),
+                "Only the held breath charges faster");
+        assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 1.6, 2, 0, 1, 0, 0.5, Set.of(BowSkill.BREATH)));
+        assertThrows(IllegalArgumentException.class,
+                () -> new BowProfile(20, 20, 1.6, 2, 0, 1, 0, 1, Set.of(BowSkill.QUIVER, BowSkill.BREATH)));
         assertThrows(IllegalArgumentException.class, () -> BowProfile.base(20, 20, 4));
         assertThrows(IllegalArgumentException.class, () -> BowProfile.base(20, 20, -1));
+    }
+
+    @Test
+    void theBaseBowHasNoOverdrawNoSkillAndPlainDamage() {
+        var bow = BowProfile.base(20, 20, 3);
+        assertEquals(0, bow.overdrawSeconds());
+        assertEquals(1, bow.damageMultiplier());
+        assertEquals(0, bow.addedSpread());
+        assertEquals(Set.of(), bow.skills());
+        assertEquals(1, bow.chargeRate(true), "Sneaking draws no faster without the held breath");
+        assertEquals(20, bow.maxCharge());
+        assertTrue(bow.charging(19.5));
+        assertFalse(bow.charging(20), "A full draw is as far as a bow without overdraw goes");
+        var shot = bow.shot(200);
+        assertEquals(new BowProfile.Shot(1.6, 2, 1, 0, false), shot, "Holding on past a full draw adds nothing");
+        assertEquals(1000, bow.chargeMillis(20));
+        assertEquals(1000, bow.chargeMillis(200));
+        assertEquals(500, bow.chargeMillis(10));
+        assertEquals(0, bow.overdrawProgress(200));
+    }
+
+    @Test
+    void overdrawInterpolatesBetweenItsPoints() {
+        var bow = bow(20, 9);
+        double[][] points = {
+                // seconds, velocity added, difficulty spread kept, damage multiplier
+                {0, 0, 1, 1.0}, {1, 0.6, 0.75, 1.3}, {3, 1.4, 0.50, 1.7}, {6, 2.4, 0.25, 2.2}, {9, 3.4, 0, 2.8},
+                {0.5, 0.3, 0.875, 1.15}, {2, 1.0, 0.625, 1.5}, {4.5, 1.9, 0.375, 1.95}, {7.5, 2.9, 0.125, 2.5}};
+        for (var point : points) {
+            var shot = bow.shot(20 + point[0] * 20);
+            assertEquals(1.6 + point[1], shot.velocity(), 1e-9, "velocity at " + point[0]);
+            assertEquals(2 * point[2], shot.spread(), 1e-9, "spread at " + point[0]);
+            assertEquals(point[3], shot.damageMultiplier(), 1e-9, "damage at " + point[0]);
+        }
+    }
+
+    @Test
+    void overdrawNeverPassesTheBowsOwnLimit() {
+        var bow = bow(20, 3.6);
+        assertEquals(3.6, bow.overdraw(1000), 1e-9);
+        assertEquals(20 + 3.6 * 20, bow.maxCharge(), 1e-9);
+        assertTrue(bow.charging(20 + 3.5 * 20));
+        assertFalse(bow.charging(bow.maxCharge()));
+        assertEquals(1, bow.overdrawProgress(1000), 1e-9);
+        assertEquals(0.5, bow.overdrawProgress(20 + 1.8 * 20), 1e-9);
+        assertEquals(4600, bow.chargeMillis(1000));
+        assertEquals(1, bow.shot(1000).punch());
+        assertFalse(bow.shot(1000).breaksShield(), "3.6 seconds of overdraw stay short of the shield break");
+    }
+
+    @Test
+    void punchAndShieldBreakGoByAbsoluteOverdraw() {
+        var bow = bow(20, 9);
+        assertEquals(0, bow.shot(20 + 19).punch(), "Just short of one second");
+        assertEquals(1, bow.shot(40).punch(), "Two seconds in all: Punch I");
+        assertFalse(bow.shot(40).breaksShield());
+        assertEquals(1, bow.shot(20 + 79).punch());
+        assertEquals(2, bow.shot(100).punch(), "Five seconds in all: Punch II");
+        assertTrue(bow.shot(100).breaksShield(), "Five seconds in all break a shield");
+        assertEquals(2000, bow.chargeMillis(40));
+        assertEquals(5000, bow.chargeMillis(100));
+        // Fractional charge summed tick by tick still reaches the threshold it adds up to.
+        double charge = 0;
+        for (int tick = 0; tick < 1000; tick++) charge += 0.1;
+        assertTrue(charge < 100, "the sum falls just short of 100 on paper");
+        assertEquals(2, bow.shot(charge).punch());
+        assertTrue(bow.shot(charge).breaksShield());
+    }
+
+    @Test
+    void arrowSpeedIsCappedAndAWeakDrawScalesIt() {
+        var fast = new BowProfile(20, 0, 3.2, 0, 0, 1.33, 9, 1, Set.of());
+        assertEquals(BowProfile.MAX_VELOCITY, fast.shot(1000).velocity(), 1e-9, "3.2 + 3.4 is capped at 5");
+        assertEquals(5.0, BowProfile.MAX_VELOCITY);
+        assertEquals(3.2 * fast.power(10), fast.shot(10).velocity(), 1e-9);
+        assertEquals(0, fast.shot(10).punch());
+        assertEquals(19, BowProfile.MAX_ARROW_DAMAGE);
+    }
+
+    @Test
+    void aQuiverShotIsAFullDrawWithoutTheAssaultSpread() {
+        var bow = new BowProfile(6, 0, 1.6, 2, 4, 1, 0, 1, Set.of(BowSkill.QUIVER));
+        assertEquals(6, bow.spread());
+        assertEquals(2, bow.quiverSpread());
+        assertEquals(new BowProfile.Shot(1.6, 2, 1, 0, false), bow.quiverShot());
+        assertEquals(6, bow.shot(6).spread(), "An ordinary shot keeps the assault spread");
+        assertEquals(5, BowProfile.QUIVER_ARROWS);
+        assertEquals(100, BowProfile.QUIVER_TICKS);
+    }
+
+    @Test
+    void theHeldBreathChargesFasterOnlyWhileSneaking() {
+        var bow = new BowProfile(20, 0, 1.6, 2, 0, 1, 9, 1.4, Set.of(BowSkill.BREATH));
+        assertEquals(1.4, bow.chargeRate(true));
+        assertEquals(1, bow.chargeRate(false));
+    }
+
+    @Test
+    void fractionalChargeFollowsTheSameCurve() {
+        var bow = BowProfile.base(20, 20, 3);
+        assertEquals(bow.power(10), bow.power(10.0));
+        assertTrue(bow.power(10.5) > bow.power(10));
+        assertFalse(bow.fullyDrawn(19.9));
+        assertTrue(bow.fullyDrawn(20.0));
     }
 }

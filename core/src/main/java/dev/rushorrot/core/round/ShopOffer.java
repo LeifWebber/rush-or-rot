@@ -35,6 +35,11 @@ public enum ShopOffer {
     // Each purchase raises the soulcatcher one rarity, in order; the limit is the number of steps.
     SOULCATCHER_TIER("soulcatcherTier", "拘魂袋升阶", Kind.PERMANENT, MonsterRole.ZOMBIE),
     SOULCATCHER_CAPACITY("soulcatcherCapacity", "拘魂袋扩容", Kind.PERMANENT, MonsterRole.ZOMBIE),
+    // The skeleton's bow upgrades (docs/plan/骷髅专武.md 第 4 节), one level per purchase; the three share one price
+    // ladder ({@link #ladder}).
+    ARMS_ASSAULT("armsAssault", "专武 · 冲锋", Kind.PERMANENT, MonsterRole.SKELETON),
+    ARMS_STEADY("armsSteady", "专武 · 沉稳", Kind.PERMANENT, MonsterRole.SKELETON),
+    ARMS_HEAVY("armsHeavy", "专武 · 重弓", Kind.PERMANENT, MonsterRole.SKELETON),
     // Revival supplies (docs/plan/复生补给与女巫说明.md): only a monster holding a revival totem is offered them. Their
     // shelf runs by base price (MonsterCoins.revivalShelf); declared here in that order at the default prices.
     OAK_LOGS("oakLogs", "橡木原木 ×5", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
@@ -84,6 +89,21 @@ public enum ShopOffer {
     public boolean flatPrice() {
         return key() || this == INSTANT_HEALTH || this == BREAD || this == COAL || this == ARROWS || this == LONGER_BLESSING;
     }
+    /**
+     * The offers whose purchases climb one price ladder together, this one included and in declaration order: the next
+     * purchase of any of them is priced by how many of all of them were bought ({@link MonsterWallet#ladderBought}).
+     * Only the skeleton's three bow upgrades share one; every other offer climbs its own. The rules give each member of
+     * a shared ladder the same base price and cap ({@link dev.rushorrot.core.config.RulesConfig}).
+     */
+    public java.util.List<ShopOffer> ladder() {
+        return switch (this) {
+            case ARMS_ASSAULT, ARMS_STEADY, ARMS_HEAVY -> ARMS;
+            default -> java.util.List.of(this);
+        };
+    }
+
+    private static final java.util.List<ShopOffer> ARMS = java.util.List.of(ARMS_ASSAULT, ARMS_STEADY, ARMS_HEAVY);
+
     /** Whether a sortie as {@code role} carries it; revival supplies never ride a sortie. */
     public boolean sellableTo(MonsterRole role) { return !revival() && roles.contains(role); }
     /** A bottle the witch brews, drunk by the monster itself on its next sortie (docs/plan/女巫药水与药水盲盒.md). */

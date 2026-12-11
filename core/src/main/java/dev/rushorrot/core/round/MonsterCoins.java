@@ -17,6 +17,11 @@ public final class MonsterCoins {
     public static final String KILLED_BY_HUMAN_PREFIX = "coin.killedByHuman.star";
     public static final String HEAD_BOUNTY_PREFIX = "coin.headBounty.star";
     public static final String DAMAGE_CAP = "coin.damageCapPerHuman";
+    /**
+     * Hits on one human per sortie that the skeleton's gathering skill ({@link BowSkill#GATHER}) counts, kept apart from
+     * {@link #DAMAGE_CAP}; rounds without it gather nothing.
+     */
+    public static final String GATHER_CAP = "coin.gatherCapPerHuman";
     public static final String ARROWS_PER_BUNDLE = "coin.arrowsPerBundle";
     public static final String SWIFTNESS_SECONDS = "coin.potion.swiftnessSeconds";
     public static final String FIRE_RESISTANCE_SECONDS = "coin.potion.fireResistanceSeconds";
@@ -114,7 +119,8 @@ public final class MonsterCoins {
 
     /**
      * Each further purchase within one sortie window doubles the price, except for {@linkplain ShopOffer#flatPrice
-     * flat-priced} offers; an offer with a {@linkplain ShopOffer#capKey cap} stops climbing there.
+     * flat-priced} offers; an offer with a {@linkplain ShopOffer#capKey cap} stops climbing there. {@code bought} counts
+     * the purchases of the offer's whole {@linkplain ShopOffer#ladder ladder} ({@link MonsterWallet#ladderBought}).
      */
     public static int price(RulesConfig rules, ShopOffer offer, int bought) {
         if (bought < 0) throw new IllegalArgumentException("Negative purchase count");
@@ -125,7 +131,10 @@ public final class MonsterCoins {
         return (int) (cap == null ? doubled : Math.min(doubled, Math.round(cap)));
     }
 
-    /** Refunds unwind the most expensive (latest) purchases first. */
+    /**
+     * What the latest {@code count} of {@code bought} purchases on {@code offer}'s ladder cost: refunds unwind the most
+     * expensive (latest) purchases first.
+     */
     public static int refund(RulesConfig rules, ShopOffer offer, int bought, int count) {
         if (count < 0 || count > bought) throw new IllegalArgumentException("Invalid refund count");
         int total = 0;

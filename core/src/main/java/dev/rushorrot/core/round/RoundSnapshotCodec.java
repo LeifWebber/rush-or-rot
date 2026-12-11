@@ -16,7 +16,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 30;
+    static final int SCHEMA = 31;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -607,17 +607,53 @@ public final class RoundSnapshotCodec {
                 out.writeByte(gearStateCode(piece.state()));
             }
         }
-        out.writeInt(wallet.sortieDamage().size());
-        for (var entry : wallet.sortieDamage().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey()).toList()) {
-            writeUuid(out, entry.getKey());
-            out.writeLong(entry.getValue().countedMilli()); out.writeLong(entry.getValue().weightedMilli());
-            out.writeInt(entry.getValue().paid());
-        }
+        writeCredits(out, wallet.sortieDamage());
         writeText(out, wallet.parked());
         out.writeByte(ticketCode(wallet.creeperTicket()));
         out.writeLong(wallet.sortieInvestment());
         out.writeInt(wallet.netSpent());
         out.writeInt(wallet.parkedGear());
+        out.writeByte(sneakSkillCode(wallet.sneakSkill()));
+        writeCredits(out, wallet.sortieGather());
+    }
+
+    private static void writeCredits(DataOutputStream out, java.util.Map<UUID, MonsterWallet.DamageCredit> credits) throws IOException {
+        out.writeInt(credits.size());
+        for (var entry : credits.entrySet().stream().sorted(java.util.Map.Entry.comparingByKey()).toList()) {
+            writeUuid(out, entry.getKey());
+            out.writeLong(entry.getValue().countedMilli()); out.writeLong(entry.getValue().weightedMilli());
+            out.writeInt(entry.getValue().paid());
+        }
+    }
+
+    private static java.util.Map<UUID, MonsterWallet.DamageCredit> readCredits(DataInputStream in) throws IOException {
+        int size = in.readInt();
+        if (size < 0 || size > MonsterWallet.MAX_DAMAGE_VICTIMS) throw new IOException("Invalid damage credit count");
+        var credits = new LinkedHashMap<UUID, MonsterWallet.DamageCredit>();
+        for (int i = 0; i < size; i++) {
+            UUID victim = readUuid(in);
+            if (credits.put(victim, new MonsterWallet.DamageCredit(in.readLong(), in.readLong(), in.readInt())) != null) {
+                throw new IOException("Duplicate damage credit");
+            }
+        }
+        return credits;
+    }
+
+    /** The sneaking bow skill's stable stored code, independent of the enum's declaration order. */
+    private static int sneakSkillCode(java.util.Optional<BowSkill> skill) {
+        return skill.map(s -> switch (s) {
+            case QUIVER -> 1; case BREATH -> 2;
+            case GATHER -> throw new IllegalArgumentException("Gathering is not a sneaking skill");
+        }).orElse(0);
+    }
+
+    private static java.util.Optional<BowSkill> sneakSkill(byte code) throws IOException {
+        return switch (code) {
+            case 0 -> java.util.Optional.empty();
+            case 1 -> java.util.Optional.of(BowSkill.QUIVER);
+            case 2 -> java.util.Optional.of(BowSkill.BREATH);
+            default -> throw new IOException("Invalid sneaking bow skill");
+        };
     }
 
     /** A gear piece's stable stored state code, independent of the enum's declaration order. */
@@ -685,15 +721,7 @@ public final class RoundSnapshotCodec {
             for (var piece : pieces) if (piece.worn() && !wornSlots.add(piece.slot())) throw new IOException("Two worn pieces in one slot");
             gear.add(schema >= 27 ? pieces : wornNewest(pieces));
         }
-        int damaged = in.readInt();
-        if (damaged < 0 || damaged > MonsterWallet.MAX_DAMAGE_VICTIMS) throw new IOException("Invalid damage credit count");
-        var damage = new LinkedHashMap<UUID, MonsterWallet.DamageCredit>();
-        for (int i = 0; i < damaged; i++) {
-            UUID victim = readUuid(in);
-            if (damage.put(victim, new MonsterWallet.DamageCredit(in.readLong(), in.readLong(), in.readInt())) != null) {
-                throw new IOException("Duplicate damage credit");
-            }
-        }
+        var damage = readCredits(in);
         // Schema 7 predates paused sorties: every stored return already ended its sortie.
         String parked = schema >= 8 ? readText(in, MonsterWallet.MAX_PARKED_TEXT * 4) : "";
         CreeperTicket ticket;
@@ -723,8 +751,11 @@ public final class RoundSnapshotCodec {
         // The vault gear a parked body set out with first appears in schema 30. An older parked body's gear cannot be
         // told from its opaque encoding, so it counts as none: such a body may bring back more than the carry limit once.
         int parkedGear = schema >= 30 ? in.readInt() : 0;
+        // The skeleton's bow upgrades first appear in schema 31: older wallets bought none, so earned no skill and gathered nothing.
+        var sneak = schema >= 31 ? sneakSkill(in.readByte()) : java.util.Optional.<BowSkill>empty();
+        var gathered = schema >= 31 ? readCredits(in) : java.util.Map.<UUID, MonsterWallet.DamageCredit>of();
         return new MonsterWallet(coins, chosen, counts.get(0), counts.get(1), counts.get(2),
-                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, netSpent);
+                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, netSpent, gathered, sneak);
     }
 
     /** A creeper ticket's stable stored code, independent of the enum's declaration order. */
