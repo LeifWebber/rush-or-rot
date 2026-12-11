@@ -59,9 +59,8 @@ class MonsterWorthTest {
         assertTrue(MonsterWorth.enabled(legacy));
         assertFalse(MonsterWorth.spoilsEnabled(legacy));
         assertEquals(10_000, MonsterWorth.milliLevels(legacy, invested(25_000)));
-        var spoils = MonsterSpoils.roll(legacy, 30_000, bound -> 0);
+        var spoils = MonsterSpoils.of(legacy, 30_000);
         assertEquals(0, spoils.ironIngots());
-        assertTrue(spoils.brewing().isEmpty());
         assertEquals(300, spoils.experience());
         assertEquals(30, spoils.bookLevel());
     }

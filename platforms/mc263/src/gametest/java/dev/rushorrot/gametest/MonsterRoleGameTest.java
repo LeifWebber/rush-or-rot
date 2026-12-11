@@ -134,9 +134,9 @@ public final class MonsterRoleGameTest {
         }).thenSucceed();
     }
 
-    /** Issue #106: a known roll leaves exactly its iron and one stack per brewing material at the body. */
+    /** Issue #106: known spoils leave exactly their iron as one stack at the body, and no book below its level. */
     @GameTest(maxTicks=200)
-    public void rolledSpoilsLeaveTheirIronAndBrewingMaterialsAtTheBody(GameTestHelper test) {
+    public void spoilsLeaveTheirIronAtTheBody(GameTestHelper test) {
         var body=actor(test);
         var level=test.getLevel();
         // Spoils only ever leave a monster's body.
@@ -146,19 +146,11 @@ public final class MonsterRoleGameTest {
             .thenExecute(()->{
                 try {
                     for(var item:level.getEntitiesOfClass(ItemEntity.class,body.getBoundingBox().inflate(3)))item.discard();
-                    var brewing=new java.util.EnumMap<dev.rushorrot.core.round.MonsterSpoils.Material,Integer>(dev.rushorrot.core.round.MonsterSpoils.Material.class);
-                    brewing.put(dev.rushorrot.core.round.MonsterSpoils.Material.NETHER_WART,2);
-                    brewing.put(dev.rushorrot.core.round.MonsterSpoils.Material.GLASS_BOTTLE,6);
-                    brewing.put(dev.rushorrot.core.round.MonsterSpoils.Material.GHAST_TEAR,1);
-                    dev.rushorrot.monster.MonsterWorthRewards.leave(level,body,new dev.rushorrot.core.round.MonsterSpoils.Spoils(0,0,4,brewing));
+                    dev.rushorrot.monster.MonsterWorthRewards.leave(level,body,new dev.rushorrot.core.round.MonsterSpoils.Spoils(0,0,4));
                     var dropped=level.getEntitiesOfClass(ItemEntity.class,body.getBoundingBox().inflate(3));
-                    java.util.function.ToIntFunction<net.minecraft.world.item.Item> count=item->dropped.stream()
-                            .filter(entity->entity.getItem().is(item)).mapToInt(entity->entity.getItem().getCount()).sum();
-                    test.assertValueEqual(count.applyAsInt(Items.IRON_INGOT),4,"The rolled iron drops");
-                    test.assertValueEqual(count.applyAsInt(Items.NETHER_WART),2,"The rolled nether wart drops");
-                    test.assertValueEqual(count.applyAsInt(Items.GLASS_BOTTLE),6,"The rolled glass bottles drop");
-                    test.assertValueEqual(count.applyAsInt(Items.GHAST_TEAR),1,"The rolled ghast tear drops");
-                    test.assertValueEqual(dropped.size(),4,"Nothing else drops: no book below its level, one stack per kind");
+                    test.assertValueEqual(dropped.size(),1,"Nothing else drops: no book below its level, one stack of iron");
+                    test.assertTrue(dropped.getFirst().getItem().is(Items.IRON_INGOT)&&dropped.getFirst().getItem().getCount()==4,
+                            "The spoils' iron drops as one stack");
                     dropped.forEach(ItemEntity::discard);
                 } finally { remove(body); }
             }).thenSucceed();

@@ -22,7 +22,6 @@ import net.minecraft.tags.EnchantmentTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.ExperienceOrb;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
@@ -30,8 +29,8 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * A monster slain with a player's recent help drops its native form's loot, sprays experience for its worth like the
- * dragon's death, and leaves what {@link MonsterSpoils} rolls for that worth: a book naming whose body it came from,
- * iron and brewing materials. This class only turns the rolled spoils into the world; the amounts are core's. While
+ * dragon's death, and leaves what {@link MonsterSpoils} gives for that worth: a book naming whose body it came from,
+ * and iron. This class only turns the spoils into the world; the amounts are core's. While
  * deployed, the monster's own experience bar shows the worth's level, which is the book's enchanting level.
  * All callbacks run on the server thread.
  */
@@ -62,12 +61,12 @@ public final class MonsterWorthRewards {
         var worth = MonsterRoundRuntime.worth(player);
         var rules = MonsterRoundRuntime.rules(player);
         if (worth.isEmpty() || rules.isEmpty() || !(player.level() instanceof ServerLevel level)) return;
-        leave(level, player, MonsterSpoils.roll(rules.get(), worth.getAsInt(), bound -> player.getRandom().nextInt(bound)));
+        leave(level, player, MonsterSpoils.of(rules.get(), worth.getAsInt()));
     }
 
     /**
-     * Turns rolled spoils into the world at the body: the experience fountain, the signed book, iron and each brewing
-     * material as one stack. Public only so GameTests can check the items a known roll leaves.
+     * Turns spoils into the world at the body: the experience fountain, the signed book and one stack of iron. Public
+     * only so GameTests can check the items known spoils leave.
      */
     public static void leave(ServerLevel level, ServerPlayer player, MonsterSpoils.Spoils spoils) {
         var server = level.getServer();
@@ -77,26 +76,6 @@ public final class MonsterWorthRewards {
             player.spawnAtLocation(level, signedBook(level, player.getScoreboardName(), player.getRandom(), spoils.bookLevel()));
         }
         if (spoils.ironIngots() > 0) player.spawnAtLocation(level, new ItemStack(Items.IRON_INGOT, spoils.ironIngots()));
-        spoils.brewing().forEach((material, count) -> player.spawnAtLocation(level, new ItemStack(item(material), count)));
-    }
-
-    /** The native item of each brewing material; a switch so a new material cannot be forgotten here. */
-    public static Item item(MonsterSpoils.Material material) {
-        return switch (material) {
-            case NETHER_WART -> Items.NETHER_WART;
-            case GLASS_BOTTLE -> Items.GLASS_BOTTLE;
-            case MAGMA_CREAM -> Items.MAGMA_CREAM;
-            case GLISTERING_MELON_SLICE -> Items.GLISTERING_MELON_SLICE;
-            case GOLDEN_CARROT -> Items.GOLDEN_CARROT;
-            case RABBIT_FOOT -> Items.RABBIT_FOOT;
-            case PUFFERFISH -> Items.PUFFERFISH;
-            case FERMENTED_SPIDER_EYE -> Items.FERMENTED_SPIDER_EYE;
-            case GHAST_TEAR -> Items.GHAST_TEAR;
-            case PHANTOM_MEMBRANE -> Items.PHANTOM_MEMBRANE;
-            case BREEZE_ROD -> Items.BREEZE_ROD;
-            case GLOWSTONE_DUST -> Items.GLOWSTONE_DUST;
-            case REDSTONE -> Items.REDSTONE;
-        };
     }
 
     /** Equal waves share four fifths of the experience; the last wave takes the rest. */
