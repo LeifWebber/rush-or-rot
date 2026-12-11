@@ -598,14 +598,23 @@ class MonsterCoinsTest {
 
     @Test void longerBlessingsBreadCoalAndArrowsKeepOnePrice() {
         var wallet = MonsterWallet.EMPTY.credit(330);
-        for (var entry : Map.of(ShopOffer.LONGER_BLESSING, 30, ShopOffer.BREAD, 20, ShopOffer.COAL, 20, ShopOffer.ARROWS, 10).entrySet()) {
+        for (var entry : Map.of(ShopOffer.LONGER_BLESSING, 30, ShopOffer.BREAD, 20, ShopOffer.COAL, 20, ShopOffer.ARROWS, 20).entrySet()) {
             var offer = entry.getKey();
             for (int bought = 0; bought < 3; bought++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, offer, entry.getValue());
             assertTrue(wallet.soldOut(RULES, offer), offer + " is sold three times");
         }
-        assertEquals(330 - 3 * (30 + 20 + 20 + 10), wallet.coins());
+        assertEquals(330 - 3 * (30 + 20 + 20 + 20), wallet.coins());
         assertEquals(20, wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OAK_LOGS, 10).nextPrice(RULES, ShopOffer.OAK_LOGS),
                 "Other repeatable supplies still double");
+    }
+
+    @Test void theRevivalShelfRunsByBasePrice() {
+        assertEquals(List.of(ShopOffer.OAK_LOGS, ShopOffer.IRON_BUCKET, ShopOffer.BELL, ShopOffer.COAL, ShopOffer.ARROWS,
+                ShopOffer.BREAD, ShopOffer.LONGER_BLESSING, ShopOffer.BONUS_CHEST, ShopOffer.IRON_PICKAXE, ShopOffer.SHIELD,
+                ShopOffer.FLINT_AND_STEEL), MonsterCoins.revivalShelf(RULES), "Cheapest first; equal prices keep declaration order");
+        var values = new java.util.HashMap<>(RULES.combatValues());
+        values.put("coin.price.shield", 5.0); // an operator's own price moves the shield to the front
+        assertEquals(ShopOffer.SHIELD, MonsterCoins.revivalShelf(rules(values)).getFirst());
     }
 
     private static RulesConfig rules(Map<String, Double> values) {

@@ -103,7 +103,7 @@ public final class MonsterShop {
             case SOULCATCHER_CAPACITY -> new ItemStack(Items.BUNDLE);
             case BONUS_CHEST -> new ItemStack(Items.CHEST);
             case LONGER_BLESSING -> new ItemStack(Items.ENCHANTED_GOLDEN_APPLE);
-            case IRON_BUCKET, OAK_LOGS, COAL, IRON_PICKAXE, SHIELD, ARROWS, BELL, BREAD -> dev.rushorrot.revival.RevivalSupplies.bundle(offer);
+            case IRON_BUCKET, OAK_LOGS, COAL, IRON_PICKAXE, SHIELD, ARROWS, FLINT_AND_STEEL, BELL, BREAD -> dev.rushorrot.revival.RevivalSupplies.bundle(offer);
             default -> throw new IllegalArgumentException("A witch potion is brewed by MonsterPotions: " + offer);
         };
         stack.set(DataComponents.CUSTOM_NAME, name(offer, role));
@@ -156,7 +156,7 @@ public final class MonsterShop {
                     + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * owned) + " → " + dev.rushorrot.notice.Notices.key(clock(Math.min(
                     dev.rushorrot.core.round.WitchRecord.MAX_BLESSING_MILLIS, dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS
                     + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * (owned + 1)))));
-            case IRON_BUCKET, OAK_LOGS, COAL, IRON_PICKAXE, ARROWS, BREAD -> List.of("复生时放进背包");
+            case IRON_BUCKET, OAK_LOGS, COAL, IRON_PICKAXE, ARROWS, FLINT_AND_STEEL, BREAD -> List.of("复生时放进背包");
             case BELL -> List.of("复生时放进背包", "敲响后，**附近的怪物玩家发光**");
             case SHIELD -> List.of("复生时放进**副手**");
             default -> throw new IllegalArgumentException("A witch potion is described above: " + offer);
@@ -319,8 +319,9 @@ public final class MonsterShop {
             mapping.clear();
             totem = null;
             xp = revival ? 0 : buyer.totemSpending();
-            for (var offer : ShopOffer.values()) {
-                if (offer.revival() != revival || !revival && !offer.sellableTo(role) || !MonsterCoins.offered(rules, offer)) continue;
+            var stocked = revival ? MonsterCoins.revivalShelf(rules) : java.util.Arrays.stream(ShopOffer.values())
+                    .filter(offer -> !offer.revival() && offer.sellableTo(role) && MonsterCoins.offered(rules, offer)).toList();
+            for (var offer : stocked) {
                 int bought = buyer.wallet().bought(offer), limit = MonsterCoins.limit(rules, offer);
                 int base = MonsterCoins.price(rules, offer, 0);
                 int price = MonsterCoins.price(rules, offer, Math.min(bought, limit - 1));

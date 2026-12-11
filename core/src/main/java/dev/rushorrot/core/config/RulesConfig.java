@@ -246,7 +246,8 @@ public record RulesConfig(
             Map.entry("coin.price.oakLogs", 10.0), Map.entry("coin.limit.oakLogs", 3.0),
             Map.entry("coin.price.ironPickaxe", 35.0), Map.entry("coin.limit.ironPickaxe", 1.0),
             Map.entry("coin.price.shield", 35.0), Map.entry("coin.limit.shield", 1.0),
-            Map.entry("coin.price.arrows", 10.0), Map.entry("coin.limit.arrows", 3.0),
+            Map.entry("coin.price.arrows", 20.0), Map.entry("coin.limit.arrows", 3.0),
+            Map.entry("coin.price.flintAndSteel", 35.0), Map.entry("coin.limit.flintAndSteel", 1.0),
             Map.entry("coin.price.bell", 15.0), Map.entry("coin.limit.bell", 1.0),
             Map.entry("coin.price.bread", 20.0), Map.entry("coin.limit.bread", 3.0),
             Map.entry("coin.price.coal", 20.0), Map.entry("coin.limit.coal", 3.0));
