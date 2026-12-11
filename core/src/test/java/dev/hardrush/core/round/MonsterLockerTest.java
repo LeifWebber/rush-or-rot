@@ -118,11 +118,15 @@ class MonsterLockerTest {
                 List.of(), List.of(a.withState(GearState.STORED)), 2, Map.of()), "a sortie never carries stored gear");
     }
 
-    @Test void moreVaultsOpenThanTheOldSixteenPieceCap() {
-        var slots = new GearSlot[40];
-        java.util.Arrays.fill(slots, GearSlot.FEET);
-        var wallet = opened(slots);
+    @Test void theLockerKeepsMoreThanTheSixteenCarriedPieces() {
+        var wallet = zombie(3 * 40);
+        for (int i = 0; i < 40; i++) {
+            wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+                    .openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.FEET, ARMOUR, "boots" + i);
+            if (i % 4 != 0) wallet = wallet.storeGear(i);
+        }
         assertEquals(40, wallet.gear().size());
+        assertEquals(10, wallet.carriedGear(), "only the pieces outside the locker count");
         assertTrue(wallet.gear().stream().noneMatch(GearPiece::worn));
     }
 
@@ -197,4 +201,20 @@ class MonsterLockerTest {
     }
 
     private static void accept(RoundEngine engine, RoundTransition transition) { assertTrue(engine.accept(transition)); }
+
+    @Test void atMostSixteenPiecesStayOutOfTheLocker() {
+        var slots = new GearSlot[MonsterWallet.MAX_CARRIED_GEAR];
+        java.util.Arrays.fill(slots, GearSlot.HEAD);
+        var full = opened(slots).credit(3).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        assertEquals(MonsterWallet.MAX_CARRIED_GEAR, full.carriedGear());
+        var refused = assertThrows(IllegalStateException.class,
+                () -> full.openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "helmet"));
+        assertTrue(refused.getMessage().contains(String.valueOf(MonsterWallet.MAX_CARRIED_GEAR)), refused.getMessage());
+        var stored = full.storeGear(0);
+        assertEquals(MonsterWallet.MAX_CARRIED_GEAR - 1, stored.carriedGear(), "a stored piece is not counted");
+        var opened = stored.openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "helmet");
+        assertEquals(MonsterWallet.MAX_CARRIED_GEAR, opened.carriedGear());
+        assertThrows(IllegalStateException.class, () -> opened.retrieveGear(0), "taking out a 17th piece is refused");
+        assertEquals(GearState.CARRIED, state(opened.storeGear(1).retrieveGear(0).gear(), 0), "with room again it comes out");
+    }
 }

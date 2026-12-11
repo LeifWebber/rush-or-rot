@@ -564,7 +564,7 @@ public final class RoundSnapshotCodec {
                 for (var role : piece.roles()) roles |= 1 << role.ordinal();
                 out.writeInt(roles); writeText(out, piece.item());
                 out.writeInt(piece.paid());
-                out.writeByte(piece.state().ordinal());
+                out.writeByte(gearStateCode(piece.state()));
             }
         }
         out.writeInt(wallet.sortieDamage().size());
@@ -579,10 +579,18 @@ public final class RoundSnapshotCodec {
         out.writeInt(wallet.netSpent());
     }
 
+    /** A gear piece's stable stored state code, independent of the enum's declaration order. */
+    private static int gearStateCode(MonsterWallet.GearState state) {
+        return switch (state) { case WORN -> 0; case CARRIED -> 1; case STORED -> 2; };
+    }
+
     private static MonsterWallet.GearState gearState(byte code) throws IOException {
-        var states = MonsterWallet.GearState.values();
-        if (code < 0 || code >= states.length) throw new IOException("Invalid gear state");
-        return states[code];
+        return switch (code) {
+            case 0 -> MonsterWallet.GearState.WORN;
+            case 1 -> MonsterWallet.GearState.CARRIED;
+            case 2 -> MonsterWallet.GearState.STORED;
+            default -> throw new IOException("Invalid gear state");
+        };
     }
 
     /** Schemas 1–26 wore, of each armour slot, the piece with the newest serial; the piece is now marked worn. */

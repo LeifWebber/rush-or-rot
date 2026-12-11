@@ -91,10 +91,17 @@ public final class LobbyInstallGameTest {
         // The locker stand-in beside the central landing is far from the vaults; installing does not report that.
         test.assertValueEqual(problems.stream().filter(p -> p.kind() != ProblemKind.FAR_FROM_LOCKER).toList(), List.<Problem>of(),
                 "No acceptance problem, not even a warning, but the stand-in locker's distance");
-        test.assertValueEqual(done.warnings(), List.<Problem>of(), "The install reported no warning");
         var locker = plan.triggers(LobbyFunction.LOCKER);
         test.assertValueEqual(locker.size(), 1, "One locker, the stand-in");
         var cell = locker.getFirst().block();
+        // The stand-in really is out of a vault's reach, so the empty install warnings below do leave a reminder out.
+        boolean far = java.util.stream.Stream.of(LobbyFunction.VAULT, LobbyFunction.OMINOUS_VAULT).flatMap(v -> plan.triggers(v).stream())
+                .map(dev.hardrush.core.lobby.plan.Trigger::block).filter(java.util.Objects::nonNull)
+                .anyMatch(v -> Math.sqrt(Math.pow(v.x() - cell.x(), 2) + Math.pow(v.y() - cell.y(), 2) + Math.pow(v.z() - cell.z(), 2))
+                        > dev.hardrush.core.lobby.plan.LobbyPlanValidator.LOCKER_REACH);
+        test.assertTrue(far, "The default pack's stand-in locker stands beyond reach of a vault");
+        test.assertTrue(problems.stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER), "Acceptance does find the stand-in too far: " + problems);
+        test.assertValueEqual(done.warnings(), List.<Problem>of(), "The install reported no warning, the stand-in's distance included");
         var chest = new BlockPos(cell.x(), cell.y(), cell.z());
         test.assertTrue(level.getBlockState(chest).is(Blocks.ENDER_CHEST), "An ender chest stands in for the locker at " + chest);
 

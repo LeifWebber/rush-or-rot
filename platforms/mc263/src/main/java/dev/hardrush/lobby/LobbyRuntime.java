@@ -1026,6 +1026,7 @@ public final class LobbyRuntime {
     public static void disconnected(ServerPlayer player) {
         LobbyInteractions.disconnected(player);
         MonsterVaults.disconnected(player);
+        MonsterLocker.forget(player);
         CampArrivals.disconnected(player);
         CreeperUnlockDialog.disconnected(player);
         dev.hardrush.lobby.workshop.Workshop.disconnected(player);

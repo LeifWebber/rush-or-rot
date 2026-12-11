@@ -181,7 +181,7 @@ public final class CampKit {
             if (HELD.contains(player.getUUID())) continue;
             var p = r == null ? null : r.participants().get(player.getUUID());
             boolean shown = p != null && access.eligible(player);
-            if (!shown) PROJECTED_WORN.remove(player);
+            if (!shown) { PROJECTED_WORN.remove(player); MonsterLocker.forget(player); }
             // A piece moved between the locker and the body waits for its record: converging would move it back.
             if (shown && MonsterLocker.holds(player, r, p)) continue;
             var wants = shown ? desired(player, r.rules(), p) : List.<Want>of();

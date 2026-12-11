@@ -79,6 +79,10 @@ public final class MonsterVaults {
         if (!CampKit.holdsKey(player, key)) {
             dev.hardrush.notice.Notices.hint(player, "需要手持 " + dev.hardrush.notice.Notices.key(key.title()) + " · 可向女巫购买"); fail(player, pos); return;
         }
+        if (p.wallet().carriedGear() >= dev.hardrush.core.round.MonsterWallet.MAX_CARRIED_GEAR) {
+            dev.hardrush.notice.Notices.hint(player, "随身装备满 " + dev.hardrush.notice.Notices.key(dev.hardrush.core.round.MonsterWallet.MAX_CARRIED_GEAR)
+                    + " 件了，先存一些进" + dev.hardrush.notice.Notices.key("寄存柜")); fail(player, pos); return;
+        }
         // The piece waits in the backpack: there must be room for it once opened, the slot of a last key included.
         if (CampKit.backpackRoom(player) == 0 && player.getMainHandItem().getCount() > 1) {
             dev.hardrush.notice.Notices.hint(player, "背包满了，先把装备存进" + dev.hardrush.notice.Notices.key("寄存柜")); fail(player, pos); return;

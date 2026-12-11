@@ -148,22 +148,34 @@ final class CampGearFixtures {
 
     /**
      * Someone the locker is not for (a waiting human, a monster without a role) right-clicks it: only an action-bar
-     * answer, no screen, and the real ender chest is neither opened nor touched.
+     * answer, no screen, and the real ender chest is neither opened nor touched. An empty one gets a marker first, so
+     * the last claim is no tautology.
      */
     static void refuseLocker(LobbyRuntimeGameTest.Fixture f, ServerPlayer player, String who) {
-        var ender = player.getEnderChestInventory().getItem(0).copy();
-        use(player, LobbyFunction.LOCKER);
-        f.test.assertTrue(player.containerMenu == player.inventoryMenu, "The locker opens no screen for " + who + ": " + player.containerMenu);
-        f.test.assertValueEqual(notice(player), ONLY_MONSTERS, "The locker tells " + who + " whom it is for");
-        f.test.assertTrue(ItemStack.matches(player.getEnderChestInventory().getItem(0), ender), "The real ender chest is untouched for " + who);
-        clearNotice(player);
+        var real = player.getEnderChestInventory();
+        int marker = -1;
+        if (real.isEmpty()) { marker = real.getContainerSize() - 1; real.setItem(marker, new ItemStack(Items.NAME_TAG)); }
+        var before = new java.util.ArrayList<ItemStack>();
+        for (int i = 0; i < real.getContainerSize(); i++) before.add(real.getItem(i).copy());
+        try {
+            use(player, LobbyFunction.LOCKER);
+            f.test.assertTrue(player.containerMenu == player.inventoryMenu, "The locker opens no screen for " + who + ": " + player.containerMenu);
+            f.test.assertValueEqual(notice(player), ONLY_MONSTERS, "The locker tells " + who + " whom it is for");
+            for (int i = 0; i < real.getContainerSize(); i++)
+                f.test.assertTrue(ItemStack.matches(real.getItem(i), before.get(i)), "The real ender chest is untouched for " + who + " at " + i);
+        } finally {
+            if (marker >= 0) real.setItem(marker, ItemStack.EMPTY);
+            clearNotice(player);
+        }
     }
 
     /**
      * The zombie camp monster {@code m}, wearing the iron helmet and carrying the golden one, buys two trial keys. With
-     * the backpack full the vault refuses and keeps both keys. Two boots drawn from them are stored by shift clicks,
-     * the coin-less egg order is turned away, one pair is taken out by clicks and put back; reopened, the locker still
-     * holds both. Ends with the locker closed and both boots stored.
+     * the backpack full the vault refuses and keeps both keys. Two boots drawn from them go into the locker: one by a
+     * shift click and a close in the same tick, still recorded; the other by a number key. A number key and clicks
+     * cannot put the egg order in. One pair comes out by clicks; the other is closed in on the cursor and lands in the
+     * backpack, not on the ground. Both go back in. Then, with sixteen pieces out of the locker, the vault refuses again.
+     * Ends with the locker closed, both boots and the sixteen-piece batch stored.
      */
     static void lockerInCamp(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
         buyKey(sequence, f, m);
@@ -209,37 +221,58 @@ final class CampGearFixtures {
             for (int i = 0; i < LOCKER_SLOTS; i++) f.test.assertTrue(menu.lockerItem(i).isEmpty(), "Nothing is stored yet");
             click(player, lockerMenuSlot(iron), ContainerInput.QUICK_MOVE);
             f.test.assertTrue(inLocker(menu, Items.IRON_BOOTS) >= 0 && find(player, Items.IRON_BOOTS) < 0, "A shift click moves the boots into the locker");
+            // Closed in the same tick, before anything was committed: the move is still recorded.
+            player.connection.handleContainerClose(new ServerboundContainerClosePacket(menu.containerId));
+            f.test.assertTrue(player.containerMenu == player.inventoryMenu, "The locker closes natively");
             CampKit.tick(f.server);
-            click(player, lockerMenuSlot(find(player, Items.CHAINMAIL_BOOTS)), ContainerInput.QUICK_MOVE);
-            CampKit.tick(f.server);
-            f.test.assertTrue(inLocker(menu, Items.IRON_BOOTS) >= 0 && inLocker(menu, Items.CHAINMAIL_BOOTS) >= 0,
-                    "Both stay in the locker while the record catches up, one move at a time");
-        }).thenWaitUntil(() -> f.await(!f.session.mutationPending() && state(f, m, Items.IRON_BOOTS) == MonsterWallet.GearState.STORED
-                        && state(f, m, Items.CHAINMAIL_BOOTS) == MonsterWallet.GearState.STORED, "Both boots are committed as stored"))
+            f.test.assertTrue(find(player, Items.IRON_BOOTS) < 0, "The boots on their way into the locker are not projected back");
+            use(player, LobbyFunction.LOCKER);
+            f.test.assertTrue(player.containerMenu == player.inventoryMenu, "The locker does not reopen before its moves are recorded");
+        }).thenWaitUntil(() -> f.await(!f.session.mutationPending() && state(f, m, Items.IRON_BOOTS) == MonsterWallet.GearState.STORED,
+                        "The shift click closed at once is still committed as stored"))
+                .thenExecute(() -> {
+                    var player = m.current();
+                    CampKit.tick(f.server);
+                    f.test.assertTrue(find(player, Items.IRON_BOOTS) < 0 && find(player, Items.CHAINMAIL_BOOTS) >= 0, "Only the chainmail boots are in the backpack");
+                    use(player, LobbyFunction.LOCKER);
+                    var menu = locker(f, player);
+                    f.test.assertTrue(inLocker(menu, Items.IRON_BOOTS) >= 0, "Reopened, the locker shows the iron boots");
+                    f.test.assertTrue(m.client.packets(ClientboundBlockEventPacket.class).stream().anyMatch(packet ->
+                            packet.getPos().equals(lid.get()) && packet.getB0() == 1 && packet.getB1() > 0), "The ender chest's lid opens natively");
+                    // A number key swaps the hotbar's piece into an empty locker slot.
+                    toHotbar(player, find(player, Items.CHAINMAIL_BOOTS), 8);
+                    int empty = emptyLocker(menu);
+                    swap(player, empty, 8);
+                    f.test.assertTrue(menu.lockerItem(empty).is(Items.CHAINMAIL_BOOTS) && player.getInventory().getItem(8).isEmpty(),
+                            "A number key puts the chainmail boots in");
+                    CampKit.tick(f.server);
+                })
+                .thenWaitUntil(() -> f.await(!f.session.mutationPending() && state(f, m, Items.CHAINMAIL_BOOTS) == MonsterWallet.GearState.STORED,
+                        "The number key's store is committed"))
                 .thenExecute(() -> {
                     var player = m.current();
                     CampKit.tick(f.server);
                     var menu = locker(f, player);
                     f.test.assertTrue(inLocker(menu, Items.IRON_BOOTS) >= 0 && inLocker(menu, Items.CHAINMAIL_BOOTS) >= 0
                             && find(player, Items.IRON_BOOTS) < 0 && find(player, Items.CHAINMAIL_BOOTS) < 0, "The locker shows the stored boots, the backpack does not");
-                    f.test.assertTrue(m.client.packets(ClientboundBlockEventPacket.class).stream().anyMatch(packet ->
-                            packet.getPos().equals(lid.get()) && packet.getB0() == 1 && packet.getB1() > 0), "The ender chest's lid opens natively");
-                    // The paid egg order is no vault gear: neither a shift click nor a click puts it in.
-                    int egg = kit(player, Items.ZOMBIE_SPAWN_EGG);
-                    var eggs = player.getInventory().getItem(egg).copy();
-                    click(player, lockerMenuSlot(egg), ContainerInput.QUICK_MOVE);
-                    f.test.assertTrue(ItemStack.matches(player.getInventory().getItem(egg), eggs) && inLocker(menu, Items.ZOMBIE_SPAWN_EGG) < 0,
-                            "A shift click leaves the egg order in the backpack");
+                    // The paid egg order is no vault gear: neither a number key, a shift click nor a click puts it in.
+                    toHotbar(player, kit(player, Items.ZOMBIE_SPAWN_EGG), 7);
+                    var eggs = player.getInventory().getItem(7).copy();
                     int empty = emptyLocker(menu);
-                    click(player, lockerMenuSlot(egg), ContainerInput.PICKUP);
+                    swap(player, empty, 7);
+                    f.test.assertTrue(menu.lockerItem(empty).isEmpty() && ItemStack.matches(player.getInventory().getItem(7), eggs),
+                            "A number key cannot put the egg order in");
+                    click(player, lockerMenuSlot(7), ContainerInput.QUICK_MOVE);
+                    f.test.assertTrue(ItemStack.matches(player.getInventory().getItem(7), eggs) && inLocker(menu, Items.ZOMBIE_SPAWN_EGG) < 0,
+                            "A shift click leaves the egg order in the backpack");
+                    click(player, lockerMenuSlot(7), ContainerInput.PICKUP);
                     click(player, empty, ContainerInput.PICKUP);
                     f.test.assertTrue(menu.lockerItem(empty).isEmpty() && ItemStack.matches(menu.getCarried(), eggs), "A click cannot put the egg order in");
-                    click(player, lockerMenuSlot(egg), ContainerInput.PICKUP);
-                    f.test.assertTrue(ItemStack.matches(player.getInventory().getItem(egg), eggs) && menu.getCarried().isEmpty(),
+                    click(player, lockerMenuSlot(7), ContainerInput.PICKUP);
+                    f.test.assertTrue(ItemStack.matches(player.getInventory().getItem(7), eggs) && menu.getCarried().isEmpty(),
                             "The egg order is back where it was, neither lost nor copied");
                     // Taken out by clicks: onto the cursor, then into a free backpack slot.
-                    int free = -1;
-                    for (int i = 9; i < 36 && free < 0; i++) if (player.getInventory().getItem(i).isEmpty()) free = i;
+                    int free = freeBackpack(player);
                     click(player, inLocker(menu, Items.CHAINMAIL_BOOTS), ContainerInput.PICKUP);
                     click(player, lockerMenuSlot(free), ContainerInput.PICKUP);
                     f.test.assertTrue(player.getInventory().getItem(free).is(Items.CHAINMAIL_BOOTS) && inLocker(menu, Items.CHAINMAIL_BOOTS) < 0,
@@ -259,12 +292,30 @@ final class CampGearFixtures {
                     use(player, LobbyFunction.LOCKER);
                     var menu = locker(f, player);
                     f.test.assertTrue(inLocker(menu, Items.IRON_BOOTS) >= 0 && inLocker(menu, Items.CHAINMAIL_BOOTS) < 0, "Reopened, the locker still holds the iron boots");
-                    click(player, lockerMenuSlot(find(player, Items.CHAINMAIL_BOOTS)), ContainerInput.PICKUP);
-                    click(player, emptyLocker(menu), ContainerInput.PICKUP);
-                    f.test.assertTrue(inLocker(menu, Items.CHAINMAIL_BOOTS) >= 0 && menu.getCarried().isEmpty(), "Clicks put the chainmail boots back");
+                    // Closed with the iron boots on the cursor: back into the backpack, never on the ground.
+                    click(player, inLocker(menu, Items.IRON_BOOTS), ContainerInput.PICKUP);
+                    f.test.assertTrue(menu.getCarried().is(Items.IRON_BOOTS), "The iron boots are on the cursor");
+                    player.connection.handleContainerClose(new ServerboundContainerClosePacket(menu.containerId));
+                    f.test.assertTrue(player.containerMenu.getCarried().isEmpty() && find(player, Items.IRON_BOOTS) >= 0,
+                            "Closing puts the boots from the cursor into the backpack");
+                    f.test.assertTrue(player.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                            player.getBoundingBox().inflate(8), item -> item.getItem().is(Items.IRON_BOOTS)).isEmpty(), "Nothing falls to the ground");
                 })
-                .thenWaitUntil(() -> f.await(!f.session.mutationPending() && state(f, m, Items.CHAINMAIL_BOOTS) == MonsterWallet.GearState.STORED,
-                        "Putting the boots back is committed"))
+                .thenWaitUntil(() -> f.await(!f.session.mutationPending() && state(f, m, Items.IRON_BOOTS) == MonsterWallet.GearState.CARRIED,
+                        "The boots closed in on the cursor are committed as taken out"))
+                .thenExecute(() -> {
+                    var player = m.current();
+                    CampKit.tick(f.server);
+                    f.test.assertValueEqual(count(player, Items.IRON_BOOTS), 1, "The backpack shows the iron boots exactly once");
+                    f.test.assertValueEqual(count(player, Items.CHAINMAIL_BOOTS), 1, "The backpack shows the chainmail boots exactly once");
+                    use(player, LobbyFunction.LOCKER);
+                    locker(f, player);
+                    click(player, lockerMenuSlot(find(player, Items.IRON_BOOTS)), ContainerInput.QUICK_MOVE);
+                    click(player, lockerMenuSlot(find(player, Items.CHAINMAIL_BOOTS)), ContainerInput.QUICK_MOVE);
+                    CampKit.tick(f.server);
+                })
+                .thenWaitUntil(() -> f.await(!f.session.mutationPending() && state(f, m, Items.IRON_BOOTS) == MonsterWallet.GearState.STORED
+                        && state(f, m, Items.CHAINMAIL_BOOTS) == MonsterWallet.GearState.STORED, "Both boots are stored again"))
                 .thenExecute(() -> {
                     var player = m.current();
                     player.connection.handleContainerClose(new ServerboundContainerClosePacket(player.containerMenu.containerId));
@@ -272,6 +323,48 @@ final class CampGearFixtures {
                     f.test.assertTrue(player.containerMenu == player.inventoryMenu && find(player, Items.IRON_BOOTS) < 0
                             && find(player, Items.CHAINMAIL_BOOTS) < 0 && player.getEnderChestInventory().getItem(0).getCount() == 6,
                             "Closed, both boots stay stored, and the real ender chest is as it was");
+                    clearNotice(player);
+                });
+        carriedCap(sequence, f, m);
+    }
+
+    /**
+     * Sixteen pieces out of the locker (the two helmets and fourteen leather boots) and a key left: the vault refuses
+     * and keeps the key. The boots are then stored in one go, the screen closed at once.
+     */
+    private static void carriedCap(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
+        int batch = MonsterWallet.MAX_CARRIED_GEAR - 2;
+        step(sequence, f, "Grant coins for the keys", reply -> f.session.adminCoins(f.round().roundId(), m.profile.id(),
+                m.participant().lifeSequence(), m.participant().wallet().coins(),
+                (batch + 1) * m.participant().wallet().nextPrice(f.round().rules(), ShopOffer.TRIAL_KEY), "gametest", "试炼钥匙", reply));
+        for (int i = 0; i <= batch; i++) step(sequence, f, "Buy a trial key", reply -> f.session.requestShopPurchase(f.round().roundId(),
+                m.profile.id(), m.participant().lifeSequence(), m.participant().monsterDeploymentSequence(), ShopOffer.TRIAL_KEY,
+                m.participant().wallet().nextPrice(f.round().rules(), ShopOffer.TRIAL_KEY), reply));
+        for (int i = 0; i < batch; i++) openKey(sequence, f, m, Items.LEATHER_BOOTS);
+        sequence.thenExecute(() -> {
+            var player = m.current();
+            CampKit.tick(f.server);
+            f.test.assertValueEqual(m.participant().wallet().carriedGear(), MonsterWallet.MAX_CARRIED_GEAR, "Sixteen pieces are out of the locker");
+            int gear = m.participant().wallet().gear().size();
+            hold(player, stack -> CampKit.is(stack) && stack.is(Items.TRIAL_KEY));
+            use(player, LobbyFunction.VAULT);
+            f.test.assertFalse(f.session.mutationPending(), "Sixteen carried pieces open no vault");
+            f.test.assertValueEqual(m.participant().wallet().ordered(ShopOffer.TRIAL_KEY), 1, "The key is not spent");
+            f.test.assertValueEqual(m.participant().wallet().gear().size(), gear, "Nothing is drawn");
+            f.test.assertTrue(notice(player).contains("随身装备满"), "The vault says sixteen are carried: " + notice(player));
+            clearNotice(player);
+            use(player, LobbyFunction.LOCKER);
+            var menu = locker(f, player);
+            for (int i = 0; i < 36; i++) if (player.getInventory().getItem(i).is(Items.LEATHER_BOOTS)) click(player, lockerMenuSlot(i), ContainerInput.QUICK_MOVE);
+            f.test.assertValueEqual(count(player, Items.LEATHER_BOOTS), 0, "Every pair of leather boots went into the locker");
+            player.connection.handleContainerClose(new ServerboundContainerClosePacket(menu.containerId));
+        }).thenWaitUntil(() -> f.await(!f.session.mutationPending() && m.participant().wallet().carriedGear() == 2,
+                "The whole batch closed in at once is stored, one piece at a time"))
+                .thenExecute(() -> {
+                    var player = m.current();
+                    CampKit.tick(f.server);
+                    f.test.assertValueEqual(count(player, Items.LEATHER_BOOTS), 0, "The stored batch is not projected back");
+                    f.test.assertTrue(player.containerMenu == player.inventoryMenu, "The locker is closed");
                     clearNotice(player);
                 });
     }
@@ -282,7 +375,8 @@ final class CampGearFixtures {
         var inventory = player.getInventory();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
             var stack = inventory.getItem(i);
-            f.test.assertFalse((stack.is(Items.IRON_BOOTS) || stack.is(Items.CHAINMAIL_BOOTS)) && MonsterItems.matches(player, stack, "gear"),
+            f.test.assertFalse((stack.is(Items.IRON_BOOTS) || stack.is(Items.CHAINMAIL_BOOTS) || stack.is(Items.LEATHER_BOOTS))
+                            && MonsterItems.matches(player, stack, "gear"),
                     "A stored piece does not ride the sortie: " + stack);
         }
         for (var item : java.util.List.of(Items.IRON_BOOTS, Items.CHAINMAIL_BOOTS))
@@ -354,6 +448,34 @@ final class CampGearFixtures {
         if (!(player.containerMenu instanceof MonsterLocker.Menu menu))
             throw new AssertionError("The locker opens its own chest, not " + player.containerMenu);
         return menu;
+    }
+
+    /** Moves backpack index {@code from} to hotbar slot {@code to}, swapping whatever is there: sorting, not a move. */
+    private static void toHotbar(ServerPlayer player, int from, int to) {
+        if (from < 0) throw new IllegalStateException("Nothing to move");
+        if (from == to) return;
+        var inventory = player.getInventory();
+        var there = inventory.getItem(to);
+        inventory.setItem(to, inventory.getItem(from)); inventory.setItem(from, there);
+    }
+
+    /** The native number-key swap of the open screen's {@code slot} with hotbar slot {@code hotbar}. */
+    private static void swap(ServerPlayer player, int slot, int hotbar) {
+        var menu = player.containerMenu;
+        player.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(), (short) slot,
+                (byte) hotbar, ContainerInput.SWAP, new Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
+    }
+
+    private static int freeBackpack(ServerPlayer player) {
+        for (int i = 9; i < 36; i++) if (player.getInventory().getItem(i).isEmpty()) return i;
+        throw new IllegalStateException("The backpack is full");
+    }
+
+    /** How many of {@code item} the backpack and hotbar hold. */
+    private static int count(ServerPlayer player, Item item) {
+        int count = 0;
+        for (int i = 0; i < 36; i++) if (player.getInventory().getItem(i).is(item)) count += player.getInventory().getItem(i).getCount();
+        return count;
     }
 
     /** The locker slot holding {@code item}, or -1. */

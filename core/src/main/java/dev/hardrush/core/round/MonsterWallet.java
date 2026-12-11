@@ -43,6 +43,11 @@ public record MonsterWallet(int coins, boolean roleChosen,
     /** The camp locker's capacity: a native large chest. */
     public static final int LOCKER_SLOTS = 54;
     /**
+     * How many vault pieces a camp monster keeps outside the locker, worn or carried: what a sortie's backpack has room
+     * for. Only opening a vault and taking a piece out are refused beyond it; a resumed sortie may bring back more.
+     */
+    public static final int MAX_CARRIED_GEAR = 16;
+    /**
      * Only a defensive bound for decoding and validation, never a rule of play: the backpack and the locker are what
      * limit how much gear a monster keeps.
      */
@@ -339,6 +344,8 @@ public record MonsterWallet(int coins, boolean roleChosen,
     public MonsterWallet openVault(RulesConfig rules, ShopOffer key, GearSlot slot, Set<MonsterRole> roles, String item) {
         if (!key.key()) throw new IllegalArgumentException("Not a vault key");
         if (ordered(key) <= 0) throw new IllegalStateException("没有可用的" + key.title() + "。");
+        if (carriedGear() >= MAX_CARRIED_GEAR)
+            throw new IllegalStateException("随身的宝库装备已满 " + MAX_CARRIED_GEAR + " 件，请先存进寄存柜。");
         var newGear = new ArrayList<>(gear);
         // Keys are always flat-priced (ShopOffer#flatPrice), so the piece's price does not depend on which key opened it.
         newGear.add(new GearPiece(nextGearSerial, slot, roles, item, MonsterCoins.price(rules, key, 0), GearState.CARRIED));
@@ -384,8 +391,12 @@ public record MonsterWallet(int coins, boolean roleChosen,
     /** The camp monster took {@code serial} out of the locker into the backpack. */
     public MonsterWallet retrieveGear(int serial) {
         if (!campPiece(serial).stored()) throw new IllegalStateException("这件装备不在寄存柜里。");
+        if (carriedGear() >= MAX_CARRIED_GEAR) throw new IllegalStateException("随身的宝库装备已满 " + MAX_CARRIED_GEAR + " 件。");
         return withGearState(serial, GearState.CARRIED);
     }
+
+    /** The camp's vault pieces outside the locker, worn or carried. */
+    public int carriedGear() { return (int) gear.stream().filter(piece -> !piece.stored()).count(); }
 
     /** Only the camp's pieces move: those a sortie carries, or a parked body holds, are out of reach. */
     private GearPiece campPiece(int serial) {
