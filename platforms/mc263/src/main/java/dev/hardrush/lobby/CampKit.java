@@ -175,14 +175,20 @@ public final class CampKit {
         if (access == null) return;
         var r = access.committed().orElse(null);
         for (var player : server.getPlayerList().getPlayers()) {
-            // Isolated camp bodies may skip native menu validation; the witch's menu is enforced here.
+            // Isolated camp bodies may skip native menu validation; the witch's menu and the locker are enforced here.
             if (player.containerMenu instanceof MonsterShop.ShopMenu shop) { if (!shop.stillValid(player)) player.closeContainer(); continue; }
+            if (player.containerMenu instanceof MonsterLocker.Menu locker && !locker.stillValid(player)) player.closeContainer();
             if (HELD.contains(player.getUUID())) continue;
             var p = r == null ? null : r.participants().get(player.getUUID());
             boolean shown = p != null && access.eligible(player);
             if (!shown) PROJECTED_WORN.remove(player);
+            // A piece moved between the locker and the body waits for its record: converging would move it back.
+            if (shown && MonsterLocker.holds(player, r, p)) continue;
             var wants = shown ? desired(player, r.rules(), p) : List.<Want>of();
-            if (!shown || !wear(access, player, r, p, wants)) converge(player, wants, shown ? trophies(player, p) : List.of());
+            if (!shown || !wear(access, player, r, p, wants)) {
+                converge(player, wants, shown ? trophies(player, p) : List.of());
+                if (shown) MonsterLocker.converge(player, p);
+            }
         }
     }
 
@@ -287,13 +293,58 @@ public final class CampKit {
         return access != null && player.containerMenu == player.inventoryMenu && access.eligible(player);
     }
 
-    /** Immediately re-project after a purchase or vault opening, even with the shop menu open. */
+    /**
+     * Immediately re-project after a purchase or vault opening, even with the shop menu open; a piece still on its way
+     * between the locker and the body is left where the player put it.
+     */
     public static void refresh(ServerPlayer player) {
         var access = INSTANCES.get(player.level().getServer());
         if (access == null) return;
         var r = access.committed().orElse(null);
         var p = r == null ? null : r.participants().get(player.getUUID());
-        if (p != null && access.eligible(player)) converge(player, desired(player, r.rules(), p), trophies(player, p));
+        if (p != null && access.eligible(player) && !MonsterLocker.pending(player, p)) resync(player, r, p);
+    }
+
+    /** Re-projects both the body and an open locker, whatever the player moved: a refused locker move is undone. */
+    static void resync(ServerPlayer player) {
+        var access = INSTANCES.get(player.level().getServer());
+        if (access == null) return;
+        var r = access.committed().orElse(null);
+        var p = r == null ? null : r.participants().get(player.getUUID());
+        if (p != null && access.eligible(player)) resync(player, r, p);
+    }
+
+    private static void resync(ServerPlayer player, dev.hardrush.core.round.RoundSnapshot r, Participant p) {
+        converge(player, desired(player, r.rules(), p), trophies(player, p));
+        MonsterLocker.converge(player, p);
+    }
+
+    /** A projected vault piece, in the backpack, on the body or in the locker. */
+    public static boolean isGear(ItemStack stack) { return is(stack) && tag(stack).startsWith(GEAR); }
+
+    /** The projection key of a vault piece ({@link #isGear}), the same wherever it is shown; empty for anything else. */
+    static String gearKey(ItemStack stack) { return isGear(stack) ? tag(stack) : ""; }
+
+    static String gearKey(int serial) { return GEAR + serial; }
+
+    /**
+     * The 36 backpack and hotbar slots a piece of gear could still take: empty ones, and those of heads, which give way
+     * to the kit ({@link #convergeKit}).
+     */
+    static int backpackRoom(ServerPlayer player) {
+        int room = 0;
+        for (var stack : player.getInventory().getNonEquipmentItems()) if (stack.isEmpty() || isTrophy(stack)) room++;
+        return room;
+    }
+
+    /**
+     * The locker's side of the projection: each stored piece by its key, newest first, described exactly as it is in
+     * the backpack.
+     */
+    static Map<String, ItemStack> stored(ServerPlayer player, Participant p) {
+        var stored = new LinkedHashMap<String, ItemStack>();
+        for (var want : gear(player, p, true)) stored.put(want.key, want.stack);
+        return stored;
     }
 
     /**
@@ -337,15 +388,25 @@ public final class CampKit {
                             : "以 " + Notices.key(roles(offer.roles())) + " 出击时才会带上",
                             List.of("已购 ×" + Notices.key(entry.getValue()) + " · 出击结束时用剩的作废，返回营地则随身暂存"))));
         }
-        // Each slot shows the piece the monster put on, if any; the rest wait in the backpack.
-        for (var piece : MonsterVaultGear.arrange(player.level().registryAccess(), wallet.gear(), p.monsterRole())) {
+        // Each slot shows the piece the monster put on, if any; the rest wait in the backpack, the stored ones in the locker.
+        wants.addAll(gear(player, p, false));
+        return wants;
+    }
+
+    /** The vault pieces of the camp, the stored ones or the rest. */
+    private static List<Want> gear(ServerPlayer player, Participant p, boolean stored) {
+        var wants = new ArrayList<Want>();
+        for (var piece : MonsterVaultGear.arrange(player.level().registryAccess(), p.wallet().gear(), p.monsterRole())) {
+            if (piece.source().stored() != stored) continue;
             var fits = piece.usable() && piece.armor() ? piece.slot() : null;
             String key = GEAR + piece.source().serial();
-            // The text never depends on whether it is worn: the projection keeps a stack by its key and count alone.
+            // The text never depends on where the piece is: the projection keeps a stack by its key and count alone.
             String usage = !piece.usable() ? "以 " + Notices.key(roles(piece.source().roles())) + " 出击时才会带上"
                     : !piece.armor() ? "下次出击时带上，只用一次" : "营地里穿上，下次出击就穿着它";
-            wants.add(new Want(key, tagged(piece.stack(), key, usage, fits != null ? List.of("脱下就不穿，也会带进背包 · 只用一次")
-                    : List.of()), piece.worn() ? fits : null, fits));
+            var details = new ArrayList<String>();
+            if (fits != null) details.add("脱下就不穿，也会带进背包 · 只用一次");
+            details.add("不想带的可以存进寄存柜");
+            wants.add(new Want(key, tagged(piece.stack(), key, usage, details), piece.worn() ? fits : null, fits));
         }
         return wants;
     }

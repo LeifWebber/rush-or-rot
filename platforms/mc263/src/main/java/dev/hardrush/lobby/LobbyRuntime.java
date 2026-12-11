@@ -238,6 +238,7 @@ public final class LobbyRuntime {
         CampKit.configure(server, camp);
         MonsterShop.configure(server, camp);
         MonsterVaults.configure(server, camp);
+        MonsterLocker.configure(server, camp);
         MonsterCombatRuntime.configure(server, new MonsterCombatRuntime.Access() {
             @Override public Optional<RoundSnapshot> snapshot() { return session.snapshot(); }
             @Override public boolean competitionLocked() { return session.competitionLocked(); }
@@ -249,7 +250,7 @@ public final class LobbyRuntime {
         dev.hardrush.revival.TotemDrops.unconfigure(server); dev.hardrush.revival.TotemSave.unconfigure(server);
         dev.hardrush.revival.TotemTab.unconfigure(server); dev.hardrush.locator.TotemWaypoints.unconfigure(server);
         CampArrivals.unconfigure(server); CampTransfers.unconfigure(server);
-        CampKit.unconfigure(server); MonsterShop.unconfigure(server); MonsterVaults.unconfigure(server);
+        CampKit.unconfigure(server); MonsterShop.unconfigure(server); MonsterVaults.unconfigure(server); MonsterLocker.unconfigure(server);
         MonsterRoundRuntime.unconfigure(server); MonsterCombatRuntime.unconfigure(server);
     }
     public static void prepareStop(MinecraftServer server) {
@@ -427,6 +428,7 @@ public final class LobbyRuntime {
         dev.hardrush.revival.RevivalTotems.tick(server);
         CampKit.tick(server);
         MonsterVaults.tick(server);
+        MonsterLocker.tick(server);
         var round = b.session.view().orElse(null);
         updateDisplays(server, b);
         CampArrivals.tick(server);
@@ -566,6 +568,7 @@ public final class LobbyRuntime {
                     if (b.omens.landed(d.targetPlayer.getUUID(), d.identity.kind(), b.searchClock.getAsLong() / 1_000_000))
                         dev.hardrush.hunt.HuntOmen.play(d.targetPlayer);
                     sound(d.player, true);
+                    warnSpares(d.player, committed);
                     if (burrowed || result.breached()) { breached(d.player, d.targetPlayer, result, turned); return; }
                     Notices.hint(d.player, landed(d.player, true, turned, risen, result.fallback(), d.targetPlayer)); return;
                 }
@@ -833,6 +836,18 @@ public final class LobbyRuntime {
         if (hint != null) Notices.hint(r.player, hint);
     }
     /**
+     * A sortie that took spare vault gear along (armour it does not wear, or more than one weapon) is reminded, after
+     * whatever its landing says, that a death loses those too: what it left in the locker stays.
+     */
+    private static void warnSpares(ServerPlayer hunter, RoundSnapshot round) {
+        var p = round.participants().get(hunter.getUUID());
+        if (p == null) return;
+        var gear = p.wallet().activeGear();
+        boolean spare = gear.stream().anyMatch(piece -> piece.slot().armor() && !piece.worn())
+                || gear.stream().filter(piece -> !piece.slot().armor()).count() > 1;
+        if (spare) Notices.hintLast(hunter, "备用装备阵亡会一并失去");
+    }
+    /**
      * How {@code quarry} gets away, as the landing just found may answer it: only one chosen with room for a mount
      * ({@code SafeDeployment.Result.mounted()}) lets the hunter ride after it.
      */
@@ -1068,9 +1083,8 @@ public final class LobbyRuntime {
             case VAULT, OMINOUS_VAULT -> MonsterVaults.use(player, function == LobbyFunction.OMINOUS_VAULT
                     ? ShopOffer.OMINOUS_KEY : ShopOffer.TRIAL_KEY, java.util.Objects.requireNonNull(clicked, "vault position"));
             case PAGE_PREV, PAGE_NEXT, ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT -> courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);
-            // TODO: [Refactor] The locker's own menu (design 寄存柜 1) is not built yet. Until it is, registering the click
-            // only keeps vanilla from opening the player's real ender chest here; replace this with opening that menu.
-            case LOCKER -> { }
+            // Never the player's real ender chest: the router consumed the click before vanilla saw it.
+            case LOCKER -> MonsterLocker.use(player, java.util.Objects.requireNonNull(clicked, "locker position"));
             default -> throw new IllegalArgumentException("Not a clickable lobby function: " + function.id());
         }
     }

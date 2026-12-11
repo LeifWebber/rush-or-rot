@@ -79,6 +79,10 @@ public final class MonsterVaults {
         if (!CampKit.holdsKey(player, key)) {
             dev.hardrush.notice.Notices.hint(player, "需要手持 " + dev.hardrush.notice.Notices.key(key.title()) + " · 可向女巫购买"); fail(player, pos); return;
         }
+        // The piece waits in the backpack: there must be room for it once opened, the slot of a last key included.
+        if (CampKit.backpackRoom(player) == 0 && player.getMainHandItem().getCount() > 1) {
+            dev.hardrush.notice.Notices.hint(player, "背包满了，先把装备存进" + dev.hardrush.notice.Notices.key("寄存柜")); fail(player, pos); return;
+        }
         if (openings.containsKey(p.id()) || access.busy(p.id()) || access.session().mutationPending()) {
             return; // The vault is already animating for this player.
         }
@@ -164,7 +168,19 @@ public final class MonsterVaults {
             openings.remove(player.getUUID());
             CampKit.hold(player, false);
             CampKit.refresh(player);
+            suggestLocker(player);
         }
+    }
+
+    /** The new piece shares its slot with another that would ride along too: the locker beside the vault can keep one. */
+    private void suggestLocker(ServerPlayer player) {
+        var r = access.committed().orElse(null);
+        var p = r == null ? null : r.participants().get(player.getUUID());
+        if (p == null) return;
+        var gear = p.wallet().gear();
+        var drawn = gear.stream().max(Comparator.comparingInt(dev.hardrush.core.round.MonsterWallet.GearPiece::serial)).orElse(null);
+        if (drawn != null && gear.stream().anyMatch(piece -> piece != drawn && piece.slot() == drawn.slot() && !piece.stored()))
+            dev.hardrush.notice.Notices.hint(player, "同一部位已有装备 · 不带的可以存进旁边的" + dev.hardrush.notice.Notices.key("寄存柜"));
     }
 
     /** Only this observer's client sees the state; the shared block stays inactive for everyone else. */

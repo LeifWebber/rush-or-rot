@@ -97,6 +97,7 @@ public final class LobbyRuntimeGameTest {
         f.monster.login(sequence);
         f.target.login(sequence);
         sequence.thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.WAITING && !f.session.mutationPending(), "World/profile barriers"))
+                .thenExecute(() -> CampGearFixtures.refuseLocker(f, f.monster.player, "a waiting human"))
                 .thenExecute(() -> SpatialInputFixtures.enterAssembly(f.monster.player))
                 .thenWaitUntil(() -> f.await(f.monster.participant() != null && !f.session.mutationPending(), "First formal join"))
                 .thenExecute(() -> SpatialInputFixtures.enterAssembly(f.target.player))
@@ -124,6 +125,7 @@ public final class LobbyRuntimeGameTest {
                     f.assertLobby(true);
                     f.assertAltarBeam();
                     f.test.assertTrue(f.monster.participant().monsterCooldownNanos() > 0, "First monster life has a deployment wait");
+                    CampGearFixtures.refuseLocker(f, f.monster.player, "a monster without a role");
                     HuntInputFixtures.role(f.monster.player, "zombie");
                 })
                 .thenWaitUntil(() -> f.await(f.monster.participant().monsterRole() == MonsterRole.ZOMBIE && !f.session.mutationPending(), "Role choice durably saved"))
@@ -138,6 +140,7 @@ public final class LobbyRuntimeGameTest {
                         && !f.session.mutationPending(), "The witch purchase commits durably"))
                 .thenExecute(f::assertWitchPurchase);
         CampGearFixtures.wearOlderHelmetInCamp(sequence, f, f.monster);
+        CampGearFixtures.lockerInCamp(sequence, f, f.monster);
         sequence.thenExecute(() -> {
                     f.monster.hunt(f.target.profile.id());
                     f.test.assertValueEqual(f.monster.participant().role(), ParticipantRole.MONSTER_LOBBY, "Early deploy cannot bypass the first deploy wait");
@@ -148,6 +151,7 @@ public final class LobbyRuntimeGameTest {
                 .thenExecute(() -> {
                     f.assertDeployment(1);
                     CampGearFixtures.assertSortieWearsChoice(f, f.monster);
+                    CampGearFixtures.assertSortieLeavesStored(f, f.monster);
                     f.test.assertValueEqual(f.monster.player.getInventory().getItem(2).getCount(),
                             dev.hardrush.core.round.HuntPressure.starterAdultEggs(f.monster.participant().sortie().tier()) + 1,
                             "The bought adult egg joins the eggs the tier brings");
@@ -332,6 +336,7 @@ public final class LobbyRuntimeGameTest {
                             "A native fall death after recent player damage pays the monster exactly the one-star killed-by-human coins");
                     f.assertWorthReward();
                     f.assertSkillCooldowns();
+                    CampGearFixtures.assertLockerKeptAfterDefeat(f, f.monster);
                 });
         preparePaidCreeper(sequence, () -> f.session, f.monster.profile.id(), f.target.profile.id(), f::await);
         sequence.thenExecute(() -> HuntInputFixtures.role(f.monster.player, "creeper"))
