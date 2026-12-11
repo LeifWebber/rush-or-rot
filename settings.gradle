@@ -6,6 +6,6 @@ pluginManagement {
     }
 }
 
-rootProject.name = 'hardrush'
+rootProject.name = 'rush-or-rot'
 include 'core', 'persistence', 'platforms:mc263'
 

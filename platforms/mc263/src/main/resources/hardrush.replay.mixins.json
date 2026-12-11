@@ -1,8 +1,0 @@
-{
-  "required": false,
-  "package": "dev.hardrush.replay.mixin",
-  "plugin": "dev.hardrush.replay.ReplayMixinPlugin",
-  "compatibilityLevel": "JAVA_25",
-  "mixins": ["EntityNameDataAccessor", "FlashbackChunkedWriterAccessor", "FlashbackMarkerMergeMixin", "FlashbackWriterMixin", "ReplayPlayerRecorderMixin", "ReplayRecorderMixin"],
-  "injectors": { "defaultRequire": 1 }
-}

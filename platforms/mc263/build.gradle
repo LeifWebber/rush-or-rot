@@ -4,8 +4,8 @@ plugins {
     id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
-base { archivesName = 'hardrush' }
-version = "${rootProject.hardrush_version}+mc${minecraft_version}"
+base { archivesName = 'rush-or-rot' }
+version = "${rootProject.rush_or_rot_version}+mc${minecraft_version}"
 
 repositories {
     maven { url = 'https://maven.nucleoid.xyz/' }
@@ -29,7 +29,7 @@ dependencies {
     implementation project(':persistence')
     include project(':persistence')
     include 'org.xerial:sqlite-jdbc:3.53.4.0'
-    // The optional ServerReplay compatibility layer (dev.hardrush.replay) compiles against Arcade Replay but never ships
+    // The optional ServerReplay compatibility layer (dev.rushorrot.replay) compiles against Arcade Replay but never ships
     // or runs it: the server owner installs ServerReplay. Keep this version equal to the arcade-replay nested in the
     // ServerReplay of gradle/test-server-mods.lock.json (ServerReplay 3.6.0+26.3 carries arcade-replay 0.14.0-beta.22+26.3)
     // and to ReplayMixinPlugin.VERIFIED_ARCADE_REPLAY. 26.3 is unobfuscated, so no mod remapping is involved.
@@ -57,7 +57,7 @@ sourceSets {
 }
 
 tasks.register('debugToolsJar', Jar) {
-    archiveBaseName = 'hardrush-debug-tools'
+    archiveBaseName = 'rush-or-rot-debug-tools'
     from sourceSets.debugTools.output
     from sourceSets.development.output
 }
@@ -89,7 +89,7 @@ tasks.named('runServer') { standardInput = System.in }
 fabricApi {
     configureTests {
         createSourceSet = true
-        modId = 'hardrush-gametest'
+        modId = 'rush_or_rot_gametest'
         enableGameTests = true
         enableClientGameTests = true
         // runGameTest copies the user's existing acceptance (checkAcceptedEula); never accept it here.
@@ -113,10 +113,10 @@ apply from: rootProject.file('gradle/locked-mods.gradle')
 // A normal, headless dedicated server with the test mod loaded. It deliberately
 // does not inherit gameTest's runner properties: restart evidence needs real JVM exits.
 def restartPhases = ['PREPARING', 'WAITING', 'COUNTDOWN', 'RUNNING', 'RESCUE', 'SETTLING', 'CELEBRATING', 'ROTATING']
-def restartPhase = providers.gradleProperty('hardrushRestartPhase').orElse('WAITING').get()
-def restartOperation = providers.gradleProperty('hardrushRestartOperation').orElse('write').get()
+def restartPhase = providers.gradleProperty('rorRestartPhase').orElse('WAITING').get()
+def restartOperation = providers.gradleProperty('rorRestartOperation').orElse('write').get()
 def restartBase = rootProject.file('.local/server-restart').toPath().toAbsolutePath().normalize()
-def restartDirectory = rootProject.file(providers.gradleProperty('hardrushRestartDirectory')
+def restartDirectory = rootProject.file(providers.gradleProperty('rorRestartDirectory')
         .orElse('.local/server-restart/launch-template').get()).toPath().toAbsolutePath().normalize()
 if (!restartPhases.contains(restartPhase) || !['write', 'recover'].contains(restartOperation)) {
     throw new GradleException('Invalid restart phase or operation')
@@ -132,11 +132,11 @@ loom {
             runDir restartDirectory.toString()
             ideConfigGenerated false
             vmArg '--enable-native-access=ALL-UNNAMED'
-            vmArg '-Dhardrush.competition.enabled=true'
-            vmArg '-Dhardrush.round.initialMode=normal'
-            vmArg "-Dhardrush.test.restart.phase=${restartPhase}"
-            vmArg "-Dhardrush.test.restart.operation=${restartOperation}"
-            vmArg "-Dhardrush.test.restart.directory=${restartDirectory}"
+            vmArg '-Dror.competition.enabled=true'
+            vmArg '-Dror.round.initialMode=normal'
+            vmArg "-Dror.test.restart.phase=${restartPhase}"
+            vmArg "-Dror.test.restart.operation=${restartOperation}"
+            vmArg "-Dror.test.restart.directory=${restartDirectory}"
         }
     }
 }
@@ -161,7 +161,7 @@ tasks.register('writeRestartLaunchSpec') {
     doLast {
         def launch = launchTask.get()
         def run = loom.runs.named('restartServer').get()
-        def target = rootProject.file(providers.gradleProperty('hardrushRestartLaunchSpec')
+        def target = rootProject.file(providers.gradleProperty('rorRestartLaunchSpec')
                 .orElse('platforms/mc263/build/restart-launch.json').get())
         def programArgs = new ArrayList(launch.args ?: [])
         launch.argumentProviders.each { programArgs.addAll(it.asArguments().toList()) }
@@ -180,20 +180,20 @@ tasks.register('writeRestartLaunchSpec') {
 
 loom.runs.named('clientGameTest') {
     programArgs '--username', 'HRDebug', '--offlineDeveloperMode'
-    vmArg "-Dhardrush.root=${rootProject.projectDir}"
+    vmArg "-Dror.root=${rootProject.projectDir}"
 }
 
-// Dedicated GameTest suites, in one table. Each owns its JVM: -Phardrush<Name>=true on runGameTest selects one, and
+// Dedicated GameTest suites, in one table. Each owns its JVM: -Pror<Name>=true on runGameTest selects one, and
 // scripts/gametest.py starts several side by side from writeGameTestLaunchSpec. A new suite is one row here.
-//   competition  runs on the production competition runtime (the switch then implies -PhardrushCompetition=true);
+//   competition  runs on the production competition runtime (the switch then implies -ProrCompetition=true);
 //                the other suites refuse it
-//   mode         -Dhardrush.round.initialMode of that runtime
-//   filter       the suite's tests; -PhardrushGameTestFilter narrows them
+//   mode         -Dror.round.initialMode of that runtime
+//   filter       the suite's tests; -ProrGameTestFilter narrows them
 //   storage      a fresh directory below .local/<storage>/ for every launch; without it, the baseline's
 //   flag: false  plain fixtures that the baseline runs too, so the switch is only a name for their filter; every
-//                other suite's tests stay inert without -Dhardrush.test.<name>=true
-//   faults       -Phardrush<Name>Fault scenarios, the default first
-//   mods         names of mods in gradle/test-server-mods.lock.json loaded beside HardRush (-Dfabric.addMods); every
+//                other suite's tests stay inert without -Dror.test.<name>=true
+//   faults       -Pror<Name>Fault scenarios, the default first
+//   mods         names of mods in gradle/test-server-mods.lock.json loaded beside Rush or Rot (-Dfabric.addMods); every
 //                other suite and the baseline run without them
 def gameTestSuites = [
     // The production round lifecycle alone: other GameTests intentionally mutate the shared lobby.
@@ -280,39 +280,39 @@ def gameTestSuites = [
                         mods: ['ServerReplay', 'fabric-language-kotlin']],
 ]
 def baselineStorage = 'baseline-check'
-def gameTestFilterArg = '-Dfabric-api.gametest.filter=hardrush-gametest:'
-def competitionVmArgs = ['-Dhardrush.competition.enabled=true', '--enable-native-access=ALL-UNNAMED']
-def suiteSwitch = { String name -> "hardrush${name.capitalize()}".toString() }
+def gameTestFilterArg = '-Dfabric-api.gametest.filter=rush_or_rot_gametest:'
+def competitionVmArgs = ['-Dror.competition.enabled=true', '--enable-native-access=ALL-UNNAMED']
+def suiteSwitch = { String name -> "ror${name.capitalize()}".toString() }
 // A suite's own JVM arguments, apart from the competition runtime's and the test filter.
 def suiteVmArgs = { String name, String fault ->
     def suite = gameTestSuites[name]
     def args = []
-    if (suite.flag != false) args << "-Dhardrush.test.${name}=true".toString()
+    if (suite.flag != false) args << "-Dror.test.${name}=true".toString()
     if (suite.faults) {
         if (fault != null && !suite.faults.contains(fault))
             throw new GradleException("Unknown -P${suiteSwitch(name)}Fault scenario '${fault}'; expected one of ${suite.faults.join(', ')}")
-        args << "-Dhardrush.test.${name}Fault=${fault ?: suite.faults[0]}".toString()
+        args << "-Dror.test.${name}Fault=${fault ?: suite.faults[0]}".toString()
     }
-    if (suite.mode) args << "-Dhardrush.round.initialMode=${suite.mode}".toString()
+    if (suite.mode) args << "-Dror.round.initialMode=${suite.mode}".toString()
     if (suite.mods) args << "-Dfabric.addMods=${suite.mods.collect { lockedModJar(it).absolutePath }.join(File.pathSeparator)}".toString()
     args
 }
 
-def competitionRequested = providers.gradleProperty('hardrushCompetition').orNull == 'true'
+def competitionRequested = providers.gradleProperty('rorCompetition').orNull == 'true'
 def requestedSuites = gameTestSuites.keySet().findAll { providers.gradleProperty(suiteSwitch(it)).orNull == 'true' }
 if (requestedSuites.size() > 1)
     throw new GradleException("Every GameTest suite owns its JVM; choose one of ${requestedSuites.collect { '-P' + suiteSwitch(it) }.join(', ')}")
 def selectedSuite = requestedSuites.find()
 if (selectedSuite != null && competitionRequested && !gameTestSuites[selectedSuite].competition)
-    throw new GradleException("-P${suiteSwitch(selectedSuite)} runs without -PhardrushCompetition=true")
+    throw new GradleException("-P${suiteSwitch(selectedSuite)} runs without -ProrCompetition=true")
 
 // Explicit opt-in for the server-only competition runtime; never enables a graphical test client.
 ['server', 'debugServer', 'gameTest'].each { name ->
     loom.runs.named(name) {
         if (competitionRequested || (name == 'gameTest' && selectedSuite != null && gameTestSuites[selectedSuite].competition)) {
             competitionVmArgs.each { vmArg it }
-            if (providers.gradleProperty('hardrushInitialMode').isPresent()) {
-                vmArg "-Dhardrush.round.initialMode=${providers.gradleProperty('hardrushInitialMode').get()}"
+            if (providers.gradleProperty('rorInitialMode').isPresent()) {
+                vmArg "-Dror.round.initialMode=${providers.gradleProperty('rorInitialMode').get()}"
             }
         }
     }
@@ -332,7 +332,7 @@ tasks.register('checkAcceptedEula') {
 }
 
 // Every headless regression uses a new directory; never touch a daily instance. Without a suite switch this is the
-// baseline: every fixture that needs no dedicated runtime, or those matching -PhardrushGameTestFilter=monster_*.
+// baseline: every fixture that needs no dedicated runtime, or those matching -ProrGameTestFilter=monster_*.
 loom.runs.named('gameTest') {
     def suite = selectedSuite == null ? null : gameTestSuites[selectedSuite]
     runDir rootProject.file(".local/${suite?.storage ?: baselineStorage}/${UUID.randomUUID()}").absolutePath
@@ -342,7 +342,7 @@ loom.runs.named('gameTest') {
     if (suite != null) {
         suiteVmArgs(selectedSuite, providers.gradleProperty("${suiteSwitch(selectedSuite)}Fault").orNull).each { vmArg it }
     }
-    def filter = providers.gradleProperty('hardrushGameTestFilter').orNull ?: suite?.filter
+    def filter = providers.gradleProperty('rorGameTestFilter').orNull ?: suite?.filter
     if (filter != null) vmArg "${gameTestFilterArg}${filter}"
 }
 tasks.named('runGameTest') {
@@ -358,15 +358,15 @@ tasks.named('runGameTest') {
 
 // Headless lobby pack build (docs/plan/建筑清单与大厅包构建.md 2), started by scripts/lobby-pack.py with the source
 // directory's absolute path. It needs no competition runtime and owns its JVM; without the property its test does nothing.
-def lobbyPack = providers.gradleProperty('hardrushLobbyPack').orNull
+def lobbyPack = providers.gradleProperty('rorLobbyPack').orNull
 loom.runs.named('gameTest') {
     if (lobbyPack != null) {
-        if (selectedSuite != null || competitionRequested || providers.gradleProperty('hardrushGameTestFilter').isPresent())
-            throw new GradleException('The lobby pack build runs alone, without -PhardrushCompetition=true or any other suite')
+        if (selectedSuite != null || competitionRequested || providers.gradleProperty('rorGameTestFilter').isPresent())
+            throw new GradleException('The lobby pack build runs alone, without -ProrCompetition=true or any other suite')
         def source = new File(lobbyPack)
         if (!source.isAbsolute() || !source.isDirectory())
-            throw new GradleException("-PhardrushLobbyPack must be the absolute path of a lobby pack source directory: ${lobbyPack}")
-        vmArg "-Dhardrush.test.lobbyPack=${source.toPath().normalize()}"
+            throw new GradleException("-ProrLobbyPack must be the absolute path of a lobby pack source directory: ${lobbyPack}")
+        vmArg "-Dror.test.lobbyPack=${source.toPath().normalize()}"
         vmArg "${gameTestFilterArg}lobby_pack_build_game_test*"
         runDir rootProject.file(".local/lobby-pack/${UUID.randomUUID()}").absolutePath
     }
@@ -384,7 +384,7 @@ tasks.register('writeGameTestLaunchSpec') {
     // has chosen a suite with mods, so the baseline and --list never need them (nor the network).
     doLast {
         if (selectedSuite != null || competitionRequested || lobbyPack != null
-                || ['hardrushGameTestFilter', 'hardrushInitialMode'].any { providers.gradleProperty(it).isPresent() })
+                || ['rorGameTestFilter', 'rorInitialMode'].any { providers.gradleProperty(it).isPresent() })
             throw new GradleException('writeGameTestLaunchSpec describes every suite itself; run it without suite switches')
         def launch = launchTask.get()
         def programArgs = new ArrayList(launch.args ?: [])
@@ -468,7 +468,7 @@ configurations { demoFabricApi { transitive = false } }
 dependencies { demoFabricApi "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}" }
 tasks.register('stageDemoMods', Sync) {
     group = 'distribution'
-    description = 'Stage the production HardRush and Fabric API JARs for an isolated 26.3 demo.'
+    description = 'Stage the production Rush or Rot and Fabric API JARs for an isolated 26.3 demo.'
     dependsOn tasks.named('jar')
     from tasks.named('jar').flatMap { it.archiveFile }
     from configurations.demoFabricApi

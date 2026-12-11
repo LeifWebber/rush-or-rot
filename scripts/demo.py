@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run an isolated, production-JAR-only HardRush 26.3 local demo."""
+"""Build and run an isolated, production-JAR-only Rush or Rot 26.3 local demo."""
 
 from pathlib import Path
 import argparse
@@ -23,9 +23,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / '.local/demo'
 LOCK = json.loads((ROOT / 'scripts/demo.lock.json').read_text())
-FORBIDDEN = ('mcpfabric', 'spark', 'hardrush-gametest', 'hardrush-debug-tools',
-             'dev/hardrush/gametest/', 'dev/hardrush/debug/',
-             'dev/hardrush/development/')
+FORBIDDEN = ('mcpfabric', 'spark', 'rush_or_rot_gametest', 'rush_or_rot_debug_tools', 'rush-or-rot-debug-tools',
+             'dev/rushorrot/gametest/', 'dev/rushorrot/debug/',
+             'dev/rushorrot/development/')
 FORBIDDEN_CLASS_MARKERS = (b'runUnmanagedFixture', b'UNMANAGED_FIXTURE_DEPTH', b'temporaryConfiguration')
 
 # Reuse the independently checked snapshot prefix parser; it never starts a fixture.
@@ -44,17 +44,17 @@ def digest(path):
 
 
 def java():
-    home = os.environ.get('HARDRUSH_JAVA_HOME') or os.environ.get('JAVA_HOME')
+    home = os.environ.get('ROR_JAVA_HOME') or os.environ.get('JAVA_HOME')
     configured = ROOT / '.local/toolchains/java-home.txt'
     if not home and configured.is_file():
         home = configured.read_text().strip()
     executable = str(Path(home) / 'bin/java') if home else shutil.which('java')
     if not executable:
-        raise RuntimeError('需要 Java 25；请设置 HARDRUSH_JAVA_HOME。')
+        raise RuntimeError('需要 Java 25；请设置 ROR_JAVA_HOME。')
     version = subprocess.run([executable, '-version'], capture_output=True, text=True, check=True)
     match = re.search(r'version "(\d+)', version.stderr + version.stdout)
     if not match or int(match[1]) != 25:
-        raise RuntimeError('此 Demo 已验证 Java 25；请设置 HARDRUSH_JAVA_HOME 指向 Java 25。')
+        raise RuntimeError('此 Demo 已验证 Java 25；请设置 ROR_JAVA_HOME 指向 Java 25。')
     return executable
 
 
@@ -101,8 +101,8 @@ def build():
     staged = ROOT / 'platforms/mc263/build/demo-mods'
     mods = sorted(staged.glob('*.jar'))
     metadata = {path: audit_jar(path.read_bytes(), path.name) for path in mods}
-    if sorted(item['id'] for item in metadata.values()) != ['fabric-api', 'hardrush']:
-        raise RuntimeError('Demo 必须恰好包含 HardRush 和 Fabric API 两个顶层模组。')
+    if sorted(item['id'] for item in metadata.values()) != ['fabric-api', 'rush_or_rot']:
+        raise RuntimeError('Demo 必须恰好包含 Rush or Rot 和 Fabric API 两个顶层模组。')
     properties = dict(line.split('=', 1) for line in (ROOT / 'gradle.properties').read_text().splitlines() if '=' in line)
     if properties['minecraft_version'] != LOCK['minecraft'] or properties['loader_version'] != LOCK['loader']:
         raise RuntimeError('Gradle 版本已变更，请先更新并核验 Demo 锁文件。')
@@ -155,12 +155,12 @@ def prepare(bundle, mode, port, bind='127.0.0.1'):
             eula = contents
     (run / 'eula.txt').write_text(eula)
     (run / 'server.properties').write_text('\n'.join((
-        '# HardRush demo: authenticated vanilla clients; loopback by default.',
+        '# Rush or Rot demo: authenticated vanilla clients; loopback by default.',
         f'server-ip={bind}', f'server-port={port}', 'online-mode=true',
         'enable-rcon=false', 'enable-query=false', 'white-list=false',
         'level-name=world', 'level-seed=12345', 'gamemode=survival', 'difficulty=hard',
         'max-players=20', 'spawn-protection=0', 'view-distance=6', 'simulation-distance=4',
-        'pause-when-empty-seconds=0', 'motd=HardRush 26.3 local MVP demo', '',
+        'pause-when-empty-seconds=0', 'motd=Rush or Rot 26.3 local MVP demo', '',
     )))
     write_json(run / 'demo.json', dict(schema=1, bundle=bundle.name, initialMode=mode, port=port, bind=bind))
     print(f'Demo 实例：{run}\n启动：python3 scripts/demo.py run {run.name}\n监听：{bind}:{port}', flush=True)
@@ -199,7 +199,7 @@ def launch_command(run):
     if 'eula=true' not in [line.strip() for line in (run / 'eula.txt').read_text().splitlines()]:
         raise RuntimeError(f'请阅读 EULA 并在 {run / "eula.txt"} 中自行确认。')
     return [java(), '-Xms512M', '-Xmx2G', '--enable-native-access=ALL-UNNAMED',
-            '-Dhardrush.competition.enabled=true', '-Dhardrush.round.initialMode=' + config['initialMode'],
+            '-Dror.competition.enabled=true', '-Dror.round.initialMode=' + config['initialMode'],
             '-jar', 'fabric-server.jar', 'nogui']
 
 
@@ -223,7 +223,7 @@ def smoke_session(run, attempt, timeout):
                     result['statusLine'] = next(line for line in reversed(contents.splitlines()) if '阶段 WAITING' in line)
                     break
                 if 'Done (' in contents and time.monotonic() >= next_query:
-                    process.stdin.write('hardrush status\n')
+                    process.stdin.write('ror status\n')
                     process.stdin.flush()
                     next_query = time.monotonic() + 2
                 time.sleep(0.2)
@@ -237,7 +237,7 @@ def smoke_session(run, attempt, timeout):
             contents = log.read_text(errors='replace')
             if re.search(r'\bERROR\b|Failed to save|Could not save|Exception closing', contents):
                 raise RuntimeError('服务端日志存在错误，保留现场待检查。')
-            database = run / 'world/hardrush/rounds.sqlite'
+            database = run / 'world/rush_or_rot/rounds.sqlite'
             with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) as connection:
                 if connection.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
                     raise RuntimeError('SQLite 完整性检查失败。')

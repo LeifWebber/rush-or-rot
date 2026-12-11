@@ -1,7 +1,0 @@
-{
-  "required": true,
-  "package": "dev.hardrush.combat.mixin",
-  "compatibilityLevel": "JAVA_25",
-  "mixins": ["CombatEntityMixin", "CombatProjectileMixin", "CombatPlayerAttackMixin", "CombatPiercingMixin", "CombatKineticMixin", "CombatArrowImpactMixin", "CombatPickupMixin", "CombatTntMixin", "CombatBedMixin", "CombatAnchorMixin", "CombatTntBlockMixin", "CombatExplosionMixin", "CombatCrystalMixin", "CombatLivingMixin", "CombatPlayerHurtMixin", "CombatDragonMixin"],
-  "injectors": { "defaultRequire": 1 }
-}

@@ -1,5 +1,5 @@
 @echo off
-rem Build HardRush from source and start a reusable Fabric test server in test-server\<instance>.
+rem Build Rush or Rot from source and start a reusable Fabric test server in test-server\<instance>.
 rem Windows counterpart of test-server.sh; options are identical (see --help).
 setlocal EnableExtensions EnableDelayedExpansion
 rem This file and the server console are UTF-8.

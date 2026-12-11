@@ -6,5 +6,5 @@ pluginManagement {
     }
 }
 
-rootProject.name = 'hardrush-dependency-probes'
+rootProject.name = 'rush-or-rot-dependency-probes'
 include 'mc2612', 'mc262', 'mc263'

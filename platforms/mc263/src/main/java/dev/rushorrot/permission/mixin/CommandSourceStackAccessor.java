@@ -1,0 +1,12 @@
+package dev.rushorrot.permission.mixin;
+
+import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.gen.Accessor;
+
+/** Who really sent a command: {@code execute as} swaps the entity but keeps this, so a command block stays a block. */
+@Mixin(CommandSourceStack.class)
+public interface CommandSourceStackAccessor {
+    @Accessor("source") CommandSource ror$source();
+}

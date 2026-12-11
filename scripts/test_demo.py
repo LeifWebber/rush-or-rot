@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-spec = importlib.util.spec_from_file_location('hardrush_demo', Path(__file__).with_name('demo.py'))
+spec = importlib.util.spec_from_file_location('ror_demo', Path(__file__).with_name('demo.py'))
 demo = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(demo)
 
@@ -38,7 +38,7 @@ class DemoTests(unittest.TestCase):
         self.bundle = self.base / 'bundles' / 'c7d185e0-678c-40f5-a356-321b81e1291f'
         (self.bundle / 'mods').mkdir(parents=True)
         (self.bundle / 'fabric-server.jar').write_bytes(b'launcher')
-        (self.bundle / 'mods/hardrush.jar').write_bytes(mod_jar('hardrush'))
+        (self.bundle / 'mods/rush-or-rot.jar').write_bytes(mod_jar('rush_or_rot'))
         demo.write_json(self.bundle / 'manifest.json', dict(schema=1, files={
             str(path.relative_to(self.bundle)): demo.digest(path)
             for path in self.bundle.rglob('*') if path.is_file()}))
@@ -52,21 +52,21 @@ class DemoTests(unittest.TestCase):
         source.write_text('eula=true\n')
 
     def test_nested_development_mod_is_rejected(self):
-        bad = mod_jar('hardrush', {'META-INF/jars/innocent.jar':
-                      mod_jar('extra', {'dev/hardrush/gametest/Fixture.class': b'test'})})
+        bad = mod_jar('rush_or_rot', {'META-INF/jars/innocent.jar':
+                      mod_jar('extra', {'dev/rushorrot/gametest/Fixture.class': b'test'})})
         with self.assertRaisesRegex(RuntimeError, '开发工具'):
-            demo.audit_jar(bad, 'hardrush.jar')
+            demo.audit_jar(bad, 'rush-or-rot.jar')
 
     def test_operator_development_code_is_rejected_even_without_a_development_mod_id(self):
-        for path in ('dev/hardrush/development/HardRushDevelopment.class', 'dev/hardrush/development/world/DevelopmentWorlds.class',
-                     'dev/hardrush/development/world/DevelopmentWorldManifest.class', 'dev/hardrush/development/world/DevelopmentRuntimeLevel.class'):
+        for path in ('dev/rushorrot/development/RushOrRotDevelopment.class', 'dev/rushorrot/development/world/DevelopmentWorlds.class',
+                     'dev/rushorrot/development/world/DevelopmentWorldManifest.class', 'dev/rushorrot/development/world/DevelopmentRuntimeLevel.class'):
             with self.subTest(path=path), self.assertRaisesRegex(RuntimeError, '开发工具'):
-                demo.audit_jar(mod_jar('hardrush', {path: b'development'}), 'hardrush.jar')
+                demo.audit_jar(mod_jar('rush_or_rot', {path: b'development'}), 'rush-or-rot.jar')
 
     def test_nested_class_cannot_retain_mock_login_or_temporary_binding_entrypoints(self):
         for marker in demo.FORBIDDEN_CLASS_MARKERS:
             with self.subTest(marker=marker), self.assertRaisesRegex(RuntimeError, '测试辅助入口'):
-                demo.audit_jar(mod_jar('hardrush', {'innocent/Runtime.class': marker}), 'hardrush.jar')
+                demo.audit_jar(mod_jar('rush_or_rot', {'innocent/Runtime.class': marker}), 'rush-or-rot.jar')
 
     def test_official_api_gametest_module_is_allowed(self):
         # Fabric API includes its own gametest API, unlike our test-only fixture mod.
@@ -75,9 +75,9 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(demo.audit_jar(data, 'fabric-api.jar')['id'], 'fabric-api')
 
     def test_nested_development_mod_cannot_hide_behind_filename(self):
-        data = mod_jar('hardrush', {'META-INF/jars/extra.jar': mod_jar('mcpfabric')})
+        data = mod_jar('rush_or_rot', {'META-INF/jars/extra.jar': mod_jar('mcpfabric')})
         with self.assertRaisesRegex(RuntimeError, '开发工具元数据'):
-            demo.audit_jar(data, 'hardrush.jar')
+            demo.audit_jar(data, 'rush-or-rot.jar')
 
     def test_preparing_twice_never_reuses_world(self):
         first = self.prepare()
@@ -99,15 +99,15 @@ class DemoTests(unittest.TestCase):
         self.accept_existing_eula()
         run = self.prepare()
         command = demo.launch_command(run)
-        self.assertIn('-Dhardrush.competition.enabled=true', command)
-        self.assertIn('-Dhardrush.round.initialMode=hardcore', command)
+        self.assertIn('-Dror.competition.enabled=true', command)
+        self.assertIn('-Dror.round.initialMode=hardcore', command)
         self.assertEqual(command[-3:], ['-jar', 'fabric-server.jar', 'nogui'])
         self.assertEqual(demo.instance(run.name), run)
 
     def test_changed_runtime_jar_is_rejected(self):
         self.accept_existing_eula()
         run = self.prepare()
-        (run / 'mods/hardrush.jar').write_bytes(b'changed')
+        (run / 'mods/rush-or-rot.jar').write_bytes(b'changed')
         with self.assertRaisesRegex(RuntimeError, '不一致'):
             demo.launch_command(run)
 
@@ -145,7 +145,7 @@ class DemoTests(unittest.TestCase):
         self.accept_existing_eula()
         run = demo.prepare(self.bundle, 'normal', 25588, '0.0.0.0')
         command = demo.launch_command(run)
-        self.assertIn('-Dhardrush.round.initialMode=normal', command)
+        self.assertIn('-Dror.round.initialMode=normal', command)
         self.assertIn('online-mode=true', (run / 'server.properties').read_text())
 
 

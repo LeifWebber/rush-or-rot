@@ -29,7 +29,7 @@ BASE = RESTART.ROOT / '.local/server-crash'
 def retained(directory):
     world = directory / 'world'
     result = {}
-    for relative in ('hardrush/round-worlds', 'hardrush/profiles', 'dimensions/hardrush'):
+    for relative in ('rush_or_rot/round-worlds', 'rush_or_rot/profiles', 'dimensions/rush_or_rot'):
         candidate = world / relative
         for ancestor in (candidate, *candidate.parents):
             if ancestor.is_symlink():
@@ -41,7 +41,7 @@ def retained(directory):
             # timestamps, POI and status signs are mutable; it is NOT an old round-owned world.
             # Both native recovery fixtures separately require placedTiles()==0 and the saved
             # lapis terrain sentinel. All round worlds and profile bytes remain exact below.
-            lobby = path.relative_to(world / 'dimensions/hardrush').parts[:1] if path.is_relative_to(world / 'dimensions/hardrush') else ()
+            lobby = path.relative_to(world / 'dimensions/rush_or_rot').parts[:1] if path.is_relative_to(world / 'dimensions/rush_or_rot') else ()
             if lobby and re.fullmatch(r'lobby_[1-9][0-9]*', lobby[0]):
                 continue
             if path.is_file():
@@ -53,21 +53,21 @@ def retained(directory):
                         raise RuntimeError(f'Corrupt profile journal envelope: {path}')
                 result[str(path.relative_to(world))] = RESTART.sha256(path)
     # Written once per install: an unchanged digest proves recovery reopened the lobby instead of reinstalling it.
-    current = world / 'hardrush/lobby/current.json'
+    current = world / 'rush_or_rot/lobby/current.json'
     try:
         complete = not current.is_symlink() and current.is_file() and json.loads(current.read_text())['state'] == 'COMPLETE'
     except (ValueError, KeyError, TypeError):
         complete = False
     if not complete:
         raise RuntimeError('Shared lobby must retain its complete install record')
-    result['hardrush/lobby/current.json'] = RESTART.sha256(current)
+    result['rush_or_rot/lobby/current.json'] = RESTART.sha256(current)
     if not any(name.endswith('.mca') for name in result) or not any(name.endswith('.bin') for name in result):
         raise RuntimeError('Missing real native region files or durable player journal')
     return result
 
 
 def database_evidence(directory, marker):
-    database = directory / 'world/hardrush/rounds.sqlite'
+    database = directory / 'world/rush_or_rot/rounds.sqlite'
     with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) as connection:
         integrity = connection.execute('PRAGMA integrity_check').fetchall()
         if integrity != [('ok',)] or connection.execute('PRAGMA foreign_key_check').fetchall():
@@ -98,7 +98,7 @@ def database_evidence(directory, marker):
 def profile_evidence(directory, marker, header):
     player = str(uuid.UUID(marker['playerId']))
     root = directory / 'world'
-    journal = root / 'hardrush/profiles' / player
+    journal = root / 'rush_or_rot/profiles' / player
 
     def payload(path):
         if path.is_symlink() or not path.is_file() or not 36 < path.stat().st_size <= 16 * 1024 * 1024 + 36:
@@ -115,7 +115,7 @@ def profile_evidence(directory, marker, header):
     expected_phase = {'PREPARED': 0, 'SUSPENDED': 0, 'APPLIED': 1, 'VERIFIED': 2}[marker['boundary']]
     if format_version != 1 or str(uuid.UUID(bytes=round_bytes)) != header['roundId'] or sequence != header['sequence'] or phase != expected_phase:
         raise RuntimeError('Profile journal did not stop at the requested write boundary')
-    archived = journal / 'archives/pre-hardrush.bin'
+    archived = journal / 'archives/pre-ror.bin'
     payload(archived)
     target = journal / f"suspended-{header['roundId']}.bin"
     if marker['boundary'] == 'PREPARED':
@@ -152,7 +152,7 @@ def profile_barrier(spec, directory, process, boundary, timeout):
 def profile_marker(directory, pid, boundary):
     hit = json.loads((directory / 'profile-hit.json').read_text())
     if any(hit.get(k) != v for k, v in (('pid', pid), ('boundary', boundary), ('scenario', 'PROFILE'),
-            ('status', 'KILL_READY'), ('operation', 'write'), ('suspendPolicy', 'ALL'), ('thread', 'hardrush-profiles'))):
+            ('status', 'KILL_READY'), ('operation', 'write'), ('suspendPolicy', 'ALL'), ('thread', 'ror-profiles'))):
         raise RuntimeError('Wrong or stale profile debugger hit')
     marker = json.loads((directory / 'profile-baseline.json').read_text())
     if marker.get('pid') != pid or marker.get('boundary') != boundary or marker.get('scenario') != 'PROFILE':
@@ -165,21 +165,21 @@ def profile_marker(directory, pid, boundary):
 
 def launch(spec, directory, scenario, boundary, operation, attempt, timeout):
     label = {'write': 'write', 'void': 'void'}.get(operation, f'recover-{attempt}')
-    properties = ('-Dhardrush.test.restart.', '-Dhardrush.round.initialMode=', '-Dhardrush.storage.fullCheckpointIntervalSeconds=', '-Dhardrush.test.crash.', '-Dhardrush.test.profileCrash.', '-agentlib:jdwp=',
-                  '-Dhardrush.recovery.autoVoid=')
+    properties = ('-Dror.test.restart.', '-Dror.round.initialMode=', '-Dror.storage.fullCheckpointIntervalSeconds=', '-Dror.test.crash.', '-Dror.test.profileCrash.', '-agentlib:jdwp=',
+                  '-Dror.recovery.autoVoid=')
     args = [arg for arg in spec['jvmArgs'] if not arg.startswith(properties)]
-    args += [f'-Dhardrush.test.restart.phase=RUNNING', f'-Dhardrush.test.restart.operation={operation}',
-             f'-Dhardrush.test.restart.directory={directory}', '-Dhardrush.round.initialMode=hardcore',
-             '-Dhardrush.storage.fullCheckpointIntervalSeconds=0']
+    args += [f'-Dror.test.restart.phase=RUNNING', f'-Dror.test.restart.operation={operation}',
+             f'-Dror.test.restart.directory={directory}', '-Dror.round.initialMode=hardcore',
+             '-Dror.storage.fullCheckpointIntervalSeconds=0']
     # The quarantine itself is under test until the last JVM, which runs the production default and voids the round.
     if operation != 'void':
-        args += ['-Dhardrush.recovery.autoVoid=false']
+        args += ['-Dror.recovery.autoVoid=false']
     if scenario == 'PROFILE':
-        args += [f'-Dhardrush.test.profileCrash.boundary={boundary}']
+        args += [f'-Dror.test.profileCrash.boundary={boundary}']
         if operation == 'write':
             args += ['-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:0']
     else:
-        args += [f'-Dhardrush.test.crash.scenario={scenario}', f'-Dhardrush.test.crash.boundary={boundary}']
+        args += [f'-Dror.test.crash.scenario={scenario}', f'-Dror.test.crash.boundary={boundary}']
     command = [spec['java'], *args, '-cp', os.pathsep.join(spec['classpath']), spec['mainClass'], *spec['programArgs']]
     env = dict(os.environ, **{key: str(value) for key, value in spec.get('environment', {}).items()})
     evidence = {'status': 'RUNNING', 'operation': operation, 'scenario': scenario, 'boundary': boundary,
@@ -274,8 +274,8 @@ def main():
         spec = RESTART.build_launch(run, args.timeout)
         sources = [Path(__file__).resolve(), Path(__file__).with_name('server-restart.py').resolve(),
                    Path(__file__).with_name('ProfileCrashBarrier.java').resolve(),
-                   *sorted((RESTART.ROOT / 'platforms/mc263/src/gametest/java/dev/hardrush/gametest').glob('*Regression.java'))]
-        classes = sorted((RESTART.ROOT / 'platforms/mc263/build/classes/java/gametest/dev/hardrush/gametest').glob('*Regression*.class'))
+                   *sorted((RESTART.ROOT / 'platforms/mc263/src/gametest/java/dev/rushorrot/gametest').glob('*Regression.java'))]
+        classes = sorted((RESTART.ROOT / 'platforms/mc263/build/classes/java/gametest/dev/rushorrot/gametest').glob('*Regression*.class'))
         RESTART.write_json(run / 'launch-fingerprints.json', {str(p.relative_to(RESTART.ROOT)): RESTART.sha256(p) for p in (*sources, *classes)})
         for scenario in dict.fromkeys(args.scenario or SCENARIOS):
             supported = PROFILE_BOUNDARIES if scenario == 'PROFILE' else BOUNDARIES

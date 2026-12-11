@@ -2,7 +2,7 @@
 // Entry points are test-server.sh / test-server.cmd; they translate --options into
 // -PtestServer* properties, run prepareTestServer, then start the generated launcher.
 //
-// Besides HardRush and Fabric API, every instance carries the server-side replay recorder pinned in
+// Besides Rush or Rot and Fabric API, every instance carries the server-side replay recorder pinned in
 // gradle/test-server-mods.lock.json (ServerReplay, Flashback format), so any session can become video footage
 // without the players installing anything. Its defaults live in gradle/test-server-config/, a mirror of the
 // instance's config/ that is copied in only where a file is missing: an instance keeps its own edits. The pinned mods are
@@ -22,7 +22,7 @@ interface TestServerFileOps { @javax.inject.Inject FileSystemOperations getFs() 
 def fs = objects.newInstance(TestServerFileOps).fs
 
 tasks.register('prepareTestServer') {
-    group = 'hardrush'
+    group = 'rush-or-rot'
     description = 'Build the mod and prepare a reusable dedicated test server in test-server/<instance>.'
     if (!noBuild) dependsOn tasks.named('stageDemoMods')
     dependsOn tasks.named('downloadLockedMods')
@@ -38,7 +38,7 @@ tasks.register('prepareTestServer') {
         def dir = new File(base, instanceName)
         def runtimeCache = new File(base, '.cache/runtime')
         // The JARs prepareTestServer installs into mods/; anything else there was dropped in by hand.
-        def ownJars = /(hardrush|fabric-api)-.*\.jar/
+        def ownJars = /(rush-or-rot|fabric-api)-.*\.jar/
         // Downloaded by the Fabric launcher on first start; immutable for one MC/loader pair.
         def runtimePaths = ['.fabric/server', 'libraries', 'versions']
         // Recorded footage is the session's output, not server state: even --reset all leaves it alone.
@@ -92,7 +92,7 @@ tasks.register('prepareTestServer') {
                     }
                     fs.delete { delete child }
                 }
-                logger.lifecycle("已重置实例（保留已下载的原版服务端、依赖库和录像${noBuild ? '，以及现有的 HardRush 与 Fabric API' : ''}）：${dir}")
+                logger.lifecycle("已重置实例（保留已下载的原版服务端、依赖库和录像${noBuild ? '，以及现有的 Rush or Rot 与 Fabric API' : ''}）：${dir}")
             } else if (reset == 'world') {
                 def world = worldDir().toFile()
                 fs.delete { delete world }
@@ -128,8 +128,8 @@ tasks.register('prepareTestServer') {
 
         def mods = new File(dir, 'mods')
         if (noBuild) {
-            if (!mods.listFiles()?.any { it.name.startsWith('hardrush-') }) {
-                throw new GradleException('实例里还没有 HardRush；第一次请不带 --no-build 运行。')
+            if (!mods.listFiles()?.any { it.name.startsWith('rush-or-rot-') }) {
+                throw new GradleException('实例里还没有 Rush or Rot；第一次请不带 --no-build 运行。')
             }
         } else {
             // Replace only our own JARs; anything else dropped into mods/ (spark etc.) stays.
@@ -185,7 +185,7 @@ tasks.register('prepareTestServer') {
 
         def java = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }.get().executablePath.asFile.absolutePath
         def args = ["-Xms512M", "-Xmx${memory}", '--enable-native-access=ALL-UNNAMED',
-                    "-Dhardrush.competition.enabled=${competition}", "-Dhardrush.round.initialMode=${mode}",
+                    "-Dror.competition.enabled=${competition}", "-Dror.round.initialMode=${mode}",
                     '-jar', 'fabric-server.jar', 'nogui'].join(' ')
         def startSh = new File(dir, 'start.sh')
         startSh.text = "#!/bin/sh\ncd \"\$(dirname \"\$0\")\" || exit 1\nexec \"${java}\" ${args} \"\$@\"\n"
@@ -202,7 +202,7 @@ tasks.register('prepareTestServer') {
 }
 
 // A workshop draft is two directories that only mean something together (WorkshopStorage): its metadata under
-// hardrush/workshop/<id> and its dimension under dimensions/hardrush/workshop_<id>. The import folder beside the drafts
+// rush_or_rot/workshop/<id> and its dimension under dimensions/rush_or_rot/workshop_<id>. The import folder beside the drafts
 // holds what the server owner dropped in by hand, so it goes along, and so does the workshop roster (permissions.json):
 // who may build is part of the same setup. --drop-drafts deletes all of them with the world.
 
@@ -212,8 +212,8 @@ tasks.register('prepareTestServer') {
  * Links are never followed: a link where the server expects a directory stops the reset instead of losing drafts.
  */
 static List<String> stashDrafts(Path instance, Path world, Path kept) {
-    def drafts = world.resolve('hardrush/workshop')
-    def dimensions = world.resolve('dimensions/hardrush')
+    def drafts = world.resolve('rush_or_rot/workshop')
+    def dimensions = world.resolve('dimensions/rush_or_rot')
     [drafts, dimensions].each { requireRealDirectories(instance, it) }
     def moves = [:]
     def labels = []
@@ -224,12 +224,12 @@ static List<String> stashDrafts(Path instance, Path world, Path kept) {
                 throw new GradleException("工坊草稿目录是符号链接，拒绝处理：${draftDir}（确认不要草稿可加 --drop-drafts）")
             }
             if (id == 'permissions.json') {
-                if (Files.isRegularFile(draftDir, LinkOption.NOFOLLOW_LINKS)) moves[draftDir] = kept.resolve('hardrush/workshop').resolve(id)
+                if (Files.isRegularFile(draftDir, LinkOption.NOFOLLOW_LINKS)) moves[draftDir] = kept.resolve('rush_or_rot/workshop').resolve(id)
                 return
             }
             if (id == 'import') {
                 if (Files.isDirectory(draftDir, LinkOption.NOFOLLOW_LINKS) && Files.list(draftDir).withCloseable { it.findAny().present }) {
-                    moves[draftDir] = kept.resolve('hardrush/workshop').resolve(id)
+                    moves[draftDir] = kept.resolve('rush_or_rot/workshop').resolve(id)
                 }
                 return
             }
@@ -250,8 +250,8 @@ static List<String> stashDrafts(Path instance, Path world, Path kept) {
                 // Damaged drafts are kept, as the server keeps them.
                 name = 'draft.json 无法读取'
             }
-            moves[draftDir] = kept.resolve('hardrush/workshop').resolve(id)
-            moves[dimension] = kept.resolve('dimensions/hardrush').resolve("workshop_${id}")
+            moves[draftDir] = kept.resolve('rush_or_rot/workshop').resolve(id)
+            moves[dimension] = kept.resolve('dimensions/rush_or_rot').resolve("workshop_${id}")
             labels << "${id}（${name}）".toString()
         }
     }
@@ -280,12 +280,12 @@ static List<String> restoreDrafts(Path kept, Path instance, Path world) {
     def moves = [:]
     try {
         if (Files.isSymbolicLink(kept) || !Files.isDirectory(kept)) fail('暂存位置不是普通目录')
-        ['hardrush/workshop', 'dimensions/hardrush'].each { relative ->
+        ['rush_or_rot/workshop', 'dimensions/rush_or_rot'].each { relative ->
             def from = kept.resolve(relative)
             if (!Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) return
             Files.list(from).withCloseable { it.toList() }.each { moves[it] = world.resolve(relative).resolve(it.fileName.toString()) }
         }
-        ['hardrush/workshop', 'dimensions/hardrush'].each { requireRealDirectories(instance, world.resolve(it)) }
+        ['rush_or_rot/workshop', 'dimensions/rush_or_rot'].each { requireRealDirectories(instance, world.resolve(it)) }
         def taken = moves.values().findAll { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
         if (taken) fail("目标已存在：${taken.join('、')}")
         moves.each { from, to ->
@@ -302,7 +302,7 @@ static List<String> restoreDrafts(Path kept, Path instance, Path world) {
     } catch (IOException e) {
         fail(e.toString(), e)
     }
-    def ids = moves.keySet().findAll { it.parent.endsWith('hardrush/workshop') }.collect { it.fileName.toString() }.sort()
+    def ids = moves.keySet().findAll { it.parent.endsWith('rush_or_rot/workshop') }.collect { it.fileName.toString() }.sort()
     def labels = ids - 'import' - 'permissions.json'
     if (ids.contains('import')) labels << '导入文件夹'
     if (ids.contains('permissions.json')) labels << '工坊名单'

@@ -3,7 +3,7 @@
 
     python3 lobby-packs/viking-fjord/generate.py
 
-写出 out/build.gmv1.json（上传到 genMC）和 build.hardrush.json（建筑清单，origin 由 scripts/genmc.py export 填）。
+写出 out/build.gmv1.json（上传到 genMC）和 build.ror.json（建筑清单，origin 由 scripts/genmc.py export 填）。
 只用标准库，随机种子固定，同样的生成器产出同样的文件。坐标 x 东、y 上、z 南。
 生成器内部的 z 从 ZMIN（-8）起算，写文件时整体加 8：报告里 `manifest` 坐标的 z 减 8 才是这里的 z。
 
@@ -1010,7 +1010,7 @@ def main():
     out.mkdir(exist_ok=True)
     gmv1 = runs(b)
     (out / "build.gmv1.json").write_text(json.dumps(gmv1, ensure_ascii=False, separators=(",", ":")))
-    manifest_path = HERE / "build.hardrush.json"
+    manifest_path = HERE / "build.ror.json"
     shift = lambda rows: [{**row, "at": [row["at"][0], row["at"][1], row["at"][2] - ZMIN]} for row in rows]
     manifest = {"format": 1, "update_shapes": True, "markers": shift(b.markers), "signs": shift(b.signs)}
     origin = json.loads(manifest_path.read_text()).get("origin") if manifest_path.exists() else None

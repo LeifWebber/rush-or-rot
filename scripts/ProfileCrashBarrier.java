@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 
 /** External test-only JDI barrier. No halt, observer, or fault switch is added to production code. */
 public final class ProfileCrashBarrier {
-    private static final String WORKER = "hardrush-profiles";
+    private static final String WORKER = "ror-profiles";
 
     public static void main(String[] args) throws Exception {
         Path directory = Path.of(args[0]);
@@ -38,7 +38,7 @@ public final class ProfileCrashBarrier {
         var vm = connector.attach(options);
         boolean hit = false;
         try {
-            var type = vm.classesByName("dev.hardrush.gametest.ProfileCrashRegression").stream().findFirst().orElseThrow();
+            var type = vm.classesByName("dev.rushorrot.gametest.ProfileCrashRegression").stream().findFirst().orElseThrow();
             if (((LongValue) type.getValue(type.fieldByName("PID"))).value() != pid) {
                 throw new IllegalStateException("Attached VM is not this runner's dedicated server child");
             }
@@ -52,7 +52,7 @@ public final class ProfileCrashBarrier {
             // to the agent before the class filter runs. Server ticks then exceed max-tick-time and the watchdog
             // kills the writer before the boundary (issue #51). Scoped to the worker, only that thread pays.
             exits.addThreadFilter(worker);
-            exits.addClassFilter("dev.hardrush.player.ProfileJournal");
+            exits.addClassFilter("dev.rushorrot.player.ProfileJournal");
             // Every thread freezes before the caller can apply another journal write or native effect.
             exits.setSuspendPolicy(EventRequest.SUSPEND_ALL); exits.enable();
             write(directory.resolve("profile-debugger-ready.json"), "{\"pid\":" + pid + "}\n");

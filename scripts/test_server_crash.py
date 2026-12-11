@@ -76,27 +76,27 @@ class CrashSignalSafetyTest(unittest.TestCase):
 
     def test_retained_inventory_checks_profile_content_before_counting_it_as_evidence(self):
         root = self.directory.resolve() / 'world'
-        region = root / 'dimensions/hardrush/fixture/overworld/region'
+        region = root / 'dimensions/rush_or_rot/fixture/overworld/region'
         region.mkdir(parents=True)
         (region / 'r.0.0.mca').write_bytes(b'native-region-sentinel')
-        journal = root / 'hardrush/profiles/player/transition.bin'
+        journal = root / 'rush_or_rot/profiles/player/transition.bin'
         journal.parent.mkdir(parents=True)
         payload = b'profile-transition'
         journal.write_bytes(struct.pack('>i', len(payload)) + hashlib.sha256(payload).digest() + payload)
-        lobby = root / 'dimensions/hardrush/lobby_1/region'
+        lobby = root / 'dimensions/rush_or_rot/lobby_1/region'
         lobby.mkdir(parents=True)
         (lobby / 'r.0.0.mca').write_bytes(b'mutable-live-lobby')
-        layout = root / 'hardrush/lobby/current.json'
+        layout = root / 'rush_or_rot/lobby/current.json'
         layout.parent.mkdir(parents=True)
-        layout.write_text('{"seq": 1, "dimension": "hardrush:lobby_1", "state": "COMPLETE"}\n')
+        layout.write_text('{"seq": 1, "dimension": "rush_or_rot:lobby_1", "state": "COMPLETE"}\n')
         retained = RUNNER.retained(self.directory.resolve())
         # Preserve the original two frozen world/profile assertions; the lobby install record is extra and the live
         # lobby's own region files are mutable, so they are not evidence.
-        frozen = {name: digest for name, digest in retained.items() if name != 'hardrush/lobby/current.json'}
+        frozen = {name: digest for name, digest in retained.items() if name != 'rush_or_rot/lobby/current.json'}
         self.assertEqual(2, len(frozen))
-        self.assertEqual({'dimensions/hardrush/fixture/overworld/region/r.0.0.mca',
-                          'hardrush/profiles/player/transition.bin'}, set(frozen))
-        self.assertEqual(hashlib.sha256(layout.read_bytes()).hexdigest(), retained['hardrush/lobby/current.json'])
+        self.assertEqual({'dimensions/rush_or_rot/fixture/overworld/region/r.0.0.mca',
+                          'rush_or_rot/profiles/player/transition.bin'}, set(frozen))
+        self.assertEqual(hashlib.sha256(layout.read_bytes()).hexdigest(), retained['rush_or_rot/lobby/current.json'])
         complete = layout.read_text()
         for invalid in (None, complete.replace('COMPLETE', 'PREPARED'), 'not json'):
             with self.subTest(layout=invalid):
@@ -112,7 +112,7 @@ class CrashSignalSafetyTest(unittest.TestCase):
             RUNNER.retained(self.directory.resolve())
 
     def test_retained_inventory_rejects_links_instead_of_hashing_external_evidence(self):
-        directory = self.directory / 'world/dimensions/hardrush'
+        directory = self.directory / 'world/dimensions/rush_or_rot'
         directory.mkdir(parents=True)
         (directory / 'foreign').symlink_to(self.directory)
         with self.assertRaisesRegex(RuntimeError, 'linked fixture file'):
@@ -141,7 +141,7 @@ class CrashSignalSafetyTest(unittest.TestCase):
 
     def test_profile_hit_requires_frozen_vm_and_the_exact_journal_worker(self):
         baseline = dict(self.marker, scenario='PROFILE', boundary='PREPARED')
-        hit = dict(baseline, suspendPolicy='ALL', thread='hardrush-profiles', method='prepare')
+        hit = dict(baseline, suspendPolicy='ALL', thread='ror-profiles', method='prepare')
         (self.directory / 'profile-baseline.json').write_text(json.dumps(baseline))
         for key, value in (('pid', 999), ('boundary', 'VERIFIED'), ('suspendPolicy', 'EVENT_THREAD'), ('thread', 'Server thread')):
             with self.subTest(key=key):
@@ -153,14 +153,14 @@ class CrashSignalSafetyTest(unittest.TestCase):
 
     def profile_files(self, boundary, phase, target):
         player, round_id = str(uuid.uuid4()), str(uuid.uuid4())
-        root = self.directory / 'world/hardrush/profiles' / player
+        root = self.directory / 'world/rush_or_rot/profiles' / player
         (root / 'archives').mkdir(parents=True)
 
         def envelope(path, payload):
             path.write_bytes(struct.pack('>i', len(payload)) + hashlib.sha256(payload).digest() + payload)
 
         envelope(root / 'transition.bin', struct.pack('>i16sqB', 1, uuid.UUID(round_id).bytes, 2, phase))
-        envelope(root / 'archives/pre-hardrush.bin', b'sealed native original')
+        envelope(root / 'archives/pre-ror.bin', b'sealed native original')
         if target:
             envelope(root / f'suspended-{round_id}.bin', b'one reset identity')
         native = self.directory / 'world/players/data' / f'{player}.dat'
