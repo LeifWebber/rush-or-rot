@@ -85,23 +85,21 @@ public enum MonsterForm {
         SKELETON.conversion = new Conversion(player -> player.isInPowderSnow, STRAY,
                 SoundEvents.SKELETON_CONVERTED_TO_STRAY, "陷在细雪里会慢慢化身流浪者");
 
-        // Where vanilla would have spawned the variant instead (natural_mob_spawns and SpawnPlacements). Water comes
-        // first: a husk cannot fight under water. A retrack into water keeps the body as it is and lets the water
-        // convert it natively (docs/plan/追猎出场与重新循迹.md).
-        // A quarry cruising the sea meets a drowned rider rising ahead of it, on a retrack too: a drowned alone falls
-        // behind a boat at full speed (docs/plan/溺尸骑兵.md §1).
-        DROWNED_RIDER.landing = new Landing(site -> site.submerged() && site.sailing(), true);
-        DROWNED.landing = new Landing(MonsterHabitat.Site::submerged, false);
-        ZOMBIFIED_PIGLIN.landing = new Landing(MonsterHabitat.Site::nether, true);
+        // Where vanilla would have spawned the variant instead (natural_mob_spawns and SpawnPlacements), judged afresh
+        // on every landing (MonsterHabitat#sortie). Water comes first: a husk cannot fight under water. A drowned
+        // belongs to the water as a zombified piglin to the nether: put down anywhere else, it is a zombie again.
+        // A quarry cruising the sea meets a drowned rider rising ahead of it: a drowned alone falls behind a boat at
+        // full speed (docs/plan/溺尸骑兵.md §1).
+        DROWNED_RIDER.landing = site -> site.submerged() && site.sailing();
+        DROWNED.landing = MonsterHabitat.Site::submerged;
+        ZOMBIFIED_PIGLIN.landing = MonsterHabitat.Site::nether;
         // The land variants spawn on land only: no landing under water makes one. Every landing asks only for what a
         // site has (the sky, snow, a native), never for what it lacks (MonsterHabitat.Site#widest relies on it).
-        HUSK.landing = new Landing(site -> !site.submerged() && site.openSky() && site.hosts(EntityTypes.HUSK), true);
-        STRAY.landing = new Landing(site -> !site.submerged() && site.snowing() && site.openSky(), true);
-        PARCHED.landing = new Landing(site -> !site.submerged() && site.openSky() && site.hosts(EntityTypes.PARCHED), true);
+        HUSK.landing = site -> !site.submerged() && site.openSky() && site.hosts(EntityTypes.HUSK);
+        STRAY.landing = site -> !site.submerged() && site.snowing() && site.openSky();
+        PARCHED.landing = site -> !site.submerged() && site.openSky() && site.hosts(EntityTypes.PARCHED);
         // Monster.checkMonsterSpawnRules: a bogged needs no sky.
-        BOGGED.landing = new Landing(site -> !site.submerged() && site.hosts(EntityTypes.BOGGED), true);
-        // A zombified piglin belongs to the nether: landing anywhere else, the body is a zombie again (§1).
-        ZOMBIFIED_PIGLIN.homeland = MonsterHabitat.Site::nether;
+        BOGGED.landing = site -> !site.submerged() && site.hosts(EntityTypes.BOGGED);
 
         // The only riders vanilla has, each in the body it rides in. On land, ZombieHorse.finalizeSpawn,
         // SkeletonTrapGoal, and Husk.finalizeSpawn's camel husk with a parched behind its rider (docs/plan/骑兵形态.md);
@@ -114,8 +112,6 @@ public enum MonsterForm {
         // Drowned.finalizeSpawn's zombie nautilus, at sea (docs/plan/溺尸骑兵.md).
         DROWNED_RIDER.rides(EntityTypes.ZOMBIE_NAUTILUS, DROWNED,
                 new Squad(Items.ZOMBIE_NAUTILUS_SPAWN_EGG, "僵尸鹦鹉螺驮着手持三叉戟的溺尸"));
-        // A nautilus crawls on land: a drowned rider a retrack puts down ashore is a drowned again (docs/plan/溺尸骑兵.md §1).
-        DROWNED_RIDER.homeland = MonsterHabitat.Site::submerged;
 
         // Vanilla's own arrow effects (Stray/Bogged/Parched.getArrow), capped for a player's arrows (§3).
         STRAY.arrowEffect = new ArrowEffect(MobEffects.SLOWNESS, 200);
@@ -134,11 +130,6 @@ public enum MonsterForm {
         /** Worn rather than held. */
         public boolean worn() { return slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR; }
     }
-    /**
-     * A landing site where the role's body lands as this form ({@link MonsterHabitat}). {@code onRetrack}: a
-     * retrack's landing turns the body too, not only a sortie's.
-     */
-    public record Landing(Predicate<MonsterHabitat.Site> where, boolean onRetrack) {}
     /** The effect the native model puts on its arrows, and the longest a player's arrow carries it. */
     public record ArrowEffect(Holder<MobEffect> effect, int maxTicks) {}
     /**
@@ -171,8 +162,7 @@ public enum MonsterForm {
      */
     public final boolean fireImmune;
     private Conversion conversion;
-    private Landing landing;
-    private Predicate<MonsterHabitat.Site> homeland;
+    private Predicate<MonsterHabitat.Site> landing;
     private ArrowEffect arrowEffect;
     private List<Holder<MobEffect>> ownEffects;
     private EntityType<? extends Mob> mount;
@@ -192,14 +182,8 @@ public enum MonsterForm {
     public String id() { return name().toLowerCase(java.util.Locale.ROOT); }
     /** Null when the environment never turns this form. */
     public Conversion conversion() { return conversion; }
-    /** Null when no landing site gives this form. */
-    public Landing landing() { return landing; }
-    /**
-     * Whether a body of this form that a retrack puts down at {@code site} may stay this form. A variant otherwise
-     * keeps itself for the rest of the sortie; one bound to its homeland, as the zombified piglin to the nether, falls
-     * back to its base. A sortie's landing keeps no variant at all ({@link MonsterHabitat#sortie}).
-     */
-    public boolean staysAt(MonsterHabitat.Site site) { return homeland == null || homeland.test(site); }
+    /** The landing sites where the role's body lands as this form ({@link MonsterHabitat#sortie}); null when none does. */
+    public Predicate<MonsterHabitat.Site> landing() { return landing; }
     /**
      * The mount this form rides into battle on, a rider's own (docs/plan/骑兵形态.md §4): a horse, or a drowned
      * rider's zombie nautilus; null for a form on foot. Its rider keeps this form even once the mount is gone.
@@ -230,8 +214,8 @@ public enum MonsterForm {
     /**
      * Makes this form the horseman of {@code walker} on land ({@link #rides}): its sounds and its native conversions
      * are the walker's (§2, §3); it lands where a mounted quarry is met on dry land outside the nether, ahead of every
-     * land variant (§1), and where a variant walker would land too; under water it is the walker again, its mount sent
-     * away. A {@code pillion} companion of its own rides {@code pillionOffset} behind the middle of the mount.
+     * land variant (§1), and where a variant walker would land too; any other landing judges the body afresh, its mount
+     * sent away. A {@code pillion} companion of its own rides {@code pillionOffset} behind the middle of the mount.
      */
     private void cavalry(MonsterForm walker, EntityType<? extends Mob> mount, EntityType<? extends Mob> pillion,
                          double pillionOffset, Squad squad) {
@@ -239,8 +223,7 @@ public enum MonsterForm {
         this.pillion = pillion; this.pillionOffset = pillionOffset;
         conversion = walker.conversion;
         Predicate<MonsterHabitat.Site> cavalry = site -> site.mounted() && !site.submerged() && !site.nether();
-        landing = new Landing(walker.landing == null ? cavalry : cavalry.and(walker.landing.where()), true);
-        homeland = site -> !site.submerged();
+        landing = walker.landing == null ? cavalry : cavalry.and(walker.landing);
     }
     /** Null when the form's arrows carry nothing of their own. */
     public ArrowEffect arrowEffect() { return arrowEffect; }

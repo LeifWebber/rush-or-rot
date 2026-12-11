@@ -229,9 +229,13 @@ public final class MonsterHabitatGameTest {
             test.assertFalse(p.fireImmune(), "Out of the piglin body fire hurts again");
             test.assertFalse(carries(p, MonsterRoles.PIGLIN_SWORD), "The sword stays with the piglin");
             test.assertTrue(p.getInventory().getItem(2).is(Items.HUSK_SPAWN_EGG), "Its eggs hatch husks now");
-            MonsterRoles.convert(p, MonsterForm.ZOMBIFIED_PIGLIN);
-            test.assertTrue(MonsterRoles.settle(p, false, dev.rushorrot.monster.MonsterHabitat.Travel.AFOOT, true), "A retrack's landing turns it as well");
+            // A drowned belongs to the water just so: put down ashore, it is a zombie again (2026-12-11).
+            MonsterRoles.convert(p, MonsterForm.DROWNED);
+            test.assertTrue(carries(p, MonsterRoles.SEA_TRIDENT), "A drowned, trident and all");
+            test.assertTrue(MonsterRoles.settle(p, false, dev.rushorrot.monster.MonsterHabitat.Travel.AFOOT), "Landing ashore turns a drowned");
             test.assertValueEqual(MonsterRoles.currentForm(p), MonsterForm.HUSK, "into the desert's husk");
+            test.assertFalse(carries(p, MonsterRoles.SEA_TRIDENT), "The trident stays with the drowned");
+            test.assertTrue(p.getInventory().getItem(2).is(Items.HUSK_SPAWN_EGG), "Its eggs hatch husks again");
             // Sky light follows a block change on the light engine's own schedule, later under a loaded suite: wait for it.
             level.setBlockAndUpdate(roof, Blocks.STONE.defaultBlockState());
         }).thenWaitUntil(() -> test.assertTrue(!level.canSeeSky(feet), "The roof's shadow reaches the feet")).thenExecute(() -> {
