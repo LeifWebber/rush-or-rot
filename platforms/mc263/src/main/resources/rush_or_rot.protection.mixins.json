@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "dev.rushorrot.protection.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "ProtectionEntityMixin", "ProtectionLivingMixin", "ProtectionServerPlayerMixin",
+    "ProtectionPlayerMixin", "ProtectionNetworkMixin", "ProtectionProjectileMixin",
+    "ProtectionPickupMixin", "ProtectionExplosionMixin", "ProtectionWorldMixin",
+    "ProtectionFluidMixin", "ProtectionPistonMixin", "ProtectionItemMixin", "ProtectionDecorationMixin", "ProtectionCushionMixin", "ProtectionHangingMixin", "FireworkRocketAccessor",
+    "ProtectionBoatMixin", "ProtectionMinecartMixin", "ProtectionMobMixin", "ProtectionContainerVehicleMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

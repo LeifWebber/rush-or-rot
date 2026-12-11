@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "id": "hardrush-dependency-probe-gametest",
+  "id": "rush_or_rot_dependency_probe_gametest",
   "version": "1.0.0",
-  "name": "HardRush headless dependency tests",
+  "name": "Rush or Rot headless dependency tests",
   "environment": "server",
-  "entrypoints": {"fabric-gametest": ["dev.hardrush.probe.DependencyGameTest"]}
+  "entrypoints": {"fabric-gametest": ["dev.rushorrot.probe.DependencyGameTest"]}
 }

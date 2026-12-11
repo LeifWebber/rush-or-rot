@@ -1,0 +1,29 @@
+{
+  "required": true,
+  "package": "dev.rushorrot.player.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "AdministrativeGameModeMixin",
+    "StoppedServerTaskMixin",
+    "PlayerProfileTagMixin",
+    "PlayerProfileResetAccessor",
+    "PlayerCooldownAccessor",
+    "PlayerLoginIsolationMixin",
+    "PlayerIsolationEntityMixin",
+    "PlayerIsolationNetworkMixin",
+    "PlayerDisconnectMixin",
+    "ServerKickMixin",
+    "PlayerAdvancementProfileAccessor",
+    "PlayerAdvancementIsolationMixin",
+    "PlayerProgressDimensionMixin",
+    "PlayerProfileInputAccessor",
+    "PlayerRespawnConnectionAccessor",
+    "PlayerLevelLoadMixin",
+    "PlayerLevelChangeMixin",
+    "WorkshopToolMixin",
+    "WorkshopMarkerPlacementMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

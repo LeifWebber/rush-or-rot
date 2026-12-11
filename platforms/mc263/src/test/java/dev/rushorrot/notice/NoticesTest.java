@@ -1,0 +1,74 @@
+package dev.rushorrot.notice;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.List;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.network.chat.TextColor;
+import org.junit.jupiter.api.Test;
+
+/** The totem's name wears gold at every outlet; everything else is drawn as before (issue #110). */
+class NoticesTest {
+    private static final Style BODY = Style.EMPTY.withColor(ChatFormatting.GRAY).withItalic(false);
+    private static final Style KEY = Style.EMPTY.withColor(ChatFormatting.WHITE).withItalic(false);
+    private static final Style NAME = KEY.withBold(true);
+    private static final Style SEPARATOR = Style.EMPTY.withColor(ChatFormatting.DARK_GRAY).withItalic(false);
+    private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
+    private static final TextColor GOLD = TextColor.fromLegacyFormat(ChatFormatting.GOLD);
+
+    private static MutableComponent run(String text, Style style) { return Component.literal(text).setStyle(style); }
+
+    private static MutableComponent joined(Component... parts) {
+        var out = Component.empty();
+        for (var part : parts) out.append(part);
+        return out;
+    }
+
+    @Test void textWithoutTheTermIsDrawnExactlyAsBefore() {
+        assertEquals(joined(run("你有 ", BODY), run("3", KEY), run(" 枚", BODY), run("怪物币", COIN), run(" ", BODY),
+                run("·", SEPARATOR), run(" ", BODY), run("Alex", NAME), run(" 来了", BODY)),
+                Notices.format("你有 " + Notices.key(3) + " 枚" + Notices.COINS + " · " + Notices.name("Alex") + " 来了"));
+        assertEquals(run("集结区 · 3 人", KEY), Notices.bar("集结区 · **3** 人"));
+        assertEquals(run("集结区", BODY), Notices.styled("集结区", BODY));
+    }
+
+    @Test void theTermInBodyTextIsGoldAndTheRestKeepsItsStyle() {
+        assertEquals(joined(run("获得", BODY), run(Notices.TOTEM, BODY.withColor(GOLD)), run(" ", BODY), run("·", SEPARATOR),
+                run(" 拿在手上", BODY)), Notices.format("获得复生图腾 · 拿在手上"));
+    }
+
+    @Test void theTermInAKeyIsGoldToo() {
+        assertEquals(joined(run("还剩 ", BODY), run("1 个", KEY), run(Notices.TOTEM, KEY.withColor(GOLD)), run("了", KEY)),
+                Notices.format("还剩 **1 个复生图腾了**"));
+    }
+
+    @Test void everyOccurrenceIsGold() {
+        assertEquals(joined(run(Notices.TOTEM, BODY.withColor(GOLD)), run("和", BODY), run(Notices.TOTEM, BODY.withColor(GOLD))),
+                Notices.format("复生图腾和复生图腾"));
+    }
+
+    @Test void aPlayerNameIsNeverTheTerm() {
+        assertEquals(joined(run("复生图腾", NAME), run(" 来了", BODY)), Notices.format("[[复生图腾]] 来了"));
+    }
+
+    @Test void aStatusBarStaysWhiteButForTheTerm() {
+        var bar = Notices.bar("救场 · 找女巫换**复生图腾**");
+        assertEquals(joined(run("救场 · 找女巫换", KEY), run(Notices.TOTEM, KEY.withColor(GOLD))), bar);
+        assertEquals("救场 · 找女巫换复生图腾", bar.getString());
+    }
+
+    @Test void styledTextOutsideTheMarkupGildsTheTermOnly() {
+        assertEquals(run(Notices.TOTEM, Style.EMPTY.withColor(GOLD)), Notices.styled(Notices.TOTEM, Style.EMPTY));
+        var line = Notices.styled("险些丧命，靠复生图腾挺了过来", Style.EMPTY);
+        assertEquals(List.of(run("险些丧命，靠", Style.EMPTY), run(Notices.TOTEM, Style.EMPTY.withColor(GOLD)),
+                run("挺了过来", Style.EMPTY)), line.getSiblings());
+        assertEquals("险些丧命，靠复生图腾挺了过来", line.getString());
+    }
+
+    @Test void plainTextStillDropsEveryMarker() {
+        assertEquals("复生图腾 3", Notices.plain("复生图腾 *3*"));
+    }
+}

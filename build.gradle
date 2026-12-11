@@ -3,8 +3,8 @@ plugins {
 }
 
 allprojects {
-    group = 'dev.hardrush'
-    version = rootProject.hardrush_version
+    group = 'dev.rushorrot'
+    version = rootProject.rush_or_rot_version
     repositories { mavenCentral() }
 }
 

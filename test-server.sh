@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build HardRush from source and start a reusable Fabric test server in test-server/<instance>.
+# Build Rush or Rot from source and start a reusable Fabric test server in test-server/<instance>.
 # macOS / Linux / WSL. Windows: test-server.cmd takes the same options.
 set -euo pipefail
 
