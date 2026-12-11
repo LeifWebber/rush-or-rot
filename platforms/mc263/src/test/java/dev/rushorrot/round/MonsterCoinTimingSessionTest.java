@@ -94,6 +94,29 @@ class MonsterCoinTimingSessionTest {
         }
     }
 
+    @Test void ownArrowHitsOfOneFlushAreGatheredBesideTheirDamage() throws Exception {
+        try (var session = open(seed(HumanThreat.NONE, MonsterRole.SKELETON, gatherer()))) {
+            clock.set(seconds(5));
+            session.tick();
+            pump(() -> !session.mutationPending());
+            int before = coins(session);
+            // Two of the sortie's own arrows and one other hit on the same human, all inside one flush.
+            session.recordMonsterDamage(round, monster, 1, 3, human, 2_000, true);
+            session.recordMonsterDamage(round, monster, 1, 3, human, 1_500, true);
+            session.recordMonsterDamage(round, monster, 1, 3, human, 1_500, false);
+            clock.addAndGet(seconds(1));
+            session.tick();
+            pump(() -> !session.mutationPending());
+            assertEquals(before + 5 + 2, coins(session), "Five points of damage, and one more coin for each arrow that landed");
+            var gathered = session.snapshot().orElseThrow().participants().get(monster).wallet().sortieGather().get(human);
+            assertEquals(2_000, gathered.countedMilli(), "The buffer adds the hits up rather than keeping the last one");
+            clock.addAndGet(seconds(1));
+            session.tick();
+            pump(() -> !session.mutationPending());
+            assertEquals(before + 5 + 2, coins(session), "A later flush never pays them again");
+        }
+    }
+
     @Test void damageBufferedBeforeADisconnectIsPaidOnceAndNeverToTheNextSortie() throws Exception {
         Path path = seed();
         try (var session = open(path)) {
@@ -297,14 +320,27 @@ class MonsterCoinTimingSessionTest {
 
     private Path seed() throws Exception { return seed(HumanThreat.NONE); }
 
-    private Path seed(HumanThreat humanThreat) throws Exception {
+    private Path seed(HumanThreat humanThreat) throws Exception { return seed(humanThreat, MonsterRole.ZOMBIE, MonsterWallet.EMPTY); }
+
+    /** A skeleton's wallet with the steady upgrade at its top level, which earns the gathering skill, and nothing left to spend. */
+    private static MonsterWallet gatherer() {
+        var rules = RulesConfig.defaults();
+        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole(rules, MonsterRole.SKELETON);
+        for (int level = 1; level < BowArm.MAX_LEVEL; level++)
+            wallet = wallet.buy(rules, MonsterRole.SKELETON, ShopOffer.ARMS_STEADY, wallet.nextPrice(rules, ShopOffer.ARMS_STEADY));
+        assertTrue(wallet.bowArms().has(BowSkill.GATHER));
+        assertEquals(0, wallet.coins());
+        return wallet;
+    }
+
+    private Path seed(HumanThreat humanThreat, MonsterRole monsterRole, MonsterWallet monsterWallet) throws Exception {
         var path = temporary.toRealPath().resolve("coins.sqlite");
         var players = new LinkedHashMap<UUID, Participant>();
         players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
                 MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, humanThreat));
         players.put(other, new Participant(other, "Other", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false));
         players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                100, 0, 1, false, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 2));
+                100, 0, 1, 0, monsterRole, MonsterDimension.OVERWORLD, 0, 2, Map.of(), monsterWallet));
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 0, 0, players, true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {
