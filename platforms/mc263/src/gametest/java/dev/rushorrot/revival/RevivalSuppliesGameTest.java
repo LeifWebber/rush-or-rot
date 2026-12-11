@@ -29,14 +29,15 @@ public final class RevivalSuppliesGameTest {
             for (int slot = 0; slot < 36; slot++) player.getInventory().setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
             var life = new Participant(player.getUUID(), "Revived", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 2, 0,
                     MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE,
-                    Map.of(), WitchRecord.NONE.supplied(2, Map.of(ShopOffer.SHIELD, 1, ShopOffer.BREAD, 1, ShopOffer.COAL, 3)));
+                    Map.of(), WitchRecord.NONE.supplied(2, Map.of(ShopOffer.SHIELD, 1, ShopOffer.BREAD, 1, ShopOffer.COAL, 3, ShopOffer.ARROWS, 2)));
             var leftovers = new ArrayList<ItemStack>();
             RevivalSupplies.fill(player, life, leftovers);
             test.assertTrue(player.getOffhandItem().is(Items.TORCH) && player.getOffhandItem().getCount() == 3,
                     "The bought shield never replaces what the off hand kept");
             test.assertTrue(leftovers.stream().anyMatch(stack -> stack.is(Items.SHIELD))
                             && leftovers.stream().filter(stack -> stack.is(Items.BREAD)).mapToInt(ItemStack::getCount).sum() == 8
-                            && leftovers.stream().filter(stack -> stack.is(Items.COAL)).mapToInt(ItemStack::getCount).sum() == 24,
+                            && leftovers.stream().filter(stack -> stack.is(Items.COAL)).mapToInt(ItemStack::getCount).sum() == 24
+                            && leftovers.stream().filter(stack -> stack.is(Items.ARROW)).mapToInt(ItemStack::getCount).sum() == 32,
                     "Supplies with no room wait to be set down at the landing: " + leftovers);
             test.assertTrue(player.level().getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(4)).isEmpty(),
                     "Nothing spills where the body stands before it lands");

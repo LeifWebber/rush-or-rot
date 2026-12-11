@@ -238,13 +238,15 @@ public record RulesConfig(
             Map.entry("coin.price.soulcatcherTier", 32.0), Map.entry("coin.limit.soulcatcherTier", 3.0),
             Map.entry("coin.cap.soulcatcherTier", 64.0),
             Map.entry("coin.price.soulcatcherCapacity", 20.0), Map.entry("coin.limit.soulcatcherCapacity", 3.0),
-            // Revival supplies (docs/plan/复生补给与女巫说明.md); longer blessings, bread and coal keep one price (ShopOffer.flatPrice).
+            // Revival supplies (docs/plan/复生补给与女巫说明.md); longer blessings, bread, coal and arrows keep one price
+            // (ShopOffer.flatPrice).
             Map.entry("coin.price.bonusChest", 35.0), Map.entry("coin.limit.bonusChest", 1.0),
             Map.entry("coin.price.longerBlessing", 30.0), Map.entry("coin.limit.longerBlessing", 3.0),
             Map.entry("coin.price.ironBucket", 15.0), Map.entry("coin.limit.ironBucket", 1.0),
             Map.entry("coin.price.oakLogs", 10.0), Map.entry("coin.limit.oakLogs", 3.0),
             Map.entry("coin.price.ironPickaxe", 35.0), Map.entry("coin.limit.ironPickaxe", 1.0),
             Map.entry("coin.price.shield", 35.0), Map.entry("coin.limit.shield", 1.0),
+            Map.entry("coin.price.arrows", 10.0), Map.entry("coin.limit.arrows", 3.0),
             Map.entry("coin.price.bell", 15.0), Map.entry("coin.limit.bell", 1.0),
             Map.entry("coin.price.bread", 20.0), Map.entry("coin.limit.bread", 3.0),
             Map.entry("coin.price.coal", 20.0), Map.entry("coin.limit.coal", 3.0));

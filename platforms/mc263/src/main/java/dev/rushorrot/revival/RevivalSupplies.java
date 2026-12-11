@@ -56,6 +56,7 @@ public final class RevivalSupplies {
             case COAL -> new ItemStack(Items.COAL, 8);
             case IRON_PICKAXE -> new ItemStack(Items.IRON_PICKAXE);
             case SHIELD -> new ItemStack(Items.SHIELD);
+            case ARROWS -> new ItemStack(Items.ARROW, 16);
             case BELL -> new ItemStack(Items.BELL);
             case BREAD -> new ItemStack(Items.BREAD, 8);
             default -> throw new IllegalArgumentException("Not a carried revival supply: " + offer);

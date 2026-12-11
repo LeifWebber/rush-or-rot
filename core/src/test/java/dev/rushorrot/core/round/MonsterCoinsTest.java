@@ -596,14 +596,14 @@ class MonsterCoinsTest {
         }
     }
 
-    @Test void longerBlessingsBreadAndCoalKeepOnePrice() {
-        var wallet = MonsterWallet.EMPTY.credit(300);
-        for (var entry : Map.of(ShopOffer.LONGER_BLESSING, 30, ShopOffer.BREAD, 20, ShopOffer.COAL, 20).entrySet()) {
+    @Test void longerBlessingsBreadCoalAndArrowsKeepOnePrice() {
+        var wallet = MonsterWallet.EMPTY.credit(330);
+        for (var entry : Map.of(ShopOffer.LONGER_BLESSING, 30, ShopOffer.BREAD, 20, ShopOffer.COAL, 20, ShopOffer.ARROWS, 10).entrySet()) {
             var offer = entry.getKey();
             for (int bought = 0; bought < 3; bought++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, offer, entry.getValue());
             assertTrue(wallet.soldOut(RULES, offer), offer + " is sold three times");
         }
-        assertEquals(300 - 3 * (30 + 20 + 20), wallet.coins());
+        assertEquals(330 - 3 * (30 + 20 + 20 + 10), wallet.coins());
         assertEquals(20, wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OAK_LOGS, 10).nextPrice(RULES, ShopOffer.OAK_LOGS),
                 "Other repeatable supplies still double");
     }
