@@ -30,6 +30,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.item.trading.ItemCost;
 import net.minecraft.world.item.trading.Merchant;
 import net.minecraft.world.item.trading.MerchantOffer;
@@ -87,9 +88,9 @@ public final class MonsterShop {
     private static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role, int owned) {
         int arrows = MonsterCoins.amount(rules, MonsterCoins.ARROWS_PER_BUNDLE);
         var stack = offer.potion() ? dev.rushorrot.monster.MonsterPotions.bottle(offer, rules, role) : switch (offer) {
-            case ADULT_EGG, BABY_EGG -> new ItemStack(Items.ZOMBIE_SPAWN_EGG);
+            case ADULT_EGG, BABY_EGG -> campEgg();
             case MONSTER_BOX -> {
-                var box = new ItemStack(Items.ZOMBIE_SPAWN_EGG);
+                var box = campEgg();
                 box.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
                 yield box;
             }
@@ -105,45 +106,58 @@ public final class MonsterShop {
             default -> throw new IllegalArgumentException("A witch potion is brewed by MonsterPotions: " + offer);
         };
         stack.set(DataComponents.CUSTOM_NAME, name(offer, role));
-        var lore = new ArrayList<Component>();
-        lore.add(Component.literal(description(offer, owned)).withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GRAY)));
+        var lore = new ArrayList<Component>(dev.rushorrot.notice.ItemText.lines(description(offer, owned)));
         for (var note : dev.rushorrot.monster.MonsterPotions.notes(offer))
             lore.add(Component.literal(note).withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GRAY)));
-        if (offer.permanent()) lore.add(Component.literal("本轮以僵尸出击时一直有效 · 复生后清空")
-                .withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.DARK_GRAY)));
-        if (offer.revival()) lore.add(Component.literal("复生后可用")
-                .withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.DARK_GRAY)));
+        if (offer.permanent()) lore.add(footnote("本轮以僵尸出击时一直有效 · ").append(
+                Component.literal("复生后清空").withStyle(dev.rushorrot.notice.Notices.KEY)));
+        if (offer.revival()) lore.add(footnote("复生后可用"));
         stack.set(DataComponents.LORE, new ItemLore(lore));
         return stack;
+    }
+
+    /** The goods' closing note, quieter than the description above it. */
+    private static net.minecraft.network.chat.MutableComponent footnote(String text) {
+        return Component.literal(text).withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.DARK_GRAY));
+    }
+
+    /**
+     * A zombie spawn egg as the camp shows it. The camp is peaceful, where the native tooltip of a hostile mob's egg
+     * adds "disabled in peaceful" from its entity data; the witch sells it for the sortie, so that line is hidden.
+     */
+    private static ItemStack campEgg() {
+        var egg = new ItemStack(Items.ZOMBIE_SPAWN_EGG);
+        egg.set(DataComponents.TOOLTIP_DISPLAY, TooltipDisplay.DEFAULT.withHidden(DataComponents.ENTITY_DATA, true));
+        return egg;
     }
 
     private static final net.minecraft.world.item.DyeColor[] SOULCATCHER_COLORS = {net.minecraft.world.item.DyeColor.WHITE,
             net.minecraft.world.item.DyeColor.YELLOW, net.minecraft.world.item.DyeColor.CYAN, net.minecraft.world.item.DyeColor.PURPLE};
     private static final String[] SOULCATCHER_STEPS = {
-            "升为罕见拘魂袋：可收编骷髅类、蜘蛛类、蠹虫、末影螨、史莱姆、岩浆怪、幻翼",
-            "升为稀有拘魂袋：可收编苦力怕、女巫、掠夺者、卫道士、凋灵骷髅、烈焰人、猪灵、疣猪兽及中立与被动生物",
-            "升为史诗拘魂袋：可收编唤魔者、劫掠兽、猪灵蛮兵、旋风人、恶魂、恼鬼、凋灵、监守者、远古守卫者"};
+            "升为**罕见拘魂袋**：可收编骷髅类、蜘蛛类、蠹虫、末影螨、史莱姆、岩浆怪、幻翼",
+            "升为**稀有拘魂袋**：可收编苦力怕、女巫、掠夺者、卫道士、凋灵骷髅、烈焰人、猪灵、疣猪兽及中立与被动生物",
+            "升为**史诗拘魂袋**：可收编唤魔者、劫掠兽、猪灵蛮兵、旋风人、恶魂、恼鬼、凋灵、监守者、远古守卫者"};
 
-    private static String description(ShopOffer offer, int owned) {
-        if (offer.potion()) return "下次出击时带上，自己喝";
+    /** The goods' description in {@link dev.rushorrot.notice.Notices} markup, one line per element. */
+    private static List<String> description(ShopOffer offer, int owned) {
+        if (offer.potion()) return List.of("**下次出击**时带上，自己喝");
         return switch (offer) {
-            case ADULT_EGG -> "下次出击多带 1 枚成年僵尸刷怪蛋";
-            case BABY_EGG -> "下次出击多带 1 枚幼年僵尸刷怪蛋";
-            case MONSTER_BOX -> "下次出击多带 1 个怪物盲盒 · 升级拘魂袋，它能开出更疯狂的东西";
-            case SLOWNESS_ARROWS -> "下次出击时带上，射一箭消耗一支";
-            case POISON_ARROWS -> "下次出击时带上，射一箭消耗一支";
-            case TRIAL_KEY -> "在庭院的试炼宝库开出一件装备";
-            case OMINOUS_KEY -> "在庭院的不祥宝库开出一件装备，奖池更好";
-            case SOULCATCHER_TIER -> SOULCATCHER_STEPS[Math.min(owned, SOULCATCHER_STEPS.length - 1)];
-            case SOULCATCHER_CAPACITY -> "拘魂袋多装 1 只生物";
-            case BONUS_CHEST -> "落地时在身旁放一个原版奖励箱：工具、食物和木头";
-            case LONGER_BLESSING -> "图腾之力庇护 " + clock(dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS
-                    + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * owned) + " → " + clock(Math.min(
+            case ADULT_EGG -> List.of("下次出击多带 **1 枚成年僵尸刷怪蛋**");
+            case BABY_EGG -> List.of("下次出击多带 **1 枚幼年僵尸刷怪蛋**");
+            case MONSTER_BOX -> List.of("下次出击多带 **1 个怪物盲盒**", dev.rushorrot.monster.MonsterBox.TAGLINE);
+            case SLOWNESS_ARROWS, POISON_ARROWS -> List.of("**下次出击**时带上，射一箭消耗**一支**");
+            case TRIAL_KEY -> List.of("在庭院的**试炼宝库**开出一件装备");
+            case OMINOUS_KEY -> List.of("在庭院的**不祥宝库**开出一件装备，**奖池更好**");
+            case SOULCATCHER_TIER -> List.of(SOULCATCHER_STEPS[Math.min(owned, SOULCATCHER_STEPS.length - 1)]);
+            case SOULCATCHER_CAPACITY -> List.of("拘魂袋**多装 1 只**生物");
+            case BONUS_CHEST -> List.of("**落地时**在身旁放一个原版奖励箱：工具、食物和木头");
+            case LONGER_BLESSING -> List.of("图腾之力庇护 " + clock(dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS
+                    + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * owned) + " → " + dev.rushorrot.notice.Notices.key(clock(Math.min(
                     dev.rushorrot.core.round.WitchRecord.MAX_BLESSING_MILLIS, dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS
-                    + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * (owned + 1)));
-            case IRON_BUCKET, OAK_LOGS, COAL, IRON_PICKAXE, BREAD -> "复生时放进背包";
-            case BELL -> "复生时放进背包 · 敲响后，附近的怪物玩家发光";
-            case SHIELD -> "复生时放进副手";
+                    + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * (owned + 1)))));
+            case IRON_BUCKET, OAK_LOGS, COAL, IRON_PICKAXE, BREAD -> List.of("复生时放进背包");
+            case BELL -> List.of("复生时放进背包", "敲响后，**附近的怪物玩家发光**");
+            case SHIELD -> List.of("复生时放进**副手**");
             default -> throw new IllegalArgumentException("A witch potion is described above: " + offer);
         };
     }

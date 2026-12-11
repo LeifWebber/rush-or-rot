@@ -79,6 +79,16 @@ public final class MonsterBoxGameTest {
                 test.assertValueEqual(box.get(DataComponents.LORE).lines().getFirst().getString(), "升级拘魂袋，它能开出更疯狂的东西",
                         "Its one line points at the soulcatcher");
                 test.assertTrue(MonsterBox.heldHint(owner, box).isPresent(), "Held, it tells how to use it");
+                // The witch sells it in the peaceful camp: no native "disabled in peaceful" line, and the promise stands out.
+                var sold = dev.rushorrot.lobby.MonsterShop.goods(dev.rushorrot.core.round.ShopOffer.MONSTER_BOX,
+                        dev.rushorrot.core.config.RulesConfig.defaults(), dev.rushorrot.core.round.MonsterRole.ZOMBIE);
+                test.assertTrue(sold.getOrDefault(DataComponents.TOOLTIP_DISPLAY, net.minecraft.world.item.component.TooltipDisplay.DEFAULT)
+                        .shows(DataComponents.ENTITY_DATA) == false, "The shop's box hides the peaceful warning");
+                var promise = sold.get(DataComponents.LORE).lines().get(1);
+                test.assertValueEqual(promise.getString(), "升级拘魂袋，它能开出更疯狂的东西", "The shop repeats the box's promise");
+                test.assertTrue(promise.toFlatList().stream().anyMatch(part -> part.getString().equals("更疯狂的东西")
+                        && net.minecraft.network.chat.TextColor.fromLegacyFormat(net.minecraft.ChatFormatting.WHITE).equals(part.getStyle().getColor())),
+                        "…with its wildest words highlighted");
                 test.assertTrue(MonsterBox.useOn(owner, InteractionHand.MAIN_HAND, hit(owner.blockPosition().east(2).below())), "A box opens on a block");
                 test.assertValueEqual(owner.getMainHandItem().getCount(), 1, "Opening spends one box");
                 test.assertTrue(!owned(owner).isEmpty(), "What came out is the owner's");
