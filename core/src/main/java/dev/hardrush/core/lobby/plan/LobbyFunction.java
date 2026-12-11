@@ -5,8 +5,9 @@ import static dev.hardrush.core.lobby.plan.Binding.*;
 import java.util.*;
 
 /**
- * Every lobby function a pack can bind. A new required function must either be enforced at publish time or
- * declare a {@link Fallback}, so that packs built for older mod versions still install.
+ * Every lobby function a pack can bind. A draft missing a required function cannot be published. A pack already
+ * published without one still installs only if the function declares a {@link Fallback}, the stand-in placed for
+ * it; so a required function added later must declare one, or packs built for older mod versions stop installing.
  */
 public enum LobbyFunction {
     /** Standing in one of its zones or occupying one of its seats (issue #160) is being at the assembly. */
@@ -101,7 +102,5 @@ public enum LobbyFunction {
     public boolean required() { return required; }
     public Fallback fallback() { return fallback; }
     public Optional<BlockRequirement> block() { return Optional.ofNullable(block); }
-    /** Required and without a stand-in: a pack missing it cannot be published. */
-    public boolean publishEnforced() { return required && fallback == Fallback.NONE; }
     public static Optional<LobbyFunction> byId(String id) { return Optional.ofNullable(BY_ID.get(id)); }
 }
