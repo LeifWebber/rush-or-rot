@@ -3,14 +3,11 @@ package dev.rushorrot.monster;
 import dev.rushorrot.core.round.MonsterBoxPool;
 import dev.rushorrot.core.round.MonsterBoxPool.Result;
 import dev.rushorrot.notice.Notices;
-import java.util.List;
 import java.util.Optional;
-import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.Style;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -28,7 +25,6 @@ import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Rarity;
-import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.phys.BlockHitResult;
@@ -40,7 +36,8 @@ import net.minecraft.world.phys.BlockHitResult;
  */
 public final class MonsterBox {
     public static final String PURPOSE = "monster_box";
-    private static final String TAGLINE = "升级拘魂袋，它能开出更疯狂的东西";
+    /** The box's promise, in {@link Notices} markup; the witch's shop says it under the box too. */
+    public static final String TAGLINE = "**升级拘魂袋**，它能开出**更疯狂的东西**";
     private static final String USAGE = "右键方块或水面，放出一只随机生物";
     private static final Rarity[] RARITIES = {Rarity.COMMON, Rarity.UNCOMMON, Rarity.RARE, Rarity.EPIC};
     /** The sculk shrieker's warden search (SculkShriekerBlockEntity → SpawnUtil.trySpawnMob): 20 tries, ±5 across, ±6 up and down. */
@@ -54,8 +51,7 @@ public final class MonsterBox {
         stack.set(DataComponents.ITEM_NAME, Component.literal("怪物盲盒"));
         stack.set(DataComponents.RARITY, RARITIES[Math.min(MonsterSoulcatcher.tier(player), RARITIES.length - 1)]);
         stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
-        stack.set(DataComponents.LORE, new ItemLore(List.of(Component.literal(TAGLINE)
-                .withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GRAY)))));
+        dev.rushorrot.notice.ItemText.lore(stack, TAGLINE);
         return MonsterItems.bind(player, stack, PURPOSE);
     }
 
