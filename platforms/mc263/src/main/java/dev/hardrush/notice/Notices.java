@@ -23,7 +23,8 @@ import net.minecraft.sounds.SoundSource;
  *
  * <p>Text is written in a small markup so the core rule layer can produce hints without Minecraft types:
  * {@code **key**} is white, {@code [[name]]} is a bold white player name, {@code ·} is dark gray and everything else
- * is gray, and {@code {{…}}} wears the coin item's green (see {@link #COINS}). The other colour the rules allow needs
+ * is gray, and {@code {{…}}} wears the coin item's green (see {@link #COINS}). A line that starts with {@link #WARNING}
+ * is a warning ({@link #warn}): all of it bold gold but its {@code ·} separators, other markers dropped. The other colour the rules allow needs
  * no markup: every {@link #TOTEM} in player-facing text wears the totem item's gold wherever it is said, applied here at
  * the outlets ({@link #format}, {@link #bar}, {@link #title}, and {@link #styled} for text that never passes them).
  * Wrap dynamic values with {@link #key} or {@link #name} so they cannot inject markup.
@@ -37,6 +38,9 @@ public final class Notices {
     public static final Style NAME = KEY.withBold(true);
     private static final Style SEPARATOR = Style.EMPTY.withColor(ChatFormatting.DARK_GRAY).withItalic(false);
     private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
+    private static final Style WARN = Style.EMPTY.withColor(ChatFormatting.GOLD).withBold(true).withItalic(false);
+    /** Opens a whole-line warning; see {@link #warn}. */
+    public static final String WARNING = "!!";
     /** The coin currency's name in the colour of its item. */
     public static final String COINS = "{{怪物币}}";
     /**
@@ -77,7 +81,7 @@ public final class Notices {
      * Highlight markers in shared wording are dropped rather than coloured; only {@link #TOTEM} keeps its gold.
      */
     public static Component bar(String markup) {
-        return styled(markup.replace("**", "").replace("[[", "").replace("]]", "")
+        return styled(unwarned(markup).replace("**", "").replace("[[", "").replace("]]", "")
                 .replace("{{", "").replace("}}", ""), KEY);
     }
 
@@ -107,6 +111,7 @@ public final class Notices {
     }
 
     public static Component format(String markup) {
+        if (markup.startsWith(WARNING)) return warning(markup.substring(WARNING.length()));
         MutableComponent out = Component.empty();
         var text = new StringBuilder();
         Style style = BODY;
@@ -129,6 +134,23 @@ public final class Notices {
         }
         flush(out, text, style);
         return out;
+    }
+
+    /** A warning line: bold gold throughout, the separators still dark gray; highlights would not show on it. */
+    private static Component warning(String markup) {
+        MutableComponent out = Component.empty();
+        var runs = markup.replace("**", "").replace("[[", "").replace("]]", "").replace("{{", "").replace("}}", "").split("·", -1);
+        for (int i = 0; i < runs.length; i++) {
+            if (i > 0) out.append(Component.literal("·").setStyle(SEPARATOR.withBold(true)));
+            // Already gold, so the term needs no colour of its own here.
+            if (!runs[i].isEmpty()) out.append(Component.literal(runs[i]).setStyle(WARN));
+        }
+        return out;
+    }
+
+    /** {@code markup} without the warning opener, for the outlets that have no warning style. */
+    private static String unwarned(String markup) {
+        return markup.startsWith(WARNING) ? markup.substring(WARNING.length()) : markup;
     }
 
     private static void flush(MutableComponent out, StringBuilder text, Style style) {
@@ -179,6 +201,17 @@ public final class Notices {
     public static void refuse(ServerPlayer player, String markup) {
         hint(player, markup);
         if (online(player)) rejectionSound(player);
+    }
+
+    /**
+     * T1 warning: something the player must act on now (items dropped at their feet that will vanish). It shares
+     * {@link #hint}'s place and priority, but the whole line is bold gold and a chime sounds at once, unlike the
+     * refusal's low note. A {@link #hintNext} given in the same breath waits behind it.
+     */
+    public static void warn(ServerPlayer player, String markup) {
+        hint(player, WARNING + unwarned(markup));
+        if (online(player)) player.connection.send(new ClientboundSoundPacket(SoundEvents.NOTE_BLOCK_BELL,
+                SoundSource.PLAYERS, player.getX(), player.getY(), player.getZ(), .7f, 1f, 0));
     }
 
     private static void rejectionSound(ServerPlayer player) {

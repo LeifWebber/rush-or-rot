@@ -232,8 +232,11 @@ public final class RevivalAltar {
             if (!blessed.contains(key) && dev.hardrush.revival.RevivalSupplies.count(life, dev.hardrush.core.round.ShopOffer.LONGER_BLESSING) > 0)
                 bless(player, round, life);
             if (!delivering.add(key)) continue;
-            if (dev.hardrush.revival.RevivalSupplies.count(life, dev.hardrush.core.round.ShopOffer.BONUS_CHEST) > 0 && chested.add(key))
-                dev.hardrush.revival.RevivalSupplies.bonusChest(player);
+            if (dev.hardrush.revival.RevivalSupplies.count(life, dev.hardrush.core.round.ShopOffer.BONUS_CHEST) > 0 && chested.add(key)) {
+                // Next, not now: a warning about items spilled at the landing (which vanish) goes first.
+                dev.hardrush.notice.Notices.hintNext(player, dev.hardrush.revival.RevivalSupplies.bonusChest(player)
+                        ? "在女巫那买的奖励箱在你附近，别忘了领取哦~" : "奖励箱放不下，东西直接进了背包");
+            }
             // A refusal (another commit in flight) retries next tick; the chest is already down.
             session.requestRevivalSupplyLanded(round.roundId(), life.id(), life.lifeSequence(), reply -> delivering.remove(key));
         }

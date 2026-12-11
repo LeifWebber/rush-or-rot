@@ -401,12 +401,16 @@ public final class RoundRuntime {
                 catch (RuntimeException error) { LOGGER.error("Revival totem waypoint update failed", error); }
                 // Observers follow the same committed phase; their hints also feed the action bar.
                 try { dev.hardrush.observe.Observation.tick(server); } catch (RuntimeException error) { LOGGER.error("Observation update failed", error); }
-                // Before feedback renders: the compass's own hint shares the action bar.
-                try { dev.hardrush.revival.FallenCompass.tick(server, session.snapshot().orElse(null)); }
-                catch (RuntimeException error) { LOGGER.error("Fallen compass update failed", error); }
+                // Before feedback renders: a stronghold's notice shares the action bar.
+                try { dev.hardrush.revival.StrongholdCompass.tick(server, session.snapshot().orElse(null), session); }
+                catch (RuntimeException error) { LOGGER.error("Stronghold compass update failed", error); }
                 // The altar's hints feed the same action bar, so it runs before feedback renders.
                 try { session.snapshot().ifPresent(round -> dev.hardrush.lobby.RevivalAltar.tick(server, round, session)); }
                 catch (RuntimeException error) { LOGGER.error("Revival altar update failed", error); }
+                // After the altar, whose bonus chest may spill, so the warning is offered with the chest's own line and
+                // shows first; before feedback renders.
+                try { dev.hardrush.player.Spills.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("Spill warning update failed", error); }
                 session.view().ifPresent(round -> dev.hardrush.lobby.PlayerFeedback.tick(server, round, session));
                 try { session.view().ifPresent(round -> dev.hardrush.hunt.HuntBossBars.tick(server, round, session)); }
                 catch (RuntimeException error) { LOGGER.error("Hunt boss bar update failed", error); }

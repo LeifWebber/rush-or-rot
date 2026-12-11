@@ -12,7 +12,7 @@ import dev.hardrush.round.RoundSession;
 import dev.hardrush.player.PlayerProfiles;
 import dev.hardrush.world.RoundWorldBundle;
 import dev.hardrush.lobby.LobbyRuntime;
-import dev.hardrush.revival.FallenCompass;
+import dev.hardrush.revival.WaypointCompass;
 import dev.hardrush.revival.RevivalTotems;
 import dev.hardrush.locator.PlayerLocator;
 import dev.hardrush.monster.MonsterRoundRuntime;
@@ -1238,7 +1238,7 @@ public final class LobbyRuntimeGameTest {
         return true;
     }
     private static int compasses(net.minecraft.world.entity.player.Inventory inventory) {
-        return (int) java.util.stream.IntStream.range(0, inventory.getContainerSize()).filter(i -> FallenCompass.is(inventory.getItem(i))).count();
+        return (int) java.util.stream.IntStream.range(0, inventory.getContainerSize()).filter(i -> WaypointCompass.is(WaypointCompass.Kind.FALLEN, inventory.getItem(i))).count();
     }
 
     /** Item counts a body holds, 遗落之地 compasses aside. */
@@ -1246,7 +1246,7 @@ public final class LobbyRuntimeGameTest {
         var counts = new java.util.HashMap<net.minecraft.world.item.Item, Integer>();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
             var stack = inventory.getItem(i);
-            if (!stack.isEmpty() && !FallenCompass.is(stack)) counts.merge(stack.getItem(), stack.getCount(), Integer::sum);
+            if (!stack.isEmpty() && WaypointCompass.kind(stack).isEmpty()) counts.merge(stack.getItem(), stack.getCount(), Integer::sum);
         }
         return counts;
     }

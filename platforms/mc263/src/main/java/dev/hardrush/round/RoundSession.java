@@ -1655,6 +1655,32 @@ public final class RoundSession implements AutoCloseable {
                 : e.proposeCheckpoint(UUID.randomUUID(), false));
     }
 
+    /**
+     * A human life stood inside the stronghold centred on {@code place} (要塞指针). Fire and forget like
+     * {@link #threatMilestone}: a find already recorded, another life's late report or a monster's is never queued, and
+     * one that went stale while queued commits a checkpoint instead. Returns whether the find is now queued (by this
+     * call or an earlier one), so the caller may tell the player and need not report it again; false means nothing was
+     * queued and the report may be retried.
+     */
+    public boolean strongholdFound(UUID roundId, UUID playerId, int lifeSequence, dev.hardrush.core.round.StrongholdPlace place) {
+        var key = "stronghold/" + playerId + "/" + place.x() + "/" + place.y() + "/" + place.z();
+        if (queuedOnce.contains(key)) return true;
+        if (engine == null || stopping || state != State.OPEN || competitionLocked()
+                || !engine.committed().roundId().equals(roundId) || !newFind(projected(), playerId, lifeSequence, place)) return false;
+        enqueueOnce(key, e -> newFind(e.committed(), playerId, lifeSequence, place)
+                ? e.proposeStrongholdFound(UUID.randomUUID(), roundId, playerId, lifeSequence, place)
+                : e.proposeCheckpoint(UUID.randomUUID(), false));
+        // Still queued, or already drained into the transition in flight; neither when the queue refused it.
+        return queuedOnce.contains(key) || !newFind(projected(), playerId, lifeSequence, place);
+    }
+
+    private static boolean newFind(RoundSnapshot round, UUID playerId, int lifeSequence, dev.hardrush.core.round.StrongholdPlace place) {
+        var player = round.participants().get(playerId);
+        return (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE)
+                && player != null && player.role() == ParticipantRole.HUMAN_ACTIVE && player.lifeSequence() == lifeSequence
+                && !place.equals(player.stronghold());
+    }
+
     private static boolean counts(RoundSnapshot round, UUID playerId, int lifeSequence, String advancement) {
         var player = round.participants().get(playerId);
         return Bounty.enabled(round.rules()) && Bounty.MILESTONES.containsKey(advancement)

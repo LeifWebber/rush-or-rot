@@ -360,11 +360,26 @@ class RoundSnapshotCodecMigrationTest {
     }
 
     /**
-     * A current encoding rewritten in the schema-22 layout, of a round without heads, human kills or bounty locks
-     * where {@code entered} participants entered play. A schema bump adds its step here only.
+     * A current encoding rewritten in the schema-22 layout, of a round without heads, human kills, bounty locks or
+     * strongholds found where {@code entered} participants entered play. A schema bump adds its step here only.
      */
     static byte[] currentAsV22(byte[] current, int entered) {
-        return asSchemaTwentyTwo(asSchemaTwentyThree(asSchemaTwentyFour(asSchemaTwentyFive(current))), entered);
+        return asSchemaTwentyTwo(asSchemaTwentyThree(asSchemaTwentyFour(asSchemaTwentyFive(asSchemaTwentySix(current)))), entered);
+    }
+
+    /** The v27 stronghold count, written after the v26 bounty locks and before the v21 heads. */
+    static final int STRONGHOLDS = 4;
+
+    /** {@code v27}, of a round without heads where nobody found a stronghold, without its empty v27 count. */
+    static byte[] asSchemaTwentySix(byte[] v27) {
+        int at = v27.length - TROPHY_TAIL - STRONGHOLDS;
+        assertEquals(0, ByteBuffer.wrap(v27).getLong(v27.length - TROPHY_TAIL), "Only a round without heads");
+        assertEquals(0, ByteBuffer.wrap(v27).getInt(at), "Only a round where nobody found a stronghold");
+        byte[] v26 = new byte[v27.length - STRONGHOLDS];
+        System.arraycopy(v27, 0, v26, 0, at);
+        System.arraycopy(v27, at + STRONGHOLDS, v26, at, v27.length - at - STRONGHOLDS);
+        ByteBuffer.wrap(v26).putInt(4, 26);
+        return v26;
     }
 
     /** The v26 bounty lock count, written after the v25 human kill scores and before the v21 heads. */
@@ -618,6 +633,41 @@ class RoundSnapshotCodecMigrationTest {
         int idAt = countAt + 4;
         ByteBuffer.wrap(bytes).putLong(idAt, 99);
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(bytes));
+    }
+
+    @Test void strongholdsRoundTripAndRejectUnknownOrRepeatedParticipants() {
+        var found = new StrongholdPlace(1_204, 27, -660);
+        var finder = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false)
+                .withStronghold(found);
+        var other = new Participant(VICTIM, "Victim", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
+        var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
+                900_000, 0, Map.of(KILLER, finder, VICTIM, other), false, false, null);
+        byte[] bytes = RoundSnapshotCodec.encode(snapshot);
+        var decoded = RoundSnapshotCodec.decode(bytes);
+        assertEquals(snapshot, decoded);
+        assertEquals(java.util.Optional.of(found), decoded.participants().get(KILLER).strongholdFound());
+        assertEquals(java.util.Optional.empty(), decoded.participants().get(VICTIM).strongholdFound());
+        // The v27 section sits just before the heads' two empty counts: a count, then an id and three coordinates.
+        int countAt = bytes.length - TROPHY_TAIL - (4 + 16 + 4 + 4 + 4);
+        assertEquals(1, ByteBuffer.wrap(bytes).getInt(countAt));
+        assertEquals(1_204, ByteBuffer.wrap(bytes).getInt(countAt + 4 + 16));
+        byte[] unknown = bytes.clone();
+        ByteBuffer.wrap(unknown).putLong(countAt + 4, 99);
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(unknown));
+        byte[] overcounted = bytes.clone();
+        ByteBuffer.wrap(overcounted).putInt(countAt, 3);
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(overcounted));
+    }
+
+    @Test void schemaTwentySixAndEarlierReadNoStronghold() {
+        var plain = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false);
+        var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
+                900_000, 0, Map.of(KILLER, plain), false, false, null);
+        byte[] v26 = asSchemaTwentySix(RoundSnapshotCodec.encode(snapshot));
+        assertEquals(26, ByteBuffer.wrap(v26).getInt(4));
+        var decoded = RoundSnapshotCodec.decode(v26);
+        assertEquals(snapshot, decoded);
+        assertEquals(java.util.Optional.empty(), decoded.participants().get(KILLER).strongholdFound());
     }
 
     /** The current encoding without its trailing v10 loose-totem count, which an empty registry writes as 0. */

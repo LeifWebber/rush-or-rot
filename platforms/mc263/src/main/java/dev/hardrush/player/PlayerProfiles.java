@@ -838,7 +838,7 @@ public final class PlayerProfiles implements AutoCloseable {
         var target = entry.target;
         // Queued behind the write that sealed them, so the suspension never goes back to owing them.
         supply(() -> { journal.join().suspend(player.getUUID(), target, encode(delivered)); return null; });
-        for (var stack : owed) player.spawnAtLocation(player.level(), stack);
+        Spills.drop(player, owed);
     }
 
     public static boolean isRespawnAllowed(ServerPlayer player) {
@@ -1206,9 +1206,12 @@ public final class PlayerProfiles implements AutoCloseable {
             dev.hardrush.revival.RevivalSupplies.fill(player, participant, leftovers);
             // Last, so the heads this life revived with take the room of neither.
             dev.hardrush.revival.TrophyHead.give(player, participant, leftovers);
+            // The waypoint compasses take the hotbar after everything the body already holds, the 遗落之地 first, so it
+            // stands left of the 要塞指针; written with the body, a full backpack never loses them.
+            dev.hardrush.revival.FallenCompass.give(player, round.roundId(), participant.lifeSequence(), spawnLevel, spawn, leftovers);
+            dev.hardrush.revival.StrongholdCompass.give(player, participant, spawnLevel, leftovers);
             ((ProfileTagged) player).hardrush$lifeSequence(participant.lifeSequence());
             ((ProfileTagged) player).hardrush$respawnPermitted(false);
-            dev.hardrush.revival.FallenCompass.claim(server, player.getUUID(), round.roundId(), participant.lifeSequence());
             if (!player.teleportTo(spawnLevel, spawn.x, spawn.y, spawn.z, Set.of(), landing.yaw(), 0, true)) {
                 applyLobbyMode(player);
                 return false;
@@ -1235,6 +1238,8 @@ public final class PlayerProfiles implements AutoCloseable {
                         entry.resume = snapshot;
                         entry.diskSafe = true;
                         entry.ready = true;
+                        // The 遗落之地 is in the written body; a failed write kept the death spot for the retry.
+                        dev.hardrush.revival.FallenCompass.forget(player, round.roundId(), participant.lifeSequence());
                         // Pulled back to camp while the write was landing (a failed or rechecking session, an unfinished
                         // round): the written life resumes through admit, which puts the body back at its landing and
                         // sets the spillover down there, never in camp.

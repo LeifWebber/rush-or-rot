@@ -64,9 +64,10 @@ public final class RevivalSupplies {
 
     /**
      * Sets down a vanilla bonus chest next to the landed player, torches around it as vanilla's feature does. Where no
-     * spot within reach takes it (a cliff edge, open water), its loot goes straight into the backpack.
+     * spot within reach takes it (a cliff edge, open water), its loot goes straight into the backpack. Returns whether
+     * the chest was set down.
      */
-    public static void bonusChest(ServerPlayer player) {
+    public static boolean bonusChest(ServerPlayer player) {
         var level = player.level();
         var origin = player.blockPosition();
         BlockPos spot = null;
@@ -79,7 +80,7 @@ public final class RevivalSupplies {
                 spot = top; break search;
             }
         }
-        if (spot == null || !level.setBlock(spot, Blocks.CHEST.defaultBlockState(), 3)) { unpack(player); return; }
+        if (spot == null || !level.setBlock(spot, Blocks.CHEST.defaultBlockState(), 3)) { unpack(player); return false; }
         RandomizableContainer.setBlockEntityLootTable(level, level.getRandom(), spot, BuiltInLootTables.SPAWN_BONUS_CHEST);
         var torch = Blocks.TORCH.defaultBlockState();
         for (var direction : Direction.Plane.HORIZONTAL) {
@@ -88,6 +89,7 @@ public final class RevivalSupplies {
             if (level.getBlockState(at).canBeReplaced() && level.getFluidState(at).isEmpty() && torch.canSurvive(level, at)
                     && !at.equals(origin) && !at.equals(origin.above())) level.setBlock(at, torch, 3);
         }
+        return true;
     }
 
     /** An empty, dry cell on sturdy ground that neither the player nor anything solid occupies. */
@@ -106,18 +108,16 @@ public final class RevivalSupplies {
         table.fill(chest, new LootParams.Builder(level).withParameter(LootContextParams.ORIGIN, Vec3.atCenterOf(player.blockPosition()))
                 .withLuck(player.getLuck()).withParameter(LootContextParams.THIS_ENTITY, player)
                 .create(LootContextParamSets.CHEST), level.getRandom().nextLong());
-        // Unpacked after landing, so a full backpack spills at the landed body's feet.
-        for (var stack : chest.removeAllItems()) give(player, stack, null);
+        // Unpacked after landing, so a full backpack spills at the landed body's feet, and says so.
+        for (var stack : chest.removeAllItems()) dev.hardrush.player.Spills.give(player, stack);
     }
 
-    /** Into the backpack; what does not fit joins {@code leftovers}, or drops at the body's feet when there is no list. */
+    /** Into the backpack; what does not fit joins {@code leftovers}, set down once the body has landed. */
     private static void give(ServerPlayer player, ItemStack stack, java.util.List<ItemStack> leftovers) {
         if (stack.isEmpty()) return;
         // A partial fit still answers true and leaves the rest in the stack.
         player.getInventory().add(stack);
-        if (stack.isEmpty()) return;
-        if (leftovers != null) leftovers.add(stack);
-        else player.spawnAtLocation(player.level(), stack);
+        if (!stack.isEmpty()) leftovers.add(stack);
     }
 
     /** Whether {@code life}'s supplies hold anything bought at all. */
