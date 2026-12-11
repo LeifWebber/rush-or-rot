@@ -30,7 +30,7 @@ Rush or Rot 的代码以 [GNU LGPL v3](LICENSE) 开源，你可以按许可证�
 
 ## 官方渠道
 
-- 源代码与发布：<https://github.com/Trileaf-MC/rush-or-rot>
+- 源代码与发布：<https://github.com/LeifWebber/rush-or-rot>
 
 其他平台上的官方页面会列在这里，不在这里的都不是官方渠道。
 

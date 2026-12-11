@@ -55,7 +55,7 @@ public final class RecordDeskPages {
     public static final int ROSTER_PAGE = 10;
     public static final int FRONT_FASTEST = 5;
     /** The public rules sheet, written out for players whose client ignores web links. */
-    public static final String RULES_TEXT = "https://github.com/Trileaf-MC/rush-or-rot/blob/main/docs/规则公示/规则与数值说明.md";
+    public static final String RULES_TEXT = "https://github.com/LeifWebber/rush-or-rot/blob/main/docs/规则公示/规则与数值说明.md";
     /** {@link #RULES_TEXT} with each path segment URL-encoded, as the link button opens it. */
     public static final URI RULES_URL = URI.create(Arrays.stream(RULES_TEXT.split("/", -1))
             .map(segment -> segment.contains(":") ? segment : encode(segment)).collect(Collectors.joining("/")));
