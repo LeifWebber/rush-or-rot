@@ -104,12 +104,21 @@ class HuntPressureTest {
     private RoundEngine engine() {
         var players = new LinkedHashMap<UUID, Participant>();
         var camp = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.SKELETON, MonsterDimension.OVERWORLD, 0, 2, Map.of(), MonsterWallet.EMPTY);
+                MonsterRole.SKELETON, MonsterDimension.OVERWORLD, 0, 2, Map.of(), quiverWallet(RULES));
         for (var p : List.of(human(strong, NETHER), human(weak, HumanThreat.NONE), camp)) players.put(p.id(), p);
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), () -> 0);
         for (var p : players.values()) accept(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
         return engine;
+    }
+
+    /** A skeleton's wallet with the assault upgrade at its top level, which earns the quiver, and nothing left to spend. */
+    private static MonsterWallet quiverWallet(RulesConfig rules) {
+        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole(rules, MonsterRole.SKELETON);
+        for (int level = 1; level < BowArm.MAX_LEVEL; level++)
+            wallet = wallet.buy(rules, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, wallet.nextPrice(rules, ShopOffer.ARMS_ASSAULT));
+        assertTrue(wallet.bowArms().has(BowSkill.QUIVER));
+        return wallet;
     }
 
     private static void accept(RoundEngine engine, RoundTransition transition) { assertTrue(engine.accept(transition)); }

@@ -694,6 +694,9 @@ public final class RoundEngine {
                 expectedDeploymentSequence, ParticipantRole.MONSTER_DEPLOYED);
         requireOpenRescue(before);
         if (player.monsterRole() != skill.role()) throw new IllegalStateException("当前怪物角色不能使用此技能。");
+        // The quiver is earned, not born with the form (docs/plan/骷髅专武.md §5.1): only a bow that has it may open it.
+        if (skill == MonsterSkill.SKELETON_QUIVER && !player.wallet().bowArms().has(BowSkill.QUIVER))
+            throw new IllegalStateException("这把弓还没有备箭，把" + ShopOffer.ARMS_ASSAULT.title() + "升满才有。");
         if (player.monsterSkillRemainingMillis(skill, nowEpochMillis) > 0) {
             throw new Refusal.Exception(Refusal.SKILL_COOLDOWN, "技能仍在冷却。");
         }

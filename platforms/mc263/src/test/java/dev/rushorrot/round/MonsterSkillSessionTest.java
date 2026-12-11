@@ -164,9 +164,13 @@ class MonsterSkillSessionTest {
     }
     private Path seed(MonsterRole role, Map<MonsterSkill, Long> cooldowns) throws Exception {
         var path = temporary.toRealPath().resolve("monster-skills.sqlite");
-        var participant = new Participant(player, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                123, 0, 3, false, role, MonsterDimension.OVERWORLD, 0, 4, cooldowns);
         var base = RulesConfig.defaults();
+        // The quiver is earned: assault at its top level (docs/plan/骷髅专武.md §5.1).
+        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole(base, MonsterRole.SKELETON);
+        for (int level = 1; level < BowArm.MAX_LEVEL; level++)
+            wallet = wallet.buy(base, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, wallet.nextPrice(base, ShopOffer.ARMS_ASSAULT));
+        var participant = new Participant(player, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
+                123, 0, 3, 0, role, MonsterDimension.OVERWORLD, 0, 4, cooldowns, wallet);
         var values = new java.util.LinkedHashMap<>(base.combatValues());
         values.put("skeleton.burstCooldownMillis", 90_000.0);
         var rules = new RulesConfig(base.schemaVersion(), base.mode(), base.minecraftVersion(), base.difficulty(),

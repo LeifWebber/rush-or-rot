@@ -27,13 +27,25 @@ class MonsterSkillTest {
         return fixture(role, MonsterRole.SKELETON, rules, cooldowns);
     }
     private RoundEngine fixture(ParticipantRole role, MonsterRole monsterRole, RulesConfig rules, Map<MonsterSkill, Long> cooldowns) {
+        return fixture(role, monsterRole, rules, cooldowns, quiverWallet(rules));
+    }
+    private RoundEngine fixture(ParticipantRole role, MonsterRole monsterRole, RulesConfig rules, Map<MonsterSkill, Long> cooldowns,
+                                MonsterWallet wallet) {
         var participant = new Participant(player, "Skill", role, false, false, 123, 0, 3, false,
-                monsterRole, MonsterDimension.OVERWORLD, 0, 4, cooldowns);
+                monsterRole, MonsterDimension.OVERWORLD, 0, 4, cooldowns).withWallet(wallet);
         var snapshot = new RoundSnapshot(round, 1, 123, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant), true, false, null);
         var engine = RoundEngine.restore(snapshot, clock);
         apply(engine, engine.proposeOnline(UUID.randomUUID(), player, "Skill", true));
         return engine;
+    }
+    /** A skeleton's wallet with the assault upgrade at its top level, which earns the quiver, and nothing left to spend. */
+    private static MonsterWallet quiverWallet(RulesConfig rules) {
+        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole(rules, MonsterRole.SKELETON);
+        for (int level = 1; level < BowArm.MAX_LEVEL; level++)
+            wallet = wallet.buy(rules, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, wallet.nextPrice(rules, ShopOffer.ARMS_ASSAULT));
+        assertTrue(wallet.bowArms().has(BowSkill.QUIVER));
+        return wallet;
     }
     /** Keep the reservation tests' historical 90-second window independent of production defaults. */
     private static RulesConfig skillRules(long cooldown) {
@@ -84,6 +96,23 @@ class MonsterSkillTest {
         apply(reopened, reopened.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 5));
         apply(reopened, skill(reopened, MonsterSkill.SKELETON_QUIVER, NOW));
         assertEquals(NOW + 90_000, current(reopened).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
+    }
+
+    @Test void onlyABowThatEarnedTheQuiverMayOpenIt() {
+        var rules = skillRules(90_000);
+        // Assault one level short of the top: every number of the upgrade, but not its skill.
+        var almost = MonsterWallet.EMPTY.credit(112).chooseRole(rules, MonsterRole.SKELETON);
+        for (int level = 1; level < BowArm.MAX_LEVEL - 1; level++)
+            almost = almost.buy(rules, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, almost.nextPrice(rules, ShopOffer.ARMS_ASSAULT));
+        for (var wallet : List.of(MonsterWallet.EMPTY, almost)) {
+            var engine = fixture(ParticipantRole.MONSTER_LOBBY, MonsterRole.SKELETON, rules, Map.of(), wallet);
+            apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 4));
+            assertThrows(IllegalStateException.class, () -> skill(engine, MonsterSkill.SKELETON_QUIVER, NOW));
+            assertFalse(engine.pending());
+            assertTrue(current(engine).monsterSkillReadyAtMillis().isEmpty(), "Nothing is reserved for a bow without the quiver");
+        }
+        var earned = deployed();
+        apply(earned, skill(earned, MonsterSkill.SKELETON_QUIVER, NOW));
     }
 
     @Test void roleRoundLifeDeploymentOnlineAndRunningPhaseAreAllRequired() {

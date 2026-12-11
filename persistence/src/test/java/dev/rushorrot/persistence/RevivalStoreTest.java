@@ -111,6 +111,15 @@ class RevivalStoreTest {
                             attacker.lifeSequence(), attacker.monsterDeploymentSequence(), MonsterRole.SKELETON));
                     attacker = fixture.player(monster);
                 }
+                if (!skillDeadlines.containsKey(monster)) {
+                    // The quiver is earned at the witch: assault bought to its top level, on coins granted for it.
+                    fixture.commit(fixture.engine.proposeAdminCoins(UUID.randomUUID(), fixture.round(), monster,
+                            attacker.lifeSequence(), attacker.wallet().coins(), 176));
+                    for (int level = 1; level < BowArm.MAX_LEVEL; level++)
+                        fixture.commit(fixture.engine.proposeShopPurchase(UUID.randomUUID(), fixture.round(), monster,
+                                attacker.lifeSequence(), attacker.monsterDeploymentSequence(), ShopOffer.ARMS_ASSAULT,
+                                fixture.player(monster).wallet().nextPrice(rules, ShopOffer.ARMS_ASSAULT)));
+                }
                 fixture.commit(fixture.engine.proposeMonsterDeploy(UUID.randomUUID(), fixture.round(), monster,
                         attacker.lifeSequence(), attacker.monsterDeploymentSequence()));
                 attacker = fixture.player(monster);
