@@ -13,5 +13,6 @@ public abstract class PlayerProgressDimensionMixin {
     @Inject(method = "triggerDimensionChangeTriggers", at = @At("TAIL"))
     private void ror$captureEndPresence(ServerLevel previous, CallbackInfo ci) {
         ProgressRuntime.dimensionChanged((ServerPlayer) (Object) this);
+        dev.rushorrot.endportal.EndPortalEntries.dimensionChanged((ServerPlayer) (Object) this, previous);
     }
 }

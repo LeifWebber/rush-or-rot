@@ -272,6 +272,7 @@ def gameTestSuites = [
     totemDrops       : [flag: false, filter: 'totem_drop_game_test*'],
     totemTab         : [flag: false, filter: 'totem_tab_game_test*'],
     totemWaypoints   : [flag: false, filter: 'totem_waypoint_game_test*'],
+    endPortals       : [flag: false, filter: 'end_portal_reveal_game_test*'],
     // The ServerReplay compatibility layer (issue #153) with the locked ServerReplay loaded; nothing else loads it.
     replayCompat     : [filter: 'replay_compat_game_test*', mods: ['ServerReplay', 'fabric-language-kotlin']],
     // What the camp shows in packets only (honours, courtyard models, podium, archive, hunt display, player-list text) in

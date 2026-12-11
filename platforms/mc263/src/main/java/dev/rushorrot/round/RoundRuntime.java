@@ -195,6 +195,20 @@ public final class RoundRuntime {
             }, new BookInventorySaver(server)), MonotonicClock.system()));
             session.onCommitted((before, after) -> applyPlayers(server, session.committedEventType(), before, after));
             session.totemAttendance(round -> dev.rushorrot.revival.TotemDrops.attended(server, round));
+            // 末地传送门公布: entries through the overworld's End portals, the End's occupants and the portals' bowties.
+            var endPortals = new dev.rushorrot.endportal.EndPortalEntries.Access() {
+                @Override public Optional<RoundSnapshot> view() { return session.view(); }
+                @Override public boolean overworld(net.minecraft.server.level.ServerLevel level) { return level != null && formalLevel(server, Level.OVERWORLD) == level; }
+                @Override public boolean end(net.minecraft.server.level.ServerLevel level) { return level != null && formalLevel(server, Level.END) == level; }
+                @Override public boolean report(net.minecraft.server.level.ServerPlayer player, dev.rushorrot.core.round.EndPortalPlace place) {
+                    var round = session.snapshot().orElse(null);
+                    var participant = round == null ? null : round.participants().get(player.getUUID());
+                    return participant == null || session.endPortalEntered(round.roundId(), participant.id(), participant.lifeSequence(), place);
+                }
+            };
+            dev.rushorrot.endportal.EndPortalEntries.configure(server, endPortals);
+            dev.rushorrot.locator.EndPortalWaypoints.configure(server, endPortals);
+            session.endPresence(round -> dev.rushorrot.endportal.EndPortalEntries.inEnd(server, round));
             // The records' one listener: the TAB list, the camp's podium and honours and the automatic reports follow corrections.
             session.onRecordsChanged(() -> {
                 refreshTab(server, true);
@@ -399,6 +413,13 @@ public final class RoundRuntime {
                 // Every phase too, so a round's end, a change of dimension or a camp body takes the totems' bowties away at once.
                 try { dev.rushorrot.locator.TotemWaypoints.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Revival totem waypoint update failed", error); }
+                // Every phase too, so a round's end or an emptied End takes the End portals' bowties away at once; its
+                // hints are offered before feedback renders.
+                try { dev.rushorrot.locator.EndPortalWaypoints.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("End portal waypoint update failed", error); }
+                // Entries are offered to the round, and their entrants' lines given, before feedback renders.
+                try { dev.rushorrot.endportal.EndPortalEntries.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("End portal entry update failed", error); }
                 // Observers follow the same committed phase; their hints also feed the action bar.
                 try { dev.rushorrot.observe.Observation.tick(server); } catch (RuntimeException error) { LOGGER.error("Observation update failed", error); }
                 // Before feedback renders: a stronghold's notice shares the action bar.
@@ -585,6 +606,8 @@ public final class RoundRuntime {
             dev.rushorrot.bounty.BountyRuntime.close(server);
             CombatRuntime.unconfigure(server);
             dev.rushorrot.death.DeathNarration.unconfigure(server);
+            dev.rushorrot.endportal.EndPortalEntries.unconfigure(server);
+            dev.rushorrot.locator.EndPortalWaypoints.unconfigure(server);
             dev.rushorrot.pact.DuskPactRuntime.close(server);
             dev.rushorrot.hunt.LateShelterRuntime.close(server);
             dev.rushorrot.lobby.HumanEntry.close(server);
@@ -640,11 +663,17 @@ public final class RoundRuntime {
 
     /** The ready overworld of the session's current round, or null outside a formal round. */
     public static net.minecraft.server.level.ServerLevel formalOverworld(MinecraftServer server) {
+        return formalLevel(server, Level.OVERWORLD);
+    }
+
+    /** The session's current round's ready level of {@code semantic} dimension, or null outside a formal round. */
+    private static net.minecraft.server.level.ServerLevel formalLevel(MinecraftServer server,
+            net.minecraft.resources.ResourceKey<Level> semantic) {
         var session = SESSIONS.get(server);
         var worlds = WORLDS.get(server);
         return session != null && worlds != null && worlds.ready()
                 && session.snapshot().filter(r -> r.roundId().equals(worlds.roundId())).isPresent()
-                ? worlds.level(Level.OVERWORLD) : null;
+                ? worlds.level(semantic) : null;
     }
 
     public static Optional<RoundSnapshot> snapshot(MinecraftServer server) {
@@ -718,6 +747,9 @@ public final class RoundRuntime {
         dev.rushorrot.pact.DuskPactRuntime.tick(server);
         if (before.result() == null && CelebrationRuntime.successful(after)) CelebrationRuntime.start(server, after);
         dev.rushorrot.revival.TotemDrops.onCommitted(server, eventType, before, after);
+        SESSIONS.get(server).committedEndPortalEntry().ifPresent(entry ->
+                dev.rushorrot.endportal.EndPortalEntries.committed(server, entry.playerId(), entry.place(), before, after));
+        dev.rushorrot.locator.EndPortalWaypoints.committed(server, before, after);
         LobbyRuntime.onCommitted(server, before, after);
         // A result settles the round into the records in the same commit, and may crown a new champion or winner.
         if (!before.roundId().equals(after.roundId()) || !java.util.Objects.equals(before.result(), after.result()))
