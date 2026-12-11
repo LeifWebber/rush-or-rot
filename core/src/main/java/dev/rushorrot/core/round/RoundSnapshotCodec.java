@@ -168,7 +168,8 @@ public final class RoundSnapshotCodec {
                     .filter(entry -> entry.getValue().witch().spent() > 0).toList();
             out.writeInt(banked.size());
             for (var entry : banked) { writeUuid(out, entry.getKey()); out.writeInt(entry.getValue().witch().spent()); }
-            // Schema 31: since when the End is occupied, then the End portals counting down or revealed, by place.
+            // Schema 31: since when the End is occupied, who is counted in it, who is awaited back after a restart, then the
+            // End portals counting down or revealed, by place.
             writeEndPortals(out, snapshot.commons().endPortals());
             out.flush();
             if (bytes.size() > limit) throw new IllegalArgumentException("Snapshot exceeds size limit");
@@ -186,6 +187,10 @@ public final class RoundSnapshotCodec {
     private static void writeEndPortals(DataOutputStream out, EndPortals portals) throws IOException {
         out.writeBoolean(portals.occupiedSince().isPresent());
         if (portals.occupiedSince().isPresent()) out.writeLong(portals.occupiedSince().getAsLong());
+        for (var ids : java.util.List.of(portals.occupants(), portals.unconfirmed())) {
+            out.writeInt(ids.size());
+            for (var id : ids) writeUuid(out, id); // Sorted.
+        }
         out.writeInt(portals.portals().size());
         for (var entry : portals.portals().entrySet()) { // Sorted by place.
             var place = entry.getKey(); var portal = entry.getValue();
@@ -196,9 +201,11 @@ public final class RoundSnapshotCodec {
         }
     }
 
-    /** Entrants must be participants, each at most once per portal; constructors check the rest. */
+    /** Occupants, the awaited and entrants must be participants, each at most once per set; constructors check the rest. */
     private static EndPortals readEndPortals(DataInputStream in, java.util.Map<UUID, Participant> players) throws IOException {
         var occupied = in.readBoolean() ? java.util.OptionalLong.of(in.readLong()) : java.util.OptionalLong.empty();
+        var occupants = readParticipantIds(in, players);
+        var unconfirmed = readParticipantIds(in, players);
         int count = in.readInt();
         if (count < 0 || count > EndPortals.MAX_PORTALS) throw new IOException("Invalid End portal count");
         var portals = new LinkedHashMap<EndPortalPlace, EndPortals.Portal>();
@@ -215,7 +222,19 @@ public final class RoundSnapshotCodec {
             }
             if (portals.put(place, new EndPortals.Portal(revealed, since, ids)) != null) throw new IOException("Duplicate End portal");
         }
-        return new EndPortals(portals, occupied);
+        return new EndPortals(portals, occupied, occupants, unconfirmed);
+    }
+
+    /** A count, then that many distinct ids of participants. */
+    private static java.util.Set<UUID> readParticipantIds(DataInputStream in, java.util.Map<UUID, Participant> players) throws IOException {
+        int count = in.readInt();
+        if (count < 0 || count > players.size()) throw new IOException("Invalid End occupant count");
+        var ids = new java.util.HashSet<UUID>();
+        for (int i = 0; i < count; i++) {
+            UUID id = readUuid(in);
+            if (!players.containsKey(id) || !ids.add(id)) throw new IOException("End occupant unknown or repeated");
+        }
+        return ids;
     }
 
     private static void writeThreat(DataOutputStream out, HumanThreat threat) throws IOException {

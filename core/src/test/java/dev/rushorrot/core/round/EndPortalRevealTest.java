@@ -97,6 +97,88 @@ class EndPortalRevealTest {
         assertEquals(EndPortals.EMPTY, portals(engine), "An offline entrant neither holds it nor occupies the End");
     }
 
+    @Test void anEntryRightAfterTheLoneEntrantDiedStartsAfresh() {
+        var engine = engine(RulesConfig.defaults());
+        enter(engine, a, P);
+        seconds(30);
+        tick(engine, Set.of(a));
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(a, 1, 0, Optional.empty())), null));
+        // No report since: the dead entrant still stands in the state, but no longer counts.
+        var entry = enter(engine, b, P);
+        assertEquals(EndPortalReveal.Kind.ANNOUNCED, entry.kind(), "Not the dead entrant's countdown inherited");
+        assertEquals(DELAY, entry.remainingNanos());
+        assertEquals(Set.of(b), portals(engine).portals().get(P).entrants());
+        assertEquals(OptionalLong.of(engine.committed().challengeNanos()), portals(engine).occupiedSince(), "The End was empty");
+        assertEquals(Set.of(b), portals(engine).occupants());
+    }
+
+    @Test void anEntryRightAfterTheEndEmptiedAnnouncesARevealedPortalAgain() {
+        var engine = revealed(RulesConfig.defaults());
+        seconds(5);
+        accept(engine, engine.proposeOnline(UUID.randomUUID(), a, "p1", false));
+        var entry = enter(engine, b, P);
+        assertEquals(EndPortalReveal.Kind.ANNOUNCED, entry.kind(), "The lone occupant left before the report: the End was empty");
+        assertEquals(DELAY, entry.remainingNanos());
+        assertEquals(List.of(), EndPortalReveal.visible(engine.view()), "Not shown again at once");
+        assertEquals(OptionalLong.of(DELAY), EndPortalReveal.remainingNanos(engine.view(), P));
+        seconds(DELAY / SECOND);
+        tick(engine, Set.of(b));
+        assertEquals(List.of(P), EndPortalReveal.visible(engine.view()));
+        assertEquals(OptionalLong.empty(), EndPortalReveal.remainingNanos(engine.view(), P), "Showing: nothing remains");
+    }
+
+    @Test void remainingNanosFollowsTheCountdown() {
+        var engine = engine(RulesConfig.defaults());
+        assertEquals(OptionalLong.empty(), EndPortalReveal.remainingNanos(engine.view(), P), "Unknown");
+        enter(engine, a, P);
+        seconds(25);
+        assertEquals(OptionalLong.of(35 * SECOND), EndPortalReveal.remainingNanos(engine.view(), P), "The live view's time");
+        seconds(35);
+        tick(engine, Set.of(a));
+        tick(engine, Set.of());
+        assertEquals(OptionalLong.empty(), EndPortalReveal.remainingNanos(engine.view(), P), "Revealed, the End empty: no wait under way");
+    }
+
+    @Test void aRestartKeepsTheCountdownUntilTheEntrantIsBack() {
+        var engine = engine(RulesConfig.defaults());
+        enter(engine, a, P);
+        seconds(20);
+        tick(engine, Set.of(a));
+        var stop = engine.proposeCheckpoint(UUID.randomUUID(), true);
+        accept(engine, stop);
+        var restored = RoundEngine.restore(RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(engine.committed())), () -> now);
+        assertEquals(Set.of(a), restored.committed().commons().endPortals().unconfirmed(), "The entrant is awaited back");
+        // The first report comes before anybody could reconnect: it cancels nothing and keeps the End occupied.
+        seconds(5);
+        tick(restored, Set.of());
+        var state = portals(restored);
+        assertEquals(Set.of(a), state.portals().get(P).entrants());
+        assertTrue(state.occupiedSince().isPresent());
+        accept(restored, restored.proposeOnline(UUID.randomUUID(), b, "p2", true));
+        assertEquals(EndPortalReveal.Kind.PENDING, EndPortalReveal.enter(restored.view(), b, P).kind(),
+                "Another human back first still finds it counting");
+        // Back online and in the End: an ordinary entrant again, and the countdown runs on to its reveal.
+        accept(restored, restored.proposeOnline(UUID.randomUUID(), a, "p1", true));
+        tick(restored, Set.of(a));
+        assertEquals(Set.of(), portals(restored).unconfirmed());
+        seconds(40);
+        tick(restored, Set.of(a));
+        assertTrue(portals(restored).portals().get(P).revealed(), "Twenty seconds before, forty after: revealed");
+    }
+
+    @Test void anEntrantBackElsewhereAfterARestartCancelsAsUsual() {
+        var engine = engine(RulesConfig.defaults());
+        enter(engine, a, P);
+        seconds(20);
+        accept(engine, engine.proposeCheckpoint(UUID.randomUUID(), true));
+        var restored = RoundEngine.restore(engine.committed(), () -> now);
+        tick(restored, Set.of());
+        assertTrue(portals(restored).portals().containsKey(P));
+        accept(restored, restored.proposeOnline(UUID.randomUUID(), a, "p1", true));
+        tick(restored, Set.of());
+        assertEquals(EndPortals.EMPTY, portals(restored), "Back, but not in the End: cancelled and empty");
+    }
+
     @Test void aPortalIsRevealedWhenItsDelayRunsOutAndShowsAtOnce() {
         var engine = engine(RulesConfig.defaults());
         enter(engine, a, P);
@@ -162,6 +244,8 @@ class EndPortalRevealTest {
     @Test void anUnchangedReportChangesNothing() {
         var engine = engine(RulesConfig.defaults());
         enter(engine, a, P);
+        seconds(1);
+        tick(engine, Set.of(a, c));
         seconds(1);
         var quiet = tick(engine, Set.of(a, c));
         assertSame(quiet.before().commons().endPortals(), quiet.after().commons().endPortals());
@@ -248,7 +332,8 @@ class EndPortalRevealTest {
         var reordered = new LinkedHashMap<EndPortalPlace, EndPortals.Portal>();
         reordered.put(Q, saved.commons().endPortals().portals().get(Q));
         reordered.put(P, saved.commons().endPortals().portals().get(P));
-        var same = withPortals(saved, new EndPortals(reordered, saved.commons().endPortals().occupiedSince()));
+        var state = saved.commons().endPortals();
+        var same = withPortals(saved, new EndPortals(reordered, state.occupiedSince(), state.occupants(), state.unconfirmed()));
         assertArrayEquals(bytes, RoundSnapshotCodec.encode(same));
 
         var empty = withPortals(saved, EndPortals.EMPTY);
@@ -265,9 +350,10 @@ class EndPortalRevealTest {
                 players, false, false, null, new RoundCommons(Map.of(), 0, portals), false, List.of());
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        // The section before the heads' two empty counts: occupancy, a count, then one portal with one entrant.
-        int sectionAt = bytes.length - 8 - (1 + 8 + 4 + (4 * 3 + 1 + 8 + 4 + 16));
-        int countAt = sectionAt + 1 + 8;
+        // The section before the heads' two empty counts: occupancy, no occupant, nobody awaited, a count, then one
+        // portal with one entrant.
+        int sectionAt = bytes.length - 8 - (1 + 8 + 4 + 4 + 4 + (4 * 3 + 1 + 8 + 4 + 16));
+        int countAt = sectionAt + 1 + 8 + 4 + 4;
         assertEquals(1, java.nio.ByteBuffer.wrap(bytes).getInt(countAt));
         int entrantAt = countAt + 4 + 4 * 3 + 1 + 8 + 4;
         byte[] unknown = bytes.clone();

@@ -126,8 +126,16 @@ public final class RoundEngine {
         boolean paused = stored.adminPaused() && (phase == RoundPhase.RUNNING || phase == RoundPhase.RESCUE);
         RoundSnapshot restored = new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(),
                 stored.rules(), phase, paused ? PauseReason.ADMIN : pause(phase, players), stored.challengeNanos(), remaining,
-                players, stored.cleanShutdown(), uncertain, stored.result(), stored.commons(), paused, stored.joinOrder());
+                players, stored.cleanShutdown(), uncertain, stored.result(), awaitingReturn(stored.commons()), paused, stored.joinOrder());
         return new RoundEngine(restored, clock);
+    }
+
+    /**
+     * The commons of a round restored after a restart, which leaves every participant offline: whoever counted in the
+     * End or for a portal's countdown is awaited back before an absence cancels or empties anything (末地传送门公布).
+     */
+    private static RoundCommons awaitingReturn(RoundCommons commons) {
+        return commons.withEndPortals(commons.endPortals().awaitingReturn());
     }
 
     /** An old active round must finish on the old build or be closed through audited recovery. */
@@ -152,7 +160,7 @@ public final class RoundEngine {
         stored.participants().forEach((id, p) -> players.put(id, p.withSession(p.name(), false)));
         return new RoundEngine(new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(),
                 stored.rules(), RoundPhase.RUNNING, PauseReason.NO_ONLINE_HUMANS, stored.challengeNanos(),
-                stored.remainingPhaseNanos(), players, false, true, null, stored.commons(), stored.adminPaused(),
+                stored.remainingPhaseNanos(), players, false, true, null, awaitingReturn(stored.commons()), stored.adminPaused(),
                 stored.joinOrder()), clock);
     }
 

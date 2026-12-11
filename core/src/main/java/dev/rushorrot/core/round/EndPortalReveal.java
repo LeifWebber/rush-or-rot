@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /**
@@ -70,48 +71,95 @@ public final class EndPortalReveal {
     }
 
     /**
+     * Whether {@code id} still counts in {@code state} on {@code round}: a valid human, or one awaited back after a
+     * restart ({@link EndPortals#unconfirmed}) who is still an active human and has not been online since.
+     */
+    private static boolean counts(RoundSnapshot round, EndPortals state, UUID id) {
+        var player = round.participants().get(id);
+        return validHuman(player) || state.unconfirmed().contains(id) && awaited(player);
+    }
+
+    private static boolean awaited(Participant player) {
+        return player != null && player.role() == ParticipantRole.HUMAN_ACTIVE && !player.online();
+    }
+
+    /**
      * {@code playerId} entered the round's End from the overworld through the portal at {@code place}, judged on
      * {@code round} as captured for the transition ({@link RoundEngine#proposeEndPortalEntry} uses exactly this, so the
-     * platform can recompute the same {@link Entry} from the transition's {@code before}). Entering also marks the End
-     * occupied from now if it was empty.
+     * platform can recompute the same {@link Entry} from the transition's {@code before}).
+     *
+     * <p>The state is first brought up to the participants as they are now, as the next report would: an occupant or an
+     * entrant who no longer counts (died, disconnected since the last report) is gone, a counting portal left without
+     * entrants is unknown again, and an End left without occupants was empty. Only then is the entry judged, so an entry
+     * made in the second between a lone entrant's death and the next report starts afresh instead of inheriting.
+     * Entering also counts the entrant in the End, occupied from now if it was empty.
      */
     public static Entry enter(RoundSnapshot round, UUID playerId, EndPortalPlace place) {
         Objects.requireNonNull(place);
         var state = round.commons().endPortals();
         if (!live(round) || !validHuman(round.participants().get(playerId))) return new Entry(Kind.IGNORED, 0, state);
         long now = round.challengeNanos(), delay = delayNanos(round.rules());
-        var occupied = state.occupiedSince().isPresent() ? state : state.withOccupiedSince(OptionalLong.of(now));
-        var portal = state.portals().get(place);
-        var portals = new TreeMap<>(state.portals());
+        var occupants = new TreeSet<UUID>();
+        for (var id : state.occupants()) if (counts(round, state, id)) occupants.add(id);
+        boolean wasEmpty = occupants.isEmpty();
+        var portals = new TreeMap<EndPortalPlace, EndPortals.Portal>();
+        state.portals().forEach((at, portal) -> {
+            if (portal.revealed()) { portals.put(at, portal); return; }
+            var entrants = new HashSet<UUID>();
+            for (var id : portal.entrants()) if (counts(round, state, id)) entrants.add(id);
+            if (!entrants.isEmpty()) portals.put(at, portal.withEntrants(entrants));
+        });
+        occupants.add(playerId);
+        var since = wasEmpty ? OptionalLong.of(now) : state.occupiedSince().isPresent() ? state.occupiedSince() : OptionalLong.of(now);
+        var unconfirmed = new TreeSet<UUID>();
+        for (var id : state.unconfirmed()) if (awaited(round.participants().get(id))) unconfirmed.add(id);
+        var portal = portals.get(place);
+        Kind kind;
+        long remaining;
         if (portal == null) {
             if (portals.size() >= EndPortals.MAX_PORTALS) return new Entry(Kind.IGNORED, 0, state);
             portals.put(place, EndPortals.Portal.counting(now, playerId));
-            return new Entry(Kind.ANNOUNCED, delay, occupied.withPortals(portals));
-        }
-        if (!portal.revealed()) {
+            kind = Kind.ANNOUNCED;
+            remaining = delay;
+        } else if (!portal.revealed()) {
             var entrants = new HashSet<>(portal.entrants());
             entrants.add(playerId);
             portals.put(place, portal.withEntrants(entrants));
-            return new Entry(Kind.PENDING, remaining(delay, now - portal.sinceNanos()), occupied.withPortals(portals));
+            kind = Kind.PENDING;
+            remaining = remaining(delay, now - portal.sinceNanos());
+        } else if (wasEmpty) {
+            kind = Kind.ANNOUNCED;
+            remaining = delay;
+        } else {
+            long occupiedFor = now - since.getAsLong();
+            kind = occupiedFor < delay ? Kind.PENDING : Kind.VISIBLE;
+            remaining = remaining(delay, occupiedFor);
+            if (kind == Kind.VISIBLE) remaining = 0;
         }
-        if (state.occupiedSince().isEmpty()) return new Entry(Kind.ANNOUNCED, delay, occupied);
-        long occupiedFor = now - state.occupiedSince().getAsLong();
-        return occupiedFor < delay ? new Entry(Kind.PENDING, remaining(delay, occupiedFor), state) : new Entry(Kind.VISIBLE, 0, state);
+        var next = new EndPortals(portals, since, occupants, unconfirmed);
+        return new Entry(kind, remaining, next.equals(state) ? state : next);
     }
 
     /**
-     * The platform's once-a-second report of who stands in the round's End, applied to {@code round} as captured: each
-     * counting portal keeps only the entrants still valid humans in {@code inEnd} and is forgotten once none is left; the
-     * End is occupied from now if a valid human is in it and was not already, and no longer otherwise; then each
-     * counting portal whose delay has run out is revealed. Outside a live round nothing changes. Returns the very same
-     * state when nothing changed.
+     * The platform's once-a-second report of who stands in the round's End, applied to {@code round} as captured. The
+     * valid humans in {@code inEnd}, and those still awaited back after a restart ({@link EndPortals#unconfirmed}), are
+     * the End's occupants; each counting portal keeps only the entrants among them and is forgotten once none is left;
+     * the End is occupied from now if it holds an occupant and was not already, and no longer otherwise; then each
+     * counting portal whose delay has run out is revealed. Whoever of the awaited is back online, or no longer an active
+     * human, is no longer awaited. Outside a live round nothing changes. Returns the very same state when nothing
+     * changed.
      */
     public static EndPortals tick(RoundSnapshot round, Set<UUID> inEnd) {
         Objects.requireNonNull(inEnd);
         var state = round.commons().endPortals();
         if (!live(round)) return state;
         long now = round.challengeNanos(), delay = delayNanos(round.rules());
-        var present = new HashSet<UUID>();
+        var unconfirmed = new TreeSet<UUID>();
+        // TODO: [Refactor] One awaited back who never returns keeps holding its countdown and the End's occupancy until
+        //  it is no longer an active human: the round has no per-participant reconnect deadline to drop it by. Once a
+        //  restart records when each body was last confirmed, let the awaiting end after round.reconnectMillis.
+        for (var id : state.unconfirmed()) if (awaited(round.participants().get(id))) unconfirmed.add(id);
+        var present = new TreeSet<>(unconfirmed);
         for (var id : inEnd) if (validHuman(round.participants().get(id))) present.add(id);
         var portals = new TreeMap<EndPortalPlace, EndPortals.Portal>();
         state.portals().forEach((place, portal) -> {
@@ -123,8 +171,25 @@ public final class EndPortalReveal {
         });
         var occupied = present.isEmpty() ? OptionalLong.empty()
                 : state.occupiedSince().isPresent() ? state.occupiedSince() : OptionalLong.of(now);
-        var next = new EndPortals(portals, occupied);
+        var next = new EndPortals(portals, occupied, present, unconfirmed);
         return next.equals(state) ? state : next;
+    }
+
+    /**
+     * How long until the portal at {@code place} is exposed, on the live {@code round}: what remains of its countdown,
+     * or, once revealed, of the End's wait before revealed portals show again. Empty when it is showing already, unknown,
+     * waiting on an empty End, or the round is not live. The platform tells an entrant this when its client is ready.
+     */
+    public static OptionalLong remainingNanos(RoundSnapshot round, EndPortalPlace place) {
+        if (!live(round)) return OptionalLong.empty();
+        var state = round.commons().endPortals();
+        var portal = state.portals().get(place);
+        if (portal == null) return OptionalLong.empty();
+        long now = round.challengeNanos(), delay = delayNanos(round.rules());
+        if (!portal.revealed()) return OptionalLong.of(remaining(delay, now - portal.sinceNanos()));
+        var since = state.occupiedSince();
+        if (since.isEmpty() || now - since.getAsLong() >= delay) return OptionalLong.empty();
+        return OptionalLong.of(delay - (now - since.getAsLong()));
     }
 
     /**

@@ -371,15 +371,20 @@ class RoundSnapshotCodecMigrationTest {
                 asSchemaTwentyNine(asSchemaThirty(current)))))))), entered);
     }
 
-    /** The v31 End portal section of a round that knows none: no occupancy flag set, and an empty portal count. */
-    static final int END_PORTALS = 1 + 4;
+    /**
+     * The v31 End portal section of a round that knows none: no occupancy flag set, then empty counts of occupants, of
+     * those awaited back and of portals.
+     */
+    static final int END_PORTALS = 1 + 4 + 4 + 4;
 
     /** {@code v31}, of a round without heads that knows no End portal and whose End is empty, without its v31 section. */
     static byte[] asSchemaThirty(byte[] v31) {
         int at = v31.length - TROPHY_TAIL - END_PORTALS;
         assertEquals(0, ByteBuffer.wrap(v31).getLong(v31.length - TROPHY_TAIL), "Only a round without heads");
         assertEquals(0, v31[at], "Only a round whose End is empty");
-        assertEquals(0, ByteBuffer.wrap(v31).getInt(at + 1), "Only a round that knows no End portal");
+        assertEquals(0, ByteBuffer.wrap(v31).getInt(at + 1), "Only a round with nobody counted in the End");
+        assertEquals(0, ByteBuffer.wrap(v31).getInt(at + 5), "Only a round awaiting nobody back");
+        assertEquals(0, ByteBuffer.wrap(v31).getInt(at + 9), "Only a round that knows no End portal");
         byte[] v30 = new byte[v31.length - END_PORTALS];
         System.arraycopy(v31, 0, v30, 0, at);
         System.arraycopy(v31, at + END_PORTALS, v30, at, v31.length - at - END_PORTALS);
