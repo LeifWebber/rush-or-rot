@@ -1,0 +1,200 @@
+package dev.hardrush.core.round;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.hardrush.core.api.MonotonicClock;
+import dev.hardrush.core.config.RulesConfig;
+import dev.hardrush.core.round.MonsterWallet.GearMove;
+import dev.hardrush.core.round.MonsterWallet.GearPiece;
+import dev.hardrush.core.round.MonsterWallet.GearSlot;
+import dev.hardrush.core.round.MonsterWallet.GearState;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+/** Vault gear worn, carried or stored in the camp locker (docs/plan/寄存柜.md). */
+class MonsterLockerTest {
+    private static final RulesConfig RULES = RulesConfig.defaults();
+    private static final Set<MonsterRole> ARMOUR = Set.of(MonsterRole.ZOMBIE, MonsterRole.SKELETON);
+    private final UUID round = UUID.randomUUID();
+    private final UUID monster = UUID.randomUUID();
+    private final MonotonicClock clock = () -> 0;
+
+    private static MonsterWallet zombie(int coins) {
+        return MonsterWallet.EMPTY.credit(coins).chooseRole(RULES, MonsterRole.ZOMBIE);
+    }
+
+    /** A zombie that opened one trial vault per entry, in order. */
+    private static MonsterWallet opened(GearSlot... slots) {
+        var wallet = zombie(3 * slots.length);
+        for (var ignored : slots) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        for (var slot : slots) wallet = wallet.openVault(RULES, ShopOffer.TRIAL_KEY, slot,
+                slot.armor() ? ARMOUR : Set.of(MonsterRole.ZOMBIE), slot.name().toLowerCase() + wallet.nextGearSerial());
+        return wallet;
+    }
+
+    private static GearState state(List<GearPiece> gear, int serial) {
+        return gear.stream().filter(piece -> piece.serial() == serial).findFirst().orElseThrow().state();
+    }
+
+    private static List<Integer> serials(List<GearPiece> gear) {
+        return gear.stream().map(GearPiece::serial).toList();
+    }
+
+    @Test void everyFreshPieceWaitsInTheBackpackEvenForABareSlot() {
+        var wallet = opened(GearSlot.HEAD, GearSlot.MAINHAND, GearSlot.CHEST);
+        assertTrue(wallet.gear().stream().allMatch(piece -> piece.state() == GearState.CARRIED), "nothing is put on for the monster");
+        var more = wallet.wearGear(0).credit(3).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+                .openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "helmet");
+        assertEquals(GearState.CARRIED, state(more.gear(), 3));
+        assertEquals(GearState.WORN, state(more.gear(), 0), "the helmet worn stays on");
+    }
+
+    @Test void wearingReplacesTheSlotsWornPieceAndWeaponsAreNeverWorn() {
+        var wallet = opened(GearSlot.HEAD, GearSlot.HEAD, GearSlot.MAINHAND).wearGear(0);
+        var swapped = wallet.wearGear(1);
+        assertEquals(GearState.CARRIED, state(swapped.gear(), 0));
+        assertEquals(GearState.WORN, state(swapped.gear(), 1));
+        assertEquals(serials(wallet.gear()), serials(swapped.gear()), "serials only tell when a piece was opened");
+        assertEquals(swapped, swapped.wearGear(1));
+        assertEquals(swapped, swapped.moveGear(1, GearMove.WEAR));
+        assertThrows(IllegalArgumentException.class, () -> wallet.wearGear(2));
+        // Straight out of the locker onto the body.
+        var stored = wallet.storeGear(1);
+        assertEquals(GearState.STORED, state(stored.gear(), 1));
+        var fromLocker = stored.wearGear(1);
+        assertEquals(GearState.WORN, state(fromLocker.gear(), 1));
+        assertEquals(GearState.CARRIED, state(fromLocker.gear(), 0));
+    }
+
+    @Test void unwearingStoringAndRetrievingMoveOnePieceBetweenBodyBackpackAndLocker() {
+        var wallet = opened(GearSlot.HEAD, GearSlot.MAINHAND).wearGear(0);
+        var off = wallet.unwearGear(0);
+        assertEquals(GearState.CARRIED, state(off.gear(), 0));
+        assertThrows(IllegalStateException.class, () -> off.unwearGear(0));
+        assertThrows(IllegalStateException.class, () -> wallet.unwearGear(1), "a weapon is never worn");
+
+        var storedWorn = wallet.storeGear(0);
+        assertEquals(GearState.STORED, state(storedWorn.gear(), 0), "the body may go straight to the locker");
+        var storedWeapon = storedWorn.moveGear(1, GearMove.STORE);
+        assertEquals(GearState.STORED, state(storedWeapon.gear(), 1));
+        assertThrows(IllegalStateException.class, () -> storedWeapon.storeGear(1));
+
+        var back = storedWeapon.retrieveGear(0).moveGear(1, GearMove.RETRIEVE);
+        assertEquals(GearState.CARRIED, state(back.gear(), 0));
+        assertEquals(GearState.CARRIED, state(back.gear(), 1));
+        assertThrows(IllegalStateException.class, () -> back.retrieveGear(0));
+        for (var move : GearMove.values()) {
+            assertThrows(IllegalStateException.class, () -> wallet.moveGear(9, move), "no such piece: " + move);
+        }
+    }
+
+    @Test void theLockerHoldsALargeChestAndRefusesTheNextPiece() {
+        var gear = new ArrayList<GearPiece>();
+        for (int i = 0; i < MonsterWallet.LOCKER_SLOTS; i++) gear.add(new GearPiece(i, GearSlot.MAINHAND, Set.of(MonsterRole.ZOMBIE), "w" + i, 3, GearState.STORED));
+        gear.add(new GearPiece(MonsterWallet.LOCKER_SLOTS, GearSlot.HEAD, ARMOUR, "helmet", 3, GearState.WORN));
+        var wallet = new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(), gear, List.of(), gear.size(), Map.of());
+        var full = assertThrows(IllegalStateException.class, () -> wallet.storeGear(MonsterWallet.LOCKER_SLOTS));
+        assertEquals("寄存柜满了。", full.getMessage());
+        var freed = wallet.retrieveGear(0).storeGear(MonsterWallet.LOCKER_SLOTS);
+        assertEquals(GearState.STORED, state(freed.gear(), MonsterWallet.LOCKER_SLOTS));
+        gear.set(MonsterWallet.LOCKER_SLOTS, gear.getLast().withState(GearState.STORED));
+        assertThrows(IllegalArgumentException.class,
+                () -> new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(), gear, List.of(), gear.size(), Map.of()));
+    }
+
+    @Test void piecesValidateTheirStates() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new GearPiece(0, GearSlot.MAINHAND, Set.of(MonsterRole.ZOMBIE), "sword", 3, GearState.WORN));
+        var a = new GearPiece(0, GearSlot.HEAD, ARMOUR, "a", 3, GearState.WORN);
+        var b = new GearPiece(1, GearSlot.HEAD, Set.of(MonsterRole.SKELETON), "b", 3, GearState.WORN);
+        assertThrows(IllegalArgumentException.class, () -> new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(),
+                List.of(a, b), List.of(), 2, Map.of()), "one worn piece per slot, whichever roles wear it");
+        assertThrows(IllegalArgumentException.class, () -> new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(),
+                List.of(), List.of(a.withState(GearState.STORED)), 2, Map.of()), "a sortie never carries stored gear");
+    }
+
+    @Test void moreVaultsOpenThanTheOldSixteenPieceCap() {
+        var slots = new GearSlot[40];
+        java.util.Arrays.fill(slots, GearSlot.FEET);
+        var wallet = opened(slots);
+        assertEquals(40, wallet.gear().size());
+        assertTrue(wallet.gear().stream().noneMatch(GearPiece::worn));
+    }
+
+    @Test void deploymentTakesOnlyWhatIsNotStoredAndCountsOnlyThat() {
+        var wallet = opened(GearSlot.HEAD, GearSlot.HEAD, GearSlot.MAINHAND, GearSlot.MAINHAND, GearSlot.CHEST)
+                .wearGear(0).storeGear(1).storeGear(3);
+        var bow = new GearPiece(wallet.nextGearSerial(), GearSlot.MAINHAND, Set.of(MonsterRole.SKELETON), "bow", 3, GearState.CARRIED);
+        var gear = new ArrayList<>(wallet.gear()); gear.add(bow);
+        wallet = new MonsterWallet(wallet.coins(), true, wallet.bought(), wallet.order(), wallet.active(), gear, List.of(),
+                wallet.nextGearSerial() + 1, Map.of());
+        var deployed = wallet.deploy(RULES, MonsterRole.ZOMBIE);
+        assertEquals(List.of(0, 2, 4), serials(deployed.activeGear()));
+        assertEquals(List.of(GearState.WORN, GearState.CARRIED, GearState.CARRIED),
+                deployed.activeGear().stream().map(GearPiece::state).toList(), "each piece leaves as it was");
+        assertEquals(List.of(1, 3, 5), serials(deployed.gear()), "stored pieces and the skeleton's bow stay behind");
+        assertEquals(3 * 3_000, deployed.sortieInvestment(), "only the three carried keys count");
+        var cancelled = deployed.cancelDeploy(RULES);
+        assertEquals(wallet.gear(), cancelled.gear(), "a cancelled outing returns every piece as it was");
+        assertTrue(cancelled.activeGear().isEmpty());
+    }
+
+    @Test void theEngineMovesOnlyACampMonstersOwnCampGear() {
+        var wallet = opened(GearSlot.HEAD, GearSlot.HEAD, GearSlot.MAINHAND);
+        var engine = engine(wallet);
+        accept(engine, engine.proposeGearMove(UUID.randomUUID(), round, monster, 1, 2, 1, GearMove.WEAR));
+        assertEquals(GearState.WORN, state(gear(engine), 1));
+        accept(engine, engine.proposeGearMove(UUID.randomUUID(), round, monster, 1, 2, 1, GearMove.UNWEAR));
+        accept(engine, engine.proposeGearMove(UUID.randomUUID(), round, monster, 1, 2, 2, GearMove.STORE));
+        assertEquals(List.of(GearState.CARRIED, GearState.CARRIED, GearState.STORED), gear(engine).stream().map(GearPiece::state).toList());
+        accept(engine, engine.proposeGearMove(UUID.randomUUID(), round, monster, 1, 2, 2, GearMove.RETRIEVE));
+        assertEquals(GearState.CARRIED, state(gear(engine), 2));
+        assertThrows(IllegalStateException.class,
+                () -> engine.proposeGearMove(UUID.randomUUID(), round, monster, 1, 1, 0, GearMove.STORE), "a stale deployment");
+        assertThrows(IllegalStateException.class,
+                () -> engine.proposeGearMove(UUID.randomUUID(), round, monster, 1, 2, 9, GearMove.STORE));
+
+        // A creeper cannot wear armour, but may still sort it.
+        var creeper = engine(wallet.chooseRole(RULES, MonsterRole.CREEPER), MonsterRole.CREEPER);
+        assertThrows(IllegalStateException.class,
+                () -> creeper.proposeGearMove(UUID.randomUUID(), round, monster, 1, 2, 1, GearMove.WEAR));
+        accept(creeper, creeper.proposeGearMove(UUID.randomUUID(), round, monster, 1, 2, 0, GearMove.STORE));
+
+        // Out on a sortie, and back with a parked body, the deployed gear is out of reach.
+        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        assertThrows(IllegalStateException.class,
+                () -> engine.proposeGearMove(UUID.randomUUID(), round, monster, 1, 3, 0, GearMove.STORE));
+        accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, "{form:\"ZOMBIE\"}"));
+        var parked = engine.view().participants().get(monster);
+        int deployment = parked.monsterDeploymentSequence();
+        assertThrows(IllegalStateException.class,
+                () -> engine.proposeGearMove(UUID.randomUUID(), round, monster, 1, deployment, 0, GearMove.STORE),
+                "the parked body holds it");
+    }
+
+    private List<GearPiece> gear(RoundEngine engine) {
+        return engine.view().participants().get(monster).wallet().gear();
+    }
+
+    private RoundEngine engine(MonsterWallet wallet) { return engine(wallet, MonsterRole.ZOMBIE); }
+
+    /** A human and a camp monster whose next deployment is sortie 3. */
+    private RoundEngine engine(MonsterWallet wallet, MonsterRole role) {
+        UUID human = UUID.randomUUID();
+        Map<UUID, Participant> players = new LinkedHashMap<>();
+        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false));
+        players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
+                role, MonsterDimension.OVERWORLD, 0, 2, Map.of()).withWallet(wallet));
+        var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
+                100, 0, players, true, false, null), clock);
+        for (var p : players.values()) accept(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
+        return engine;
+    }
+
+    private static void accept(RoundEngine engine, RoundTransition transition) { assertTrue(engine.accept(transition)); }
+}

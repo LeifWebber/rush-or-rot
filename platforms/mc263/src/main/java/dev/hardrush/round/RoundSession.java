@@ -1509,10 +1509,15 @@ public final class RoundSession implements AutoCloseable {
                 lifeSequence, deploymentSequence, key, slot, roles, item), reply, "宝库已开启。");
     }
 
-    public void requestGearWorn(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, int serial,
-            boolean worn, Consumer<Reply> reply) {
-        requestAction(() -> engine.proposeGearWorn(UUID.randomUUID(), roundId, playerId,
-                lifeSequence, deploymentSequence, serial, worn), reply, worn ? "已穿上这件装备。" : "已脱下这件装备。");
+    public void requestGearMove(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, int serial,
+            dev.hardrush.core.round.MonsterWallet.GearMove move, Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeGearMove(UUID.randomUUID(), roundId, playerId,
+                lifeSequence, deploymentSequence, serial, move), reply, switch (move) {
+                    case WEAR -> "已穿上这件装备。";
+                    case UNWEAR -> "已脱下这件装备。";
+                    case STORE -> "已存入寄存柜。";
+                    case RETRIEVE -> "已从寄存柜取出。";
+                });
     }
 
     public void requestMonsterSelection(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,

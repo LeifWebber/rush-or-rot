@@ -89,26 +89,30 @@ class MonsterCoinsTest {
         assertEquals(8, next.nextPrice(RULES, ShopOffer.ADULT_EGG));
     }
 
-    @Test void vaultKeysKeepOnePriceUpToTheCampGearCap() {
+    @Test void vaultKeysKeepOnePriceUpToAStack() {
         var wallet = chosen(500);
-        assertEquals(MonsterWallet.MAX_GEAR, MonsterCoins.limit(RULES, ShopOffer.TRIAL_KEY));
-        assertEquals(MonsterWallet.MAX_GEAR, MonsterCoins.limit(RULES, ShopOffer.OMINOUS_KEY));
-        for (int i = 0; i < MonsterWallet.MAX_GEAR; i++) {
+        assertEquals(RulesConfig.MAX_KEY_LIMIT, MonsterCoins.limit(RULES, ShopOffer.TRIAL_KEY));
+        assertEquals(RulesConfig.MAX_KEY_LIMIT, MonsterCoins.limit(RULES, ShopOffer.OMINOUS_KEY));
+        for (int i = 0; i < RulesConfig.MAX_KEY_LIMIT; i++) {
             assertEquals(3, wallet.nextPrice(RULES, ShopOffer.TRIAL_KEY));
             wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
         }
         assertTrue(wallet.soldOut(RULES, ShopOffer.TRIAL_KEY));
-        assertEquals(500 - 3 * MonsterWallet.MAX_GEAR, wallet.coins());
+        assertEquals(500 - 3 * RulesConfig.MAX_KEY_LIMIT, wallet.coins());
         for (int i = 0; i < 3; i++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OMINOUS_KEY, 8);
         assertEquals(8, wallet.nextPrice(RULES, ShopOffer.OMINOUS_KEY));
-        assertEquals(3 * MonsterWallet.MAX_GEAR + 3 * 8, MonsterCoins.refund(RULES, ShopOffer.TRIAL_KEY, 16, 16)
+        assertEquals(3 * RulesConfig.MAX_KEY_LIMIT + 3 * 8, MonsterCoins.refund(RULES, ShopOffer.TRIAL_KEY,
+                RulesConfig.MAX_KEY_LIMIT, RulesConfig.MAX_KEY_LIMIT)
                 + MonsterCoins.refund(RULES, ShopOffer.OMINOUS_KEY, 3, 3));
     }
 
     @Test void onlyFlatPricedKeysMayBeBoughtBeyondTheDoublingLadderCap() {
         var keys = new TreeMap<>(RULES.combatValues());
-        keys.put("coin.limit.ominousKey", (double) MonsterWallet.MAX_GEAR + 1);
-        assertThrows(IllegalArgumentException.class, () -> rules(keys));
+        keys.put("coin.limit.ominousKey", (double) RulesConfig.MAX_KEY_LIMIT);
+        assertDoesNotThrow(() -> rules(keys));
+        keys.put("coin.limit.ominousKey", (double) RulesConfig.MAX_KEY_LIMIT + 1);
+        var error = assertThrows(IllegalArgumentException.class, () -> rules(keys));
+        assertTrue(error.getMessage().contains("钥匙限购不能超过 64"), error.getMessage());
         var eggs = new TreeMap<>(RULES.combatValues());
         eggs.put("coin.limit.adultEgg", 9.0);
         assertThrows(IllegalArgumentException.class, () -> rules(eggs));
@@ -146,21 +150,21 @@ class MonsterCoinsTest {
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE), "iron")
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE), "gold");
         assertTrue(wallet.gear().stream().noneMatch(MonsterWallet.GearPiece::worn), "nothing is put on for the monster");
-        var iron = wallet.wearGear(0, true);
+        var iron = wallet.wearGear(0);
         assertEquals(List.of(true, false), worn(iron.gear()));
         assertEquals(wallet.nextGearSerial(), iron.nextGearSerial(), "wearing keeps every serial");
-        var gold = iron.wearGear(1, true);
+        var gold = iron.moveGear(1, MonsterWallet.GearMove.WEAR);
         assertEquals(List.of(false, true), worn(gold.gear()), "putting one on takes the other of its slot off");
         var deployed = gold.deploy(RULES, MonsterRole.ZOMBIE);
         assertEquals(List.of(false, true), worn(deployed.activeGear()));
         assertEquals(worn(gold.gear()), worn(deployed.cancelDeploy(RULES).gear()), "a cancelled deployment keeps the choice");
-        var bare = gold.wearGear(1, false);
+        var bare = gold.unwearGear(1);
         assertEquals(List.of(false, false), worn(bare.gear()), "a piece taken off leaves the slot bare");
         assertEquals(List.of(false, false), worn(bare.deploy(RULES, MonsterRole.ZOMBIE).activeGear()));
-        assertThrows(IllegalStateException.class, () -> wallet.wearGear(9, true));
+        assertThrows(IllegalStateException.class, () -> wallet.wearGear(9));
         var sword = chosen(10).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.MAINHAND, Set.of(MonsterRole.ZOMBIE), "sword");
-        assertThrows(IllegalArgumentException.class, () -> sword.wearGear(0, true));
+        assertThrows(IllegalArgumentException.class, () -> sword.wearGear(0));
     }
 
     private static List<Boolean> worn(List<MonsterWallet.GearPiece> gear) {
@@ -421,8 +425,8 @@ class MonsterCoinsTest {
         var next = RulesConfig.decode(rules(values).encode()).forNewRound();
         assertEquals(3.0, next.combatValues().get("coin.price.trialKey"));
         assertEquals(8.0, next.combatValues().get("coin.price.ominousKey"));
-        assertEquals(16.0, next.combatValues().get("coin.limit.trialKey"));
-        assertEquals(16.0, next.combatValues().get("coin.limit.ominousKey"));
+        assertEquals(64.0, next.combatValues().get("coin.limit.trialKey"), "revisions 5 and 17 both replay");
+        assertEquals(64.0, next.combatValues().get("coin.limit.ominousKey"));
         assertEquals(30_000.0, next.combatValues().get("monster.deployCooldownMillis"));
         assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
 
@@ -443,6 +447,22 @@ class MonsterCoinsTest {
         assertEquals(3.0, kept.combatValues().get("coin.limit.ominousKey"));
         assertEquals(3.0, kept.combatValues().get("coin.price.trialKey"));
         assertEquals(legacy, legacy.forNewRound(), "Migrated rules are stable");
+    }
+
+    @Test void revisionSeventeenLetsKeysStillOnTheOldLimitBeBoughtUpToAStack() {
+        var values = new TreeMap<>(RULES.combatValues());
+        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 16.0);
+        values.put("coin.limit.trialKey", 16.0);
+        values.put("coin.limit.ominousKey", 5.0); // an operator's own limit is kept
+        var next = RulesConfig.decode(rules(values).encode()).forNewRound();
+        assertEquals(64.0, next.combatValues().get("coin.limit.trialKey"));
+        assertEquals(5.0, next.combatValues().get("coin.limit.ominousKey"));
+        assertEquals(17.0, next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
+        assertEquals(next, next.forNewRound(), "Migrated rules are stable");
+
+        var current = new TreeMap<>(RULES.combatValues());
+        current.put("coin.limit.trialKey", 16.0); // chosen after revision 17: an earlier default is a choice too
+        assertEquals(16.0, rules(current).forNewRound().combatValues().get("coin.limit.trialKey"));
     }
 
     @Test void theCreeperBoothSellsTheUnlockAndTheChargeAndTheWitchNoLongerSellsAChargedSortie() {

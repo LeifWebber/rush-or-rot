@@ -220,7 +220,8 @@ public final class CampKit {
             if (access.busy(p.id()) || access.session().mutationPending()) return true;
             WEARING.add(player.getUUID());
             int serial = Integer.parseInt(want.key.substring(GEAR.length()));
-            access.session().requestGearWorn(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), serial, putOn, reply -> {
+            access.session().requestGearMove(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), serial,
+                    putOn ? dev.hardrush.core.round.MonsterWallet.GearMove.WEAR : dev.hardrush.core.round.MonsterWallet.GearMove.UNWEAR, reply -> {
                 WEARING.remove(player.getUUID());
                 // Another write got in first: the arrangement stays and the next tick asks again.
                 if (!reply.success() && reply.refusal() == dev.hardrush.core.round.Refusal.BUSY) return;

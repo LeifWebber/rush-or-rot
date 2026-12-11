@@ -19,9 +19,9 @@ import java.util.UUID;
  *                     upgrades stay here for the whole monster life and are never queued in {@code order}
  * @param order        paid goods waiting for the next sortie, including unopened vault keys
  * @param active       consumables frozen by the current deployment
- * @param gear         vault results waiting for a role that can wear them; the armour the monster has put on is
- *                     marked worn, at most one piece a slot (see {@link #wearGear})
- * @param activeGear   vault results carried by the current deployment
+ * @param gear         vault results waiting in the camp, each {@linkplain GearState worn, carried or stored}: a sortie
+ *                     takes the worn and carried pieces its role can use and leaves the rest (see {@link #deploy})
+ * @param activeGear   vault results carried by the current deployment, still worn or carried as they left the camp
  * @param sortieDamage per-human damage credit of the current or most recently ended deployment
  * @param parked       the platform's encoded body of a sortie paused by a deliberate return, empty when
  *                     none; a resumed deployment keeps it until the sortie parks again or ends
@@ -40,44 +40,79 @@ public record MonsterWallet(int coins, boolean roleChosen,
                             Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                             int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, CreeperTicket creeperTicket,
                             long sortieInvestment, int netSpent) {
-    public static final int MAX_GEAR = 16;
+    /** The camp locker's capacity: a native large chest. */
+    public static final int LOCKER_SLOTS = 54;
+    /**
+     * Only a defensive bound for decoding and validation, never a rule of play: the backpack and the locker are what
+     * limit how much gear a monster keeps.
+     */
+    public static final int MAX_GEAR_RECORDS = 1024;
     public static final int MAX_GEAR_TEXT = 8192;
     public static final int MAX_DAMAGE_VICTIMS = 256;
     public static final int MAX_PARKED_TEXT = 65_536;
     public static final MonsterWallet EMPTY = new MonsterWallet(0, false, Map.of(), Map.of(), Map.of(),
             List.of(), List.of(), 0, Map.of());
 
-    public enum GearSlot { HEAD, CHEST, LEGS, FEET, MAINHAND }
+    public enum GearSlot {
+        HEAD, CHEST, LEGS, FEET, MAINHAND;
+
+        public boolean armor() { return this != MAINHAND; }
+    }
+
+    /**
+     * Where a vault piece waits. In the camp a worn piece is on the body, a carried one in the backpack and a stored one
+     * in the locker; a sortie wears the worn pieces its role can use, carries the carried ones as spares and leaves the
+     * stored ones behind. A piece is opened carried, and a weapon is never worn: a sortie holds the newest one its role
+     * can use.
+     */
+    public enum GearState { WORN, CARRIED, STORED }
+
+    /** A camp monster's change of one vault piece's {@link GearState}. */
+    public enum GearMove {
+        /** Put on, from the backpack or the locker; the piece that slot wore goes to the backpack. */
+        WEAR("GEAR_WORN"),
+        /** Taken off into the backpack; the next sortie wears no vault armour in that slot. */
+        UNWEAR("GEAR_TAKEN_OFF"),
+        /** Put in the locker, from the body or the backpack. */
+        STORE("GEAR_STORED"),
+        /** Taken out of the locker into the backpack. */
+        RETRIEVE("GEAR_RETRIEVED");
+
+        private final String event;
+
+        GearMove(String event) { this.event = event; }
+
+        /** The round event type recording this move. */
+        public String event() { return event; }
+    }
 
     /**
      * {@code item} is the platform's encoded native stack; core never interprets it. {@code paid} is the whole coins
-     * the key that opened it cost, counted as investment by the sortie that wears it. {@code serial} is unique within
-     * the wallet and orders the pieces by when they were opened. {@code worn}: armour the monster has put on, worn by
-     * its next sortie; a piece is opened unworn, and a weapon is never worn.
+     * the key that opened it cost, counted as investment by the sortie that carries it. {@code serial} is unique within
+     * the wallet and orders the pieces by when they were opened. A weapon is never {@link GearState#WORN}.
      */
-    public record GearPiece(int serial, GearSlot slot, Set<MonsterRole> roles, String item, int paid, boolean worn) {
+    public record GearPiece(int serial, GearSlot slot, Set<MonsterRole> roles, String item, int paid, GearState state) {
         public GearPiece {
-            Objects.requireNonNull(slot); Objects.requireNonNull(item);
+            Objects.requireNonNull(slot); Objects.requireNonNull(item); Objects.requireNonNull(state);
             roles = Set.copyOf(roles);
             if (serial < 0 || roles.isEmpty() || item.isEmpty() || item.length() > MAX_GEAR_TEXT || paid < 0
-                    || worn && slot == GearSlot.MAINHAND) {
+                    || state == GearState.WORN && !slot.armor()) {
                 throw new IllegalArgumentException("Invalid vault gear");
             }
         }
 
-        /** A piece just opened: nobody has put it on yet. */
+        /** A piece just opened: it waits in the backpack. */
         public GearPiece(int serial, GearSlot slot, Set<MonsterRole> roles, String item, int paid) {
-            this(serial, slot, roles, item, paid, false);
+            this(serial, slot, roles, item, paid, GearState.CARRIED);
         }
-
-        /** A piece opened before keys were counted as investment. */
-        public GearPiece(int serial, GearSlot slot, Set<MonsterRole> roles, String item) {
-            this(serial, slot, roles, item, 0);
-        }
-
-        public GearPiece withWorn(boolean worn) { return new GearPiece(serial, slot, roles, item, paid, worn); }
 
         public boolean wearableBy(MonsterRole role) { return roles.contains(role); }
+        public boolean worn() { return state == GearState.WORN; }
+        public boolean stored() { return state == GearState.STORED; }
+
+        public GearPiece withState(GearState newState) {
+            return newState == state ? this : new GearPiece(serial, slot, roles, item, paid, newState);
+        }
     }
 
     /** Milli-health counted toward the per-human cap, its bounty-weighted value, and whole coins paid. */
@@ -92,13 +127,24 @@ public record MonsterWallet(int coins, boolean roleChosen,
         gear = List.copyOf(gear); activeGear = List.copyOf(activeGear);
         sortieDamage = Map.copyOf(sortieDamage);
         Objects.requireNonNull(parked); Objects.requireNonNull(creeperTicket);
-        if (coins < 0 || nextGearSerial < 0 || gear.size() + activeGear.size() > MAX_GEAR
+        if (coins < 0 || nextGearSerial < 0 || gear.size() + activeGear.size() > MAX_GEAR_RECORDS
                 || sortieDamage.size() > MAX_DAMAGE_VICTIMS || parked.length() > MAX_PARKED_TEXT || sortieInvestment < 0
                 || netSpent < 0) {
             throw new IllegalArgumentException("Invalid monster wallet");
         }
         if (active.keySet().stream().anyMatch(ShopOffer::key)) {
             throw new IllegalArgumentException("Vault keys are never carried into a sortie");
+        }
+        if (gear.stream().filter(GearPiece::stored).count() > LOCKER_SLOTS) throw new IllegalArgumentException("Locker overfull");
+        if (activeGear.stream().anyMatch(GearPiece::stored)) throw new IllegalArgumentException("Stored gear never rides a sortie");
+        requireOneWornPerSlot(gear); requireOneWornPerSlot(activeGear);
+    }
+
+    /** Armour is shared by the roles that wear it, so a slot holds one worn piece whichever role is chosen. */
+    private static void requireOneWornPerSlot(List<GearPiece> pieces) {
+        var worn = java.util.EnumSet.noneOf(GearSlot.class);
+        for (var piece : pieces) {
+            if (piece.worn() && !worn.add(piece.slot())) throw new IllegalArgumentException("Two worn pieces in one slot");
         }
     }
 
@@ -289,35 +335,75 @@ public record MonsterWallet(int coins, boolean roleChosen,
                 gear, activeGear, nextGearSerial, sortieDamage).spent(-(total - coins));
     }
 
-    public boolean gearFull() { return gear.size() + activeGear.size() >= MAX_GEAR; }
-
+    /** A fresh piece always waits in the backpack: the monster decides what to put on. */
     public MonsterWallet openVault(RulesConfig rules, ShopOffer key, GearSlot slot, Set<MonsterRole> roles, String item) {
         if (!key.key()) throw new IllegalArgumentException("Not a vault key");
         if (ordered(key) <= 0) throw new IllegalStateException("没有可用的" + key.title() + "。");
-        if (gearFull()) throw new IllegalStateException("营地装备已满 " + MAX_GEAR + " 件，请先出场使用。");
         var newGear = new ArrayList<>(gear);
         // Keys are always flat-priced (ShopOffer#flatPrice), so the piece's price does not depend on which key opened it.
-        newGear.add(new GearPiece(nextGearSerial, slot, roles, item, MonsterCoins.price(rules, key, 0)));
+        newGear.add(new GearPiece(nextGearSerial, slot, roles, item, MonsterCoins.price(rules, key, 0), GearState.CARRIED));
         return with(coins, roleChosen, bought, add(order, key, -1), active, newGear, activeGear,
                 Math.addExact(nextGearSerial, 1), sortieDamage);
     }
 
+    /** Applies one camp {@link GearMove} to the piece {@code serial}. */
+    public MonsterWallet moveGear(int serial, GearMove move) {
+        return switch (Objects.requireNonNull(move)) {
+            case WEAR -> wearGear(serial);
+            case UNWEAR -> unwearGear(serial);
+            case STORE -> storeGear(serial);
+            case RETRIEVE -> retrieveGear(serial);
+        };
+    }
+
     /**
-     * The camp monster put {@code serial} on ({@code worn}) or took it off: what it wears in the camp is what its next
-     * sortie wears, and a slot it leaves bare stays bare of vault armour. Putting a piece on takes off whatever other
-     * piece that slot wore.
+     * The camp monster put {@code serial} on, from the backpack or the locker: what it wears in the camp is what its
+     * next sortie wears, and the piece that slot wore goes to the backpack.
      */
-    public MonsterWallet wearGear(int serial, boolean worn) {
-        var chosen = gear.stream().filter(piece -> piece.serial() == serial).findFirst()
+    public MonsterWallet wearGear(int serial) {
+        var chosen = campPiece(serial);
+        if (!chosen.slot().armor()) throw new IllegalArgumentException("Only armour is worn");
+        if (chosen.worn()) return this;
+        return withGear(gear.stream().map(piece -> piece.serial() == serial ? piece.withState(GearState.WORN)
+                : piece.worn() && piece.slot() == chosen.slot() ? piece.withState(GearState.CARRIED) : piece).toList());
+    }
+
+    /** The camp monster took {@code serial} off into the backpack; that slot stays bare of vault armour. */
+    public MonsterWallet unwearGear(int serial) {
+        if (!campPiece(serial).worn()) throw new IllegalStateException("这件装备没有穿在身上。");
+        return withGearState(serial, GearState.CARRIED);
+    }
+
+    /** The camp monster put {@code serial} in the locker, from the body or the backpack; it stays behind on sorties. */
+    public MonsterWallet storeGear(int serial) {
+        if (campPiece(serial).stored()) throw new IllegalStateException("这件装备已经在寄存柜里。");
+        if (gear.stream().filter(GearPiece::stored).count() >= LOCKER_SLOTS) throw new IllegalStateException("寄存柜满了。");
+        return withGearState(serial, GearState.STORED);
+    }
+
+    /** The camp monster took {@code serial} out of the locker into the backpack. */
+    public MonsterWallet retrieveGear(int serial) {
+        if (!campPiece(serial).stored()) throw new IllegalStateException("这件装备不在寄存柜里。");
+        return withGearState(serial, GearState.CARRIED);
+    }
+
+    /** Only the camp's pieces move: those a sortie carries, or a parked body holds, are out of reach. */
+    private GearPiece campPiece(int serial) {
+        return gear.stream().filter(piece -> piece.serial() == serial).findFirst()
                 .orElseThrow(() -> new IllegalStateException("营地里没有这件装备。"));
-        if (chosen.slot() == GearSlot.MAINHAND) throw new IllegalArgumentException("Only armour is worn");
-        var newGear = gear.stream().map(piece -> piece.serial() == serial ? piece.withWorn(worn)
-                : worn && piece.slot() == chosen.slot() ? piece.withWorn(false) : piece).toList();
+    }
+
+    private MonsterWallet withGearState(int serial, GearState state) {
+        return withGear(gear.stream().map(piece -> piece.serial() == serial ? piece.withState(state) : piece).toList());
+    }
+
+    private MonsterWallet withGear(List<GearPiece> newGear) {
         return with(coins, roleChosen, bought, order, active, newGear, activeGear, nextGearSerial, sortieDamage);
     }
 
     /**
-     * Unopened keys are refunded; the role's goods and wearable gear are frozen for this sortie.
+     * Unopened keys are refunded; the role's goods and the gear it can use, worn or carried, are frozen for this
+     * sortie, each piece keeping its state. Stored gear and gear the role cannot use stay in the camp.
      * Resuming a paused sortie freezes only what was bought since it paused, since the parked body
      * already holds the rest, and keeps the sortie's damage credit and investment.
      *
@@ -328,8 +414,9 @@ public record MonsterWallet(int coins, boolean roleChosen,
      */
     public MonsterWallet deploy(RulesConfig rules, MonsterRole role) {
         var wallet = refund(rules, ShopOffer::key);
-        var carriedGear = wallet.gear.stream().filter(piece -> piece.wearableBy(role)).toList();
-        var keptGear = wallet.gear.stream().filter(piece -> !piece.wearableBy(role)).toList();
+        java.util.function.Predicate<GearPiece> taken = piece -> !piece.stored() && piece.wearableBy(role);
+        var carriedGear = wallet.gear.stream().filter(taken).toList();
+        var keptGear = wallet.gear.stream().filter(taken.negate()).toList();
         var carried = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
         var kept = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
         wallet.order.forEach((offer, count) -> (offer.sellableTo(role) ? carried : kept).put(offer, count));
