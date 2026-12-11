@@ -8,12 +8,17 @@ import dev.rushorrot.core.round.MonsterSkill;
 import dev.rushorrot.disguise.MonsterDisguise;
 import dev.rushorrot.lobby.LobbyInteractions;
 import dev.rushorrot.lobby.LobbyRuntime;
+import dev.rushorrot.monster.mixin.MonsterLivingAccessor;
 import dev.rushorrot.monster.mixin.MonsterSkeletonAccessor;
+import dev.rushorrot.notice.ItemText;
 import dev.rushorrot.notice.Notices;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -31,7 +36,9 @@ import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * A skeleton player's bow: drawing, releasing, the sneak-release volley and the native shot itself. The body it
+ * A skeleton player's bow: drawing, releasing, the sneak-release volley and the native shot itself, with a player's
+ * bow feel (docs/plan/骷髅专武.md §2, §3): a weak release looses a weak arrow, the rest after a shot is the vanilla
+ * item cooldown, and the arrow leaves from the player's own eyes carrying its motion. The body it
  * shoots from is the {@link MonsterRoles} role ({@link Body}); this class keeps no per-player state of its own
  * besides the volley's cooldown memory outside a formal round.
  */
@@ -40,6 +47,13 @@ public final class MonsterBow {
     private static final Map<UUID, Long> BURST_READY = new HashMap<>();
     /** Purpose of the tipped arrows bought from the witch: real ammunition, unlike the endless plain arrow. */
     static final String SHOP_ARROW = "shop_arrow";
+    /**
+     * Purpose of the one plain arrow every skeleton-line body carries and never spends ({@link #endlessArrow}): the
+     * vanilla client draws a bow at once only with an arrow on it ({@code BowItem.use}), instead of waiting a round trip.
+     */
+    public static final String ENDLESS_ARROW = "endless_arrow";
+    /** Where a sortie puts the endless arrow: the backpack's last slot, behind every arrow it buys. */
+    public static final int ENDLESS_ARROW_SLOT = 35;
     private MonsterBow() {}
 
     /** What the bow needs of a monster role; implemented by the role itself. */
@@ -57,7 +71,7 @@ public final class MonsterBow {
     /** The bow's state for one role. */
     static final class State {
         private long nextBurstAt;
-        private int nextBowTick, chargeTick = -1, burstRemaining, arrowsFired;
+        private int chargeTick = -1, burstRemaining, arrowsFired;
         private InteractionHand bowHand = InteractionHand.MAIN_HAND;
         private boolean volleyCued, volleyPose;
     }
@@ -83,7 +97,7 @@ public final class MonsterBow {
         if (bow.burstRemaining > 0 && System.nanoTime() >= bow.nextBurstAt) {
             // The volley is loosed from the bow in hand; switching it away cancels the unfired arrows.
             var stack = player.getItemInHand(bow.bowHand);
-            if (volleyBow(player, stack)) { shoot(player, body, stack); bow.burstRemaining--; }
+            if (volleyBow(player, stack)) { shoot(player, body, stack, 1); bow.burstRemaining--; }
             else bow.burstRemaining = 0;
             bow.nextBurstAt = System.nanoTime() + (long) body.value("skeleton.burstIntervalMillis") * 1_000_000L;
         }
@@ -96,14 +110,38 @@ public final class MonsterBow {
     static String status(Body body) { return "burstRemaining=" + body.bow().burstRemaining + "; arrowsFired=" + body.bow().arrowsFired; }
     /** Forgets every volley cooldown and bow dressing when the server stops. */
     static void reset() { BURST_READY.clear(); MonsterBowDisplay.clearAll(); }
+    /**
+     * The body is left: its bow's dressing goes, and so does the rest after its last shot, which the vanilla cooldown
+     * keeps by item kind and would otherwise follow the player back to a human's bow.
+     */
+    static void leave(ServerPlayer player) {
+        MonsterBowDisplay.clear(player);
+        player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(new ItemStack(Items.BOW)));
+    }
 
-    /** Starts drawing the bow in {@code hand}; refused while casting, drawing, volleying or resting after a shot. */
+    /**
+     * Starts drawing the bow in {@code hand}; refused while casting, drawing, volleying or resting after a shot. A
+     * refusal stops the draw the owner's client already began ({@link #refuse}).
+     */
     static boolean draw(ServerPlayer player, Body body, InteractionHand hand) {
         var bow = body.bow();
         if (MonsterRoundRuntime.casting(player) || bow.burstRemaining > 0 || bow.chargeTick >= 0
-                || player.level().getServer().getTickCount() < bow.nextBowTick) return false;
+                || player.getCooldowns().isOnCooldown(player.getItemInHand(hand))) {
+            refuse(player); return false;
+        }
         bow.chargeTick = player.level().getServer().getTickCount(); bow.bowHand = hand; bow.volleyCued = false;
         player.startUsingItem(hand); return true;
+    }
+    /**
+     * Tells the owner's client whether the server is using an item. Holding an arrow, the vanilla client draws its bow
+     * before the server answers ({@code BowItem.use}); a refused draw changes nothing the server syncs, so without this
+     * the client would hold its bow drawn until the button is let go. {@code LocalPlayer.onSyncedDataUpdated} stops a
+     * use the server does not share. Sent to the owner alone, whose own entity data the disguise never rewrites.
+     */
+    static void refuse(ServerPlayer player) {
+        var flags = MonsterLivingAccessor.ror$livingFlags();
+        player.connection.send(new ClientboundSetEntityDataPacket(player.getId(),
+                List.of(SynchedEntityData.DataValue.create(flags, player.getEntityData().get(flags)))));
     }
     public static void release(ServerPlayer player) {
         var body = MonsterRoles.bowBody(player); if (body == null) return;
@@ -111,11 +149,14 @@ public final class MonsterBow {
         int started = bow.chargeTick; bow.chargeTick = -1;
         boolean holding = player.getItemInHand(bow.bowHand).is(Items.BOW);
         player.stopUsingItem();
-        if (!MonsterRoundRuntime.canAct(player) || !body.form().skeleton() || !holding || started < 0 || bow.burstRemaining > 0
-                || !profile(player, body).fullyDrawn(player.level().getServer().getTickCount() - started)) return;
-        // Sneak is read at release: crouching mid-draw still looses the volley; a cooling volley or a
-        // picked-up world bow falls back to one arrow.
-        if (player.isShiftKeyDown()) {
+        if (!MonsterRoundRuntime.canAct(player) || !body.form().skeleton() || !holding || started < 0 || bow.burstRemaining > 0) return;
+        var profile = profile(player, body);
+        int held = player.level().getServer().getTickCount() - started;
+        // Too weak a release looses nothing and rests nothing, as a player's bow (BowItem.releaseUsing).
+        if (!profile.looses(held)) return;
+        // Sneak is read at release: crouching mid-draw still looses the volley from a full draw; a cooling volley or a
+        // picked-up world bow falls back to one arrow, and a weaker sneaking draw is simply a weak arrow.
+        if (profile.fullyDrawn(held) && player.isShiftKeyDown()) {
             if (!volleyBow(player, player.getItemInHand(bow.bowHand))) {
                 volleyHint(player, "只有" + MonsterBowDisplay.bowName(body.form()) + "能三连射");
             } else {
@@ -124,7 +165,7 @@ public final class MonsterBow {
                 if (remaining > 0) volleyHint(player, "三连射冷却中 · " + Notices.key((remaining + 999) / 1000) + " 秒");
             }
         }
-        shoot(player, body, player.getItemInHand(bow.bowHand));
+        shoot(player, body, player.getItemInHand(bow.bowHand), profile.power(held));
     }
     /** Remaining volley cooldown from the round record, the celebration memory or standalone tooling. */
     static long burstCooldownRemaining(ServerPlayer player) {
@@ -177,7 +218,7 @@ public final class MonsterBow {
     private static void startBurst(ServerPlayer player, Body body, InteractionHand hand) {
         var bow = body.bow();
         player.stopUsingItem(); bow.chargeTick = -1; bow.bowHand = hand;
-        shoot(player, body, player.getItemInHand(hand));
+        shoot(player, body, player.getItemInHand(hand), 1);
         bow.burstRemaining = (int) body.value("skeleton.burstCount") - 1;
         bow.nextBurstAt = System.nanoTime() + (long) body.value("skeleton.burstIntervalMillis") * 1_000_000L;
     }
@@ -222,23 +263,43 @@ public final class MonsterBow {
                 difficulty == Difficulty.HARD ? skeleton.ror$getHardAttackInterval() : skeleton.ror$getAttackInterval(),
                 difficulty.getId());
     }
-    private static void shoot(ServerPlayer player, Body body, ItemStack weapon) {
+    /**
+     * Looses one arrow at {@code power} (0.1 to 1) from {@code weapon}: the native model makes it, so its damage scales
+     * with power as a native skeleton's does ({@code AbstractArrow.setBaseDamageFromMob}), and its speed scales with
+     * power as a player's bow does. It leaves from the player's own eyes and carries the player's motion, as an arrow
+     * from a player's bow does ({@code Projectile.shootFromRotation}), and the bow rests ({@link BowProfile#restTicks})
+     * as a vanilla item cooldown.
+     */
+    private static void shoot(ServerPlayer player, Body body, ItemStack weapon, double power) {
         if (weapon.isEmpty()) return;
         MonsterRoles.syncNativeContext(player);
+        var profile = profile(player, body);
         var ammunition = selectedArrow(player);
-        AbstractArrow arrow = ((MonsterSkeletonAccessor) body.model()).ror$getArrow(ammunition, 1, weapon);
+        // The endless arrow is the native plain arrow; the projectile carries none of its sortie markings.
+        var template = MonsterItems.matches(player, ammunition, ENDLESS_ARROW) ? new ItemStack(Items.ARROW) : ammunition;
+        AbstractArrow arrow = ((MonsterSkeletonAccessor) body.model()).ror$getArrow(template, (float) power, weapon);
         if (body.form().arrowEffect() != null) capOwnEffect(arrow, body.form().arrowEffect());
         // Bought tipped arrows are real ammunition; any other arrow stays an unlimited native template.
         if (MonsterItems.matches(player, ammunition, SHOP_ARROW)) ammunition.shrink(1);
         arrow.setOwner(player); MonsterCombatRuntime.stampSource(arrow, player);
         MonsterRoles.tagShot(arrow, player, body);
         arrow.pickup = AbstractArrow.Pickup.DISALLOWED; arrow.setCritArrow(false);
-        var profile = profile(player, body);
+        // The native model made it at the model's eyes; a player's arrow leaves from the player's (AbstractArrow's owner constructor).
+        arrow.setPos(player.getX(), player.getEyeY() - 0.1F, player.getZ());
         Vec3 aim = player.getLookAngle();
-        Projectile.spawnProjectileUsingShoot(arrow, player.level(), weapon, aim.x, aim.y, aim.z,
-                (float) profile.velocity(), (float) profile.spread());
-        body.bow().nextBowTick = player.level().getServer().getTickCount() + profile.restTicks();
+        Vec3 motion = player.getKnownMovement();
+        Projectile.spawnProjectile(arrow, player.level(), weapon, shot -> {
+            shot.shoot(aim.x, aim.y, aim.z, (float) (profile.velocity() * power), (float) profile.spread());
+            shot.setDeltaMovement(shot.getDeltaMovement().add(motion.x, player.onGround() ? 0 : motion.y, motion.z));
+        });
+        if (profile.restTicks() > 0) player.getCooldowns().addCooldown(weapon, profile.restTicks());
         body.bow().arrowsFired++;
         player.level().playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.SKELETON_SHOOT, SoundSource.HOSTILE, 1, 1);
+    }
+
+    /** The endless arrow a skeleton-line body carries ({@link #ENDLESS_ARROW}). */
+    static ItemStack endlessArrow(ServerPlayer player) {
+        return MonsterItems.bind(player, ItemText.lore(ItemText.name(new ItemStack(Items.ARROW), "无尽之箭"),
+                "射不完", "弓先用排在前面的箭：副手、快捷栏、背包"), ENDLESS_ARROW);
     }
 }

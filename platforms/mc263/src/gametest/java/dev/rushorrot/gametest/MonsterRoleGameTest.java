@@ -191,6 +191,8 @@ public final class MonsterRoleGameTest {
                     var item=player.getInventory().getItem(slot);
                     test.assertTrue(item.isEmpty() || MonsterItems.owned(player,item),"Every generated item is bound to this body");
                 }
+                boolean endless=MonsterItems.matches(player,player.getInventory().getItem(MonsterBow.ENDLESS_ARROW_SLOT),MonsterBow.ENDLESS_ARROW);
+                test.assertValueEqual(endless,kind.equals("skeleton"),"Only a skeleton lands with the endless arrow: "+kind);
                 double speed=model.getAttributeValue(Attributes.MOVEMENT_SPEED);
                 test.assertTrue(Math.abs(player.getAttributeValue(Attributes.MOVEMENT_SPEED)-speed*speed)<.00001,"Native AI movement is translated to player input");
                 test.assertValueEqual(player.gameMode.getGameModeForPlayer(),GameType.ADVENTURE,"Role cannot use creative player abilities");
@@ -398,27 +400,125 @@ public final class MonsterRoleGameTest {
         test.succeed();
     }
 
+    /**
+     * The skeleton's bow follows a player's bow curve (docs/plan/骷髅专武.md §3): two ticks loose nothing and rest
+     * nothing, ten ticks a weak arrow at that power's speed; the endless arrow is never spent. The rest after a shot is
+     * the vanilla bow cooldown, during which a draw is refused and the owner's client told to stop its predicted draw.
+     */
     @GameTest(maxTicks=400)
-    public void normalSkeletonBowIsRoleControlledAndRequiresNativeDraw(GameTestHelper test) {
+    public void skeletonBowLoosesWeakArrowsAndRestsAsAVanillaCooldown(GameTestHelper test) {
         var player=actor(test);
-        MonsterRoles.select(player,"skeleton"); player.getInventory().setSelectedSlot(0);
-        test.assertTrue(MonsterRoles.useControl(player,InteractionHand.MAIN_HAND),"Role bow starts drawing");
-        test.runAfterDelay(5,()->{
-            player.releaseUsingItem();
-            test.assertTrue(MonsterRoles.status(player).contains("arrowsFired=0"),"Cannot shoot before native 20-tick draw");
-            test.assertTrue(MonsterRoles.useControl(player,InteractionHand.MAIN_HAND),"Bow can be drawn again");
-            test.runAfterDelay(21,()->{
-                try {
+        var client=CLIENTS.get(player.getUUID());
+        var server=player.level().getServer();
+        var drawn=new int[1];
+        var shot=new AbstractArrow[1];
+        Runnable cleanup=()->{
+            for(var arrow:player.level().getEntitiesOfClass(AbstractArrow.class,player.getBoundingBox().inflate(80))) if(arrow.getOwner()==player)arrow.discard();
+            remove(player);
+        };
+        TestTeardown.atEnd(test,cleanup);
+        whenArenaTicking(test,player,()->{
+            cleanArena(player);
+            MonsterRoles.select(player,"skeleton"); player.getInventory().setSelectedSlot(0);
+            player.setYRot(0); player.setXRot(0);
+            test.assertTrue(MonsterRoles.useControl(player,InteractionHand.MAIN_HAND),"Role bow starts drawing");
+            drawn[0]=server.getTickCount();
+            test.startSequence().thenWaitUntil(()->test.assertTrue(server.getTickCount()-drawn[0]>=2,"Drawing"))
+                .thenExecute(()->{
+                    test.assertValueEqual(server.getTickCount()-drawn[0],2,"Released after two ticks");
                     player.releaseUsingItem();
-                    test.assertTrue(MonsterRoles.status(player).contains("arrowsFired=1"),"Native release hook makes exactly one role arrow");
-                    test.assertTrue(player.getInventory().getItem(8).isEmpty(),"Infinite default arrows do not create a hidden inventory ammo stack");
-                } finally {
-                    for(var arrow:player.level().getEntitiesOfClass(AbstractArrow.class,player.getBoundingBox().inflate(50))) if(arrow.getOwner()==player)arrow.discard();
-                    remove(player);
-                }
-                test.succeed();
-            });
+                    test.assertTrue(MonsterRoles.status(player).contains("arrowsFired=0"),"Two ticks are too weak to loose an arrow");
+                    test.assertFalse(player.getCooldowns().isOnCooldown(player.getMainHandItem()),"and the bow does not rest");
+                    test.assertTrue(MonsterRoles.useControl(player,InteractionHand.MAIN_HAND),"Bow can be drawn again at once");
+                    drawn[0]=server.getTickCount();
+                })
+                .thenWaitUntil(()->test.assertTrue(server.getTickCount()-drawn[0]>=10,"Drawing"))
+                .thenExecute(()->{
+                    int held=server.getTickCount()-drawn[0];
+                    player.setKnownMovement(Vec3.ZERO);
+                    player.releaseUsingItem();
+                    test.assertTrue(MonsterRoles.status(player).contains("arrowsFired=1"),"A ten-tick draw looses one arrow");
+                    var arrows=player.level().getEntitiesOfClass(AbstractArrow.class,player.getBoundingBox().inflate(3)).stream()
+                        .filter(a->a.getOwner()==player).toList();
+                    test.assertValueEqual(arrows.size(),1,"One weak arrow");
+                    shot[0]=arrows.getFirst();
+                    // Speed is the full draw's 1.6 times this draw's power; the native spread tilts the direction a little
+                    // and so changes the length by at most a few tenths whatever the difficulty.
+                    double power=dev.rushorrot.core.round.BowProfile.base(20,20,0).power(held);
+                    double speed=shot[0].getDeltaMovement().length(), expected=1.6*power;
+                    test.assertTrue(speed>expected*.6 && speed<expected*1.45,"A weak draw's arrow is slow: "+speed+" for "+expected);
+                    test.assertTrue(speed<1.6*.6,"Far slower than a full draw's: "+speed);
+                    var endless=player.getInventory().getItem(MonsterBow.ENDLESS_ARROW_SLOT);
+                    test.assertTrue(MonsterItems.matches(player,endless,MonsterBow.ENDLESS_ARROW) && endless.getCount()==1,"The endless arrow is not spent");
+                    test.assertTrue(shot[0].getPickupItemStackOrigin().is(Items.ARROW) && !MonsterItems.bound(shot[0].getPickupItemStackOrigin()),
+                        "The loosed arrow is a plain native arrow");
+                    test.assertTrue(player.getCooldowns().isOnCooldown(player.getMainHandItem()),"The bow rests as a vanilla cooldown");
+                    client.clearPackets();
+                    test.assertFalse(MonsterRoles.useControl(player,InteractionHand.MAIN_HAND),"A resting bow does not draw");
+                    var flags=dev.rushorrot.monster.mixin.MonsterLivingAccessor.ror$livingFlags();
+                    test.assertTrue(client.packets(net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket.class).stream()
+                        .filter(data->data.id()==player.getId()).flatMap(data->data.packedItems().stream())
+                        .anyMatch(value->value.id()==flags.id() && value.value() instanceof Byte bits && (bits & 1)==0),
+                        "The refusal tells the owner's client it is not using its bow");
+                    drawn[0]=server.getTickCount();
+                })
+                .thenWaitUntil(()->test.assertFalse(player.getCooldowns().isOnCooldown(player.getMainHandItem()),"Resting"))
+                .thenExecute(()->{
+                    var model=(dev.rushorrot.monster.mixin.MonsterSkeletonAccessor)MonsterRoles.nativeModel(player);
+                    int rest=player.level().getDifficulty()==net.minecraft.world.Difficulty.HARD?model.ror$getHardAttackInterval():model.ror$getAttackInterval();
+                    test.assertTrue(server.getTickCount()-drawn[0]>=rest-1,"The rest is the native interval: "+(server.getTickCount()-drawn[0])+" of "+rest);
+                    test.assertTrue(MonsterRoles.useControl(player,InteractionHand.MAIN_HAND),"Then it draws again");
+                    player.releaseUsingItem();
+                })
+                .thenSucceed();
         });
+    }
+
+    /**
+     * An arrow leaves from the player's own eyes, 0.1 below them as a player's bow (AbstractArrow's owner constructor),
+     * lower when sneaking, and carries the shooter's horizontal motion ({@code Projectile.shootFromRotation}).
+     */
+    @GameTest(maxTicks=400)
+    public void skeletonArrowLeavesFromThePlayersEyesWithItsMotion(GameTestHelper test) {
+        var standing=actor(test); var sneaking=actor(test);
+        TestTeardown.atEnd(test,()->{
+            for(var player:List.of(standing,sneaking)) {
+                for(var arrow:player.level().getEntitiesOfClass(AbstractArrow.class,player.getBoundingBox().inflate(80))) if(arrow.getOwner()==player)arrow.discard();
+                remove(player);
+            }
+        });
+        whenArenaTicking(test,standing,()->whenArenaTicking(test,sneaking,()->{
+            for(var player:List.of(standing,sneaking)) {
+                cleanArena(player);
+                MonsterRoles.select(player,"skeleton"); player.getInventory().setSelectedSlot(0);
+                player.setYRot(0); player.setXRot(0);
+                test.assertTrue(MonsterRoles.useControl(player,InteractionHand.MAIN_HAND),"The bow draws");
+            }
+            test.startSequence().thenIdle(21).thenExecute(()->{
+                standing.setKnownMovement(new Vec3(1,0,0));
+                standing.releaseUsingItem();
+                var arrow=arrowOf(test,standing);
+                test.assertTrue(Math.abs(arrow.getY()-(standing.getEyeY()-.1F))<1e-6,"A standing shot leaves 0.1 below the player's eyes: "+arrow.getY()+" for eyes at "+standing.getEyeY());
+                // Aimed along +z: without the motion the arrow would drift sideways by the native spread alone.
+                test.assertTrue(arrow.getDeltaMovement().x>.5,"The arrow carries the shooter's sideways motion: "+arrow.getDeltaMovement());
+
+                // The crouching pose lowers the eyes; the sneak key itself is left up, or a full draw would loose the volley.
+                sneaking.setKnownMovement(Vec3.ZERO);
+                sneaking.setPose(net.minecraft.world.entity.Pose.CROUCHING);
+                sneaking.releaseUsingItem();
+                var low=arrowOf(test,sneaking);
+                test.assertTrue(Math.abs(low.getY()-(sneaking.getEyeY()-.1F))<1e-6,"A sneaking shot leaves 0.1 below the lowered eyes: "+low.getY()+" for eyes at "+sneaking.getEyeY());
+                test.assertTrue(low.getY()<MonsterRoles.nativeModel(sneaking).getEyeY()-.4,"far below a native skeleton's eyes");
+            }).thenSucceed();
+        }));
+    }
+
+    /** The one arrow {@code player} has just loosed. */
+    private static AbstractArrow arrowOf(GameTestHelper test,ServerPlayer player) {
+        var arrows=player.level().getEntitiesOfClass(AbstractArrow.class,player.getBoundingBox().inflate(3)).stream()
+            .filter(a->a.getOwner()==player).toList();
+        test.assertValueEqual(arrows.size(),1,"One arrow");
+        return arrows.getFirst();
     }
 
     @GameTest(maxTicks=1200)

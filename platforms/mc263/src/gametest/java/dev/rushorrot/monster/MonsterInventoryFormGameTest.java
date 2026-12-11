@@ -238,8 +238,11 @@ public final class MonsterInventoryFormGameTest {
         var p=MonsterRoleGameTest.actor(test);
         try {
             MonsterRoles.select(p,"skeleton");
-            p.getInventory().setItem(8,ItemStack.EMPTY);
-            test.assertTrue(MonsterBow.selectedArrow(p).is(Items.ARROW) && p.getInventory().getItem(8).isEmpty(),"Fallback arrow remains virtual");
+            var endless=p.getInventory().getItem(MonsterBow.ENDLESS_ARROW_SLOT);
+            test.assertTrue(endless.is(Items.ARROW) && endless.getCount()==1 && MonsterItems.matches(p,endless,MonsterBow.ENDLESS_ARROW),
+                    "A skeleton lands with one bound endless arrow in the backpack's last slot");
+            test.assertValueEqual(countPurpose(p,MonsterBow.ENDLESS_ARROW),1,"and only one");
+            test.assertTrue(MonsterBow.selectedArrow(p)==endless,"With nothing else to shoot, the bow takes the endless arrow");
             p.getInventory().setItem(20,new ItemStack(Items.ARROW,4));
             p.getInventory().setItem(6,new ItemStack(Items.TIPPED_ARROW,3));
             p.setItemSlot(EquipmentSlot.OFFHAND,new ItemStack(Items.SPECTRAL_ARROW,2));
@@ -247,7 +250,26 @@ public final class MonsterInventoryFormGameTest {
             p.setItemSlot(EquipmentSlot.OFFHAND,ItemStack.EMPTY);
             test.assertTrue(MonsterBow.selectedArrow(p).is(Items.TIPPED_ARROW),"Hotbar wins over main inventory");
             p.getInventory().setItem(6,ItemStack.EMPTY);
-            test.assertTrue(MonsterBow.selectedArrow(p).is(Items.ARROW),"Main inventory is searched last");
+            test.assertTrue(MonsterBow.selectedArrow(p)==p.getInventory().getItem(20),"Main inventory is searched by slot, ahead of the last slot's endless arrow");
+            p.getInventory().setItem(20,ItemStack.EMPTY);
+            p.getInventory().setItem(9,MonsterItems.bind(p,PotionContents.createItemStack(Items.TIPPED_ARROW,Potions.POISON).copyWithCount(2),MonsterBow.SHOP_ARROW));
+            test.assertTrue(MonsterBow.selectedArrow(p).is(Items.TIPPED_ARROW),"A bought arrow ahead of the endless arrow is shot first");
+            p.getInventory().setItem(2,p.getInventory().getItem(MonsterBow.ENDLESS_ARROW_SLOT));
+            p.getInventory().setItem(MonsterBow.ENDLESS_ARROW_SLOT,ItemStack.EMPTY);
+            MonsterRoles.repairLoadout(p);
+            test.assertValueEqual(countPurpose(p,MonsterBow.ENDLESS_ARROW),1,"Moved into the hotbar, it is no second arrow");
+            test.assertTrue(MonsterBow.selectedArrow(p)==p.getInventory().getItem(2),"Moved ahead of the bought arrows, the endless arrow goes first");
+            p.getInventory().setItem(2,ItemStack.EMPTY);
+            MonsterRoles.repairLoadout(p);
+            test.assertTrue(MonsterItems.matches(p,p.getInventory().getItem(MonsterBow.ENDLESS_ARROW_SLOT),MonsterBow.ENDLESS_ARROW),
+                    "A lost endless arrow comes back to the last slot");
+            p.getInventory().setItem(9,ItemStack.EMPTY);
+            p.getInventory().setItem(MonsterBow.ENDLESS_ARROW_SLOT,new ItemStack(Items.COBBLESTONE));
+            p.getInventory().setItem(34,ItemStack.EMPTY);
+            MonsterRoles.repairLoadout(p);
+            test.assertTrue(MonsterItems.matches(p,p.getInventory().getItem(34),MonsterBow.ENDLESS_ARROW),
+                    "With the last slot taken, it comes back to the last free one");
+            p.getInventory().setItem(MonsterBow.ENDLESS_ARROW_SLOT,ItemStack.EMPTY);
             MonsterRoles.convert(p,MonsterForm.STRAY);
             var factory=(MonsterSkeletonAccessor)MonsterRoles.nativeModel(p);
             var getContents=Arrow.class.getDeclaredMethod("getPotionContents");getContents.setAccessible(true);

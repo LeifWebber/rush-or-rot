@@ -259,6 +259,8 @@ public final class MonsterRoles {
         player.getInventory().setItem(7, returnShard(player, role));
         player.getInventory().setItem(6, trackingCompass(player, role));
         player.getInventory().setSelectedSlot(0);
+        // Ahead of the purchases, so the bought arrows come before it.
+        endlessArrow(player, role);
         applyPurchases(player, kit, form, spares);
         // A body that lands as a form with gear of its own holds or wears it at once.
         formGear(player, role.form, true);
@@ -287,6 +289,8 @@ public final class MonsterRoles {
             // Eggs follow the form the landing gave: a parked drowned resuming ashore takes zombie eggs back.
             // The fixed controls are issued afresh, so their item and description follow the current rules.
             if (lowered && purpose.equals(SPAWN_GEAR)) continue;
+            // One endless arrow a body: the parked one keeps its slot unless the body was already given one.
+            if (purpose.equals(MonsterBow.ENDLESS_ARROW) && (!role.form.skeleton() || carries(player, MonsterBow.ENDLESS_ARROW))) continue;
             int count = entry.getValue().getCount();
             if (surplusEggs > 0 && purpose.equals(MonsterCompanions.ADULT_EGG)) {
                 int taken = Math.min(count, surplusEggs);
@@ -535,7 +539,7 @@ public final class MonsterRoles {
         restoreOriginal(player, role);
         dropEndlessEffects(player);
         if (dead) player.setHealth(0);
-        MonsterDisguise.clear(player); MonsterBowDisplay.clear(player);
+        MonsterDisguise.clear(player); MonsterBow.leave(player);
         player.level().getServer().getPlayerList().sendAllPlayerInfo(player);
         MonsterAiIdentity.changed(player);
     }
@@ -551,7 +555,7 @@ public final class MonsterRoles {
         restoreOriginal(player, role);
         dropEndlessEffects(player);
         if (dead) player.setHealth(0);
-        MonsterDisguise.clear(player); MonsterBowDisplay.clear(player);
+        MonsterDisguise.clear(player); MonsterBow.leave(player);
         player.level().getServer().getPlayerList().sendAllPlayerInfo(player);
         MonsterAiIdentity.changed(player);
     }
@@ -878,9 +882,22 @@ public final class MonsterRoles {
         for (var place : stash(player)) if (MonsterItems.matches(player, place.get(), gear.purpose())) place.set(ItemStack.EMPTY);
     }
     /** Whether {@code player} carries a bound copy of {@code gear} anywhere {@link #dropFormGear} looks. */
-    private static boolean carriesFormGear(ServerPlayer player, MonsterForm.Gear gear) {
-        for (var place : stash(player)) if (MonsterItems.matches(player, place.get(), gear.purpose())) return true;
+    private static boolean carriesFormGear(ServerPlayer player, MonsterForm.Gear gear) { return carries(player, gear.purpose()); }
+    /** Whether {@code player} carries a bound {@code purpose} item anywhere: inventory, worn and held slots, cursor and crafting grid. */
+    private static boolean carries(ServerPlayer player, String purpose) {
+        for (var place : stash(player)) if (MonsterItems.matches(player, place.get(), purpose)) return true;
         return false;
+    }
+    /**
+     * A skeleton-line body carries one {@linkplain MonsterBow#ENDLESS_ARROW endless arrow}: put in the backpack's last
+     * slot, else the last free one, and put back wherever it went missing. Moved anywhere in its own inventory, it stays
+     * where the player put it. A full inventory goes without until a slot frees; a settled body gets none.
+     */
+    private static void endlessArrow(ServerPlayer player, Role role) {
+        if (!role.form.skeleton() || role.settled || carries(player, MonsterBow.ENDLESS_ARROW)) return;
+        var inventory = player.getInventory();
+        for (int slot = MonsterBow.ENDLESS_ARROW_SLOT; slot >= 0; slot--)
+            if (inventory.getItem(slot).isEmpty()) { inventory.setItem(slot, MonsterBow.endlessArrow(player)); return; }
     }
     /**
      * A form with its own {@link MonsterForm.Gear} has one bound copy of it, however it became that form: every
@@ -1010,7 +1027,10 @@ public final class MonsterRoles {
         var item = player.getItemInHand(hand);
         if (MonsterItems.matches(player, item, RETURN_SHARD)) return dev.rushorrot.lobby.LobbyRuntime.useReturn(player);
         if (MonsterItems.matches(player, item, HuntRetracks.PURPOSE)) return dev.rushorrot.lobby.LobbyRuntime.useRetrack(player, item);
-        if (!MonsterRoundRuntime.canAct(player)) return false;
+        if (!MonsterRoundRuntime.canAct(player)) {
+            if (role.form.skeleton() && item.is(Items.BOW)) MonsterBow.refuse(player);
+            return false;
+        }
         dev.rushorrot.lobby.LobbyRuntime.interruptChannel(player, channelBreak(player, hand, "使用物品"));
         if (MonsterPotions.holds(player, hand)) return MonsterPotions.drink(player, hand);
         if (isEgg(player, item)) return MonsterCompanions.use(player, hand);
@@ -1180,6 +1200,7 @@ public final class MonsterRoles {
     public static void repairLoadout(ServerPlayer player) {
         var role = ROLES.get(player.getUUID()); if (role == null || role.model == null) return;
         MonsterInventory.repairArmor(player);
+        endlessArrow(player, role);
         boolean changed = role.gear.mirror(player, role.model, role.form == MonsterForm.CREEPER);
         ((MonsterLivingAccessor) player).ror$detectEquipmentUpdates();
         var speed = player.getAttribute(Attributes.ATTACK_SPEED);
