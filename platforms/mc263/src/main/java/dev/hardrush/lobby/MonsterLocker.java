@@ -42,7 +42,7 @@ public final class MonsterLocker {
     /** How far from the locker its screen stays open: the native container reach, measured from the block's centre. */
     private static final double REACH = 8;
     private static final int SLOTS = MonsterWallet.LOCKER_SLOTS;
-    static final String ONLY_MONSTERS = "寄存柜只对庭院里待命的怪物开放";
+    static final String ONLY_MONSTERS = "寄存柜只对营地里待命的怪物开放";
     static final String ONLY_GEAR = "寄存柜只收宝库开出的装备";
     static final String FULL = "寄存柜满了";
     static final String BACKPACK_FULL = "背包满了";

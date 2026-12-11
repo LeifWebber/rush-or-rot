@@ -70,7 +70,7 @@ public final class MonsterVaults {
         var r = access.committed().orElse(null);
         var p = r == null ? null : r.participants().get(player.getUUID());
         if (p == null || !MonsterCoins.enabled(r.rules()) || !access.eligible(player)) {
-            dev.hardrush.notice.Notices.hint(player, "宝库只对庭院里待命的怪物开放"); fail(player, pos); return;
+            dev.hardrush.notice.Notices.hint(player, "宝库只对营地里待命的怪物开放"); fail(player, pos); return;
         }
         if (LobbyRuntime.revivalFirst(player, r, p)) { fail(player, pos); return; }
         if (p.monsterRole() == MonsterRole.CREEPER || !p.wallet().roleChosen()) {

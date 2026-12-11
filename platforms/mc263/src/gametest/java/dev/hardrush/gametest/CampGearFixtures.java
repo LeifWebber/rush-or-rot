@@ -143,7 +143,7 @@ final class CampGearFixtures {
                 });
     }
 
-    private static final String ONLY_MONSTERS = "寄存柜只对庭院里待命的怪物开放", ONLY_GEAR = "寄存柜只收宝库开出的装备";
+    private static final String ONLY_MONSTERS = "寄存柜只对营地里待命的怪物开放", ONLY_GEAR = "寄存柜只收宝库开出的装备";
     private static final int LOCKER_SLOTS = MonsterWallet.LOCKER_SLOTS;
 
     /**
