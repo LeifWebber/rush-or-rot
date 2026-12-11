@@ -36,10 +36,11 @@ public final class CombatRuntime {
         default void batchClosed(UUID roundId, UUID batchId) {}
         /**
          * One monster hit a player took: {@code incomingDamage} is what it brought before armour, enchantments and
-         * absorption, after a shield's block; the round decides any coin credit from it.
+         * absorption, after a shield's block; the round decides any coin credit from it. {@code ownBowArrow}: the hit
+         * was an arrow the monster player loosed from its own bow, not a companion's or a summon's.
          */
         default void playerDamaged(ServerLevel level, net.minecraft.server.level.ServerPlayer victim,
-                CombatOrigin origin, float incomingDamage) {}
+                CombatOrigin origin, float incomingDamage, boolean ownBowArrow) {}
     }
     public interface Scope extends AutoCloseable {
         Scope NONE = () -> {};
@@ -339,7 +340,11 @@ public final class CombatRuntime {
                 || origin.get().actor().identity() != dev.rushorrot.core.round.ParticipantRole.MONSTER_DEPLOYED) return;
         switch (origin.get().kind()) {
             case MELEE, ARROW, CREEPER, SUMMON -> {
-                if (incomingDamage > 0) binding.rounds.playerDamaged(level, victim, origin.get(), incomingDamage);
+                // Only damage that got through reaches here: a shield's full block or a hit inside the hurt window that
+                // added nothing brings none, while one that tops up the window's damage counts as a hit.
+                if (incomingDamage > 0) binding.rounds.playerDamaged(level, victim, origin.get(), incomingDamage,
+                        origin.get().kind() == AttackKind.ARROW
+                                && dev.rushorrot.monster.MonsterBow.loosedBy(source.getDirectEntity(), origin.get().actor().playerId()));
                 if (actualDamage > 0) dev.rushorrot.monster.MonsterLegacy.damaged(level, victim, origin.get());
             }
             default -> {}

@@ -193,100 +193,50 @@ public final class MonsterSkillsGameTest {
         });
     }
 
-    @GameTest(maxTicks = 1800)
-    public void burstUsesCurrentAimEveryTwoHundredMillisAndClearCancelsOnlyUnfiredArrows(GameTestHelper test) {
+    /**
+     * A skeleton without bow upgrades has no skill (docs/plan/骷髅专武.md §5): a sneaking full draw gives no cue and looses
+     * one ordinary arrow, like a standing one, and no quiver opens or cools down.
+     */
+    @GameTest(maxTicks = 400)
+    public void aSneakingFullDrawWithoutTheQuiverLoosesOneOrdinaryArrow(GameTestHelper test) {
         var f = new Fixture(test, 2);
-        var shots = new ArrayList<Shot>();
-        var cancelled = new ArrayList<Shot>();
-        SHOTS.put(f.owner.getUUID(), shots); SHOTS.put(f.target.getUUID(), cancelled);
-        MonsterRoles.select(f.owner, "skeleton"); MonsterRoles.select(f.target, "skeleton");
-        f.ready().thenExecute(() -> {
-                    f.owner.setYRot(0); f.owner.setXRot(0);
-                    test.assertTrue(MonsterBow.burst(f.owner), "The first shot is emitted immediately");
-                    test.assertValueEqual(shots.size(), 1, "A burst emits exactly one immediate arrow");
-                    f.owner.getInventory().setSelectedSlot(0);
-                    test.assertFalse(MonsterRoles.useControl(f.owner, InteractionHand.MAIN_HAND), "Ordinary draw cannot overlap the burst");
-                    MonsterBow.release(f.owner);
-                    test.assertValueEqual(shots.size(), 1, "An ordinary release cannot add a burst arrow");
-                    f.owner.setYRot(90);
-                    test.assertTrue(MonsterBow.burst(f.target), "A second body's burst begins");
-                    test.assertValueEqual(cancelled.size(), 1, "A second body's burst emits its immediate arrow");
-                    var alreadyFired = cancelled.getFirst().arrow();
-                    MonsterRoles.clear(f.target);
-                    test.assertFalse(alreadyFired.isRemoved(), "Clearing a body preserves the already-fired arrow");
-                    test.onEachTick(() -> { if (shots.size() == 2) f.owner.setYRot(180); });
-                })
-                .thenWaitUntil(() -> {
-                    // GameTest may advance thousands of ticks per real second. Give
-                    // the production monotonic 0.4-second scheduler real time to run;
-                    // the assertions below still require both exact native intervals.
-                    if (shots.size() < 3) java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
-                    test.assertValueEqual(shots.size(), 3, "The complete burst emits three arrows");
-                })
-                .thenExecute(() -> {
-                    try {
-                        test.assertValueEqual(cancelled.size(), 1, "Leaving the body cancels both still-unfired arrows");
-                        for (int i = 1; i < 3; i++) test.assertTrue(shots.get(i).nanos() - shots.get(i - 1).nanos() >= 200_000_000L,
-                                "Consecutive arrows respect the real 0.2-second interval");
-                        test.assertTrue(shots.get(0).direction().z > .8 && shots.get(1).direction().x < -.8
-                                        && shots.get(2).direction().z < -.8,
-                                "Each shot uses the owner's current aim, with native scatter and no homing");
-                        for (var shot : shots) {
-                            test.assertValueEqual(shot.arrow().pickup, AbstractArrow.Pickup.DISALLOWED, "Role arrows cannot be farmed");
-                            test.assertFalse(shot.arrow().isCritArrow(), "Native mob arrows do not acquire player full-draw critical damage");
-                        }
-                    } finally {
-                        SHOTS.remove(f.owner.getUUID()); SHOTS.remove(f.target.getUUID());
-                        shots.forEach(shot -> shot.arrow().discard()); cancelled.forEach(shot -> shot.arrow().discard()); f.close();
-                    }
-                }).thenSucceed();
-    }
-
-    @GameTest(maxTicks = 1800)
-    public void sneakingReleaseLoosesVolleyWhileStandingOrCoolingReleaseShootsOnce(GameTestHelper test) {
-        var f = new Fixture(test, 2);
-        var shots = new ArrayList<Shot>();
-        var single = new ArrayList<Shot>();
-        SHOTS.put(f.owner.getUUID(), shots); SHOTS.put(f.target.getUUID(), single);
+        var sneaking = new ArrayList<Shot>();
+        var standing = new ArrayList<Shot>();
+        SHOTS.put(f.owner.getUUID(), sneaking); SHOTS.put(f.target.getUUID(), standing);
         var ownerClient = f.clients.get(f.owner.getUUID());
         MonsterRoles.select(f.owner, "skeleton"); MonsterRoles.select(f.target, "skeleton");
-        test.assertFalse(f.owner.getInventory().contains(stack -> stack.is(Items.BONE)), "The volley needs no separate control item");
         f.ready().thenExecute(() -> {
             f.owner.setShiftKeyDown(true);
             test.assertTrue(MonsterRoles.useControl(f.owner, InteractionHand.MAIN_HAND), "A sneaking skeleton draws its bow natively");
             test.assertTrue(MonsterRoles.useControl(f.target, InteractionHand.MAIN_HAND), "A standing skeleton draws its bow natively");
         }).thenIdle(25).thenExecute(() -> {
-            test.assertTrue(ownerClient.packets().stream().anyMatch(packet -> packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+            test.assertFalse(ownerClient.packets().stream().anyMatch(packet -> packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound
                     && sound.getSound().is(net.minecraft.sounds.SoundEvents.CROSSBOW_QUICK_CHARGE_3.unwrapKey().orElseThrow())),
-                    "A ready sneaking full draw gives the owner a private cue");
+                    "Without the quiver a sneaking full draw gives no cue");
+            test.assertTrue(f.owner.isShiftKeyDown(), "The owner still sneaks at the release");
             MonsterBow.release(f.owner); MonsterBow.release(f.target);
-            test.assertValueEqual(shots.size(), 1, "A sneaking release looses the first volley arrow at once");
-            test.assertTrue(MonsterRoles.status(f.owner).contains("burstRemaining=2"), "Two volley arrows follow");
-            test.assertTrue(MonsterBow.volleying(f.owner), "The native body keeps its bow raised during the volley");
-            test.assertTrue(MonsterBow.burstCooldownRemaining(f.owner) > 0, "The volley starts its cooldown");
-            test.assertValueEqual(single.size(), 1, "A standing release is one ordinary arrow");
-            test.assertTrue(MonsterRoles.status(f.target).contains("burstRemaining=0"), "A standing release starts no volley");
-            test.assertValueEqual(MonsterBow.burstCooldownRemaining(f.target), 0L, "A standing release keeps the volley ready");
-        }).thenWaitUntil(() -> {
-            if (shots.size() < 3) java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
-            test.assertValueEqual(shots.size(), 3, "The volley completes with three arrows");
+            test.assertValueEqual(sneaking.size(), 1, "A sneaking release is one ordinary arrow");
+            test.assertValueEqual(standing.size(), 1, "A standing release is one ordinary arrow");
+            test.assertTrue(MonsterRoles.status(f.owner).contains("quiverLeft=0"), "No quiver opens: " + MonsterRoles.status(f.owner));
+            test.assertFalse(MonsterBow.raised(f.owner), "The native body does not hold its bow raised after the shot");
+            test.assertValueEqual(MonsterBow.quiverCooldownRemaining(f.owner), 0L, "Nothing cools down");
         }).thenIdle(45).thenExecute(() -> {
-            test.assertFalse(MonsterBow.volleying(f.owner), "The raised bow lowers after the last arrow");
-            test.assertTrue(MonsterRoles.useControl(f.owner, InteractionHand.MAIN_HAND), "The bow can be drawn while the volley cools down");
-        }).thenIdle(25).thenExecute(() -> {
             try {
-                MonsterBow.release(f.owner);
-                test.assertValueEqual(shots.size(), 4, "A cooling sneaking release falls back to one ordinary arrow");
-                test.assertTrue(MonsterRoles.status(f.owner).contains("burstRemaining=0"), "The fallback starts no volley");
+                test.assertValueEqual(sneaking.size(), 1, "No further arrow follows the sneaking release");
+                test.assertFalse(MonsterRoles.performingSkill(f.owner), "The body is not busy with any skill");
             } finally {
                 SHOTS.remove(f.owner.getUUID()); SHOTS.remove(f.target.getUUID());
-                shots.forEach(shot -> shot.arrow().discard()); single.forEach(shot -> shot.arrow().discard()); f.close();
+                sneaking.forEach(shot -> shot.arrow().discard()); standing.forEach(shot -> shot.arrow().discard()); f.close();
             }
         }).thenSucceed();
     }
 
+    /**
+     * The owner alone sees its bow named after the form; without the quiver it neither glints nor shows a bar, and its
+     * description only points to the witch's upgrades.
+     */
     @GameTest(maxTicks = 400)
-    public void ownerAloneSeesFormNamedBowWithReadyGlintAndCooldownBar(GameTestHelper test) {
+    public void ownerAloneSeesFormNamedBowWithoutGlintOrBarBeforeTheQuiver(GameTestHelper test) {
         var f = new Fixture(test, 2);
         var ownerClient = f.clients.get(f.owner.getUUID());
         MonsterRoles.select(f.owner, "skeleton");
@@ -295,15 +245,13 @@ public final class MonsterSkillsGameTest {
             var shown = shownBow(test, ownerClient.packets(), slot);
             test.assertValueEqual(shown.getHoverName().getString(), "骷髅之弓", "The owner sees the skeleton's bow name");
             test.assertFalse(shown.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME), "The bow is named like a native item, not an italic rename");
-            test.assertValueEqual(shown.get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE), Boolean.TRUE,
-                    "A ready volley glints");
-            test.assertFalse(shown.isBarVisible(), "A ready volley shows a full, hidden bar");
-            var lore = shown.get(net.minecraft.core.component.DataComponents.LORE).lines();
-            test.assertValueEqual(lore.get(0).getString(), MonsterBowDisplay.HOW_TO, "The bow explains the sneaking release");
-            test.assertValueEqual(lore.get(1).getString(), "三连射已就绪", "The bow states readiness");
-            test.assertValueEqual(lore.get(2).getString(), MonsterBowDisplay.UPGRADE_HINT, "A bow outside a formal sortie has no upgrades");
-            test.assertValueEqual(MonsterBowDisplay.heldHint(f.owner, f.owner.getInventory().getItem(slot)).orElseThrow(),
-                    MonsterBowDisplay.HOW_TO, "A ready bow in hand tells how to loose the volley");
+            test.assertValueEqual(shown.get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE), Boolean.FALSE,
+                    "A bow without the quiver does not glint for its owner");
+            test.assertFalse(shown.isBarVisible(), "A bow without the quiver shows a full, hidden bar");
+            var lore = shown.get(net.minecraft.core.component.DataComponents.LORE).lines().stream().map(line -> line.getString()).toList();
+            test.assertValueEqual(lore, List.of(MonsterBowDisplay.UPGRADE_HINT), "A bow outside a formal sortie has no skill and no upgrades");
+            test.assertTrue(MonsterBowDisplay.heldHint(f.owner, f.owner.getInventory().getItem(slot)).isEmpty(),
+                    "A bow without the quiver says nothing in hand");
             var real = f.owner.getInventory().getItem(slot);
             test.assertTrue(real.is(Items.BOW) && !real.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME) && !real.getHoverName().getString().equals("骷髅之弓")
                     && !real.has(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE)
@@ -312,20 +260,7 @@ public final class MonsterSkillsGameTest {
             var observed = MonsterRoles.actualEquipment(f.owner, EquipmentSlot.MAINHAND);
             test.assertFalse(observed.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME), "Observers receive the real bow");
             test.assertFalse(observed.has(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE),
-                    "Observers see no glint on a bow without upgrades, whatever the owner's volley glint says");
-            assertWorldBowUndressed(test, f.owner);
-            ownerClient.clearPackets();
-            test.assertTrue(MonsterBow.burst(f.owner), "The volley starts");
-        }).thenIdle(2).thenExecute(() -> {
-            var shown = shownBow(test, ownerClient.packets(), slot);
-            test.assertValueEqual(shown.get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE), Boolean.FALSE,
-                    "A cooling volley suppresses the glint");
-            test.assertTrue(shown.isBarVisible() && shown.getBarWidth() >= 1 && shown.getBarWidth() < MonsterBowDisplay.BAR_WIDTH,
-                    "The cooldown refills the durability bar");
-            test.assertValueEqual(shown.get(net.minecraft.core.component.DataComponents.LORE).lines().get(1).getString(), "三连射冷却中",
-                    "The bow states the cooldown");
-            test.assertValueEqual(MonsterBowDisplay.heldHint(f.owner, f.owner.getInventory().getItem(slot)).orElseThrow(),
-                    "三连射冷却中", "A cooling bow in hand says so instead of the usage");
+                    "Observers see no glint on a bow without upgrades");
             assertWorldBowUndressed(test, f.owner);
             ownerClient.clearPackets();
             MonsterRoles.convert(f.owner, MonsterForm.STRAY);
@@ -410,18 +345,23 @@ public final class MonsterSkillsGameTest {
             test.assertValueEqual(MonsterBowDisplay.bowName(form) != null, form.skeleton(), "Only skeleton forms carry a named bow: " + form);
         var bow = new ItemStack(Items.BOW);
         for (long remaining = 0; remaining <= 20_000; remaining += 250) {
-            var look = MonsterBowDisplay.look(MonsterForm.SKELETON, remaining, 20_000, List.of(MonsterBowDisplay.UPGRADE_HINT));
+            var look = MonsterBowDisplay.look(MonsterForm.SKELETON, true, remaining, 20_000, List.of(MonsterBowDisplay.UPGRADE_HINT));
             var shown = MonsterBowDisplay.dress(bow, look);
-            if (remaining == 0) test.assertTrue(look.ready() && !shown.isBarVisible(), "A finished cooldown is a full bar");
+            if (remaining == 0) test.assertTrue(look.ready() && !shown.isBarVisible()
+                    && Boolean.TRUE.equals(shown.get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                    "A ready quiver glints over a full bar");
             else test.assertTrue(!look.ready() && shown.isBarVisible() && shown.getBarWidth() == look.filled(),
                     "Each cooldown step shows exactly its bar pixel: " + remaining);
+            var plain = MonsterBowDisplay.dress(bow, MonsterBowDisplay.look(MonsterForm.SKELETON, false, remaining, 20_000, List.of()));
+            test.assertTrue(!plain.isBarVisible() && Boolean.FALSE.equals(plain.get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                    "A bow without the quiver never shows a cooldown or a glint: " + remaining);
         }
         test.assertFalse(bow.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME) || bow.getHoverName().getString().equals("骷髅之弓"),
                 "Dressing never mutates the source stack");
         test.succeed();
     }
 
-    /** A bow picked up in the world carries no volley, so the owner sees it exactly as it is. */
+    /** A bow picked up in the world is not the sortie's own, so the owner sees it exactly as it is. */
     private static void assertWorldBowUndressed(GameTestHelper test, net.minecraft.server.level.ServerPlayer owner) {
         var world = new ItemStack(Items.BOW);
         world.setDamageValue(17);

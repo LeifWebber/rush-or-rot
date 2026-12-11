@@ -255,7 +255,7 @@ public final class MonsterRoles {
             if (adult > 0) player.getInventory().setItem(2, MonsterCompanions.egg(player, false, role.form).copyWithCount(adult));
             if (MonsterSoulcatcher.enabled(player)) player.getInventory().setItem(3, MonsterSoulcatcher.bag(player));
         } else if (form == MonsterForm.CREEPER) player.getInventory().setItem(0, MonsterCreeper.createIgniter(player));
-        // A skeleton's volley lives on its own sortie bow; MonsterBowDisplay explains it on that bow itself.
+        // A skeleton's skills live on its own sortie bow; MonsterBowDisplay explains them on that bow itself.
         player.getInventory().setItem(7, returnShard(player, role));
         player.getInventory().setItem(6, trackingCompass(player, role));
         player.getInventory().setSelectedSlot(0);
@@ -946,7 +946,7 @@ public final class MonsterRoles {
             MonsterWorthRewards.showWorth(player);
             MonsterBow.show(player, role);
             if (!MonsterRoundRuntime.canAct(player)) {
-                MonsterBow.cancel(role); MonsterNativeWeapons.clear(player);
+                MonsterBow.cancel(player, role); MonsterNativeWeapons.clear(player);
                 MonsterMining.clear(player);
                 MonsterCreeper.cancelInput(player); player.stopUsingItem(); continue;
             }
@@ -998,7 +998,7 @@ public final class MonsterRoles {
         ROLES.clear(); MonsterBow.reset();
     }
     private static void stopActions(ServerPlayer player) {
-        var role = ROLES.get(player.getUUID()); if (role != null) MonsterBow.cancel(role);
+        var role = ROLES.get(player.getUUID()); if (role != null) MonsterBow.cancel(player, role);
         MonsterMining.clear(player);
         MonsterNativeWeapons.clear(player); MonsterCreeper.clear(player); player.stopUsingItem();
     }
@@ -1072,6 +1072,8 @@ public final class MonsterRoles {
     }
     /** Whether {@code entity} is an arrow a monster player's bow loosed ({@link #tagShot}). */
     static boolean bowShot(Entity entity) { return entity instanceof AbstractArrow && taggedOwner(entity, SHOT_OWNER) != null; }
+    /** The monster player whose bow loosed {@code entity}, or null when no monster's bow did ({@link #tagShot}). */
+    static UUID shotOwner(Entity entity) { return entity instanceof AbstractArrow ? taggedOwner(entity, SHOT_OWNER) : null; }
     /** Retained as a rejected historical prototype entry point, never a second egg supply. */
     @Deprecated public static boolean summon(ServerPlayer player) { return false; }
     public static boolean ignite(ServerPlayer player) { return MonsterCreeper.use(player, InteractionHand.MAIN_HAND); }

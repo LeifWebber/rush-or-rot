@@ -18,7 +18,7 @@ public final class HuntPressure {
 
     private static final long[] LOCK_MILLIS = {120_000, 90_000, 60_000, 45_000, 30_000};
     private static final int[] STARTER_ADULT_EGGS = {0, 1, 2, 3, 3};
-    private static final long[] VOLLEY_COOLDOWN_MILLIS = {40_000, 30_000, 20_000, 10_000, 10_000};
+    private static final long[] QUIVER_COOLDOWN_MILLIS = {40_000, 30_000, 20_000, 10_000, 10_000};
 
     /**
      * A sortie's spawn armour, rolled like vanilla's {@code Mob.populateDefaultEquipmentSlots}: one chance to wear any,
@@ -67,8 +67,11 @@ public final class HuntPressure {
     /** Adult zombie eggs a zombie sortie brings of its own; bought eggs come on top. */
     public static int starterAdultEggs(int tier) { return STARTER_ADULT_EGGS[tier(tier) - 1]; }
 
-    /** A skeleton's rest between triple volleys. */
-    public static long volleyCooldownMillis(int tier) { return VOLLEY_COOLDOWN_MILLIS[tier(tier) - 1]; }
+    /**
+     * A skeleton's rest after its quiver window ends (docs/plan/骷髅专武.md §5.1); {@link MonsterSkill#SKELETON_QUIVER}
+     * reserves it together with the window.
+     */
+    public static long quiverCooldownMillis(int tier) { return QUIVER_COOLDOWN_MILLIS[tier(tier) - 1]; }
 
     public static ArmorRoll armor(int tier) { return ARMOR[tier(tier) - 1]; }
 

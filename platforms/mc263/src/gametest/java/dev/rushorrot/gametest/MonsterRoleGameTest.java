@@ -278,7 +278,6 @@ public final class MonsterRoleGameTest {
                     "Human tools and blocks stay unused in a monster's hand: "+held);
             }
             player.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
-            test.assertTrue(!MonsterBow.burst(player),"Zombie cannot use skeleton arrows");
             test.assertTrue(player.level().getEntitiesOfClass(AbstractArrow.class,player.getBoundingBox().inflate(10)).isEmpty(),"Zombie has no ordinary bow path");
         } finally { if(item!=null)item.discard(); remove(player); }
         test.succeed();
@@ -353,31 +352,34 @@ public final class MonsterRoleGameTest {
         });
     }
 
-    @GameTest(maxTicks=1200)
-    public void skeletonBurstIsThreeNativeUnpickableArrows(GameTestHelper test) {
+    @GameTest(maxTicks=300)
+    public void skeletonArrowsAreNativeUnpickableArrows(GameTestHelper test) {
         var player=actor(test);
         MonsterRoles.select(player,"skeleton");
-        test.assertTrue(MonsterBow.burst(player),"Three-arrow burst starts");
-        test.assertTrue(!MonsterBow.burst(player),"Duplicate activation is rejected");
-        test.startSequence().thenWaitUntil(()->test.assertTrue(MonsterRoles.status(player).contains("arrowsFired=3"),"All three timed shots fired"))
-            .thenExecute(()->{
-                try {
-                    test.assertTrue(MonsterRoles.status(player).contains("burstRemaining=0"),"Burst has ended");
-                    for(var arrow:player.level().getEntitiesOfClass(AbstractArrow.class,player.getBoundingBox().inflate(50))) {
-                        if(arrow.getOwner()==player) {
-                            test.assertValueEqual(arrow.pickup,AbstractArrow.Pickup.DISALLOWED,"Cannot farm arrows");
-                            test.assertTrue(!arrow.isCritArrow(),"Uses native mob arrow, no player full-draw critical");
-                            var source=MonsterRoles.nativeArrowShooter(arrow,player);
-                            test.assertTrue(!(source instanceof Player),"Difficulty source remains a native skeleton");
-                        }
-                    }
-                    MonsterRoles.clear(player); MonsterRoles.select(player,"skeleton");
-                    test.assertTrue(!MonsterBow.burst(player),"Burst cooldown remains across human switch");
-                } finally {
-                    for(var arrow:player.level().getEntitiesOfClass(AbstractArrow.class,player.getBoundingBox().inflate(80))) if(arrow.getOwner()==player)arrow.discard();
-                    remove(player);
-                }
-            }).thenSucceed();
+        Runnable cleanup=()->{
+            for(var arrow:player.level().getEntitiesOfClass(AbstractArrow.class,player.getBoundingBox().inflate(80))) if(arrow.getOwner()==player)arrow.discard();
+            remove(player);
+        };
+        whenArenaTicking(test,player,()->{
+        try {
+            test.assertTrue(MonsterRoles.useControl(player,InteractionHand.MAIN_HAND),"The skeleton draws its bow");
+        } catch (RuntimeException | AssertionError error) { cleanup.run(); throw error; }
+        test.runAfterDelay(25,()->{
+            try {
+                MonsterBow.release(player);
+                test.assertTrue(MonsterRoles.status(player).contains("arrowsFired=1"),"One release looses one arrow: "+MonsterRoles.status(player));
+                var arrows=player.level().getEntitiesOfClass(AbstractArrow.class,player.getBoundingBox().inflate(50)).stream()
+                    .filter(a->a.getOwner()==player).toList();
+                test.assertValueEqual(arrows.size(),1,"The arrow is in the world");
+                var arrow=arrows.getFirst();
+                test.assertValueEqual(arrow.pickup,AbstractArrow.Pickup.DISALLOWED,"Cannot farm arrows");
+                test.assertTrue(!arrow.isCritArrow(),"Uses native mob arrow, no player full-draw critical");
+                var source=MonsterRoles.nativeArrowShooter(arrow,player);
+                test.assertTrue(!(source instanceof Player),"Difficulty source remains a native skeleton");
+            } finally { cleanup.run(); }
+            test.succeed();
+        });
+        });
     }
 
     @GameTest(maxTicks=200)
@@ -502,7 +504,7 @@ public final class MonsterRoleGameTest {
                 // Aimed along +z: without the motion the arrow would drift sideways by the native spread alone.
                 test.assertTrue(arrow.getDeltaMovement().x>.5,"The arrow carries the shooter's sideways motion: "+arrow.getDeltaMovement());
 
-                // The crouching pose lowers the eyes; the sneak key itself is left up, or a full draw would loose the volley.
+                // The crouching pose lowers the eyes; the sneak key itself is left up, as only the pose matters here.
                 sneaking.setKnownMovement(Vec3.ZERO);
                 sneaking.setPose(net.minecraft.world.entity.Pose.CROUCHING);
                 sneaking.releaseUsingItem();
@@ -607,7 +609,7 @@ public final class MonsterRoleGameTest {
     }
 
     @GameTest(maxTicks=300)
-    public void skeletonStoresWorldWeaponsAndShootsSelectedEnchantedBowWithoutVolley(GameTestHelper test) {
+    public void skeletonStoresWorldWeaponsAndShootsSelectedEnchantedBowAsItIs(GameTestHelper test) {
         var player=actor(test);var items=new java.util.ArrayList<ItemEntity>();
         MonsterRoles.select(player,"skeleton");
         var expectedBow=new ItemStack(Items.BOW);
@@ -623,7 +625,7 @@ public final class MonsterRoleGameTest {
             var sword=drop(player,new ItemStack(Items.NETHERITE_SWORD));items.add(sword);sword.playerTouch(player);
             test.assertTrue(sword.isRemoved() && MonsterRoles.actualEquipment(player,EquipmentSlot.MAINHAND).is(Items.BOW),"Picking up a sword stores it and preserves the selected bow");
             var ownBow=player.getMainHandItem().copy();
-            test.assertTrue(MonsterBow.volleyBow(player,ownBow),"The born bow carries the volley");
+            test.assertTrue(MonsterBow.sortieBow(player,ownBow),"The born bow is the sortie's own");
             expectedBow.enchant(player.level().registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT)
                 .getOrThrow(net.minecraft.world.item.enchantment.Enchantments.POWER),3);
             var enchanted=drop(player,expectedBow.copy());items.add(enchanted);enchanted.playerTouch(player);
@@ -632,8 +634,7 @@ public final class MonsterRoleGameTest {
             for(int slot=0;slot<36;slot++) if (ItemStack.matches(player.getInventory().getItem(slot),expectedBow)) worldSlot=slot;
             player.getInventory().setSelectedSlot(worldSlot);
             MonsterRoles.repairLoadout(player);
-            test.assertFalse(MonsterBow.volleyBow(player,player.getMainHandItem()),"A picked-up world bow carries no volley");
-            test.assertFalse(MonsterBow.burst(player),"The volley cannot be loosed from a world bow");
+            test.assertFalse(MonsterBow.sortieBow(player,player.getMainHandItem()),"A picked-up world bow is not the sortie's own");
             var shown=((net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket)dev.rushorrot.monster.MonsterBowDisplay.rewrite(player,
                 new net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket(worldSlot,player.getMainHandItem()))).contents();
             test.assertTrue(ItemStack.matches(shown,expectedBow),"The owner sees the world bow exactly as it is, never renamed or barred");
@@ -647,10 +648,9 @@ public final class MonsterRoleGameTest {
                     .filter(a->a.getOwner()==player).toList();
                 test.assertValueEqual(arrows.size(),1,"A sneaking release with a world bow is one ordinary arrow");
                 test.assertTrue(ItemStack.matches(arrows.getFirst().getWeaponItem(),expectedBow),"Native arrow carries real enchanted weapon");
-                test.assertTrue(MonsterRoles.status(player).contains("burstRemaining=0"),"No volley follows");
+                test.assertTrue(MonsterRoles.status(player).contains("quiverLeft=0"),"No quiver opens");
                 player.getInventory().setSelectedSlot(0);
-                test.assertTrue(MonsterBow.volleyBow(player,player.getMainHandItem()) && MonsterBow.burst(player),
-                    "The world bow's shot left the volley ready on the skeleton's own bow");
+                test.assertTrue(MonsterBow.sortieBow(player,player.getMainHandItem()),"The skeleton's own bow is still its sortie bow");
                 MonsterRoles.dropRoleEquipment(player,true);
                 test.assertValueEqual(player.level().getEntitiesOfClass(ItemEntity.class,player.getBoundingBox().inflate(3)).stream()
                     .filter(e->e.getItem().is(Items.BOW)).count(),1L,"Only world bow returns; generated bow never drops");

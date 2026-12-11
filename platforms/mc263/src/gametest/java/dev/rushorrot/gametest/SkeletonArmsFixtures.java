@@ -236,7 +236,7 @@ final class SkeletonArmsFixtures {
                 .thenIdle(5)
                 .thenExecute(() -> {
                     var player = f.monster.player;
-                    test.assertTrue(player.getMainHandItem().is(Items.BOW) && MonsterBow.volleyBow(player, player.getMainHandItem()),
+                    test.assertTrue(player.getMainHandItem().is(Items.BOW) && MonsterBow.sortieBow(player, player.getMainHandItem()),
                             "The sortie's own bow is in hand");
                     test.assertFalse(player.getCooldowns().isOnCooldown(player.getMainHandItem()), "The bow is not resting before the draw");
                     player.setYRot(yRot); player.setXRot(xRot); player.setYHeadRot(yRot);
@@ -284,6 +284,21 @@ final class SkeletonArmsFixtures {
         var draw = f.round().rules().combatValues().getOrDefault("skeleton.bowChargeTicks", 20.0);
         return f.monster.participant().wallet().bowArms().profile(draw.intValue(), 0, f.level.getDifficulty().getId(),
                 MonsterRoundRuntime.sortieTier(f.monster.player));
+    }
+
+    /** Arrows {@code M}'s body has loosed so far, as its status reports them. */
+    static int arrowsFired(LobbyRuntimeGameTest.Fixture f) { return statusValue(f, "arrowsFired="); }
+
+    /** Arrows left in {@code M}'s open quiver; 0 while it is closed. */
+    static int quiverLeft(LobbyRuntimeGameTest.Fixture f) { return statusValue(f, "quiverLeft="); }
+
+    private static int statusValue(LobbyRuntimeGameTest.Fixture f, String key) {
+        var status = MonsterRoles.status(f.monster.player);
+        int start = status.indexOf(key);
+        if (start < 0) throw new IllegalStateException("No " + key + " in the body's status: " + status);
+        start += key.length();
+        int end = status.indexOf(';', start);
+        return Integer.parseInt(status.substring(start, end < 0 ? status.length() : end).trim());
     }
 
     private static void clearArrows(LobbyRuntimeGameTest.Fixture f) {

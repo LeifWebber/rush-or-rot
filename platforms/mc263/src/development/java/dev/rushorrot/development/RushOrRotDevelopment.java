@@ -4,7 +4,6 @@ import dev.rushorrot.permission.RushOrRotPermissions;
 import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.rushorrot.disguise.MonsterDisguise;
-import dev.rushorrot.monster.MonsterBow;
 import dev.rushorrot.monster.MonsterRoles;
 import dev.rushorrot.development.world.DevelopmentWorlds;
 import net.fabricmc.api.ModInitializer;
@@ -93,7 +92,7 @@ public final class RushOrRotDevelopment implements ModInitializer {
                                 .then(Commands.argument("player", EntityArgument.player())
                                     .executes(context -> {
                                         var player = EntityArgument.getPlayer(context, "player");
-                                        boolean used = MonsterRoles.summon(player) || MonsterBow.burst(player) || MonsterRoles.ignite(player);
+                                        boolean used = MonsterRoles.summon(player) || MonsterRoles.ignite(player);
                                         return reply(context.getSource(), used ? "已使用角色技能。" : "技能尚未就绪或场地／角色不允许。");
                                     })))
                         .then(Commands.literal("clear")

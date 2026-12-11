@@ -177,8 +177,6 @@ public record RulesConfig(
                 Map.entry("skeleton.movementAttribute", 0.25),
                 Map.entry("skeleton.armor", 0.0),
                 Map.entry("skeleton.bowChargeTicks", 20.0),
-                Map.entry("skeleton.burstCount", 3.0),
-                Map.entry("skeleton.burstIntervalMillis", 200.0),
                 Map.entry("creeper.maxHealth", 20.0),
                 Map.entry("creeper.movementAttribute", 0.25),
                 Map.entry("creeper.armor", 0.0),
@@ -298,12 +296,14 @@ public record RulesConfig(
     /**
      * Retired keys: rounds saved with them still decode, pending rules drop them. Coin bounty and survival keys
      * predate relative bounties; the floor, ratios and hunted points predate absolute stars; the flat coins for a
-     * slain monster, the flat starting fund and the single volley cooldown predate stars deciding them.
+     * slain monster, the flat starting fund and the single volley cooldown predate stars deciding them; the triple
+     * volley's arrow count and interval went with the volley (docs/plan/骷髅专武.md §5.1).
      */
     private static boolean retiredKey(String key) {
         return key.startsWith("coin.bounty.") || key.startsWith("coin.survival.") || key.equals("bounty.floor")
                 || key.startsWith("bounty.") && key.endsWith("Ratio") || key.equals("bounty.huntedPoints")
                 || key.equals("coin.killedByHuman") || key.equals("coin.starter") || key.equals("skeleton.burstCooldownMillis")
+                || key.equals("skeleton.burstCount") || key.equals("skeleton.burstIntervalMillis")
                 || key.equals("coin.price.regeneration") || key.equals("coin.limit.regeneration")
                 || key.equals("coin.potion.regenerationSeconds")
                 // The witch's charged sortie became the creeper booth's charge (coin.creeperCharge).

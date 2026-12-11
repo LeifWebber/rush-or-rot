@@ -140,7 +140,7 @@ class RoundSnapshotCodecMigrationTest {
             out.writeBoolean(false); out.writeBoolean(false); out.writeLong(98_765); out.writeLong(25);
             out.writeInt(3); out.writeBoolean(entitled); out.writeBoolean(true);
             text(out, "SKELETON"); text(out, "NETHER"); out.writeLong(0); out.writeInt(9);
-            out.writeInt(1); text(out, MonsterSkill.SKELETON_BURST.id()); out.writeLong(123_000);
+            out.writeInt(1); text(out, MonsterSkill.SKELETON_QUIVER.id()); out.writeLong(123_000);
             out.writeBoolean(false);
             var migrated = RoundSnapshotCodec.decode(bytes.toByteArray());
             assertEquals(entitled ? 1 : 0, migrated.participants().get(ACTIVE).revivalCharges());

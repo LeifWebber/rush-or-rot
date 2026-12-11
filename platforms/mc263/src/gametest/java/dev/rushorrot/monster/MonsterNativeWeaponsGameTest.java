@@ -242,11 +242,15 @@ public final class MonsterNativeWeaponsGameTest {
     public void oldNativeModelsAndArrowsCannotReflectIntoANewBody(GameTestHelper test) {
         var owner = actor(test); var defender = actor(test);
         test.runAfterDelay(80, () -> {
+            MonsterRoles.select(owner, "skeleton");
+            test.assertTrue(MonsterRoles.useControl(owner, net.minecraft.world.InteractionHand.MAIN_HAND), "The original body draws its bow");
+        });
+        test.runAfterDelay(105, () -> {
             var shots = new ArrayList<AbstractArrow>();
             try {
-                MonsterRoles.select(owner, "skeleton");
                 var oldModel = MonsterRoles.nativeModel(owner);
-                test.assertTrue(MonsterBow.burst(owner), "The original body fires a real native arrow");
+                MonsterBow.release(owner);
+                test.assertTrue(MonsterRoles.status(owner).contains("arrowsFired=1"), "The original body fires a real native arrow: " + MonsterRoles.status(owner));
                 shots.addAll(owner.level().getEntitiesOfClass(AbstractArrow.class, owner.getBoundingBox().inflate(5)).stream()
                         .filter(arrow -> arrow.getOwner() == owner).toList());
                 var oldArrow = shots.getFirst();

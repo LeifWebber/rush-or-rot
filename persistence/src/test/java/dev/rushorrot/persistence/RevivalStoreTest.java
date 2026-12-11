@@ -116,8 +116,8 @@ class RevivalStoreTest {
                 attacker = fixture.player(monster);
                 if (!skillDeadlines.containsKey(monster)) {
                     fixture.commit(fixture.engine.proposeMonsterSkill(UUID.randomUUID(), fixture.round(), monster,
-                            attacker.lifeSequence(), attacker.monsterDeploymentSequence(), MonsterSkill.SKELETON_BURST, 1_000));
-                    skillDeadlines.put(monster, fixture.player(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
+                            attacker.lifeSequence(), attacker.monsterDeploymentSequence(), MonsterSkill.SKELETON_QUIVER, 1_000));
+                    skillDeadlines.put(monster, fixture.player(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
                 }
                 fixture.clock.millis(1_000);
                 fixture.commit(fixture.engine.proposeCheckpoint(UUID.randomUUID(), false));
@@ -160,7 +160,7 @@ class RevivalStoreTest {
                 assertEquals(oldLife + 1, revived.lifeSequence());
                 assertFalse(revived.online(), "Native admission must finish before human time runs");
                 assertFalse(revived.revivalEntitled());
-                assertEquals(skillDeadlines.get(monster), revived.monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
+                assertEquals(skillDeadlines.get(monster), revived.monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
                 final UUID consumedBy = monster;
                 assertThrows(IllegalStateException.class, () -> fixture.engine.proposeRevival(UUID.randomUUID(),
                         fixture.round(), consumedBy, oldLife, oldDeployment));

@@ -155,39 +155,40 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
     }
 
     /**
-     * One arrow's numbers.
+     * One arrow's numbers: everything the platform needs to loose it.
      *
+     * @param power the release's power, from 0 to 1, as the native model's arrow is made with
      * @param velocity arrow speed, as passed to the native projectile shot
      * @param spread inaccuracy, as passed to the native projectile shot
      * @param damageMultiplier what the native arrow damage is multiplied by, before {@link #MAX_ARROW_DAMAGE} caps it
+     * @param baseDamageScale what the native arrow's base damage is multiplied by, so that its hit does about what a
+     *                        native skeleton's arrow of the same power would, times {@code damageMultiplier} (§4.3). A
+     *                        native hit is {@code ceil(speed × baseDamage)} (AbstractArrow.onHitEntity), so a faster
+     *                        arrow would otherwise hit harder; this scales the speed back out to {@link #BASE_VELOCITY}.
+     *                        Exactly 1 for a bow without upgrades.
+     * @param overdrawn whether the arrow was overdrawn at all: it trails crit particles for show
      * @param punch the Punch level the arrow knocks back with: 0, 1 or 2
      * @param breaksShield whether a shield that blocks it is disabled, as an axe disables it
      */
-    public record Shot(double velocity, double spread, double damageMultiplier, int punch, boolean breaksShield) {}
+    public record Shot(double power, double velocity, double spread, double damageMultiplier, double baseDamageScale,
+                       boolean overdrawn, int punch, boolean breaksShield) {}
 
     /** The arrow a release at {@code charge} looses; meaningful only where it {@link #looses} one. */
     public Shot shot(double charge) {
         double c = overdraw(charge);
-        double speed = Math.min(MAX_VELOCITY, velocity + interpolate(OVERDRAW_VELOCITY, c)) * power(charge);
+        double power = power(charge);
+        // The speed of this draw at full power; a weaker draw scales speed and native damage alike, so power cancels out.
+        double fullSpeed = Math.min(MAX_VELOCITY, velocity + interpolate(OVERDRAW_VELOCITY, c));
+        double damage = damageMultiplier * interpolate(OVERDRAW_DAMAGE, c);
         int punch = c >= PUNCH_TWO_SECONDS - EPSILON ? 2 : c >= PUNCH_ONE_SECONDS - EPSILON ? 1 : 0;
-        return new Shot(speed, difficultySpread * interpolate(OVERDRAW_SPREAD_KEPT, c) + addedSpread,
-                damageMultiplier * interpolate(OVERDRAW_DAMAGE, c), punch, c >= SHIELD_BREAK_SECONDS - EPSILON);
-    }
-
-    /**
-     * What the native arrow's base damage is multiplied by for a release at {@code charge}, so that its hit does about
-     * what a native skeleton's arrow of the same power would, times {@link Shot#damageMultiplier} (§4.3). A native hit is
-     * {@code ceil(speed × baseDamage)} (AbstractArrow.onHitEntity), so a faster arrow would otherwise hit harder; this
-     * scales the speed back out to {@link #BASE_VELOCITY}. Exactly 1 for a bow without upgrades; meaningful only where
-     * the release {@link #looses} an arrow.
-     */
-    public double baseDamageScale(double charge) {
-        var shot = shot(charge);
-        return shot.damageMultiplier() * BASE_VELOCITY * power(charge) / shot.velocity();
+        return new Shot(power, fullSpeed * power, difficultySpread * interpolate(OVERDRAW_SPREAD_KEPT, c) + addedSpread,
+                damage, damage * BASE_VELOCITY / fullSpeed, c > 0, punch, c >= SHIELD_BREAK_SECONDS - EPSILON);
     }
 
     /** A quiver arrow: a full draw without overdraw or the assault upgrade's added spread. */
-    public Shot quiverShot() { return new Shot(velocity, quiverSpread(), damageMultiplier, 0, false); }
+    public Shot quiverShot() {
+        return new Shot(1, velocity, quiverSpread(), damageMultiplier, damageMultiplier * BASE_VELOCITY / velocity, false, 0, false);
+    }
 
     private static double interpolate(double[] values, double seconds) {
         if (seconds <= 0) return values[0];

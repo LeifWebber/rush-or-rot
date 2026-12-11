@@ -43,7 +43,7 @@ class ParticipantCopyTest {
     private static Participant deployed() {
         return new Participant(ID, "Alpha", ParticipantRole.MONSTER_DEPLOYED, false, false,
                 9_000, 500, 3, 4, MonsterRole.SKELETON, MonsterDimension.NETHER, 7_000, 5,
-                Map.of(MonsterSkill.SKELETON_BURST, 123_456L), WALLET, 2_000, true, THREAT, LOCKS, WITCH,
+                Map.of(MonsterSkill.SKELETON_QUIVER, 123_456L), WALLET, 2_000, true, THREAT, LOCKS, WITCH,
                 Sortie.onto(QUARRY, 3), true, TROPHIES, SKIN, KILLS, STRONGHOLD);
     }
 
@@ -59,7 +59,7 @@ class ParticipantCopyTest {
     private static Participant human() {
         return new Participant(ID, "Charlie", ParticipantRole.HUMAN_ACTIVE, true, false,
                 7_000, 600, 2, 3, MonsterRole.ZOMBIE, MonsterDimension.END, 5_000, 6,
-                Map.of(MonsterSkill.ZOMBIE_SUMMON, 111L, MonsterSkill.SKELETON_BURST, 222L), WALLET, 1_000, false,
+                Map.of(MonsterSkill.ZOMBIE_SUMMON, 111L, MonsterSkill.SKELETON_QUIVER, 222L), WALLET, 1_000, false,
                 THREAT, LOCKS, WITCH, Sortie.NONE, false, TROPHIES);
     }
 
@@ -67,7 +67,7 @@ class ParticipantCopyTest {
     private static Participant camp() {
         return new Participant(ID, "Delta", ParticipantRole.MONSTER_LOBBY, true, false,
                 6_000, 300, 2, 2, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 4_000, 3,
-                Map.of(MonsterSkill.SKELETON_BURST, 333L), WALLET, 500, false, THREAT, LOCKS, WITCH,
+                Map.of(MonsterSkill.SKELETON_QUIVER, 333L), WALLET, 500, false, THREAT, LOCKS, WITCH,
                 new Sortie(Optional.empty(), 3), true, TROPHIES);
     }
 
@@ -262,11 +262,11 @@ class ParticipantCopyTest {
     @Test void skillCooldownsMergeAndClearOnZero() {
         for (var base : everyKind()) {
             var set = new LinkedHashMap<>(base.monsterSkillReadyAtMillis());
-            set.put(MonsterSkill.SKELETON_BURST, 77L);
-            assertChanged(base, base.withMonsterSkillReadyAt(MonsterSkill.SKELETON_BURST, 77), "monsterSkillReadyAtMillis", set);
+            set.put(MonsterSkill.SKELETON_QUIVER, 77L);
+            assertChanged(base, base.withMonsterSkillReadyAt(MonsterSkill.SKELETON_QUIVER, 77), "monsterSkillReadyAtMillis", set);
             var cleared = new LinkedHashMap<>(base.monsterSkillReadyAtMillis());
-            cleared.remove(MonsterSkill.SKELETON_BURST);
-            assertChanged(base, base.withMonsterSkillReadyAt(MonsterSkill.SKELETON_BURST, 0), "monsterSkillReadyAtMillis", cleared);
+            cleared.remove(MonsterSkill.SKELETON_QUIVER);
+            assertChanged(base, base.withMonsterSkillReadyAt(MonsterSkill.SKELETON_QUIVER, 0), "monsterSkillReadyAtMillis", cleared);
         }
     }
 

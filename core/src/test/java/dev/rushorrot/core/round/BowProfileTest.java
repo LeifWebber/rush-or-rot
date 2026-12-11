@@ -105,7 +105,7 @@ class BowProfileTest {
         assertTrue(bow.charging(19.5));
         assertFalse(bow.charging(20), "A full draw is as far as a bow without overdraw goes");
         var shot = bow.shot(200);
-        assertEquals(new BowProfile.Shot(1.6, 2, 1, 0, false), shot, "Holding on past a full draw adds nothing");
+        assertEquals(new BowProfile.Shot(1, 1.6, 2, 1, 1, false, 0, false), shot, "Holding on past a full draw adds nothing");
         assertEquals(1000, bow.chargeMillis(20));
         assertEquals(1000, bow.chargeMillis(200));
         assertEquals(500, bow.chargeMillis(10));
@@ -175,8 +175,15 @@ class BowProfileTest {
         var bow = new BowProfile(6, 0, 1.6, 2, 4, 1, 0, 1, Set.of(BowSkill.QUIVER));
         assertEquals(6, bow.spread());
         assertEquals(2, bow.quiverSpread());
-        assertEquals(new BowProfile.Shot(1.6, 2, 1, 0, false), bow.quiverShot());
+        assertEquals(new BowProfile.Shot(1, 1.6, 2, 1, 1, false, 0, false), bow.quiverShot());
         assertEquals(6, bow.shot(6).spread(), "An ordinary shot keeps the assault spread");
+        // Even on an overdrawing bow: a quiver arrow is a full draw, scaled back to native damage like one.
+        var heavy = new BowArms(5, 5, 5, Set.of(BowSkill.QUIVER)).profile(20, 20, 3, 5);
+        var quiver = heavy.quiverShot();
+        var full = heavy.shot(heavy.fullDrawTicks());
+        assertEquals(new BowProfile.Shot(1, full.velocity(), heavy.quiverSpread(), full.damageMultiplier(), full.baseDamageScale(),
+                false, 0, false), quiver);
+        assertTrue(heavy.shot(heavy.maxCharge()).overdrawn() && !full.overdrawn(), "Only a draw past the full draw is overdrawn");
         assertEquals(5, BowProfile.QUIVER_ARROWS);
         assertEquals(100, BowProfile.QUIVER_TICKS);
     }
@@ -218,18 +225,19 @@ class BowProfileTest {
     @Test
     void baseDamageIsScaledToTheNativeSpeedTimesTheDamageMultiplier() {
         var base = BowProfile.base(20, 20, 3);
-        for (double charge : new double[] {3, 10, 20, 40}) assertEquals(1, base.baseDamageScale(charge), 1e-9, "A bow as born keeps native damage");
-        for (int tier = 1; tier <= 5; tier++) assertEquals(1, BowArms.NONE.profile(20, 20, 3, tier).baseDamageScale(20), 1e-9);
+        for (double charge : new double[] {3, 10, 20, 40}) assertEquals(1, base.shot(charge).baseDamageScale(), 1e-9, "A bow as born keeps native damage");
+        for (int tier = 1; tier <= 5; tier++) assertEquals(1, BowArms.NONE.profile(20, 20, 3, tier).shot(20).baseDamageScale(), 1e-9);
+        assertEquals(base.power(10), base.shot(10).power(), "The shot carries the release's power");
 
         var steady = new BowArms(1, 5, 1, Set.of()).profile(20, 20, 3, 5);
         int full = steady.fullDrawTicks();
-        assertEquals(1.33 * 1.6 / 3.2, steady.baseDamageScale(full), 1e-9, "Steady five: ×1.33 at a native speed");
-        assertEquals(1.33 * 1.6 / 3.2, steady.baseDamageScale(full / 2.0), 1e-9, "A weak draw scales speed and native damage alike");
+        assertEquals(1.33 * 1.6 / 3.2, steady.shot(full).baseDamageScale(), 1e-9, "Steady five: ×1.33 at a native speed");
+        assertEquals(1.33 * 1.6 / 3.2, steady.shot(full / 2.0).baseDamageScale(), 1e-9, "A weak draw scales speed and native damage alike");
 
         var heavy = new BowArms(1, 5, 5, Set.of()).profile(20, 20, 3, 5);
         double overdrawn = heavy.fullDrawTicks() + 3 * 20;
-        assertEquals(1.33 * 1.7 * 1.6 / (3.2 + 1.4), heavy.baseDamageScale(overdrawn), 1e-9, "Three seconds of overdraw: ×1.7 more");
+        assertEquals(1.33 * 1.7 * 1.6 / (3.2 + 1.4), heavy.shot(overdrawn).baseDamageScale(), 1e-9, "Three seconds of overdraw: ×1.7 more");
         assertEquals(heavy.shot(overdrawn).damageMultiplier() * BowProfile.BASE_VELOCITY / heavy.shot(overdrawn).velocity(),
-                heavy.baseDamageScale(overdrawn), 1e-9);
+                heavy.shot(overdrawn).baseDamageScale(), 1e-9);
     }
 }

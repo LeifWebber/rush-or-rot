@@ -465,7 +465,8 @@ public final class TotemSaveGameTest {
                             .map(p -> new CombatActor(p.id(), p.role(), p.lifeSequence(), 0));
                 }
                 @Override public void batchClosed(UUID roundId, UUID batchId) { session.finishDamageBatch(roundId, batchId); }
-                @Override public void playerDamaged(ServerLevel level, ServerPlayer victim, CombatOrigin origin, float actualDamage) {
+                @Override public void playerDamaged(ServerLevel level, ServerPlayer victim, CombatOrigin origin, float actualDamage,
+                        boolean ownBowArrow) {
                     coins.add(actualDamage);
                 }
             }, (event, blow) -> session.captureLethalEvidence(event)));
