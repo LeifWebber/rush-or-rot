@@ -153,7 +153,7 @@ class RuleBookTextTest {
     @Test void theWorthPageNamesInvestmentAndSpoilsOnlyWhenTheRoundHasThem() {
         var worth = page(pages(RulesConfig.defaults()), "身价");
         assertEquals("身价\n\n出击时的经验等级就是身价：从 10 级起，出击带上的怪物币开销和伤害人类都会让它上涨，最高 30 级。\n\n"
-                + "被玩家击杀时掉出经验和铁锭；满 15 级再掉一本附魔书，身价越高还会掉炼药材料。", worth);
+                + "被玩家击杀时掉出经验和铁锭；满 15 级再掉一本附魔书。", worth);
         assertTrue(wrappedLines(worth) <= 14, wrappedLines(worth) + " lines: " + worth);
 
         var encoded = RulesConfig.defaults().encode();

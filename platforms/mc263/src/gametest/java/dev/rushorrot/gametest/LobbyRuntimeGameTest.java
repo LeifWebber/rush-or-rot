@@ -896,22 +896,18 @@ public final class LobbyRuntimeGameTest {
             boolean worthy = dev.rushorrot.core.round.MonsterSpoils.bookLevel(round().rules(), worthBeforeDefeat) > 0;
             test.assertValueEqual(books, worthy ? 1L : 0L, "Exactly one signed book drops, and only from a worthy body");
             // Iron does not depend on the random draws; one more may come from the zombie's native 2.5% rare drop.
-            int iron = dev.rushorrot.core.round.MonsterSpoils.roll(round().rules(), worthBeforeDefeat, bound -> 0).ironIngots();
+            int iron = dev.rushorrot.core.round.MonsterSpoils.ironIngots(round().rules(), worthBeforeDefeat);
             int ingots = count(around, Items.IRON_INGOT);
             test.assertTrue(iron > 0 && ingots >= iron && ingots <= iron + 1,
                     "The body drops a worth's iron, plus at most the native rare ingot: " + ingots + " for " + iron);
-            // The zombie's native loot never yields these, so the brewing base counts exactly.
-            int worthLevel = dev.rushorrot.core.round.MonsterWorth.level(worthBeforeDefeat);
-            int bases = (worthLevel >= 12 ? 1 : 0) + (worthLevel >= 30 ? 1 : 0);
-            test.assertValueEqual(count(around, Items.NETHER_WART), bases, "A nether wart per brewing base the worth reached");
-            test.assertValueEqual(count(around, Items.GLASS_BOTTLE), 3 * bases, "Three glass bottles per brewing base");
+            // The body leaves nothing for brewing, whatever its worth; the zombie's native loot never yields these either.
+            test.assertValueEqual(count(around, Items.NETHER_WART) + count(around, Items.GLASS_BOTTLE), 0,
+                    "A slain body leaves no brewing materials");
             // The body's spoils would otherwise lie where later cycles kill humans and expect nothing on the ground.
-            // Only what a zombie body can leave: its native loot, the book, iron and brewing materials; the test's own
-            // world items (such as the sword a return leaves behind) stay.
-            var spoilKinds = new java.util.HashSet<Item>(List.of(Items.ROTTEN_FLESH, Items.CARROT, Items.POTATO, Items.BAKED_POTATO,
-                    Items.ENCHANTED_BOOK, Items.IRON_INGOT));
-            for (var material : dev.rushorrot.core.round.MonsterSpoils.Material.values())
-                spoilKinds.add(dev.rushorrot.monster.MonsterWorthRewards.item(material));
+            // Only what a zombie body can leave: its native loot, the book and iron; the test's own world items (such as
+            // the sword a return leaves behind) stay.
+            var spoilKinds = java.util.Set.<Item>of(Items.ROTTEN_FLESH, Items.CARROT, Items.POTATO, Items.BAKED_POTATO,
+                    Items.ENCHANTED_BOOK, Items.IRON_INGOT);
             level.getEntitiesOfClass(ItemEntity.class, around, item -> spoilKinds.contains(item.getItem().getItem())
                     && !humanDropEntities.contains(item)).forEach(ItemEntity::discard);
         }

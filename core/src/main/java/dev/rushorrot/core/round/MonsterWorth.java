@@ -28,7 +28,7 @@ public final class MonsterWorth {
         return rules.mode() == GameMode.HARDCORE && rules.combatValues().containsKey(BASE_LEVEL);
     }
 
-    /** Rounds saved before kill spoils count no investment and drop neither iron nor brewing materials. */
+    /** Rounds saved before kill spoils count no investment and drop no iron. */
     public static boolean spoilsEnabled(RulesConfig rules) {
         return enabled(rules) && rules.combatValues().containsKey(COINS_PER_LEVEL);
     }

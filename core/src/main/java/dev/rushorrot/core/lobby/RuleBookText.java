@@ -76,7 +76,7 @@ public final class RuleBookText {
             if (MonsterWorth.spoilsEnabled(rules)) pages.add("身价\n\n出击时的经验等级就是身价：从 " + (long) value(rules, MonsterWorth.BASE_LEVEL, 10)
                     + " 级起，出击带上的怪物币开销和伤害人类都会让它上涨，最高 " + (long) value(rules, MonsterWorth.MAX_LEVEL, 30) + " 级。\n\n"
                     + "被玩家击杀时掉出经验和铁锭；满 " + (long) value(rules, MonsterWorth.BOOK_MIN_LEVEL, 15)
-                    + " 级再掉一本附魔书，身价越高还会掉炼药材料。");
+                    + " 级再掉一本附魔书。");
             else if (MonsterWorth.enabled(rules)) pages.add("身价\n\n出击时的经验等级就是身价：从 " + (long) value(rules, MonsterWorth.BASE_LEVEL, 10)
                     + " 级起，伤害人类会上涨，最高 " + (long) value(rules, MonsterWorth.MAX_LEVEL, 30) + " 级。\n\n被玩家击杀时掉出经验，满 "
                     + (long) value(rules, MonsterWorth.BOOK_MIN_LEVEL, 15) + " 级再掉一本附魔书。");
