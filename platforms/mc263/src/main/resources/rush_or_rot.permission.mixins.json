@@ -1,0 +1,21 @@
+{
+  "required": true,
+  "package": "dev.rushorrot.permission.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "CommandSourceStackAccessor",
+    "DraftCommandGateMixin",
+    "DraftDimensionArgumentMixin",
+    "DraftEnderPearlMixin",
+    "DraftEntitySelectorMixin",
+    "DraftEntityTeamMixin",
+    "DraftEntityTeleportMixin",
+    "DraftExecuteModifierMixin",
+    "DraftPacketMixin",
+    "WorkshopGrantMixin",
+    "WorkshopGrantSyncMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

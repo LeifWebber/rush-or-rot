@@ -3,7 +3,7 @@
 
     python3 lobby-packs/end-islands/generate.py
 
-写出 out/build.gmv1.json（上传到 genMC）和 build.hardrush.json（建筑清单，origin 由 scripts/genmc.py export 填）。
+写出 out/build.gmv1.json（上传到 genMC）和 build.ror.json（建筑清单，origin 由 scripts/genmc.py export 填）。
 只用标准库，随机种子固定，同样的生成器产出同样的文件。坐标 x 东、y 上、z 南。
 
 布局（南 → 北逐级升高）：抵达岛 → 栈桥 → 庭院岛 → 栈桥 → 集结岛 —— 祭坛小岛。
@@ -542,7 +542,7 @@ def main():
     out = HERE / "out"
     out.mkdir(exist_ok=True)
     (out / "build.gmv1.json").write_text(json.dumps(gmv1, ensure_ascii=False, separators=(",", ":")))
-    manifest_path = HERE / "build.hardrush.json"
+    manifest_path = HERE / "build.ror.json"
     manifest = {"format": 1, "update_shapes": True, "markers": b.markers, "signs": b.signs}
     origin = json.loads(manifest_path.read_text()).get("origin") if manifest_path.exists() else None
     lines = ["{"] + [f'  "{k}": {json.dumps(v)},' for k, v in manifest.items() if k not in ("markers", "signs")]

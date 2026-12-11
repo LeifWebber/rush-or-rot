@@ -1,6 +1,6 @@
-# HardRush 第三方组件
+# Rush or Rot 第三方组件
 
-HardRush 自身代码版权归 LeifWebber 所有，以 [GNU LGPL v3（仅限第 3 版）](LICENSE)授权；LGPL 引用的 [GNU GPL v3](licenses/GPL-3.0.txt) 随附在仓库和模组 JAR 中。“HardRush”名称和标识的使用方式见[品牌声明](TRADEMARK.md)。本文件记录本项目使用的第三方组件，这些组件保留各自的授权条件。
+Rush or Rot 自身代码版权归 LeifWebber 所有，以 [GNU LGPL v3（仅限第 3 版）](LICENSE)授权；LGPL 引用的 [GNU GPL v3](licenses/GPL-3.0.txt) 随附在仓库和模组 JAR 中。“Rush or Rot”名称和标识的使用方式见[品牌声明](TRADEMARK.md)。本文件记录本项目使用的第三方组件，这些组件保留各自的授权条件。
 
 | 组件 | 版本 | 使用方式 | 上游与许可证 |
 | --- | --- | --- | --- |
@@ -14,15 +14,15 @@ HardRush 自身代码版权归 LeifWebber 所有，以 [GNU LGPL v3（仅限第 
 | SQLite JDBC | `3.53.4.0` | `persistence` 运行依赖，Loom 添加 Fabric 元数据后以独立 JAR 内嵌，保留原代码、原生库和许可证 | [上游](https://github.com/xerial/sqlite-jdbc)，[Apache 2.0](persistence/licenses/SQLite-jdbc-Apache-2.0.txt)、[Zentus BSD 2-Clause](persistence/licenses/SQLite-jdbc-Zentus-BSD-2-Clause.txt) |
 | MCPFabric | `0.5.1+26.3`；MCP 源码 `f0acc37be526a7c38e52cf1337f3e60e570b4e9d` | 仅独立开发实例与本地 MCP 进程；JAR 未修改 | [固定源码／MIT](https://github.com/denfry/mcpfabric/tree/f0acc37be526a7c38e52cf1337f3e60e570b4e9d) |
 | spark | `1.10.187-fabric` | 仅独立开发实例；JAR 未修改；本项目另有开发专用启动兼容 Mixin | [源代码／GPL v3](https://github.com/lucko/spark)，[Modrinth 固定版本](https://modrinth.com/mod/spark/version/e3hsPc1o) |
-| MCP TypeScript SDK / Zod / TypeScript | `1.31.0` / `4.6.5` / `7.0.2` | MCPFabric 本地进程及其编译；由 pnpm 锁定，未嵌入 HardRush JAR | [SDK／MIT](https://github.com/modelcontextprotocol/typescript-sdk)，[Zod／MIT](https://github.com/colinhacks/zod)，[TypeScript／Apache 2.0](https://github.com/microsoft/TypeScript) |
+| MCP TypeScript SDK / Zod / TypeScript | `1.31.0` / `4.6.5` / `7.0.2` | MCPFabric 本地进程及其编译；由 pnpm 锁定，未嵌入 Rush or Rot JAR | [SDK／MIT](https://github.com/modelcontextprotocol/typescript-sdk)，[Zod／MIT](https://github.com/colinhacks/zod)，[TypeScript／Apache 2.0](https://github.com/microsoft/TypeScript) |
 
 Fantasy 的嵌入项保持独立 JAR，不复制或改写其源代码；固定版本源码可从上表取得。构建脚本显式声明该依赖，开发者可以替换为兼容的修改版本并重新构建。正式分发前仍须完成全部依赖和分发材料审查。
 
-Minecraft 客户端、服务端及 JDK 均只保存在忽略的本地测试目录／构建缓存中，不属于 HardRush 发布内容；测试须遵守 Minecraft EULA。
+Minecraft 客户端、服务端及 JDK 均只保存在忽略的本地测试目录／构建缓存中，不属于 Rush or Rot 发布内容；测试须遵守 Minecraft EULA。
 
-`scripts/demo.py` 从 Fabric 官方 Meta 服务取得固定的 **Fabric Installer 1.1.2 服务端启动器**（[源码／Apache 2.0](https://github.com/FabricMC/fabric-installer/tree/1.1.2)），版本及 SHA-256 见 `scripts/demo.lock.json`。启动器、Fabric API、HardRush 与许可证保存在忽略的 `.local/demo` 制品中；Minecraft 及运行库由上游启动器在实例目录下载，不打入 HardRush JAR 或 Git。该本地演示入口不代表已完成分发审查。
+`scripts/demo.py` 从 Fabric 官方 Meta 服务取得固定的 **Fabric Installer 1.1.2 服务端启动器**（[源码／Apache 2.0](https://github.com/FabricMC/fabric-installer/tree/1.1.2)），版本及 SHA-256 见 `scripts/demo.lock.json`。启动器、Fabric API、Rush or Rot 与许可证保存在忽略的 `.local/demo` 制品中；Minecraft 及运行库由上游启动器在实例目录下载，不打入 Rush or Rot JAR 或 Git。该本地演示入口不代表已完成分发审查。
 
-HardRush 的怪物外观实现为本项目代码，未嵌入 DisguiseLib、Polymer 或其他伪装库代码。
+Rush or Rot 的怪物外观实现为本项目代码，未嵌入 DisguiseLib、Polymer 或其他伪装库代码。
 
 ## 基础依赖探针
 
@@ -38,4 +38,4 @@ HardRush 的怪物外观实现为本项目代码，未嵌入 DisguiseLib、Polym
 
 ## 本人主题皮肤资料
 
-2026-11-03 起，本人外观改为按怪物形态区分的主题皮肤，取代原先固定的 MHF_Steve 描述。五条纹理描述保存于 `platforms/mc263/src/main/resources/hardrush/monster-skins.json`，每条记录 [MineSkin](https://mineskin.org) 中的来源条目和纹理地址，属性值原样复制。僵尸、溺尸、流浪者、苦力怕的皮肤由公开图库用户上传，按与原版贴图的逐像素相似度及原版客户端的皮肤处理规则挑选。骷髅皮肤（标有 `generator` 的条目）由 `scripts/OwnerSkinGenerator.java` 从本机原版客户端 JAR 中的骷髅贴图生成，经 MineSkin 以不公开条目上传；生成的图片只写入忽略的 `.local/`，不提交。2026-11-27 起增加第六条 `creeper_charged`（带电的苦力怕玩家看到的自己），同样由该脚本从原版苦力怕贴图和带电光环贴图生成，以同样方式上传。同日增加 `husk`、`zombified_piglin`、`bogged`、`parched` 四条（怪物环境变种），也由该脚本分别从原版尸壳、僵尸猪灵、沼骸及其外层、焦骸贴图生成并以同样方式上传；其中尸壳的生成结果与 MineSkin 上已有的一条纹理逐像素相同，返回的是那条既有纹理的签名。2026-12-01 增加 `piglin`，只用来画女巫碎碎念里的猪灵头像，由该脚本从原版猪灵贴图生成并以同样方式上传。仓库中只有公开的纹理描述、来源与生成脚本，不打包任何图片、账户凭据或客户端代码；由原版客户端从 `textures.minecraft.net` 加载。本人的临时外观属性无签名，仅限本人的原版本地皮肤路径，真实认证 profile 和其他观察者的数据保持权威来源。不能据此宣称该皮肤图片可以任意重新分发。
+2026-11-03 起，本人外观改为按怪物形态区分的主题皮肤，取代原先固定的 MHF_Steve 描述。五条纹理描述保存于 `platforms/mc263/src/main/resources/rush_or_rot/monster-skins.json`，每条记录 [MineSkin](https://mineskin.org) 中的来源条目和纹理地址，属性值原样复制。僵尸、溺尸、流浪者、苦力怕的皮肤由公开图库用户上传，按与原版贴图的逐像素相似度及原版客户端的皮肤处理规则挑选。骷髅皮肤（标有 `generator` 的条目）由 `scripts/OwnerSkinGenerator.java` 从本机原版客户端 JAR 中的骷髅贴图生成，经 MineSkin 以不公开条目上传；生成的图片只写入忽略的 `.local/`，不提交。2026-11-27 起增加第六条 `creeper_charged`（带电的苦力怕玩家看到的自己），同样由该脚本从原版苦力怕贴图和带电光环贴图生成，以同样方式上传。同日增加 `husk`、`zombified_piglin`、`bogged`、`parched` 四条（怪物环境变种），也由该脚本分别从原版尸壳、僵尸猪灵、沼骸及其外层、焦骸贴图生成并以同样方式上传；其中尸壳的生成结果与 MineSkin 上已有的一条纹理逐像素相同，返回的是那条既有纹理的签名。2026-12-01 增加 `piglin`，只用来画女巫碎碎念里的猪灵头像，由该脚本从原版猪灵贴图生成并以同样方式上传。仓库中只有公开的纹理描述、来源与生成脚本，不打包任何图片、账户凭据或客户端代码；由原版客户端从 `textures.minecraft.net` 加载。本人的临时外观属性无签名，仅限本人的原版本地皮肤路径，真实认证 profile 和其他观察者的数据保持权威来源。不能据此宣称该皮肤图片可以任意重新分发。

@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.rushorrot.gametest.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": ["UnmanagedProfileLoginMixin", "RegressionCombatClockMixin", "AvoidEntityGoalAccessor", "AwaitingTeleportAccessor", "GameTestInfoFirstFailureMixin", "GameTestSequenceStopMixin", "GameTestHelperAccessor", "TestClientConnectionTickMixin", "GameTestServerChunkWritesMixin", "GameTestRunnerAccessor", "PathTypeCacheAccessor", "GameTestRunnerArenaGateMixin", "MobSunBurnInvoker"],
+  "injectors": {"defaultRequire": 1}
+}

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "id": "hardrush-dependency-probe",
+  "id": "rush_or_rot_dependency_probe",
   "version": "${version}",
-  "name": "HardRush dependency probe (not gameplay)",
+  "name": "Rush or Rot dependency probe (not gameplay)",
   "environment": "server",
   "depends": {"minecraft": "${minecraft}", "java": ">=25", "fabricloader": ">=0.19.5", "fabric-api": "*", "fantasy": "*", "sgui": "*"}
 }

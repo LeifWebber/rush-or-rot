@@ -1,32 +1,32 @@
 {
   "schemaVersion": 1,
-  "id": "hardrush",
+  "id": "rush_or_rot",
   "version": "${version}",
-  "name": "HardRush",
+  "name": "Rush or Rot",
   "license": "LGPL-3.0-only",
   "description": "Server-only race rounds, command-free camp, monster hunts and revival.",
   "environment": "server",
   "entrypoints": {
     "main": [
-      "dev.hardrush.HardRush"
+      "dev.rushorrot.RushOrRot"
     ]
   },
   "mixins": [
-    "hardrush.disguise.mixins.json",
-    "hardrush.world.mixins.json",
-    "hardrush.monster.mixins.json",
-    "hardrush.combat.mixins.json",
-    "hardrush.pact.mixins.json",
-    "hardrush.player.mixins.json",
-    "hardrush.book.mixins.json",
-    "hardrush.protection.mixins.json",
-    "hardrush.combat.monster.mixins.json",
-    "hardrush.locator.mixins.json",
-    "hardrush.revival.mixins.json",
-    "hardrush.death.mixins.json",
-    "hardrush.dialog.mixins.json",
-    "hardrush.permission.mixins.json",
-    "hardrush.replay.mixins.json"
+    "rush_or_rot.disguise.mixins.json",
+    "rush_or_rot.world.mixins.json",
+    "rush_or_rot.monster.mixins.json",
+    "rush_or_rot.combat.mixins.json",
+    "rush_or_rot.pact.mixins.json",
+    "rush_or_rot.player.mixins.json",
+    "rush_or_rot.book.mixins.json",
+    "rush_or_rot.protection.mixins.json",
+    "rush_or_rot.combat.monster.mixins.json",
+    "rush_or_rot.locator.mixins.json",
+    "rush_or_rot.revival.mixins.json",
+    "rush_or_rot.death.mixins.json",
+    "rush_or_rot.dialog.mixins.json",
+    "rush_or_rot.permission.mixins.json",
+    "rush_or_rot.replay.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.19.5",

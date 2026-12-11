@@ -3,7 +3,7 @@
 
     python3 lobby-packs/cherry-sanctum/generate.py
 
-写出 out/build.gmv1.json（上传到 genMC）和 build.hardrush.json（建筑清单，origin 由 scripts/genmc.py export 填）。
+写出 out/build.gmv1.json（上传到 genMC）和 build.ror.json（建筑清单，origin 由 scripts/genmc.py export 填）。
 只用标准库，随机种子固定，同样的生成器产出同样的文件。坐标 x 东、y 上、z 南。
 
 布局（以中央古樱石庭为枢纽，两条主动线分叉）：
@@ -1233,7 +1233,7 @@ def main():
     out_dir.mkdir(exist_ok=True)
     (out_dir / "build.gmv1.json").write_text(json.dumps(gmv1, ensure_ascii=False, separators=(",", ":")))
 
-    manifest_path = HERE / "build.hardrush.json"
+    manifest_path = HERE / "build.ror.json"
     origin = json.loads(manifest_path.read_text()).get("origin") if manifest_path.exists() else None
     manifest = {"format": 1, "update_shapes": True, "markers": b.markers, "signs": b.signs}
     lines = ["{"] + [f'  "{k}": {json.dumps(v)},' for k, v in manifest.items() if k not in ("markers", "signs")]

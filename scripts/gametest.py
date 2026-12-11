@@ -18,7 +18,7 @@ also names its slowest ones, and several targets end with the sum over their JVM
 Several targets run side by side, as many as the machine has processors and memory for: one JVM per four processors
 but at least two, and no more than one per 4 GB of memory (see capacity()). Side by side, each JVM compiles with two
 JIT threads and sees at most its share of the processors, so that its own background threads do not crowd out the
-others. Every checkout on this machine shares the same limit on GameTest JVMs (or HARDRUSH_GAMETEST_SLOTS). A run that
+others. Every checkout on this machine shares the same limit on GameTest JVMs (or ROR_GAMETEST_SLOTS). A run that
 finds them all busy prints WAIT and starts when another one ends, so tests launched from several checkouts at once queue
 instead of exhausting the host's memory together. Waiting is normal; do not start the JVM some other way to skip it.
 """
@@ -51,11 +51,11 @@ CLOCK = re.compile(r'\[(\d\d):(\d\d):(\d\d)\]')
 REQUIRED_FAILED = re.compile(r'(\d+) required tests failed')
 NOTHING_SELECTED = ') found no tests'
 RUN_DIRECTORY = re.compile(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
-# dev.hardrush.gametest.TestReport writes every test's running time there, relative to the run's own directory.
+# dev.rushorrot.gametest.TestReport writes every test's running time there, relative to the run's own directory.
 REPORT = 'gametest-report.xml'
-REPORT_ARG = '-Dhardrush.test.report='
+REPORT_ARG = '-Dror.test.report='
 SLOWEST = 5
-SLOT_COUNT_VARIABLE = 'HARDRUSH_GAMETEST_SLOTS'
+SLOT_COUNT_VARIABLE = 'ROR_GAMETEST_SLOTS'
 # Measured on a 4-processor, 15 GB machine (#128): one JVM alone keeps about 3.3 processors busy, yet two side by side
 # finish --all in three quarters of the time, since each spends much of its run starting, shutting down or waiting.
 # A third gained 5 % for 1.7 GB more memory and more timing failures.
@@ -104,7 +104,7 @@ class Slots:
 
     def __init__(self, directory=None, count=None):
         cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
-        self.directory = Path(directory or cache / 'hardrush/gametest-slots')
+        self.directory = Path(directory or cache / 'rush_or_rot/gametest-slots')
         try:
             configured = os.environ.get(SLOT_COUNT_VARIABLE)
             self.count = count if count is not None else int(configured) if configured is not None else capacity()

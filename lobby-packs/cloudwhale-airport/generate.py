@@ -78,7 +78,7 @@ class Build:
             "signs": self.signs,
             "origin": [min(p[i] for p in self.cells) for i in range(3)],
         }
-        (HERE / "build.hardrush.json").write_text(manifest_text(manifest), encoding="utf-8")
+        (HERE / "build.ror.json").write_text(manifest_text(manifest), encoding="utf-8")
         print(f"{len(self.cells)} 方块，{len(parts)} 个部件，{len(self.markers)} 个功能位")
 
 

@@ -67,7 +67,7 @@ class TargetTest(unittest.TestCase):
 
     def test_the_command_puts_a_targets_arguments_after_the_shared_ones(self):
         target = gametest.resolve(SPEC, 'monster_*')
-        self.assertEqual(['/jdk/bin/java', '-Dfabric-api.gametest', '-Dfilter=mod:monster_*', '-Dhardrush.test.report=gametest-report.xml',
+        self.assertEqual(['/jdk/bin/java', '-Dfabric-api.gametest', '-Dfilter=mod:monster_*', '-Dror.test.report=gametest-report.xml',
                           '-cp', os.pathsep.join(('a.jar', 'b.jar')), 'Main', 'nogui'], gametest.command(SPEC, target))
 
 

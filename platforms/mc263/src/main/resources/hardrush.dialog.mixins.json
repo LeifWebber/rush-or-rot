@@ -1,7 +1,0 @@
-{
-  "required": true,
-  "package": "dev.hardrush.dialog.mixin",
-  "compatibilityLevel": "JAVA_25",
-  "mixins": ["CustomClickActionMixin"],
-  "injectors": { "defaultRequire": 1 }
-}

@@ -1,7 +1,0 @@
-{
-  "required": true,
-  "package": "dev.hardrush.combat.mixin.monster",
-  "compatibilityLevel": "JAVA_25",
-  "mixins": ["MonsterCombatEntityMixin", "MonsterCombatLivingMixin", "MonsterCombatDamageMixin", "MonsterCombatDragonMixin", "MonsterCombatMobMixin", "MonsterCombatArrowMixin", "MonsterCombatExplosionMixin", "MonsterCombatPlayerMixin", "MonsterEffectTickMixin"],
-  "injectors": { "defaultRequire": 1 }
-}

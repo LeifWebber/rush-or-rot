@@ -25,7 +25,7 @@ SPEC.loader.exec_module(RESTART)
 GRADLE = [str(ROOT / 'gradlew')]
 # Everything the suite table does not describe, run before and after the GameTests.
 BEFORE = {
-    'base': GRADLE + ['build', '-PhardrushCompetition=true', '--rerun-tasks', '--console=plain'],
+    'base': GRADLE + ['build', '-ProrCompetition=true', '--rerun-tasks', '--console=plain'],
 }
 AFTER = {
     'restart': [sys.executable, str(ROOT / 'scripts/server-restart.py'), '--phase', 'COUNTDOWN',

@@ -3,7 +3,7 @@
 
 The genMC MCP relay (https://genmc.app/api/mcp) never returns .schem bytes to an agent, and a whole build as JSON is far
 too large for an agent's context. So the export goes through this script: it fetches the JSON export over the relay,
-writes `build.schem` (Sponge v3) and records the build's minimum corner as `origin` in `build.hardrush.json`
+writes `build.schem` (Sponge v3) and records the build's minimum corner as `origin` in `build.ror.json`
 (docs/plan/建筑清单与大厅包构建.md, section 1.1).
 
     scripts/genmc.py pair <code>            pair with the studio tab showing this code
@@ -37,7 +37,7 @@ ENDPOINT = "https://genmc.app/api/mcp"
 # Minecraft 26.3. The importer refuses files newer than the server and upgrades older ones.
 GAME_VERSION = "26.3"
 DATA_VERSION = 5023
-# The server's default hardrush.lobby.maxSize. A lobby meant to ship with the mod has to fit the default.
+# The server's default ror.lobby.maxSize. A lobby meant to ship with the mod has to fit the default.
 MAX_AXIS = 256
 CHUNK_CHARS = 500_000  # build_upload_chunk takes up to 600,000 characters a piece
 
@@ -74,7 +74,7 @@ class Relay:
             return
         self._post({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
             "protocolVersion": "2025-03-26", "capabilities": {},
-            "clientInfo": {"name": "hardrush-genmc-script", "version": "1"}}})
+            "clientInfo": {"name": "ror-genmc-script", "version": "1"}}})
         self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     def tool(self, name, arguments):
@@ -315,7 +315,7 @@ def cmd_export(args):
         if (target / other).exists():
             sys.exit(f"{target / other} 已存在；一个包只能有一个建筑文件")
     (target / "build.schem").write_bytes(data)
-    manifest_path = target / "build.hardrush.json"
+    manifest_path = target / "build.ror.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {
         "format": 1, "update_shapes": True, "markers": [], "signs": []}
     manifest["origin"] = lo

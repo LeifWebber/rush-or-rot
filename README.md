@@ -1,6 +1,6 @@
-# HardRush
+# Rush or Rot：怪猎速通
 
-HardRush 是面向原版客户端的多人速通挑战模组。主要特性如下：  
+Rush or Rot（怪猎速通）是面向原版客户端的多人速通挑战模组。主要特性如下：  
 
 ## 亡灵追猎
 
@@ -27,13 +27,13 @@ HardRush 是面向原版客户端的多人速通挑战模组。主要特性如�
 
 模组里的准备大厅完全面向社区分发设计！
 
-服主可以根据需要在游戏里自己搭建，打包成一个 `.hrlobby` 文件分享给别的服主。也可以直接下载安装别人的营地地图。详见 [大厅工坊](docs/大厅工坊.md)。  
+服主可以根据需要在游戏里自己搭建，打包成一个 `.rorlobby` 文件分享给别的服主。也可以直接下载安装别人的营地地图。详见 [大厅工坊](docs/大厅工坊.md)。  
 
 另外，本项目还内置一个基于 genmc 的用于生成功能完备的大厅地图的 skill，能直接让 AI 产出符合要求的大厅包。本模组内置的几个大厅包几乎都由 AI 产出。  
 
 ## 本地测试服
 
-需要 Java 25。在仓库根目录运行一条命令，就会从当前源码构建模组，并在 `test-server/<实例名>/` 里启动一个已装好 HardRush、Fabric API 和服务端录像模组的 26.3 服务端。
+需要 Java 25。在仓库根目录运行一条命令，就会从当前源码构建模组，并在 `test-server/<实例名>/` 里启动一个已装好 Rush or Rot、Fabric API 和服务端录像模组的 26.3 服务端。
 
 ```bash
 ./test-server.sh                     # macOS / Linux / WSL
@@ -55,7 +55,7 @@ test-server.cmd                      # Windows（参数相同）
 | `--no-competition` | 关闭比赛运行时 |
 | `--no-build` | 不重新构建，直接启动 |
 
-除 `--reset`、`--drop-drafts` 和 `--no-build` 外，其余参数会记在实例的 `server.properties` 和 `launch.properties` 里，之后不用重复传。每次启动时只替换 `mods/` 里的 HardRush、Fabric API 和录像模组，你自己放进去的其他模组会保留。控制台输入 `stop` 即可正常保存并退出。
+除 `--reset`、`--drop-drafts` 和 `--no-build` 外，其余参数会记在实例的 `server.properties` 和 `launch.properties` 里，之后不用重复传。每次启动时只替换 `mods/` 里的 Rush or Rot、Fabric API 和录像模组，你自己放进去的其他模组会保留。控制台输入 `stop` 即可正常保存并退出。
 
 新实例和 `--reset all` 使用 [默认服务端配置](gradle/test-server.properties)：困难难度、固定种子 `3leaves`、正版验证开启、白名单关闭、关闭出生点保护、空服 60 秒后暂停，以及三葉Leaves 的彩色服务器介绍。管理密钥由 Minecraft 为各实例独立生成。已有实例的配置会保留，`--reset world` 也不会重新套用默认配置；命令行参数优先于默认值。
 
