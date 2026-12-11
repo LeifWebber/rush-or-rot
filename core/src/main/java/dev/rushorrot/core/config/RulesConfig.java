@@ -279,13 +279,13 @@ public record RulesConfig(
 
     /**
      * Kill spoils (issue #106): every 5 coins a sortie carries adds a level, round-long upgrades count a tenth of what
-     * they cost, and a slain body drops an iron ingot per 7 levels. Kept apart from {@link #WORTH_DEFAULTS} so rounds
+     * they cost, and a slain body drops an iron ingot per 6 levels (2026-12-11: was 7). Kept apart from {@link #WORTH_DEFAULTS} so rounds
      * saved before spoils, which have worth but none of these keys, still validate.
      */
     private static final Map<String, Double> SPOILS_DEFAULTS = Map.of(
             "worth.coinsPerLevel", 5.0,
             "worth.permanentPermille", 100.0,
-            "worth.levelsPerIron", 7.0);
+            "worth.levelsPerIron", 6.0);
 
     /**
      * A deliberate return pauses the sortie, so hunting again may follow at once; a defeat only locks the human
@@ -374,7 +374,9 @@ public record RulesConfig(
                     "coin.killedByHuman.star5", Map.entry(20.0, 30.0)),
             // Revision 16 (2026-12-07): the failure screen is a fixed field, not a combat value, so this step is empty and
             // withEconomyDefaults moves it; see FAILURE_DISPLAY_REVISION.
-            Map.of());
+            Map.of(),
+            // Revision 17 (2026-12-11): a slain monster drops an iron ingot per 6 levels of worth, not 7.
+            Map.of("worth.levelsPerIron", Map.entry(7.0, 6.0)));
     private static final int DEFAULTS_REVISION = 1 + RETUNED_DEFAULTS.size();
 
     /** How long the assembly circle counts down once someone is ready (2026-12-01: 30 seconds became 15). */
