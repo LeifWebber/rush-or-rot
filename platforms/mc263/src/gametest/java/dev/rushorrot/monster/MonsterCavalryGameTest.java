@@ -594,7 +594,7 @@ public final class MonsterCavalryGameTest {
                 // The return parks it; the next sortie lands after a quarry on foot.
                 MonsterRoles.convert(skeleton, MonsterForm.SKELETON);
                 var gear = vault ? List.of(new MonsterWallet.GearPiece(1, MonsterWallet.GearSlot.HEAD, Set.of(MonsterRole.SKELETON),
-                        MonsterGacha.encode(skeleton.level().registryAccess(), new ItemStack(Items.GOLDEN_HELMET)))) : List.<MonsterWallet.GearPiece>of();
+                        MonsterGacha.encode(skeleton.level().registryAccess(), new ItemStack(Items.GOLDEN_HELMET)), 0, true)) : List.<MonsterWallet.GearPiece>of();
                 resume(skeleton, body, gear);
                 if (vault) test.assertTrue(skeleton.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET), "The vault helmet is worn");
                 assertNone(test, skeleton, MonsterRoles.HORSEMAN_HELMET, Items.IRON_HELMET, vault ? "under a vault helmet" : "bare-headed");

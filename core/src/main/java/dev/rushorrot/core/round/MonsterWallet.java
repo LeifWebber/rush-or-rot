@@ -19,8 +19,8 @@ import java.util.UUID;
  *                     upgrades stay here for the whole monster life and are never queued in {@code order}
  * @param order        paid goods waiting for the next sortie, including unopened vault keys
  * @param active       consumables frozen by the current deployment
- * @param gear         vault results waiting for a role that can wear them; of each slot's pieces the one with the
- *                     newest serial is worn (see {@link #wearGear})
+ * @param gear         vault results waiting for a role that can wear them; the armour the monster has put on is
+ *                     marked worn, at most one piece a slot (see {@link #wearGear})
  * @param activeGear   vault results carried by the current deployment
  * @param sortieDamage per-human damage credit of the current or most recently ended deployment
  * @param parked       the platform's encoded body of a sortie paused by a deliberate return, empty when
@@ -52,21 +52,30 @@ public record MonsterWallet(int coins, boolean roleChosen,
     /**
      * {@code item} is the platform's encoded native stack; core never interprets it. {@code paid} is the whole coins
      * the key that opened it cost, counted as investment by the sortie that wears it. {@code serial} is unique within
-     * the wallet and orders the pieces by when they were opened or last put on.
+     * the wallet and orders the pieces by when they were opened. {@code worn}: armour the monster has put on, worn by
+     * its next sortie; a piece is opened unworn, and a weapon is never worn.
      */
-    public record GearPiece(int serial, GearSlot slot, Set<MonsterRole> roles, String item, int paid) {
+    public record GearPiece(int serial, GearSlot slot, Set<MonsterRole> roles, String item, int paid, boolean worn) {
         public GearPiece {
             Objects.requireNonNull(slot); Objects.requireNonNull(item);
             roles = Set.copyOf(roles);
-            if (serial < 0 || roles.isEmpty() || item.isEmpty() || item.length() > MAX_GEAR_TEXT || paid < 0) {
+            if (serial < 0 || roles.isEmpty() || item.isEmpty() || item.length() > MAX_GEAR_TEXT || paid < 0
+                    || worn && slot == GearSlot.MAINHAND) {
                 throw new IllegalArgumentException("Invalid vault gear");
             }
+        }
+
+        /** A piece just opened: nobody has put it on yet. */
+        public GearPiece(int serial, GearSlot slot, Set<MonsterRole> roles, String item, int paid) {
+            this(serial, slot, roles, item, paid, false);
         }
 
         /** A piece opened before keys were counted as investment. */
         public GearPiece(int serial, GearSlot slot, Set<MonsterRole> roles, String item) {
             this(serial, slot, roles, item, 0);
         }
+
+        public GearPiece withWorn(boolean worn) { return new GearPiece(serial, slot, roles, item, paid, worn); }
 
         public boolean wearableBy(MonsterRole role) { return roles.contains(role); }
     }
@@ -294,18 +303,17 @@ public record MonsterWallet(int coins, boolean roleChosen,
     }
 
     /**
-     * The camp monster put {@code serial} on: of each slot's pieces the newest serial is the one worn, in the camp and
-     * on the next sortie, so the chosen piece takes the next serial and becomes that newest.
+     * The camp monster put {@code serial} on ({@code worn}) or took it off: what it wears in the camp is what its next
+     * sortie wears, and a slot it leaves bare stays bare of vault armour. Putting a piece on takes off whatever other
+     * piece that slot wore.
      */
-    public MonsterWallet wearGear(int serial) {
-        var newGear = new ArrayList<>(gear);
-        var chosen = newGear.stream().filter(piece -> piece.serial() == serial).findFirst()
+    public MonsterWallet wearGear(int serial, boolean worn) {
+        var chosen = gear.stream().filter(piece -> piece.serial() == serial).findFirst()
                 .orElseThrow(() -> new IllegalStateException("营地里没有这件装备。"));
         if (chosen.slot() == GearSlot.MAINHAND) throw new IllegalArgumentException("Only armour is worn");
-        newGear.remove(chosen);
-        newGear.add(new GearPiece(nextGearSerial, chosen.slot(), chosen.roles(), chosen.item(), chosen.paid()));
-        return with(coins, roleChosen, bought, order, active, newGear, activeGear,
-                Math.addExact(nextGearSerial, 1), sortieDamage);
+        var newGear = gear.stream().map(piece -> piece.serial() == serial ? piece.withWorn(worn)
+                : worn && piece.slot() == chosen.slot() ? piece.withWorn(false) : piece).toList();
+        return with(coins, roleChosen, bought, order, active, newGear, activeGear, nextGearSerial, sortieDamage);
     }
 
     /**

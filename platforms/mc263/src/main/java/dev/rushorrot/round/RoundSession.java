@@ -1510,9 +1510,9 @@ public final class RoundSession implements AutoCloseable {
     }
 
     public void requestGearWorn(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, int serial,
-            Consumer<Reply> reply) {
+            boolean worn, Consumer<Reply> reply) {
         requestAction(() -> engine.proposeGearWorn(UUID.randomUUID(), roundId, playerId,
-                lifeSequence, deploymentSequence, serial), reply, "已换上这件装备。");
+                lifeSequence, deploymentSequence, serial, worn), reply, worn ? "已穿上这件装备。" : "已脱下这件装备。");
     }
 
     public void requestMonsterSelection(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,

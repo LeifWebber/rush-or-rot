@@ -300,6 +300,11 @@ public final class CampHonours {
         return PlayerProfiles.canMoveInLobby(player) && wants(player, CampHonourRoll.of(player.level().getServer())).rocket;
     }
 
+    /** This body's chest slot belongs to the honour elytra, whatever it holds this tick. */
+    static boolean wearsElytra(ServerPlayer player) {
+        return wants(player, CampHonourRoll.of(player.level().getServer())).elytra;
+    }
+
     /** A sealed camp body wearing its honour elytra may start gliding; nothing else about the camp's sealing changes. */
     public static boolean mayGlide(ServerPlayer player) {
         return isElytra(player.getItemBySlot(EquipmentSlot.CHEST)) && PlayerProfiles.canMoveInLobby(player)

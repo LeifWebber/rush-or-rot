@@ -18,7 +18,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-/** A resumed sortie lands in the vault armour the camp showed on the body. */
+/** A resumed sortie lands in the vault armour the camp showed on the body, and only that. */
 public final class MonsterVaultGearGameTest {
     @GameTest(maxTicks = 200)
     public void resumedBodyWearsTheCampsArmor(GameTestHelper test) {
@@ -26,12 +26,14 @@ public final class MonsterVaultGearGameTest {
             bare(p);
             p.setItemSlot(EquipmentSlot.HEAD, MonsterItems.bind(p, new ItemStack(Items.GOLDEN_HELMET), MonsterVaultGear.PURPOSE));
             p.setItemSlot(EquipmentSlot.MAINHAND, MonsterItems.bind(p, new ItemStack(Items.IRON_SWORD), MonsterVaultGear.PURPOSE));
-            resume(p, 0, List.of(piece(p, 1, GearSlot.HEAD, Items.CHAINMAIL_HELMET), piece(p, 2, GearSlot.HEAD, Items.IRON_HELMET),
-                    piece(p, 3, GearSlot.LEGS, Items.IRON_LEGGINGS), piece(p, 4, GearSlot.MAINHAND, Items.IRON_SHOVEL)));
+            resume(p, 0, List.of(piece(p, 1, GearSlot.HEAD, Items.IRON_HELMET, true), piece(p, 2, GearSlot.HEAD, Items.CHAINMAIL_HELMET, false),
+                    piece(p, 3, GearSlot.LEGS, Items.IRON_LEGGINGS, true), piece(p, 4, GearSlot.FEET, Items.IRON_BOOTS, false),
+                    piece(p, 5, GearSlot.MAINHAND, Items.IRON_SHOVEL, false)));
             worn(test, p, EquipmentSlot.HEAD, Items.IRON_HELMET);
             worn(test, p, EquipmentSlot.LEGS, Items.IRON_LEGGINGS);
             worn(test, p, EquipmentSlot.MAINHAND, Items.IRON_SWORD);
-            for (var item : List.of(Items.GOLDEN_HELMET, Items.CHAINMAIL_HELMET, Items.IRON_SHOVEL))
+            test.assertTrue(p.getItemBySlot(EquipmentSlot.FEET).isEmpty(), "Boots nobody put on are not worn for the monster");
+            for (var item : List.of(Items.GOLDEN_HELMET, Items.CHAINMAIL_HELMET, Items.IRON_BOOTS, Items.IRON_SHOVEL))
                 test.assertValueEqual(backpack(p, item), 1, "Waits in the backpack: " + item);
         });
     }
@@ -43,7 +45,7 @@ public final class MonsterVaultGearGameTest {
             for (var slot : List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST))
                 p.setItemSlot(slot, MonsterItems.bind(p, new ItemStack(slot == EquipmentSlot.HEAD ? Items.DIAMOND_HELMET : Items.DIAMOND_CHESTPLATE),
                         MonsterRoles.SPAWN_GEAR));
-            resume(p, 5, List.of(piece(p, 1, GearSlot.HEAD, Items.IRON_HELMET)));
+            resume(p, 5, List.of(piece(p, 1, GearSlot.HEAD, Items.IRON_HELMET, true)));
             worn(test, p, EquipmentSlot.HEAD, Items.IRON_HELMET);
             test.assertValueEqual(backpack(p, Items.DIAMOND_HELMET), 0, "The higher tier's own helmet is gone");
             test.assertTrue(!MonsterItems.matches(p, p.getItemBySlot(EquipmentSlot.CHEST), MonsterVaultGear.PURPOSE), "No vault chestplate was issued");
@@ -76,8 +78,8 @@ public final class MonsterVaultGearGameTest {
         });
     }
     private static void bare(ServerPlayer p) { p.getInventory().clearContent(); }
-    private static GearPiece piece(ServerPlayer p, int serial, GearSlot slot, Item item) {
-        return new GearPiece(serial, slot, Set.of(MonsterRole.ZOMBIE), MonsterGacha.encode(p.level().registryAccess(), new ItemStack(item)));
+    private static GearPiece piece(ServerPlayer p, int serial, GearSlot slot, Item item, boolean worn) {
+        return new GearPiece(serial, slot, Set.of(MonsterRole.ZOMBIE), MonsterGacha.encode(p.level().registryAccess(), new ItemStack(item)), 0, worn);
     }
     /** Parks the body as a sortie of {@code tier} and resumes it here, where a sortie outside a round reads tier 1. */
     private static void resume(ServerPlayer p, int tier, List<GearPiece> gear) {

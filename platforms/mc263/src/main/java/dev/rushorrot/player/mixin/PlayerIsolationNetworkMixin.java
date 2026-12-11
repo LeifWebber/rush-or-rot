@@ -191,7 +191,8 @@ public abstract class PlayerIsolationNetworkMixin {
 
     @Inject(method = "handleContainerClick", at = @At("HEAD"), cancellable = true)
     private void ror$lobbyMenuClick(net.minecraft.network.protocol.game.ServerboundContainerClickPacket packet, CallbackInfo ci) {
-        if (player.level().getServer().isSameThread() && CampTransfers.throwsFromInventory(player, packet)) return;
+        if (player.level().getServer().isSameThread()
+                && (CampTransfers.throwsFromInventory(player, packet) || dev.rushorrot.lobby.CampKit.arranges(player, packet))) return;
         if (player.level().getServer().isSameThread() && !dev.rushorrot.lobby.GuardedMenu.isOpen(player)
                 && (PlayerProfiles.sealed(player) || CombatRuntime.competitionFrozen(player.level()))) {
             // This handler runs before the protection mixin, so a refused totem throw is explained here.
@@ -206,7 +207,7 @@ public abstract class PlayerIsolationNetworkMixin {
     @Inject(method = "handleContainerClose", at = @At("HEAD"), cancellable = true)
     private void ror$lobbyMenuClose(CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && PlayerProfiles.sealed(player)
-                && !dev.rushorrot.lobby.GuardedMenu.isOpen(player)) ci.cancel();
+                && !dev.rushorrot.lobby.GuardedMenu.isOpen(player) && !dev.rushorrot.lobby.CampKit.closesInventory(player)) ci.cancel();
     }
 
     @Inject(method = "handleSetCreativeModeSlot", at = @At("HEAD"), cancellable = true)
