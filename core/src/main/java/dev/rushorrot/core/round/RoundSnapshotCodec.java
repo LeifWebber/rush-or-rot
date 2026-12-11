@@ -69,9 +69,9 @@ public final class RoundSnapshotCodec {
                 if (snapshot.result().winner() != null) writeUuid(out, snapshot.result().winner());
                 writeText(out, snapshot.result().reason());
             }
-            if (snapshot.looseTotems().size() > LooseTotem.MAX_REGISTERED) throw new IllegalArgumentException("Too many loose totems in snapshot");
-            out.writeInt(snapshot.looseTotems().size());
-            for (var entry : snapshot.looseTotems().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey()).toList()) {
+            if (snapshot.commons().looseTotems().size() > LooseTotem.MAX_REGISTERED) throw new IllegalArgumentException("Too many loose totems in snapshot");
+            out.writeInt(snapshot.commons().looseTotems().size());
+            for (var entry : snapshot.commons().looseTotems().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey()).toList()) {
                 LooseTotem totem = entry.getValue();
                 writeUuid(out, entry.getKey()); writeUuid(out, totem.victim()); out.writeInt(totem.victimLife());
                 writeText(out, totem.source().name());
@@ -123,7 +123,7 @@ public final class RoundSnapshotCodec {
             out.writeInt(waived.size());
             for (var id : waived) writeUuid(out, id);
             // Schema 22: the witch's stock of returned totems, still within that limit.
-            out.writeInt(snapshot.witchTotemStock());
+            out.writeInt(snapshot.commons().witchTotemStock());
             // Schema 23: the order participants entered play, which the locator bar's colours follow.
             out.writeInt(snapshot.joinOrder().size());
             for (var id : snapshot.joinOrder()) writeUuid(out, id);
@@ -580,7 +580,7 @@ public final class RoundSnapshotCodec {
                 remaining = Math.max(0, remaining - removedMillis * 1_000_000L);
             }
             return new RoundSnapshot(id, sequence, seed, version, rules, phase, pause, challenge, remaining,
-                    players, clean, uncertain, result, looseTotems, adminPaused, witchTotemStock, joinOrder);
+                    players, clean, uncertain, result, new RoundCommons(looseTotems, witchTotemStock), adminPaused, joinOrder);
         } catch (IOException | IllegalArgumentException invalid) {
             throw new IllegalArgumentException("Invalid round snapshot", invalid);
         }

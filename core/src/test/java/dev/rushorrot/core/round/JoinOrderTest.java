@@ -108,6 +108,6 @@ class JoinOrderTest {
 
     private static RoundSnapshot snapshot(Map<UUID, Participant> players, List<UUID> joinOrder) {
         return new RoundSnapshot(UUID.fromString("10000000-0000-0000-0000-000000000001"), 1, 1, 3, RulesConfig.defaults(),
-                RoundPhase.RUNNING, PauseReason.NONE, 0, 0, players, false, false, null, Map.of(), false, 0, joinOrder);
+                RoundPhase.RUNNING, PauseReason.NONE, 0, 0, players, false, false, null, RoundCommons.EMPTY, false, joinOrder);
     }
 }

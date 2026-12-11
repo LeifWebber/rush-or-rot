@@ -74,7 +74,7 @@ class MarkerColorsTest {
         var lobby = new UUID(0, 1);
         players.put(lobby, participant(lobby, ParticipantRole.LOBBY));
         var round = new RoundSnapshot(UUID.randomUUID(), 1, 1, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
-                0, 0, players, false, false, null, Map.of(), false, 0, ids);
+                0, 0, players, false, false, null, RoundCommons.EMPTY, false, ids);
         for (int i = 0; i < 12; i++) assertEquals(MarkerColors.PALETTE[i], MarkerColors.of(round, ids.get(i)), "Slot " + i);
         assertEquals(MarkerColors.fallback(ids.get(12)), MarkerColors.of(round, ids.get(12)), "Past the palette");
         assertEquals(MarkerColors.fallback(lobby), MarkerColors.of(round, lobby), "Still in the lobby");
