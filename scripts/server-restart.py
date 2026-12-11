@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / '.local/server-restart'
 PHASES = ('PREPARING', 'WAITING', 'COUNTDOWN', 'RUNNING', 'RESCUE', 'SETTLING', 'CELEBRATING', 'ROTATING')
 # The one place the snapshot format states its version; every schema bump edits it, never this script.
-SNAPSHOT_CODEC = ROOT / 'core/src/main/java/dev/hardrush/core/round/RoundSnapshotCodec.java'
+SNAPSHOT_CODEC = ROOT / 'core/src/main/java/dev/rushorrot/core/round/RoundSnapshotCodec.java'
 # The first schema with the prefix read_snapshot_header reads. A layout change raises it to the schema that
 # made the change, so older payloads are refused instead of misread.
 FIRST_PREFIX_SCHEMA = 1
@@ -62,14 +62,14 @@ def prepare_scenario(directory, eula):
     directory.mkdir()
     (directory / 'eula.txt').write_text(eula, encoding='utf-8')
     (directory / 'server.properties').write_text('\n'.join((
-        '# Isolated headless HardRush restart regression; loopback only.',
+        '# Isolated headless Rush or Rot restart regression; loopback only.',
         'server-ip=127.0.0.1', 'server-port=0', 'online-mode=false',
         'enforce-secure-profile=false', 'white-list=true', 'enforce-whitelist=true',
         'enable-rcon=false', 'enable-query=false', 'level-name=world',
         'level-seed=12345', 'gamemode=survival', 'difficulty=normal',
         'max-players=1', 'spawn-protection=0', 'view-distance=2',
         'simulation-distance=2', 'pause-when-empty-seconds=0',
-        'motd=HardRush isolated restart regression', '',
+        'motd=Rush or Rot isolated restart regression', '',
     )), encoding='utf-8')
     (directory / 'whitelist.json').write_text('[]\n', encoding='utf-8')
 
@@ -100,7 +100,7 @@ def cleanup_failed_process(process):
 def build_launch(run, timeout):
     spec_path = run / 'launch-spec.json'
     command = [str(ROOT / 'gradlew'), ':platforms:mc263:writeRestartLaunchSpec',
-               f'-PhardrushRestartLaunchSpec={spec_path}', '--console=plain']
+               f'-ProrRestartLaunchSpec={spec_path}', '--console=plain']
     evidence = {'command': command, 'log': 'build.log', 'status': 'RUNNING'}
     write_json(run / 'build-result.json', evidence)
     with (run / 'build.log').open('wb') as output:
@@ -200,7 +200,7 @@ def check_fixture_agreement(snapshot, fixture):
 
 def storage_evidence(directory, fixture):
     world = directory / 'world'
-    database = world / 'hardrush/rounds.sqlite'
+    database = world / 'rush_or_rot/rounds.sqlite'
     if not database.is_file() or database.is_symlink():
         raise RuntimeError('Fixture did not produce an owned round SQLite database')
     # Read-only mode cannot silently create a missing database. Both JVMs have exited.
@@ -229,7 +229,7 @@ def storage_evidence(directory, fixture):
                            'revision': row[3], 'payloadSha256': digest.hex(), 'snapshot': snapshot}
 
     manifests = []
-    manifest_directory = world / 'hardrush/round-worlds'
+    manifest_directory = world / 'rush_or_rot/round-worlds'
     for path in sorted(manifest_directory.glob('*.json')):
         if path.is_symlink() or not path.is_file():
             raise RuntimeError(f'Unsafe manifest: {path}')
@@ -240,7 +240,7 @@ def storage_evidence(directory, fixture):
                           'roundId': manifest['roundId'], 'seed': manifest.get('seed')})
 
     profiles = []
-    profile_directory = world / 'hardrush/profiles'
+    profile_directory = world / 'rush_or_rot/profiles'
     for path in sorted(profile_directory.rglob('*')):
         if path.is_symlink():
             raise RuntimeError(f'Unsafe profile path: {path}')
@@ -264,12 +264,12 @@ def run_operation(spec, directory, phase, operation, timeout):
     result_path = directory / f'{operation}-result.json'
     if result_path.exists():
         raise RuntimeError(f'Refusing stale fixture result: {result_path}')
-    prefixes = tuple(f'-Dhardrush.test.restart.{name}=' for name in RESTART_PROPERTIES)
-    jvm_args = [arg for arg in spec['jvmArgs'] if not arg.startswith(prefixes) and not arg.startswith('-Dhardrush.round.initialMode=')]
-    jvm_args.append('-Dhardrush.round.initialMode=' + ('hardcore' if phase == 'RESCUE' else 'normal'))
-    jvm_args.extend((f'-Dhardrush.test.restart.phase={phase}',
-                     f'-Dhardrush.test.restart.operation={operation}',
-                     f'-Dhardrush.test.restart.directory={directory}'))
+    prefixes = tuple(f'-Dror.test.restart.{name}=' for name in RESTART_PROPERTIES)
+    jvm_args = [arg for arg in spec['jvmArgs'] if not arg.startswith(prefixes) and not arg.startswith('-Dror.round.initialMode=')]
+    jvm_args.append('-Dror.round.initialMode=' + ('hardcore' if phase == 'RESCUE' else 'normal'))
+    jvm_args.extend((f'-Dror.test.restart.phase={phase}',
+                     f'-Dror.test.restart.operation={operation}',
+                     f'-Dror.test.restart.directory={directory}'))
     command = [spec['java'], *jvm_args, '-cp', os.pathsep.join(spec['classpath']),
                spec['mainClass'], *spec['programArgs']]
     environment = os.environ.copy()

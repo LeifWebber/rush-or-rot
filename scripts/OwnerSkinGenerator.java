@@ -34,7 +34,7 @@ import javax.imageio.ImageIO;
  *
  * <p>The vanilla texture is read from the local client JAR and the result is written under
  * {@code .local/}; derived Mojang art is not committed. The uploaded result is pinned in
- * {@code platforms/mc263/src/main/resources/hardrush/monster-skins.json}.
+ * {@code platforms/mc263/src/main/resources/rush_or_rot/monster-skins.json}.
  *
  * <pre>
  * java scripts/OwnerSkinGenerator.java generate [--client-jar JAR] [--out DIR]

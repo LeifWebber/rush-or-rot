@@ -3,7 +3,7 @@
 
     python3 lobby-packs/giant-desk/generate.py
 
-写出 out/build.gmv1.json（上传到 genMC）和 build.hardrush.json（建筑清单，origin 由 scripts/genmc.py export 填）。
+写出 out/build.gmv1.json（上传到 genMC）和 build.ror.json（建筑清单，origin 由 scripts/genmc.py export 填）。
 只用标准库，随机种子固定，同样的生成器产出同样的文件。坐标 x 东、y 上、z 南。
 
 设定：玩家被缩成虫子大小，营地是一张悬在虚空里的巨大书桌，桌沿就是悬崖（掉下去会被送回中央落点）。
@@ -682,7 +682,7 @@ def check_beam(b):
 
 
 def write_manifest(b):
-    manifest_path = HERE / "build.hardrush.json"
+    manifest_path = HERE / "build.ror.json"
     manifest = {"format": 1, "update_shapes": True, "markers": b.markers, "signs": b.signs}
     origin = json.loads(manifest_path.read_text()).get("origin") if manifest_path.exists() else None
     lines = ["{"] + [f'  "{k}": {json.dumps(v)},' for k, v in manifest.items() if k not in ("markers", "signs")]

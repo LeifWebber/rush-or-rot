@@ -18,7 +18,7 @@ assignees: ''
 
 ## 运行环境
 
-<!-- Minecraft / Fabric / HardRush 版本或制品来源；是否原版客户端；有关的其他模组与配置。未知项写明未知。 -->
+<!-- Minecraft / Fabric / Rush or Rot 版本或制品来源；是否原版客户端；有关的其他模组与配置。未知项写明未知。 -->
 
 ## 补充线索
 

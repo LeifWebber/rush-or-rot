@@ -1,6 +1,6 @@
 ## 项目概览
 
-HardRush 是面向原版客户端的多人速通挑战模组，运行在 Fabric 服务端上。
+Rush or Rot 是面向原版客户端的多人速通挑战模组，运行在 Fabric 服务端上。
 
 - `core`：纯 Java 的玩法规则与状态（回合、追猎、营地、战绩等），不依赖 Minecraft，可以直接单元测试。
 - `persistence`：基于 SQLite 的战绩与历史存储。
@@ -28,11 +28,11 @@ HardRush 是面向原版客户端的多人速通挑战模组，运行在 Fabric 
 典型场景示例：  
 
 case1: 玩家需要进入“准备”状态，才能进入游戏。  
-- Bad Design: 依赖玩家手敲 `/hardrush join` 这类的命令。  
+- Bad Design: 依赖玩家手敲 `/ror join` 这类的命令。  
 - Good Design：在准备大厅设置一个“加入区”，玩家走进圈内自动加入。  
 
 case2: 玩家需要知道自己当前的“复生次数”。  
-- Bad Design：玩家需要手敲 `/hardrush revive show` 这类的命令。  
+- Bad Design：玩家需要手敲 `/ror revive show` 这类的命令。  
 - Normal Design：在 TAB 栏，或者服务端发送提示等方式显示文案。  
 - Good Design：玩家背包里有若干个数量的特殊的“不死图腾”，用原版的物品数量和物品标题/描述让玩家知道这个信息。  
 

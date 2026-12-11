@@ -21,13 +21,13 @@ spec.loader.exec_module(RESTART)
 
 def launch(specification, directory, operation):
     arguments = [value for value in specification['jvmArgs']
-                 if not value.startswith(('-Dhardrush.test.restart.', '-Dhardrush.test.fullCheckpoint', '-Dhardrush.storage.fullCheckpointIntervalSeconds=',
-                                          '-Dhardrush.recovery.autoVoid='))]
+                 if not value.startswith(('-Dror.test.restart.', '-Dror.test.fullCheckpoint', '-Dror.storage.fullCheckpointIntervalSeconds=',
+                                          '-Dror.recovery.autoVoid='))]
     # The owner's recovery commands are under test here: a quarantined round must wait for them, not void itself.
-    arguments += ['-Dhardrush.test.fullCheckpoint=true', '-Dhardrush.storage.fullCheckpointIntervalSeconds=3600',
-                  '-Dhardrush.recovery.autoVoid=false',
-                  '-Dhardrush.test.restart.phase=RUNNING', f'-Dhardrush.test.restart.operation={operation}',
-                  f'-Dhardrush.test.restart.directory={directory}']
+    arguments += ['-Dror.test.fullCheckpoint=true', '-Dror.storage.fullCheckpointIntervalSeconds=3600',
+                  '-Dror.recovery.autoVoid=false',
+                  '-Dror.test.restart.phase=RUNNING', f'-Dror.test.restart.operation={operation}',
+                  f'-Dror.test.restart.directory={directory}']
     command = [specification['java'], *arguments, '-cp', os.pathsep.join(specification['classpath']),
                specification['mainClass'], *specification['programArgs']]
     environment = os.environ.copy()
@@ -47,16 +47,16 @@ def main():
     run.mkdir(parents=True)
     print(f'Full-checkpoint evidence: {run}', flush=True)
     source_paths = [
-        'core/src/main/java/dev/hardrush/core/round/RoundEngine.java',
-        'core/src/main/java/dev/hardrush/core/round/RoundSnapshotCodec.java',
-        'persistence/src/main/java/dev/hardrush/persistence/SqliteRoundStore.java',
-        'platforms/mc263/src/main/java/dev/hardrush/round/RoundRuntime.java',
-        'platforms/mc263/src/main/java/dev/hardrush/round/RoundSession.java',
-        'platforms/mc263/src/main/java/dev/hardrush/player/PlayerProfiles.java',
-        'platforms/mc263/src/main/java/dev/hardrush/storage/FullCheckpoint.java',
-        'platforms/mc263/src/main/java/dev/hardrush/storage/FullCheckpointRuntime.java',
-        'platforms/mc263/src/main/java/dev/hardrush/storage/RecoveryRuntime.java',
-        'platforms/mc263/src/main/java/dev/hardrush/admin/AdminCommands.java',
+        'core/src/main/java/dev/rushorrot/core/round/RoundEngine.java',
+        'core/src/main/java/dev/rushorrot/core/round/RoundSnapshotCodec.java',
+        'persistence/src/main/java/dev/rushorrot/persistence/SqliteRoundStore.java',
+        'platforms/mc263/src/main/java/dev/rushorrot/round/RoundRuntime.java',
+        'platforms/mc263/src/main/java/dev/rushorrot/round/RoundSession.java',
+        'platforms/mc263/src/main/java/dev/rushorrot/player/PlayerProfiles.java',
+        'platforms/mc263/src/main/java/dev/rushorrot/storage/FullCheckpoint.java',
+        'platforms/mc263/src/main/java/dev/rushorrot/storage/FullCheckpointRuntime.java',
+        'platforms/mc263/src/main/java/dev/rushorrot/storage/RecoveryRuntime.java',
+        'platforms/mc263/src/main/java/dev/rushorrot/admin/AdminCommands.java',
     ]
     sources = {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in source_paths}
     eula = RESTART.accepted_eula()
@@ -71,7 +71,7 @@ def main():
     launch_spec = run / 'launch-spec.json'
     command = [str(ROOT / 'gradlew'), '--init-script', str(init),
                ':platforms:mc263:writeRestartLaunchSpec',
-               f'-PhardrushRestartLaunchSpec={launch_spec}', '--console=plain']
+               f'-ProrRestartLaunchSpec={launch_spec}', '--console=plain']
     if arguments.launch_spec:
         shutil.copyfile(arguments.launch_spec, launch_spec)
     else:
@@ -161,7 +161,7 @@ def main():
         directory = run / operation
         shutil.copytree(writer, directory)
         if operation == 'recover-corrupt':
-            save_root = directory / 'world/hardrush/full-checkpoints'
+            save_root = directory / 'world/rush_or_rot/full-checkpoints'
             image = save_root / (save_root / 'latest').read_text().strip()
             sentinel = next((image / 'data/dimensions').rglob('*.mca'))
             with sentinel.open('ab') as file:

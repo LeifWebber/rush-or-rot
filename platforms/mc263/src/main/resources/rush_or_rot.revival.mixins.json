@@ -1,0 +1,24 @@
+{
+  "required": true,
+  "package": "dev.rushorrot.revival.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "TotemMenuMixin",
+    "TotemDropMixin",
+    "TotemDeathLootMixin",
+    "TotemBundleMixin",
+    "TotemShelfMixin",
+    "TotemItemFrameMixin",
+    "TotemArmorStandMixin",
+    "TotemDecoratedPotMixin",
+    "TotemAllayMixin",
+    "TotemPickupMixin",
+    "TotemHopperMixin",
+    "TotemSaveMixin",
+    "TotemDeathProtectionInvoker",
+    "TotemFallStartAccessor",
+    "TotemVoidMixin",
+    "TotemLootingMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

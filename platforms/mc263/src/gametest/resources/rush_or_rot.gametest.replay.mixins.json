@@ -1,0 +1,8 @@
+{
+  "required": false,
+  "package": "dev.rushorrot.gametest.replay.mixin",
+  "plugin": "dev.rushorrot.replay.ReplayMixinPlugin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": ["FlashbackPlayerCaptureMixin", "ReplayWriteCaptureMixin"],
+  "injectors": {"defaultRequire": 1}
+}

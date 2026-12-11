@@ -1,6 +1,6 @@
 // Third-party mods pinned in gradle/test-server-mods.lock.json (ServerReplay and its Kotlin runtime), downloaded once
 // into a verified cache below test-server/.cache/mods/. The daily test server installs them (gradle/test-server.gradle);
-// GameTest suites that test HardRush beside them load them from the cache with -Dfabric.addMods (the suite table in
+// GameTest suites that test Rush or Rot beside them load them from the cache with -Dfabric.addMods (the suite table in
 // platforms/mc263/build.gradle). Neither the mod JAR nor the baseline GameTests ever carry them.
 
 import groovy.json.JsonSlurper
@@ -43,7 +43,7 @@ ext.lockedModJar = { String name ->
 }
 
 tasks.register('downloadLockedMods') {
-    group = 'hardrush'
+    group = 'rush-or-rot'
     description = 'Download and verify the mods pinned in gradle/test-server-mods.lock.json into test-server/.cache/mods.'
     inputs.file(lockFile)
     doLast {

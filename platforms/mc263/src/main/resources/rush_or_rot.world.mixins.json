@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.rushorrot.world.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": ["FirePortalDimensionMixin", "NetherPortalRoutingMixin", "EndPortalRoutingMixin", "PlayerRespawnRoutingMixin", "RuntimeLevelSeedMixin", "PlayerDimensionAdvancementMixin", "LocationDimensionPredicateMixin", "RoundWeatherMixin", "RoundWeatherCommandMixin", "RoundTimeCommandMixin", "RoundGameRuleCommandMixin", "LobbyDifficultyCommandMixin", "RuntimeClockRuleSyncMixin", "LobbyVaultMixin", "LobbyMobsMixin", "LobbyEntityTypeMixin", "StructurePaletteCacheMixin", "CheckpointChunkFlushMixin", "CheckpointEntityFlushMixin", "SectionStorageAccessor", "ChunkMapAccessor", "ServerChunkCacheInvoker", "TextDisplayAccessor", "DisplayAccessor", "BlockDisplayAccessor", "MannequinAccessor", "PlayerTeleportPairingMixin", "SpawnProtectionMixin", "CampSleepStatusMixin", "MinecraftServerStorageAccessor"],
+  "injectors": { "defaultRequire": 1 }
+}

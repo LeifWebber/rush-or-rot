@@ -1,0 +1,82 @@
+package dev.rushorrot.core.lobby.plan;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The stands of a pack's authors ({@link LobbyFunction#AUTHOR_SLOT}) and co-authors ({@link LobbyFunction#COAUTHOR_SLOT})
+ * (design 作者展位 3.1, 4): who stands where, and what the workshop warns about when credits and stands do not match.
+ */
+public final class CreditStands {
+    private CreditStands() {}
+
+    /** The credit stand functions. */
+    public static final List<LobbyFunction> FUNCTIONS = List.of(LobbyFunction.AUTHOR_SLOT, LobbyFunction.COAUTHOR_SLOT);
+
+    /**
+     * {@code stands} of one function in the order the credits fill them: the archive's order without ranks
+     * ({@link ArchiveStands#order}), higher first, then nearer the middle of all of them, then by position.
+     */
+    public static List<Point> order(List<Point> stands) { return ArchiveStands.order(stands, Map.of()); }
+
+    /** Who {@code function}'s stands credit: the authors or the co-authors. */
+    public static List<Credit> group(LobbyFunction function, PackCredits credits) {
+        return switch (function) {
+            case AUTHOR_SLOT -> credits.authors();
+            case COAUTHOR_SLOT -> credits.coauthors();
+            default -> throw new IllegalArgumentException("不是署名展位：" + function);
+        };
+    }
+
+    /** What the credits call the people of {@code function}'s stands. */
+    public static String role(LobbyFunction function) {
+        return switch (function) {
+            case AUTHOR_SLOT -> "作者";
+            case COAUTHOR_SLOT -> "共同作者";
+            default -> throw new IllegalArgumentException("不是署名展位：" + function);
+        };
+    }
+
+    /** Who stands on {@code stand}, one of {@code stands} of {@code function}; null when it stays empty or is not among them. */
+    public static Credit at(LobbyFunction function, List<Point> stands, Point stand, PackCredits credits) {
+        int place = order(stands).indexOf(stand);
+        var group = group(function, credits);
+        return place >= 0 && place < group.size() ? group.get(place) : null;
+    }
+
+    /**
+     * The stands of {@code function} somebody stands on, in fill order: the first of {@link #order}, as many as
+     * {@code function}'s group has people. The rest stay empty and show nothing.
+     */
+    public static List<Point> filled(LobbyFunction function, List<Point> stands, PackCredits credits) {
+        var ordered = order(stands);
+        return List.copyOf(ordered.subList(0, Math.min(ordered.size(), group(function, credits).size())));
+    }
+
+    /**
+     * Warnings ({@link ProblemKind#CREDITS}) about {@code credits} against the stands a pack has of each function ({@code authorStands},
+     * {@code coauthorStands}): more people than stands leaves the last ones off, stands without anybody stay empty,
+     * and in a pack with any credit stand, people of a group without stands of their own are on none. A pack without
+     * any credit stand is not warned at all: it shows its credits on the credits sign only.
+     */
+    public static List<Problem> warnings(PackCredits credits, int authorStands, int coauthorStands) {
+        var out = new ArrayList<Problem>();
+        if (authorStands + coauthorStands == 0) return List.of();
+        warn(out, LobbyFunction.AUTHOR_SLOT, credits.authors().size(), authorStands);
+        warn(out, LobbyFunction.COAUTHOR_SLOT, credits.coauthors().size(), coauthorStands);
+        return List.copyOf(out);
+    }
+
+    private static void warn(List<Problem> out, LobbyFunction function, int people, int stands) {
+        var role = role(function);
+        if (stands == 0) {
+            if (people > 0) out.add(Problem.warning(ProblemKind.CREDITS, function, null,
+                    "有 " + people + " 位" + role + "，但没有放" + function.displayName() + "，他们不会上展位"));
+            return;
+        }
+        if (people == 0) out.add(Problem.warning(ProblemKind.CREDITS, function, null, "放了" + function.displayName() + "，但署名里没有" + role + "，展位会空着"));
+        else if (people > stands)
+            out.add(Problem.warning(ProblemKind.CREDITS, function, null, "有 " + people + " 位" + role + "，只放了 " + stands + " 个" + function.displayName() + "，后 " + (people - stands) + " 位不会上展位"));
+    }
+}

@@ -6,14 +6,14 @@
     python3 scripts/lobby-pack.py bundle <id>
 
 An id means lobby-packs/<id>; a path is used as given (its directory name is still the pack id). The source holds
-lobby.json, exactly one build.schem / build.litematic / build.nbt and usually build.hardrush.json. A GameTest suite
-imports and packs it in a fresh server and writes out/report.json (plus out/<id>-v<version>.hrlobby without errors).
+lobby.json, exactly one build.schem / build.litematic / build.nbt and usually build.ror.json. A GameTest suite
+imports and packs it in a fresh server and writes out/report.json (plus out/<id>-v<version>.rorlobby without errors).
 This prints the report's summary and exits non-zero when the pack has errors or the build itself failed. The full
 Gradle output goes to .local/lobby-pack/, never to this terminal. The build needs the Minecraft EULA already accepted
 in .local/server/eula.txt; this script never accepts it.
 
 `sample` writes a minimal source directory with every lobby function bound, for trying the build or for importing
-build.schem with build.hardrush.json in the workshop by hand. It builds with no problems at all.
+build.schem with build.ror.json in the workshop by hand. It builds with no problems at all.
 
 `bundle` builds lobby-packs/<id> and, when it has no errors, ships the result with the mod: the pack goes into the
 jar's resources and into the index the server releases into its pack library on startup (docs/plan/自带大厅包.md).
@@ -157,7 +157,7 @@ def storage_of(log):
 
 def run_gradle(source, log):
     """Runs the build suite under the watchdog; returns (exit code or None when stopped, why it was stopped)."""
-    command = [str(ROOT / 'gradlew'), ':platforms:mc263:runGameTest', f'-PhardrushLobbyPack={source}',
+    command = [str(ROOT / 'gradlew'), ':platforms:mc263:runGameTest', f'-ProrLobbyPack={source}',
                '--offline', '--console=plain', '--no-daemon']
     started = time.monotonic()
     storage = None
@@ -234,7 +234,7 @@ def build(target):
     out = source / 'out'
     # A failed run must not leave the previous run's report or pack looking current.
     if out.is_dir():
-        for stale in [out / 'report.json', *out.glob('*.hrlobby')]:
+        for stale in [out / 'report.json', *out.glob('*.rorlobby')]:
             if stale.is_file():
                 stale.unlink()
     WORK.mkdir(parents=True, exist_ok=True)
@@ -400,13 +400,13 @@ def sample(target):
         json.dumps({'name': '示例大厅', 'authors': ['lobby-pack.py'], 'version': 1}, ensure_ascii=False) + '\n', encoding='utf-8')
     size, blocks = sample_building()
     (directory / 'build.schem').write_bytes(schematic(size, blocks))
-    (directory / 'build.hardrush.json').write_text(manifest_text(sample_manifest()), encoding='utf-8')
+    (directory / 'build.ror.json').write_text(manifest_text(sample_manifest()), encoding='utf-8')
     print(f'已生成样例源目录：{directory}')
     print(f'构建：python3 scripts/lobby-pack.py build {directory}')
     return 0
 
 
-BUNDLED = ROOT / 'platforms/mc263/src/main/resources/hardrush/lobby'
+BUNDLED = ROOT / 'platforms/mc263/src/main/resources/rush_or_rot/lobby'
 
 
 def bundle(target):
@@ -417,7 +417,7 @@ def bundle(target):
     if code != 0:
         return code
     source = ROOT / 'lobby-packs' / target
-    packs = sorted((source / 'out').glob('*.hrlobby'))
+    packs = sorted((source / 'out').glob('*.rorlobby'))
     if len(packs) != 1:
         print(f'构建应当只产出一个包，实际有 {len(packs)} 个', file=sys.stderr)
         return 3
@@ -429,7 +429,7 @@ def bundle(target):
     for line in index.read_text(encoding='utf-8').splitlines():
         parts = line.split()
         # Drop the versions of this id that are shipped now; everything else, comments included, stays as it is.
-        if len(parts) == 2 and not line.startswith('#') and re.fullmatch(re.escape(target) + r'-v[0-9]+\.hrlobby', parts[1]):
+        if len(parts) == 2 and not line.startswith('#') and re.fullmatch(re.escape(target) + r'-v[0-9]+\.rorlobby', parts[1]):
             old = BUNDLED / parts[0]
             if old.is_file() and old.parent == shipped:
                 old.unlink()

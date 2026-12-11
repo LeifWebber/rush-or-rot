@@ -11,9 +11,9 @@ def matrix = new JsonSlurper().parse(file('versions.json'))
 
 subprojects {
     apply plugin: 'net.fabricmc.fabric-loom'
-    group = 'dev.hardrush.probe'
+    group = 'dev.rushorrot.probe'
     version = "0.1.0-alpha+mc${matrix[name].minecraft}"
-    base { archivesName = 'hardrush-dependency-probe' }
+    base { archivesName = 'rush-or-rot-dependency-probe' }
 
     repositories {
         mavenCentral()
@@ -55,7 +55,7 @@ subprojects {
     fabricApi {
         configureTests {
             createSourceSet = true
-            modId = 'hardrush-dependency-probe-gametest'
+            modId = 'rush_or_rot_dependency_probe_gametest'
             enableGameTests = true
             enableClientGameTests = false
             eula = false
@@ -124,7 +124,7 @@ subprojects {
 
 tasks.register('checkDependencyProbes') {
     group = 'verification'
-    description = 'Headless dependency probes only; not a full HardRush adapter or client acceptance.'
+    description = 'Headless dependency probes only; not a full Rush or Rot adapter or client acceptance.'
     dependsOn subprojects.collect { it.tasks.named('jar') }
     dependsOn subprojects.collect { it.tasks.named('runGameTest') }
     dependsOn subprojects.collect { it.tasks.named('dependencyInventory') }

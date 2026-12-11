@@ -1,7 +1,0 @@
-{
-  "required": true,
-  "package": "dev.hardrush.disguise.mixin",
-  "compatibilityLevel": "JAVA_25",
-  "mixins": ["DisguiseConnectionMixin", "DisguiseTrackerBroadcastMixin", "PlayerInfoPacketAccessor", "TeamPacketAccessor", "SharedFlagsAccessor"],
-  "injectors": { "defaultRequire": 1 }
-}
