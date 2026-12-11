@@ -64,6 +64,7 @@
       "dev.rushorrot.monster.MonsterSpawnEquipmentGameTest",
       "dev.rushorrot.revival.RevivalSuppliesGameTest",
       "dev.rushorrot.revival.RevivalSpilloverGameTest",
+      "dev.rushorrot.revival.StrongholdCompassGameTest",
       "dev.rushorrot.revival.RevivalReportGameTest",
       "dev.rushorrot.revival.TrophyHeadGameTest",
       "dev.rushorrot.record.FinisherLookGameTest",

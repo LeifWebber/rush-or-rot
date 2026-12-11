@@ -37,13 +37,14 @@ class ParticipantCopyTest {
     private static final Map<UUID, Long> LOCKS = Map.of(HUNTED_1, 800L, HUNTED_2, 200L);
     private static final PlayerSkin SKIN = new PlayerSkin("textures", "signature");
     private static final MonsterKills KILLS = new MonsterKills(2, 900);
+    private static final StrongholdPlace STRONGHOLD = new StrongholdPlace(1_200, 30, -640);
 
     /** A monster out on a sortie that is still landing: every field but {@code ready} differs from its default. */
     private static Participant deployed() {
         return new Participant(ID, "Alpha", ParticipantRole.MONSTER_DEPLOYED, false, false,
                 9_000, 500, 3, 4, MonsterRole.SKELETON, MonsterDimension.NETHER, 7_000, 5,
                 Map.of(MonsterSkill.SKELETON_BURST, 123_456L), WALLET, 2_000, true, THREAT, LOCKS, WITCH,
-                Sortie.onto(QUARRY, 3), true, TROPHIES, SKIN, KILLS);
+                Sortie.onto(QUARRY, 3), true, TROPHIES, SKIN, KILLS, STRONGHOLD);
     }
 
     /** A ready lobby player, online, with leftovers from an earlier monster identity. */
@@ -236,6 +237,8 @@ class ParticipantCopyTest {
             assertChanged(base, base.withTrophies(Trophies.NONE), "trophies", Trophies.NONE);
             assertChanged(base, base.withWitch(WitchRecord.NONE), "witch", WitchRecord.NONE);
             assertChanged(base, base.withHuntLocks(Map.of(OTHER, 5L)), "huntLocks", Map.of(OTHER, 5L));
+            var found = new StrongholdPlace(-8, 20, 16);
+            assertChanged(base, base.withStronghold(found), "stronghold", found);
         }
         for (var base : List.of(deployed(), lobby(2), human())) {
             assertChanged(base, base.withWallet(OTHER_WALLET), "wallet", OTHER_WALLET);
@@ -277,6 +280,13 @@ class ParticipantCopyTest {
             }
         }
         assertThrows(IllegalArgumentException.class, () -> human().exitCompetition(ParticipantRole.LOBBY));
+    }
+
+    @Test void withRecordOfCarriesTheStrongholdFound() {
+        var rebuilt = human().withRecordOf(deployed());
+        assertEquals(STRONGHOLD, rebuilt.stronghold());
+        assertEquals(Optional.of(STRONGHOLD), rebuilt.strongholdFound());
+        assertEquals(Optional.empty(), human().strongholdFound());
     }
 
     /** Every component not named in {@code changes} must be equal in both; each named one must hold its new value. */

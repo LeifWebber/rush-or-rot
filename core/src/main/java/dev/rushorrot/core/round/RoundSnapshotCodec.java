@@ -16,7 +16,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 27;
+    static final int SCHEMA = 28;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -154,6 +154,15 @@ public final class RoundSnapshotCodec {
                     .filter(entry -> entry.getValue().threat().locked()).toList();
             out.writeInt(locks.size());
             for (var entry : locks) { writeUuid(out, entry.getKey()); out.writeInt(entry.getValue().threat().lockedStars()); }
+            // Schema 28: the stronghold each participant found this round.
+            var finders = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+                    .filter(entry -> entry.getValue().stronghold() != null).toList();
+            out.writeInt(finders.size());
+            for (var entry : finders) {
+                writeUuid(out, entry.getKey());
+                var place = entry.getValue().stronghold();
+                out.writeInt(place.x()); out.writeInt(place.y()); out.writeInt(place.z());
+            }
             out.flush();
             if (bytes.size() > limit) throw new IllegalArgumentException("Snapshot exceeds size limit");
             // Schema 21: the heads, last and outside that limit, bounded by their number instead.
@@ -523,6 +532,18 @@ public final class RoundSnapshotCodec {
                         players.put(playerId, p.withThreat(new HumanThreat(t.lifeSequence(), t.monsterKills(), t.humanKillPoints(),
                                 t.milestones(), stars)));
                     } catch (IllegalArgumentException invalid) { throw new IOException("Invalid bounty lock", invalid); }
+                }
+            }
+            // Schemas 1–27 recorded no stronghold found.
+            if (schema >= 28) {
+                int finders = in.readInt();
+                if (finders < 0 || finders > players.size()) throw new IOException("Invalid stronghold count");
+                var seen = new java.util.HashSet<UUID>();
+                for (int i = 0; i < finders; i++) {
+                    UUID playerId = readUuid(in);
+                    Participant p = players.get(playerId);
+                    if (p == null || !seen.add(playerId)) throw new IOException("Stronghold for an unknown or repeated participant");
+                    players.put(playerId, p.withStronghold(new StrongholdPlace(in.readInt(), in.readInt(), in.readInt())));
                 }
             }
             // Schemas 1–20 predate trophies: nobody owns a head.

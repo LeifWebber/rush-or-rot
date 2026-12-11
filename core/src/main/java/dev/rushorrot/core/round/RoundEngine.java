@@ -663,6 +663,26 @@ public final class RoundEngine {
         return proposal(eventId, "THREAT_MILESTONE", before, before.phase(), before.remainingPhaseNanos(), players, before.result(), false);
     }
 
+    /**
+     * A human life stood inside a stronghold centred on {@code place}; it becomes the one this participant found,
+     * replacing any earlier find. Like {@link #proposeThreatMilestone}, a stale report (another life, not an active
+     * human) or a find already recorded leaves the round untouched instead of failing, so repeating it is harmless.
+     */
+    public RoundTransition proposeStrongholdFound(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
+            StrongholdPlace place) {
+        Objects.requireNonNull(place);
+        RoundSnapshot before = capture();
+        requirePhase(before, RoundPhase.RUNNING, RoundPhase.RESCUE);
+        if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale stronghold round");
+        Participant player = requirePlayer(before, playerId);
+        Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
+        if (player.role() == ParticipantRole.HUMAN_ACTIVE && player.lifeSequence() == expectedLifeSequence
+                && !place.equals(player.stronghold())) {
+            players.put(playerId, player.withStronghold(place));
+        }
+        return proposal(eventId, "STRONGHOLD_FOUND", before, before.phase(), before.remainingPhaseNanos(), players, before.result(), false);
+    }
+
     /** The platform may apply the effect only after this cooldown reservation is durably accepted. */
     public RoundTransition proposeMonsterSkill(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence, MonsterSkill skill, long nowEpochMillis) {

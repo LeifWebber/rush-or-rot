@@ -203,15 +203,15 @@ public final class FullFlowGameTest {
                 .thenExecute(()->{
                     test.assertValueEqual(f.monster.participant().lifeSequence(),2,"Exactly one qualification was consumed");
                     var inv=f.monster.player.getInventory();
-                    test.assertTrue(java.util.stream.IntStream.range(0,inv.getContainerSize()).allMatch(i->inv.getItem(i).isEmpty()||dev.rushorrot.revival.FallenCompass.is(inv.getItem(i))||inv.getItem(i).is(net.minecraft.world.item.Items.PLAYER_HEAD)),"Control and return items removed from human inventory; only the 遗落之地 compass and the killed human's head remain");
+                    test.assertTrue(java.util.stream.IntStream.range(0,inv.getContainerSize()).allMatch(i->inv.getItem(i).isEmpty()||dev.rushorrot.revival.WaypointCompass.is(dev.rushorrot.revival.WaypointCompass.Kind.FALLEN,inv.getItem(i))||inv.getItem(i).is(net.minecraft.world.item.Items.PLAYER_HEAD)),"Control and return items removed from human inventory; only the 遗落之地 compass and the killed human's head remain");
                     var heads=java.util.stream.IntStream.range(0,inv.getContainerSize()).mapToObj(inv::getItem).filter(stack->stack.is(net.minecraft.world.item.Items.PLAYER_HEAD)).toList();
                     test.assertTrue(heads.size()==1&&heads.getFirst().getCount()==1&&!heads.getFirst().has(net.minecraft.core.component.DataComponents.CUSTOM_DATA)
                             &&heads.getFirst().has(net.minecraft.core.component.DataComponents.EQUIPPABLE),"The altar revival brings the one killed human's head along as a plain vanilla head: "+heads);
-                    test.assertValueEqual((int)java.util.stream.IntStream.range(0,inv.getContainerSize()).filter(i->dev.rushorrot.revival.FallenCompass.is(inv.getItem(i))).count(),1,"The altar revival after a human death lands with exactly one 遗落之地 compass");
+                    test.assertValueEqual((int)java.util.stream.IntStream.range(0,inv.getContainerSize()).filter(i->dev.rushorrot.revival.WaypointCompass.is(dev.rushorrot.revival.WaypointCompass.Kind.FALLEN,inv.getItem(i))).count(),1,"The altar revival after a human death lands with exactly one 遗落之地 compass");
                     // Moved here from the lobby runtime cycle, whose deaths are monster kills and so leave no compass now.
-                    int compass=java.util.stream.IntStream.range(0,9).filter(i->dev.rushorrot.revival.FallenCompass.is(inv.getItem(i))).findFirst().orElse(-1);
+                    int compass=java.util.stream.IntStream.range(0,9).filter(i->dev.rushorrot.revival.WaypointCompass.is(dev.rushorrot.revival.WaypointCompass.Kind.FALLEN,inv.getItem(i))).findFirst().orElse(-1);
                     test.assertTrue(compass>=0,"The 遗落之地 compass lands in the hotbar");
-                    var at=dev.rushorrot.revival.FallenCompass.target(inv.getItem(compass)).orElseThrow();
+                    var at=dev.rushorrot.revival.WaypointCompass.target(dev.rushorrot.revival.WaypointCompass.Kind.FALLEN,inv.getItem(compass)).orElseThrow();
                     test.assertValueEqual(inv.getItem(compass).get(DataComponents.LODESTONE_TRACKER),new net.minecraft.world.item.component.LodestoneTracker(Optional.of(at),false),
                             "A vanilla lodestone needle bound to no lodestone points anyone holding it at the spot");
                     inv.setSelectedSlot(compass);
@@ -219,15 +219,14 @@ public final class FullFlowGameTest {
                     test.assertTrue(hint.contains(at.pos().getX()+" "+at.pos().getY()+" "+at.pos().getZ()),"Held, the compass names the coordinates: "+hint);
                     if(f.monster.player.level().dimension()==at.dimension()){
                         f.monster.move(net.minecraft.world.phys.Vec3.atBottomCenterOf(at.pos()).add(3,0,0));
-                        dev.rushorrot.revival.FallenCompass.tick(f.server,f.round());
-                        test.assertTrue(dev.rushorrot.revival.FallenCompass.is(inv.getItem(compass)),"Reaching the spot keeps the compass like any item");
+                        test.assertTrue(dev.rushorrot.revival.WaypointCompass.is(dev.rushorrot.revival.WaypointCompass.Kind.FALLEN,inv.getItem(compass)),"Reaching the spot keeps the compass like any item");
                     }
                     // An ordinary item: thrown, it lies on the floor, and it can be picked up again.
                     var thrown=f.monster.player.drop(inv.removeItem(compass,1),true,net.minecraft.util.Prediction.PREDICTED);
-                    test.assertTrue(thrown!=null&&!thrown.isRemoved()&&dev.rushorrot.revival.FallenCompass.is(thrown.getItem()),"A thrown compass lands as a floor stack");
+                    test.assertTrue(thrown!=null&&!thrown.isRemoved()&&dev.rushorrot.revival.WaypointCompass.is(dev.rushorrot.revival.WaypointCompass.Kind.FALLEN,thrown.getItem()),"A thrown compass lands as a floor stack");
                     thrown.setNoPickUpDelay();thrown.playerTouch(f.monster.player);
                     test.assertTrue(thrown.isRemoved(),"The floor stack can be picked up");
-                    test.assertTrue(java.util.stream.IntStream.range(0,inv.getContainerSize()).anyMatch(i->dev.rushorrot.revival.FallenCompass.target(inv.getItem(i)).equals(Optional.of(at))),
+                    test.assertTrue(java.util.stream.IntStream.range(0,inv.getContainerSize()).anyMatch(i->dev.rushorrot.revival.WaypointCompass.target(dev.rushorrot.revival.WaypointCompass.Kind.FALLEN,inv.getItem(i)).equals(Optional.of(at))),
                             "Picked up, it still points at the spot");
                     f.monster.move(f.anchor);
                 })

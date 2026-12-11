@@ -32,7 +32,7 @@ public final class HeldItemHints {
             dev.rushorrot.monster.MonsterRoles::heldHint,
             CampKit::heldHint,
             dev.rushorrot.revival.RevivalTotems::heldHint,
-            dev.rushorrot.revival.FallenCompass::heldHint,
+            dev.rushorrot.revival.WaypointCompass::heldHint,
             dev.rushorrot.lobby.workshop.WorkshopTable::heldHint,
             dev.rushorrot.lobby.workshop.Toolkit::heldHint,
             CampHonours::heldHint);
