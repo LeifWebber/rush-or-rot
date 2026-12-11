@@ -199,8 +199,10 @@ public record RulesConfig(
             Map.entry("coin.killedByHuman.star5", 30.0),
             // A human's head, by its stars, for the monster that killed it or forced its totem. That monster
             // holds a revival totem next, so the witch only sells it revival supplies: priced against those.
-            Map.entry("coin.headBounty.star2", 40.0), Map.entry("coin.headBounty.star3", 80.0),
-            Map.entry("coin.headBounty.star4", 150.0), Map.entry("coin.headBounty.star5", 250.0),
+            // 2026-12-11: doubling from 16 per star, so five stars top out at one trade's ceiling.
+            Map.entry("coin.headBounty.star1", 16.0), Map.entry("coin.headBounty.star2", 32.0),
+            Map.entry("coin.headBounty.star3", 64.0), Map.entry("coin.headBounty.star4", 96.0),
+            Map.entry("coin.headBounty.star5", 128.0),
             Map.entry("coin.damageCapPerHuman", 20.0),
             Map.entry("coin.arrowsPerBundle", 4.0),
             // Witch potions and blind boxes (docs/plan/女巫药水与药水盲盒.md); the turtle master keeps its native 20 seconds.
@@ -399,7 +401,13 @@ public record RulesConfig(
             // Revision 18 (docs/plan/寄存柜.md 第 3 节): the camp keeps gear in the locker, no longer up to 16 pieces, so
             // keys are bought up to a stack.
             Map.of("coin.limit.trialKey", Map.entry(16.0, (double) MAX_KEY_LIMIT),
-                    "coin.limit.ominousKey", Map.entry(16.0, (double) MAX_KEY_LIMIT)));
+                    "coin.limit.ominousKey", Map.entry(16.0, (double) MAX_KEY_LIMIT)),
+            // Revision 19 (2026-12-11, docs/plan/悬赏分档与追猎强度.md 第 6.2 节): head bounties were far too rich at high
+            // stars; one star now pays a little too (coin.headBounty.star1 arrives as a new default).
+            Map.of("coin.headBounty.star2", Map.entry(40.0, 32.0),
+                    "coin.headBounty.star3", Map.entry(80.0, 64.0),
+                    "coin.headBounty.star4", Map.entry(150.0, 96.0),
+                    "coin.headBounty.star5", Map.entry(250.0, 128.0)));
     private static final int DEFAULTS_REVISION = 1 + RETUNED_DEFAULTS.size();
 
     /** How long the assembly circle counts down once someone is ready (2026-12-01: 30 seconds became 15). */
