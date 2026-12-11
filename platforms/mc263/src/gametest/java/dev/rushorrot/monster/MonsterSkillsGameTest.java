@@ -202,14 +202,14 @@ public final class MonsterSkillsGameTest {
         MonsterRoles.select(f.owner, "skeleton"); MonsterRoles.select(f.target, "skeleton");
         f.ready().thenExecute(() -> {
                     f.owner.setYRot(0); f.owner.setXRot(0);
-                    test.assertTrue(MonsterRoles.burst(f.owner), "The first shot is emitted immediately");
+                    test.assertTrue(MonsterBow.burst(f.owner), "The first shot is emitted immediately");
                     test.assertValueEqual(shots.size(), 1, "A burst emits exactly one immediate arrow");
                     f.owner.getInventory().setSelectedSlot(0);
                     test.assertFalse(MonsterRoles.useControl(f.owner, InteractionHand.MAIN_HAND), "Ordinary draw cannot overlap the burst");
-                    MonsterRoles.releaseBow(f.owner);
+                    MonsterBow.release(f.owner);
                     test.assertValueEqual(shots.size(), 1, "An ordinary release cannot add a burst arrow");
                     f.owner.setYRot(90);
-                    test.assertTrue(MonsterRoles.burst(f.target), "A second body's burst begins");
+                    test.assertTrue(MonsterBow.burst(f.target), "A second body's burst begins");
                     test.assertValueEqual(cancelled.size(), 1, "A second body's burst emits its immediate arrow");
                     var alreadyFired = cancelled.getFirst().arrow();
                     MonsterRoles.clear(f.target);
@@ -259,23 +259,23 @@ public final class MonsterSkillsGameTest {
             test.assertTrue(ownerClient.packets().stream().anyMatch(packet -> packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound
                     && sound.getSound().is(net.minecraft.sounds.SoundEvents.CROSSBOW_QUICK_CHARGE_3.unwrapKey().orElseThrow())),
                     "A ready sneaking full draw gives the owner a private cue");
-            MonsterRoles.releaseBow(f.owner); MonsterRoles.releaseBow(f.target);
+            MonsterBow.release(f.owner); MonsterBow.release(f.target);
             test.assertValueEqual(shots.size(), 1, "A sneaking release looses the first volley arrow at once");
             test.assertTrue(MonsterRoles.status(f.owner).contains("burstRemaining=2"), "Two volley arrows follow");
-            test.assertTrue(MonsterRoles.volleying(f.owner), "The native body keeps its bow raised during the volley");
-            test.assertTrue(MonsterRoles.burstCooldownRemaining(f.owner) > 0, "The volley starts its cooldown");
+            test.assertTrue(MonsterBow.volleying(f.owner), "The native body keeps its bow raised during the volley");
+            test.assertTrue(MonsterBow.burstCooldownRemaining(f.owner) > 0, "The volley starts its cooldown");
             test.assertValueEqual(single.size(), 1, "A standing release is one ordinary arrow");
             test.assertTrue(MonsterRoles.status(f.target).contains("burstRemaining=0"), "A standing release starts no volley");
-            test.assertValueEqual(MonsterRoles.burstCooldownRemaining(f.target), 0L, "A standing release keeps the volley ready");
+            test.assertValueEqual(MonsterBow.burstCooldownRemaining(f.target), 0L, "A standing release keeps the volley ready");
         }).thenWaitUntil(() -> {
             if (shots.size() < 3) java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
             test.assertValueEqual(shots.size(), 3, "The volley completes with three arrows");
         }).thenIdle(45).thenExecute(() -> {
-            test.assertFalse(MonsterRoles.volleying(f.owner), "The raised bow lowers after the last arrow");
+            test.assertFalse(MonsterBow.volleying(f.owner), "The raised bow lowers after the last arrow");
             test.assertTrue(MonsterRoles.useControl(f.owner, InteractionHand.MAIN_HAND), "The bow can be drawn while the volley cools down");
         }).thenIdle(25).thenExecute(() -> {
             try {
-                MonsterRoles.releaseBow(f.owner);
+                MonsterBow.release(f.owner);
                 test.assertValueEqual(shots.size(), 4, "A cooling sneaking release falls back to one ordinary arrow");
                 test.assertTrue(MonsterRoles.status(f.owner).contains("burstRemaining=0"), "The fallback starts no volley");
             } finally {
@@ -312,7 +312,7 @@ public final class MonsterSkillsGameTest {
                     .has(net.minecraft.core.component.DataComponents.CUSTOM_NAME), "Observers receive the real bow");
             assertWorldBowUndressed(test, f.owner);
             ownerClient.clearPackets();
-            test.assertTrue(MonsterRoles.burst(f.owner), "The volley starts");
+            test.assertTrue(MonsterBow.burst(f.owner), "The volley starts");
         }).thenIdle(2).thenExecute(() -> {
             var shown = shownBow(test, ownerClient.packets(), slot);
             test.assertValueEqual(shown.get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE), Boolean.FALSE,

@@ -246,7 +246,7 @@ public final class MonsterNativeWeaponsGameTest {
             try {
                 MonsterRoles.select(owner, "skeleton");
                 var oldModel = MonsterRoles.nativeModel(owner);
-                test.assertTrue(MonsterRoles.burst(owner), "The original body fires a real native arrow");
+                test.assertTrue(MonsterBow.burst(owner), "The original body fires a real native arrow");
                 shots.addAll(owner.level().getEntitiesOfClass(AbstractArrow.class, owner.getBoundingBox().inflate(5)).stream()
                         .filter(arrow -> arrow.getOwner() == owner).toList());
                 var oldArrow = shots.getFirst();

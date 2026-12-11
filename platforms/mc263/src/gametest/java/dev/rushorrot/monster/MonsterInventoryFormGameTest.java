@@ -239,15 +239,15 @@ public final class MonsterInventoryFormGameTest {
         try {
             MonsterRoles.select(p,"skeleton");
             p.getInventory().setItem(8,ItemStack.EMPTY);
-            test.assertTrue(MonsterRoles.selectedArrow(p).is(Items.ARROW) && p.getInventory().getItem(8).isEmpty(),"Fallback arrow remains virtual");
+            test.assertTrue(MonsterBow.selectedArrow(p).is(Items.ARROW) && p.getInventory().getItem(8).isEmpty(),"Fallback arrow remains virtual");
             p.getInventory().setItem(20,new ItemStack(Items.ARROW,4));
             p.getInventory().setItem(6,new ItemStack(Items.TIPPED_ARROW,3));
             p.setItemSlot(EquipmentSlot.OFFHAND,new ItemStack(Items.SPECTRAL_ARROW,2));
-            test.assertTrue(MonsterRoles.selectedArrow(p).is(Items.SPECTRAL_ARROW),"Offhand wins");
+            test.assertTrue(MonsterBow.selectedArrow(p).is(Items.SPECTRAL_ARROW),"Offhand wins");
             p.setItemSlot(EquipmentSlot.OFFHAND,ItemStack.EMPTY);
-            test.assertTrue(MonsterRoles.selectedArrow(p).is(Items.TIPPED_ARROW),"Hotbar wins over main inventory");
+            test.assertTrue(MonsterBow.selectedArrow(p).is(Items.TIPPED_ARROW),"Hotbar wins over main inventory");
             p.getInventory().setItem(6,ItemStack.EMPTY);
-            test.assertTrue(MonsterRoles.selectedArrow(p).is(Items.ARROW),"Main inventory is searched last");
+            test.assertTrue(MonsterBow.selectedArrow(p).is(Items.ARROW),"Main inventory is searched last");
             MonsterRoles.convert(p,MonsterForm.STRAY);
             var factory=(MonsterSkeletonAccessor)MonsterRoles.nativeModel(p);
             var getContents=Arrow.class.getDeclaredMethod("getPotionContents");getContents.setAccessible(true);

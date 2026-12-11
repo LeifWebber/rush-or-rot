@@ -5,6 +5,7 @@ import com.mojang.authlib.GameProfile;
 import dev.rushorrot.core.api.MonotonicClock;
 import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.*;
+import dev.rushorrot.monster.MonsterBow;
 import dev.rushorrot.monster.MonsterRoles;
 import dev.rushorrot.round.RoundRuntime;
 import dev.rushorrot.world.LobbyWorld;
@@ -1214,7 +1215,7 @@ public final class LobbyRuntimeGameTest {
                         }).thenWaitUntil(() -> await(profiles.isReady(profile.id(), round()), "Real profile journal ready: " + profile.name()));
             }
             /** The skeleton volley: a fully drawn, sneaking release funnels into this production call. */
-            void burst() { MonsterRoles.burst(player); }
+            void burst() { MonsterBow.burst(player); }
             void useReturn() { dev.rushorrot.lobby.LobbyRuntime.useReturn(player); }
             /** The native movement keys a vanilla client reports; channels read only these. */
             void keys(boolean forward) {

@@ -139,7 +139,7 @@ public final class MonsterHabitatGameTest {
             test.assertTrue(contents.potion().isPresent() && contents.potion().get().is(Potions.POISON), "The bought potion is the arrow's own");
             assertOwnEffect(test, arrow, MonsterForm.STRAY, 200);
             setCount(p, Potions.POISON, 0);
-            test.assertTrue(MonsterRoles.selectedArrow(p).is(Items.ARROW), "Only slowness arrows left: the stray shoots its plain arrow");
+            test.assertTrue(MonsterBow.selectedArrow(p).is(Items.ARROW), "Only slowness arrows left: the stray shoots its plain arrow");
         }, null);
     }
 
@@ -149,11 +149,11 @@ public final class MonsterHabitatGameTest {
         try {
             MonsterRoles.select(p, "skeleton");
             buyArrows(p);
-            test.assertTrue(isTipped(MonsterRoles.selectedArrow(p), Potions.SLOWNESS), "A skeleton shoots the first bought arrow");
+            test.assertTrue(isTipped(MonsterBow.selectedArrow(p), Potions.SLOWNESS), "A skeleton shoots the first bought arrow");
             MonsterRoles.convert(p, MonsterForm.BOGGED);
-            test.assertTrue(isTipped(MonsterRoles.selectedArrow(p), Potions.SLOWNESS), "A bogged shoots slowness arrows");
+            test.assertTrue(isTipped(MonsterBow.selectedArrow(p), Potions.SLOWNESS), "A bogged shoots slowness arrows");
             setCount(p, Potions.SLOWNESS, 0);
-            test.assertTrue(MonsterRoles.selectedArrow(p).is(Items.ARROW), "A bogged passes over poison arrows");
+            test.assertTrue(MonsterBow.selectedArrow(p).is(Items.ARROW), "A bogged passes over poison arrows");
             test.assertValueEqual(count(p, Potions.POISON), 3, "They stay in the backpack");
         } finally { MonsterRoleGameTest.remove(p); }
         var q = MonsterRoleGameTest.actor(test);
@@ -161,7 +161,7 @@ public final class MonsterHabitatGameTest {
             MonsterRoles.select(q, "skeleton");
             MonsterRoles.convert(q, MonsterForm.PARCHED);
             buyArrows(q);
-            test.assertTrue(isTipped(MonsterRoles.selectedArrow(q), Potions.SLOWNESS), "A parched's weakness matches no bought arrow");
+            test.assertTrue(isTipped(MonsterBow.selectedArrow(q), Potions.SLOWNESS), "A parched's weakness matches no bought arrow");
         } finally { MonsterRoleGameTest.remove(q); }
         test.succeed();
     }
@@ -357,8 +357,8 @@ public final class MonsterHabitatGameTest {
     }
 
     private static void buyArrows(ServerPlayer p) {
-        p.getInventory().setItem(9, MonsterItems.bind(p, PotionContents.createItemStack(Items.TIPPED_ARROW, Potions.SLOWNESS).copyWithCount(3), MonsterRoles.SHOP_ARROW));
-        p.getInventory().setItem(10, MonsterItems.bind(p, PotionContents.createItemStack(Items.TIPPED_ARROW, Potions.POISON).copyWithCount(3), MonsterRoles.SHOP_ARROW));
+        p.getInventory().setItem(9, MonsterItems.bind(p, PotionContents.createItemStack(Items.TIPPED_ARROW, Potions.SLOWNESS).copyWithCount(3), MonsterBow.SHOP_ARROW));
+        p.getInventory().setItem(10, MonsterItems.bind(p, PotionContents.createItemStack(Items.TIPPED_ARROW, Potions.POISON).copyWithCount(3), MonsterBow.SHOP_ARROW));
     }
     private static boolean isTipped(ItemStack stack, net.minecraft.core.Holder<Potion> potion) {
         var contents = stack.get(DataComponents.POTION_CONTENTS);

@@ -5,6 +5,7 @@ import dev.rushorrot.core.lobby.LobbyHints;
 import dev.rushorrot.gametest.TestArenas;
 import dev.rushorrot.gametest.TestClient;
 import dev.rushorrot.gametest.TestTeardown;
+import dev.rushorrot.monster.MonsterBow;
 import dev.rushorrot.monster.MonsterRoles;
 import dev.rushorrot.notice.Notices;
 import java.util.Optional;
@@ -67,7 +68,7 @@ public final class HeldItemHintsGameTest {
         test.startSequence().thenExecute(() -> MonsterRoles.select(f.player, "skeleton"))
                 .thenIdle(2).thenExecute(() -> {
                     test.assertValueEqual(f.tick(), Optional.of("潜行时拉满弓松手，触发三连射"), "A ready bow tells how to loose the volley");
-                    test.assertTrue(MonsterRoles.burst(f.player), "The volley starts");
+                    test.assertTrue(MonsterBow.burst(f.player), "The volley starts");
                 }).thenIdle(2).thenExecute(() -> {
                     test.assertValueEqual(f.tick(), Optional.of("三连射冷却中"), "The changed state shows again while held");
 
