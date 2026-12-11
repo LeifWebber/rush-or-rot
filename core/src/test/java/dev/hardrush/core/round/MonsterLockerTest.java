@@ -217,4 +217,73 @@ class MonsterLockerTest {
         assertThrows(IllegalStateException.class, () -> opened.retrieveGear(0), "taking out a 17th piece is refused");
         assertEquals(GearState.CARRIED, state(opened.storeGear(1).retrieveGear(0).gear(), 0), "with room again it comes out");
     }
+
+    /** {@code count} more trial vaults opened in the camp, each a helmet. */
+    private static MonsterWallet openMore(MonsterWallet wallet, int count) {
+        wallet = wallet.credit(3 * count);
+        for (int i = 0; i < count; i++) {
+            wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+                    .openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "helmet" + wallet.nextGearSerial());
+        }
+        return wallet;
+    }
+
+    @Test void theGearAParkedBodySetOutWithCountsTowardTheSixteen() {
+        var parked = opened(GearSlot.HEAD, GearSlot.HEAD, GearSlot.MAINHAND, GearSlot.CHEST, GearSlot.FEET, GearSlot.LEGS)
+                .deploy(RULES, MonsterRole.ZOMBIE).park("zombie-body");
+        assertEquals(6, parked.parkedGear());
+        assertEquals(6, parked.carriedGear(), "the camp is empty, but the parked body brings six back");
+        assertEquals(0, parked.campCarriedGear());
+
+        var full = openMore(parked, MonsterWallet.MAX_CARRIED_GEAR - 6);
+        assertEquals(MonsterWallet.MAX_CARRIED_GEAR, full.carriedGear());
+        assertEquals(MonsterWallet.MAX_CARRIED_GEAR - 6, full.campCarriedGear());
+        var withKey = full.credit(3).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        assertThrows(IllegalStateException.class, () -> withKey.openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "x"),
+                "a seventeenth piece is refused though only ten are in the camp");
+        int first = full.gear().getFirst().serial();
+        var stored = withKey.storeGear(first).openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "x");
+        assertThrows(IllegalStateException.class, () -> stored.retrieveGear(first), "nor may one come out of the locker");
+
+        // A cancelled resumption returns its gear to the camp; the parked body still holds its six.
+        var cancelled = full.deploy(RULES, MonsterRole.ZOMBIE).cancelDeploy(RULES);
+        assertEquals(6, cancelled.parkedGear());
+        assertEquals(MonsterWallet.MAX_CARRIED_GEAR, cancelled.carriedGear());
+        assertEquals(6, full.deploy(RULES, MonsterRole.ZOMBIE).parkedGear(), "a resumed sortie still counts its body");
+
+        // Parked again, the body holds both batches: nothing more opens, even from an empty camp.
+        var again = full.deploy(RULES, MonsterRole.ZOMBIE).park("zombie-body-2");
+        assertEquals(MonsterWallet.MAX_CARRIED_GEAR, again.parkedGear());
+        assertEquals(0, again.campCarriedGear());
+        var againWithKey = again.credit(3).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        assertThrows(IllegalStateException.class, () -> againWithKey.openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "x"));
+
+        var ended = again.endSortie();
+        assertEquals(0, ended.parkedGear(), "a sortie's true end discards the body and its gear");
+        assertEquals(0, ended.carriedGear());
+        assertEquals(1, ended.credit(3).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+                .openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "x").carriedGear());
+    }
+
+    @Test void parkedGearNeedsAParkedBody() {
+        assertThrows(IllegalArgumentException.class, () -> new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(),
+                List.of(), List.of(), 0, Map.of(), "", 1, CreeperTicket.NONE, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(),
+                List.of(), List.of(), 0, Map.of(), "body", -1, CreeperTicket.NONE, 0, 0));
+        assertEquals(0, new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(), List.of(), List.of(), 0, Map.of(), "body")
+                .parkedGear());
+    }
+
+    @Test void theEngineCountsAReturnsGearAndAnAbandonedPauseClearsIt() {
+        var engine = engine(opened(GearSlot.HEAD, GearSlot.MAINHAND, GearSlot.CHEST));
+        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, "{form:\"ZOMBIE\"}"));
+        var parked = engine.view().participants().get(monster);
+        assertEquals(3, parked.wallet().parkedGear());
+        accept(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, monster, 1, parked.monsterDeploymentSequence(),
+                MonsterRole.SKELETON));
+        var abandoned = engine.view().participants().get(monster).wallet();
+        assertFalse(abandoned.hasParkedBody());
+        assertEquals(0, abandoned.parkedGear(), "choosing another role gives up the body and the gear it set out with");
+    }
 }

@@ -25,6 +25,11 @@ import java.util.UUID;
  * @param sortieDamage per-human damage credit of the current or most recently ended deployment
  * @param parked       the platform's encoded body of a sortie paused by a deliberate return, empty when
  *                     none; a resumed deployment keeps it until the sortie parks again or ends
+ * @param parkedGear   how many vault pieces the parked body set out with, counted toward {@link #MAX_CARRIED_GEAR}: each
+ *                     deliberate return adds what its deployment carried (a resumed body still holds the earlier ones),
+ *                     and only the sortie's true end clears it. Pieces broken or lost on the way are not taken back off,
+ *                     on purpose: core never reads the body, so it stays a conservative upper bound. Always 0 without a
+ *                     parked body
  * @param creeperTicket one paid creeper sortie and its grade; spent when the sortie truly ends and kept, grade and
  *                      all, on a deliberate return, a cancelled deployment, a disconnect or a change of role
  * @param sortieInvestment milli-coins actually paid for what the current or most recently ended deployment carries
@@ -38,13 +43,13 @@ import java.util.UUID;
 public record MonsterWallet(int coins, boolean roleChosen,
                             Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                             Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
-                            int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, CreeperTicket creeperTicket,
-                            long sortieInvestment, int netSpent) {
+                            int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, int parkedGear,
+                            CreeperTicket creeperTicket, long sortieInvestment, int netSpent) {
     /** The camp locker's capacity: a native large chest. */
     public static final int LOCKER_SLOTS = 54;
     /**
-     * How many vault pieces a camp monster keeps outside the locker, worn or carried: what a sortie's backpack has room
-     * for. Only opening a vault and taking a piece out are refused beyond it; a resumed sortie may bring back more.
+     * How many vault pieces a camp monster keeps outside the locker, worn or carried, those its parked body set out with
+     * included: what a sortie's backpack has room for. Only opening a vault and taking a piece out are refused beyond it.
      */
     public static final int MAX_CARRIED_GEAR = 16;
     /**
@@ -134,7 +139,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         Objects.requireNonNull(parked); Objects.requireNonNull(creeperTicket);
         if (coins < 0 || nextGearSerial < 0 || gear.size() + activeGear.size() > MAX_GEAR_RECORDS
                 || sortieDamage.size() > MAX_DAMAGE_VICTIMS || parked.length() > MAX_PARKED_TEXT || sortieInvestment < 0
-                || netSpent < 0) {
+                || netSpent < 0 || parkedGear < 0 || parkedGear > 0 && parked.isEmpty()) {
             throw new IllegalArgumentException("Invalid monster wallet");
         }
         if (active.keySet().stream().anyMatch(ShopOffer::key)) {
@@ -157,14 +162,14 @@ public record MonsterWallet(int coins, boolean roleChosen,
     public MonsterWallet(int coins, boolean roleChosen, Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                          Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                          int nextGearSerial, Map<UUID, DamageCredit> sortieDamage) {
-        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, "", CreeperTicket.NONE, 0, 0);
+        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, "", 0, CreeperTicket.NONE, 0, 0);
     }
 
-    /** A wallet without a paid creeper ticket. */
+    /** A wallet without a paid creeper ticket whose parked body, if any, set out with no vault gear. */
     public MonsterWallet(int coins, boolean roleChosen, Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                          Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                          int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked) {
-        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, parked, CreeperTicket.NONE, 0, 0);
+        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, parked, 0, CreeperTicket.NONE, 0, 0);
     }
 
     private static Map<ShopOffer, Integer> counts(Map<ShopOffer, Integer> source) {
@@ -197,29 +202,24 @@ public record MonsterWallet(int coins, boolean roleChosen,
                                List<GearPiece> newGear, List<GearPiece> newActiveGear, int serial,
                                Map<UUID, DamageCredit> damage) {
         return new MonsterWallet(newCoins, chosen, newBought, newOrder, newActive, newGear, newActiveGear,
-                serial, damage, parked, creeperTicket, sortieInvestment, netSpent);
+                serial, damage, parked, parkedGear, creeperTicket, sortieInvestment, netSpent);
     }
 
     /** This wallet with {@code delta} coins more (or, negative, fewer) net spent, never below zero. */
     private MonsterWallet spent(long delta) {
         int total = (int) Math.max(0, Math.min(Integer.MAX_VALUE, (long) netSpent + delta));
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, creeperTicket, sortieInvestment, total);
-    }
-
-    private MonsterWallet withParked(String body) {
-        return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, body, creeperTicket, sortieInvestment, netSpent);
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, total);
     }
 
     private MonsterWallet withInvestment(long investment) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, creeperTicket, investment, netSpent);
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, investment, netSpent);
     }
 
     private MonsterWallet withTicket(int newCoins, CreeperTicket ticket, long investment) {
         return new MonsterWallet(newCoins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, ticket, investment, netSpent);
+                nextGearSerial, sortieDamage, parked, parkedGear, ticket, investment, netSpent);
     }
 
     public MonsterWallet credit(int amount) {
@@ -395,8 +395,14 @@ public record MonsterWallet(int coins, boolean roleChosen,
         return withGearState(serial, GearState.CARRIED);
     }
 
-    /** The camp's vault pieces outside the locker, worn or carried. */
-    public int carriedGear() { return (int) gear.stream().filter(piece -> !piece.stored()).count(); }
+    /**
+     * The vault pieces counted toward {@link #MAX_CARRIED_GEAR}: the camp's outside the locker, worn or carried, and
+     * those the parked body set out with ({@link #parkedGear}), which a resumed sortie brings back.
+     */
+    public int carriedGear() { return campCarriedGear() + parkedGear; }
+
+    /** The camp's vault pieces outside the locker, worn or carried: of {@link #carriedGear}, the ones the locker can take. */
+    public int campCarriedGear() { return (int) gear.stream().filter(piece -> !piece.stored()).count(); }
 
     /** Only the camp's pieces move: those a sortie carries, or a parked body holds, are out of reach. */
     private GearPiece campPiece(int serial) {
@@ -482,7 +488,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
     /**
      * Compensation for an outing that never opened: everything frozen returns to the camp. A cancelled fresh
      * deployment counts no investment; a cancelled resumption takes back only what it froze, measured before the
-     * goods return to {@code order}.
+     * goods return to {@code order}, and its parked body still holds the gear it set out with ({@link #parkedGear}).
      */
     public MonsterWallet cancelDeploy(RulesConfig rules) {
         // A resumed outing not yet landed when it was read from schema 18 recorded no investment (0), so taking back what
@@ -499,17 +505,19 @@ public record MonsterWallet(int coins, boolean roleChosen,
 
     /**
      * A deliberate return pauses the sortie: {@code body} now holds everything carried, while the
-     * price ladder and per-human damage credit continue until the sortie truly ends.
+     * price ladder and per-human damage credit continue until the sortie truly ends. The vault gear this deployment
+     * carried joins {@link #parkedGear}: a resumed body already held what an earlier return parked.
      */
     public MonsterWallet park(String body) {
         if (Objects.requireNonNull(body).isEmpty()) throw new IllegalArgumentException("Empty parked body");
         return new MonsterWallet(coins, roleChosen, bought, order, Map.of(), gear, List.of(),
-                nextGearSerial, sortieDamage, body, creeperTicket, sortieInvestment, netSpent);
+                nextGearSerial, sortieDamage, body, Math.addExact(parkedGear, activeGear.size()), creeperTicket,
+                sortieInvestment, netSpent);
     }
 
     /**
      * Death, disconnect, recall or an abandoned pause: the carried goods are spent, any parked body
-     * is discarded and the price ladder restarts. The
+     * is discarded with the gear it set out with and the price ladder restarts. The
      * sortie's damage credit stays until the next deployment, so late buffered damage keeps its cap.
      */
     public MonsterWallet endSortie() {
@@ -517,7 +525,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         var waiting = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
         bought.forEach((offer, count) -> { if (order.containsKey(offer) || offer.permanent()) waiting.put(offer, count); });
         return new MonsterWallet(coins, roleChosen, waiting, order, Map.of(), gear, List.of(), nextGearSerial, sortieDamage,
-                "", creeperTicket, sortieInvestment, netSpent);
+                "", 0, creeperTicket, sortieInvestment, netSpent);
     }
 
     /**

@@ -80,8 +80,7 @@ public final class MonsterVaults {
             dev.hardrush.notice.Notices.hint(player, "需要手持 " + dev.hardrush.notice.Notices.key(key.title()) + " · 可向女巫购买"); fail(player, pos); return;
         }
         if (p.wallet().carriedGear() >= dev.hardrush.core.round.MonsterWallet.MAX_CARRIED_GEAR) {
-            dev.hardrush.notice.Notices.hint(player, "随身装备满 " + dev.hardrush.notice.Notices.key(dev.hardrush.core.round.MonsterWallet.MAX_CARRIED_GEAR)
-                    + " 件了，先存一些进" + dev.hardrush.notice.Notices.key("寄存柜")); fail(player, pos); return;
+            dev.hardrush.notice.Notices.hint(player, carriedFull(p.wallet())); fail(player, pos); return;
         }
         // The piece waits in the backpack: there must be room for it once opened, the slot of a last key included.
         if (CampKit.backpackRoom(player) == 0 && player.getMainHandItem().getCount() > 1) {
@@ -221,5 +220,17 @@ public final class MonsterVaults {
         var opening = vaults.openings.get(player.getUUID());
         if (opening != null && opening.player == player) vaults.openings.remove(player.getUUID());
         CampKit.hold(player, false);
+    }
+
+    /**
+     * Why no more vaults open: the carry limit counts the gear a parked body set out with too, which the locker cannot
+     * take, so that share is told apart and, when it alone fills the limit, the locker is not offered.
+     */
+    private static String carriedFull(dev.hardrush.core.round.MonsterWallet wallet) {
+        String full = "随身装备满 " + dev.hardrush.notice.Notices.key(dev.hardrush.core.round.MonsterWallet.MAX_CARRIED_GEAR) + " 件了";
+        if (wallet.parkedGear() == 0) return full + "，先存一些进" + dev.hardrush.notice.Notices.key("寄存柜");
+        if (wallet.campCarriedGear() == 0) return full + "，都带在暂存的出击身体里";
+        return full + "（暂存的出击身体里带着 " + dev.hardrush.notice.Notices.key(wallet.parkedGear()) + " 件），先存一些进"
+                + dev.hardrush.notice.Notices.key("寄存柜");
     }
 }

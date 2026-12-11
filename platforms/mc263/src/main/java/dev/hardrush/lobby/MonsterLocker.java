@@ -239,10 +239,15 @@ public final class MonsterLocker {
     private String refusal(ServerPlayer player, dev.hardrush.round.RoundSession.Reply reply, GearMove move) {
         var p = access.committed().map(r -> r.participants().get(player.getUUID())).orElse(null);
         if (reply.refusal() == Refusal.REJECTED && p != null) {
-            if (move == GearMove.RETRIEVE && p.wallet().carriedGear() >= MonsterWallet.MAX_CARRIED_GEAR) return CARRIED_FULL;
+            if (move == GearMove.RETRIEVE && p.wallet().carriedGear() >= MonsterWallet.MAX_CARRIED_GEAR) return carriedFull(p.wallet());
             if (move == GearMove.STORE && p.wallet().gear().stream().filter(GearPiece::stored).count() >= SLOTS) return FULL;
         }
         return Replies.text(reply, move == GearMove.STORE ? "没能存进寄存柜" : "没能从寄存柜取出");
+    }
+
+    /** {@link #CARRIED_FULL}, telling apart the share a parked body set out with, which the locker cannot take. */
+    static String carriedFull(MonsterWallet wallet) {
+        return wallet.parkedGear() == 0 ? CARRIED_FULL : CARRIED_FULL + "（暂存的出击身体里带着 " + wallet.parkedGear() + " 件）";
     }
 
 

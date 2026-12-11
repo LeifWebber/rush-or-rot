@@ -577,6 +577,7 @@ public final class RoundSnapshotCodec {
         out.writeByte(ticketCode(wallet.creeperTicket()));
         out.writeLong(wallet.sortieInvestment());
         out.writeInt(wallet.netSpent());
+        out.writeInt(wallet.parkedGear());
     }
 
     /** A gear piece's stable stored state code, independent of the enum's declaration order. */
@@ -679,8 +680,11 @@ public final class RoundSnapshotCodec {
         long investment = schema >= 19 ? in.readLong() : 0;
         // Net spending (the witch's totem trade) first appears in schema 22: older wallets start from nothing.
         int netSpent = schema >= 22 ? in.readInt() : 0;
+        // The vault gear a parked body set out with first appears in schema 28. An older parked body's gear cannot be
+        // told from its opaque encoding, so it counts as none: such a body may bring back more than the carry limit once.
+        int parkedGear = schema >= 28 ? in.readInt() : 0;
         return new MonsterWallet(coins, chosen, counts.get(0), counts.get(1), counts.get(2),
-                gear.get(0), gear.get(1), serial, damage, parked, ticket, investment, netSpent);
+                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, netSpent);
     }
 
     /** A creeper ticket's stable stored code, independent of the enum's declaration order. */
