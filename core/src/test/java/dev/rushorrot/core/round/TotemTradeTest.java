@@ -25,7 +25,7 @@ class TotemTradeTest {
     private static void apply(RoundEngine engine, RoundTransition event) { assertTrue(engine.accept(event)); }
 
     private static MonsterWallet spent(int coins, int netSpent) {
-        return new MonsterWallet(coins, true, Map.of(), Map.of(), Map.of(), List.of(), List.of(), 0, Map.of(), "",
+        return new MonsterWallet(coins, true, Map.of(), Map.of(), Map.of(), List.of(), List.of(), 0, Map.of(), "", 0,
                 CreeperTicket.NONE, 0, netSpent);
     }
 

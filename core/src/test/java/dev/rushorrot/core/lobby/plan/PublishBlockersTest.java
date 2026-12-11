@@ -23,6 +23,7 @@ class PublishBlockersTest {
         assertEquals(new PublishBlockers.Need(MERCHANT, Binding.MODEL, 1, false), find(needs, MERCHANT));
         assertEquals(new PublishBlockers.Need(RULES, Binding.CLICK, 1, false), find(needs, RULES));
         assertEquals(new PublishBlockers.Need(OMINOUS_VAULT, Binding.BLOCK, 1, true), find(needs, OMINOUS_VAULT), "Vaults come with their block");
+        assertEquals(new PublishBlockers.Need(LOCKER, Binding.BLOCK, 1, true), find(needs, LOCKER), "So does the locker");
     }
 
     @Test void tooFewCountsWhatIsMissingAndTooManyNeedsNothing() {
@@ -45,7 +46,7 @@ class PublishBlockersTest {
         var problems = List.of(
                 Problem.error(ZONE, ASSEMBLY, AT, ""), Problem.error(STANDING, LANDING_CENTRAL, AT, ""),
                 Problem.error(MARKER, null, AT, ""), Problem.error(BOUNDS, null, null, ""),
-                Problem.warning(FAR_FROM_ALTAR, LANDING_ALTAR, AT, ""));
+                Problem.warning(FAR_FROM_ALTAR, LANDING_ALTAR, AT, ""), Problem.warning(FAR_FROM_LOCKER, VAULT, AT, ""));
         assertEquals(List.of(), PublishBlockers.needs(problems, f -> 0));
     }
 

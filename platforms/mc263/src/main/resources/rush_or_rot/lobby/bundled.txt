@@ -1,10 +1,10 @@
 # Packs shipped in the mod jar and released into rush_or_rot/lobby/packs/ on startup, one per line:
 # <resource under /rush_or_rot/lobby/> <file name in the library>
 # Maintained by scripts/lobby-pack.py bundle, except the default camp.
-default.rorlobby default-v4.rorlobby
-bundled/cherry-sanctum-v2.rorlobby cherry-sanctum-v2.rorlobby
-bundled/chinese-garden-v2.rorlobby chinese-garden-v2.rorlobby
-bundled/cloudwhale-airport-v2.rorlobby cloudwhale-airport-v2.rorlobby
-bundled/end-islands-v2.rorlobby end-islands-v2.rorlobby
-bundled/giant-desk-v2.rorlobby giant-desk-v2.rorlobby
-bundled/viking-fjord-v2.rorlobby viking-fjord-v2.rorlobby
+default.rorlobby default-v5.rorlobby
+bundled/cherry-sanctum-v3.rorlobby cherry-sanctum-v3.rorlobby
+bundled/chinese-garden-v3.rorlobby chinese-garden-v3.rorlobby
+bundled/cloudwhale-airport-v3.rorlobby cloudwhale-airport-v3.rorlobby
+bundled/end-islands-v3.rorlobby end-islands-v3.rorlobby
+bundled/giant-desk-v3.rorlobby giant-desk-v3.rorlobby
+bundled/viking-fjord-v3.rorlobby viking-fjord-v3.rorlobby

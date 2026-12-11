@@ -673,6 +673,9 @@ def treasure_tower(b):
         b.set(11, F, z, f"minecraft:vault[facing=east,ominous={ominous}]", f"{part}/宝库")
         b.bound(function, "block", (11, F, z), "minecraft:vault")
     b.set(11, F, 52, "minecraft:chiseled_stone_bricks", f"{part}/宝库")
+    # 寄存柜：在试炼宝库和石座之间，离两只宝库都不过 3 格
+    b.set(11, F, 51, "minecraft:ender_chest[facing=east]", f"{part}/寄存柜")
+    b.bound("locker", "block", (11, F, 51), "minecraft:ender_chest")
     b.set(11, F + 1, 52, LANTERN, f"{part}/宝库")
     for z in (49, 55):
         b.set(15, mid - 1, z, HANGING, f"{part}/灯笼")

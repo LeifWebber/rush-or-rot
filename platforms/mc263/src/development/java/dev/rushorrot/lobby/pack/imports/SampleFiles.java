@@ -309,7 +309,7 @@ public final class SampleFiles {
 
     /**
      * A 21×2×21 stone yard with everything a lobby needs to bind, local coordinates: two 3×3 wool patches for the
-     * assembly and the altar (the courtyard is a box over plain stone), a loose fence row, both vaults, lecterns and stone bricks to click, a sign for the status text.
+     * assembly and the altar (the courtyard is a box over plain stone), a loose fence row, both vaults with the locker between them, lecterns and stone bricks to click, a sign for the status text.
      */
     public static CompoundTag lobbyBuilding() {
         var states = new LinkedHashMap<Cell, String>();
@@ -320,6 +320,7 @@ public final class SampleFiles {
         for (int x = 6; x < 15; x++) states.put(new Cell(x, 1, 0), LOOSE_FENCE);
         states.put(new Cell(16, 1, 16), "minecraft:vault[ominous=false]");
         states.put(new Cell(18, 1, 16), "minecraft:vault[ominous=true]");
+        states.put(new Cell(17, 1, 16), "minecraft:ender_chest");
         for (int x : new int[]{6, 8}) states.put(new Cell(x, 1, 18), "minecraft:lectern");
         for (int x : new int[]{12, 14}) states.put(new Cell(x, 1, 18), "minecraft:stone_bricks");
         states.put(new Cell(10, 1, 20), SIGN);
@@ -349,6 +350,7 @@ public final class SampleFiles {
             markers.add(marker(click.getKey(), "click", new Cell(click.getValue(), 1, 18), ""));
         markers.add(marker("vault", "block", new Cell(16, 1, 16), ""));
         markers.add(marker("ominous_vault", "block", new Cell(18, 1, 16), ""));
+        markers.add(marker("locker", "block", new Cell(17, 1, 16), ""));
         markers.add(marker("status", "text", new Cell(10, 1, 20), ""));
         return "{\"format\": 1, \"origin\": " + cell(LOBBY_ORIGIN) + ", \"update_shapes\": true,\n"
                 + (environment == null ? "" : " \"environment\": " + environment + ",\n")

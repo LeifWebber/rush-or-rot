@@ -189,6 +189,19 @@ public final class Notices {
     }
 
     /**
+     * T1 shown after both {@link #hint} and {@link #hintNext} just given (a source that sorts after both), taking the bar
+     * for its own three seconds once they have faded.
+     */
+    public static void hintLast(ServerPlayer player, String markup) {
+        if (!online(player)) return;
+        var router = LobbyInteractions.get(player.level().getServer()).orElse(null);
+        if (router != null) {
+            router.hints(player).offerWhenUncovered("notice~~", LobbyHints.Priority.NOTICE, markup, 3 * HINT_MILLIS,
+                    () -> player.containerMenu != player.inventoryMenu);
+        } else player.connection.send(new ClientboundSetActionBarTextPacket(format(markup)));
+    }
+
+    /**
      * Takes back a T1 line the player has not seen through yet because a later answer superseded it (a refusal
      * followed by a successful retry under the same screen). A different line since then is left alone.
      */

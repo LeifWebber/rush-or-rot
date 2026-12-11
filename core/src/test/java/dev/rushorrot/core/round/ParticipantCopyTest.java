@@ -26,7 +26,7 @@ class ParticipantCopyTest {
     private static final MonsterWallet WALLET = new MonsterWallet(7, true,
             Map.of(ShopOffer.SWIFTNESS, 1), Map.of(ShopOffer.BONUS_CHEST, 2, ShopOffer.SWIFTNESS, 1),
             Map.of(ShopOffer.BABY_EGG, 1), List.of(), List.of(), 3,
-            Map.of(HUNTED_1, new MonsterWallet.DamageCredit(1, 2, 3)), "parked-body", CreeperTicket.PLAIN, 99, 21);
+            Map.of(HUNTED_1, new MonsterWallet.DamageCredit(1, 2, 3)), "parked-body", 2, CreeperTicket.PLAIN, 99, 21);
     private static final MonsterWallet OTHER_WALLET = new MonsterWallet(11, false,
             Map.of(), Map.of(ShopOffer.SWIFTNESS, 4), Map.of(), List.of(), List.of(), 0, Map.of());
     private static final HumanThreat THREAT = new HumanThreat(3, 2, 0, Set.of());

@@ -195,6 +195,7 @@ public final class PlayerFeedback {
             case MERCHANT -> "选好角色后右键女巫，用怪物币买出击增强";
             case VAULT -> "手持 " + Notices.key("试炼钥匙") + " 右键，开出一件一次性装备";
             case OMINOUS_VAULT -> "手持 " + Notices.key("不祥试炼钥匙") + " 右键，开出一件一次性装备";
+            case LOCKER -> Notices.key("寄存柜") + " · 右键存取宝库装备，存着的不随出击带走，阵亡也不丢";
             // Taught the same way whether the champion or the egg stands there.
             case PODIUM -> Notices.key("颁奖台") + " · 现任冠军的位置，右键冠军查看他夺冠那一轮的成绩";
             case ARCHIVE_SLOT -> Notices.key("档案区") + " · 默认是最快通关榜，右键模型查看他的生涯";

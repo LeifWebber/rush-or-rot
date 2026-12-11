@@ -38,11 +38,14 @@ import java.util.List;
 import java.util.OptionalInt;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.EnderChestBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
 import xyz.nucleoid.fantasy.RuntimeLevelHandle;
@@ -67,42 +70,31 @@ public final class DefaultLobbyEditGameTest {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     /**
-     * The second and third landing of each kind, beside the one the lobby had (arrivals land exactly on a landing and
-     * take them in turn, so three keep players arriving together apart): the central ones two blocks west and east of
-     * the plaza's centre, the courtyard's three blocks north and south of its own along the courtyard's west edge, the
-     * altar's two blocks west and east at the foot of its south steps. Each faces the way the old one does.
+     * The locker (design 寄存柜 6), which the pack predates: an ender chest on the free cell between the two vaults,
+     * on the stone-brick strip they stand on, within a block of each and facing west the way they do.
      */
-    static final List<Point> ADDED_CENTRAL = List.of(new Point(-1.5, 65, 0.5, 180), new Point(2.5, 65, 0.5, 180));
-    static final List<Point> ADDED_MONSTER = List.of(new Point(15.5, 65, -0.5, -90), new Point(15.5, 65, 5.5, -90));
-    static final List<Point> ADDED_ALTAR = List.of(new Point(19.5, 65, -10.5, 180), new Point(23.5, 65, -10.5, 180));
+    static final BlockPos LOCKER = new BlockPos(28, 65, 1);
+    static final float LOCKER_YAW = 90;
 
     /**
      * The change itself, in the draft's world: returns the plan the scan must then find. Replace this for the next
      * edit of the default lobby.
      */
     static LobbyPlan edit(ServerLevel level, LobbyPlan before) {
-        var added = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
-        added.put(LobbyFunction.LANDING_CENTRAL, ADDED_CENTRAL);
-        added.put(LobbyFunction.LANDING_MONSTER, ADDED_MONSTER);
-        added.put(LobbyFunction.LANDING_ALTAR, ADDED_ALTAR);
-        var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
-        points.putAll(before.points());
-        added.forEach((f, more) -> {
-            if (before.count(f) != 1) throw new IllegalStateException("默认大厅的【" + f.displayName() + "】已经不是 1 个了：这一步编辑已经做过");
-            for (var p : more) {
-                // Open floor only: the feet and head blocks are air, the block below is solid.
-                var feet = BlockPos.containing(p.x(), p.y(), p.z());
-                if (!level.getBlockState(feet).isAir() || !level.getBlockState(feet.above()).isAir() || level.getBlockState(feet.below()).isAir())
-                    throw new IllegalStateException(feet.toShortString() + " 站不了人：默认大厅的布局变了");
-                MarkerStands.spawn(level, MarkerSpec.simple(f, Binding.POINT), p.x(), p.y(), p.z(), p.yaw());
-            }
-            var all = new ArrayList<>(before.points(f));
-            all.addAll(more);
-            // The scan lists points by position (y, z, x).
-            all.sort(Comparator.comparingDouble(Point::y).thenComparingDouble(Point::z).thenComparingDouble(Point::x));
-            points.put(f, List.copyOf(all));
-        });
-        return new LobbyPlan(before.bounds(), before.triggers(), before.models(), points, before.zones(), before.altarLights(), before.texts(), before.seats());
+        if (before.count(LobbyFunction.LOCKER) != 0) throw new IllegalStateException("默认大厅已经有【寄存柜】了：这一步编辑已经做过");
+        if (!level.getBlockState(LOCKER.above()).isAir() || !level.getBlockState(LOCKER.below()).isCollisionShapeFullBlock(level, LOCKER.below()))
+            throw new IllegalStateException(LOCKER.toShortString() + " 放不了寄存柜：默认大厅的布局变了");
+        put(level, LOCKER, Blocks.ENDER_CHEST.defaultBlockState().setValue(EnderChestBlock.FACING, Direction.fromYRot(LOCKER_YAW)), Blocks.AIR);
+        MarkerStands.spawnOn(level, MarkerSpec.simple(LobbyFunction.LOCKER, Binding.BLOCK), LOCKER, LOCKER_YAW);
+        var locker = new Trigger(LobbyFunction.LOCKER, cell(LOCKER), MarkerScan.blockId(level.getBlockState(LOCKER)), anchor(LOCKER, LOCKER_YAW));
+        // The scan lists markers by position (y, z, x); a block marker sits right above its block, where its anchor is
+        // too, as every trigger of this pack does, so sorting by anchor puts the locker where the scan will find it.
+        var triggers = new ArrayList<>(before.triggers());
+        triggers.add(locker);
+        triggers.sort(Comparator.<Trigger>comparingDouble(t -> t.anchor().y()).thenComparingDouble(t -> t.anchor().z())
+                .thenComparingDouble(t -> t.anchor().x()));
+        return new LobbyPlan(before.bounds(), triggers, before.models(), before.points(), before.zones(), before.altarLights(), before.texts(), before.seats(),
+                before.archiveRanks());
     }
 
     /** Sets {@code state} where {@code expected} stands now; anything else means the layout moved under this edit. */

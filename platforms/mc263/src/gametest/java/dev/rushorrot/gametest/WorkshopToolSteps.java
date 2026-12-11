@@ -10,6 +10,8 @@ import dev.rushorrot.RushOrRotProperties;
 import dev.rushorrot.core.lobby.plan.Binding;
 import dev.rushorrot.core.lobby.plan.Box;
 import dev.rushorrot.core.lobby.plan.Cell;
+import dev.rushorrot.core.lobby.plan.FallbackSites;
+import dev.rushorrot.core.lobby.plan.LobbyPlanValidator;
 import dev.rushorrot.core.lobby.plan.LobbyPlan;
 import dev.rushorrot.core.lobby.plan.Model;
 import dev.rushorrot.core.lobby.plan.PackBiomes;
@@ -120,6 +122,7 @@ final class WorkshopToolSteps {
 
     static void run(GameTestHelper test, HumanEntryGameTest.Fixture f, GameTestSequence sequence) {
         var s = new State();
+        var farLocker = new java.util.concurrent.atomic.AtomicReference<BlockPos>();
         sequence.thenExecute(() -> {
                     s.before = WorkshopGameTest.Body.of(f.a.player);
                     s.oldLectern = LobbyPlanFixtures.block(f.server, LobbyFunction.RULES);
@@ -391,11 +394,41 @@ final class WorkshopToolSteps {
                     check(test, draft.borderCenterX() == CENTER && draft.borderCenterZ() == CENTER && draft.borderDiameter() == DIAMETER, "Range recorded: " + draft);
                     test.assertValueEqual(draft(f, "draft1").getWorldBorder().getSize(), (double) DIAMETER, "The world border follows");
                 })
+                // The default pack's own locker stands between its vaults (design 寄存柜 6). Taken away, with its marker,
+                // the draft lacks one; bound again beside the vaults, the camp can publish.
+                .thenWaitUntil(() -> f.await(settled(f, "draft1", LobbyPlanFixtures.block(f.server, LobbyFunction.VAULT)), "The vaults are loaded"))
+                .thenExecute(() -> {
+                    var level = draft(f, "draft1");
+                    var own = LobbyPlanFixtures.block(f.server, LobbyFunction.LOCKER);
+                    check(test, level.getBlockState(own).is(Blocks.ENDER_CHEST), "The draft has the default pack's locker at " + own);
+                    var bound = markers(level, new AABB(own).inflate(1)).stream().filter(m -> m.entityTags().contains("ror.fn.locker")).toList();
+                    check(test, bound.size() == 1, "…bound by one marker: " + bound);
+                    bound.forEach(Entity::discard);
+                    level.setBlockAndUpdate(own, Blocks.AIR.defaultBlockState());
+                })
+                // A locker bound too far from a vault is only a reminder (design 寄存柜 6): it never blocks publishing.
+                .thenExecute(() -> farLocker.set(placeLocker(test, f, draft(f, "draft1"), false)))
+                .thenWaitUntil(() -> f.await(workshop(f).checkNow("draft1").orElseThrow().stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER),
+                        "The far locker is reported: " + workshop(f).checkNow("draft1").orElseThrow()))
+                .thenExecute(() -> {
+                    var problems = workshop(f).checkNow("draft1").orElseThrow();
+                    check(test, problems.stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER && p.severity() == Severity.WARNING),
+                            "A far locker is a warning: " + problems);
+                    checkNot(test, problems.stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER && p.severity() == Severity.ERROR),
+                            "A far locker does not block publishing: " + problems);
+                    var level = draft(f, "draft1");
+                    var spot = farLocker.get();
+                    markers(level, new AABB(spot).inflate(1)).stream().filter(m -> m.entityTags().contains("ror.fn.locker")).forEach(net.minecraft.world.entity.Entity::discard);
+                    level.setBlockAndUpdate(spot, Blocks.AIR.defaultBlockState());
+                })
+                .thenExecute(() -> placeLocker(test, f, draft(f, "draft1"), true))
                 // The light check sees the whole camp once its chunks and entities are loaded around the builder.
                 .thenWaitUntil(() -> f.await(workshop(f).checkNow("draft1").orElseThrow().stream().noneMatch(p -> p.severity() == Severity.ERROR),
                         "The camp passes the light check: " + workshop(f).checkNow("draft1").orElseThrow()))
                 .thenExecute(() -> {
                     check(test, workshop(f).draft("draft1").orElseThrow().entry() != null, "The central landing becomes the entry");
+                    checkNot(test, workshop(f).checkNow("draft1").orElseThrow().stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER),
+                            "The locker beside the vaults is near enough to both");
                     // Publishing without any assembly zone fails and writes nothing (design 9).
                     for (var marker : markers(draft(f, "draft1"), new AABB(-64, -64, -64, 80, 320, 80))) {
                         if (!marker.entityTags().contains("ror.fn.assembly")) continue;
@@ -964,6 +997,41 @@ final class WorkshopToolSteps {
     }
 
     /** The chunks around {@code at} are loaded with their entities. */
+    /**
+     * A draft made from the default pack whose own locker was taken away cannot publish until one is bound again
+     * (design 寄存柜 6): an ender chest on the vaults' layer, on free floor within {@link LobbyPlanValidator#LOCKER_REACH} of both vaults and
+     * clear of every facility, with its block marker placed as the wand places it; or, not {@code near}, more than that
+     * from the first vault, for the distance reminder. The draft keeps the live camp's
+     * coordinates, so the live plan says where the vaults are.
+     */
+    private static BlockPos placeLocker(GameTestHelper test, HumanEntryGameTest.Fixture f, ServerLevel level, boolean near) {
+        var plan = LobbyPlanFixtures.plan(f.server);
+        var vaults = List.of(LobbyFunction.VAULT, LobbyFunction.OMINOUS_VAULT).stream().map(v -> plan.triggers(v).getFirst().block()).toList();
+        var taken = new java.util.HashSet<>(FallbackSites.occupied(plan));
+        int reach = (int) LobbyPlanValidator.LOCKER_REACH;
+        // Far: beyond reach of the first vault, yet close enough to stand on the camp's floor.
+        int search = near ? reach : reach + 4;
+        var first = vaults.getFirst();
+        BlockPos spot = null;
+        int best = Integer.MAX_VALUE;
+        for (int dx = -search; dx <= search; dx++)
+            for (int dz = -search; dz <= search; dz++) {
+                var c = first.offset(dx, 0, dz);
+                if (taken.contains(c) || taken.contains(c.offset(0, -1, 0))) continue;
+                if (near && vaults.stream().anyMatch(v -> sqr(v.x() - c.x()) + sqr(v.y() - c.y()) + sqr(v.z() - c.z()) > reach * reach)) continue;
+                if (!near && sqr(first.x() - c.x()) + sqr(first.y() - c.y()) + sqr(first.z() - c.z()) <= (reach + 1) * (reach + 1)) continue;
+                var pos = new BlockPos(c.x(), c.y(), c.z());
+                if (!level.getBlockState(pos).isAir() || !level.getBlockState(pos.above()).isAir()
+                        || !level.getBlockState(pos.below()).isCollisionShapeFullBlock(level, pos.below())) continue;
+                int d = dx * dx + dz * dz;
+                if (d < best) { best = d; spot = pos; }
+            }
+        check(test, spot != null, "Room for a locker " + (near ? "beside" : "away from") + " the vaults " + vaults);
+        level.setBlockAndUpdate(spot, Blocks.ENDER_CHEST.defaultBlockState());
+        MarkerStands.spawnOn(level, MarkerSpec.simple(LobbyFunction.LOCKER, Binding.BLOCK), spot, 0);
+        return spot;
+    }
+    private static int sqr(int v) { return v * v; }
     private static boolean settled(HumanEntryGameTest.Fixture f, String id, BlockPos at) {
         var level = draft(f, id);
         for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {

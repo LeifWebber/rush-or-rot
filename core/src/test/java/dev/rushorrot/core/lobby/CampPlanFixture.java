@@ -12,7 +12,8 @@ import java.util.*;
  * reader for the pack itself.
  */
 public final class CampPlanFixture {
-    static final String LECTERN = "minecraft:lectern", VAULT = "minecraft:vault", BUTTON = "minecraft:stone_button";
+    static final String LECTERN = "minecraft:lectern", VAULT = "minecraft:vault", BUTTON = "minecraft:stone_button",
+            ENDER_CHEST = "minecraft:ender_chest";
     static final int MIN_X = -32, MAX_X = 31, MIN_Z = -24, MAX_Z = 23;
     /** The 4 × 5 display slots, three blocks apart, facing north; anchor-relative x and z. */
     static final List<int[]> DISPLAY_SLOTS = java.util.stream.IntStream.range(0, 20)
@@ -29,6 +30,8 @@ public final class CampPlanFixture {
         triggers.add(at.trigger(LobbyFunction.PAGE_NEXT, 29, 8, 0, LECTERN));
         triggers.add(at.trigger(LobbyFunction.VAULT, 27, 1, 90, VAULT));
         triggers.add(at.trigger(LobbyFunction.OMINOUS_VAULT, 29, 1, 90, VAULT));
+        // Between the two vaults it serves, as in default.rorlobby since v5.
+        triggers.add(at.trigger(LobbyFunction.LOCKER, 28, 1, 90, ENDER_CHEST));
         triggers.add(at.trigger(LobbyFunction.ARCHIVE_INDEX, -19, 5, 0, LECTERN));
         triggers.add(at.trigger(LobbyFunction.ARCHIVE_PREV, -20, 8, 180, BUTTON));
         triggers.add(at.trigger(LobbyFunction.ARCHIVE_NEXT, -18, 8, 180, BUTTON));

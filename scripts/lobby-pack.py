@@ -319,7 +319,7 @@ SAMPLE_ORIGIN = (100, 0, 200)
 def sample_building():
     """A 21×2×21 stone yard, local cells: two wool patches for the assembly and the altar (the courtyard is a box over
     plain stone), a fence row that only joins up through
-    update_shapes, lecterns and stone bricks to click, both vaults and a sign for the status text."""
+    update_shapes, lecterns and stone bricks to click, both vaults with the locker between them and a sign for the status text."""
     blocks = {}
     for x in range(21):
         for z in range(21):
@@ -332,6 +332,7 @@ def sample_building():
         blocks[(x, 1, 0)] = 'minecraft:oak_fence'
     blocks[(16, 1, 16)] = 'minecraft:vault[ominous=false]'
     blocks[(18, 1, 16)] = 'minecraft:vault[ominous=true]'
+    blocks[(17, 1, 16)] = 'minecraft:ender_chest'
     for x in (6, 8):
         blocks[(x, 1, 18)] = 'minecraft:lectern'
     for x in (12, 14):
@@ -366,6 +367,7 @@ def sample_manifest():
     markers += [
         {'function': 'vault', 'as': 'block', 'at': at(16, 1, 16)},
         {'function': 'ominous_vault', 'as': 'block', 'at': at(18, 1, 16)},
+        {'function': 'locker', 'as': 'block', 'at': at(17, 1, 16)},
         {'function': 'status', 'as': 'text', 'at': at(10, 1, 20)},
     ]
     signs = [{'at': at(10, 1, 20), 'front': ['示例大厅', '状态牌'], 'back': []}]

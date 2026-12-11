@@ -70,7 +70,7 @@ public final class MonsterVaults {
         var r = access.committed().orElse(null);
         var p = r == null ? null : r.participants().get(player.getUUID());
         if (p == null || !MonsterCoins.enabled(r.rules()) || !access.eligible(player)) {
-            dev.rushorrot.notice.Notices.hint(player, "宝库只对庭院里待命的怪物开放"); fail(player, pos); return;
+            dev.rushorrot.notice.Notices.hint(player, "宝库只对营地里待命的怪物开放"); fail(player, pos); return;
         }
         if (LobbyRuntime.revivalFirst(player, r, p)) { fail(player, pos); return; }
         if (p.monsterRole() == MonsterRole.CREEPER || !p.wallet().roleChosen()) {
@@ -78,6 +78,13 @@ public final class MonsterVaults {
         }
         if (!CampKit.holdsKey(player, key)) {
             dev.rushorrot.notice.Notices.hint(player, "需要手持 " + dev.rushorrot.notice.Notices.key(key.title()) + " · 可向女巫购买"); fail(player, pos); return;
+        }
+        if (p.wallet().carriedGear() >= dev.rushorrot.core.round.MonsterWallet.MAX_CARRIED_GEAR) {
+            dev.rushorrot.notice.Notices.hint(player, carriedFull(p.wallet())); fail(player, pos); return;
+        }
+        // The piece waits in the backpack: there must be room for it once opened, the slot of a last key included.
+        if (CampKit.backpackRoom(player) == 0 && player.getMainHandItem().getCount() > 1) {
+            dev.rushorrot.notice.Notices.hint(player, "背包满了，先把装备存进" + dev.rushorrot.notice.Notices.key("寄存柜")); fail(player, pos); return;
         }
         if (openings.containsKey(p.id()) || access.busy(p.id()) || access.session().mutationPending()) {
             return; // The vault is already animating for this player.
@@ -164,7 +171,19 @@ public final class MonsterVaults {
             openings.remove(player.getUUID());
             CampKit.hold(player, false);
             CampKit.refresh(player);
+            suggestLocker(player);
         }
+    }
+
+    /** The new piece shares its slot with another that would ride along too: the locker beside the vault can keep one. */
+    private void suggestLocker(ServerPlayer player) {
+        var r = access.committed().orElse(null);
+        var p = r == null ? null : r.participants().get(player.getUUID());
+        if (p == null) return;
+        var gear = p.wallet().gear();
+        var drawn = gear.stream().max(Comparator.comparingInt(dev.rushorrot.core.round.MonsterWallet.GearPiece::serial)).orElse(null);
+        if (drawn != null && gear.stream().anyMatch(piece -> piece != drawn && piece.slot() == drawn.slot() && !piece.stored()))
+            dev.rushorrot.notice.Notices.hint(player, "同一部位已有装备 · 不带的可以存进旁边的" + dev.rushorrot.notice.Notices.key("寄存柜"));
     }
 
     /** Only this observer's client sees the state; the shared block stays inactive for everyone else. */
@@ -201,5 +220,17 @@ public final class MonsterVaults {
         var opening = vaults.openings.get(player.getUUID());
         if (opening != null && opening.player == player) vaults.openings.remove(player.getUUID());
         CampKit.hold(player, false);
+    }
+
+    /**
+     * Why no more vaults open: the carry limit counts the gear a parked body set out with too, which the locker cannot
+     * take, so that share is told apart and, when it alone fills the limit, the locker is not offered.
+     */
+    private static String carriedFull(dev.rushorrot.core.round.MonsterWallet wallet) {
+        String full = "随身装备满 " + dev.rushorrot.notice.Notices.key(dev.rushorrot.core.round.MonsterWallet.MAX_CARRIED_GEAR) + " 件了";
+        if (wallet.parkedGear() == 0) return full + "，先存一些进" + dev.rushorrot.notice.Notices.key("寄存柜");
+        if (wallet.campCarriedGear() == 0) return full + "，都带在暂存的出击身体里";
+        return full + "（暂存的出击身体里带着 " + dev.rushorrot.notice.Notices.key(wallet.parkedGear()) + " 件），先存一些进"
+                + dev.rushorrot.notice.Notices.key("寄存柜");
     }
 }

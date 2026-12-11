@@ -180,6 +180,9 @@ public record RulesConfig(
             (double) (dev.rushorrot.core.round.WitchRecord.MAX_BLESSING_MILLIS - dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS)
                     / dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS);
 
+    /** The most vault keys of one kind a sortie window may buy, and their default limit: one stack in the backpack. */
+    public static final int MAX_KEY_LIMIT = 64;
+
     /** Monster coin economy; an offer's price doubles per purchase within one sortie unless it is flat-priced. */
     private static final Map<String, Double> COIN_DEFAULTS = Map.ofEntries(
             // A dead human's starting fund, by the stars it died with (docs/plan/阵亡启动资金.md); five stars stay
@@ -231,9 +234,9 @@ public record RulesConfig(
             Map.entry("coin.price.epicPotionBox", 25.0), Map.entry("coin.limit.epicPotionBox", 1.0),
             Map.entry("coin.price.slownessArrows", 8.0), Map.entry("coin.limit.slownessArrows", 2.0),
             Map.entry("coin.price.poisonArrows", 10.0), Map.entry("coin.limit.poisonArrows", 2.0),
-            // Keys keep one price; the limit matches the camp's gear cap (MonsterWallet.MAX_GEAR), so coins bound them.
-            Map.entry("coin.price.trialKey", 3.0), Map.entry("coin.limit.trialKey", 16.0),
-            Map.entry("coin.price.ominousKey", 8.0), Map.entry("coin.limit.ominousKey", 16.0),
+            // Keys keep one price and may be bought up to MAX_KEY_LIMIT, a stack in the backpack, so coins bound them.
+            Map.entry("coin.price.trialKey", 3.0), Map.entry("coin.limit.trialKey", (double) MAX_KEY_LIMIT),
+            Map.entry("coin.price.ominousKey", 8.0), Map.entry("coin.limit.ominousKey", (double) MAX_KEY_LIMIT),
             // 32, then 64 for both the rare and the epic tier: the cap keeps the epic step off 128 (2026-12-11).
             Map.entry("coin.price.soulcatcherTier", 32.0), Map.entry("coin.limit.soulcatcherTier", 3.0),
             Map.entry("coin.cap.soulcatcherTier", 64.0),
@@ -389,7 +392,11 @@ public record RulesConfig(
             // withEconomyDefaults moves it; see FAILURE_DISPLAY_REVISION.
             Map.of(),
             // Revision 17 (2026-12-11): a slain monster drops an iron ingot per 6 levels of worth, not 7.
-            Map.of("worth.levelsPerIron", Map.entry(7.0, 6.0)));
+            Map.of("worth.levelsPerIron", Map.entry(7.0, 6.0)),
+            // Revision 18 (docs/plan/寄存柜.md 第 3 节): the camp keeps gear in the locker, no longer up to 16 pieces, so
+            // keys are bought up to a stack.
+            Map.of("coin.limit.trialKey", Map.entry(16.0, (double) MAX_KEY_LIMIT),
+                    "coin.limit.ominousKey", Map.entry(16.0, (double) MAX_KEY_LIMIT)));
     private static final int DEFAULTS_REVISION = 1 + RETUNED_DEFAULTS.size();
 
     /** How long the assembly circle counts down once someone is ready (2026-12-01: 30 seconds became 15). */
@@ -636,10 +643,9 @@ public record RulesConfig(
         if (key.startsWith("bounty.") && key.endsWith("Multiplier") && (value < 1 || value > 100)) {
             throw new IllegalArgumentException("悬赏倍率必须在 1 与 100 之间: " + key);
         }
-        // The doubling ladder caps how far a price may climb; flat-priced vault keys are bounded by the camp's gear instead.
+        // The doubling ladder caps how far a price may climb; flat-priced vault keys are bounded by a stack of keys instead.
         if (offerLimitedBy(key).filter(dev.rushorrot.core.round.ShopOffer::key).isPresent()) {
-            int gear = dev.rushorrot.core.round.MonsterWallet.MAX_GEAR;
-            if (value > gear) throw new IllegalArgumentException("钥匙限购不能超过营地装备上限 " + gear + ": " + key);
+            if (value > MAX_KEY_LIMIT) throw new IllegalArgumentException("钥匙限购不能超过 " + MAX_KEY_LIMIT + ": " + key);
         } else if (key.startsWith("coin.limit.") && value > 8) throw new IllegalArgumentException("单次出场购买上限不能超过 8: " + key);
         // Revival supplies delivered once per life: a second purchase would be paid for and never handed out.
         if (java.util.Set.of("coin.limit.bonusChest", "coin.limit.ironBucket", "coin.limit.ironPickaxe", "coin.limit.shield").contains(key)

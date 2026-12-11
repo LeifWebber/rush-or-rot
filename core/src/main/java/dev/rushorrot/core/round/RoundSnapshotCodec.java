@@ -16,7 +16,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 29;
+    static final int SCHEMA = 30;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -604,7 +604,7 @@ public final class RoundSnapshotCodec {
                 for (var role : piece.roles()) roles |= 1 << role.ordinal();
                 out.writeInt(roles); writeText(out, piece.item());
                 out.writeInt(piece.paid());
-                out.writeBoolean(piece.worn());
+                out.writeByte(gearStateCode(piece.state()));
             }
         }
         out.writeInt(wallet.sortieDamage().size());
@@ -617,13 +617,29 @@ public final class RoundSnapshotCodec {
         out.writeByte(ticketCode(wallet.creeperTicket()));
         out.writeLong(wallet.sortieInvestment());
         out.writeInt(wallet.netSpent());
+        out.writeInt(wallet.parkedGear());
+    }
+
+    /** A gear piece's stable stored state code, independent of the enum's declaration order. */
+    private static int gearStateCode(MonsterWallet.GearState state) {
+        return switch (state) { case WORN -> 0; case CARRIED -> 1; case STORED -> 2; };
+    }
+
+    private static MonsterWallet.GearState gearState(byte code) throws IOException {
+        return switch (code) {
+            case 0 -> MonsterWallet.GearState.WORN;
+            case 1 -> MonsterWallet.GearState.CARRIED;
+            case 2 -> MonsterWallet.GearState.STORED;
+            default -> throw new IOException("Invalid gear state");
+        };
     }
 
     /** Schemas 1–26 wore, of each armour slot, the piece with the newest serial; the piece is now marked worn. */
     private static java.util.List<MonsterWallet.GearPiece> wornNewest(java.util.List<MonsterWallet.GearPiece> pieces) {
         var newest = new java.util.EnumMap<MonsterWallet.GearSlot, Integer>(MonsterWallet.GearSlot.class);
         for (var piece : pieces) if (piece.slot() != MonsterWallet.GearSlot.MAINHAND) newest.merge(piece.slot(), piece.serial(), Math::max);
-        return pieces.stream().map(piece -> piece.withWorn(Integer.valueOf(piece.serial()).equals(newest.get(piece.slot())))).toList();
+        return pieces.stream().map(piece -> piece.withState(Integer.valueOf(piece.serial()).equals(newest.get(piece.slot()))
+                ? MonsterWallet.GearState.WORN : MonsterWallet.GearState.CARRIED)).toList();
     }
 
     private static MonsterWallet readWallet(DataInputStream in, int schema) throws IOException {
@@ -648,7 +664,7 @@ public final class RoundSnapshotCodec {
         var gear = new java.util.ArrayList<java.util.List<MonsterWallet.GearPiece>>();
         for (int list = 0; list < 2; list++) {
             int size = in.readInt();
-            if (size < 0 || size > MonsterWallet.MAX_GEAR) throw new IOException("Invalid gear count");
+            if (size < 0 || size > MonsterWallet.MAX_GEAR_RECORDS) throw new IOException("Invalid gear count");
             var pieces = new java.util.ArrayList<MonsterWallet.GearPiece>();
             for (int i = 0; i < size; i++) {
                 int pieceSerial = in.readInt();
@@ -659,8 +675,11 @@ public final class RoundSnapshotCodec {
                 String item = readText(in, MonsterWallet.MAX_GEAR_TEXT * 4);
                 // Keys' prices are first recorded on the gear they open in schema 19.
                 int paid = schema >= 19 ? in.readInt() : 0;
-                boolean worn = schema >= 27 && in.readBoolean();
-                pieces.add(new MonsterWallet.GearPiece(pieceSerial, slot, roles, item, paid, worn));
+                // Schemas 27–29 recorded only whether a piece was worn; 30 records its state, the locker's included.
+                var state = schema >= 30 ? gearState(in.readByte())
+                        : schema >= 27 && in.readBoolean() ? MonsterWallet.GearState.WORN : MonsterWallet.GearState.CARRIED;
+                if (state == MonsterWallet.GearState.WORN && !slot.armor()) throw new IOException("A worn weapon");
+                pieces.add(new MonsterWallet.GearPiece(pieceSerial, slot, roles, item, paid, state));
             }
             var wornSlots = java.util.EnumSet.noneOf(MonsterWallet.GearSlot.class);
             for (var piece : pieces) if (piece.worn() && !wornSlots.add(piece.slot())) throw new IOException("Two worn pieces in one slot");
@@ -701,8 +720,11 @@ public final class RoundSnapshotCodec {
         long investment = schema >= 19 ? in.readLong() : 0;
         // Net spending (the witch's totem trade) first appears in schema 22: older wallets start from nothing.
         int netSpent = schema >= 22 ? in.readInt() : 0;
+        // The vault gear a parked body set out with first appears in schema 30. An older parked body's gear cannot be
+        // told from its opaque encoding, so it counts as none: such a body may bring back more than the carry limit once.
+        int parkedGear = schema >= 30 ? in.readInt() : 0;
         return new MonsterWallet(coins, chosen, counts.get(0), counts.get(1), counts.get(2),
-                gear.get(0), gear.get(1), serial, damage, parked, ticket, investment, netSpent);
+                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, netSpent);
     }
 
     /** A creeper ticket's stable stored code, independent of the enum's declaration order. */

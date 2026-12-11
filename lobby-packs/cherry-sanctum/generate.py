@@ -1001,6 +1001,9 @@ def build_courtyard(b):
     b.set(92, y + 2, 58, "minecraft:lever[face=wall,facing=west,powered=false]", f"{vault_part}/机关灯柱")
     b.set(92, y + 3, 58, wall_sign("cherry", "west"), f"{vault_part}/铭牌")
     b.sign_text((92, y + 3, 58), ["【奉安秘宝殿】", "北：试炼宝库", "南：不祥宝库", "拉杆切换铜灯"])
+    # 寄存柜：在试炼宝库和机关灯柱之间，离两只宝库都不过 3 格，开出的装备就近存
+    b.set(93, y + 1, 57, "minecraft:ender_chest[facing=west]", f"{vault_part}/寄存柜")
+    b.bound("locker", "block", (93, y + 1, 57))
 
     # 6) 东南角：深山药婆茶屋（女巫商人，紧邻三妖祠与秘宝殿，转身即达）
     shop = f"{part}/药婆茶屋"
@@ -1183,7 +1186,7 @@ def verify(b):
     bx, by, bz = court["box"]
     court_fns = {
         "landing_monster", "role_zombie", "role_skeleton", "role_creeper",
-        "merchant", "display_slot", "page_prev", "page_next", "vault", "ominous_vault",
+        "merchant", "display_slot", "page_prev", "page_next", "vault", "ominous_vault", "locker",
     }
     for m in b.markers:
         if m["function"] in court_fns:

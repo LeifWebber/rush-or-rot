@@ -32,6 +32,7 @@ public final class LobbyPlanValidator {
         zones(plan, floorsReported, problems);
         courtyard(plan, problems);
         altar(plan, problems);
+        lockers(plan, problems);
         bounds(plan, maxHorizontalSize, problems);
         seatsOnly(plan, problems);
         seatsApart(plan, problems);
@@ -237,6 +238,35 @@ public final class LobbyPlanValidator {
             problems.add(Problem.warning(FAR_FROM_ALTAR, LANDING_ALTAR, c, "【" + LANDING_ALTAR.displayName() + "】（" + c.x() + " "
                     + c.y() + " " + c.z() + "）离【" + ALTAR_PAD.displayName() + "】太远，怪物去祭坛可能比较折腾"));
         }
+    }
+    /**
+     * How far, block centre to block centre, a vault may stand from the nearest locker: a monster that has just opened
+     * gear should see where to store it and reach it in a few steps (design 寄存柜 6).
+     */
+    public static final double LOCKER_REACH = 5.0;
+    private static final List<LobbyFunction> VAULTS = List.of(VAULT, OMINOUS_VAULT);
+
+    /**
+     * A vault no locker comes within {@link #LOCKER_REACH} of works, but leaves its gear a walk from storage: a reminder
+     * at each such vault. A plan without lockers is already missing them, so it gets none.
+     */
+    private static void lockers(LobbyPlan plan, List<Problem> problems) {
+        var lockers = blocks(plan, LOCKER);
+        if (lockers.isEmpty()) return;
+        for (var vault : VAULTS)
+            for (var c : blocks(plan, vault)) {
+                if (lockers.stream().anyMatch(l -> distanceSqr(l, c) <= LOCKER_REACH * LOCKER_REACH)) continue;
+                problems.add(Problem.warning(FAR_FROM_LOCKER, vault, c, LOCKER.displayName() + "距离" + vault.displayName() + "（"
+                        + c.x() + " " + c.y() + " " + c.z() + "）太远，玩家存东西可能不方便"));
+            }
+    }
+    /** The blocks {@code f} is bound to. */
+    private static List<Cell> blocks(LobbyPlan plan, LobbyFunction f) {
+        return plan.triggers(f).stream().map(Trigger::block).filter(Objects::nonNull).toList();
+    }
+    private static double distanceSqr(Cell a, Cell b) {
+        double dx = a.x() - b.x(), dy = a.y() - b.y(), dz = a.z() - b.z();
+        return dx * dx + dy * dy + dz * dz;
     }
     /** Whether a part of {@code zone} where a player stands is near {@code landing}, by {@link #ALTAR_REACH} and {@link #ALTAR_RISE}. */
     private static boolean nearAltar(Zone zone, Point landing) {

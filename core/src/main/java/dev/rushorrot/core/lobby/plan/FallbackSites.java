@@ -3,12 +3,15 @@ package dev.rushorrot.core.lobby.plan;
 import java.util.*;
 
 /**
- * Where stand-in facilities go (design 10.4): on the first central landing's layer, nearest first within radius
- * 2–8, on a cell whose own block and the one above are free and that rests on a full block, outside every zone,
- * inside the lobby's bounds and at least 2 blocks from every landing, facility and earlier stand-in.
+ * Where stand-in facilities go (design 10.4): on a cell whose own block and the one above are free and that rests on a
+ * full block, outside every zone, inside the lobby's bounds and at least 2 blocks from every landing, facility and
+ * earlier stand-in. Most go on the first central landing's layer, nearest first within radius 2–8; the locker goes
+ * beside the vaults instead ({@link #lockers}, design 寄存柜 6).
  */
 public final class FallbackSites {
     public static final int MIN_RADIUS = 2, MAX_RADIUS = 8;
+    /** How far from a vault a locker stand-in may still go when none of its {@link LobbyPlanValidator#LOCKER_REACH} has room. */
+    public static final int LOCKER_SEARCH = 16;
     /** Squared distance a stand-in keeps from everything else. */
     private static final int CLEARANCE_SQR = 4;
 
@@ -44,17 +47,81 @@ public final class FallbackSites {
         return taken;
     }
 
+    /**
+     * Every cell within {@code reach} of {@code target}, block centre to block centre, on its layer or one up or down,
+     * {@code target} itself left out; nearest first, ties on the target's layer first, then by z, then x.
+     */
+    public static List<Cell> around(Cell target, double reach) {
+        int r = (int) Math.floor(reach);
+        var cells = new ArrayList<Cell>();
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dz = -r; dz <= r; dz++)
+                for (int dx = -r; dx <= r; dx++) {
+                    int d = dx * dx + dy * dy + dz * dz;
+                    if (d > 0 && d <= reach * reach) cells.add(target.offset(dx, dy, dz));
+                }
+        cells.sort(Comparator.<Cell>comparingInt(c -> distanceSqr(c, target)).thenComparingInt(c -> Math.abs(c.y() - target.y()))
+                .thenComparingInt(Cell::z).thenComparingInt(Cell::x));
+        return List.copyOf(cells);
+    }
+
     /** The nearest acceptable cell, keeping clear of {@code taken} as well as of the plan's own facilities. */
     public static Optional<Cell> find(LobbyPlan plan, Point center, Collection<Cell> taken, Ground ground) {
+        return sites(plan, candidates(center), taken, ground, Set.of()).findFirst();
+    }
+
+    /** A locker stand-in and the yaw it faces: toward the vault it serves, or the central landing as a last resort. */
+    public record Locker(Cell cell, float yaw) {}
+
+    /**
+     * Where locker stand-ins go (design 寄存柜 6), on {@code plan} that already holds every other stand-in. Each trial
+     * and ominous vault, in that order, that no locker (the plan's own or one placed here) comes within
+     * {@link LobbyPlanValidator#LOCKER_REACH} of gets one within that reach: the acceptable cell that also serves the
+     * most vaults still without a locker, nearest first among equals, so vaults side by side share one. The courtyard,
+     * where vaults usually stand, is no obstacle. A vault with no room in reach gets the nearest acceptable cell within
+     * {@link #LOCKER_SEARCH} instead, which acceptance then reports as far; and when no vault found room at all, one
+     * locker goes beside {@code center} so there always is one. Empty only when even that finds no room.
+     */
+    public static List<Locker> lockers(LobbyPlan plan, Point center, Collection<Cell> taken, Ground ground) {
+        var vaults = new ArrayList<Cell>();
+        for (var f : List.of(LobbyFunction.VAULT, LobbyFunction.OMINOUS_VAULT)) vaults.addAll(blocks(plan, f));
+        var lockers = new ArrayList<>(blocks(plan, LobbyFunction.LOCKER));
+        var avoid = new ArrayList<>(taken);
+        var placed = new ArrayList<Locker>();
+        var welcome = Set.of(LobbyFunction.COURTYARD);
+        for (var vault : vaults) {
+            if (served(vault, lockers)) continue;
+            var uncovered = vaults.stream().filter(v -> !served(v, lockers)).toList();
+            Cell best = null;
+            int most = 0;
+            for (var cell : sites(plan, around(vault, LobbyPlanValidator.LOCKER_REACH), avoid, ground, welcome).toList()) {
+                int serves = (int) uncovered.stream().filter(v -> within(cell, v)).count();
+                if (serves > most) { best = cell; most = serves; }
+            }
+            if (best == null) best = sites(plan, around(vault, LOCKER_SEARCH), avoid, ground, welcome).findFirst().orElse(null);
+            if (best == null) continue;
+            lockers.add(best);
+            avoid.add(best);
+            placed.add(new Locker(best, facing(best, new Point(vault.x() + .5, vault.y(), vault.z() + .5, 0))));
+        }
+        if (lockers.isEmpty())
+            find(plan, center, avoid, ground).ifPresent(cell -> placed.add(new Locker(cell, facing(cell, center))));
+        return List.copyOf(placed);
+    }
+
+    /**
+     * The acceptable cells among {@code candidates}, in their order and tested lazily: inside the bounds with the block
+     * above, outside every zone but those {@code welcome}, clear of the plan's facilities and {@code taken}, free in the world.
+     */
+    private static java.util.stream.Stream<Cell> sites(LobbyPlan plan, List<Cell> candidates, Collection<Cell> taken, Ground ground,
+            Set<LobbyFunction> welcome) {
         var avoid = new ArrayList<>(occupied(plan));
         avoid.addAll(taken);
-        for (var cell : candidates(center)) {
-            if (!plan.bounds().contains(cell) || !plan.bounds().contains(cell.offset(0, 1, 0))) continue;
-            if (inAnyZone(plan, cell)) continue;
-            if (avoid.stream().anyMatch(o -> sqr(o.x() - cell.x()) + sqr(o.y() - cell.y()) + sqr(o.z() - cell.z()) < CLEARANCE_SQR)) continue;
-            if (ground.free(cell)) return Optional.of(cell);
-        }
-        return Optional.empty();
+        return candidates.stream()
+                .filter(cell -> plan.bounds().contains(cell) && plan.bounds().contains(cell.offset(0, 1, 0)))
+                .filter(cell -> !inAnyZone(plan, cell, welcome))
+                .filter(cell -> avoid.stream().noneMatch(o -> distanceSqr(o, cell) < CLEARANCE_SQR))
+                .filter(ground::free);
     }
 
     /** The yaw that looks from {@code from}'s centre toward {@code to}, in Minecraft's convention (0 = south, 90 = west). */
@@ -63,10 +130,20 @@ public final class FallbackSites {
         return (float) Math.toDegrees(Math.atan2(-dx, dz));
     }
 
-    private static boolean inAnyZone(LobbyPlan plan, Cell cell) {
-        for (var zones : plan.zones().values())
-            for (var zone : zones) if (zone.contains(cell.x() + .5, cell.y(), cell.z() + .5, false)) return true;
+    private static boolean inAnyZone(LobbyPlan plan, Cell cell, Set<LobbyFunction> welcome) {
+        for (var entry : plan.zones().entrySet()) {
+            if (welcome.contains(entry.getKey())) continue;
+            for (var zone : entry.getValue()) if (zone.contains(cell.x() + .5, cell.y(), cell.z() + .5, false)) return true;
+        }
         return false;
     }
+    /** The blocks {@code f} is bound to. */
+    private static List<Cell> blocks(LobbyPlan plan, LobbyFunction f) {
+        return plan.triggers(f).stream().map(Trigger::block).filter(Objects::nonNull).toList();
+    }
+    private static boolean served(Cell vault, List<Cell> lockers) { return lockers.stream().anyMatch(l -> within(l, vault)); }
+    /** Within {@link LobbyPlanValidator#LOCKER_REACH}, the way acceptance measures it. */
+    private static boolean within(Cell a, Cell b) { return distanceSqr(a, b) <= LobbyPlanValidator.LOCKER_REACH * LobbyPlanValidator.LOCKER_REACH; }
+    private static int distanceSqr(Cell a, Cell b) { return sqr(a.x() - b.x()) + sqr(a.y() - b.y()) + sqr(a.z() - b.z()); }
     private static int sqr(int v) { return v * v; }
 }

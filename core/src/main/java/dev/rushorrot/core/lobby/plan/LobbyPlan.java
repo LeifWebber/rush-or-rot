@@ -4,9 +4,9 @@ import java.util.*;
 
 /**
  * The runtime layout of an installed lobby, in absolute world coordinates. Immutable; every query is by
- * {@link LobbyFunction}. {@link LobbyFunction#ALTAR_LIGHT} lives only in {@code altarLights}; vault blocks are
- * {@code triggers} whose {@code blockId} is {@code minecraft:vault}. {@code seats} are kept by function like zones,
- * and a bed is never a seat of two functions at once. {@code archiveRanks} holds the archive stands an author gave a rank
+ * {@link LobbyFunction}. {@link LobbyFunction#ALTAR_LIGHT} lives only in {@code altarLights}; vault and locker
+ * blocks are {@code triggers} whose {@code blockId} is their block ({@link LobbyFunction#block()}). {@code seats} are
+ * kept by function like zones, and a bed is never a seat of two functions at once. {@code archiveRanks} holds the archive stands an author gave a rank
  * (design 4.6), each one of the {@link LobbyFunction#ARCHIVE_SLOT} points; two stands of one rank are the validator's
  * to refuse, not the constructor's, so a pack holding them still reads and is refused with a reason.
  */

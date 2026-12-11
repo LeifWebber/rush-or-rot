@@ -1,5 +1,6 @@
 package dev.rushorrot.core.lobby.workshop;
 
+import dev.rushorrot.core.lobby.plan.LobbyPlanValidator;
 import java.util.List;
 
 /**
@@ -24,7 +25,8 @@ public final class WorkshopManualText {
                         "玩家进营地会落在【中央落点】，走进【集结区】就算准备；变成怪物后去【怪物庭院】。\n\n"
                                 + "把【中央落点】放在营地中间，离集结区别太远，新来的人顺着路就能走过去。"),
                 new Page("怪物庭院",
-                        "选角展位、【女巫商人】、【追猎目标展位】、翻页、宝库和【庭院落点】都放在庭院里，挨得近一点，怪物要在它们之间来回跑。"),
+                        "选角展位、【女巫商人】、【追猎目标展位】、翻页、宝库和【庭院落点】都放在庭院里，挨得近一点，怪物要在它们之间来回跑。\n\n"
+                                + "【寄存柜】放在宝库旁 " + (int) LobbyPlanValidator.LOCKER_REACH + " 格内，开出的装备不想带，顺手就能存进去。"),
                 new Page("复生祭坛",
                         "祭坛别放得太偏，顺着主路逛一圈就能看见。\n\n"
                                 + "【祭坛落点】放在祭坛跟前：击杀拿到图腾的怪物会被召到这里，不用再从庭院走过去。\n\n"

@@ -79,7 +79,8 @@ public final class MonsterVaultGearGameTest {
     }
     private static void bare(ServerPlayer p) { p.getInventory().clearContent(); }
     private static GearPiece piece(ServerPlayer p, int serial, GearSlot slot, Item item, boolean worn) {
-        return new GearPiece(serial, slot, Set.of(MonsterRole.ZOMBIE), MonsterGacha.encode(p.level().registryAccess(), new ItemStack(item)), 0, worn);
+        return new GearPiece(serial, slot, Set.of(MonsterRole.ZOMBIE), MonsterGacha.encode(p.level().registryAccess(), new ItemStack(item)), 0,
+                worn ? MonsterWallet.GearState.WORN : MonsterWallet.GearState.CARRIED);
     }
     /** Parks the body as a sortie of {@code tier} and resumes it here, where a sortie outside a round reads tier 1. */
     private static void resume(ServerPlayer p, int tier, List<GearPiece> gear) {

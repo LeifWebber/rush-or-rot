@@ -1021,18 +1021,21 @@ public final class RoundEngine {
     }
 
     /**
-     * A camp monster put a piece of its vault armour on ({@code worn}) or took it off; as it is in the camp, so it is on
-     * the next sortie.
+     * A camp monster put a piece of its vault gear on, took it off, stored it in the locker or took it out (see
+     * {@link MonsterWallet.GearMove}); as it is in the camp, so it is on the next sortie. Only putting on depends on the
+     * role: any chosen monster may sort its gear.
      */
-    public RoundTransition proposeGearWorn(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
-            int expectedDeploymentSequence, int serial, boolean worn) {
+    public RoundTransition proposeGearMove(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
+            int expectedDeploymentSequence, int serial, MonsterWallet.GearMove move) {
+        Objects.requireNonNull(move);
         RoundSnapshot before = capture();
         Participant player = requireCampMonster(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence);
-        boolean wearable = player.wallet().gear().stream()
-                .anyMatch(piece -> piece.serial() == serial && piece.wearableBy(player.monsterRole()));
-        if (worn && !wearable) throw new IllegalStateException("当前角色穿不上这件装备。");
-        return monsterProposal(eventId, worn ? "GEAR_WORN" : "GEAR_TAKEN_OFF", before,
-                player.withWallet(player.wallet().wearGear(serial, worn)));
+        if (move == MonsterWallet.GearMove.WEAR) {
+            boolean wearable = player.wallet().gear().stream()
+                    .anyMatch(piece -> piece.serial() == serial && piece.wearableBy(player.monsterRole()));
+            if (!wearable) throw new IllegalStateException("当前角色穿不上这件装备。");
+        }
+        return monsterProposal(eventId, move.event(), before, player.withWallet(player.wallet().moveGear(serial, move)));
     }
 
     private static Participant requireCampMonster(RoundSnapshot before, UUID roundId, UUID playerId,

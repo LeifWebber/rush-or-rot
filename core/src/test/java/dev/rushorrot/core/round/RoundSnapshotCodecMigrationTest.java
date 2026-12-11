@@ -196,9 +196,10 @@ class RoundSnapshotCodecMigrationTest {
 
     @Test void schemaEighteenReadsNoInvestmentAndNineteenKeepsIt() {
         // Before schema 27 a slot's only piece is the one worn.
-        var piece = new MonsterWallet.GearPiece(0, MonsterWallet.GearSlot.HEAD, java.util.Set.of(MonsterRole.ZOMBIE), "helmet", 3, true);
+        var piece = new MonsterWallet.GearPiece(0, MonsterWallet.GearSlot.HEAD, java.util.Set.of(MonsterRole.ZOMBIE), "helmet", 3,
+                MonsterWallet.GearState.WORN);
         var wallet = new MonsterWallet(15, true, Map.of(), Map.of(), Map.of(), List.of(piece), List.of(), 1, Map.of(),
-                "parked-body", CreeperTicket.NONE, 12_345, 0);
+                "parked-body", 0, CreeperTicket.NONE, 12_345, 0);
         byte[] v19 = encodeV22(withTotems(Map.of(), wallet));
         assertEquals(22, ByteBuffer.wrap(v19).getInt(4));
         var decoded = RoundSnapshotCodec.decode(v19).participants().get(VICTIM).wallet();
@@ -210,14 +211,15 @@ class RoundSnapshotCodecMigrationTest {
         assertEquals(0, migrated.sortieInvestment());
         assertEquals(0, migrated.gear().getFirst().paid());
         assertEquals(new MonsterWallet(15, true, Map.of(), Map.of(), Map.of(),
-                List.of(new MonsterWallet.GearPiece(0, MonsterWallet.GearSlot.HEAD, java.util.Set.of(MonsterRole.ZOMBIE), "helmet", 0, true)),
+                List.of(new MonsterWallet.GearPiece(0, MonsterWallet.GearSlot.HEAD, java.util.Set.of(MonsterRole.ZOMBIE), "helmet", 0,
+                        MonsterWallet.GearState.WORN)),
                 List.of(), 1, Map.of(), "parked-body"), migrated);
     }
 
     @Test void schemaTwentyStoresEveryCreeperTicketGrade() {
         for (var ticket : CreeperTicket.values()) {
             var wallet = new MonsterWallet(15, true, Map.of(), Map.of(), Map.of(), List.of(), List.of(), 0, Map.of(),
-                    "parked-body", ticket, 5_000, 0);
+                    "parked-body", 0, ticket, 5_000, 0);
             var snapshot = withTotems(Map.of(), wallet);
             byte[] bytes = encodeV22(snapshot);
             assertEquals(22, ByteBuffer.wrap(bytes).getInt(4));
@@ -248,7 +250,7 @@ class RoundSnapshotCodecMigrationTest {
     private static MonsterWallet unspent(MonsterWallet wallet) {
         return new MonsterWallet(wallet.coins(), wallet.roleChosen(), wallet.bought(), wallet.order(), wallet.active(),
                 wallet.gear(), wallet.activeGear(), wallet.nextGearSerial(), wallet.sortieDamage(), wallet.parked(),
-                wallet.creeperTicket(), wallet.sortieInvestment(), 0);
+                wallet.parkedGear(), wallet.creeperTicket(), wallet.sortieInvestment(), 0);
     }
 
     @Test void schemaTwentyOneAndEarlierReadNoNetSpendingNoStockAndDropEveryUnplacedTotem() {
@@ -365,7 +367,20 @@ class RoundSnapshotCodecMigrationTest {
      * strongholds found where {@code entered} participants entered play. A schema bump adds its step here only.
      */
     static byte[] currentAsV22(byte[] current, int entered) {
-        return asSchemaTwentyTwo(asSchemaTwentyThree(asSchemaTwentyFour(asSchemaTwentyFive(asSchemaTwentySix(asSchemaTwentySeven(asSchemaTwentyEight(current)))))), entered);
+        return asSchemaTwentyTwo(asSchemaTwentyThree(asSchemaTwentyFour(asSchemaTwentyFive(asSchemaTwentySix(asSchemaTwentySeven(asSchemaTwentyEight(
+                asSchemaTwentyNine(current))))))), entered);
+    }
+
+    /**
+     * {@code v30} with a worn flag in place of each gear piece's state and without the count of gear a parked body set
+     * out with after each wallet; only for wallets with nothing in the locker.
+     */
+    static byte[] asSchemaTwentyNine(byte[] v30) {
+        return rewriteGear(v30, 29, (in, out) -> {
+            byte state = in.get();
+            assertNotEquals(MonsterWallet.GearState.STORED.ordinal(), (int) state, "Schema 29 has no locker");
+            out.write(state == MonsterWallet.GearState.WORN.ordinal() ? 1 : 0);
+        });
     }
 
     /** The v28 stronghold count, written after the v26 bounty locks and before the v21 heads. */
@@ -414,7 +429,7 @@ class RoundSnapshotCodecMigrationTest {
         var forgotten = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(KILLER, guide.withWitch(WitchRecord.NONE.withGuideSeen()), VICTIM, bare.withWitch(WitchRecord.NONE)),
                 false, false, null);
-        byte[] v28 = asSchemaTwentyEight(RoundSnapshotCodec.encode(forgotten));
+        byte[] v28 = asSchemaTwentyEight(asSchemaTwentyNine(RoundSnapshotCodec.encode(forgotten)));
         assertEquals(28, ByteBuffer.wrap(v28).getInt(4));
         assertEquals(forgotten, RoundSnapshotCodec.decode(v28));
 
@@ -430,7 +445,19 @@ class RoundSnapshotCodecMigrationTest {
 
     /** {@code v27} without the worn flag after each gear piece's key price. */
     static byte[] asSchemaTwentySix(byte[] v27) {
-        var in = ByteBuffer.wrap(v27);
+        return rewriteGear(v27, 26, (in, out) -> in.get());
+    }
+
+    /** What follows a gear piece's key price, read from {@code in} and rewritten to {@code out}. */
+    private interface GearTail { void rewrite(ByteBuffer in, ByteArrayOutputStream out); }
+
+    /**
+     * {@code from}, labelled {@code schema}, with each gear piece's tail after its key price rewritten. From schema 29
+     * down, each wallet's trailing count of the gear its parked body set out with is dropped.
+     */
+    private static byte[] rewriteGear(byte[] from, int schema, GearTail tail) {
+        var in = ByteBuffer.wrap(from);
+        boolean parkedGearIn = in.getInt(4) >= 30;
         var out = new ByteArrayOutputStream();
         copy(in, out, 4 + 4 + 16 + 8 + 8 + 8);
         for (int i = 0; i < 3; i++) copyText(in, out); // Rules, phase, pause reason.
@@ -445,16 +472,19 @@ class RoundSnapshotCodecMigrationTest {
             for (int map = 0; map < 3; map++) for (int n = copyInt(in, out); n > 0; n--) { copyText(in, out); copy(in, out, 4); }
             for (int list = 0; list < 2; list++) for (int n = copyInt(in, out); n > 0; n--) {
                 copy(in, out, 4); copyText(in, out); copy(in, out, 4); copyText(in, out); copy(in, out, 4);
-                in.get(); // Worn.
+                tail.rewrite(in, out);
             }
             for (int n = copyInt(in, out); n > 0; n--) copy(in, out, 16 + 8 + 8 + 4);
             copyText(in, out);
-            copy(in, out, 1 + 8 + 4 + 8);
+            copy(in, out, 1 + 8 + 4);
+            if (parkedGearIn && schema >= 30) copy(in, out, 4);
+            else if (parkedGearIn) in.getInt(); // The gear the parked body set out with.
+            copy(in, out, 8);
         }
         copy(in, out, in.remaining());
-        byte[] v26 = out.toByteArray();
-        ByteBuffer.wrap(v26).putInt(4, 26);
-        return v26;
+        byte[] older = out.toByteArray();
+        ByteBuffer.wrap(older).putInt(4, schema);
+        return older;
     }
 
     @Test void schemaTwentySixWearsTheNewestArmourOfEachSlot() {
@@ -464,16 +494,78 @@ class RoundSnapshotCodecMigrationTest {
                 new MonsterWallet.GearPiece(2, MonsterWallet.GearSlot.HEAD, zombie, "gold", 3),
                 new MonsterWallet.GearPiece(1, MonsterWallet.GearSlot.MAINHAND, zombie, "sword", 3)),
                 List.of(new MonsterWallet.GearPiece(3, MonsterWallet.GearSlot.CHEST, zombie, "chain", 3)), 4, Map.of(),
-                "parked-body", CreeperTicket.NONE, 0, 0);
+                "parked-body", 0, CreeperTicket.NONE, 0, 0);
         var snapshot = withTotems(Map.of(), wallet);
         assertEquals(snapshot, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(snapshot)), "an unworn kit stays unworn");
-        byte[] v26 = asSchemaTwentySix(asSchemaTwentySeven(asSchemaTwentyEight(RoundSnapshotCodec.encode(snapshot))));
+        byte[] v26 = asSchemaTwentySix(asSchemaTwentySeven(asSchemaTwentyEight(asSchemaTwentyNine(RoundSnapshotCodec.encode(snapshot)))));
         assertEquals(26, ByteBuffer.wrap(v26).getInt(4));
         var migrated = RoundSnapshotCodec.decode(v26).participants().get(VICTIM).wallet();
         assertEquals(List.of(false, true, false), migrated.gear().stream().map(MonsterWallet.GearPiece::worn).toList());
         assertTrue(migrated.activeGear().getFirst().worn(), "a deployed kit keeps wearing what it wore");
         var worn = withTotems(Map.of(), migrated);
         assertEquals(worn, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(worn)));
+    }
+
+    private static MonsterWallet.GearPiece piece(int serial, MonsterWallet.GearSlot slot, MonsterWallet.GearState state) {
+        return new MonsterWallet.GearPiece(serial, slot, java.util.Set.of(MonsterRole.ZOMBIE), "item" + serial, 3, state);
+    }
+
+    @Test void schemasTwentySevenToTwentyNineReadTheirWornFlagAsWornOrCarried() {
+        var worn = MonsterWallet.GearState.WORN; var carried = MonsterWallet.GearState.CARRIED;
+        var wallet = new MonsterWallet(15, true, Map.of(), Map.of(), Map.of(), List.of(
+                piece(0, MonsterWallet.GearSlot.HEAD, carried), piece(1, MonsterWallet.GearSlot.HEAD, worn),
+                piece(2, MonsterWallet.GearSlot.MAINHAND, carried), piece(3, MonsterWallet.GearSlot.FEET, carried)),
+                List.of(piece(4, MonsterWallet.GearSlot.CHEST, worn), piece(5, MonsterWallet.GearSlot.LEGS, carried)), 6, Map.of());
+        var snapshot = withTotems(Map.of(), wallet);
+        byte[] v29 = asSchemaTwentyNine(RoundSnapshotCodec.encode(snapshot));
+        assertEquals(29, ByteBuffer.wrap(v29).getInt(4));
+        assertEquals(snapshot, RoundSnapshotCodec.decode(v29), "the older feet stay off, as schema 29 recorded them");
+        byte[] v27 = asSchemaTwentySeven(asSchemaTwentyEight(v29));
+        assertEquals(27, ByteBuffer.wrap(v27).getInt(4));
+        assertEquals(snapshot, RoundSnapshotCodec.decode(v27), "schema 27 recorded the same flag");
+    }
+
+    @Test void schemaThirtyKeepsTheLockerAndRejectsAnUnknownOrImpossibleState() {
+        var wallet = new MonsterWallet(15, true, Map.of(), Map.of(), Map.of(), List.of(
+                piece(0, MonsterWallet.GearSlot.HEAD, MonsterWallet.GearState.STORED),
+                piece(1, MonsterWallet.GearSlot.HEAD, MonsterWallet.GearState.WORN),
+                piece(2, MonsterWallet.GearSlot.MAINHAND, MonsterWallet.GearState.STORED)), List.of(), 3, Map.of());
+        var snapshot = withTotems(Map.of(), wallet);
+        byte[] v30 = RoundSnapshotCodec.encode(snapshot);
+        assertEquals(30, ByteBuffer.wrap(v30).getInt(4));
+        assertEquals(snapshot, RoundSnapshotCodec.decode(v30));
+        for (byte bad : new byte[] {3, -1}) {
+            var error = assertThrows(IllegalArgumentException.class,
+                    () -> RoundSnapshotCodec.decode(rewriteGear(v30, 30, (in, out) -> { in.get(); out.write(bad); })));
+            assertInstanceOf(java.io.IOException.class, error.getCause(), "a decoding error, not a stray exception");
+        }
+        // The weapon (the last piece) recorded as worn.
+        var count = new int[1];
+        var error = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(rewriteGear(v30, 30, (in, out) -> {
+            byte state = in.get();
+            out.write(++count[0] == 3 ? MonsterWallet.GearState.WORN.ordinal() : state);
+        })));
+        assertInstanceOf(java.io.IOException.class, error.getCause());
+    }
+
+    @Test void schemaThirtyKeepsTheGearAParkedBodySetOutWithAndOlderSchemasReadNone() {
+        var wallet = new MonsterWallet(15, true, Map.of(), Map.of(), Map.of(), List.of(
+                piece(0, MonsterWallet.GearSlot.HEAD, MonsterWallet.GearState.WORN)), List.of(), 9, Map.of(),
+                "parked-body", 7, CreeperTicket.NONE, 0, 0);
+        var snapshot = withTotems(Map.of(), wallet);
+        byte[] v30 = RoundSnapshotCodec.encode(snapshot);
+        assertEquals(snapshot, RoundSnapshotCodec.decode(v30));
+        assertEquals(7, RoundSnapshotCodec.decode(v30).participants().get(VICTIM).wallet().parkedGear());
+
+        byte[] v29 = asSchemaTwentyNine(v30);
+        assertEquals(29, ByteBuffer.wrap(v29).getInt(4));
+        var migrated = RoundSnapshotCodec.decode(v29).participants().get(VICTIM).wallet();
+        assertEquals("parked-body", migrated.parked());
+        assertEquals(0, migrated.parkedGear(), "an older parked body's gear is unknown and counts as none");
+        var expected = withTotems(Map.of(), new MonsterWallet(15, true, Map.of(), Map.of(), Map.of(), wallet.gear(), List.of(),
+                9, Map.of(), "parked-body"));
+        assertEquals(expected, RoundSnapshotCodec.decode(v29));
+        assertEquals(expected, RoundSnapshotCodec.decode(asSchemaTwentySeven(asSchemaTwentyEight(v29))));
     }
 
     /** The v26 bounty lock count, written after the v25 human kill scores and before the v21 heads. */
@@ -757,7 +849,7 @@ class RoundSnapshotCodecMigrationTest {
         var plain = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false);
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(KILLER, plain), false, false, null);
-        byte[] v27 = asSchemaTwentySeven(asSchemaTwentyEight(RoundSnapshotCodec.encode(snapshot)));
+        byte[] v27 = asSchemaTwentySeven(asSchemaTwentyEight(asSchemaTwentyNine(RoundSnapshotCodec.encode(snapshot))));
         assertEquals(27, ByteBuffer.wrap(v27).getInt(4));
         var decoded = RoundSnapshotCodec.decode(v27);
         assertEquals(snapshot, decoded);

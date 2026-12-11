@@ -29,6 +29,7 @@
     {"function": "page_next", "as": "click", "at": [52, 19, 33]},
     {"function": "vault", "as": "block", "at": [11, 19, 50]},
     {"function": "ominous_vault", "as": "block", "at": [11, 19, 54]},
+    {"function": "locker", "as": "block", "at": [11, 19, 51]},
     {"function": "merchant", "as": "model", "at": [84, 20, 52], "yaw": 90},
     {"function": "landing_monster", "as": "point", "at": [47, 19, 69], "yaw": 180},
     {"function": "landing_monster", "as": "point", "at": [49, 19, 69], "yaw": 180},

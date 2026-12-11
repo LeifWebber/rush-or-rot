@@ -524,6 +524,10 @@ def hall(b):
         b.bound(function, "block", (x, DAIS_Y + 1, 26), "minecraft:vault")
         for dx in (-1, 1):
             b.set(x + dx, DAIS_Y + 1, 26, "minecraft:lantern[hanging=false]", "庭院/宝库")
+    # 寄存柜：两只宝库相隔 8 格，中间是通往北门的过道，所以各在外侧灯笼旁靠墙放一个
+    for x in (40, 52):
+        b.set(x, DAIS_Y + 1, 26, "minecraft:ender_chest[facing=south]", "庭院/寄存柜")
+        b.bound("locker", "block", (x, DAIS_Y + 1, 26), "minecraft:ender_chest")
     for x in (44, 48):
         b.set(x, DAIS_Y + 3, 26, f"minecraft:{'red' if x == 44 else 'black'}_wall_banner[facing=south]", "庭院/宝库")
 
