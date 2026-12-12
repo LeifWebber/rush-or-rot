@@ -216,7 +216,7 @@ public final class AdminCommands {
         return AdminFaults.of(session, worldFailure.apply(server), dev.rushorrot.storage.RecoveryRuntime.busy(server));
     }
 
-    private int panelOrStatus(CommandSourceStack source) {
+    int panelOrStatus(CommandSourceStack source) {
         var player = source.getPlayer();
         if (player != null && AdminPanel.open(player)) return 1;
         return inspect(source, false);

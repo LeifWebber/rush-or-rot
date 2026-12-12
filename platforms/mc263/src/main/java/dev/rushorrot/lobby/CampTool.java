@@ -27,7 +27,8 @@ import net.minecraft.world.item.component.CustomData;
 public final class CampTool {
     /** Every camp tool, each in its own hotbar slot. */
     public static final List<CampTool> ALL = List.of(
-            dev.rushorrot.lobby.workshop.WorkshopTable.TABLE);
+            dev.rushorrot.lobby.workshop.WorkshopTable.TABLE,
+            dev.rushorrot.admin.AdminConsole.CONSOLE);
 
     private final String key;
     private final Item item;

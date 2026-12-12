@@ -56,6 +56,11 @@ public final class AdminPanel {
         return true;
     }
 
+    /** {@code /ror admin} as the player typed it: the panel, or the status in chat when the panel cannot serve them. */
+    public static void openOrStatus(ServerPlayer player) {
+        if (commands != null) commands.panelOrStatus(player.createCommandSourceStack());
+    }
+
     // ---- Pages ----------------------------------------------------------------------------------------------------
 
     private static void main(ServerPlayer player) {

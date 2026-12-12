@@ -10,6 +10,7 @@ import dev.rushorrot.lobby.ButtonMenu;
 import dev.rushorrot.lobby.workshop.Draft;
 import dev.rushorrot.lobby.workshop.Toolkit;
 import dev.rushorrot.lobby.workshop.Workshop;
+import dev.rushorrot.admin.AdminConsole;
 import dev.rushorrot.lobby.workshop.WorkshopTable;
 import dev.rushorrot.player.PlayerProfiles;
 import dev.rushorrot.round.RoundRuntime;
@@ -74,10 +75,29 @@ public final class WorkshopGameTest {
                 .thenIdle(3)
                 .thenExecute(() -> {
                     test.assertValueEqual(tables(f.a.player), 0, "A 2-level operator alone is no builder and carries no workshop table");
+                    test.assertValueEqual(consoles(f.a.player), 0, "…nor the admin panel, which only a 3-level operator can use");
                     packet(f.a.player, "ror lobby");
+                    op(f, f.b, PermissionLevel.ADMINS);
                 })
                 .thenIdle(2)
                 .thenExecute(() -> {
+                    test.assertValueEqual(consoles(f.b.player), 1, "A 3-level operator in camp is handed the admin panel");
+                    test.assertTrue(AdminConsole.CONSOLE.is(f.b.player.getInventory().getItem(AdminConsole.CONSOLE.slot())), "…in its own hotbar slot");
+                    test.assertValueEqual(tables(f.b.player), 0, "…and no workshop table: running the match is no builder role");
+                    f.b.player.getInventory().setSelectedSlot(AdminConsole.CONSOLE.slot());
+                    f.b.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    test.assertTrue(InfoDialogs.page(f.b).contains("立即开局"), "Right-clicking the admin panel opens /ror admin: " + InfoDialogs.page(f.b));
+                    test.assertValueEqual(consoles(f.b.player), 1, "…and the panel item stays");
+                    InfoDialogs.press(test, f.b, "关闭", java.util.Map.of());
+                    f.server.getPlayerList().deop(new NameAndId(f.b.profile));
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    test.assertTrue(InfoDialogs.showing(f.b).isEmpty(), "Closing the panel closes it");
+                    test.assertValueEqual(consoles(f.b.player), 0, "A deopped player loses the admin panel");
                     test.assertFalse(ButtonMenu.isMenu(f.a.player), "A 2-level operator alone cannot open the workshop");
                     test.assertTrue(workshop(f).drafts().isEmpty(), "…nor start the first draft");
                     grant(f, f.a, WorkshopRoster.Role.BUILDER);
@@ -492,6 +512,13 @@ public final class WorkshopGameTest {
                 && Toolkit.kind(inventory.getItem(Toolkit.CHECKLIST_SLOT)).orElse("").equals("checklist")
                 && Toolkit.kind(inventory.getItem(Toolkit.PUBLISH_SLOT)).orElse("").equals("publish")
                 && Toolkit.kind(inventory.getItem(Toolkit.TOOLBOX_SLOT)).orElse("").equals("toolbox");
+    }
+    /** Admin panels on the body, the cursor included. */
+    static int consoles(ServerPlayer player) {
+        int n = AdminConsole.CONSOLE.is(player.containerMenu.getCarried()) ? 1 : 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++)
+            if (AdminConsole.CONSOLE.is(player.getInventory().getItem(i))) n += player.getInventory().getItem(i).getCount();
+        return n;
     }
     /** Workshop tables on the body, the cursor included. */
     static int tables(ServerPlayer player) {
