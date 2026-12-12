@@ -993,7 +993,9 @@ public final class MonsterRoles {
         role.disconnectedInventory = null;
     }
     public static void stop(MinecraftServer server) {
-        for (ServerPlayer player : List.copyOf(server.getPlayerList().getPlayers())) clear(player);
+        // A server that failed during startup (e.g. its port was taken) stops before it ever had a player list.
+        var players = server.getPlayerList();
+        if (players != null) for (ServerPlayer player : List.copyOf(players.getPlayers())) clear(player);
         for (var role : List.copyOf(ROLES.values())) if (role.disconnectedSource != null) clear(role.disconnectedSource);
         ROLES.clear(); MonsterBow.reset();
     }
