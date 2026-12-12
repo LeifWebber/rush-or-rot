@@ -1,5 +1,6 @@
 package dev.rushorrot.persistence;
 
+import dev.rushorrot.core.combat.CombatEvent;
 import dev.rushorrot.core.combat.CombatEventCodec;
 import dev.rushorrot.core.round.DragonDeathArbiter;
 import dev.rushorrot.core.round.RoundPhase;
@@ -131,27 +132,64 @@ public final class SqliteRoundStore implements AutoCloseable {
 
     public synchronized CommitResult commit(SnapshotWrite write) throws SQLException {
         Objects.requireNonNull(write, "write");
+        RoundSnapshot after = decodeWrite(write);
         checkOpenPath();
         var digest = WriteDigest.snapshot(write);
-        return transaction(() -> commitInternal(write, digest));
+        return transaction(() -> commitInternal(write, after, digest));
     }
 
-    private CommitResult commitInternal(SnapshotWrite write, byte[] digest) throws SQLException {
+    /** {@code after} is {@code write}'s payload, decoded once by {@link #decodeWrite} and reused by every check and the index. */
+    private CommitResult commitInternal(SnapshotWrite write, RoundSnapshot after, byte[] digest) throws SQLException {
         if (duplicate(write.eventId(), digest)) return CommitResult.DUPLICATE;
         var current = loadInternal(write.roundId());
         if (current.map(SnapshotData::version).orElse(-1L) != write.expectedVersion()) return CommitResult.STALE;
-        if (current.isPresent()) preserveRoundIdentity(write, current.orElseThrow());
-        var terminal = terminalInternal(write.roundId());
-        if (terminal.isPresent()) preserveTerminal(write, terminal.orElseThrow());
-        else if (current.isPresent()) preserveSettledResult(write, current.orElseThrow());
+        requireTags(write, after);
+        // A round with no snapshot yet has no terminal (round_terminals references round_snapshots) and nothing to preserve.
+        if (current.isPresent()) {
+            RoundSnapshot before = storedSnapshot(current.orElseThrow().payload());
+            var terminal = storedTerminal(write.roundId());
+            preserveRoundIdentity(after, before);
+            if (terminal.isPresent()) preserveTerminal(after, terminal.orElseThrow().settling());
+            // A round settled without a terminal record (a failed or aborted round, which has no first-dragon evidence)
+            // keeps its result and stopped time just as a terminal round does; no terminal record is invented for it.
+            else if (before.result() != null) preserveTerminal(after, before);
+        }
         insertSnapshot(write, digest);
-        records.index(write, null);
+        records.index(write, after, null);
         return CommitResult.APPLIED;
+    }
+
+    /**
+     * The snapshot {@code write} carries, decoded before any transaction begins. The store keeps only snapshots this build
+     * can read back, so one it cannot decode is refused here, leaving no row, rather than surfacing at the next recovery.
+     */
+    private static RoundSnapshot decodeWrite(SnapshotWrite write) {
+        try { return RoundSnapshotCodec.decode(write.payload()); }
+        catch (IllegalArgumentException undecodable) {
+            throw new IllegalArgumentException("快照负载无法被当前版本解码，拒绝写入：" + undecodable.getMessage(), undecodable);
+        }
+    }
+
+    private static void requireTags(SnapshotWrite write, RoundSnapshot after) {
+        if (!after.roundId().equals(write.roundId()) || after.version() != write.newVersion()) {
+            throw new IllegalArgumentException("Snapshot payload does not match its round/version tags");
+        }
+    }
+
+    /**
+     * A snapshot already in the store. Every one was decoded on its way in ({@link #decodeWrite}), so one that no longer
+     * decodes is a damaged database, never a payload to step over.
+     */
+    private static RoundSnapshot storedSnapshot(byte[] payload) throws SQLException {
+        try { return RoundSnapshotCodec.decode(payload); }
+        catch (IllegalArgumentException invalid) { throw new SQLException("Stored round snapshot cannot be decoded", invalid); }
     }
 
     /** The administrator snapshot and complete audit either both commit or both roll back. */
     public synchronized CommitResult commitAdmin(SnapshotWrite write, AdminAudit audit) throws SQLException {
-        Objects.requireNonNull(write); validateAdminOwner(write.eventId(), write.roundId(), audit); checkOpenPath();
+        Objects.requireNonNull(write); validateAdminOwner(write.eventId(), write.roundId(), audit);
+        RoundSnapshot after = decodeWrite(write);
+        checkOpenPath();
         byte[] digest = WriteDigest.snapshot(write);
         return transaction(() -> {
             boolean audited = admins.duplicate(audit, digest);
@@ -159,7 +197,7 @@ public final class SqliteRoundStore implements AutoCloseable {
                 verifyAdminOwnerEvent(write.eventId(), digest);
                 return CommitResult.DUPLICATE;
             }
-            CommitResult result = commitInternal(write, digest);
+            CommitResult result = commitInternal(write, after, digest);
             if (result == CommitResult.DUPLICATE) throw new EventCollisionException(write.eventId());
             if (result == CommitResult.APPLIED) admins.insert(audit, digest);
             return result;
@@ -293,7 +331,8 @@ public final class SqliteRoundStore implements AutoCloseable {
     public synchronized CommitResult commitTerminal(SnapshotWrite write, EvidenceWrite evidence,
                                                     UUID firstDragonId, FinisherLook finisher) throws SQLException {
         Objects.requireNonNull(write); Objects.requireNonNull(evidence); Objects.requireNonNull(firstDragonId);
-        RoundSnapshot settling = validateTerminalTags(write, evidence, firstDragonId);
+        Terminal decoded = validateTerminalTags(write, evidence, firstDragonId);
+        RoundSnapshot settling = decoded.settling();
         if (finisher != null && !finisher.playerId().equals(settling.result().winner())) {
             throw new IllegalArgumentException("The finisher's look must be the first-dragon winner's");
         }
@@ -312,10 +351,9 @@ public final class SqliteRoundStore implements AutoCloseable {
             var current = loadInternal(write.roundId());
             if (current.isEmpty() || current.orElseThrow().version() != write.expectedVersion()) return CommitResult.STALE;
             if (terminalInternal(write.roundId()).isPresent()) return CommitResult.STALE;
-            RoundSnapshot before = RoundSnapshotCodec.decode(current.orElseThrow().payload());
+            RoundSnapshot before = storedSnapshot(current.orElseThrow().payload());
             if (before.result() != null) return CommitResult.STALE;
-            var death = CombatEventCodec.decode(evidence.payload());
-            if (!settling.result().equals(DragonDeathArbiter.adjudicate(before, death, firstDragonId))) {
+            if (!settling.result().equals(DragonDeathArbiter.adjudicate(before, decoded.death(), firstDragonId))) {
                 throw new IllegalArgumentException("SETTLING result does not match actual dragon-death evidence");
             }
             if (before.sequence() != settling.sequence() || before.seed() != settling.seed()
@@ -333,7 +371,7 @@ public final class SqliteRoundStore implements AutoCloseable {
                 statement.setBytes(5, write.payload()); statement.setBytes(6, WriteDigest.payload(write.payload()));
                 statement.executeUpdate();
             }
-            records.index(write, firstDragonId);
+            records.index(write, settling, firstDragonId);
             if (finisher != null) records.saveFinisher(write.roundId(), finisher);
             return CommitResult.APPLIED;
         });
@@ -627,8 +665,14 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
+    /**
+     * {@code COMBAT} evidence must decode as a {@link CombatEvent} of this build, checked before any transaction so
+     * undecodable evidence leaves no row; every other kind is opaque bytes to the store.
+     */
     public synchronized CommitResult recordEvidence(EvidenceWrite write) throws SQLException {
-        Objects.requireNonNull(write); checkOpenPath();
+        Objects.requireNonNull(write);
+        if ("COMBAT".equals(write.kind())) decodeCombat(write);
+        checkOpenPath();
         byte[] digest = WriteDigest.evidence(write);
         return transaction(() -> {
             if (duplicate(write.eventId(), digest)) return CommitResult.DUPLICATE;
@@ -809,12 +853,28 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    private static RoundSnapshot validateTerminalTags(SnapshotWrite write, EvidenceWrite evidence, UUID firstDragonId) {
+    /** The combat event {@code evidence} carries; undecodable evidence is refused before any transaction begins. */
+    private static CombatEvent decodeCombat(EvidenceWrite evidence) {
+        try { return CombatEventCodec.decode(evidence.payload()); }
+        catch (IllegalArgumentException undecodable) {
+            throw new IllegalArgumentException("战斗证据无法被当前版本解码，拒绝写入：" + undecodable.getMessage(), undecodable);
+        }
+    }
+
+    /** A first-dragon terminal's SETTLING snapshot and the dragon's death, each decoded once. */
+    private record Terminal(RoundSnapshot settling, CombatEvent death) {}
+
+    /** A stored terminal with its original SETTLING snapshot, decoded while its tags were validated. */
+    private record StoredTerminal(TerminalData data, RoundSnapshot settling) {}
+
+    private static Terminal validateTerminalTags(SnapshotWrite write, EvidenceWrite evidence, UUID firstDragonId) {
         if (write.expectedVersion() < 0 || !("FINISH".equals(write.eventType()) || "DEATH_BATCH".equals(write.eventType()))
                 || !"COMBAT".equals(evidence.kind()) || !write.roundId().equals(evidence.roundId())
                 || write.eventId().equals(evidence.eventId())) {
             throw new IllegalArgumentException("Invalid first-dragon terminal write tags");
         }
+        // commitTerminal runs this before its transaction, so undecodable payloads are refused leaving no row; storedTerminal
+        // runs it on stored rows and reports a failure as a damaged database.
         var snapshot = RoundSnapshotCodec.decode(write.payload());
         var death = CombatEventCodec.decode(evidence.payload());
         if (!snapshot.roundId().equals(write.roundId()) || snapshot.version() != write.newVersion()
@@ -823,26 +883,11 @@ public final class SqliteRoundStore implements AutoCloseable {
                 || !death.victimId().equals(firstDragonId) || !death.lethal()) {
             throw new IllegalArgumentException("Terminal must contain this round's SETTLING snapshot and actual first-dragon death");
         }
-        return snapshot;
+        return new Terminal(snapshot, death);
     }
 
-    private static void preserveTerminal(SnapshotWrite write, TerminalData terminal) {
-        var original = RoundSnapshotCodec.decode(terminal.snapshot().payload());
-        var after = RoundSnapshotCodec.decode(write.payload());
-        if (!after.roundId().equals(write.roundId()) || after.version() != write.newVersion()) {
-            throw new IllegalArgumentException("Snapshot payload does not match its round/version tags");
-        }
-        preserveTerminal(after, original);
-    }
-
-    private static void preserveRoundIdentity(SnapshotWrite write, SnapshotData current) {
-        RoundSnapshot before;
-        try { before = RoundSnapshotCodec.decode(current.payload()); }
-        // The store does not interpret a payload it cannot decode, so such a round has no identity to keep.
-        catch (IllegalArgumentException undecodablePayload) { return; }
-        var after = RoundSnapshotCodec.decode(write.payload());
-        if (!after.roundId().equals(write.roundId()) || after.version() != write.newVersion()
-                || after.sequence() != before.sequence() || after.seed() != before.seed() || !after.rules().equals(before.rules())) {
+    private static void preserveRoundIdentity(RoundSnapshot after, RoundSnapshot before) {
+        if (after.sequence() != before.sequence() || after.seed() != before.seed() || !after.rules().equals(before.rules())) {
             throw new IllegalArgumentException("A round's identity, seed and immutable rules snapshot cannot change");
         }
     }
@@ -856,33 +901,15 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    /**
-     * A round settled without a terminal record (a failed or aborted round, which has no first-dragon evidence) keeps its
-     * result and stopped time just as a terminal round does; no terminal record is invented for it.
-     */
-    private static void preserveSettledResult(SnapshotWrite write, SnapshotData current) {
-        RoundSnapshot before;
-        try { before = RoundSnapshotCodec.decode(current.payload()); }
-        // The store does not interpret a payload it cannot decode, so such a round has no result to keep.
-        catch (IllegalArgumentException undecodablePayload) { return; }
-        if (before.result() != null) {
-            var after = RoundSnapshotCodec.decode(write.payload());
-            if (!after.roundId().equals(write.roundId()) || after.version() != write.newVersion()) {
-                throw new IllegalArgumentException("Snapshot payload does not match its round/version tags");
-            }
-            preserveTerminal(after, before);
-        }
-    }
-
     private void verifyTerminalCurrent(SnapshotData current) throws SQLException {
-        var terminal = terminalInternal(current.roundId());
+        var terminal = storedTerminal(current.roundId());
         if (terminal.isPresent()) {
             try {
                 var snapshot = RoundSnapshotCodec.decode(current.payload());
                 if (snapshot.version() != current.version() || !snapshot.roundId().equals(current.roundId())) {
                     throw new IllegalArgumentException("Snapshot payload does not match its round/version tags");
                 }
-                preserveTerminal(snapshot, RoundSnapshotCodec.decode(terminal.orElseThrow().snapshot().payload()));
+                preserveTerminal(snapshot, terminal.orElseThrow().settling());
             } catch (IllegalArgumentException invalid) {
                 throw new SQLException("Current snapshot does not preserve its original terminal result", invalid);
             }
@@ -911,6 +938,10 @@ public final class SqliteRoundStore implements AutoCloseable {
     }
 
     private Optional<TerminalData> terminalInternal(UUID roundId) throws SQLException {
+        return storedTerminal(roundId).map(StoredTerminal::data);
+    }
+
+    private Optional<StoredTerminal> storedTerminal(UUID roundId) throws SQLException {
         try (var statement = connection.prepareStatement("""
                 SELECT terminal.*, committed.round_id AS event_round_id,
                     committed.expected_version, committed.new_version, committed.event_type, committed.write_digest,
@@ -945,12 +976,13 @@ public final class SqliteRoundStore implements AutoCloseable {
                     var evidence = new EvidenceWrite(roundId, UUID.fromString(rows.getString("combat_event_id")),
                             rows.getString("evidence_kind"), evidencePayload);
                     UUID firstDragonId = UUID.fromString(rows.getString("first_dragon_id"));
-                    validateTerminalTags(snapshot, evidence, firstDragonId);
+                    var decoded = validateTerminalTags(snapshot, evidence, firstDragonId);
                     if (!java.security.MessageDigest.isEqual(WriteDigest.evidence(evidence), rows.getBytes("evidence_write_digest"))
                             || !java.security.MessageDigest.isEqual(WriteDigest.terminal(snapshot, evidence, firstDragonId), rows.getBytes("write_digest"))) {
                         throw new SQLException("Terminal labels or owning write digests do not match");
                     }
-                    return Optional.of(new TerminalData(snapshot, evidence, firstDragonId, records.finisher(roundId).orElse(null)));
+                    return Optional.of(new StoredTerminal(new TerminalData(snapshot, evidence, firstDragonId,
+                            records.finisher(roundId).orElse(null)), decoded.settling()));
                 } catch (IllegalArgumentException malformed) {
                     throw new SQLException("Terminal payload or tags are invalid", malformed);
                 }

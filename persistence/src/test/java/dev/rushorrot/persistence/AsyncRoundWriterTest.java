@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -31,14 +30,14 @@ class AsyncRoundWriterTest {
     void completionRetainsRoundEventAndVersionTagsAndReadsUseTheSameQueue() throws Exception {
         UUID event = UUID.randomUUID();
         try (var writer = new AsyncRoundWriter(new SqliteRoundStore(database, "test"))) {
-            var completed = writer.submitTagged(new SnapshotWrite(round, -1, 0, bytes("snapshot"), event, "CREATE"))
+            var completed = writer.submitTagged(new SnapshotWrite(round, -1, 0, payload(0, 10), event, "CREATE"))
                     .toCompletableFuture().get(5, TimeUnit.SECONDS);
             assertEquals(round, completed.roundId());
             assertEquals(event, completed.eventId());
             assertEquals(0, completed.version());
             assertEquals(CommitResult.APPLIED, completed.result());
             var loaded = writer.load(round).toCompletableFuture().get(5, TimeUnit.SECONDS).orElseThrow();
-            assertArrayEquals(bytes("snapshot"), loaded.payload());
+            assertArrayEquals(payload(0, 10), loaded.payload());
             assertEquals(round, writer.latest().toCompletableFuture().get(5, TimeUnit.SECONDS).orElseThrow().roundId());
         }
     }
@@ -47,13 +46,13 @@ class AsyncRoundWriterTest {
     void failedWriteCompletesExceptionallyWithoutPoisoningTheQueueOrPublishingData() throws Exception {
         UUID event = UUID.randomUUID();
         try (var writer = new AsyncRoundWriter(new SqliteRoundStore(database, "test"))) {
-            var original = new SnapshotWrite(round, -1, 0, bytes("before"), event, "CREATE");
+            var original = new SnapshotWrite(round, -1, 0, payload(0, 10), event, "CREATE");
             writer.submit(original).toCompletableFuture().get(5, TimeUnit.SECONDS);
-            var bad = new SnapshotWrite(round, 0, 1, bytes("bad"), event, "CREATE");
+            var bad = new SnapshotWrite(round, 0, 1, payload(1, 11), event, "CREATE");
             var failure = assertThrows(CompletionException.class, () -> writer.submit(bad).toCompletableFuture().join());
             assertInstanceOf(EventCollisionException.class, failure.getCause());
-            assertArrayEquals(bytes("before"), writer.load(round).toCompletableFuture().get(5, TimeUnit.SECONDS).orElseThrow().payload());
-            assertEquals(CommitResult.APPLIED, writer.submit(write(0, "after")).toCompletableFuture().get(5, TimeUnit.SECONDS));
+            assertArrayEquals(payload(0, 10), writer.load(round).toCompletableFuture().get(5, TimeUnit.SECONDS).orElseThrow().payload());
+            assertEquals(CommitResult.APPLIED, writer.submit(write(0, 12)).toCompletableFuture().get(5, TimeUnit.SECONDS));
         }
     }
 
@@ -62,16 +61,16 @@ class AsyncRoundWriterTest {
         var store = new SqliteRoundStore(database, "test");
         var writer = new AsyncRoundWriter(store);
         var writes = new ArrayList<CompletableFuture<CommitResult>>();
-        for (int version = 0; version < 40; version++) writes.add(writer.submit(write(version - 1, "state " + version)).toCompletableFuture());
+        for (int version = 0; version < 40; version++) writes.add(writer.submit(write(version - 1, 100 + version)).toCompletableFuture());
         writer.close();
         for (var write : writes) { assertTrue(write.isDone()); assertEquals(CommitResult.APPLIED, write.join()); }
         assertThrows(SQLException.class, () -> store.load(round));
-        var failure = assertThrows(CompletionException.class, () -> writer.submit(write(39, "too late")).toCompletableFuture().join());
+        var failure = assertThrows(CompletionException.class, () -> writer.submit(write(39, 200)).toCompletableFuture().join());
         assertInstanceOf(RejectedExecutionException.class, failure.getCause());
         writer.close();
         try (var reopened = new SqliteRoundStore(database, "test")) {
             assertEquals(39, reopened.load(round).orElseThrow().version());
-            assertArrayEquals(bytes("state 39"), reopened.load(round).orElseThrow().payload());
+            assertArrayEquals(payload(39, 139), reopened.load(round).orElseThrow().payload());
         }
     }
 
@@ -83,12 +82,12 @@ class AsyncRoundWriterTest {
              var writer = new AsyncRoundWriter(store, 1);
              var lock = DriverManager.getConnection("jdbc:sqlite:" + database);
              var sql = lock.createStatement()) {
-            store.commit(write(-1, "initial"));
+            store.commit(write(-1, 10));
             lock.setAutoCommit(false);
             sql.executeUpdate("UPDATE round_snapshots SET payload=payload");
             String submittingThread = Thread.currentThread().getName();
             var callbackThread = new CompletableFuture<String>();
-            var active = writer.submit(write(0, "active")).thenRun(() -> {
+            var active = writer.submit(write(0, 11)).thenRun(() -> {
                 callbackThread.complete(Thread.currentThread().getName());
                 workerEntered.countDown();
                 try { assertTrue(releaseWorker.await(5, TimeUnit.SECONDS)); }
@@ -98,8 +97,8 @@ class AsyncRoundWriterTest {
             try {
                 assertTrue(workerEntered.await(5, TimeUnit.SECONDS));
                 assertNotEquals(submittingThread, callbackThread.get(5, TimeUnit.SECONDS));
-                var accepted = writer.submit(write(1, "accepted"));
-                var rejected = writer.submit(write(2, "rejected"));
+                var accepted = writer.submit(write(1, 12));
+                var rejected = writer.submit(write(2, 13));
                 var failure = assertThrows(CompletionException.class, () -> rejected.toCompletableFuture().join());
                 assertInstanceOf(RejectedExecutionException.class, failure.getCause());
                 releaseWorker.countDown();
@@ -113,7 +112,7 @@ class AsyncRoundWriterTest {
     @Test
     void closePreservesOwnerInterruptAndStillDrainsAcceptedWork() throws Exception {
         var writer = new AsyncRoundWriter(new SqliteRoundStore(database, "test"));
-        var write = writer.submit(write(-1, "saved"));
+        var write = writer.submit(write(-1, 10));
         Thread.currentThread().interrupt();
         try {
             writer.close();
@@ -127,10 +126,10 @@ class AsyncRoundWriterTest {
         try (var writer = new AsyncRoundWriter(new SqliteRoundStore(database, 30, "test"));
              var lock = DriverManager.getConnection("jdbc:sqlite:" + database);
              var sql = lock.createStatement()) {
-            writer.submit(write(-1, "before")).toCompletableFuture().get(5, TimeUnit.SECONDS);
+            writer.submit(write(-1, 10)).toCompletableFuture().get(5, TimeUnit.SECONDS);
             lock.setAutoCommit(false);
             sql.executeUpdate("UPDATE round_snapshots SET payload=payload");
-            var next = write(0, "after");
+            var next = write(0, 11);
             var failure = assertThrows(CompletionException.class, () -> writer.submit(next).toCompletableFuture().join());
             assertInstanceOf(SQLException.class, failure.getCause());
             lock.rollback();
@@ -138,9 +137,7 @@ class AsyncRoundWriterTest {
         }
     }
 
-    private SnapshotWrite write(long previousVersion, String payload) {
-        return new SnapshotWrite(round, previousVersion, previousVersion + 1, bytes(payload), UUID.randomUUID(), "UPDATE");
-    }
+    private SnapshotWrite write(long previousVersion, long marker) { return TestPayloads.write(round, previousVersion, marker); }
 
-    private static byte[] bytes(String value) { return value.getBytes(StandardCharsets.UTF_8); }
+    private byte[] payload(long version, long marker) { return TestPayloads.snapshot(round, version, marker); }
 }

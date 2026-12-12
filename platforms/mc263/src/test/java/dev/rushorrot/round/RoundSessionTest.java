@@ -513,7 +513,7 @@ final class RoundSessionTest {
         try (var lock = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = lock.createStatement()) {
             sql.execute("BEGIN IMMEDIATE");
             // Any durable write queued behind the lock: the stop must capture its time before draining it.
-            session.recordEvidence(new dev.rushorrot.persistence.EvidenceWrite(original.roundId(), UUID.randomUUID(), "COMBAT", new byte[]{1}));
+            session.recordEvidence(combat(original.roundId(), UUID.randomUUID()));
             var release = java.util.concurrent.CompletableFuture.runAsync(() -> {
                 try {
                     assertTrue(stopCaptured.await(5, TimeUnit.SECONDS));
@@ -544,12 +544,20 @@ final class RoundSessionTest {
              var rows = sql.executeQuery("SELECT event_id FROM store_events ORDER BY sequence LIMIT 1")) {
             assertTrue(rows.next()); collision = UUID.fromString(rows.getString(1));
         }
-        session.recordEvidence(new dev.rushorrot.persistence.EvidenceWrite(session.snapshot().orElseThrow().roundId(), collision, "COMBAT", new byte[]{1}));
+        session.recordEvidence(combat(session.snapshot().orElseThrow().roundId(), collision));
         assertThrows(IllegalStateException.class, session::close);
         try (var store = new SqliteRoundStore(database, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertFalse(saved.cleanShutdown(), "Missing causal evidence must keep crash recovery mandatory");
         }
+    }
+
+    /** Decodable COMBAT evidence named {@code event}: a pending-attribution hit, since the store refuses evidence it cannot decode. */
+    private static dev.rushorrot.persistence.EvidenceWrite combat(UUID round, UUID event) {
+        var hit = new dev.rushorrot.core.combat.CombatEvent(round, event, UUID.randomUUID(), 1, UUID.randomUUID(), Optional.empty(),
+                dev.rushorrot.core.combat.CombatEvent.Attribution.PENDING_VERIFICATION, "minecraft:generic",
+                Optional.empty(), Optional.empty(), 1, false, 0);
+        return new dev.rushorrot.persistence.EvidenceWrite(round, event, "COMBAT", dev.rushorrot.core.combat.CombatEventCodec.encode(hit));
     }
 
     @Test

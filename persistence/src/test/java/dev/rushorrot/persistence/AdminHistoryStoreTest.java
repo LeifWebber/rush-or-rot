@@ -76,7 +76,7 @@ class AdminHistoryStoreTest {
         try (var store = new SqliteRoundStore(db, "test"); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             create(store); UUID operation = UUID.randomUUID(); var audit = audit(operation, "VERIFY_READ", "unchanged", "unchanged");
             assertEquals(CommitResult.APPLIED, store.recordAdminAudit(audit)); assertEquals(CommitResult.DUPLICATE, store.recordAdminAudit(audit));
-            assertThrows(EventCollisionException.class, () -> store.recordEvidence(new EvidenceWrite(round, operation, "COMBAT", new byte[]{1})));
+            assertThrows(EventCollisionException.class, () -> store.recordEvidence(new EvidenceWrite(round, operation, "COMBAT", TestPayloads.combat(round, operation, 1))));
             assertEquals(List.of(audit), store.audits(round, 1, 0)); assertTrue(store.audits(round, 1, 1).isEmpty());
             assertEquals(1, store.audits(null, 10, 0).size());
             var global = new AdminAudit(UUID.randomUUID(), null, "server-admin", "STATUS", "检查服务器状态", "", "unchanged", 1001);

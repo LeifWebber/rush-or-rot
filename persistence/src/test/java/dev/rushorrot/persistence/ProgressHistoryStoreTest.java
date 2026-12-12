@@ -64,8 +64,8 @@ class ProgressHistoryStoreTest {
             var first = progress(round,event,Set.of(),setA,false,100);
             assertEquals(CommitResult.APPLIED,store.recordProgress(first));
             assertThrows(EventCollisionException.class,()->store.recordProgress(progress(round,event,Set.of(),setB,false,100)));
-            assertThrows(EventCollisionException.class,()->store.recordEvidence(new EvidenceWrite(round,event,"COMBAT",new byte[]{1})));
-            assertThrows(EventCollisionException.class,()->store.commit(new SnapshotWrite(round,0,1,new byte[]{1},event,"CHECKPOINT")));
+            assertThrows(EventCollisionException.class,()->store.recordEvidence(new EvidenceWrite(round,event,"COMBAT",TestPayloads.combat(round,event,1))));
+            assertThrows(EventCollisionException.class,()->store.commit(new SnapshotWrite(round,0,1,TestPayloads.snapshot(round,1,1),event,"CHECKPOINT")));
             assertEquals(0,store.load(round).orElseThrow().version()); assertEquals(0,store.participantRecord(round,player).orElseThrow().advancementCount());
         }
     }

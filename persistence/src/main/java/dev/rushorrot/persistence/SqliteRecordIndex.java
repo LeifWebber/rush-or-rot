@@ -125,16 +125,10 @@ final class SqliteRecordIndex {
     /**
      * Index one committed snapshot. {@code firstDragonId} is present only for the terminal commit of a first-dragon kill,
      * whose winner the causal evidence establishes and whose damage evidence names the 屠龙功臣. The running build's
-     * version is recorded with the history of a round it settles.
+     * version is recorded with the history of a round it settles. {@code snapshot} is {@code write}'s payload, which the
+     * store decoded and matched to the write's round and version tags before its transaction began.
      */
-    void index(SnapshotWrite write, UUID firstDragonId) throws SQLException {
-        RoundSnapshot snapshot;
-        try { snapshot = RoundSnapshotCodec.decode(write.payload()); }
-        // The store does not interpret a payload it cannot decode: such a snapshot indexes nothing.
-        catch (IllegalArgumentException undecodablePayload) { return; }
-        if (!snapshot.roundId().equals(write.roundId()) || snapshot.version() != write.newVersion()) {
-            throw new IllegalArgumentException("Record snapshot tags do not match");
-        }
+    void index(SnapshotWrite write, RoundSnapshot snapshot, UUID firstDragonId) throws SQLException {
         // The first terminal commit owns immutable participant facts and result data.
         if (history(snapshot.roundId()).isPresent()) return;
         Map<UUID, DragonShare> dragon = snapshot.result() != null && firstDragonId != null
@@ -193,8 +187,9 @@ final class SqliteRecordIndex {
                     var write = new EvidenceWrite(round, UUID.fromString(rows.getString("event_id")), "COMBAT", payload);
                     digest(WriteDigest.evidence(write), rows.getBytes("write_digest"), "Combat evidence owner");
                     CombatEvent event;
-                    // Evidence is opaque to the store; a payload that is no combat event names nobody.
-                    try { event = CombatEventCodec.decode(payload); } catch (IllegalArgumentException opaque) { continue; }
+                    // COMBAT evidence is decoded before it is stored, so a row that no longer decodes is a damaged database.
+                    try { event = CombatEventCodec.decode(payload); }
+                    catch (IllegalArgumentException invalid) { throw new SQLException("Combat evidence cannot be decoded", invalid); }
                     // Pending, stale or monster attribution credits nobody.
                     if (!event.roundId().equals(round) || !event.victimId().equals(dragon)
                             || event.attribution() != CombatEvent.Attribution.HUMAN || event.appliedDamage() <= 0) continue;
