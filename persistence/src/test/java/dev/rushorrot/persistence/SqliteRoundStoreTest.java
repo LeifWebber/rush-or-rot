@@ -300,7 +300,7 @@ class SqliteRoundStoreTest {
     }
 
     @Test
-    void schemaFailureRollsBackEarlierDdlAndUserVersion() throws Exception {
+    void schemaCreationFailureRollsBackEarlierDdlAndUserVersion() throws Exception {
         try (var raw = raw(); var sql = raw.createStatement()) {
             sql.execute("CREATE TABLE round_snapshots(unrelated TEXT)");
         }
@@ -312,7 +312,7 @@ class SqliteRoundStoreTest {
             }
             try (var rows = sql.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE name='store_events'")) {
                 assertTrue(rows.next());
-                assertEquals(0, rows.getInt(1), "DDL before migration failure must roll back");
+                assertEquals(0, rows.getInt(1), "DDL before a creation failure must roll back");
             }
         }
     }
@@ -329,6 +329,53 @@ class SqliteRoundStoreTest {
             try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(SqliteRoundStore.SCHEMA_VERSION + 1, rows.getInt(1)); }
             try (var rows = sql.executeQuery("PRAGMA journal_mode")) { assertTrue(rows.next()); assertEquals("delete", rows.getString(1)); }
             try (var rows = sql.executeQuery("SELECT value FROM future_data")) { assertTrue(rows.next()); assertEquals("preserved", rows.getString(1)); }
+        }
+    }
+
+    @Test
+    void createsAFreshDatabaseAtTheCurrentSchema() throws Exception {
+        new SqliteRoundStore(database, "test").close();
+        try (var raw = raw(); var sql = raw.createStatement(); var rows = sql.executeQuery("PRAGMA user_version")) {
+            assertTrue(rows.next());
+            assertEquals(10, rows.getInt(1));
+            assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1));
+        }
+        // Reopening a current database creates nothing and changes nothing.
+        try (var store = new SqliteRoundStore(database, "test")) { assertTrue(store.latest().isEmpty()); }
+    }
+
+    @Test
+    void rejectsEveryOlderSchemaWithoutChangingIt() throws Exception {
+        for (int version = 1; version < SqliteRoundStore.SCHEMA_VERSION; version++) {
+            Path old = temporaryDirectory.toRealPath().resolve("schema-" + version + ".sqlite");
+            try (var raw = DriverManager.getConnection("jdbc:sqlite:" + old); var sql = raw.createStatement()) {
+                sql.execute("CREATE TABLE old_data(value TEXT)");
+                sql.execute("INSERT INTO old_data VALUES ('preserved')");
+                sql.execute("PRAGMA user_version=" + version);
+            }
+            var failure = assertThrows(SQLException.class, () -> new SqliteRoundStore(old, "test"));
+            assertTrue(failure.getMessage().contains("schema " + version + "）") && failure.getMessage().contains("重置存档"),
+                    failure.getMessage());
+            try (var raw = DriverManager.getConnection("jdbc:sqlite:" + old); var sql = raw.createStatement()) {
+                try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(version, rows.getInt(1)); }
+                try (var rows = sql.executeQuery("PRAGMA journal_mode")) { assertTrue(rows.next()); assertEquals("delete", rows.getString(1)); }
+                try (var rows = sql.executeQuery("SELECT value FROM old_data")) { assertTrue(rows.next()); assertEquals("preserved", rows.getString(1)); }
+                try (var rows = sql.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE name='store_events'")) {
+                    assertTrue(rows.next()); assertEquals(0, rows.getInt(1), "An old database gains no tables");
+                }
+            }
+        }
+    }
+
+    @Test
+    void inspectionAcceptsOnlyTheCurrentSchema() throws Exception {
+        try (var store = new SqliteRoundStore(database, "test")) { store.commit(write(round, -1, "state")); }
+        for (int version : new int[] {SqliteRoundStore.SCHEMA_VERSION - 1, 1, SqliteRoundStore.SCHEMA_VERSION + 1}) {
+            try (var raw = raw(); var sql = raw.createStatement()) { sql.execute("PRAGMA user_version=" + version); }
+            assertThrows(SQLException.class, () -> SqliteRoundStore.inspectLatest(database));
+            try (var raw = raw(); var sql = raw.createStatement(); var rows = sql.executeQuery("PRAGMA user_version")) {
+                assertTrue(rows.next()); assertEquals(version, rows.getInt(1), "Inspection never rewrites the version");
+            }
         }
     }
 

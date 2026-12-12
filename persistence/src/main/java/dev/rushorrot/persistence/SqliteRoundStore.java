@@ -24,15 +24,12 @@ import java.util.UUID;
 
 /** Durable, Minecraft-independent storage. Calls serialize on one connection and may block for IO. */
 public final class SqliteRoundStore implements AutoCloseable {
-    public static final int SCHEMA_VERSION = 9;
     /**
-     * The oldest schema a read-only inspection accepts as is. A server stopped by the build before this one left schema 6,
-     * and the startup checkpoint inspects it before any read-write open migrates it, so rejecting it would turn every clean
-     * upgrade into a recovery. Inspection reads only the round snapshot tables, which schemas 7 to 9 left untouched (7
-     * rebuilt book_deliveries alone, 8 only added crown_ceremonies, 9 added history flags and seasons). Raise this
-     * whenever a migration changes a table inspection reads.
+     * The one schema this build reads and writes. A fresh database is created at it in one step; any other version is
+     * refused, older ones included: until release, changing the format raises this number and an old database is reset,
+     * never converted.
      */
-    static final int OLDEST_INSPECTABLE_SCHEMA = 6;
+    public static final int SCHEMA_VERSION = 10;
     public static final int DEFAULT_BUSY_TIMEOUT_MILLIS = 1_000;
 
     private final Path databasePath;
@@ -63,9 +60,9 @@ public final class SqliteRoundStore implements AutoCloseable {
         admins = new SqliteAdminIndex(connection);
         try {
             var version = schemaVersion();
-            if (version > SCHEMA_VERSION) throw new SQLException("Database schema is newer than this build: " + version);
+            requireSupported(version);
             if (readOnly) {
-                if (version < OLDEST_INSPECTABLE_SCHEMA) throw new SQLException("Checkpoint inspection requires schema " + OLDEST_INSPECTABLE_SCHEMA + " or newer: " + version);
+                if (version != SCHEMA_VERSION) throw new SQLException("Checkpoint inspection requires schema " + SCHEMA_VERSION + ": " + version);
                 return;
             }
             try (var statement = connection.createStatement()) {
@@ -77,22 +74,11 @@ public final class SqliteRoundStore implements AutoCloseable {
                 statement.execute("PRAGMA synchronous=FULL");
                 statement.execute("PRAGMA foreign_keys=ON");
             }
-            if (version < SCHEMA_VERSION) transaction(() -> {
-                // Another connection may have migrated while this one waited for the write lock.
+            if (version == 0) transaction(() -> {
+                // Another connection may have created the schema while this one waited for the write lock.
                 int lockedVersion = schemaVersion();
-                if (lockedVersion > SCHEMA_VERSION) throw new SQLException("Database schema is newer than this build: " + lockedVersion);
-                if (lockedVersion == 0) migrateInitialSchema();
-                if (schemaVersion() == 1) migrateEvidenceSchema();
-                if (schemaVersion() == 2) migrateTerminalSchema();
-                boolean firstRecords = schemaVersion() == 3;
-                if (firstRecords) migrateRecordSchema();
-                if (schemaVersion() == 4) admins.migrate();
-                if (schemaVersion() == 5) { admins.migrateCorrections(); records.migrateHonours(); }
-                if (schemaVersion() == 6) records.migrateBookLedger();
-                if (schemaVersion() == 7) records.migrateCrownCeremonies();
-                if (schemaVersion() == 8) migrateSeasonSchema();
-                // Existing rounds are indexed only once their tables have reached this build's shape.
-                if (firstRecords) indexExistingRounds();
+                if (lockedVersion == 0) createSchema();
+                else requireSupported(lockedVersion);
                 return null;
             });
         } catch (SQLException | RuntimeException | Error failure) {
@@ -101,7 +87,23 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    /** Inspect a stopped server without migrating it or checkpointing its WAL. */
+    /** Refuses a database this build cannot use: one from a newer build, or one from an older schema, which is never converted. */
+    private static void requireSupported(int version) throws SQLException {
+        if (version > SCHEMA_VERSION) throw new SQLException("Database schema is newer than this build: " + version);
+        if (version != 0 && version < SCHEMA_VERSION) {
+            throw new SQLException("数据库来自不再兼容的旧版本（schema " + version + "），请重置存档后重新启动");
+        }
+    }
+
+    /** Every table, index and trigger of {@link #SCHEMA_VERSION}, created with the version inside the caller's transaction. */
+    private void createSchema() throws SQLException {
+        createRoundTables();
+        records.createTables();
+        admins.createTables();
+        try (var statement = connection.createStatement()) { statement.execute("PRAGMA user_version=" + SCHEMA_VERSION); }
+    }
+
+    /** Inspect a stopped server of this schema without writing to it or checkpointing its WAL. */
     public static Optional<RoundSnapshot> inspectLatest(Path database) throws IOException, SQLException {
         if (!java.nio.file.Files.isRegularFile(database, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("比赛数据库缺失，禁止创建空库代替恢复");
@@ -141,7 +143,7 @@ public final class SqliteRoundStore implements AutoCloseable {
         if (current.isPresent()) preserveRoundIdentity(write, current.orElseThrow());
         var terminal = terminalInternal(write.roundId());
         if (terminal.isPresent()) preserveTerminal(write, terminal.orElseThrow());
-        else if (current.isPresent()) preserveLegacyTerminal(write, current.orElseThrow());
+        else if (current.isPresent()) preserveSettledResult(write, current.orElseThrow());
         insertSnapshot(write, digest);
         records.index(write, null);
         return CommitResult.APPLIED;
@@ -199,7 +201,7 @@ public final class SqliteRoundStore implements AutoCloseable {
                 throw new IllegalArgumentException("修正的胜者不是这一轮的参赛者：" + winner);
             }
             SqliteAdminIndex.Original original = admins.original(request.roundId());
-            // Even a coherent legacy history cannot manufacture causal first-dragon evidence.
+            // A history settled without first-dragon evidence (a failed or aborted round) cannot be verified into one that has it.
             if (request.action() == HistoryRevision.Action.VERIFY && terminalInternal(request.roundId()).isEmpty()) {
                 throw new IllegalArgumentException("Verification requires original first-dragon evidence");
             }
@@ -591,7 +593,7 @@ public final class SqliteRoundStore implements AutoCloseable {
         if (terminal.isEmpty()) {
             // Only first-dragon evidence establishes an original winner; a correction's trust was replayed above.
             if (source.trusted()) throw new SQLException("Trusted history has no original terminal evidence");
-            return; // Legacy results and explicit failure/abort can legitimately have no dragon-death evidence.
+            return; // A failed or aborted round settles without dragon-death evidence.
         }
         var original = RoundSnapshotCodec.decode(terminal.orElseThrow().snapshot().payload());
         var indexed = source.snapshot();
@@ -601,33 +603,6 @@ public final class SqliteRoundStore implements AutoCloseable {
                 || indexed.challengeNanos() != original.challengeNanos() || indexed.timingUncertain() != original.timingUncertain()
                 || source.trusted() != (original.result().winner() != null)) {
             throw new SQLException("History original does not match its terminal evidence");
-        }
-    }
-
-    /** Schema 9: voided and corrected flags on every history, and the table of seasons after the first. */
-    private void migrateSeasonSchema() throws SQLException {
-        admins.migrateVoids();
-        records.migrateSeasons();
-        try (var statement = connection.createStatement()) { statement.execute("PRAGMA user_version=9"); }
-    }
-
-    private void migrateRecordSchema() throws SQLException {
-        records.migrateRecordTables();
-        try (var statement = connection.createStatement()) { statement.execute("PRAGMA user_version=4"); }
-    }
-
-    /** Schema 3 had no record tables: its rounds are indexed as this build would have indexed them. */
-    private void indexExistingRounds() throws SQLException {
-        var snapshots = new ArrayList<SnapshotData>();
-        try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT round_id FROM round_snapshots")) {
-            while (rows.next()) snapshots.add(loadInternal(UUID.fromString(rows.getString(1))).orElseThrow());
-        }
-        for (var snapshot : snapshots) {
-            var terminal = terminalInternal(snapshot.roundId());
-            // The build that settled these rounds is not known.
-            if (terminal.isPresent()) records.index(terminal.orElseThrow().snapshot(), terminal.orElseThrow().firstDragonId(), null);
-            else records.index(new SnapshotWrite(snapshot.roundId(), snapshot.version() - 1, snapshot.version(),
-                    snapshot.payload(), UUID.randomUUID(), "LEGACY_INDEX"), null, null);
         }
     }
 
@@ -846,8 +821,8 @@ public final class SqliteRoundStore implements AutoCloseable {
     @Override
     public synchronized void close() throws SQLException { connection.close(); }
 
-    private void migrateInitialSchema() throws SQLException {
-        // DDL and user_version are committed together; a failed statement leaves the old schema intact.
+    /** The event log, round snapshots, operations, rules, evidence and first-dragon terminals. */
+    private void createRoundTables() throws SQLException {
         try (var statement = connection.createStatement()) {
             statement.execute("""
                     CREATE TABLE store_events (
@@ -904,12 +879,6 @@ public final class SqliteRoundStore implements AutoCloseable {
                         revision INTEGER NOT NULL REFERENCES config_events(revision)
                     )
                     """);
-            statement.execute("PRAGMA user_version=1");
-        }
-    }
-
-    private void migrateEvidenceSchema() throws SQLException {
-        try (var statement = connection.createStatement()) {
             statement.execute("""
                     CREATE TABLE evidence_events (
                         sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -922,12 +891,6 @@ public final class SqliteRoundStore implements AutoCloseable {
                     )
                     """);
             statement.execute("CREATE INDEX evidence_by_round ON evidence_events(round_id, kind, sequence)");
-            statement.execute("PRAGMA user_version=2");
-        }
-    }
-
-    private void migrateTerminalSchema() throws SQLException {
-        try (var statement = connection.createStatement()) {
             statement.execute("""
                     CREATE TABLE round_terminals (
                         round_id TEXT PRIMARY KEY REFERENCES round_snapshots(round_id),
@@ -938,7 +901,6 @@ public final class SqliteRoundStore implements AutoCloseable {
                         payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32)
                     )
                     """);
-            statement.execute("PRAGMA user_version=3");
         }
     }
 
@@ -971,7 +933,8 @@ public final class SqliteRoundStore implements AutoCloseable {
     private static void preserveRoundIdentity(SnapshotWrite write, SnapshotData current) {
         RoundSnapshot before;
         try { before = RoundSnapshotCodec.decode(current.payload()); }
-        catch (IllegalArgumentException opaqueLegacyPayload) { return; }
+        // The store does not interpret a payload it cannot decode, so such a round has no identity to keep.
+        catch (IllegalArgumentException undecodablePayload) { return; }
         var after = RoundSnapshotCodec.decode(write.payload());
         if (!after.roundId().equals(write.roundId()) || after.version() != write.newVersion()
                 || after.sequence() != before.sequence() || after.seed() != before.seed() || !after.rules().equals(before.rules())) {
@@ -988,12 +951,15 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    private static void preserveLegacyTerminal(SnapshotWrite write, SnapshotData current) {
-        // Earlier schemas allowed opaque snapshots, including a completed round without causal evidence.
-        // Preserve any recognizable legacy result without inventing a first-dragon terminal record.
+    /**
+     * A round settled without a terminal record (a failed or aborted round, which has no first-dragon evidence) keeps its
+     * result and stopped time just as a terminal round does; no terminal record is invented for it.
+     */
+    private static void preserveSettledResult(SnapshotWrite write, SnapshotData current) {
         RoundSnapshot before;
         try { before = RoundSnapshotCodec.decode(current.payload()); }
-        catch (IllegalArgumentException opaqueLegacyPayload) { return; }
+        // The store does not interpret a payload it cannot decode, so such a round has no result to keep.
+        catch (IllegalArgumentException undecodablePayload) { return; }
         if (before.result() != null) {
             var after = RoundSnapshotCodec.decode(write.payload());
             if (!after.roundId().equals(write.roundId()) || after.version() != write.newVersion()) {

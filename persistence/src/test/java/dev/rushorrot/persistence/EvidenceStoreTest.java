@@ -36,28 +36,6 @@ final class EvidenceStoreTest {
         }
     }
 
-    @Test void versionOneMigrationPreservesRoundsAndRollsBackOnConflictingEvidenceSchema() throws Exception {
-        Path database = root.toRealPath().resolve("migration.sqlite");
-        UUID round = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database, "test")) { store.commit(initial(round)); }
-        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = connection.createStatement()) {
-            sql.execute("DROP TABLE round_terminals");
-            sql.execute("DROP TABLE evidence_events");
-            sql.execute("PRAGMA user_version=1");
-            sql.execute("CREATE TABLE evidence_events(unrelated TEXT)");
-        }
-        assertThrows(java.sql.SQLException.class, () -> new SqliteRoundStore(database, "test"));
-        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = connection.createStatement()) {
-            try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(1, rows.getInt(1)); }
-            sql.execute("DROP TABLE evidence_events");
-        }
-        try (var store = new SqliteRoundStore(database, "test")) {
-            assertEquals(0, store.load(round).orElseThrow().version());
-            assertEquals(CommitResult.APPLIED, store.recordEvidence(
-                    new EvidenceWrite(round, UUID.randomUUID(), "COMBAT", new byte[]{3})));
-        }
-    }
-
     @Test void corruptedEvidenceStopsQueryInsteadOfReturningGuessedAttribution() throws Exception {
         Path database = root.toRealPath().resolve("corrupt.sqlite");
         UUID round = UUID.randomUUID();

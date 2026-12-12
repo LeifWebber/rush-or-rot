@@ -95,13 +95,13 @@ class ProgressHistoryStoreTest {
         }
     }
 
-    @Test void uncertainUnknownFailedAbortedAndLegacyCompletionRemainHistoryButNeverMixIntoBoard() throws Exception {
+    @Test void uncertainUnknownFailedAbortedAndUnprovenCompletionRemainHistoryButNeverMixIntoBoard() throws Exception {
         try(var store=new SqliteRoundStore(database(), "test")) {
             var rules=RulesConfig.defaults(); UUID uncertain=UUID.randomUUID(),unknown=UUID.randomUUID();
             create(store,uncertain,1,rules,true);finish(store,uncertain,1_000_000,true);
             create(store,unknown,2,rules,false);finish(store,unknown,1_000_000,false);
             long sequence=3;
-            for(var result:List.of(new RoundResult(RoundResult.Kind.FAILED,null,"failure"),new RoundResult(RoundResult.Kind.ABORTED,null,"admin reason"),new RoundResult(RoundResult.Kind.COMPLETED,player,"legacy without evidence"))) {
+            for(var result:List.of(new RoundResult(RoundResult.Kind.FAILED,null,"failure"),new RoundResult(RoundResult.Kind.ABORTED,null,"admin reason"),new RoundResult(RoundResult.Kind.COMPLETED,player,"completed without evidence"))) {
                 UUID round=UUID.randomUUID();create(store,round,sequence++,rules,false);
                 var before=RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
                 var after=snapshot(before,1,RoundPhase.SETTLING,before.participants(),result,false,1_000_000);
@@ -167,23 +167,6 @@ class ProgressHistoryStoreTest {
         }
     }
 
-    @Test void schemaThreeBackfillsExistingSnapshotsAndFailureRollsBackSchemaFourDdl() throws Exception {
-        Path db=database();UUID round=UUID.randomUUID();
-        try(var store=new SqliteRoundStore(db, "test")) {create(store,round,1,RulesConfig.defaults(),false);finish(store,round,1_000_000,true);}
-        try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
-            for(String table:List.of("book_deliveries","round_finishers","history_revisions","history_originals","round_advancements","advancement_sets","progress_events","participant_records","history_rounds"))sql.execute("DROP TABLE IF EXISTS "+table);
-            sql.execute("PRAGMA user_version=3");
-        }
-        try(var store=new SqliteRoundStore(db, "test")) {assertEquals(1,store.history(10,0).size());assertEquals(1,store.leaderboard(10,0).size());}
-        try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
-            for(String table:List.of("book_deliveries","round_finishers","history_revisions","history_originals","round_advancements","advancement_sets","progress_events","participant_records","history_rounds"))sql.execute("DROP TABLE IF EXISTS "+table);
-            sql.execute("CREATE TABLE history_rounds(bad TEXT)");sql.execute("PRAGMA user_version=3");
-        }
-        assertThrows(SQLException.class,()->new SqliteRoundStore(db, "test"));
-        try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement();var rows=sql.executeQuery("PRAGMA user_version")) {rows.next();assertEquals(3,rows.getInt(1));}
-        try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement();var rows=sql.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE name='participant_records'")) {rows.next();assertEquals(0,rows.getInt(1));}
-    }
-
     @Test void explicitDriverConnectWorksWhenNoDriverIsRegisteredWithDriverManager() throws Exception {
         // This mirrors a Knot bootstrap with JDBC initialized before its service loader sees mod classes.
         new org.sqlite.JDBC();
@@ -220,7 +203,7 @@ class ProgressHistoryStoreTest {
         }
     }
 
-    @Test void currentRoundRulesSeedAndSequenceCannotChangeInLiveOrLegacyFailedAbortedResults() throws Exception {
+    @Test void currentRoundRulesSeedAndSequenceCannotChangeInLiveOrFailedAbortedResults() throws Exception {
         try (var store=new SqliteRoundStore(database(), "test")) {
             long sequence=1;
             for (RoundResult result : Arrays.asList(null,new RoundResult(RoundResult.Kind.FAILED,null,"failed"),

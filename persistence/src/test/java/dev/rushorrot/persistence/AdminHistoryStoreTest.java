@@ -179,13 +179,13 @@ class AdminHistoryStoreTest {
             assertEquals(1, store.leaderboard(10, 0).size()); assertEquals(player, store.champion().orElseThrow().playerId());
             assertEquals(1, store.audits(round, 10, 0).size());
         }
-        Path legacy = directory.toRealPath().resolve("legacy.sqlite");
-        try (var store = new SqliteRoundStore(legacy, "test")) {
+        Path unproven = directory.toRealPath().resolve("unproven.sqlite");
+        try (var store = new SqliteRoundStore(unproven, "test")) {
             create(store); var before = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
-            var completion = snapshot(before, 1, new RoundResult(RoundResult.Kind.COMPLETED, player, "legacy"), 10_000_000, false);
+            var completion = snapshot(before, 1, new RoundResult(RoundResult.Kind.COMPLETED, player, "no evidence"), 10_000_000, false);
             store.commit(new SnapshotWrite(round, 0, 1, RoundSnapshotCodec.encode(completion), UUID.randomUUID(), "FINISH"));
             var request = revision(1, 5_000_000, false, HistoryRevision.Action.VERIFY, player);
-            assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(request, audit(request.operationId(), "HISTORY_VERIFY", "legacy", "verified")));
+            assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(request, audit(request.operationId(), "HISTORY_VERIFY", "unproven", "verified")));
             assertTrue(store.audits(round, 10, 0).isEmpty()); assertTrue(store.leaderboard(10, 0).isEmpty());
         }
     }
@@ -202,33 +202,6 @@ class AdminHistoryStoreTest {
             assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(wrong, audit(wrong.operationId(), "HISTORY_VERIFY", "winner", "wrong winner")));
             assertTrue(RoundSnapshotCodec.decode(store.terminal(round).orElseThrow().snapshot().payload()).timingUncertain());
         }
-    }
-
-    @Test void schemaFourMigrationPreservesHistoriesClaimsAndLegacyTrustWithoutFabrication() throws Exception {
-        Path db = database();
-        try (var store = new SqliteRoundStore(db, "test")) { create(store); finish(store, true, false); store.ensureAutomaticBookClaim(player, round, 1); }
-        downgradeToFour(db);
-        try (var store = new SqliteRoundStore(db, "test")) {
-            assertEquals(1, store.roundHistory(round).orElseThrow().edition()); assertTrue(store.audits(null, 10, 0).isEmpty());
-            assertEquals(1, store.leaderboard(10, 0).size());
-            assertEquals(1, store.latestAutomaticBookClaim(player).orElseThrow().edition());
-            var request = revision(1, 5_000_000, false, HistoryRevision.Action.CORRECT, player);
-            assertEquals(CommitResult.APPLIED, store.reviseHistory(request, audit(request.operationId(), "HISTORY_CORRECT", "old", "new")));
-        }
-    }
-
-    @Test void migrationFailureRollsBackSchemaVersionAndNewColumnsThenRepairCanRetry() throws Exception {
-        Path db = database();
-        try (var store = new SqliteRoundStore(db, "test")) { create(store); finish(store, true, false); }
-        downgradeToFour(db);
-        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) { sql.execute("CREATE TABLE admin_audits(bad TEXT)"); }
-        assertThrows(SQLException.class, () -> new SqliteRoundStore(db, "test"));
-        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(4, rows.getInt(1)); }
-            try (var rows = sql.executeQuery("PRAGMA table_info(history_rounds)")) { while (rows.next()) assertNotEquals("edition", rows.getString("name")); }
-            sql.execute("DROP TABLE admin_audits");
-        }
-        try (var store = new SqliteRoundStore(db, "test")) { assertEquals(1, store.roundHistory(round).orElseThrow().edition()); }
     }
 
     @Test void revisedHistoryTamperingOrMissingRevisionOrCorruptedEvidenceFailsVerification() throws Exception {
@@ -250,15 +223,6 @@ class AdminHistoryStoreTest {
             sql.execute("UPDATE history_revisions SET before_digest=(SELECT payload_digest FROM history_originals WHERE history_originals.round_id=history_revisions.round_id)");
             assertEquals(2, store.roundHistory(round).orElseThrow().edition());
             sql.execute("DELETE FROM history_revisions"); assertThrows(SQLException.class, () -> store.roundHistory(round));
-        }
-    }
-
-    private void downgradeToFour(Path db) throws Exception {
-        LegacySchema.downgradeToFive(db);
-        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            sql.execute("DROP TRIGGER capture_history_original"); sql.execute("DROP TABLE history_revisions");
-            sql.execute("DROP TABLE history_originals"); sql.execute("DROP TABLE admin_audits");
-            sql.execute("ALTER TABLE history_rounds DROP COLUMN edition"); sql.execute("PRAGMA user_version=4");
         }
     }
 

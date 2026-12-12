@@ -34,7 +34,7 @@ final class RecordEncoding {
             out.writeInt(value.deathCount()); out.writeInt(value.revivalCount()); out.writeInt(value.advancementCount());
             optionalLong(out, value.firstEndNanos());
             out.writeUTF(value.finalRole().name()); strings(out, value.advancementSetFingerprints());
-            // Version 2: the skin, monster kills, latest revival and first-dragon damage.
+            // The skin, monster kills, latest revival and first-dragon damage.
             out.writeBoolean(value.skin() != null);
             if (value.skin() != null) {
                 out.writeUTF(value.skin().value());
@@ -46,17 +46,12 @@ final class RecordEncoding {
             out.writeDouble(value.firstDragonDamage()); optionalLong(out, value.lastDragonDamageSequence());
         });
     }
-    /** Reads both versions: a version 1 record (schema 5) knows no skin, kills, revival time or dragon damage. */
     static ParticipantRecord participant(byte[] payload) {
         return decode(payload, in -> {
-            String format = in.readUTF();
-            if (!format.equals("HR_PARTICIPANT_1") && !format.equals("HR_PARTICIPANT_2")) throw new IOException("Invalid participant format");
+            if (!in.readUTF().equals("HR_PARTICIPANT_2")) throw new IOException("Invalid participant format");
             UUID player = uuid(in); String name = in.readUTF(); long joined = in.readLong(), human = in.readLong();
             int deaths = in.readInt(), revivals = in.readInt(), advancements = in.readInt();
             Long firstEnd = optionalLong(in); var role = ParticipantRole.valueOf(in.readUTF()); var fingerprints = strings(in);
-            if (format.equals("HR_PARTICIPANT_1")) {
-                return new ParticipantRecord(player, name, joined, human, deaths, revivals, advancements, firstEnd, role, fingerprints);
-            }
             PlayerSkin skin = null;
             if (in.readBoolean()) {
                 String value = in.readUTF();
@@ -113,7 +108,7 @@ final class RecordEncoding {
             out.writeUTF("HR_HISTORY_2"); out.writeLong(edition); out.writeBoolean(trusted); out.write(snapshot);
         }));
     }
-    /** A voided projection digests apart from the one it set aside; one that is not voided digests as before schema 9. */
+    /** A voided projection digests apart from the one it set aside; one that is not voided digests by its edition alone. */
     static byte[] historyDigest(byte[] snapshot, boolean trusted, long edition, boolean voided) {
         if (!voided) return historyDigest(snapshot, trusted, edition);
         if (edition < 2) throw new IllegalArgumentException("Only a revision voids a history");
@@ -154,16 +149,10 @@ final class RecordEncoding {
     static byte[] participantDigest(UUID round, int lifeSequence, byte[] payload) {
         return WriteDigest.payload(encode(out -> { uuid(out, round); out.writeInt(lifeSequence); out.write(payload); }));
     }
-    /** An automatic report claim, schema 7 on: one per player, round and edition. */
+    /** An automatic report claim: one per player, round and edition. */
     static byte[] claimDigest(UUID playerId, UUID roundId, int edition, boolean delivered) {
         return WriteDigest.payload(encode(out -> {
             out.writeUTF("HR_CLAIM_2"); uuid(out, playerId); uuid(out, roundId); out.writeInt(edition); out.writeBoolean(delivered);
-        }));
-    }
-    /** A book claim as schemas 4 to 6 keyed it, with a volume; only read to migrate. */
-    static byte[] volumeClaimDigest(UUID playerId, UUID roundId, int edition, int volume, boolean delivered) {
-        return WriteDigest.payload(encode(out -> {
-            out.writeUTF("HR_CLAIM_1"); uuid(out, playerId); uuid(out, roundId); out.writeInt(edition); out.writeInt(volume); out.writeBoolean(delivered);
         }));
     }
     private static void uuid(DataOutputStream out, UUID value) throws IOException {

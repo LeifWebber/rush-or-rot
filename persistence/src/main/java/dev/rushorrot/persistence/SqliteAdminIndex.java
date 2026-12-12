@@ -19,19 +19,18 @@ import java.util.UUID;
 
 /** Administrator ledger and history projections. The caller owns the surrounding transaction. */
 final class SqliteAdminIndex {
-    private static final System.Logger LOGGER = System.getLogger("dev.rushorrot.persistence");
     private final Connection connection;
     SqliteAdminIndex(Connection connection) { this.connection = connection; }
 
-    void migrate() throws SQLException {
-        boolean editionPresent = false;
-        try (var statement = connection.createStatement(); var rows = statement.executeQuery("PRAGMA table_info(history_rounds)")) {
-            while (rows.next()) if ("edition".equals(rows.getString("name"))) editionPresent = true;
-        }
+    /**
+     * The administrator ledger, each history's immutable original (captured by a trigger as the history is first
+     * written) and the audited revisions. Created once with the schema, after the history table, inside the caller's
+     * transaction.
+     */
+    void createTables() throws SQLException {
         try (var sql = connection.createStatement()) {
-            if (!editionPresent) sql.execute("ALTER TABLE history_rounds ADD COLUMN edition INTEGER NOT NULL DEFAULT 1 CHECK(edition BETWEEN 1 AND 1001)");
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS admin_audits (
+                CREATE TABLE admin_audits (
                   sequence INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT NOT NULL UNIQUE,
                   round_id TEXT REFERENCES round_snapshots(round_id), actor TEXT NOT NULL, action TEXT NOT NULL,
                   reason TEXT NOT NULL, before_value TEXT NOT NULL, after_value TEXT NOT NULL,
@@ -39,22 +38,19 @@ final class SqliteAdminIndex {
                   audit_digest BLOB NOT NULL CHECK(length(audit_digest)=32),
                   write_digest BLOB NOT NULL CHECK(length(write_digest)=32))
                 """);
-            sql.execute("CREATE INDEX IF NOT EXISTS admin_audits_by_round ON admin_audits(round_id,sequence)");
+            sql.execute("CREATE INDEX admin_audits_by_round ON admin_audits(round_id,sequence)");
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS history_originals (
+                CREATE TABLE history_originals (
                   round_id TEXT PRIMARY KEY REFERENCES history_rounds(round_id), payload BLOB NOT NULL,
                   trusted_winner INTEGER NOT NULL CHECK(trusted_winner IN (0,1)),
                   payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32))
                 """);
             sql.execute("""
-                INSERT OR IGNORE INTO history_originals SELECT round_id,payload,trusted_winner,payload_digest FROM history_rounds
-                """);
-            sql.execute("""
-                CREATE TRIGGER IF NOT EXISTS capture_history_original AFTER INSERT ON history_rounds
+                CREATE TRIGGER capture_history_original AFTER INSERT ON history_rounds
                 BEGIN INSERT INTO history_originals VALUES (NEW.round_id,NEW.payload,NEW.trusted_winner,NEW.payload_digest); END
                 """);
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS history_revisions (
+                CREATE TABLE history_revisions (
                   operation_id TEXT PRIMARY KEY REFERENCES admin_audits(operation_id),
                   round_id TEXT NOT NULL REFERENCES history_originals(round_id), edition INTEGER NOT NULL CHECK(edition BETWEEN 2 AND 1001),
                   payload BLOB NOT NULL, write_digest BLOB NOT NULL CHECK(length(write_digest)=32),
@@ -62,7 +58,6 @@ final class SqliteAdminIndex {
                   after_digest BLOB NOT NULL CHECK(length(after_digest)=32),
                   UNIQUE(round_id,edition))
                 """);
-            sql.execute("PRAGMA user_version=5");
         }
     }
 
@@ -130,37 +125,6 @@ final class SqliteAdminIndex {
                     if (!snapshot.roundId().equals(roundId) || snapshot.result() == null) throw new SQLException("Original history tags mismatch");
                     return new Original(snapshot, trusted, payload);
                 } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid original history", invalid); }
-            }
-        }
-    }
-
-    /**
-     * Schema 9: a voided flag beside each history, set and cleared only by audited revisions, and a corrected flag that
-     * records whether any revision of the round was a correction. Safe to repeat over its own result.
-     */
-    void migrateVoids() throws SQLException {
-        var columns = new java.util.HashSet<String>();
-        try (var statement = connection.createStatement(); var rows = statement.executeQuery("PRAGMA table_info(history_rounds)")) {
-            while (rows.next()) columns.add(rows.getString("name"));
-        }
-        try (var sql = connection.createStatement()) {
-            if (!columns.contains("voided")) sql.execute("ALTER TABLE history_rounds ADD COLUMN voided INTEGER NOT NULL DEFAULT 0 CHECK(voided IN (0,1))");
-            if (!columns.contains("corrected")) sql.execute("ALTER TABLE history_rounds ADD COLUMN corrected INTEGER NOT NULL DEFAULT 0 CHECK(corrected IN (0,1))");
-        }
-        var corrected = new java.util.TreeSet<String>();
-        try (var sql = connection.createStatement(); var rows = sql.executeQuery("SELECT round_id,payload,write_digest FROM history_revisions")) {
-            while (rows.next()) {
-                byte[] payload = rows.getBytes("payload");
-                digest(WriteDigest.payload(payload), rows.getBytes("write_digest"), "History revision");
-                HistoryRevision request;
-                try { request = RecordEncoding.revision(payload); }
-                catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history revision", invalid); }
-                if (request.action() == HistoryRevision.Action.CORRECT) corrected.add(rows.getString("round_id"));
-            }
-        }
-        for (String round : corrected) {
-            try (var statement = connection.prepareStatement("UPDATE history_rounds SET corrected=1 WHERE round_id=?")) {
-                statement.setString(1, round); statement.executeUpdate();
             }
         }
     }
@@ -244,94 +208,6 @@ final class SqliteAdminIndex {
             }
         }
         return original;
-    }
-
-    /**
-     * Schema 6 trusts an owner's correction that names a winner; schema 5 replayed every correction as untrusted. A
-     * chain without such a correction replays identically and is left untouched. A chain with one is replayed under the
-     * new rule, keeping the winner and the timing doubt the owner recorded, and every digest along it is rewritten.
-     * Schema 5 never checked a corrected winner against the round's participants: such a correction now names nobody.
-     * Audits, revisions and book claims all stay.
-     */
-    void migrateCorrections() throws SQLException {
-        var rounds = new ArrayList<UUID>();
-        try (var sql = connection.createStatement();
-             var rows = sql.executeQuery("SELECT DISTINCT round_id FROM history_revisions ORDER BY round_id")) {
-            while (rows.next()) rounds.add(UUID.fromString(rows.getString(1)));
-        }
-        for (UUID round : rounds) migrateCorrections(round);
-    }
-
-    private record StoredRevision(String operationId, long edition, HistoryRevision request) {}
-
-    private void migrateCorrections(UUID round) throws SQLException {
-        var chain = new ArrayList<StoredRevision>();
-        try (var statement = connection.prepareStatement("SELECT * FROM history_revisions WHERE round_id=? ORDER BY edition")) {
-            statement.setString(1, round.toString());
-            try (var rows = statement.executeQuery()) {
-                while (rows.next()) {
-                    byte[] payload = rows.getBytes("payload");
-                    digest(WriteDigest.payload(payload), rows.getBytes("write_digest"), "History revision");
-                    try { chain.add(new StoredRevision(rows.getString("operation_id"), rows.getLong("edition"), RecordEncoding.revision(payload))); }
-                    catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history revision", invalid); }
-                }
-            }
-        }
-        if (chain.stream().noneMatch(stored -> namesWinner(stored.request()))) return;
-        Original original = original(round);
-        byte[] payload = original.payload(); boolean trusted = original.trusted(); long edition = 1;
-        var reasons = new ArrayList<String>();
-        for (var stored : chain) {
-            HistoryRevision request = stored.request();
-            if (namesWinner(request) && !participant(round, request.result().winner())) {
-                request = new HistoryRevision(request.operationId(), request.roundId(), request.expectedEdition(),
-                        new RoundResult(request.result().kind(), null, request.result().reason()), request.challengeNanos(),
-                        request.timingUncertain(), request.action());
-                reasons.add("第 " + stored.edition() + " 版修正的胜者 " + stored.request().result().winner() + " 不是参赛者，改为无胜者");
-            } else if (namesWinner(request)) {
-                reasons.add("第 " + stored.edition() + " 版修正确立胜者 " + request.result().winner());
-            }
-            byte[] before = RecordEncoding.historyDigest(payload, trusted, edition);
-            try {
-                trusted = verifiedTrust(request, original);
-                payload = projectionPayload(RoundSnapshotCodec.decode(payload), request);
-            } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid revised projection", invalid); }
-            byte[] requestPayload = RecordEncoding.revision(request), ownerDigest = WriteDigest.payload(requestPayload);
-            try (var statement = connection.prepareStatement("""
-                UPDATE history_revisions SET payload=?,write_digest=?,before_digest=?,after_digest=? WHERE operation_id=?
-                """)) {
-                statement.setBytes(1, requestPayload); statement.setBytes(2, ownerDigest); statement.setBytes(3, before);
-                statement.setBytes(4, RecordEncoding.historyDigest(payload, trusted, ++edition));
-                statement.setString(5, stored.operationId()); statement.executeUpdate();
-            }
-            try (var statement = connection.prepareStatement("UPDATE admin_audits SET write_digest=? WHERE operation_id=?")) {
-                statement.setBytes(1, ownerDigest); statement.setString(2, stored.operationId()); statement.executeUpdate();
-            }
-        }
-        var snapshot = RoundSnapshotCodec.decode(payload);
-        try (var statement = connection.prepareStatement("""
-            UPDATE history_rounds SET challenge_millis=?,eligible=?,trusted_winner=?,payload=?,payload_digest=? WHERE round_id=? AND edition=?
-            """)) {
-            statement.setLong(1, snapshot.challengeMillis()); statement.setBoolean(2, SqliteRecordIndex.eligible(snapshot, trusted));
-            statement.setBoolean(3, trusted); statement.setBytes(4, payload);
-            statement.setBytes(5, RecordEncoding.historyDigest(payload, trusted, edition));
-            statement.setString(6, round.toString()); statement.setLong(7, edition);
-            if (statement.executeUpdate() != 1) throw new SQLException("History edition does not match its revisions");
-        }
-        LOGGER.log(System.Logger.Level.WARNING, "升级到 schema 6：按新规则重写第 " + snapshot.sequence() + " 轮（" + round + "）的修正记录："
-                + String.join("；", reasons) + "。最终" + (trusted ? "胜者已确立" : "无确立的胜者")
-                + (SqliteRecordIndex.eligible(snapshot, trusted) ? "，计入最快榜" : "，不计入最快榜"));
-    }
-
-    private static boolean namesWinner(HistoryRevision request) {
-        return request.action() == HistoryRevision.Action.CORRECT && request.result().winner() != null;
-    }
-
-    private boolean participant(UUID round, UUID player) throws SQLException {
-        try (var statement = connection.prepareStatement("SELECT 1 FROM participant_records WHERE round_id=? AND player_id=?")) {
-            statement.setString(1, round.toString()); statement.setString(2, player.toString());
-            try (var rows = statement.executeQuery()) { return rows.next(); }
-        }
     }
 
     void revise(HistoryRevision request, AdminAudit audit, RoundHistory current, Original original) throws SQLException {
