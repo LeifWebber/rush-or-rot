@@ -81,7 +81,8 @@ public final class PlayerProfiles implements AutoCloseable {
     private final java.util.concurrent.Executor callbacks;
 
     public PlayerProfiles(MinecraftServer server, Path root, Supplier<ServerLevel> lobby, Supplier<Vec3> lobbySpawn) {
-        this(server, root, lobby, lobbySpawn, dev.rushorrot.round.MainThreadExecutor.forServer(server));
+        // Deferred: a write that lands before its callback is attached must not apply inside the call that started it.
+        this(server, root, lobby, lobbySpawn, dev.rushorrot.round.MainThreadExecutor.forServer(server).deferred());
     }
 
     /** Explicit callback executor; durable IO is still owned and drained by this profile service. */

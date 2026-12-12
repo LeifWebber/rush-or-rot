@@ -30,7 +30,18 @@ public final class MainThreadExecutor implements Executor {
     public void execute(Runnable task, Runnable rejected) {
         Objects.requireNonNull(task);Objects.requireNonNull(rejected);
         if(Thread.currentThread()==owner) task.run();
-        else if(!accepting.getAsBoolean()) rejected.run();
+        else enqueue(task,rejected);
+    }
+
+    /**
+     * Completions that never run inside the call that started their work. A future already complete when its callback
+     * is attached fires on the attaching thread; {@link #execute} would run it inline on the owner, before the caller
+     * has finished the state the callback builds on. Here the owner queues too, like any IO caller.
+     */
+    public Executor deferred() { return task->enqueue(Objects.requireNonNull(task),()->{}); }
+
+    private void enqueue(Runnable task, Runnable rejected) {
+        if(!accepting.getAsBoolean()) rejected.run();
         else enqueue.accept(()->{if(accepting.getAsBoolean())task.run();else rejected.run();});
     }
 }
