@@ -184,25 +184,45 @@ def process(side):
     return data
 
 
-def start(side):
-    if side == 'client': start('server')
+# The managed server runs either 'development' (the sandbox rordev and the client GameTest use) or 'competition/<mode>'.
+def competition_runtime(mode):
+    return 'competition/' + (mode or 'hardcore')
+
+
+def start(side, runtime=None):
+    """Starts one managed instance; the client also starts the server it joins. runtime None reuses whatever server is
+    already managed and starts the development sandbox when there is none; a named runtime must match the running one."""
+    if side == 'client':
+        start('server', runtime)
     prepare()
-    if process(side):
+    running = process(side)
+    if side == 'server' and running:
+        current = running.get('runtime', 'development')
+        if runtime is not None and current != runtime:
+            raise RuntimeError(f'Managed server runs {current}, not {runtime}; stop it first')
+    if running:
         status = rpc(side, 'info.status')
         if side == 'client': rpc(side, 'player.getState')
         elif not status.get('serverPresent'): raise RuntimeError('Managed server is not ready; inspect launch.log')
-        print(side + ' already managed/ready')
+        print(side + ' already managed/ready' + ('' if side == 'client' else ' (' + running.get('runtime', 'development') + ')'))
         return
     if any(listening(p) for p in PORTS[side]):
         raise RuntimeError('Debug port already occupied for ' + side)
     task = ':platforms:mc263:runDebug' + side.title()
+    command = [str(ROOT / 'gradlew'), task, '--console=plain']
+    record = {}
+    if side == 'server':
+        runtime = runtime or 'development'
+        record['runtime'] = runtime
+        if runtime != 'development':
+            command += ['-ProrCompetition=true', '-ProrInitialMode=' + runtime.split('/', 1)[1]]
     log = BASE / side / 'launch.log'
     with log.open('w') as output:
-        p = subprocess.Popen([str(ROOT / 'gradlew'), task, '--console=plain'],
-            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+        p = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+            start_new_session=True)
     time.sleep(.5)
-    command = subprocess.run(['ps', '-p', str(p.pid), '-o', 'command='], capture_output=True, text=True).stdout.strip()
-    (BASE / side / 'process.json').write_text(json.dumps(dict(pid=p.pid, command=command)))
+    identity = subprocess.run(['ps', '-p', str(p.pid), '-o', 'command='], capture_output=True, text=True).stdout.strip()
+    (BASE / side / 'process.json').write_text(json.dumps(dict(pid=p.pid, command=identity, **record)))
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         if p.poll() is not None:
@@ -310,11 +330,16 @@ def main():
     p.add_argument('--params', default='{}')
     p.add_argument('--command')
     p.add_argument('--seconds', type=int, choices=range(1, 61), default=10)
+    p.add_argument('--competition', action='store_true',
+        help='start: run the server on the competition runtime (lobby and rounds) instead of the development sandbox')
+    p.add_argument('--mode', choices=['normal', 'hardcore'], help='start --competition: initial round mode, default hardcore')
     a = p.parse_args()
+    if a.mode and not a.competition: p.error('--mode requires --competition')
+    if a.competition and a.action != 'start': p.error('--competition only applies to start')
     if a.action == 'prepare': prepare()
     elif a.action == 'configure-mcp': configure_mcp()
     elif a.action == 'register-mcp': configure_mcp(register=True)
-    elif a.action == 'start': start(a.side)
+    elif a.action == 'start': start(a.side, competition_runtime(a.mode) if a.competition else None)
     elif a.action == 'stop': stop(a.side)
     elif a.action == 'profile': profile(a.side, a.seconds)
     else:
