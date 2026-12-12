@@ -70,6 +70,39 @@ class ParticipationExitTest {
         }
     }
 
+    @Test void anExcludedCampMonsterLosesItsRevivalEntitlementAndTheAltarRefusesIt() {
+        for (var role : new ParticipantRole[]{ParticipantRole.WITHDRAWN, ParticipantRole.DISQUALIFIED}) {
+            var e = engine(RoundPhase.RUNNING, 0, human(a), monster().withWallet(MonsterWallet.EMPTY.credit(7)));
+            var held = e.committed().participants().get(m);
+            assertEquals(2, held.revivalCharges()); assertTrue(held.revivalEntitled());
+            assertEquals(7, held.wallet().coins());
+            apply(e, exit(e, m, role));
+            var excluded = e.committed().participants().get(m);
+            assertEquals(role, excluded.role());
+            assertEquals(0, excluded.revivalCharges(), "The entitlement dies with the seat: " + role);
+            assertFalse(excluded.revivalEntitled());
+            assertEquals(MonsterWallet.EMPTY, excluded.wallet());
+            assertEquals(1, excluded.lifeSequence(), "No artificial death or new life");
+            var life = excluded.lifeSequence(); var deployment = excluded.monsterDeploymentSequence();
+            assertThrows(IllegalStateException.class, () -> e.proposeRevival(UUID.randomUUID(), round, m, life, deployment));
+            assertThrows(IllegalStateException.class, () -> e.proposeAdminGrantRevival(UUID.randomUUID(), round, m, life, 0, 1));
+            assertFalse(e.pending());
+            assertEquals(ParticipantRole.HUMAN_ACTIVE, e.view().participants().get(a).role());
+            assertEquals(1, e.view().onlineHumans());
+        }
+    }
+
+    @Test void anUnexcludedCampMonsterWithTheSameEntitlementStillRevivesOnce() {
+        var e = engine(RoundPhase.RUNNING, 0, human(a), monster());
+        apply(e, e.proposeRevival(UUID.randomUUID(), round, m, 1, 3));
+        var revived = e.committed().participants().get(m);
+        assertEquals(ParticipantRole.HUMAN_ACTIVE, revived.role());
+        assertEquals(2, revived.lifeSequence());
+        assertEquals(1, revived.revivalCharges(), "One of the two charges is spent");
+        assertThrows(IllegalStateException.class, () -> e.proposeRevival(UUID.randomUUID(), round, m, 1, 3),
+                "The old camp identity is stale once the life has started");
+    }
+
     @Test void lastHumanExitUsesRescueAndRemovingTheRemainingReviverEndsTheRound() {
         var e = engine(RoundPhase.RUNNING, 0, human(a), monster());
         apply(e, exit(e, a, ParticipantRole.WITHDRAWN));
