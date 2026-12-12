@@ -97,7 +97,7 @@ class JoinOrderTest {
         var players = new LinkedHashMap<UUID, Participant>();
         roles.forEach((id, role) -> players.put(id, new Participant(id, "P" + id.getLeastSignificantBits(), role, true, false,
                 0, role == ParticipantRole.LOBBY ? -1 : 0, role == ParticipantRole.LOBBY ? 0 : 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0,
+                MonsterRole.ZOMBIE, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0,
                 Map.of(), MonsterWallet.EMPTY, 0, false)));
         return players;
     }

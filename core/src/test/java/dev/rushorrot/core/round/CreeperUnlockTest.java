@@ -31,8 +31,8 @@ class CreeperUnlockTest {
         assertTrue(hunter(engine).wallet().roleChosen());
 
         online(engine, threeStars, false);
-        accept(engine, engine.proposeMonsterSelection(UUID.randomUUID(), round, hunter, 1, 0,
-                MonsterRole.CREEPER, MonsterDimension.OVERWORLD));
+        accept(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, hunter, 1, 0,
+                MonsterRole.CREEPER));
         assertEquals(20, hunter(engine).wallet().coins());
     }
 
@@ -40,8 +40,8 @@ class CreeperUnlockTest {
         var zombie = camp(29);
         var engine = engine(RULES, zombie.withWallet(zombie.wallet().park("zombie-body")), true);
         var before = engine.committed();
-        var error = assertThrows(Refusal.Exception.class, () -> engine.proposeMonsterSelection(UUID.randomUUID(), round,
-                hunter, 1, 0, MonsterRole.CREEPER, MonsterDimension.OVERWORLD));
+        var error = assertThrows(Refusal.Exception.class, () -> engine.proposeMonsterRole(UUID.randomUUID(), round,
+                hunter, 1, 0, MonsterRole.CREEPER));
         assertEquals(Refusal.NOT_ENOUGH_COINS, error.refusal());
         assertTrue(error.getMessage().contains("需要 30，现有 29"));
         assertFalse(engine.pending());
@@ -59,8 +59,8 @@ class CreeperUnlockTest {
         assertEquals(before, engine.committed());
 
         online(engine, threeStars, true);
-        accept(engine, engine.proposeMonsterSelection(UUID.randomUUID(), round, hunter, 1, 0,
-                MonsterRole.CREEPER, MonsterDimension.OVERWORLD));
+        accept(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, hunter, 1, 0,
+                MonsterRole.CREEPER));
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
         assertEquals(20, hunter(engine).wallet().coins());
     }

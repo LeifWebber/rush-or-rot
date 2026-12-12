@@ -15,7 +15,7 @@ class LateShelterTest {
 
     static Participant human(long joinedAt, int life, long lifeHuman) {
         return new Participant(UUID.randomUUID(), "Late", ParticipantRole.HUMAN_ACTIVE, true, false, lifeHuman, joinedAt, life, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, lifeHuman);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, lifeHuman);
     }
 
     @Test void defaultsToFiveMinutesOfTheFirstLifesOwnHumanTime() {

@@ -218,7 +218,7 @@ class AdminAdjustmentTest {
     private Participant camp(int coins) {
         var wallet = coins == 0 ? MonsterWallet.EMPTY : MonsterWallet.EMPTY.credit(coins);
         return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 2, Map.of(), wallet);
+                MonsterRole.ZOMBIE, 0, 2, Map.of(), wallet);
     }
 
     private static void accept(RoundEngine engine, RoundTransition transition) { assertTrue(engine.accept(transition)); }

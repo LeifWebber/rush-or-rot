@@ -301,15 +301,14 @@ public abstract class PlayerIsolationNetworkMixin {
     }
 
     @Inject(method = "handleClientCommand", at = @At("HEAD"), cancellable = true)
-    private void ror$allowOnlyCommittedRespawn(ServerboundClientCommandPacket packet, CallbackInfo ci) {
+    private void ror$holdSealedClientCommand(ServerboundClientCommandPacket packet, CallbackInfo ci) {
         if (!player.level().getServer().isSameThread()) return;
         // The celebration coordinator replaces dead bodies itself, as spectators beside the dragon pool.
         if (packet.getAction() == ServerboundClientCommandPacket.Action.PERFORM_RESPAWN && CelebrationRuntime.ownsRespawn(player)) {
             ci.cancel(); return;
         }
-        if (!PlayerProfiles.sealed(player)) return;
-        if (packet.getAction() != ServerboundClientCommandPacket.Action.PERFORM_RESPAWN
-                || !PlayerProfiles.isRespawnAllowed(player)) ci.cancel();
+        // A sealed body's client commands are all dropped, respawn included: the server respawns a held death itself.
+        if (PlayerProfiles.sealed(player)) ci.cancel();
     }
 
     // Both run on the server thread (vanilla's tryHandleChat schedules them). /tell, /me and the like stay usable.

@@ -56,7 +56,7 @@ public final class RoundSnapshotCodec {
                 writeUuid(out, p.id()); writeText(out, p.name()); writeText(out, p.role().name());
                 out.writeBoolean(p.online()); out.writeBoolean(p.ready()); out.writeLong(p.humanNanos());
                 out.writeLong(p.joinedAtChallengeNanos()); out.writeInt(p.lifeSequence()); out.writeInt(p.revivalCharges());
-                writeText(out, p.monsterRole().name()); writeText(out, p.monsterDimension().name());
+                writeText(out, p.monsterRole().name());
                 out.writeLong(p.monsterCooldownNanos()); out.writeInt(p.monsterDeploymentSequence());
                 out.writeInt(p.monsterSkillReadyAtMillis().size());
                 for (var skill : MonsterSkill.values()) {
@@ -385,7 +385,6 @@ public final class RoundSnapshotCodec {
                 int lifeSequence = in.readInt();
                 int revivalCharges = in.readInt();
                 MonsterRole monsterRole = MonsterRole.valueOf(readText(in, 64));
-                MonsterDimension monsterDimension = MonsterDimension.valueOf(readText(in, 64));
                 long monsterCooldown = in.readLong();
                 int deploymentSequence = in.readInt();
                 var skillCooldowns = new LinkedHashMap<MonsterSkill, Long>();
@@ -399,7 +398,7 @@ public final class RoundSnapshotCodec {
                 long lifeHumanNanos = in.readLong();
                 Participant p = new Participant(playerId, name, role, online, ready,
                         humanNanos, joinedAt, lifeSequence, revivalCharges,
-                        monsterRole, monsterDimension, monsterCooldown, deploymentSequence, skillCooldowns, wallet, lifeHumanNanos);
+                        monsterRole, monsterCooldown, deploymentSequence, skillCooldowns, wallet, lifeHumanNanos);
                 if (players.put(playerId, p) != null) throw new IOException("Duplicate participant UUID");
             }
             RoundResult result = null;

@@ -150,7 +150,7 @@ public final class TrophyHead {
             case "end" -> "末地";
             default -> "主世界";
         };
-        return (trophy.stars() > 0 ? "★".repeat(trophy.stars()) + " · " : "") + dimension
+        return "★".repeat(trophy.stars()) + " · " + dimension
                 + " · 挑战第 " + Notices.clock(trophy.challengeNanos() / 1_000_000);
     }
 

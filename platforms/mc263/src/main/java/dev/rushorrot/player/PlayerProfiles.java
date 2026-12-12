@@ -361,7 +361,6 @@ public final class PlayerProfiles implements AutoCloseable {
         reloadSuspendedBody(entry, body);
         ((ProfileTagged) player).ror$generation(entry.target);
         ((ProfileTagged) player).ror$isolated(true);
-        ((ProfileTagged) player).ror$respawnPermitted(false);
         // Every way out of a draft ends here; the client goes back to the player's real level and command tree.
         dev.rushorrot.permission.DraftCommandScope.resync(player);
     }
@@ -840,11 +839,6 @@ public final class PlayerProfiles implements AutoCloseable {
         Spills.drop(player, owed);
     }
 
-    public static boolean isRespawnAllowed(ServerPlayer player) {
-        return RushOrRotProperties.competitionEnabled() && ((ProfileTagged) player).ror$respawnPermitted()
-                && isLocked(player);
-    }
-
     public void onLogin(ServerPlayer player) { suspend(player, true); }
 
     /**
@@ -869,7 +863,6 @@ public final class PlayerProfiles implements AutoCloseable {
         entry.fromLogin = fromLogin;
         players.put(player.getUUID(), entry);
         tagged.ror$isolated(true);
-        tagged.ror$respawnPermitted(false);
         // A camp body stood up in capture() already; a round body's mount stays in its suspension and is left here.
         standUp(player);
         if (player.connection == null) {
@@ -919,7 +912,6 @@ public final class PlayerProfiles implements AutoCloseable {
         entry.deathHeld = true;
         // The admitted native death remains the authoritative save until it is suspended.
         // Persisting isolated=true here would make prepare() prefer its older living archive.
-        ((ProfileTagged) player).ror$respawnPermitted(false);
     }
 
     /** Scoped override: a committed monster is born in the persistent lobby, never at a human bed/anchor;
@@ -1021,7 +1013,6 @@ public final class PlayerProfiles implements AutoCloseable {
         ((ProfileTagged) replacement).ror$generation(old.target);
         ((ProfileTagged) replacement).ror$lifeSequence(p.lifeSequence());
         ((ProfileTagged) replacement).ror$isolated(true);
-        ((ProfileTagged) replacement).ror$respawnPermitted(false);
         ((ProfileTagged) replacement).ror$suspensionId(UUID.randomUUID().toString());
         placeExcluded(replacement);
         var rebound = new Entry(replacement, Optional.of(old.target), false, capture(replacement, false));
@@ -1071,7 +1062,6 @@ public final class PlayerProfiles implements AutoCloseable {
         if (!player.teleportTo(level, position.x, position.y, position.z, Set.of(), yaw, 0, true)) return false;
         player.setGameMode(GameType.SURVIVAL);
         ((ProfileTagged) player).ror$isolated(false);
-        ((ProfileTagged) player).ror$respawnPermitted(false);
         entry.admitted = true;
         entry.sortie = true;
         entry.deathHeld = false;
@@ -1110,7 +1100,6 @@ public final class PlayerProfiles implements AutoCloseable {
         ((ProfileTagged) replacement).ror$generation(old.target);
         ((ProfileTagged) replacement).ror$lifeSequence(participant.lifeSequence());
         ((ProfileTagged) replacement).ror$isolated(true);
-        ((ProfileTagged) replacement).ror$respawnPermitted(false);
         ((ProfileTagged) replacement).ror$suspensionId(UUID.randomUUID().toString());
         var camp = dev.rushorrot.world.LobbyWorld.open(server);
         if (camp.ready() && lobby.get() == camp.holdingLevel()) placeInLobby(replacement, dev.rushorrot.core.lobby.plan.Landing.MONSTER);
@@ -1210,7 +1199,6 @@ public final class PlayerProfiles implements AutoCloseable {
             dev.rushorrot.revival.FallenCompass.give(player, round.roundId(), participant.lifeSequence(), spawnLevel, spawn, leftovers);
             dev.rushorrot.revival.StrongholdCompass.give(player, participant, spawnLevel, leftovers);
             ((ProfileTagged) player).ror$lifeSequence(participant.lifeSequence());
-            ((ProfileTagged) player).ror$respawnPermitted(false);
             if (!player.teleportTo(spawnLevel, spawn.x, spawn.y, spawn.z, Set.of(), landing.yaw(), 0, true)) {
                 applyLobbyMode(player);
                 return false;
@@ -1315,10 +1303,10 @@ public final class PlayerProfiles implements AutoCloseable {
     }
 
     /** A human body respawned in a round world has no life to continue: it is quarantined in the lobby. */
-    public void onRespawn(ServerPlayer previous, ServerPlayer replacement, RoundSnapshot round) {
+    public void onRespawn(ServerPlayer replacement) {
         requireMainThread();
+        // A connected body: suspend() already moves it to the lobby.
         suspend(replacement, false);
-        moveToLobby(replacement);
     }
 
     /**
@@ -1450,7 +1438,6 @@ public final class PlayerProfiles implements AutoCloseable {
             closeSuspendedContainer(player);
             var tagged = (ProfileTagged) player;
             tagged.ror$isolated(true);
-            tagged.ror$respawnPermitted(false);
             tagged.ror$clearLoadedProfile();
             moveToLobby(player);
         }
@@ -1619,7 +1606,6 @@ public final class PlayerProfiles implements AutoCloseable {
         tags.ror$lifeSequence(((ProfileTagged) previous).ror$lifeSequence());
         tags.ror$suspensionId(((ProfileTagged) previous).ror$suspensionId());
         tags.ror$isolated(true);
-        tags.ror$respawnPermitted(false);
         var rebound = new Entry(replacement, old.source, true, old.original);
         rebound.target = old.target;
         rebound.resume = old.resume;
@@ -1720,7 +1706,6 @@ public final class PlayerProfiles implements AutoCloseable {
             ((ProfileTagged) player).ror$generation(entry.target);
             ((ProfileTagged) player).ror$lifeSequence(participant.lifeSequence());
             ((ProfileTagged) player).ror$isolated(false);
-            ((ProfileTagged) player).ror$respawnPermitted(false);
             entry.admitted = true;
             player.setGameMode(GameType.SURVIVAL);
             if (!entry.fresh) {
@@ -1844,7 +1829,6 @@ public final class PlayerProfiles implements AutoCloseable {
                     ((ProfileTagged) entry.player).ror$generation(target);
                     ((ProfileTagged) entry.player).ror$suspensionId(entry.resume.getStringOr(SUSPENSION_ID, ""));
                     ((ProfileTagged) entry.player).ror$isolated(true);
-                    ((ProfileTagged) entry.player).ror$respawnPermitted(false);
                     closeSuspendedContainer(entry.player);
                     if (plan.transition().phase() == ProfileJournal.Phase.VERIFIED) {
                         entry.diskSafe = true;
@@ -1915,7 +1899,6 @@ public final class PlayerProfiles implements AutoCloseable {
         entry.ready = false;
         entry.admitted = false;
         ((ProfileTagged) entry.player).ror$isolated(true);
-        ((ProfileTagged) entry.player).ror$respawnPermitted(false);
         LOGGER.error("{} UUID={}", entry.problem, entry.player.getUUID(), error);
         if (entry.connected && entry.player.connection != null) {
             dev.rushorrot.notice.Notices.personal(entry.player, "你的存档读取出错，本轮暂时不能参赛，请联系管理员");
@@ -2117,7 +2100,6 @@ public final class PlayerProfiles implements AutoCloseable {
         player.getAdvancements().flushDirty(player, true);
         ((ProfileTagged) player).ror$generation(generation);
         ((ProfileTagged) player).ror$lifeSequence(0);
-        ((ProfileTagged) player).ror$respawnPermitted(false);
         ((ProfileTagged) player).ror$isolated(true);
         player.resetSentInfo();
         player.onUpdateAbilities();

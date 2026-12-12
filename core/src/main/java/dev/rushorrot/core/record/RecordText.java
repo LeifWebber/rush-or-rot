@@ -47,7 +47,7 @@ public final class RecordText {
             case MONSTER_LOBBY, MONSTER_DEPLOYED -> "是怪物";
             case WITHDRAWN -> "退出本轮";
             case DISQUALIFIED -> "被取消资格";
-            case LOBBY, TRANSITION_PENDING -> "未参赛";
+            case LOBBY -> "未参赛";
         };
     }
 

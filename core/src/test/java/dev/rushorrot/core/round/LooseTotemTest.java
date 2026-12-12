@@ -40,7 +40,7 @@ class LooseTotemTest {
 
     private Participant monster(int charges) {
         return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                70, 20, 1, charges, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 3, Map.of());
+                70, 20, 1, charges, MonsterRole.ZOMBIE, 0, 3, Map.of());
     }
 
     private RoundEngine fixture(Participant... participants) {

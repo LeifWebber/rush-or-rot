@@ -45,7 +45,6 @@ class MonsterRoundTest {
         apply(engine, engine.proposeOnline(UUID.randomUUID(), survivor, "Survivor", false));
         assertEquals(45_000_000_000L, player(engine).monsterCooldownNanos());
         assertEquals(MonsterRole.ZOMBIE, player(engine).monsterRole());
-        assertEquals(MonsterDimension.OVERWORLD, player(engine).monsterDimension());
         clock.seconds(44);
         assertEquals(1_000_000_000L, player(engine).monsterCooldownNanos());
         assertThrows(IllegalStateException.class, () -> deploy(engine, 0));
@@ -72,13 +71,11 @@ class MonsterRoundTest {
         apply(engine, engine.proposeMonsterDeath(UUID.randomUUID(), round, player, 1, 2));
         Participant current = player(engine);
         assertEquals(MonsterRole.SKELETON, current.monsterRole());
-        assertEquals(MonsterDimension.OVERWORLD, current.monsterDimension());
         assertEquals(2, current.monsterDeploymentSequence());
         var entitled = new Participant(player, "Entitled", current.role(), true, false, current.humanNanos(),
-                0, 1, true, current.monsterRole(), current.monsterDimension(), current.monsterCooldownNanos(), 2);
+                0, 1, true, current.monsterRole(), current.monsterCooldownNanos(), 2);
         assertTrue(entitled.withSession("Renamed", false).revivalEntitled());
         assertEquals(MonsterRole.SKELETON, entitled.withRole(ParticipantRole.MONSTER_DEPLOYED).monsterRole());
-        assertEquals(MonsterDimension.OVERWORLD, entitled.accrue(1).monsterDimension());
         assertEquals(2, entitled.start(0).monsterDeploymentSequence());
     }
 
@@ -159,12 +156,12 @@ class MonsterRoundTest {
 
     @Test void committedSelectionCodecAndCopiesRetainQualificationAndCounters() {
         Participant chosen = new Participant(player, "Chosen", ParticipantRole.MONSTER_LOBBY, true, false,
-                99, 5, 7, true, MonsterRole.CREEPER, MonsterDimension.NETHER, 9_999, 4);
+                99, 5, 7, true, MonsterRole.CREEPER, 9_999, 4);
         var snapshot = new RoundSnapshot(round, 1, 2, 3, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.NO_ONLINE_HUMANS, 99, 0, Map.of(player, chosen), false, false, null);
         assertEquals(snapshot, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(snapshot)));
         assertEquals(chosen.monsterRole(), chosen.withReady(false).monsterRole());
-        assertEquals(chosen.monsterDimension(), chosen.withSession("Other", false).monsterDimension());
+        assertEquals(chosen.monsterRole(), chosen.withSession("Other", false).monsterRole());
         assertTrue(chosen.monsterLobby(30).revivalEntitled());
         assertTrue(chosen.deployMonster().revivalEntitled());
     }

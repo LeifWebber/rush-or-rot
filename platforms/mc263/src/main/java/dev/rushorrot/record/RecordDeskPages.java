@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -168,9 +167,8 @@ public final class RecordDeskPages {
             body.add(message(stars));
         }
         body.add(message(List.of(Component.literal("参赛 " + card.participantCount() + " 人"))));
-        var facts = Stream.concat(card.rushOrRotVersion().map(version -> "怪猎速通 " + version).stream(),
-                Stream.of("难度 " + RecordText.difficulty(round.rules().difficulty()), "种子 " + round.seed()))
-                .collect(Collectors.joining(" · "));
+        var facts = String.join(" · ", "怪猎速通 " + card.rushOrRotVersion(),
+                "难度 " + RecordText.difficulty(round.rules().difficulty()), "种子 " + round.seed());
         body.add(message(List.of(Component.literal(facts).withStyle(ChatFormatting.GRAY),
                 Component.literal("规则与数值说明：" + RULES_TEXT).withStyle(ChatFormatting.DARK_GRAY))));
         String back = "/" + id + "/" + from;

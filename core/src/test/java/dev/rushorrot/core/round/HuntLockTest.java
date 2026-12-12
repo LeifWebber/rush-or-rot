@@ -219,19 +219,19 @@ class HuntLockTest {
 
     private static Participant human(UUID id, HumanThreat threat) {
         return new Participant(id, id.toString().substring(0, 8), ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, threat);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, threat);
     }
 
     private Participant camp() {
         return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 2, Map.of(), MonsterWallet.EMPTY);
+                MonsterRole.ZOMBIE, 0, 2, Map.of(), MonsterWallet.EMPTY);
     }
 
     /** A monster out on its third sortie, hunting {@link #quarry}; a second monster waits in the camp. */
     private RoundEngine deployed(HumanThreat quarryThreat, HumanThreat killerThreat) {
         var players = new LinkedHashMap<UUID, Participant>();
         var waiting = new Participant(second, "Second", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY);
         for (var p : List.of(human(quarry, quarryThreat), human(killer, killerThreat), human(other, HumanThreat.NONE), camp(), waiting))
             players.put(p.id(), p);
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,

@@ -180,7 +180,7 @@ public final class HumanEntry {
                 case WAITING, COUNTDOWN -> approach(lobby) + "准备"; case RUNNING, RESCUE -> "挑战中 · 可中途加入";
                 case PREPARING -> "世界准备中";
                 case SETTLING -> RoundResultText.stageLabel(round.result(), "挑战成功");
-                case CELEBRATING -> RoundResultText.stageLabel(round.result(), "通关庆祝中");
+                case CELEBRATING -> "通关庆祝中";
                 case ROTATING -> "正在准备新一轮";
                 case RECOVERY_REQUIRED -> "比赛已暂停";
             }); lastLabel = label;

@@ -276,7 +276,7 @@ public final class DeathNarrationGameTest {
                 // Books the debt alone, without a body dying: the owner's last human death was the victim's doing.
                 var monster = f.participants.get(f.owner.getUUID());
                 f.participants.put(monster.id(), new Participant(monster.id(), monster.name(), ParticipantRole.HUMAN_ACTIVE, true, false,
-                        0, 0, 1, false, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 1));
+                        0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1));
                 DeathNarration.dying(f.owner, f.level.damageSources().playerAttack(victim));
                 DeathNarration.died(f.owner);
                 f.participants.put(monster.id(), monster);
@@ -358,7 +358,7 @@ public final class DeathNarrationGameTest {
                 test.assertTrue(dev.rushorrot.monster.MonsterLegacy.standing(f.level.getServer(), origin).isPresent(), "Still the owner's");
                 var p = f.participants.get(f.owner.getUUID());
                 f.participants.put(p.id(), new Participant(p.id(), p.name(), p.role(), true, false, 0, 0, 1, false, p.monsterRole(),
-                        MonsterDimension.OVERWORLD, 0, p.monsterDeploymentSequence() + 1));
+                        0, p.monsterDeploymentSequence() + 1));
                 test.assertTrue(dev.rushorrot.monster.MonsterLegacy.standing(f.level.getServer(), origin).isEmpty(),
                         "A slime left by an earlier sortie lapses once its owner deploys again");
                 test.assertTrue(dev.rushorrot.monster.MonsterLegacy.standingOwner(slime) == null, "It is a plain slime again");
@@ -431,7 +431,7 @@ public final class DeathNarrationGameTest {
                 players.add(player);
                 participants.put(player.getUUID(), new Participant(player.getUUID(), profile.name(),
                         index == 0 ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
-                        true, false, 0, 0, 1, false, role, MonsterDimension.OVERWORLD, 0, 1));
+                        true, false, 0, 0, 1, false, role, 0, 1));
             }
             owner = players.getFirst();
         }

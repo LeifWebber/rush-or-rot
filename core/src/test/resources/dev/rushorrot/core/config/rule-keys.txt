@@ -1,3 +1,4 @@
+# snapshot-schema 33
 bounty.killPoints
 bounty.star2Multiplier
 bounty.star2Threat

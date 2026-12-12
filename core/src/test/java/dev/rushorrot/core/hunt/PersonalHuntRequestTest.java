@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class PersonalHuntRequestTest {
     final UUID round = UUID.randomUUID(), hunter = UUID.randomUUID(), target = UUID.randomUUID(), second = UUID.randomUUID();
     Participant monster(UUID id) { return new Participant(id, "Hunter", ParticipantRole.MONSTER_LOBBY, true, false,
-            0, 0, 3, false, MonsterRole.ZOMBIE, MonsterDimension.END, 0, 7); }
+            0, 0, 3, false, MonsterRole.ZOMBIE, 0, 7); }
     Participant human() { return new Participant(target, "Target", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 4, false); }
     PersonalHuntRequest request(UUID owner) { return new PersonalHuntRequest(round, owner, 3, 7, MonsterRole.ZOMBIE, target, 4); }
     RoundSnapshot snapshot(Participant human) {
@@ -31,7 +31,6 @@ class PersonalHuntRequestTest {
         assertEquals(ParticipantRole.MONSTER_LOBBY, e.committed().participants().get(hunter).role());
         assertTrue(e.accept(first));
         assertEquals(8, e.committed().participants().get(hunter).monsterDeploymentSequence());
-        assertEquals(MonsterDimension.END, e.committed().participants().get(hunter).monsterDimension());
         assertEquals(1, RoundEngine.huntersOn(e.committed(), target));
         var full = assertThrows(Refusal.Exception.class, () -> e.proposePersonalHunt(UUID.randomUUID(), request(second), 7));
         assertEquals(Refusal.HUNT_FULL, full.refusal());
@@ -53,15 +52,15 @@ class PersonalHuntRequestTest {
     }
     @Test void aLateEntrantsFirstLifeCannotBeChosenUntilItsShelterEnds() {
         var late = new Participant(target, "Target", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 1, 4, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0);
         var first = new Participant(target, "Target", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 1, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0);
         var request = new PersonalHuntRequest(round, hunter, 3, 7, MonsterRole.ZOMBIE, target, 1);
         assertTrue(request(hunter).targetMatches(snapshot(late)), "A later life of a late entrant has no shelter");
         assertFalse(request.targetMatches(snapshot(first)));
         assertThrows(IllegalStateException.class, () -> engine(first).proposePersonalHunt(UUID.randomUUID(), request, 7));
         var exposed = new Participant(target, "Target", ParticipantRole.HUMAN_ACTIVE, true, false, 300_000_000_000L, 1, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 300_000_000_000L);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 300_000_000_000L);
         assertTrue(request.targetMatches(snapshot(exposed)));
     }
     @Test void roundHunterLifeSortieAndRoleAreFrozen() {
@@ -79,12 +78,11 @@ class PersonalHuntRequestTest {
         assertThrows(IllegalStateException.class, () -> e.proposeMonsterDeployCancelled(UUID.randomUUID(), round, hunter, 3, 8));
         assertEquals(9, e.committed().participants().get(hunter).monsterDeploymentSequence());
     }
-    @Test void roleChoicePreservesCompatibilityDimensionAndAllCounters() {
+    @Test void roleChoicePreservesAllCounters() {
         var e = engine(human());
         assertTrue(e.accept(e.proposeMonsterRole(UUID.randomUUID(), round, hunter, 3, 7, MonsterRole.SKELETON)));
         var p = e.committed().participants().get(hunter);
-        assertEquals(MonsterRole.SKELETON, p.monsterRole()); assertEquals(MonsterDimension.END, p.monsterDimension());
+        assertEquals(MonsterRole.SKELETON, p.monsterRole());
         assertEquals(7, p.monsterDeploymentSequence());
-        assertThrows(IllegalStateException.class, () -> e.proposeMonsterSelection(UUID.randomUUID(), round, hunter, 3, 7, MonsterRole.ZOMBIE, MonsterDimension.NETHER));
     }
 }

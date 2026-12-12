@@ -13,7 +13,6 @@ import dev.rushorrot.core.round.RoundSnapshotCodec;
 import dev.rushorrot.core.round.RoundTransition;
 import dev.rushorrot.core.round.MonsterRole;
 import dev.rushorrot.core.round.MonsterSkill;
-import dev.rushorrot.core.round.MonsterDimension;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.DragonDeathArbiter;
@@ -1527,12 +1526,6 @@ public final class RoundSession implements AutoCloseable {
                     case STORE -> "已存入寄存柜。";
                     case RETRIEVE -> "已从寄存柜取出。";
                 });
-    }
-
-    public void requestMonsterSelection(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
-            MonsterRole role, MonsterDimension dimension, Consumer<Reply> reply) {
-        requestAction(() -> engine.proposeMonsterSelection(UUID.randomUUID(), roundId, playerId,
-                lifeSequence, deploymentSequence, role, dimension), reply, "怪物角色和出场维度已保存。");
     }
 
     /** Trusted durability primitive retained for historical/internal fixtures; no player route calls it. */

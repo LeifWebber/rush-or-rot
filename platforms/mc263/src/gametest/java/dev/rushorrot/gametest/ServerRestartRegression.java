@@ -84,7 +84,13 @@ public final class ServerRestartRegression implements ModInitializer {
         final Path directory = Path.of(System.getProperty(TestProperties.RESTART_DIRECTORY));
         final Path root;
         final ArrayDeque<Step> steps = new ArrayDeque<>();
-        final Actor a, b, visitor;
+        final Actor a, b, c, visitor;
+        /**
+         * The phases whose writer races past the start with a third human, C, who survives in the Nether while B
+         * survives in the End: RUNNING, and the dragon's phases that follow it. Countdown and rescue keep two humans
+         * (a rescue needs B to be the last human standing).
+         */
+        final boolean third;
         final JsonObject details = new JsonObject();
         final java.util.concurrent.atomic.AtomicBoolean escapedCallbacks = new java.util.concurrent.atomic.AtomicBoolean();
         final long started = System.nanoTime();
@@ -110,7 +116,10 @@ public final class ServerRestartRegression implements ModInitializer {
 
         Fixture(MinecraftServer server, boolean normalScenario) {
             this.server = server;
-            a = new Actor(server, "RestartA"); b = new Actor(server, "RestartB"); visitor = new Actor(server, "RestartVisitor");
+            a = new Actor(server, "RestartA"); b = new Actor(server, "RestartB"); c = new Actor(server, "RestartC");
+            visitor = new Actor(server, "RestartVisitor");
+            third = target == RoundPhase.RUNNING || target == RoundPhase.SETTLING || target == RoundPhase.CELEBRATING
+                    || target == RoundPhase.ROTATING;
             root = server.getWorldPath(LevelResource.ROOT);
             details.addProperty("operation", operation); details.addProperty("phase", target.name());
             details.addProperty("pid", ProcessHandle.current().pid());
@@ -183,28 +192,35 @@ public final class ServerRestartRegression implements ModInitializer {
             readyWorlds();
             act("write native world sentinels", this::writeWorlds);
             login(a); login(b);
+            if (third) login(c);
             if (target == RoundPhase.WAITING) {
                 act("stop with verified outside visitors", this::stop); return;
             }
             assemble(a); assemble(b);
+            if (third) assemble(c);
             if (target == RoundPhase.WAITING) { act("stop with joined lobby identities", this::stop); return; }
-            act("both UUIDs are spatially prepared", () -> require(round().participants().get(a.profile.id()).ready() && round().participants().get(b.profile.id()).ready(), "two original circle identities"));
+            act("every UUID is spatially prepared", () -> require(round().participants().get(a.profile.id()).ready() && round().participants().get(b.profile.id()).ready()
+                    && (!third || round().participants().get(c.profile.id()).ready()), "original circle identities"));
             waitFor("countdown committed", () -> round().phase() == RoundPhase.COUNTDOWN && idle());
             act("elapsed countdown", () -> advance(7));
             if (target == RoundPhase.COUNTDOWN) { act("stop countdown", this::stop); return; }
             waitFor("elapsed countdown checkpoint committed", this::idle);
-            act("second human remains inside circle", () -> require(LobbyWorld.open(server).presence(b.player, dev.rushorrot.core.lobby.plan.LobbyFunction.ASSEMBLY, true).isPresent(), "second human inside"));
-            waitFor("both ready identities committed", () -> idle() && round().participants().get(b.profile.id()).ready());
+            act("later humans remain inside circle", () -> {
+                require(LobbyWorld.open(server).presence(b.player, dev.rushorrot.core.lobby.plan.LobbyFunction.ASSEMBLY, true).isPresent(), "second human inside");
+                if (third) require(LobbyWorld.open(server).presence(c.player, dev.rushorrot.core.lobby.plan.LobbyFunction.ASSEMBLY, true).isPresent(), "third human inside");
+            });
+            waitFor("every ready identity committed", () -> idle() && round().participants().get(b.profile.id()).ready()
+                    && (!third || round().participants().get(c.profile.id()).ready()));
             act("finish default countdown", () -> advance(9));
             waitFor("native ordinary admission", () -> round().phase() == RoundPhase.RUNNING && idle()
-                    && !PlayerProfiles.isLocked(a.player) && !PlayerProfiles.isLocked(b.player));
+                    && !PlayerProfiles.isLocked(a.player) && !PlayerProfiles.isLocked(b.player) && (!third || !PlayerProfiles.isLocked(c.player)));
             if (target == RoundPhase.RESCUE) { writeRescue(); return; }
-            // A falls while B races on in the End: A becomes a camp monster, and the round goes on. B leaves first, so
-            // nobody stands where A's revival totem drops.
+            // A falls while B races on in the End and C in the Nether: A becomes a camp monster, and the round goes on.
+            // B and C leave first, so nobody stands where A's revival totem drops.
             act("write actual player state", () -> {
                 var progress = server.getAdvancements().get(Identifier.parse("minecraft:story/mine_stone"));
                 progress.value().criteria().keySet().forEach(key -> a.player.getAdvancements().award(progress, key));
-                state(b, 1); advance(5);
+                state(b, 1); state(c, 0); advance(5);
             });
             waitFor("human progress persisted before the death", () -> idle() && (int) get(session, "progressPending") == 0);
             act("native death while another human races", () -> require(a.player.hurtServer(a.player.level(),
@@ -222,7 +238,7 @@ public final class ServerRestartRegression implements ModInitializer {
                 advance(8);
             });
             waitFor("native progress persisted", () -> idle() && (int) get(session, "progressPending") == 0);
-            if (target == RoundPhase.RUNNING) { act("stop a racing human and a camp monster", this::stop); return; }
+            if (target == RoundPhase.RUNNING) { act("stop two racing humans (Nether, End) and a camp monster", this::stop); return; }
             act("native first dragon fight", () -> {
                 move(b, worlds.level(Level.END), new Vec3(.5, 128, .5));
                 // Use the exact SavedData object installed by the native ServerLevel constructor.
@@ -277,6 +293,7 @@ public final class ServerRestartRegression implements ModInitializer {
             // A successful result is never resumed as a celebration: a restart rotates directly.
             if (target == RoundPhase.ROTATING || target == RoundPhase.SETTLING || target == RoundPhase.CELEBRATING) { recoverRotation(); return; }
             if (target != RoundPhase.PREPARING && target != RoundPhase.COUNTDOWN) { login(a); login(b); }
+            if (target == RoundPhase.RUNNING) login(c);
             readyWorlds();
             act("check recovered real world contents", () -> {
                 if (target == RoundPhase.PREPARING) {
@@ -483,11 +500,11 @@ public final class ServerRestartRegression implements ModInitializer {
             waitFor("same-round profile admission", () -> {
                 var current = server.getPlayerList().getPlayer(a.profile.id());
                 if (current != null) a.player = current;
-                return idle() && !PlayerProfiles.isLocked(b.player) && profiles.isReady(a.profile.id(), round())
+                return idle() && !PlayerProfiles.isLocked(b.player) && !PlayerProfiles.isLocked(c.player) && profiles.isReady(a.profile.id(), round())
                         && LobbyWorld.isLobby(a.player.level()) && PlayerProfiles.canMoveInLobby(a.player);
             });
             act("check original identities", () -> {
-                checkState(b, 1);
+                checkState(b, 1); checkState(c, 0);
                 var fallen = round().participants().get(a.profile.id());
                 require(fallen.role() == ParticipantRole.MONSTER_LOBBY && fallen.lifeSequence() == 1, "the fallen human returns as the same camp monster, on its first life");
                 require(PlayerProfiles.isLocked(a.player), "a camp monster is never admitted into the round worlds");
@@ -584,9 +601,10 @@ public final class ServerRestartRegression implements ModInitializer {
             require(new ServerPlayer.RespawnConfig(LevelData.RespawnData.of(worlds.level(Level.OVERWORLD).dimension(), worlds.spawn(), 0, 0), true).equals(actor.player.getRespawnConfig()), "exact native respawn binding preserved");
             var progress = server.getAdvancements().get(Identifier.parse("minecraft:story/mine_stone"));
             require(actor.player.getAdvancements().getOrStartProgress(progress).isDone(), "native advancements preserved");
-            var level = target != RoundPhase.RUNNING && index == 0 ? worlds.level(Level.END) : worlds.level(index == 0 ? Level.NETHER : Level.END);
-            var position = target != RoundPhase.RUNNING && index == 0 ? new Vec3(.5, 128, .5) : new Vec3(8.5 + index * 8, 160, 8.5);
-            require(actor.player.level() == level && actor.player.position().distanceTo(position) < .1, "saved native dimension and position restored");
+            var level = worlds.level(index == 0 ? Level.NETHER : Level.END);
+            var position = new Vec3(8.5 + index * 8, 160, 8.5);
+            require(actor.player.level() == level && actor.player.position().distanceTo(position) < .1,
+                    "saved native dimension and position restored for " + actor.profile.name() + ": " + actor.player.level().dimension() + " " + actor.player.position());
             require(((ProfileTagged) actor.player).ror$generation().orElseThrow().roundId().equals(expected.roundId()), "same profile generation retained");
         }
 
@@ -643,21 +661,24 @@ public final class ServerRestartRegression implements ModInitializer {
                         if (target == RoundPhase.RESCUE) require(saved.remainingPhaseNanos() == TimeUnit.MILLISECONDS.toNanos(RoundEngine.rescueMillis(saved.rules()) - 10_000), "writer saves the rescue time minus ten seconds");
                         if (target == RoundPhase.CELEBRATING) require(saved.remainingPhaseNanos() == TimeUnit.SECONDS.toNanos(60), "writer saves 90 minus 30 celebration seconds");
                         if (target == RoundPhase.RUNNING || saved.result() != null) {
+                            // 5 seconds until A's death, then 8 more with B and C racing on (writeScenario).
                             require(saved.challengeNanos() == TimeUnit.SECONDS.toNanos(13), "writer saves known thirteen active seconds");
                             require(saved.participants().get(a.profile.id()).humanNanos() == TimeUnit.SECONDS.toNanos(5)
-                                    && saved.participants().get(b.profile.id()).humanNanos() == TimeUnit.SECONDS.toNanos(13), "human durations end at the death and run on for the survivor");
+                                    && saved.participants().get(b.profile.id()).humanNanos() == TimeUnit.SECONDS.toNanos(13)
+                                    && saved.participants().get(c.profile.id()).humanNanos() == TimeUnit.SECONDS.toNanos(13),
+                                    "human durations end at the death and run on for both survivors");
                         }
                     }
                     else if (target == RoundPhase.RUNNING) require(saved.challengeNanos() == expected.challengeNanos() + TimeUnit.SECONDS.toNanos(5), "resumed timer adds only five active test seconds");
                     if (target == RoundPhase.RUNNING || target == RoundPhase.SETTLING || target == RoundPhase.CELEBRATING || target == RoundPhase.ROTATING) {
                         UUID source = operation.equals("write") ? saved.roundId() : expected.roundId();
                         var records = store.participantRecords(source, 10, 0);
-                        require(records.size() == 2, "exactly two actual admitted participant records");
+                        require(records.size() == 3, "exactly three actual admitted participant records");
                         for (var record : records) {
                             boolean first = record.playerId().equals(a.profile.id());
                             require(record.advancementCount() >= 1 && record.deathCount() == (first ? 1 : 0)
                                     && record.revivalCount() == 0, "native progress and the one death persist; becoming a monster is no revival");
-                            if (!first) require(record.firstEndNanos() != null, "native first End entry persists");
+                            if (record.playerId().equals(b.profile.id())) require(record.firstEndNanos() != null, "native first End entry persists");
                         }
                         if (target != RoundPhase.RUNNING) {
                             var terminal = store.terminal(source).orElseThrow();
@@ -685,6 +706,7 @@ public final class ServerRestartRegression implements ModInitializer {
                 if (!operation.equals("online")) require(RoundRuntime.sessionState(server).filter(s -> s == RoundSession.State.FAILED).isEmpty(), RoundRuntime.status(server));
                 a.client.acknowledge(); a.client.clearPackets();
                 b.client.acknowledge(); b.client.clearPackets();
+                c.client.acknowledge(); c.client.clearPackets();
                 var step = steps.peek();
                 if (step != null && step.work().getAsBoolean()) { steps.remove(); stepStarted = System.nanoTime(); LoggerFactory.getLogger("ror-round-server-restart").info("Step passed: {}", step.name()); }
             } catch (Throwable error) { failure = error; error.printStackTrace(); stopping = true; server.halt(false); }

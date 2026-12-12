@@ -64,7 +64,7 @@ class RoundSnapshotCodecTest {
 
     @Test void negativeRevivalCreditsAreRejected() {
         var player = new Participant(ACTIVE, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                0, 0, 1, 123456789, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of());
+                0, 0, 1, 123456789, MonsterRole.ZOMBIE, 0, 0, Map.of());
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.NONE, 0, 0, Map.of(ACTIVE, player), true, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
@@ -84,7 +84,7 @@ class RoundSnapshotCodecTest {
 
     private static RoundSnapshot withTotems(Map<UUID, LooseTotem> totems, MonsterWallet wallet) {
         var victim = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_LOBBY, true, false,
-                10, 0, 2, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of()).withWallet(wallet);
+                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 0, Map.of()).withWallet(wallet);
         var killer = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
         return new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, victim, KILLER, killer), false, false, null, totems);
@@ -180,7 +180,7 @@ class RoundSnapshotCodecTest {
         for (int participants = copyInt(in, out); participants > 0; participants--) {
             copy(in, out, 16); copyText(in, out); copyText(in, out);
             copy(in, out, 1 + 1 + 8 + 8 + 4 + 4);
-            copyText(in, out); copyText(in, out);
+            copyText(in, out); // The monster role.
             copy(in, out, 8 + 4);
             for (int skills = copyInt(in, out); skills > 0; skills--) { copyText(in, out); copy(in, out, 8); }
             copy(in, out, 4 + 1 + 4);
@@ -301,7 +301,7 @@ class RoundSnapshotCodecTest {
 
     @Test void sortiesRoundTripAndOnlyAMonsterOutHuntingKnowsItsQuarry() {
         var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_DEPLOYED, true, false,
-                10, 0, 2, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 1, Map.of()).withSortie(Sortie.onto(KILLER, 3));
+                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 1, Map.of()).withSortie(Sortie.onto(KILLER, 3));
         var killer = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, hunter, KILLER, killer), false, false, null);

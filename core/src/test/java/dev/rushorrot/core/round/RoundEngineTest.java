@@ -283,25 +283,12 @@ class RoundEngineTest {
         assertEquals(engine.view().rules().failureDisplayMillis(), engine.view().remainingPhaseMillis());
     }
 
-    @Test void legacyFailedCelebrationRestoresAsFailureDisplayWithoutResettingItsTimer() {
-        var failed = new RoundResult(RoundResult.Kind.FAILED, null, "ALL_HUMANS_DEAD");
-        var stored = new RoundSnapshot(UUID.randomUUID(), 1, 123, 7, RulesConfig.defaults(),
-                RoundPhase.CELEBRATING, PauseReason.SERVER_STOPPED, 12_345_000_000L, 17_000_000_000L,
-                Map.of(), true, false, failed);
-        var engine = RoundEngine.restore(stored, clock);
-        clock.millis(100_000); // Time spent offline does not consume the saved display remainder.
-        apply(engine, TestTicks.tick(engine));
-        assertEquals(RoundPhase.SETTLING, engine.view().phase());
-        assertEquals(17_000, engine.view().remainingPhaseMillis());
-        clock.millis(16_999);
-        apply(engine, TestTicks.tick(engine));
-        assertEquals(RoundPhase.SETTLING, engine.view().phase());
-        assertEquals(1, engine.view().remainingPhaseMillis());
-        clock.millis(1);
-        apply(engine, TestTicks.tick(engine));
-        assertEquals(RoundPhase.ROTATING, engine.view().phase());
-        assertEquals(12_345, engine.view().challengeMillis());
-        assertEquals(failed, engine.view().result());
+    @Test void onlyACompletedRoundCanBeCelebrating() {
+        for (var kind : java.util.List.of(RoundResult.Kind.FAILED, RoundResult.Kind.ABORTED)) {
+            assertThrows(IllegalArgumentException.class, () -> new RoundSnapshot(UUID.randomUUID(), 1, 123, 7,
+                    RulesConfig.defaults(), RoundPhase.CELEBRATING, PauseReason.SERVER_STOPPED, 12_345_000_000L,
+                    17_000_000_000L, Map.of(), true, false, new RoundResult(kind, null, "ALL_HUMANS_DEAD")), kind.name());
+        }
     }
 
     @Test void oldPendingTenMinuteRulesAreCappedWithoutChangingTheirFingerprint() {

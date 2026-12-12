@@ -58,7 +58,7 @@ public final class RecordDeskGameTest {
         var hunter = record(b, "Bea", null, 3, 0);
         var revived = record(c, "离线 玩家", SKIN, 0, 2);
         var highlights = new RoundHighlights(Optional.of(winner), Optional.of(hunter), Optional.of(hunter), Optional.of(revived));
-        var card = new RoundCard(won, Optional.of("0.9.0"), 3, Optional.of(winner), highlights, Optional.empty());
+        var card = new RoundCard(won, "0.9.0", 3, Optional.of(winner), highlights, Optional.empty());
         var failed = history(5, new RoundResult(RoundResult.Kind.FAILED, null, "ALL_HUMANS_DEAD"), false, false);
         var aborted = history(4, new RoundResult(RoundResult.Kind.ABORTED, null, "admin typed text"), false, false);
         var pending = history(6, new RoundResult(RoundResult.Kind.COMPLETED, a, "FIRST_DRAGON_HUMAN_FINAL_HIT"), false, false);
@@ -76,10 +76,10 @@ public final class RecordDeskGameTest {
                 RecordDeskPages.board(List.of(), 1), RecordDeskPages.board(fastest, 1), RecordDeskPages.board(fastest.subList(10, 11), 2),
                 RecordDeskPages.rounds(List.of(), 1), RecordDeskPages.rounds(listings, 1), RecordDeskPages.rounds(listings, 3),
                 fullCard, RecordDeskPages.card(card, 1, Optional.of("背包满了，空出一格再来领")),
-                RecordDeskPages.card(new RoundCard(failed, Optional.empty(), 0, Optional.empty(), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty()),
-                RecordDeskPages.card(new RoundCard(pending, Optional.empty(), 41, Optional.empty(), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty()),
-                RecordDeskPages.card(new RoundCard(champion.round(), Optional.empty(), 2, Optional.of(revived), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty()),
-                RecordDeskPages.card(new RoundCard(aborted, Optional.empty(), 2, Optional.empty(), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty()),
+                RecordDeskPages.card(new RoundCard(failed, "0.9.0", 0, Optional.empty(), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty()),
+                RecordDeskPages.card(new RoundCard(pending, "0.9.0", 41, Optional.empty(), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty()),
+                RecordDeskPages.card(new RoundCard(champion.round(), "0.9.0", 2, Optional.of(revived), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty()),
+                RecordDeskPages.card(new RoundCard(aborted, "0.9.0", 2, Optional.empty(), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty()),
                 RecordDeskPages.roster(won, roster, 1, 1), RecordDeskPages.roster(won, roster.subList(0, 1), 2, 1), RecordDeskPages.roster(won, List.of(), 3, 1),
                 RecordDeskPages.career(a, Optional.of(career), null, true), RecordDeskPages.career(b, Optional.of(newcomer), "Bea", false),
                 RecordDeskPages.career(c, Optional.empty(), null, false), RecordDeskPages.career(viewer, Optional.empty(), "Viewer", true),
@@ -137,7 +137,7 @@ public final class RecordDeskGameTest {
         test.assertTrue(RecordDeskPages.RULES_URL.toString().endsWith("/docs/%E8%A7%84%E5%88%99%E5%85%AC%E7%A4%BA/"
                 + "%E8%A7%84%E5%88%99%E4%B8%8E%E6%95%B0%E5%80%BC%E8%AF%B4%E6%98%8E.md"), "Chinese path segments are URL-encoded");
         test.assertValueEqual(DeskScreens.path(fullCard, "领取这一轮的战报"), "book/" + won.roundId() + "/2", "The report is claimed at once");
-        var many = RecordDeskPages.card(new RoundCard(pending, Optional.empty(), 41, Optional.empty(), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty());
+        var many = RecordDeskPages.card(new RoundCard(pending, "0.9.0", 41, Optional.empty(), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty());
         test.assertValueEqual(DeskScreens.path(many, "领取这一轮的战报"), "book/" + pending.roundId() + "/1", "However many took part, one report");
         var limited = DeskScreens.text(RecordDeskPages.card(card, 1, Optional.of("领得太快了 · " + dev.rushorrot.notice.Notices.key(5) + " 秒后再试")));
         test.assertTrue(limited.contains("领得太快了 · 5 秒后再试") && !limited.contains("**"), "A refusal on the card reads like the action bar: " + limited);

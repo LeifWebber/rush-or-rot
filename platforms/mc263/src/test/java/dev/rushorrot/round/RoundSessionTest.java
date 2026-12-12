@@ -541,7 +541,7 @@ final class RoundSessionTest {
         pumpUntil(callbacks, () -> session.state() == RoundSession.State.OPEN);
         UUID collision;
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = raw.createStatement();
-             var rows = sql.executeQuery("SELECT event_id FROM store_events WHERE scope_type='ROUND' ORDER BY sequence LIMIT 1")) {
+             var rows = sql.executeQuery("SELECT event_id FROM store_events ORDER BY sequence LIMIT 1")) {
             assertTrue(rows.next()); collision = UUID.fromString(rows.getString(1));
         }
         session.recordEvidence(new dev.rushorrot.persistence.EvidenceWrite(session.snapshot().orElseThrow().roundId(), collision, "COMBAT", new byte[]{1}));

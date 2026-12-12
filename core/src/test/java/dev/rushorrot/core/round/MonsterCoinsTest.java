@@ -300,7 +300,7 @@ class MonsterCoinsTest {
         var clock = new long[] {0};
         Map<UUID, Participant> players = new LinkedHashMap<>();
         players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 5_000, 50, 2, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0));
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0));
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), () -> clock[0]);
         clock[0] = 7_000;
@@ -596,7 +596,7 @@ class MonsterCoinsTest {
     /** Camp monster at sortie 2; the engine fixture deploys it as sortie 3. */
     private Participant deployedMonster() {
         return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 2, Map.of());
+                MonsterRole.ZOMBIE, 0, 2, Map.of());
     }
 
     private RoundEngine engine(Participant... participants) {

@@ -555,15 +555,19 @@ public final class TenRoundGameTest {
                         test.assertValueEqual(round().challengeMillis(), number * 1000L, "Only this round's active interval is scored");
                         frozenTime = round().challengeNanos();
                         checked = session.participants(round().roundId(), 20, 0).thenAccept(roster -> {
-                            test.assertValueEqual(roster.size(), number == 1 || number == 2 || number == 5 ? 2 : 1, "Offline players are not fabricated in absent rounds");
+                            boolean offlineTookPart = number == 1 || number == 2 || number == 5;
+                            var expected = offlineTookPart ? Set.of(first.profile.id(), offline.profile.id()) : Set.of(first.profile.id());
+                            test.assertValueEqual(roster.stream().map(value -> value.playerId()).collect(java.util.stream.Collectors.toSet()), expected,
+                                    "Exactly this round's entrants are recorded; offline players are not fabricated in absent rounds");
                             var a = roster.stream().filter(value -> value.playerId().equals(first.profile.id())).findFirst().orElseThrow();
                             test.assertTrue(a.advancementCount() >= 1 && a.firstEndNanos() == frozenTime, "Native progress and first End entry persist in this round");
                             test.assertValueEqual(a.deathCount(), 0, "The racer never died");
                             test.assertValueEqual(a.revivalCount(), 0, "The racer was never revived");
-                            roster.stream().filter(value -> value.playerId().equals(offline.profile.id())).findFirst().ifPresent(b -> {
+                            if (offlineTookPart) {
+                                var b = roster.stream().filter(value -> value.playerId().equals(offline.profile.id())).findFirst().orElseThrow();
                                 test.assertValueEqual(b.deathCount(), number == 2 ? 1 : 0, "A death is recorded in its own round only");
                                 test.assertValueEqual(b.revivalCount(), 0, "Becoming a camp monster is no revival");
-                            });
+                            }
                         });
                     }).thenWaitUntil(() -> await(checked.isDone(), "Per-round records are read after atomic terminal"))
                     .thenExecute(() -> {

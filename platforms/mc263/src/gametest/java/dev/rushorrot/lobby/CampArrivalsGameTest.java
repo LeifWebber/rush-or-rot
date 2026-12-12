@@ -312,7 +312,7 @@ public final class CampArrivalsGameTest {
             monster = client("M"); alice = client("A"); bob = client("B"); carol = client("C"); dave = client("D");
             var players = new LinkedHashMap<UUID, Participant>();
             players.put(monster.id(), new Participant(monster.id(), monster.name(), ParticipantRole.MONSTER_LOBBY, true, false,
-                    70, 20, 1, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 3, Map.of()));
+                    70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3, Map.of()));
             for (var c : List.of(alice, bob, carol, dave))
                 players.put(c.id(), new Participant(c.id(), c.name(), ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false));
             engine = RoundEngine.restore(new RoundSnapshot(id, 1, 9, 0, RulesConfig.defaults(), RoundPhase.RUNNING,

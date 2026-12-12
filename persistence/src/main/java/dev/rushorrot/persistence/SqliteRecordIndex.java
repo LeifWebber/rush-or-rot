@@ -28,7 +28,7 @@ final class SqliteRecordIndex {
                   trusted_winner INTEGER NOT NULL CHECK(trusted_winner IN (0,1)),
                   edition INTEGER NOT NULL DEFAULT 1 CHECK(edition BETWEEN 1 AND 1001),
                   payload BLOB NOT NULL, payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32),
-                  winner_id TEXT, rush_or_rot_version TEXT,
+                  winner_id TEXT, rush_or_rot_version TEXT NOT NULL,
                   voided INTEGER NOT NULL DEFAULT 0 CHECK(voided IN (0,1)),
                   corrected INTEGER NOT NULL DEFAULT 0 CHECK(corrected IN (0,1)))
                 """);
@@ -124,12 +124,10 @@ final class SqliteRecordIndex {
 
     /**
      * Index one committed snapshot. {@code firstDragonId} is present only for the terminal commit of a first-dragon kill,
-     * whose winner the causal evidence establishes and whose damage evidence names the 屠龙功臣.
+     * whose winner the causal evidence establishes and whose damage evidence names the 屠龙功臣. The running build's
+     * version is recorded with the history of a round it settles.
      */
-    void index(SnapshotWrite write, UUID firstDragonId) throws SQLException { index(write, firstDragonId, modVersion); }
-
-    /** {@code settledBy} is the build that settled the round, recorded with its history. */
-    void index(SnapshotWrite write, UUID firstDragonId, String settledBy) throws SQLException {
+    void index(SnapshotWrite write, UUID firstDragonId) throws SQLException {
         RoundSnapshot snapshot;
         try { snapshot = RoundSnapshotCodec.decode(write.payload()); }
         // The store does not interpret a payload it cannot decode: such a snapshot indexes nothing.
@@ -177,7 +175,7 @@ final class SqliteRecordIndex {
                 statement.setString(1, snapshot.roundId().toString()); statement.setLong(2, snapshot.sequence());
                 statement.setLong(3, snapshot.challengeMillis()); statement.setBoolean(4, eligible(snapshot, trusted));
                 statement.setBoolean(5, trusted); statement.setString(6, winner == null ? null : winner.toString());
-                statement.setString(7, settledBy); statement.setBytes(8, write.payload());
+                statement.setString(7, modVersion); statement.setBytes(8, write.payload());
                 statement.setBytes(9, RecordEncoding.historyDigest(write.payload(), trusted)); statement.executeUpdate();
             }
         }
@@ -652,10 +650,14 @@ final class SqliteRecordIndex {
     }
     /** The season {@code sequence} belongs to: the latest one starting at or before it. */
     static Season seasonOf(List<Season> seasons, long sequence) { return Season.of(seasons, sequence); }
-    Optional<String> rushOrRotVersion(UUID round) throws SQLException {
+    /** The build that settled {@code round}, whose history must exist. */
+    String rushOrRotVersion(UUID round) throws SQLException {
         try (var statement = connection.prepareStatement("SELECT rush_or_rot_version FROM history_rounds WHERE round_id=?")) {
             statement.setString(1, round.toString());
-            try (var rows = statement.executeQuery()) { return rows.next() ? Optional.ofNullable(rows.getString(1)) : Optional.empty(); }
+            try (var rows = statement.executeQuery()) {
+                if (!rows.next()) throw new SQLException("Round history is missing");
+                return rows.getString(1);
+            }
         }
     }
     /** Every record of one round, for judgements over the whole roster; a round holds at most the snapshot's participants. */

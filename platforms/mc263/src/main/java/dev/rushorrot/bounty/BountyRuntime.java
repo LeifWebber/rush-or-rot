@@ -202,7 +202,7 @@ public final class BountyRuntime {
         }
     }
 
-    /** The TAB footer line of a human: its own stars only. Empty for anyone else or a round without bounties. */
+    /** The TAB footer line of a human: its own stars only. Empty for anyone else. */
     public static Optional<String> tabLine(ServerPlayer player, RoundSnapshot round) {
         var participant = round.participants().get(player.getUUID());
         if (participant == null || participant.role() != ParticipantRole.HUMAN_ACTIVE) return Optional.empty();

@@ -70,7 +70,7 @@ class StrongholdFoundTest {
 
     private static Participant human(UUID id) {
         return new Participant(id, id.toString().substring(0, 8), ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
     }
 
     private RoundEngine engine(Participant... participants) {

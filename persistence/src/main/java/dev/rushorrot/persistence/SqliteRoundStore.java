@@ -156,7 +156,7 @@ public final class SqliteRoundStore implements AutoCloseable {
         return transaction(() -> {
             boolean audited = admins.duplicate(audit, digest);
             if (audited) {
-                verifyAdminOwnerEvent(write.eventId(), digest, "ROUND");
+                verifyAdminOwnerEvent(write.eventId(), digest);
                 return CommitResult.DUPLICATE;
             }
             CommitResult result = commitInternal(write, digest);
@@ -667,13 +667,13 @@ public final class SqliteRoundStore implements AutoCloseable {
         checkOpenPath();
         try (var statement = connection.prepareStatement("""
                 SELECT snapshots.round_id, snapshots.version, snapshots.payload,
-                    committed.payload_digest, committed.scope_type AS event_scope,
+                    committed.payload_digest,
                     committed.round_id AS event_round_id, committed.new_version AS event_version,
                     creation.event_id AS creation_event_id
                 FROM round_snapshots AS snapshots
                 LEFT JOIN store_events AS committed ON committed.sequence=snapshots.revision
                 LEFT JOIN store_events AS creation ON creation.round_id=snapshots.round_id
-                    AND creation.scope_type='ROUND' AND creation.new_version=0
+                    AND creation.new_version=0
                 ORDER BY (creation.sequence IS NULL) DESC, creation.sequence DESC LIMIT 1
                 """); var rows = statement.executeQuery()) {
             if (!rows.next()) return Optional.empty();
@@ -752,16 +752,14 @@ public final class SqliteRoundStore implements AutoCloseable {
                     CREATE TABLE store_events (
                         sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                         event_id TEXT NOT NULL UNIQUE,
-                        scope_type TEXT NOT NULL CHECK(scope_type='ROUND'),
                         round_id TEXT,
                         event_type TEXT NOT NULL,
-                        actor TEXT,
                         expected_version INTEGER,
                         new_version INTEGER,
                         write_digest BLOB NOT NULL CHECK(length(write_digest)=32),
                         payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32),
                         UNIQUE(round_id, new_version),
-                        CHECK(round_id IS NOT NULL AND actor IS NULL
+                        CHECK(round_id IS NOT NULL
                             AND expected_version>=-1 AND new_version=expected_version+1)
                     )
                     """);
@@ -914,7 +912,7 @@ public final class SqliteRoundStore implements AutoCloseable {
 
     private Optional<TerminalData> terminalInternal(UUID roundId) throws SQLException {
         try (var statement = connection.prepareStatement("""
-                SELECT terminal.*, committed.scope_type AS event_scope, committed.round_id AS event_round_id,
+                SELECT terminal.*, committed.round_id AS event_round_id,
                     committed.expected_version, committed.new_version, committed.event_type, committed.write_digest,
                     committed.payload_digest AS event_payload_digest,
                     evidence.round_id AS evidence_round_id, evidence.kind AS evidence_kind,
@@ -928,8 +926,7 @@ public final class SqliteRoundStore implements AutoCloseable {
             statement.setString(1, roundId.toString());
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()) return Optional.empty();
-                if (!"ROUND".equals(rows.getString("event_scope"))
-                        || !roundId.toString().equals(rows.getString("event_round_id"))
+                if (!roundId.toString().equals(rows.getString("event_round_id"))
                         || !roundId.toString().equals(rows.getString("evidence_round_id"))) {
                     throw new SQLException("Terminal record has missing or inconsistent owning events");
                 }
@@ -971,7 +968,7 @@ public final class SqliteRoundStore implements AutoCloseable {
     private Optional<SnapshotData> loadInternal(UUID roundId) throws SQLException {
         try (var statement = connection.prepareStatement("""
                 SELECT snapshots.round_id, snapshots.version, snapshots.payload,
-                    committed.payload_digest, committed.scope_type AS event_scope,
+                    committed.payload_digest,
                     committed.round_id AS event_round_id, committed.new_version AS event_version
                 FROM round_snapshots AS snapshots
                 LEFT JOIN store_events AS committed ON committed.sequence=snapshots.revision
@@ -986,8 +983,7 @@ public final class SqliteRoundStore implements AutoCloseable {
         String roundId = rows.getString("round_id");
         long version = rows.getLong("version");
         Object eventVersion = rows.getObject("event_version");
-        if (!"ROUND".equals(rows.getString("event_scope"))
-                || !Objects.equals(roundId, rows.getString("event_round_id"))
+        if (!Objects.equals(roundId, rows.getString("event_round_id"))
                 || !(eventVersion instanceof Number number) || number.longValue() != version) {
             throw new SQLException("Round snapshot has missing or inconsistent owning event tags");
         }
@@ -1026,11 +1022,11 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    private void verifyAdminOwnerEvent(UUID eventId, byte[] digest, String scope) throws SQLException {
-        try (var statement = connection.prepareStatement("SELECT scope_type,write_digest FROM store_events WHERE event_id=?")) {
+    private void verifyAdminOwnerEvent(UUID eventId, byte[] digest) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT write_digest FROM store_events WHERE event_id=?")) {
             statement.setString(1, eventId.toString());
             try (var rows = statement.executeQuery()) {
-                if (!rows.next() || !scope.equals(rows.getString("scope_type"))
+                if (!rows.next()
                         || !java.security.MessageDigest.isEqual(digest, rows.getBytes("write_digest"))) {
                     throw new SQLException("Administrator audit has no matching owning mutation");
                 }
@@ -1038,21 +1034,19 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    private long insertEvent(UUID eventId, String scope, UUID roundId, String eventType, String actor,
-            Long expectedVersion, Long newVersion, byte[] digest, byte[] payloadDigest) throws SQLException {
+    private long insertEvent(UUID eventId, UUID roundId, String eventType,
+            long expectedVersion, long newVersion, byte[] digest, byte[] payloadDigest) throws SQLException {
         try (var statement = connection.prepareStatement("""
-                INSERT INTO store_events(event_id, scope_type, round_id, event_type, actor,
-                    expected_version, new_version, write_digest, payload_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO store_events(event_id, round_id, event_type,
+                    expected_version, new_version, write_digest, payload_digest) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """)) {
             statement.setString(1, eventId.toString());
-            statement.setString(2, scope);
-            statement.setString(3, roundId == null ? null : roundId.toString());
-            statement.setString(4, eventType);
-            statement.setString(5, actor);
-            statement.setObject(6, expectedVersion);
-            statement.setObject(7, newVersion);
-            statement.setBytes(8, digest);
-            statement.setBytes(9, payloadDigest);
+            statement.setString(2, roundId.toString());
+            statement.setString(3, eventType);
+            statement.setLong(4, expectedVersion);
+            statement.setLong(5, newVersion);
+            statement.setBytes(6, digest);
+            statement.setBytes(7, payloadDigest);
             statement.executeUpdate();
         }
         try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT last_insert_rowid()")) {
@@ -1062,7 +1056,7 @@ public final class SqliteRoundStore implements AutoCloseable {
     }
 
     private void insertSnapshot(SnapshotWrite write, byte[] digest) throws SQLException {
-        long revision = insertEvent(write.eventId(), "ROUND", write.roundId(), write.eventType(), null,
+        long revision = insertEvent(write.eventId(), write.roundId(), write.eventType(),
                 write.expectedVersion(), write.newVersion(), digest, WriteDigest.payload(write.payload()));
         try (var statement = connection.prepareStatement("""
                 INSERT INTO round_snapshots(round_id, version, payload, revision) VALUES (?, ?, ?, ?)

@@ -346,8 +346,7 @@ public final class TotemSaveGameTest {
     }
 
     private static Participant participant(UUID id, String name, ParticipantRole role, int charges) {
-        return new Participant(id, name, role, false, false, 100, 0, 1, charges, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD,
-                0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+        return new Participant(id, name, role, false, false, 100, 0, 1, charges, MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
     }
 
     private static int total(ServerPlayer player) {

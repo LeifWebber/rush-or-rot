@@ -72,7 +72,7 @@ public record RoundTab(String header, String footer) {
             case RUNNING -> "进行中";
             case RESCUE -> round.awaitingReconnect() ? "人类全部离线（等待重连）" : "救场中";
             case SETTLING -> RoundResultText.stageLabel(round.result(), "挑战成功");
-            case CELEBRATING -> RoundResultText.stageLabel(round.result(), "通关庆祝");
+            case CELEBRATING -> "通关庆祝";
             case ROTATING -> "正在换轮";
             case RECOVERY_REQUIRED -> "比赛已暂停";
         };

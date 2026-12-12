@@ -529,7 +529,7 @@ public final class RoundRuntime {
                 if (profiles != null) profiles.onMonsterRespawn(oldPlayer, newPlayer, round);
             } else if (participant != null && RoundWorldBundle.owns(newPlayer.level())) {
                 var profiles = PROFILES.get(newPlayer.level().getServer());
-                if (profiles != null) profiles.onRespawn(oldPlayer, newPlayer, round);
+                if (profiles != null) profiles.onRespawn(newPlayer);
             }
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {

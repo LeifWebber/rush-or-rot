@@ -75,14 +75,31 @@ public final class StabilizationGameTest {
                             test.assertValueEqual(fallen.participant().lifeSequence(),1,"Becoming a monster creates no human life");
                         });
             }
+            // Round 2's fallen racer, a camp monster since, must stay connected through the celebration and the rotation:
+            // the checks below that skip disconnected peers must not skip it.
+            var fallen=round==1?peers.get(10):null;
             seq.thenExecute(()->scene.prepareDragon(f.target.player,f.monster.player))
                     .thenWaitUntil(()->f.await(scene.dragon()!=null,"Native first dragon fixture "+round))
                     .thenExecute(()->scene.finishDragon(f.target.player))
-                    .thenWaitUntil(()->f.await(CelebrationRuntime.arena(f.target.player)&&CelebrationRuntime.arena(f.monster.player)&&!f.session.mutationPending(),"Everyone gathered around the winner "+round))
+                    .thenWaitUntil(()->f.await(CelebrationRuntime.arena(f.target.player)&&CelebrationRuntime.arena(f.monster.player)
+                            &&(fallen==null||fallen.current()!=null&&CelebrationRuntime.arena(fallen.current()))
+                            &&!f.session.mutationPending(),"Everyone gathered around the winner "+round))
+                    .thenExecute(()->{
+                        if(fallen==null)return;
+                        test.assertTrue(fallen.current()!=null,"The fallen racer is still connected at the celebration");
+                        test.assertValueEqual(fallen.participant().role(),ParticipantRole.MONSTER_LOBBY,"The fallen racer celebrates as a camp monster");
+                    })
                     .thenExecute(()->scene.portal(f.target.player))
                     .thenWaitUntil(()->f.await(f.round().sequence()==round+2&&f.round().phase()==RoundPhase.WAITING&&!f.session.mutationPending()
                             &&peers.stream().filter(p->p.current()!=null).allMatch(p->PlayerProfiles.canMoveInLobby(p.current())),"Safe next round "+round))
-                    .thenExecute(()->state.afterRotation(round+2));
+                    .thenExecute(()->{
+                        if(fallen!=null){
+                            test.assertTrue(fallen.current()!=null,"The fallen racer is still connected after the rotation");
+                            test.assertTrue(LobbyWorld.isLobby(fallen.current().level())&&PlayerProfiles.canMoveInLobby(fallen.current()),
+                                    "The fallen racer is back in the camp, free to move");
+                        }
+                        state.afterRotation(round+2);
+                    });
         }
         peers.get(19).login(seq);
         seq.thenExecute(()->{

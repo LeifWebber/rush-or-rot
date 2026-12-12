@@ -140,7 +140,7 @@ class MonsterSkillSessionTest {
         for (int level = 1; level < BowArm.MAX_LEVEL; level++)
             wallet = wallet.buy(base, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, wallet.nextPrice(base, ShopOffer.ARMS_ASSAULT));
         var participant = new Participant(player, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                123, 0, 3, 0, role, MonsterDimension.OVERWORLD, 0, 4, cooldowns, wallet);
+                123, 0, 3, 0, role, 0, 4, cooldowns, wallet);
         var snapshot = new RoundSnapshot(round, 1, 123, 0, base, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant), true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {

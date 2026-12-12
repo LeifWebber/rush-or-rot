@@ -30,7 +30,7 @@ class MonsterSkillTest {
     private RoundEngine fixture(ParticipantRole role, MonsterRole monsterRole, RulesConfig rules, Map<MonsterSkill, Long> cooldowns,
                                 MonsterWallet wallet) {
         var participant = new Participant(player, "Skill", role, false, false, 123, 0, 3, false,
-                monsterRole, MonsterDimension.OVERWORLD, 0, 4, cooldowns).withWallet(wallet);
+                monsterRole, 0, 4, cooldowns).withWallet(wallet);
         var snapshot = new RoundSnapshot(round, 1, 123, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant), true, false, null);
         var engine = RoundEngine.restore(snapshot, clock);
@@ -152,7 +152,7 @@ class MonsterSkillTest {
         assertEquals(cooldowns, p.withReady(false).monsterSkillReadyAtMillis());
         assertEquals(cooldowns, p.accrue(1).monsterSkillReadyAtMillis());
         assertEquals(cooldowns, p.start(1).monsterSkillReadyAtMillis());
-        assertEquals(cooldowns, p.selectMonster(MonsterRole.CREEPER, MonsterDimension.END).monsterSkillReadyAtMillis());
+        assertEquals(cooldowns, p.selectMonsterRole(MonsterRole.CREEPER).monsterSkillReadyAtMillis());
         assertEquals(cooldowns, p.monsterLobby(1).monsterSkillReadyAtMillis());
         assertEquals(cooldowns, p.deployMonster().monsterSkillReadyAtMillis());
         assertEquals(cooldowns, p.elapseMonsterCooldown(1).monsterSkillReadyAtMillis());

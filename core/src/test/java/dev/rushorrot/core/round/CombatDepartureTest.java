@@ -20,7 +20,7 @@ class CombatDepartureTest {
         players.put(human, new Participant(human, "Alice", role, true, false, 0, 0, 1, false));
         players.put(attacker, new Participant(attacker, "Bob", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, false));
         players.put(monster, new Participant(monster, "Carol", ParticipantRole.MONSTER_DEPLOYED, true, false,
-                0, 0, 1, false, MonsterRole.SKELETON, MonsterDimension.OVERWORLD, 0, 1));
+                0, 0, 1, false, MonsterRole.SKELETON, 0, 1));
         return new RoundSnapshot(round, 1, 99, 0, RulesConfig.defaults(), phase,
                 phase == RoundPhase.RUNNING || phase == RoundPhase.RESCUE ? PauseReason.NONE : PauseReason.NOT_RUNNING,
                 0, 0, players, true, false, null);

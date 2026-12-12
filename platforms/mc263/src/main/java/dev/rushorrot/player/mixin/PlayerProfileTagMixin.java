@@ -22,7 +22,6 @@ public abstract class PlayerProfileTagMixin implements ProfileTagged {
     @Unique private String ror$suspensionId = "";
     @Unique private CompoundTag ror$loadedProfile;
     @Unique private int ror$lifeSequence;
-    @Unique private boolean ror$respawnPermitted;
 
     @Override public Optional<ProfileJournal.Generation> ror$generation() { return Optional.ofNullable(ror$generation); }
     @Override public void ror$generation(ProfileJournal.Generation generation) { ror$generation = generation; }
@@ -34,8 +33,6 @@ public abstract class PlayerProfileTagMixin implements ProfileTagged {
     @Override public void ror$clearLoadedProfile() { ror$loadedProfile = null; }
     @Override public int ror$lifeSequence() { return ror$lifeSequence; }
     @Override public void ror$lifeSequence(int lifeSequence) { ror$lifeSequence = lifeSequence; }
-    @Override public boolean ror$respawnPermitted() { return ror$respawnPermitted; }
-    @Override public void ror$respawnPermitted(boolean permitted) { ror$respawnPermitted = permitted; }
 
     @Inject(method = "readAdditionalSaveData", at = @At("TAIL"))
     private void ror$loadGeneration(ValueInput input, CallbackInfo ci) {
@@ -43,7 +40,6 @@ public abstract class PlayerProfileTagMixin implements ProfileTagged {
         ror$isolated = input.getBooleanOr("ror_isolated", false);
         ror$suspensionId = input.getStringOr("ror_suspension_id", "");
         ror$lifeSequence = Math.max(0, input.getIntOr("ror_life_sequence", 0));
-        ror$respawnPermitted = false;
         ror$loadedProfile = RushOrRotProperties.competitionEnabled() && input instanceof PlayerProfileInputAccessor accessor
                 ? accessor.ror$input().copy() : null;
         var id = input.getString("ror_round_id");

@@ -108,7 +108,7 @@ class CreeperStrikeSessionTest {
         var wallet = MonsterWallet.EMPTY.credit(50).unlockCreeper(MonsterCoins.creeperUnlockPrice(rules));
         // In the camp with a plain ticket; open() sends it out on sortie 1.
         var player = new Participant(creeper, "Creeper", ParticipantRole.MONSTER_LOBBY, false, false, 100, 0, 1, 0,
-                MonsterRole.CREEPER, MonsterDimension.OVERWORLD, 0, 0, Map.of(), wallet, 0, false);
+                MonsterRole.CREEPER, 0, 0, Map.of(), wallet, 0, false);
         var players = new LinkedHashMap<UUID, Participant>(Map.of(creeper, player));
         var totems = new LinkedHashMap<UUID, LooseTotem>(Map.of(token,
                 new LooseTotem(victim, 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), 0, DROPPED)));

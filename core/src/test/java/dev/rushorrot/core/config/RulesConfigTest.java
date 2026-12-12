@@ -104,18 +104,61 @@ class RulesConfigTest {
         assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(source.encode() + "schemaVersion=2\n"));
     }
 
+    /**
+     * Each variant departs from the defaults in exactly one field (every rule key counts as one), so a field the
+     * fingerprint failed to encode shows up as an unchanged fingerprint. The Minecraft version is the one field left
+     * out: only the current one is accepted.
+     */
     @Test void everyLeaderboardRelevantFieldChangesFingerprint() {
-        RulesConfig defaults = RulesConfig.defaults();
-        RulesConfig[] alternatives = {
-                defaults.withDifficulty(Difficulty.NORMAL),
-                rules("26.3", "custom", defaults.combatValues(), 30_000, 600_000, 30_000),
-                defaults.with("zombie.maxHealth", 21.0),
-                rules("26.3", "normal", defaults.combatValues(), 31_000, 600_000, 30_000),
-                rules("26.3", "normal", defaults.combatValues(), 30_000, 601_000, 30_000),
-                rules("26.3", "normal", defaults.combatValues(), 30_000, 600_000, 31_000)
-        };
-        for (RulesConfig alternative : alternatives) assertNotEquals(defaults.fingerprint(), alternative.fingerprint());
+        RulesConfig d = RulesConfig.defaults();
+        var variants = new java.util.LinkedHashMap<String, RulesConfig>();
+        variants.put("difficulty", d.withDifficulty(Difficulty.NORMAL));
+        variants.put("generationRule", new RulesConfig(d.minecraftVersion(), d.difficulty(), d.generationRule() + "-custom",
+                d.combatValues(), d.startCountdownMillis(), d.successCelebrationMillis(), d.failureDisplayMillis()));
+        variants.put("startCountdownMillis", new RulesConfig(d.minecraftVersion(), d.difficulty(), d.generationRule(),
+                d.combatValues(), d.startCountdownMillis() + 1_000, d.successCelebrationMillis(), d.failureDisplayMillis()));
+        variants.put("successCelebrationMillis", new RulesConfig(d.minecraftVersion(), d.difficulty(), d.generationRule(),
+                d.combatValues(), d.startCountdownMillis(), d.successCelebrationMillis() + 1_000, d.failureDisplayMillis()));
+        variants.put("failureDisplayMillis", new RulesConfig(d.minecraftVersion(), d.difficulty(), d.generationRule(),
+                d.combatValues(), d.startCountdownMillis(), d.successCelebrationMillis(), d.failureDisplayMillis() + 1_000));
+        var fixed = new java.util.TreeSet<String>();
+        d.combatValues().forEach((key, value) -> {
+            var variant = departure(d, key, value);
+            if (variant == null) fixed.add(key); else variants.put(key, variant);
+        });
+        assertEquals(new java.util.TreeSet<>(FIXED_KEYS), fixed, "只有这些规则键的默认值是唯一合法取值，无法单独偏离");
+        variants.forEach((field, variant) -> {
+            assertNotEquals(d, variant, field + " 的变体必须真的偏离默认值");
+            assertNotEquals(d.fingerprint(), variant.fingerprint(), "规则指纹没有编码 " + field);
+        });
     }
+
+    /**
+     * The defaults with only {@code key} changed, to the first nearby value its validation accepts; null when none is. A shared price
+     * ladder's base price or cap is one setting held by each of its members, so they change together.
+     */
+    private static RulesConfig departure(RulesConfig defaults, String key, double value) {
+        var group = new java.util.TreeSet<String>(java.util.Set.of(key));
+        for (var offer : dev.rushorrot.core.round.ShopOffer.values()) {
+            if (offer.ladder().size() < 2) continue;
+            if (offer.priceKey().equals(key)) offer.ladder().forEach(member -> group.add(member.priceKey()));
+            if (offer.capped() && offer.capKey().equals(key)) offer.ladder().forEach(member -> group.add(member.capKey()));
+        }
+        for (double candidate : new double[] {value + 1, value - 1, value * 2, value / 2, value + 0.01, value - 0.01}) {
+            if (candidate == value) continue;
+            var overrides = new HashMap<String, Double>();
+            group.forEach(member -> overrides.put(member, candidate));
+            try { return defaults.with(overrides); } catch (IllegalArgumentException rejected) { /* try the next */ }
+        }
+        return null;
+    }
+
+    /**
+     * Keys whose validation admits their default alone (revival supplies delivered once per life may only be bought
+     * once): no other rules can differ there.
+     */
+    private static final java.util.Set<String> FIXED_KEYS = java.util.Set.of(
+            "coin.limit.bonusChest", "coin.limit.ironBucket", "coin.limit.ironPickaxe", "coin.limit.shield");
 
     @Test void unsupportedVersionCannotSilentlyUseCurrentRules() {
         var combat = RulesConfig.defaults().combatValues();

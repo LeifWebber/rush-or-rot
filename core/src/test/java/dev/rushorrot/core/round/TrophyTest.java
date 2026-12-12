@@ -48,7 +48,7 @@ class TrophyTest {
 
     private static Participant camp(UUID id, int charges) {
         return new Participant(id, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                70, 20, 1, charges, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 3, Map.of());
+                70, 20, 1, charges, MonsterRole.ZOMBIE, 0, 3, Map.of());
     }
 
     private static Participant holding(Participant owner, Trophy... held) {
@@ -463,9 +463,9 @@ class TrophyTest {
     @Test void trophiesValidateTheirFields() {
         var id = UUID.randomUUID();
         String longest = "汉".repeat(Trophy.MAX_TEXT_BYTES / 3) + "a";
-        assertDoesNotThrow(() -> new Trophy(id, ALICE, "A", 0, "overworld", 0, longest, longest));
+        assertDoesNotThrow(() -> new Trophy(id, ALICE, "A", 1, "overworld", 0, longest, longest));
         assertDoesNotThrow(() -> new Trophy(id, ALICE, "A", 5, "end", 0, "e", ""));
-        for (int stars : new int[] {-1, 6}) invalid(() -> new Trophy(id, ALICE, "A", stars, "end", 0, "e", ""));
+        for (int stars : new int[] {-1, 0, 6}) invalid(() -> new Trophy(id, ALICE, "A", stars, "end", 0, "e", ""));
         for (String dimension : List.of("", "minecraft:the_end", "the_nether")) {
             invalid(() -> new Trophy(id, ALICE, "A", 1, dimension, 0, "e", ""));
         }
@@ -496,7 +496,7 @@ class TrophyTest {
     @Test void snapshotsRoundTripHeadsDeterministicallyAndStoreEachSkinOnce() {
         var skin = "s".repeat(1_000);
         var first = new Trophy(new UUID(5, 1), ALICE, "爱丽丝", 5, "overworld", 7, "墓志铭", skin);
-        var second = new Trophy(new UUID(5, 2), ALICE, "爱丽丝", 0, "end", 8, "e", skin);
+        var second = new Trophy(new UUID(5, 2), ALICE, "爱丽丝", 2, "end", 8, "e", skin);
         var third = new Trophy(new UUID(5, 3), BOB, "Bob", 1, "nether", 9, "e", "");
         var monster = camp(MONSTER, 1).withTrophies(new Trophies(List.of(second, first), 1, List.of(third)));
         var human = human(CAROL).withTrophies(new Trophies(List.of(), 1, List.of(head(new UUID(5, 4), BOB))));

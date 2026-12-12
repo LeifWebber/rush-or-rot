@@ -311,7 +311,7 @@ public final class RoundEngine {
                 players.put(player.id(), new Participant(player.id(), player.name(), ParticipantRole.MONSTER_LOBBY,
                         player.online(), false, player.humanNanos(), player.joinedAtChallengeNanos(),
                         player.lifeSequence(), player.revivalCharges(), MonsterRole.ZOMBIE,
-                        MonsterDimension.OVERWORLD, deployCooldownNanos(before.rules()),
+                        deployCooldownNanos(before.rules()),
                         player.monsterDeploymentSequence(), player.monsterSkillReadyAtMillis(),
                         becameMonster(before.rules(), player.wallet(), Bounty.standing(before.rules(),
                                 before.participants(), player.id()).stars())).withWitch(player.witch())
@@ -500,20 +500,6 @@ public final class RoundEngine {
         return proposal(eventId, "REVIVAL", before, RoundPhase.RUNNING, 0, players, null, false);
     }
 
-    public RoundTransition proposeMonsterSelection(UUID eventId, UUID roundId, UUID playerId,
-            int expectedLifeSequence, int expectedDeploymentSequence, MonsterRole role, MonsterDimension dimension) {
-        Objects.requireNonNull(role); Objects.requireNonNull(dimension);
-        RoundSnapshot before = capture();
-        Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence,
-                ParticipantRole.MONSTER_LOBBY);
-        if (dimension != player.monsterDimension())
-            throw new IllegalStateException("个人追猎由系统决定维度。");
-        requireNoRevival(before.rules(), player);
-        player = unlockCreeper(before, player, role);
-        return monsterProposal(eventId, "MONSTER_SELECTION", before,
-                chooseRole(before.rules(), abandonPause(player, role).selectMonster(role, dimension)));
-    }
-
     public RoundTransition proposeMonsterRole(UUID eventId, UUID roundId, UUID playerId,
             int life, int sortie, MonsterRole role) {
         RoundSnapshot before = capture();
@@ -606,7 +592,7 @@ public final class RoundEngine {
 
     /**
      * A human life reached a native advancement. Only scored milestones change anything; one already counted
-     * for this life, an earlier life's late report, or a round without bounties leaves the round untouched.
+     * for this life, or an earlier life's late report, leaves the round untouched.
      */
     public RoundTransition proposeThreatMilestone(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
             String advancement) {
@@ -1418,7 +1404,6 @@ public final class RoundEngine {
             throw new IllegalStateException("玩家身份或生命已改变，请重新操作。");
         if (player.role() == ParticipantRole.DISQUALIFIED || player.role() == destination)
             throw new IllegalStateException("玩家本轮已经退出或被取消资格。");
-        if (player.role() == ParticipantRole.TRANSITION_PENDING) throw new IllegalStateException("玩家正在转换身份，请稍后重试。");
         var players = new LinkedHashMap<>(before.participants());
         players.put(playerId, player.exitCompetition(destination));
         var phase = before.phase();
@@ -1507,7 +1492,7 @@ public final class RoundEngine {
         } else if (phase == RoundPhase.RESCUE && remaining == 0) {
             return failureProposal(eventId, "TICK", before, players, hasHuman(players) ? "HUMANS_OFFLINE" : "RESCUE_EXPIRED");
         } else if (phase == RoundPhase.SETTLING || phase == RoundPhase.CELEBRATING) {
-            // A completed round celebrates; a failed one displays its result in the lobby, whichever phase it was in.
+            // A completed round moves on to its celebration; a failed or aborted one displays its result while settling.
             phase = remaining == 0 ? RoundPhase.ROTATING
                     : before.result().kind() == RoundResult.Kind.COMPLETED ? RoundPhase.CELEBRATING : RoundPhase.SETTLING;
         }
@@ -1753,8 +1738,7 @@ public final class RoundEngine {
 
     /** A player still competing in this round is present; spectators and lobby-only entries do not count. */
     private static boolean competitorConnected(Map<UUID, Participant> players) {
-        return players.values().stream().anyMatch(p -> p.connected() && (human(p) || p.role().isMonster()
-                || p.role() == ParticipantRole.TRANSITION_PENDING));
+        return players.values().stream().anyMatch(p -> p.connected() && (human(p) || p.role().isMonster()));
     }
 
     private static boolean human(Participant p) {

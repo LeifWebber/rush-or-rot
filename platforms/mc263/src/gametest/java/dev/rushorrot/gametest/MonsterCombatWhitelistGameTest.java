@@ -284,7 +284,7 @@ public final class MonsterCombatWhitelistGameTest {
             player.setGameMode(GameType.SURVIVAL); player.getAbilities().invulnerable = false; player.setHealth(20);
             player.setPosRaw(center.x + x, center.y, center.z);
             participants.put(player.getUUID(), new Participant(player.getUUID(), player.getScoreboardName(), role,
-                    true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 1));
+                    true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1));
             return player;
         }
         RoundSnapshot snapshot() {

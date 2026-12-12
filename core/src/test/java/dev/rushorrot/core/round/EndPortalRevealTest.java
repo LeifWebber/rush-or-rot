@@ -414,7 +414,7 @@ class EndPortalRevealTest {
 
     private static Participant human(UUID id) {
         return new Participant(id, "p" + id.getLeastSignificantBits(), ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
     }
 
     private RoundEngine engine(RulesConfig rules) {

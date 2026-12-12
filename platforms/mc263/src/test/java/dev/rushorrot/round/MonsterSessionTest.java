@@ -51,7 +51,6 @@ class MonsterSessionTest {
             request(reply -> session.requestMonsterReturn(round, player, 3, 6, "{\"form\":\"SKELETON\"}", reply));
             var saved = session.snapshot().orElseThrow().participants().get(player);
             assertEquals(MonsterRole.SKELETON, saved.monsterRole());
-            assertEquals(MonsterDimension.OVERWORLD, saved.monsterDimension());
             assertFalse(saved.revivalEntitled());
         }
         try (var store = new SqliteRoundStore(path, "test")) {
@@ -82,7 +81,7 @@ class MonsterSessionTest {
     @Test void aDisconnectRacingTheLandingCancelsButOneQueuedBehindTheLandingEndsTheSortie() throws Exception {
         UUID human = UUID.randomUUID();
         var quarry = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE);
         try (var session = open(seed(quarry))) {
             session.onOnline(human, "Human", true);
             pump(() -> !session.mutationPending());
@@ -177,7 +176,7 @@ class MonsterSessionTest {
     private Path seed(boolean entitled, Participant... others) throws Exception {
         var path = temporary.toRealPath().resolve("monster.sqlite");
         var participant = new Participant(player, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                123, 0, 3, entitled, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 4);
+                123, 0, 3, entitled, MonsterRole.ZOMBIE, 0, 4);
         var players = new java.util.LinkedHashMap<UUID, Participant>();
         players.put(player, participant);
         for (var other : others) players.put(other.id(), other);

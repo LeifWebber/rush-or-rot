@@ -71,6 +71,10 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
         if (terminal && result == null || !terminal && phase != RoundPhase.RECOVERY_REQUIRED && result != null) {
             throw new IllegalArgumentException("Round phase and result disagree");
         }
+        // Only a completed round celebrates; a failed or aborted one displays its result while SETTLING.
+        if (phase == RoundPhase.CELEBRATING && result.kind() != RoundResult.Kind.COMPLETED) {
+            throw new IllegalArgumentException("Only a completed round celebrates");
+        }
         if (adminPaused && phase != RoundPhase.RUNNING && phase != RoundPhase.RESCUE) {
             throw new IllegalArgumentException("Only a live round can be paused by an administrator");
         }

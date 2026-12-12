@@ -71,9 +71,9 @@ class TotemReturnSessionTest {
     Path seed() throws Exception {
         Path path = temp.toRealPath().resolve("return-" + UUID.randomUUID() + ".sqlite");
         var monster = new Participant(hunter, "Hunter", ParticipantRole.MONSTER_LOBBY, false, false, 100, 0, 1, false,
-                MonsterRole.CREEPER, MonsterDimension.OVERWORLD, 0, 0);
+                MonsterRole.CREEPER, 0, 0);
         var player = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
         var players = new LinkedHashMap<UUID, Participant>(Map.of(hunter, monster, human, player));
         var rules = RulesConfig.defaults().with(TotemExpiry.EXPIRE_KEY, 1_000.0);
         var totems = new LinkedHashMap<UUID, LooseTotem>();

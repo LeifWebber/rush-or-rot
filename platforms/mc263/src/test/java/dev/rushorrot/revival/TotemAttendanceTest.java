@@ -18,8 +18,7 @@ class TotemAttendanceTest {
     private static final int RADIUS = TotemExpiry.DEFAULT_RADIUS;
 
     private static Participant participant(UUID id, ParticipantRole role, boolean online, int life) {
-        return new Participant(id, "P", role, online, false, 0, 0, life, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD,
-                0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+        return new Participant(id, "P", role, online, false, 0, 0, life, 0, MonsterRole.ZOMBIE, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, Map.of(), MonsterWallet.EMPTY, 0, false);
     }
 
     private static RoundSnapshot round(RulesConfig rules, Participant... players) {
@@ -72,7 +71,7 @@ class TotemAttendanceTest {
         assertTrue(near(round(deployed), PLAYER, new Stand(OVERWORLD, 100.5, 200.5)));
         var camp = participant(PLAYER, ParticipantRole.MONSTER_LOBBY, true, 1);
         assertFalse(near(round(camp), PLAYER, new Stand(OVERWORLD, 100.5, 200.5)));
-        for (var role : List.of(ParticipantRole.LOBBY, ParticipantRole.TRANSITION_PENDING,
+        for (var role : List.of(ParticipantRole.LOBBY,
                 ParticipantRole.WITHDRAWN, ParticipantRole.DISQUALIFIED)) {
             assertFalse(near(round(participant(PLAYER, role, true, 1)), PLAYER, new Stand(OVERWORLD, 100.5, 200.5)), role.name());
         }

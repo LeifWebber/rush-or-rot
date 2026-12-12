@@ -45,7 +45,7 @@ public final class PlayerFeedback {
         boolean rescue = round.phase() == RoundPhase.RESCUE;
         boolean displaying = round.phase() == RoundPhase.SETTLING || round.phase() == RoundPhase.CELEBRATING;
         boolean completed = displaying && round.result().kind() == RoundResult.Kind.COMPLETED;
-        boolean celebrating = round.phase() == RoundPhase.CELEBRATING && completed;
+        boolean celebrating = round.phase() == RoundPhase.CELEBRATING;
         boolean faulted = dev.rushorrot.round.RoundRuntime.sessionState(server).filter(state -> state != RoundSession.State.OPEN).isPresent();
         boolean recovery = faulted || round.phase() == RoundPhase.RECOVERY_REQUIRED;
         // The server ends a faulted round within seconds (RecoveryRuntime), unless an owner is restoring a checkpoint or

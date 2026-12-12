@@ -352,7 +352,7 @@ public final class CampTrophyGameTest {
         return heads;
     }
     private static Participant participant(TestClient c, ParticipantRole role, MonsterWallet wallet, List<Trophy> heads) {
-        return new Participant(c.id(), c.name(), role, true, false, 0, 0, 1, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(),
+        return new Participant(c.id(), c.name(), role, true, false, 0, 0, 1, 0, MonsterRole.ZOMBIE, 0, 0, Map.of(),
                 wallet, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE, false, new Trophies(heads, 0, List.of()));
     }
     private static CompoundTag unreadable() {
