@@ -537,7 +537,7 @@ public final class RoundEngine {
             throw new IllegalStateException("追猎目标、生命或发起身份已改变。");
         Participant hunter = before.participants().get(request.hunter());
         int stars = Bounty.standing(before.rules(), before.participants(), request.target()).stars();
-        requireCreeperTicket(before.rules(), hunter);
+        requireCreeperTicket(hunter);
         if (hunter.monsterRole() == MonsterRole.CREEPER
                 && stars < HuntPressure.CREEPER_MIN_STARS)
             throw new Refusal.Exception(Refusal.CREEPER_LOW_STARS, "苦力怕只追三星以上的人类。");
@@ -569,7 +569,6 @@ public final class RoundEngine {
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence,
                 ParticipantRole.MONSTER_LOBBY);
         requireNoRevival(before.rules(), player);
-        requireCreeperTicket(before.rules(), player);
         if (player.monsterCooldownNanos() != 0) throw new IllegalStateException("Monster deployment cooldown has not elapsed");
         var deployed = player.deployMonster();
         deployed = deployed.withWallet(player.wallet().deploy(before.rules(), player.monsterRole()));
@@ -1060,7 +1059,7 @@ public final class RoundEngine {
         return player.withWallet(player.wallet().unlockCreeper(MonsterCoins.creeperUnlockPrice(rules)));
     }
 
-    private static void requireCreeperTicket(RulesConfig rules, Participant hunter) {
+    private static void requireCreeperTicket(Participant hunter) {
         if (hunter.monsterRole() == MonsterRole.CREEPER && !hunter.wallet().creeperTicket().unlocked())
             throw new Refusal.Exception(Refusal.CREEPER_LOCKED, "请先在展位解锁苦力怕出击资格。");
     }

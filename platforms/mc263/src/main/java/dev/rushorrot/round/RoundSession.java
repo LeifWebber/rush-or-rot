@@ -193,7 +193,11 @@ public final class RoundSession implements AutoCloseable {
                 modVersion, RulesConfig.defaults());
     }
 
-    /** A session on {@code baseRules} instead of the defaults: the seam for a test whose saved round runs on variant rules. */
+    /**
+     * A session on {@code baseRules} instead of the defaults: the seam for a test whose saved round runs on variant rules.
+     * The seam ends here: the store and {@code FullCheckpoint} read every snapshot back onto the defaults, so such a
+     * session cannot publish or restore a full checkpoint.
+     */
     RoundSession(Path database, MonotonicClock clock, Executor callbacks,
             BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
             Supplier<Difficulty> serverDifficulty, String modVersion, RulesConfig baseRules) {

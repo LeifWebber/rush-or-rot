@@ -41,7 +41,7 @@ public final class MonsterRoundRuntime {
     }
     /**
      * The tier this deployment's kit and skills are issued for (docs/plan/悬赏分档与追猎强度.md §5): the stars of the
-     * human it was sent onto, lowered when it resumed a pause onto a weaker one. An outing with no personal hunt reads 1.
+     * human it was sent onto, lowered when it resumed a pause onto a weaker one. A monster that is not out reads 1.
      */
     public static int sortieTier(ServerPlayer player) { return dev.rushorrot.core.round.HuntPressure.tier(committedTier(player)); }
 
