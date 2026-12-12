@@ -65,7 +65,9 @@ if errorlevel 1 (
     exit /b 1
 )
 popd
-call "%ROOT%test-server\!INSTANCE!\start.cmd"
+rem prepareTestServer picks the port of this launch: the instance's own, or the next free one when that is taken.
+set /p LAUNCHPORT=<"%ROOT%test-server\!INSTANCE!\.launch-port"
+call "%ROOT%test-server\!INSTANCE!\start.cmd" --port !LAUNCHPORT!
 exit /b %errorlevel%
 
 :usage
@@ -76,7 +78,7 @@ echo   --reset world      删除存档后启动，保留配置、mods 和白名�
 echo   --reset all        实例恢复为全新状态，只保留已下载的原版服务端和录像，不重新下载
 echo                      两种重置都默认保留工坊草稿和导入文件夹，放回新存档
 echo   --drop-drafts      配合 --reset 使用：工坊草稿和导入文件夹也一起删掉（单独使用会报错）
-echo   --port PORT        服务端端口，默认 25565
+echo   --port PORT        服务端端口，默认 25565；不指定时若被占用，这次自动换下一个空闲端口
 echo   --seed SEED        新存档种子，默认 3leaves（配合 --reset world/all 使用）
 echo   --mode MODE        新一轮初始模式 normal ^| hardcore，默认 hardcore
 echo   --memory SIZE      最大内存，如 2G、4096M，默认 2G
@@ -86,4 +88,5 @@ echo   --mc VERSION       游戏版本，对应 platforms\mcXXX，默认 26.3
 echo   --no-build         不重新构建，直接用实例里现有的模组启动（配合 --reset all 时也保留它们）
 echo.
 echo 除 --reset、--drop-drafts、--no-build 外，其余选项会记在实例里，之后不用重复传。
+echo 要同时开多个测试服，给每个用不同的 --instance。
 exit /b 0

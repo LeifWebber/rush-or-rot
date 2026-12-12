@@ -53,6 +53,15 @@ tasks.register('prepareTestServer') {
             }
             world
         }
+        // A running server holds its world's session.lock: refuse before rebuilding, resetting or swapping its mods underneath it.
+        if (dir.isDirectory() && worldLocked(worldDir().resolve('session.lock'))) {
+            throw new GradleException("实例 ${instanceName} 正在运行，同一个存档不能再开一份。要同时再开一个测试服，加 --instance 另一个名字。")
+        }
+        // An explicit --port is the owner's choice: a taken one fails before the instance changes, instead of moving elsewhere.
+        def port = option('Port')
+        if (port != null && !(port ==~ /\d+/ && (port as int) in 1024..65535)) throw new GradleException("端口必须在 1024-65535：${port}")
+        def host = readProperties(new File(dir, 'server.properties')).getProperty('server-ip', '')
+        if (port != null && !portFree(host, port as int)) throw new GradleException("端口 ${port} 已被占用；换一个 --port，或先关掉占用它的服务端。")
         // Workshop drafts survive a reset by waiting here, outside the instance, until the new world exists.
         def kept = new File(base, ".cache/kept-drafts/${instanceName}").toPath()
         if (Files.exists(kept, LinkOption.NOFOLLOW_LINKS)) {
@@ -164,8 +173,6 @@ tasks.register('prepareTestServer') {
 
         new File(dir, 'eula.txt').text = '# Accepted by test-server: https://aka.ms/MinecraftEULA\neula=true\n'
 
-        def port = option('Port')
-        if (port != null && !(port ==~ /\d+/ && (port as int) in 1024..65535)) throw new GradleException("端口必须在 1024-65535：${port}")
         def onlineMode = option('OnlineMode')
         setProperties(serverProperties, ['server-port': port, 'level-seed': option('Seed'), 'online-mode': onlineMode])
 
@@ -192,10 +199,22 @@ tasks.register('prepareTestServer') {
         startSh.setExecutable(true)
         new File(dir, 'start.cmd').text = "@echo off\r\ncd /d \"%~dp0\"\r\n\"${java}\" ${args} %*\r\n"
 
-        def actualPort = readProperties(serverProperties).getProperty('server-port')
+        // Another server (an instance of this machine or any other program) may already hold the instance's port: this
+        // launch then moves to the next free port, and the instance keeps its own.
+        def configured = readProperties(serverProperties)
+        def configuredPort = configured.getProperty('server-port', '25565') as int
+        def serverIp = configured.getProperty('server-ip', '')
+        def actualPort = configuredPort
+        if (!portFree(serverIp, configuredPort)) {
+            actualPort = configuredPort < 65535 ? ((configuredPort + 1)..Math.min(configuredPort + 100, 65535)).find { portFree(serverIp, it) } : null
+            if (actualPort == null) throw new GradleException("端口 ${configuredPort} 及其后 100 个端口都被占用，请用 --port 指定。")
+            logger.lifecycle("端口 ${configuredPort} 已被占用，这次改用 ${actualPort}（实例记住的端口不变）")
+        }
+        // test-server.sh / test-server.cmd pass it on as --port, which the dedicated server prefers over server.properties.
+        new File(dir, '.launch-port').text = "${actualPort}\n"
         logger.lifecycle("""
 测试服实例：${dir}
-端口 ${actualPort} · 模式 ${mode} · 比赛运行时 ${competition} · 内存 ${memory} · 正版验证 ${readProperties(serverProperties).getProperty('online-mode')}
+端口 ${actualPort} · 模式 ${mode} · 比赛运行时 ${competition} · 内存 ${memory} · 正版验证 ${configured.getProperty('online-mode')}
 服务端录像：${pinnedMods.collect { "${it.name} ${it.version}" }.join('、')}（配置见 config/server-replay/config.json，录像在 recordings/）
 已自动同意 Minecraft EULA（https://aka.ms/MinecraftEULA）""")
     }
@@ -319,6 +338,29 @@ static void requireRealDirectories(Path instance, Path target) {
         if (Files.exists(p, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
             throw new GradleException("存档路径不是目录：${p}")
         }
+    }
+}
+
+/** Whether a server could listen on {@code port}: the JDK's default address reuse matches each platform's server sockets. */
+static boolean portFree(String host, int port) {
+    try (def socket = new ServerSocket()) {
+        socket.bind(host ? new InetSocketAddress(host, port) : new InetSocketAddress(port))
+        true
+    } catch (IOException ignored) {
+        false
+    }
+}
+
+/** Whether a running server holds {@code lock}, the world's session.lock; a missing lock means no server has the world. */
+static boolean worldLocked(Path lock) {
+    if (!Files.isRegularFile(lock, LinkOption.NOFOLLOW_LINKS)) return false
+    try (def channel = java.nio.channels.FileChannel.open(lock, java.nio.file.StandardOpenOption.WRITE)) {
+        def held = channel.tryLock()
+        if (held == null) return true
+        held.release()
+        false
+    } catch (java.nio.channels.OverlappingFileLockException ignored) {
+        true
     }
 }
 
