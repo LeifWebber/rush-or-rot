@@ -179,20 +179,20 @@ tasks.register('prepareTestServer') {
         // JVM-level settings live in launch.properties so they stick to the instance like server.properties.
         def launchFile = new File(dir, 'launch.properties')
         def launch = readProperties(launchFile)
-        [memory: option('Memory'), mode: option('Mode'), competition: option('Competition')].each { key, value ->
+        [memory: option('Memory'), competition: option('Competition')].each { key, value ->
             if (value != null) launch.setProperty(key, value)
         }
         def memory = launch.getProperty('memory', '2G')
-        def mode = launch.getProperty('mode', 'hardcore')
         def competition = launch.getProperty('competition', 'true')
         if (!(memory ==~ /\d+[MG]/)) throw new GradleException("--memory 格式应为 2G 或 2048M：${memory}")
-        if (!['normal', 'hardcore'].contains(mode)) throw new GradleException("--mode 只支持 normal 或 hardcore：${mode}")
-        launch.putAll(memory: memory, mode: mode, competition: competition)
+        // Instances made before the round mode was retired may still carry mode=; it no longer means anything.
+        launch.remove('mode')
+        launch.putAll(memory: memory, competition: competition)
         launchFile.withWriter('UTF-8') { launch.store(it, 'test-server launch settings') }
 
         def java = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }.get().executablePath.asFile.absolutePath
         def args = ["-Xms512M", "-Xmx${memory}", '--enable-native-access=ALL-UNNAMED',
-                    "-Dror.competition.enabled=${competition}", "-Dror.round.initialMode=${mode}",
+                    "-Dror.competition.enabled=${competition}",
                     '-jar', 'fabric-server.jar', 'nogui'].join(' ')
         def startSh = new File(dir, 'start.sh')
         startSh.text = "#!/bin/sh\ncd \"\$(dirname \"\$0\")\" || exit 1\nexec \"${java}\" ${args} \"\$@\"\n"
@@ -214,7 +214,7 @@ tasks.register('prepareTestServer') {
         new File(dir, '.launch-port').text = "${actualPort}\n"
         logger.lifecycle("""
 测试服实例：${dir}
-端口 ${actualPort} · 模式 ${mode} · 比赛运行时 ${competition} · 内存 ${memory} · 正版验证 ${configured.getProperty('online-mode')}
+端口 ${actualPort} · 比赛运行时 ${competition} · 内存 ${memory} · 正版验证 ${configured.getProperty('online-mode')}
 服务端录像：${pinnedMods.collect { "${it.name} ${it.version}" }.join('、')}（配置见 config/server-replay/config.json，录像在 recordings/）
 已自动同意 Minecraft EULA（https://aka.ms/MinecraftEULA）""")
     }

@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.rushorrot.core.api.DamagePort.AttackKind;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.hunt.PersonalHuntRequest;
 import java.util.List;
@@ -325,7 +324,6 @@ class CreeperUnlockTest {
         var old = RulesConfig.decode(RULES.encode().replace("combat.coin.creeperUnlock=30.0\n", ""));
         var noBounties = RulesConfig.decode(RULES.encode().replaceAll("(?m)^combat\\.bounty\\..*\n", ""));
         assertFalse(old.combatValues().containsKey(MonsterCoins.CREEPER_UNLOCK));
-        assertFalse(MonsterCoins.creeperPaid(RULES.withMode(GameMode.NORMAL)));
         for (var rules : List.of(old, noBounties)) {
             assertFalse(MonsterCoins.creeperPaid(rules));
             var engine = engine(rules, camp(0), false);

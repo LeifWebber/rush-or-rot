@@ -201,7 +201,9 @@ public final class ServerRestartRegression implements ModInitializer {
                     && !PlayerProfiles.isLocked(a.player) && !PlayerProfiles.isLocked(b.player));
             if (target == RoundPhase.RESCUE) { writeRescue(); return; }
             act("ordinary native death", () -> a.player.hurtServer(a.player.level(), a.player.damageSources().genericKill(), Float.MAX_VALUE));
-            waitFor("durable death", () -> idle() && round().participants().get(a.profile.id()).role() == ParticipantRole.HUMAN_RESPAWNING);
+            // TODO(S3b): 原流程是普通模式：A 原版阵亡后持久化为 HUMAN_RESPAWNING，发原版重生包拿到第 2 条命，
+            // 再以 RUNNING 进度和末影龙战覆盖重启恢复。极限挑战里 A 阵亡即成为怪物，这段需按极限流程重写；现在只改成能编译。
+            waitFor("durable death", () -> idle() && round().participants().get(a.profile.id()).role() == ParticipantRole.MONSTER_LOBBY);
             act("native respawn packet", () -> {
                 a.client.listener().handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
                 a.player = a.client.player(); a.client.acknowledge(); a.client.clearPackets();

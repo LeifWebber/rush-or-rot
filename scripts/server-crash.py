@@ -165,11 +165,11 @@ def profile_marker(directory, pid, boundary):
 
 def launch(spec, directory, scenario, boundary, operation, attempt, timeout):
     label = {'write': 'write', 'void': 'void'}.get(operation, f'recover-{attempt}')
-    properties = ('-Dror.test.restart.', '-Dror.round.initialMode=', '-Dror.storage.fullCheckpointIntervalSeconds=', '-Dror.test.crash.', '-Dror.test.profileCrash.', '-agentlib:jdwp=',
+    properties = ('-Dror.test.restart.', '-Dror.storage.fullCheckpointIntervalSeconds=', '-Dror.test.crash.', '-Dror.test.profileCrash.', '-agentlib:jdwp=',
                   '-Dror.recovery.autoVoid=')
     args = [arg for arg in spec['jvmArgs'] if not arg.startswith(properties)]
     args += [f'-Dror.test.restart.phase=RUNNING', f'-Dror.test.restart.operation={operation}',
-             f'-Dror.test.restart.directory={directory}', '-Dror.round.initialMode=hardcore',
+             f'-Dror.test.restart.directory={directory}',
              '-Dror.storage.fullCheckpointIntervalSeconds=0']
     # The quarantine itself is under test until the last JVM, which runs the production default and voids the round.
     if operation != 'void':

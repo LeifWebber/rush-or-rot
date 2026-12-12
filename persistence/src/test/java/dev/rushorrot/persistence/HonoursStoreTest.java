@@ -35,7 +35,7 @@ class HonoursStoreTest {
     @Test void oneBoardKeepsEachPlayersFastestClearAcrossRulesWithMillisecondRanks() throws Exception {
         try (var store = open()) {
             var rules = RulesConfig.defaults();
-            var changed = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+            var changed = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                     rules.generationRule(), rules.combatValues(), rules.startCountdownMillis() + 1_000,
                     rules.successCelebrationMillis(), rules.failureDisplayMillis());
             win(store, start(store, rules, false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B)), A, 30_000_000_000L);

@@ -3,7 +3,6 @@ package dev.rushorrot.core.round;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.rushorrot.core.api.MonotonicClock;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import java.util.List;
 import java.util.Optional;
@@ -20,8 +19,8 @@ class ParticipantIdentityTest {
     }
     private final Clock clock = new Clock();
 
-    @Test void hardcoreDeathCommitsOneMonsterIdentityWithoutLosingTheHumanLifeHistory() {
-        RoundEngine engine = running(GameMode.HARDCORE);
+    @Test void deathCommitsOneMonsterIdentityWithoutLosingTheHumanLifeHistory() {
+        RoundEngine engine = running();
         accept(engine, TestJoins.admit(engine, LATE, "Survivor"));
         accept(engine, TestJoins.landed(engine, LATE, "Survivor"));
         clock.millis(3_500);
@@ -38,12 +37,11 @@ class ParticipantIdentityTest {
         assertFalse(monster.revivalEntitled());
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
         assertThrows(IllegalStateException.class, () -> death(engine, 1));
-        assertThrows(IllegalStateException.class, () -> engine.proposeAdmissionRespawn(UUID.randomUUID(), PLAYER, 1));
         assertFalse(engine.pending());
     }
 
-    @Test void cleanRestartRenameReconnectAndRepeatedJoinCannotRestoreADeadHardcoreHuman() {
-        RoundEngine engine = running(GameMode.HARDCORE);
+    @Test void cleanRestartRenameReconnectAndRepeatedJoinCannotRestoreADeadHuman() {
+        RoundEngine engine = running();
         accept(engine, TestJoins.admit(engine, LATE, "Survivor"));
         accept(engine, TestJoins.landed(engine, LATE, "Survivor"));
         clock.millis(2_000);
@@ -64,18 +62,23 @@ class ParticipantIdentityTest {
         assertEquals(2, restored.view().participants().size());
     }
 
-    @Test void normalRespawnStartsANewLifeAndStaleLifeCannotDieAgain() {
-        RoundEngine engine = running(GameMode.NORMAL);
+    @Test void revivalStartsANewLifeAndStaleLifeCannotDieAgain() {
+        RoundEngine engine = running();
+        accept(engine, TestJoins.admit(engine, LATE, "Survivor"));
+        accept(engine, TestJoins.landed(engine, LATE, "Survivor"));
         accept(engine, death(engine, 1));
-        accept(engine, engine.proposeAdmissionRespawn(UUID.randomUUID(), PLAYER, 1));
-        Participant respawned = engine.view().participants().get(PLAYER);
-        assertEquals(2, respawned.lifeSequence());
-        assertFalse(respawned.online());
+        UUID round = engine.committed().roundId();
+        accept(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, PLAYER, 1, 0, 1));
+        accept(engine, engine.proposeRevival(UUID.randomUUID(), round, PLAYER, 1, 0));
+        Participant revived = engine.view().participants().get(PLAYER);
+        assertEquals(ParticipantRole.HUMAN_ACTIVE, revived.role());
+        assertEquals(2, revived.lifeSequence());
         assertThrows(IllegalStateException.class, () -> death(engine, 1));
+        assertFalse(engine.pending());
     }
 
     @Test void humansAccumulateTimeAndLateJoinStartsFromItsJoinTime() {
-        RoundEngine engine = running(GameMode.HARDCORE);
+        RoundEngine engine = running();
         clock.millis(4_000);
         accept(engine, TestJoins.admit(engine, LATE, "Late"));
         accept(engine, TestJoins.landed(engine, LATE, "Late"));
@@ -90,17 +93,19 @@ class ParticipantIdentityTest {
     }
 
     @Test void staleLifeOrWrongRoleNeverCreatesADeathProposal() {
-        RoundEngine normal = running(GameMode.NORMAL);
-        accept(normal, death(normal, 1));
-        assertThrows(IllegalStateException.class, () -> death(normal, 1));
-        assertFalse(normal.pending());
-        RoundEngine hardcore = running(GameMode.HARDCORE);
-        assertThrows(IllegalStateException.class, () -> death(hardcore, 2));
-        assertFalse(hardcore.pending());
+        RoundEngine dead = running();
+        accept(dead, TestJoins.admit(dead, LATE, "Survivor"));
+        accept(dead, TestJoins.landed(dead, LATE, "Survivor"));
+        accept(dead, death(dead, 1));
+        assertThrows(IllegalStateException.class, () -> death(dead, 1));
+        assertFalse(dead.pending());
+        RoundEngine stale = running();
+        assertThrows(IllegalStateException.class, () -> death(stale, 2));
+        assertFalse(stale.pending());
     }
 
     @Test void failedDeathWriteRetainsTheCommittedHumanAndRequiresRecovery() {
-        RoundEngine engine = running(GameMode.HARDCORE);
+        RoundEngine engine = running();
         RoundTransition death = death(engine, 1);
         assertTrue(engine.reject(death, "injected disk failure"));
         assertEquals(ParticipantRole.HUMAN_ACTIVE, engine.committed().participants().get(PLAYER).role());
@@ -109,8 +114,8 @@ class ParticipantIdentityTest {
         assertFalse(engine.accept(death));
     }
 
-    private RoundEngine running(GameMode mode) {
-        RoundEngine engine = RoundEngine.create(UUID.randomUUID(), 1, 123, RulesConfig.defaults().withMode(mode), clock);
+    private RoundEngine running() {
+        RoundEngine engine = RoundEngine.create(UUID.randomUUID(), 1, 123, RulesConfig.defaults(), clock);
         accept(engine, engine.proposeWorldReady(UUID.randomUUID()));
         accept(engine, TestJoins.ready(engine, PLAYER, "Alice"));
         clock.millis(30_000);

@@ -195,7 +195,7 @@ class BowArmsWalletTest {
     }
 
     private static RulesConfig rules(Map<String, Double> values) {
-        return new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        return new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
     }
 

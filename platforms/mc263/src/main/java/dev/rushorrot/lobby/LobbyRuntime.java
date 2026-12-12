@@ -162,7 +162,6 @@ public final class LobbyRuntime {
                 var r = session.snapshot().orElse(null);
                 var p = r == null ? null : r.participants().get(player.getUUID());
                 return p != null && p.online() && p.role() == ParticipantRole.MONSTER_LOBBY
-                        && r.rules().mode() == dev.rushorrot.core.config.GameMode.HARDCORE
                         && (r.phase() == RoundPhase.RUNNING || r.phase() == RoundPhase.RESCUE)
                         && !session.competitionLocked() && current(player, binding)
                         && PlayerProfiles.verifiedLobbyBody(player) && player.isAlive();
@@ -401,8 +400,7 @@ public final class LobbyRuntime {
         return p.monsterRole() == MonsterRole.CREEPER && MonsterCoins.creeperPaid(rules);
     }
     private static boolean personalOpen(Binding b, RoundSnapshot r) {
-        return r.rules().mode() == dev.rushorrot.core.config.GameMode.HARDCORE
-                && (r.phase() == RoundPhase.RUNNING || r.phase() == RoundPhase.RESCUE)
+        return (r.phase() == RoundPhase.RUNNING || r.phase() == RoundPhase.RESCUE)
                 && !b.session.competitionLocked();
     }
     private static boolean requestTarget(Binding b, Deployment d) {
@@ -1588,7 +1586,6 @@ public final class LobbyRuntime {
         var b = BINDINGS.get(player.level().getServer());
         var r = b == null ? null : b.session.snapshot().orElse(null);
         if (r == null || b.session.state() != RoundSession.State.OPEN || r.phase() == RoundPhase.RECOVERY_REQUIRED) return "比赛已暂停，祭坛关闭";
-        if (r.rules().mode() == dev.rushorrot.core.config.GameMode.NORMAL) return "普通模式不开放祭坛，阵亡后原版重生";
         var p = r.participants().get(player.getUUID());
         if (p != null && p.role() == ParticipantRole.WITHDRAWN) return "你已退出本轮，下一轮再来";
         if (p != null && p.role() == ParticipantRole.DISQUALIFIED) return "你已被取消本轮资格，下一轮再来";
@@ -1610,7 +1607,7 @@ public final class LobbyRuntime {
      * Why {@code player} may not take an altar seat (issue #161), in the words of {@link #altarRefusal}; null when it may.
      * A seat is kept only from whoever cannot revive at all this round, whatever the phase: not a monster of the round
      * (a human, a spectator, a withdrawn or disqualified player) or a monster without a revival totem. Everything else
-     * the altar refuses for is of the moment (a paused match, normal mode, a phase without the challenge, a busy server,
+     * the altar refuses for is of the moment (a paused match, a phase without the challenge, a busy server,
      * an unsafe spawn, a request in flight): a monster holding a totem may still lie down, and is only told why the rite
      * does not start, as on a pad, like the assembly's seats for phase reasons (HumanEntry.seatRefusal).
      */

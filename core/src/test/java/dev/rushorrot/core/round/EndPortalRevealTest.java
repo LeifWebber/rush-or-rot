@@ -286,7 +286,7 @@ class EndPortalRevealTest {
         var values = new TreeMap<>(RulesConfig.defaults().combatValues());
         values.put(EndPortalReveal.KEY, 10_000.0);
         var base = RulesConfig.defaults();
-        var rules = new RulesConfig(base.schemaVersion(), base.mode(), base.minecraftVersion(), base.difficulty(),
+        var rules = new RulesConfig(base.minecraftVersion(), base.difficulty(),
                 base.generationRule(), values, base.startCountdownMillis(), base.successCelebrationMillis(), base.failureDisplayMillis());
         var engine = engine(rules);
         assertEquals(10 * SECOND, enter(engine, a, P).remainingNanos());

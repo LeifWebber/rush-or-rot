@@ -117,7 +117,11 @@ public final class HumanEntryGameTest {
                     f.a.player.getEnderChestInventory().setItem(0, new ItemStack(Items.DIAMOND, 3));
                     f.a.player.hurtServer(f.a.player.level(), f.a.player.damageSources().genericKill(), Float.MAX_VALUE);
                 })
-                .thenWaitUntil(() -> f.await(f.round().participants().get(f.a.profile.id()).role() == dev.rushorrot.core.round.ParticipantRole.HUMAN_RESPAWNING && f.idle(), "Ordinary death persists"))
+                // TODO(S3b): 原流程是普通模式：单人类阵亡后持久化为 HUMAN_RESPAWNING，点原版“重生”按钮按床/锚/自然出生点
+                // 复活成第 2 条命，保留末影箱和重生绑定；随后 nativeRespawn 依次验证床、下界锚（消耗 1 格充能）、
+                // 失效锚回落到本轮自然出生点（第 3～5 条命），再验证活着断线重连不新增生命。
+                // 只剩极限挑战后单人阵亡即全灭结算，这段需要按极限流程重写；现在只改成能编译，运行必然失败。
+                .thenWaitUntil(() -> f.await(f.round().participants().get(f.a.profile.id()).role() == dev.rushorrot.core.round.ParticipantRole.MONSTER_LOBBY && f.idle(), "Ordinary death persists"))
                 .thenExecute(() -> { f.a.player.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN)); f.a.player = f.a.player.connection.player; f.a.acknowledge(); })
                 .thenWaitUntil(() -> f.await(!PlayerProfiles.isLocked(f.a.player) && f.round().participants().get(f.a.profile.id()).lifeSequence() == 2 && f.idle(), "Native respawn commits exactly one next life"))
                 .thenExecute(() -> {
@@ -183,9 +187,10 @@ public final class HumanEntryGameTest {
                     test.assertTrue(f.hint(f.b).endsWith(" 格"), "Bearing names a rounded distance: " + f.hint(f.b));
                     test.assertFalse(dev.rushorrot.hunt.LateShelterRuntime.showing(f.b.player), "A normal round has no monsters to shelter a late entrant from");
                     test.assertTrue(f.round().participants().values().stream().allMatch(p -> p.role() == dev.rushorrot.core.round.ParticipantRole.HUMAN_ACTIVE), "Both are active ordinary humans");
-                    f.reply.set(null); f.session.updateNextMode(dev.rushorrot.core.config.GameMode.HARDCORE, "fixture", f.reply::set);
+                    // TODO(S3b): 原流程在这里用 updateNextMode 把下一轮设为极限挑战，再中止普通轮，验证极限轮里死者被祭坛/集结区拒绝。
+                    // 下轮规则入口已删除，每一轮都是极限挑战，这一步只剩等待空闲。
                 })
-                .thenWaitUntil(() -> f.await(f.reply.get() != null && f.reply.get().success() && f.idle(), "Next mode persisted for isolated hardcore refusal test"))
+                .thenWaitUntil(() -> f.await(f.idle(), "Idle before aborting the first round"))
                 .thenExecute(() -> { f.reply.set(null); f.session.adminAbort("fixture", "结束普通模式入场测试，验证极限死者拒绝", f.reply::set); })
                 .thenWaitUntil(() -> f.await(f.round().sequence() == 2 && f.round().phase() == RoundPhase.PREPARING
                         && PlayerProfiles.canMoveInLobby(f.a.player) && PlayerProfiles.canMoveInLobby(f.b.player), "Hardcore round preparing with both back in camp"))
@@ -374,7 +379,8 @@ public final class HumanEntryGameTest {
         }
         void nativeRespawn(GameTestSequence sequence, Runnable setup, int life, Runnable assertion) {
             sequence.thenExecute(() -> { setup.run(); a.player.hurtServer(a.player.level(), a.player.damageSources().genericKill(), Float.MAX_VALUE); })
-                    .thenWaitUntil(() -> await(idle() && round().participants().get(a.profile.id()).role() == dev.rushorrot.core.round.ParticipantRole.HUMAN_RESPAWNING, "Native death for life " + life))
+                    // TODO(S3b): 原为普通模式原版重生：死亡后等 HUMAN_RESPAWNING，再点“重生”进入下一条命。极限挑战没有原版重生，需重写。
+                    .thenWaitUntil(() -> await(idle() && round().participants().get(a.profile.id()).role() == dev.rushorrot.core.round.ParticipantRole.MONSTER_LOBBY, "Native death for life " + life))
                     .thenExecute(() -> { a.player.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN)); a.player = a.player.connection.player; a.acknowledge(); })
                     .thenWaitUntil(() -> await(idle() && !PlayerProfiles.isLocked(a.player) && round().participants().get(a.profile.id()).lifeSequence() == life, "Native respawn life " + life))
                     .thenExecute(assertion);

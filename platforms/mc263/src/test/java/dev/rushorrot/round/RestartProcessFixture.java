@@ -4,16 +4,13 @@ import dev.rushorrot.core.api.DamagePort.AttackKind;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatEvent;
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.record.ProgressWrite;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.RoundPhase;
 import dev.rushorrot.core.round.RoundSnapshot;
 import dev.rushorrot.core.round.RoundSnapshotCodec;
-import dev.rushorrot.persistence.CommitResult;
 import dev.rushorrot.persistence.SqliteRoundStore;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -32,6 +29,9 @@ public final class RestartProcessFixture {
     private static final UUID PLAYER = UUID.fromString("ae54da5a-1c3c-4d34-8f93-e5b7992a2b76");
     private static final String OLD_NAME = "BeforeRestart";
     private static final String NEW_NAME = "CurrentRound";
+    /** Every round runs the default rules; the fixture's clock steps follow their countdown and celebration. */
+    private static final long COUNTDOWN = TimeUnit.MILLISECONDS.toNanos(RulesConfig.defaults().startCountdownMillis());
+    private static final long CELEBRATION = TimeUnit.MILLISECONDS.toNanos(RulesConfig.defaults().successCelebrationMillis());
     private final AtomicLong clock;
     private final LinkedBlockingQueue<Runnable> callbacks = new LinkedBlockingQueue<>();
 
@@ -51,14 +51,6 @@ public final class RestartProcessFixture {
     }
 
     private void write(Path database, RoundPhase phase) throws Exception {
-        var defaults = RulesConfig.defaults().withMode(GameMode.NORMAL);
-        var rules = new RulesConfig(defaults.schemaVersion(), defaults.mode(), defaults.minecraftVersion(),
-                defaults.difficulty(), defaults.generationRule(), defaults.combatValues(),
-                2_000, 4_000, 1_000);
-        try (var store = new SqliteRoundStore(database, "test")) {
-            equal(CommitResult.APPLIED, store.savePendingRules(rules.encode().getBytes(StandardCharsets.UTF_8),
-                    UUID.randomUUID(), "restart-fixture"), "Bootstrap rules committed");
-        }
         var session = open(database);
         try {
             // Preserve an actual completed prior round, its causal evidence, statistics and delivered book.
@@ -71,7 +63,7 @@ public final class RestartProcessFixture {
             var book = await(session.ensureBook(PLAYER, previous.roundId(), 1).thenApply(java.util.Optional::orElseThrow));
             check(!book.delivered(), "Initial prior-round book is pending");
             check(await(session.markBookDelivered(PLAYER, previous.roundId(), 1)), "Prior-round book delivered");
-            clock.addAndGet(nanos(4));
+            clock.addAndGet(CELEBRATION);
             tick(session);
             equal(RoundPhase.ROTATING, snapshot(session).phase(), "Prior round reaches rotation");
             previous = snapshot(session);
@@ -93,21 +85,14 @@ public final class RestartProcessFixture {
             }
             if (phase == RoundPhase.RUNNING || phase == RoundPhase.SETTLING
                     || phase == RoundPhase.CELEBRATING || phase == RoundPhase.ROTATING) {
-                clock.addAndGet(nanos(2));
+                clock.addAndGet(COUNTDOWN);
                 tick(session);
                 unlock(session, NEW_NAME);
-                clock.addAndGet(nanos(2));
-                session.captureDeath(snapshot(session).roundId(), PLAYER, 1, 0, null, Optional.empty(), false);
-                idle(session);
-                clock.addAndGet(nanos(4)); // Respawning time must not accrue challenge or human time.
-                session.normalRespawn(PLAYER, 1);
-                idle(session);
-                unlock(session, NEW_NAME);
-                clock.addAndGet(nanos(1));
+                clock.addAndGet(nanos(3));
                 progress(session, NEW_NAME, Set.of("minecraft:story/mine_stone", "minecraft:story/upgrade_tools"),
                         "b".repeat(64));
-                equal(2, snapshot(session).participants().get(PLAYER).lifeSequence(), "Current identity has second life");
-                equal(nanos(3), session.view().orElseThrow().challengeNanos(), "Respawn delay excluded");
+                equal(1, snapshot(session).participants().get(PLAYER).lifeSequence(), "Current identity keeps its life");
+                equal(nanos(3), session.view().orElseThrow().challengeNanos(), "Challenge counts from the start");
             }
             if (phase == RoundPhase.SETTLING || phase == RoundPhase.CELEBRATING || phase == RoundPhase.ROTATING) {
                 finish(session);
@@ -115,14 +100,12 @@ public final class RestartProcessFixture {
                     tick(session);
                     equal(RoundPhase.CELEBRATING, snapshot(session).phase(), "Current terminal advances to celebration");
                     if (phase == RoundPhase.ROTATING) {
-                        clock.addAndGet(nanos(4));
+                        clock.addAndGet(CELEBRATION);
                         tick(session);
                     }
                 }
             }
             equal(phase, snapshot(session).phase(), "Requested phase reached through Session transitions");
-            session.updateNextMode(GameMode.HARDCORE, "restart-fixture", reply -> check(reply.success(), reply.message()));
-            idle(session);
             clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(500));
             var boundary = session.view().orElseThrow();
             session.prepareStop();
@@ -160,7 +143,6 @@ public final class RestartProcessFixture {
             equal(stopped.sequence(), restored.sequence(), "Clean recovery retains sequence");
             equal(stopped.seed(), restored.seed(), "Clean recovery retains seed");
             equal(stopped.rules(), restored.rules(), "Clean recovery retains active rule snapshot");
-            equal(GameMode.HARDCORE, session.nextRules().orElseThrow().mode(), "Next mode remains separate from active normal rules");
             equal(stopped.challengeNanos(), restored.challengeNanos(), "No prior-process clock origin or downtime in challenge");
             equal(remaining, restored.remainingPhaseNanos(), "No downtime in phase remainder");
             equal(stopped.result(), restored.result(), "Terminal result survives exactly");
@@ -186,7 +168,7 @@ public final class RestartProcessFixture {
                             reply -> check(reply.success(), reply.message()));
                     idle(session);
                     equal(RoundPhase.COUNTDOWN, snapshot(session).phase(), "Recovered waiting remains playable");
-                    equal(nanos(2), snapshot(session).remainingPhaseNanos(), "A new ready action receives full configured countdown");
+                    equal(COUNTDOWN, snapshot(session).remainingPhaseNanos(), "A new ready action receives full configured countdown");
                 }
                 case COUNTDOWN -> {
                     check(snapshot(session).participants().get(PLAYER).ready(), "Saved ready flag survives normal stop");
@@ -213,7 +195,7 @@ public final class RestartProcessFixture {
                     equal(stopped.challengeNanos() + nanos(1), snapshot(session).challengeNanos(), "Race resumes only after verified reconnect");
                     var player = snapshot(session).participants().get(PLAYER);
                     equal(stopped.participants().get(PLAYER).humanNanos() + nanos(1), player.humanNanos(), "Human accrual resumes from saved duration");
-                    equal(2, player.lifeSequence(), "Reconnect cannot replace saved second life");
+                    equal(1, player.lifeSequence(), "Reconnect cannot replace the saved life");
                 }
                 case SETTLING, CELEBRATING, ROTATING -> {
                     equal(stopped.challengeNanos(), snapshot(session).challengeNanos(), "Rotation cannot alter result time");
@@ -231,7 +213,7 @@ public final class RestartProcessFixture {
             verifyHistory(store, previous, stopped, false);
             if (phase == RoundPhase.SETTLING || phase == RoundPhase.CELEBRATING || phase == RoundPhase.ROTATING) {
                 equal(3L, saved.sequence(), "Recovered terminal creates exactly one next round");
-                equal(GameMode.HARDCORE, saved.rules().mode(), "New round takes pending rules");
+                equal(RulesConfig.defaults(), saved.rules(), "New round takes the default rules");
                 check(saved.participants().isEmpty() && saved.result() == null, "Next round has no old identity or result");
                 equal(0L, store.endEntrantCount(saved.roundId()), "New round has no inherited statistics");
             } else {
@@ -289,7 +271,7 @@ public final class RestartProcessFixture {
         if (played && exactCurrentParticipation) {
             equal(NEW_NAME, currentRoster.getFirst().playerName(), "Current record uses current identity");
             equal(2, currentRoster.getFirst().advancementCount(), "Current progress stays separate");
-            equal(1, currentRoster.getFirst().deathCount(), "Current death stays separate");
+            equal(0, currentRoster.getFirst().deathCount(), "Current record counts no death");
             equal(nanos(3), currentRoster.getFirst().firstEndNanos(), "Current first-end time stays separate");
             equal(Set.of("b".repeat(64)), currentRoster.getFirst().advancementSetFingerprints(), "Current advancement set stays separate");
         }
@@ -322,7 +304,7 @@ public final class RestartProcessFixture {
         if (session.recoveringCountdown()) session.restoreReady(snapshot(session).roundId(), PLAYER, name, true, reply -> check(reply.success(), reply.message()));
         TestSessions.assemble(session, snapshot(session).roundId(), PLAYER, name, true, reply -> check(reply.success(), reply.message()));
         idle(session);
-        clock.addAndGet(nanos(2));
+        clock.addAndGet(COUNTDOWN);
         tick(session);
         equal(RoundPhase.RUNNING, snapshot(session).phase(), "Round enters running through countdown");
         unlock(session, name);

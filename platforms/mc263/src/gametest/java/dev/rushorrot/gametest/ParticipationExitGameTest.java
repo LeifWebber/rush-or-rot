@@ -125,7 +125,9 @@ public final class ParticipationExitGameTest {
                     catch (Exception e) { throw new IllegalStateException(e); }
                     c.player.hurtServer(c.player.level(), c.player.damageSources().genericKill(), Float.MAX_VALUE);
                 })
-                .thenWaitUntil(() -> f.await(role(f, c.profile.id()) == ParticipantRole.HUMAN_RESPAWNING && f.idle(), "Native death durable"))
+                // TODO(S3b): 原流程是普通模式：C 原版阵亡后停在死亡界面（HUMAN_RESPAWNING），管理员此时取消资格，
+                // 验证死亡界面上的身体被安全替换回营地。极限挑战里阵亡直接成为怪物，这段尾部需要按极限流程重写；现在只改成能编译。
+                .thenWaitUntil(() -> f.await(role(f, c.profile.id()) == ParticipantRole.MONSTER_LOBBY && f.idle(), "Native death durable"))
                 .thenExecute(() -> execute(f.server.createCommandSourceStack(), "ror admin disqualify CampHumanC 等待重生时取消资格"))
                 .thenWaitUntil(() -> {
                     c.player = c.player.connection.player;

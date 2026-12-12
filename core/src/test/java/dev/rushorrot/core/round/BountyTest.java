@@ -6,7 +6,6 @@ import dev.rushorrot.core.api.DamagePort.AttackKind;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatEvent;
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.hunt.PersonalHuntRequest;
 import java.util.LinkedHashMap;
@@ -109,24 +108,21 @@ class BountyTest {
     @Test void roundsWithoutBountyKeysKeepThePlainRate() {
         var values = new TreeMap<>(RULES.combatValues());
         values.keySet().removeIf(key -> key.startsWith("bounty."));
-        var legacy = new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        var legacy = new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
         assertFalse(Bounty.enabled(legacy));
         assertEquals(1000, Bounty.permille(legacy, 5));
         assertTrue(Bounty.standings(legacy, players(human(strong, true, milestones(1, "minecraft:story/enter_the_end")))).isEmpty());
-        assertFalse(Bounty.enabled(RULES.withMode(GameMode.NORMAL)), "Normal mode has no monster economy");
     }
 
     @Test void bountyConfigurationMustBeCompleteAndOrdered() {
         var values = new TreeMap<>(RULES.combatValues());
         values.put("bounty.star3Threat", 8.0);
-        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.schemaVersion(), RULES.mode(),
-                RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), values,
+        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), values,
                 RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()));
         var partial = new TreeMap<>(RULES.combatValues());
         partial.remove("bounty.star4Threat");
-        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.schemaVersion(), RULES.mode(),
-                RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), partial,
+        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), partial,
                 RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()));
     }
 
@@ -136,7 +132,7 @@ class BountyTest {
         values.put("bounty.floor", 10.0); values.put("bounty.huntedPoints", 1.0); values.put("bounty.killPoints", 3.0);
         values.put("bounty.star2Ratio", 0.2); values.put("bounty.star3Ratio", 0.45); values.put("bounty.star4Ratio", 0.7);
         values.put(RulesConfig.DEFAULTS_REVISION_KEY, 3.0);
-        var saved = new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        var saved = new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
         assertTrue(Bounty.enabled(saved));
         assertEquals(5, Bounty.stars(saved, 43));
@@ -152,7 +148,7 @@ class BountyTest {
         values.keySet().removeIf(key -> key.startsWith("bounty."));
         values.put("coin.bounty.netherBonus", 0.5);
         values.put("coin.survival.tier1Minutes", 10.0);
-        var stored = new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        var stored = new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
         var upgraded = stored.withEconomyDefaults();
         assertTrue(upgraded.combatValues().keySet().stream().noneMatch(key -> key.startsWith("coin.bounty.") || key.startsWith("coin.survival.")));

@@ -3,7 +3,6 @@ package dev.rushorrot.core.round;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.rushorrot.core.api.MonotonicClock;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,7 +53,6 @@ class MonsterWorthTest {
 
     @Test void roundsSavedBeforeSpoilsCountNoInvestment() {
         assertTrue(MonsterWorth.spoilsEnabled(RULES));
-        assertFalse(MonsterWorth.spoilsEnabled(RULES.withMode(GameMode.NORMAL)));
         var legacy = withoutSpoils();
         assertTrue(MonsterWorth.enabled(legacy));
         assertFalse(MonsterWorth.spoilsEnabled(legacy));
@@ -134,9 +132,8 @@ class MonsterWorthTest {
         assertEquals(16_000, MonsterWorth.milliLevels(RULES, committed.wallet()));
     }
 
-    @Test void roundsWithoutWorthRulesOrOutsideHardcoreKeepWorthDisabled() {
+    @Test void roundsWithoutWorthRulesKeepWorthDisabled() {
         assertTrue(MonsterWorth.enabled(RULES));
-        assertFalse(MonsterWorth.enabled(RULES.withMode(GameMode.NORMAL)));
         var values = new TreeMap<>(RULES.combatValues());
         values.keySet().removeIf(key -> key.startsWith("worth."));
         var legacy = rules(values);
@@ -157,7 +154,7 @@ class MonsterWorthTest {
     }
 
     static RulesConfig rules(Map<String, Double> values) {
-        return new RulesConfig(RULES.schemaVersion(), GameMode.HARDCORE, RULES.minecraftVersion(), RULES.difficulty(),
+        return new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(),
                 RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
     }

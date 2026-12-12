@@ -133,7 +133,7 @@ public final class RecordDeskPages {
         var body = new ArrayList<DialogBody>();
         notice.ifPresent(markup -> body.add(message(List.of(Component.empty().withStyle(ChatFormatting.RED).append(Notices.format(markup))))));
         var result = new ArrayList<Component>();
-        result.add(heading(RecordText.outcome(round) + " · " + RecordText.mode(round.rules().mode()),
+        result.add(heading(RecordText.outcome(round),
                 round.result().kind() == RoundResult.Kind.COMPLETED && !round.voided() ? ChatFormatting.GOLD : ChatFormatting.WHITE));
         if (round.voided()) {
             result.add(Component.literal(RecordText.VOIDED).withStyle(ChatFormatting.GRAY));

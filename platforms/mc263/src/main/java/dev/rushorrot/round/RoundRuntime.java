@@ -5,8 +5,6 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import dev.rushorrot.core.api.MonotonicClock;
 import dev.rushorrot.core.api.OperationTag;
 import dev.rushorrot.core.api.ReplayPort;
-import dev.rushorrot.core.config.GameMode;
-import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.RoundSnapshot;
 import dev.rushorrot.core.round.RoundEngine;
 import dev.rushorrot.core.round.ParticipantRole;
@@ -75,7 +73,7 @@ public final class RoundRuntime {
         var session = SESSIONS.get(server);
         var profiles = PROFILES.get(server);
         var round = session == null ? null : session.snapshot().orElse(null);
-        if (round == null || profiles == null || round.rules().mode() != dev.rushorrot.core.config.GameMode.HARDCORE
+        if (round == null || profiles == null
                 || CelebrationRuntime.successful(round) || !RoundWorldBundle.owns(player.level())) return;
         var participant = round.participants().get(player.getUUID());
         if (participant == null || participant.role() != ParticipantRole.HUMAN_ACTIVE) return;
@@ -362,14 +360,6 @@ public final class RoundRuntime {
                         }
                         continue;
                     }
-                    if (participant != null && participant.role() == ParticipantRole.HUMAN_RESPAWNING
-                            && worlds != null && worlds.ready()) {
-                        profiles.permitRespawn(player, round,
-                                level -> RoundWorldBundle.sameRound(activeWorlds.level(Level.OVERWORLD), level));
-                        if (profiles.respawnCommitPending(player, round)) {
-                            session.normalRespawn(player.getUUID(), participant.lifeSequence());
-                        }
-                    }
                     if (participant != null && participant.role() == ParticipantRole.HUMAN_ACTIVE
                             && worlds != null && worlds.ready() && PlayerProfiles.isLocked(player)) {
                         // The body unlocks once its journal write lands; the online report below follows then.
@@ -538,7 +528,6 @@ public final class RoundRuntime {
             } else if (participant != null && RoundWorldBundle.owns(newPlayer.level())) {
                 var profiles = PROFILES.get(newPlayer.level().getServer());
                 if (profiles != null) profiles.onRespawn(oldPlayer, newPlayer, round);
-                session.normalRespawn(newPlayer.getUUID(), participant.lifeSequence());
             }
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
@@ -681,11 +670,6 @@ public final class RoundRuntime {
         return session == null ? Optional.empty() : session.snapshot();
     }
 
-    public static Optional<RulesConfig> nextRules(MinecraftServer server) {
-        var session = SESSIONS.get(server);
-        return session == null ? Optional.empty() : session.nextRules();
-    }
-
     public static boolean mutationPending(MinecraftServer server) {
         var session = SESSIONS.get(server);
         return session != null && session.mutationPending();
@@ -787,21 +771,13 @@ public final class RoundRuntime {
                 LATE_ENTRANTS.get(server).put(participant.id(), after.roundId());
             var player = server.getPlayerList().getPlayer(participant.id());
             if (player == null || !profiles.isReady(participant.id(), after)) continue;
-            if (participant.role() == ParticipantRole.HUMAN_RESPAWNING) {
-                // Durable death admission and native respawn permission share the callback;
-                // an immediate respawn packet must not race the next END_SERVER_TICK.
-                profiles.permitRespawn(player, after,
-                        level -> RoundWorldBundle.sameRound(worlds.level(Level.OVERWORLD), level));
-            }
             if (participant.role() == ParticipantRole.HUMAN_ACTIVE && PlayerProfiles.isLocked(player)
                     && (previous == null || previous.role() == ParticipantRole.MONSTER_LOBBY || previous.role() == ParticipantRole.LOBBY
-                        || previous.role() == ParticipantRole.HUMAN_RESPAWNING || !previous.online())) {
+                        || !previous.online())) {
                 boolean revived = previous != null && previous.role() == ParticipantRole.MONSTER_LOBBY
                         || profiles.revivalBodyPending(player, after);
                 boolean admitted = revived
                         ? revive(server, worlds, profiles, player, after)
-                        : previous != null && previous.role() == ParticipantRole.HUMAN_RESPAWNING
-                        ? profiles.confirmRespawn(player, after)
                         : profiles.admit(player, after, arrival(server, worlds, after, participant),
                             level -> RoundWorldBundle.sameRound(worlds.level(Level.OVERWORLD), level));
                 if (!admitted) {
@@ -1150,5 +1126,5 @@ public final class RoundRuntime {
     }
 
     private static final String DISABLED_STATUS =
-            "比赛模式默认关闭；服务端启动参数 -Dror.competition.enabled=true 可启用独立世界／档案与普通模式开发入口。";
+            "比赛模式默认关闭；服务端启动参数 -Dror.competition.enabled=true 可启用独立世界／档案。";
 }

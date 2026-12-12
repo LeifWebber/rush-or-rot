@@ -245,7 +245,7 @@ public final class CampTrophyGameTest {
         var defaults = RulesConfig.defaults();
         var values = new HashMap<>(defaults.combatValues());
         values.keySet().removeIf(key -> key.startsWith(MonsterCoins.STARTER));
-        var plain = new RulesConfig(defaults.schemaVersion(), defaults.mode(), defaults.minecraftVersion(), defaults.difficulty(),
+        var plain = new RulesConfig(defaults.minecraftVersion(), defaults.difficulty(),
                 defaults.generationRule(), values, defaults.startCountdownMillis(), defaults.successCelebrationMillis(), defaults.failureDisplayMillis());
         test.assertFalse(MonsterCoins.enabled(plain), "A round without coins");
         var heads = trophies(50);

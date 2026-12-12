@@ -208,7 +208,6 @@ public final class HistoryBookComposer {
             case WITHDRAWN -> "已退出";
             case DISQUALIFIED -> "取消资格";
             case HUMAN_ACTIVE -> "坚持到底";
-            case HUMAN_RESPAWNING -> "阵亡";
             case MONSTER_LOBBY, MONSTER_DEPLOYED -> "化身怪物";
             case LOBBY, TRANSITION_PENDING -> "未出发";
         };

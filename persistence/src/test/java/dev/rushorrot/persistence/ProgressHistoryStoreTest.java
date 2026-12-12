@@ -41,16 +41,17 @@ class ProgressHistoryStoreTest {
         }
     }
 
-    @Test void admissionNameAndTimeAreFrozenAndNormalDeathRespawnAreCountedOnce() throws Exception {
+    @Test void admissionNameAndTimeAreFrozenAndDeathAndRevivalAreCountedOnce() throws Exception {
         try (var store = new SqliteRoundStore(database(), "test")) {
-            UUID round = UUID.randomUUID(); create(store, round, 1, RulesConfig.defaults().withMode(GameMode.NORMAL), false);
+            UUID round = UUID.randomUUID(); create(store, round, 1, RulesConfig.defaults(), false);
             var before = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
-            var deadPlayer = new Participant(player,"Renamed",ParticipantRole.HUMAN_RESPAWNING,true,false,300,0,1,false);
+            // The human dies into a camp monster, then the altar revives it as a new human life.
+            var deadPlayer = new Participant(player,"Renamed",ParticipantRole.MONSTER_LOBBY,true,false,300,0,1,false);
             var dead = snapshot(before,1,RoundPhase.RUNNING,Map.of(player,deadPlayer),null,false,300);
             var write = new SnapshotWrite(round,0,1,RoundSnapshotCodec.encode(dead),UUID.randomUUID(),"DEATH_BATCH");
             assertEquals(CommitResult.APPLIED,store.commit(write)); assertEquals(CommitResult.DUPLICATE,store.commit(write));
             var respawned = new Participant(player,"RenamedAgain",ParticipantRole.HUMAN_ACTIVE,true,false,300,0,2,false);
-            store.commit(new SnapshotWrite(round,1,2,RoundSnapshotCodec.encode(snapshot(dead,2,RoundPhase.RUNNING,Map.of(player,respawned),null,false,300)),UUID.randomUUID(),"NORMAL_RESPAWN"));
+            store.commit(new SnapshotWrite(round,1,2,RoundSnapshotCodec.encode(snapshot(dead,2,RoundPhase.RUNNING,Map.of(player,respawned),null,false,300)),UUID.randomUUID(),"REVIVAL"));
             var record = store.participantRecord(round,player).orElseThrow();
             assertEquals("Alice",record.playerName()); assertEquals(0,record.joinedAtChallengeNanos());
             assertEquals(1,record.deathCount()); assertEquals(1,record.revivalCount()); assertEquals(300,record.humanNanos());
@@ -86,7 +87,7 @@ class ProgressHistoryStoreTest {
             create(store,a,1,rules,false); finish(store,a,10_000_001,true);
             create(store,b,2,rules,false); finish(store,b,10_999_999,true);
             create(store,c,3,rules,false); finish(store,c,11_000_000,true);
-            var changed=new RulesConfig(rules.schemaVersion(),rules.mode(),rules.minecraftVersion(),rules.difficulty(),rules.generationRule(),rules.combatValues(),rules.startCountdownMillis()+1_000,rules.successCelebrationMillis(),rules.failureDisplayMillis());
+            var changed=new RulesConfig(rules.minecraftVersion(),rules.difficulty(),rules.generationRule(),rules.combatValues(),rules.startCountdownMillis()+1_000,rules.successCelebrationMillis(),rules.failureDisplayMillis());
             create(store,other,4,changed,false);finish(store,other,1_000_000,true);
             // One player, four clears under two rule sets: one entry, the fastest, whatever its rules.
             var board=store.leaderboard(10,0);
@@ -219,7 +220,7 @@ class ProgressHistoryStoreTest {
                 for (int changedField=0;changedField<3;changedField++) {
                     var changed=new RoundSnapshot(round,changedField==0?base.sequence()+100:base.sequence(),
                             changedField==1?base.seed()+1:base.seed(),base.version()+1,
-                            changedField==2?base.rules().withMode(GameMode.NORMAL):base.rules(),base.phase(),base.pauseReason(),
+                            changedField==2?base.rules().withDifficulty(dev.rushorrot.core.config.Difficulty.NORMAL):base.rules(),base.phase(),base.pauseReason(),
                             base.challengeNanos(),base.remainingPhaseNanos(),base.participants(),false,false,base.result());
                     assertThrows(IllegalArgumentException.class,()->store.commit(new SnapshotWrite(round,base.version(),base.version()+1,
                             RoundSnapshotCodec.encode(changed),UUID.randomUUID(),"CHECKPOINT")));

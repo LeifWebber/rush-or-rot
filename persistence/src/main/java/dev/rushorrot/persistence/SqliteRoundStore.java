@@ -686,82 +686,6 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    public synchronized CommitResult savePendingRules(byte[] canonicalRules, UUID eventId, String actor) throws SQLException {
-        byte[] payload = Objects.requireNonNull(canonicalRules, "canonicalRules").clone();
-        Objects.requireNonNull(eventId, "eventId");
-        String auditActor = StoreValues.text(actor, "actor", 256);
-        checkOpenPath();
-        byte[] digest = WriteDigest.rules(payload, auditActor);
-        return transaction(() -> savePendingRulesInternal(payload, eventId, auditActor, digest));
-    }
-
-    public synchronized CommitResult savePendingRulesAdmin(byte[] canonicalRules, UUID eventId, AdminAudit audit) throws SQLException {
-        byte[] payload = Objects.requireNonNull(canonicalRules).clone();
-        Objects.requireNonNull(eventId); Objects.requireNonNull(audit);
-        // Rules affect a future round; an active round may be supplied as the administrator's context.
-        if (!eventId.equals(audit.operationId())) throw new IllegalArgumentException("Rules audit operation ID mismatch");
-        checkOpenPath(); byte[] digest = WriteDigest.rules(payload, audit.actor());
-        return transaction(() -> {
-            if (admins.duplicate(audit, digest)) {
-                verifyAdminOwnerEvent(eventId, digest, "RULES");
-                return CommitResult.DUPLICATE;
-            }
-            CommitResult result = savePendingRulesInternal(payload, eventId, audit.actor(), digest);
-            if (result == CommitResult.DUPLICATE) throw new EventCollisionException(eventId);
-            admins.insert(audit, digest); return result;
-        });
-    }
-
-    private CommitResult savePendingRulesInternal(byte[] payload, UUID eventId, String auditActor, byte[] digest) throws SQLException {
-            if (duplicate(eventId, digest)) return CommitResult.DUPLICATE;
-            long revision = insertEvent(eventId, "RULES", null, "RULES_CONFIG", auditActor,
-                    null, null, digest, WriteDigest.payload(payload));
-            try (var statement = connection.prepareStatement("""
-                    INSERT INTO config_events(event_id, actor, payload, revision) VALUES (?, ?, ?, ?)
-                    """)) {
-                statement.setString(1, eventId.toString());
-                statement.setString(2, auditActor);
-                statement.setBytes(3, payload);
-                statement.setLong(4, revision);
-                statement.executeUpdate();
-            }
-            try (var statement = connection.prepareStatement("""
-                    INSERT INTO pending_rules(singleton, payload, revision) VALUES (1, ?, ?)
-                    ON CONFLICT(singleton) DO UPDATE SET payload=excluded.payload, revision=excluded.revision
-                    """)) {
-                statement.setBytes(1, payload);
-                statement.setLong(2, revision);
-                statement.executeUpdate();
-            }
-            return CommitResult.APPLIED;
-    }
-
-    public synchronized Optional<byte[]> loadPendingRules() throws SQLException {
-        checkOpenPath();
-        try (var statement = connection.prepareStatement("""
-                SELECT pending.payload, audit.payload AS audit_payload,
-                    audit.actor AS audit_actor, committed.actor AS event_actor,
-                    committed.scope_type AS event_scope, committed.payload_digest
-                FROM pending_rules AS pending
-                LEFT JOIN config_events AS audit ON audit.revision=pending.revision
-                LEFT JOIN store_events AS committed ON committed.sequence=audit.revision
-                    AND committed.event_id=audit.event_id
-                WHERE pending.singleton=1
-                """);
-             var rows = statement.executeQuery()) {
-            if (!rows.next()) return Optional.empty();
-            if (!"RULES".equals(rows.getString("event_scope")) || rows.getString("audit_actor") == null
-                    || !Objects.equals(rows.getString("audit_actor"), rows.getString("event_actor"))) {
-                throw new SQLException("Pending rules have missing or inconsistent owning audit events");
-            }
-            byte[] payload = rows.getBytes("payload");
-            byte[] digest = rows.getBytes("payload_digest");
-            validatePayload(payload, digest, "Pending rules");
-            validatePayload(rows.getBytes("audit_payload"), digest, "Pending rules audit");
-            return Optional.of(payload);
-        }
-    }
-
     public synchronized List<OperationData> operations(UUID roundId) throws SQLException {
         return readOperations(roundId, false);
     }
@@ -821,14 +745,14 @@ public final class SqliteRoundStore implements AutoCloseable {
     @Override
     public synchronized void close() throws SQLException { connection.close(); }
 
-    /** The event log, round snapshots, operations, rules, evidence and first-dragon terminals. */
+    /** The event log, round snapshots, operations, evidence and first-dragon terminals. */
     private void createRoundTables() throws SQLException {
         try (var statement = connection.createStatement()) {
             statement.execute("""
                     CREATE TABLE store_events (
                         sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                         event_id TEXT NOT NULL UNIQUE,
-                        scope_type TEXT NOT NULL CHECK(scope_type IN ('ROUND', 'RULES')),
+                        scope_type TEXT NOT NULL CHECK(scope_type='ROUND'),
                         round_id TEXT,
                         event_type TEXT NOT NULL,
                         actor TEXT,
@@ -837,10 +761,8 @@ public final class SqliteRoundStore implements AutoCloseable {
                         write_digest BLOB NOT NULL CHECK(length(write_digest)=32),
                         payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32),
                         UNIQUE(round_id, new_version),
-                        CHECK((scope_type='ROUND' AND round_id IS NOT NULL AND actor IS NULL
+                        CHECK(round_id IS NOT NULL AND actor IS NULL
                             AND expected_version>=-1 AND new_version=expected_version+1)
-                            OR (scope_type='RULES' AND round_id IS NULL AND actor IS NOT NULL
-                            AND expected_version IS NULL AND new_version IS NULL))
                     )
                     """);
             statement.execute("""
@@ -864,21 +786,6 @@ public final class SqliteRoundStore implements AutoCloseable {
                     )
                     """);
             statement.execute("CREATE INDEX operations_by_round ON operations(round_id, stage)");
-            statement.execute("""
-                    CREATE TABLE config_events (
-                        event_id TEXT PRIMARY KEY REFERENCES store_events(event_id),
-                        actor TEXT NOT NULL CHECK(length(actor) BETWEEN 1 AND 256),
-                        payload BLOB NOT NULL,
-                        revision INTEGER NOT NULL UNIQUE REFERENCES store_events(sequence)
-                    )
-                    """);
-            statement.execute("""
-                    CREATE TABLE pending_rules (
-                        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-                        payload BLOB NOT NULL,
-                        revision INTEGER NOT NULL REFERENCES config_events(revision)
-                    )
-                    """);
             statement.execute("""
                     CREATE TABLE evidence_events (
                         sequence INTEGER PRIMARY KEY AUTOINCREMENT,

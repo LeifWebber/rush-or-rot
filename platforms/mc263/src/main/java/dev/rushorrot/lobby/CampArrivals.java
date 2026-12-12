@@ -1,7 +1,6 @@
 package dev.rushorrot.lobby;
 
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.lobby.ArrivalText;
 import dev.rushorrot.core.lobby.ArrivalText.Death;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
@@ -149,7 +148,7 @@ public final class CampArrivals {
             int coins = p.wallet().coins() - old.wallet().coins();
             int totems = p.revivalCharges() - old.revivalCharges();
             String reason = ArrivalText.coinReason(event, old.role().isActiveHuman(), totems > 0).orElse("");
-            var arrival = open && after.rules().mode() == GameMode.HARDCORE
+            var arrival = open
                     ? arrival(player, before, after, old, p, event, fell, wary) : null;
             if (arrival != null) {
                 arrival.coins = Math.max(0, coins); arrival.coinReason = reason;

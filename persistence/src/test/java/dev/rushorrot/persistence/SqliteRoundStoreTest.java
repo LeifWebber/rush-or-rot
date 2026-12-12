@@ -148,55 +148,6 @@ class SqliteRoundStoreTest {
     }
 
     @Test
-    void pendingRulesPersistWithAuditedIdempotencyAndGlobalEventCollisionChecks() throws Exception {
-        UUID configEvent = UUID.randomUUID();
-        UUID secondEvent = UUID.randomUUID();
-        byte[] supplied = bytes("normal");
-        try (var store = new SqliteRoundStore(database, "test")) {
-            assertTrue(store.loadPendingRules().isEmpty());
-            assertEquals(CommitResult.APPLIED, store.savePendingRules(supplied, configEvent, "admin"));
-            supplied[0] = 0;
-            assertEquals(CommitResult.DUPLICATE, store.savePendingRules(bytes("normal"), configEvent, "admin"));
-            assertThrows(EventCollisionException.class,
-                    () -> store.savePendingRules(bytes("normal"), configEvent, "other admin"));
-            assertThrows(EventCollisionException.class,
-                    () -> store.savePendingRules(bytes("extreme"), configEvent, "admin"));
-            assertThrows(EventCollisionException.class, () -> store.commit(
-                    new SnapshotWrite(round, -1, 0, bytes("normal"), configEvent, "ROUND_CREATED")));
-            assertEquals(CommitResult.APPLIED, store.savePendingRules(bytes("extreme"), secondEvent, "admin"));
-            assertEquals(CommitResult.DUPLICATE, store.savePendingRules(bytes("normal"), configEvent, "admin"));
-            assertEquals("extreme", text(store.loadPendingRules().orElseThrow()), "Old retries must not undo newer config");
-            byte[] loaded = store.loadPendingRules().orElseThrow();
-            loaded[0] = 0;
-            assertEquals("extreme", text(store.loadPendingRules().orElseThrow()));
-            assertThrows(IllegalArgumentException.class,
-                    () -> store.savePendingRules(bytes("bad"), UUID.randomUUID(), " "));
-            assertThrows(IllegalArgumentException.class,
-                    () -> store.savePendingRules(bytes("bad"), UUID.randomUUID(), "x".repeat(257)));
-        }
-        try (var store = new SqliteRoundStore(database, "test"); var raw = raw(); var statement = raw.createStatement()) {
-            assertEquals("extreme", text(store.loadPendingRules().orElseThrow()));
-            try (var rows = statement.executeQuery("SELECT COUNT(*) FROM config_events WHERE actor='admin'")) {
-                assertTrue(rows.next());
-                assertEquals(2, rows.getInt(1));
-            }
-        }
-    }
-
-    @Test
-    void failedConfigAuditRollsBackConfigAndEventRegistration() throws Exception {
-        UUID retryEvent = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database, "test"); var raw = raw(); var sql = raw.createStatement()) {
-            store.savePendingRules(bytes("before"), UUID.randomUUID(), "admin");
-            sql.execute("CREATE TRIGGER fail_config BEFORE INSERT ON config_events BEGIN SELECT RAISE(ABORT, 'injected'); END");
-            assertThrows(SQLException.class, () -> store.savePendingRules(bytes("after"), retryEvent, "admin"));
-            assertEquals("before", text(store.loadPendingRules().orElseThrow()));
-            sql.execute("DROP TRIGGER fail_config");
-            assertEquals(CommitResult.APPLIED, store.savePendingRules(bytes("after"), retryEvent, "admin"));
-        }
-    }
-
-    @Test
     void nativeWriteLockFailureLeavesNoPartialCommitAndStoreCanRetry() throws Exception {
         try (var store = new SqliteRoundStore(database, 30, "test"); var lock = raw(); var sql = lock.createStatement()) {
             store.commit(write(round, -1, "before"));
@@ -246,17 +197,6 @@ class SqliteRoundStoreTest {
     }
 
     @Test
-    void validBytePendingRuleTamperingFailsEvenWhenTheChangedConfigWouldDecode() throws Exception {
-        try (var store = new SqliteRoundStore(database, "test"); var raw = raw();
-             var tamper = raw.prepareStatement("UPDATE pending_rules SET payload=? WHERE singleton=1")) {
-            store.savePendingRules(bytes("{\"mode\":\"NORMAL\"}"), UUID.randomUUID(), "admin");
-            tamper.setBytes(1, bytes("{\"mode\":\"HARDCORE\"}"));
-            assertEquals(1, tamper.executeUpdate());
-            assertThrows(SQLException.class, store::loadPendingRules);
-        }
-    }
-
-    @Test
     void missingOwningRoundEventIsAnErrorRatherThanAnEmptyOrOlderRound() throws Exception {
         UUID later = UUID.randomUUID();
         try (var store = new SqliteRoundStore(database, "test"); var raw = raw();
@@ -268,34 +208,6 @@ class SqliteRoundStoreTest {
             assertThrows(SQLException.class, () -> store.load(later));
             assertThrows(SQLException.class, store::latest, "Missing event must not silently reveal an older round");
             assertEquals("older valid round", text(store.load(round).orElseThrow().payload()));
-        }
-    }
-
-    @Test
-    void missingConfigAuditOrOwningEventIsAnErrorRatherThanDefaultRules() throws Exception {
-        UUID first = UUID.randomUUID();
-        UUID second = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database, "test"); var raw = raw(); var sql = raw.createStatement()) {
-            store.savePendingRules(bytes("normal"), first, "admin");
-            sql.executeUpdate("DELETE FROM config_events");
-            assertThrows(SQLException.class, store::loadPendingRules);
-            store.savePendingRules(bytes("hardcore"), second, "admin");
-            try (var remove = raw.prepareStatement("DELETE FROM store_events WHERE event_id=?")) {
-                remove.setString(1, second.toString());
-                assertEquals(1, remove.executeUpdate());
-            }
-            assertThrows(SQLException.class, store::loadPendingRules);
-        }
-    }
-
-    @Test
-    void currentConfigAuditPayloadMustMatchItsDigestAsWellAsPendingRules() throws Exception {
-        try (var store = new SqliteRoundStore(database, "test"); var raw = raw();
-             var tamper = raw.prepareStatement("UPDATE config_events SET payload=?")) {
-            store.savePendingRules(bytes("normal"), UUID.randomUUID(), "admin");
-            tamper.setBytes(1, bytes("hardcore"));
-            assertEquals(1, tamper.executeUpdate());
-            assertThrows(SQLException.class, store::loadPendingRules);
         }
     }
 

@@ -98,7 +98,7 @@ final class RoundWorldManifestTest {
         assertThrows(IOException.class, () -> recovered.requireSnapshot(
                 RoundEngine.create(ROUND, 1, 54321, RulesConfig.defaults(), () -> 0).committed()));
         assertThrows(IOException.class, () -> recovered.requireSnapshot(
-                RoundEngine.create(ROUND, 1, 12345, RulesConfig.defaults().withMode(dev.rushorrot.core.config.GameMode.NORMAL), () -> 0).committed()));
+                RoundEngine.create(ROUND, 1, 12345, RulesConfig.defaults().withDifficulty(dev.rushorrot.core.config.Difficulty.NORMAL), () -> 0).committed()));
         assertEquals(before, Files.readString(file));
     }
 

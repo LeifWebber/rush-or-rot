@@ -3,7 +3,6 @@ package dev.rushorrot.core.round;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.rushorrot.core.api.MonotonicClock;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
@@ -30,7 +29,7 @@ class JoinOrderTest {
     private static void apply(RoundEngine engine, RoundTransition event) { assertTrue(engine.accept(event)); }
 
     @Test void startersByIdThenLateJoinersAsTheyCome() {
-        var engine = RoundEngine.create(UUID.randomUUID(), 1, 1, RulesConfig.defaults().withMode(GameMode.NORMAL), clock);
+        var engine = RoundEngine.create(UUID.randomUUID(), 1, 1, RulesConfig.defaults(), clock);
         apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
         // C assembled first, but A and C start together: by id. B registers but stays in the lobby, unready.
         apply(engine, TestJoins.ready(engine, C, "Cleo"));

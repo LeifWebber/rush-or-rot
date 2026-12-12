@@ -1,6 +1,5 @@
 package dev.rushorrot.core.hunt;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
@@ -18,9 +17,9 @@ public final class LateShelter {
 
     private LateShelter() {}
 
-    /** Only the courtyard's personal hunt lets a monster choose its target, and only hardcore rounds have monsters. */
+    /** Only the courtyard's personal hunt lets a monster choose its target. */
     public static boolean enabled(RulesConfig rules) {
-        return rules.mode() == GameMode.HARDCORE;
+        return true;
     }
 
     public static long durationNanos(RulesConfig rules) {

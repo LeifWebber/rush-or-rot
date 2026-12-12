@@ -40,11 +40,6 @@ class AsyncRoundWriterTest {
             var loaded = writer.load(round).toCompletableFuture().get(5, TimeUnit.SECONDS).orElseThrow();
             assertArrayEquals(bytes("snapshot"), loaded.payload());
             assertEquals(round, writer.latest().toCompletableFuture().get(5, TimeUnit.SECONDS).orElseThrow().roundId());
-            byte[] rules = bytes("extreme");
-            var saved = writer.savePendingRules(rules, UUID.randomUUID(), "console");
-            rules[0] = 0;
-            assertEquals(CommitResult.APPLIED, saved.toCompletableFuture().get(5, TimeUnit.SECONDS));
-            assertArrayEquals(bytes("extreme"), writer.loadPendingRules().toCompletableFuture().get(5, TimeUnit.SECONDS).orElseThrow());
         }
     }
 

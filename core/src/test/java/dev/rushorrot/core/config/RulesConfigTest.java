@@ -16,7 +16,6 @@ class RulesConfigTest {
 
     @Test void defaultsFollowCurrentNativeRoleDecisionAndPhaseDurations() {
         RulesConfig rules = RulesConfig.defaults();
-        assertEquals(GameMode.HARDCORE, rules.mode());
         assertEquals(Difficulty.HARD, rules.difficulty());
         assertEquals("26.3", rules.minecraftVersion());
         assertEquals("normal", rules.generationRule());
@@ -51,10 +50,10 @@ class RulesConfigTest {
         var pending = new RulesConfigFile(original);
         RulesConfig active = pending.snapshotForNextRound();
         String originalFingerprint = active.fingerprint();
-        pending.setPending(original.withMode(GameMode.NORMAL));
-        assertEquals(GameMode.HARDCORE, active.mode());
+        pending.setPending(original.withDifficulty(Difficulty.NORMAL));
+        assertEquals(Difficulty.HARD, active.difficulty());
         assertEquals(originalFingerprint, active.fingerprint());
-        assertEquals(GameMode.NORMAL, pending.snapshotForNextRound().mode());
+        assertEquals(Difficulty.NORMAL, pending.snapshotForNextRound().difficulty());
         assertNotEquals(active.fingerprint(), pending.snapshotForNextRound().fingerprint());
         assertThrows(UnsupportedOperationException.class, () -> active.combatValues().put("zombie.maxHealth", 1.0));
     }
@@ -86,9 +85,12 @@ class RulesConfigTest {
     @Test void codecRoundTripsEscapedGenerationAndRejectsAmbiguousFields() {
         RulesConfig source = rules("26.3", " \t\f生成\\配置\nseed=normal", RulesConfig.defaults().combatValues(), 30_000, 600_000, 30_000);
         assertEquals(source, RulesConfig.decode(source.encode()));
-        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(source.encode() + "mode=NORMAL\n"));
+        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(source.encode() + "difficulty=NORMAL\n"));
         assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(source.encode() + "modTypo=foo\n"));
-        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(source.encode().replace("mode=HARDCORE\n", "")));
+        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(source.encode().replace("difficulty=HARD\n", "")));
+        // Rules no longer carry a game mode or a schema version: either key is unknown.
+        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(source.encode() + "mode=HARDCORE\n"));
+        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(source.encode() + "schemaVersion=2\n"));
     }
 
     @Test void everyLeaderboardRelevantFieldChangesFingerprint() {
@@ -96,7 +98,6 @@ class RulesConfigTest {
         var combat = new HashMap<>(defaults.combatValues());
         combat.put("zombie.maxHealth", 21.0);
         RulesConfig[] alternatives = {
-                defaults.withMode(GameMode.NORMAL),
                 rules("26.2", "normal", defaults.combatValues(), 30_000, 600_000, 30_000),
                 defaults.withDifficulty(Difficulty.NORMAL),
                 rules("26.3", "custom", defaults.combatValues(), 30_000, 600_000, 30_000),
@@ -108,18 +109,13 @@ class RulesConfigTest {
         for (RulesConfig alternative : alternatives) assertNotEquals(defaults.fingerprint(), alternative.fingerprint());
     }
 
-    @Test void unsupportedVersionAndSchemaCannotSilentlyUseCurrentRules() {
+    @Test void unsupportedVersionCannotSilentlyUseCurrentRules() {
         for (String version : new String[] {"", " ", "1.21.1", "26.1", "26.3.1", " 26.3"}) {
             assertThrows(IllegalArgumentException.class, () -> rules(version, "normal", Map.of("health", 20.0), 30_000, 600_000, 30_000));
         }
         for (String version : new String[] {"26.1.2", "26.2", "26.3"}) {
             assertDoesNotThrow(() -> rules(version, "normal", Map.of("health", 20.0), 30_000, 600_000, 30_000));
         }
-        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(RulesConfig.defaults().encode().replace("schemaVersion=2", "schemaVersion=3")));
-        // The retired voting rule (schema 1) is no longer readable.
-        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(RulesConfig.defaults().encode().replace("schemaVersion=2", "schemaVersion=1")));
-        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(1, GameMode.HARDCORE, "26.3", RulesConfig.defaults().difficulty(),
-                "normal", RulesConfig.defaults().combatValues(), 30_000, 600_000, 30_000));
     }
 
     @Test void invalidCombatAndTimersAreRejectedBeforeApplication() {
@@ -156,7 +152,7 @@ class RulesConfigTest {
         values.remove(dev.rushorrot.core.round.TotemExpiry.EXPIRE_KEY);
         values.remove(dev.rushorrot.core.round.TotemExpiry.RADIUS_KEY);
         values.put(dev.rushorrot.core.round.TotemExpiry.EXTEND_MAX_KEY, 60_000.0);
-        var stored = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+        var stored = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
         var upgraded = stored.withEconomyDefaults();
         assertEquals(900_000, upgraded.combatValues().get(dev.rushorrot.core.round.TotemExpiry.EXPIRE_KEY));
@@ -180,12 +176,12 @@ class RulesConfigTest {
         // Pending rules stored before the key gain it once; a round stored before it reads the default.
         var values = new java.util.TreeMap<>(rules.combatValues());
         values.remove(dev.rushorrot.core.round.EndPortalReveal.KEY);
-        var stored = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+        var stored = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
         assertEquals(60_000_000_000L, dev.rushorrot.core.round.EndPortalReveal.delayNanos(stored));
         assertEquals(60_000, stored.withEconomyDefaults().combatValues().get(dev.rushorrot.core.round.EndPortalReveal.KEY));
         values.put(dev.rushorrot.core.round.EndPortalReveal.KEY, 30_000.0);
-        var tuned = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+        var tuned = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
         assertEquals(30_000, tuned.withEconomyDefaults().combatValues().get(dev.rushorrot.core.round.EndPortalReveal.KEY),
                 "An operator's value is kept");
@@ -198,7 +194,7 @@ class RulesConfigTest {
         var rules = RulesConfig.defaults();
         var values = new java.util.TreeMap<>(rules.combatValues());
         values.put(RulesConfig.DEFAULTS_REVISION_KEY, 12.0);
-        var stored = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+        var stored = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), values, 30_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
         var next = stored.forNewRound();
         assertEquals(15_000, next.startCountdownMillis());
@@ -206,16 +202,16 @@ class RulesConfigTest {
         assertEquals(15_000, RulesConfig.decode(next.encode()).forNewRound().startCountdownMillis(), "Migrated once, then stored");
 
         // An operator's own countdown is kept, before and after the revision.
-        var operator = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+        var operator = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), values, 45_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
         assertEquals(45_000, operator.forNewRound().startCountdownMillis());
-        var current = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+        var current = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), rules.combatValues(), 30_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
         assertEquals(30_000, current.forNewRound().startCountdownMillis(), "Thirty seconds set after the revision is the operator's");
 
         // Rules stored before revisions were recorded replay this step too.
         values.remove(RulesConfig.DEFAULTS_REVISION_KEY);
-        var legacy = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+        var legacy = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), values, 30_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
         assertEquals(15_000, legacy.forNewRound().startCountdownMillis());
     }
@@ -224,17 +220,17 @@ class RulesConfigTest {
         var rules = RulesConfig.defaults();
         var values = new java.util.TreeMap<>(rules.combatValues());
         values.put(RulesConfig.DEFAULTS_REVISION_KEY, 15.0);
-        var stored = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+        var stored = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), 30_000);
         var next = stored.forNewRound();
         assertEquals(15_000, next.failureDisplayMillis());
         assertEquals(15_000, RulesConfig.decode(next.encode()).forNewRound().failureDisplayMillis(), "Migrated once, then stored");
 
         // An operator's own duration is kept, before and after the revision.
-        var operator = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+        var operator = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), 45_000);
         assertEquals(45_000, operator.forNewRound().failureDisplayMillis());
-        var current = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+        var current = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), rules.combatValues(), rules.startCountdownMillis(), rules.successCelebrationMillis(), 30_000);
         assertEquals(30_000, current.forNewRound().failureDisplayMillis(), "Thirty seconds set after the revision is the operator's");
     }
@@ -243,10 +239,10 @@ class RulesConfigTest {
         RulesConfig active = RulesConfig.defaults();
         var pending = new RulesConfigFile(active);
         Path file = directory.resolve("rules.properties");
-        Files.writeString(file, active.withMode(GameMode.NORMAL).encode());
+        Files.writeString(file, active.withDifficulty(Difficulty.NORMAL).encode());
         pending.reload(file);
-        assertEquals(GameMode.NORMAL, pending.snapshotForNextRound().mode());
-        assertEquals(GameMode.HARDCORE, active.mode());
+        assertEquals(Difficulty.NORMAL, pending.snapshotForNextRound().difficulty());
+        assertEquals(Difficulty.HARD, active.difficulty());
         String validFingerprint = pending.snapshotForNextRound().fingerprint();
         Files.writeString(file, active.encode().replace("failureDisplayMillis=15000", "failureDisplayMillis=NaN"));
         assertThrows(IOException.class, () -> pending.reload(file));
@@ -259,7 +255,7 @@ class RulesConfigTest {
 
     private static RulesConfig rules(String version, String generation, Map<String, Double> combat,
             long countdown, long celebration, long failure) {
-        return new RulesConfig(RulesConfig.CURRENT_SCHEMA_VERSION, GameMode.HARDCORE, version, Difficulty.HARD, generation, combat,
+        return new RulesConfig(version, Difficulty.HARD, generation, combat,
                 countdown, celebration, failure);
     }
 }

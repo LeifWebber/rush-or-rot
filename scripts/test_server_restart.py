@@ -24,7 +24,7 @@ def encoded_text(value):
 def prefix(schema=None, clean=1, uncertain=0):
     schema = RUNNER.current_snapshot_schema() if schema is None else schema
     return (struct.pack('>Ii', 0x48525331, schema) + ROUND.bytes
-            + struct.pack('>qqq', 3, -12345, 14) + encoded_text('minecraftVersion=26.3\nmode=NORMAL\n')
+            + struct.pack('>qqq', 3, -12345, 14) + encoded_text('minecraftVersion=26.3\ndifficulty=HARD\n')
             + encoded_text('RUNNING') + encoded_text('SERVER_STOPPED')
             + struct.pack('>qqBB', 13_000_000_000, 0, clean, uncertain))
 
@@ -44,7 +44,7 @@ class SnapshotHeaderTest(unittest.TestCase):
         result = RUNNER.read_snapshot_header(prefix(schema) + b'participant-tail-is-checked-by-JVM')
         self.assertEqual(result, {
             'schema': schema, 'roundId': str(ROUND), 'sequence': 3, 'seed': -12345, 'version': 14,
-            'rules': 'minecraftVersion=26.3\nmode=NORMAL\n', 'phase': 'RUNNING',
+            'rules': 'minecraftVersion=26.3\ndifficulty=HARD\n', 'phase': 'RUNNING',
             'pauseReason': 'SERVER_STOPPED', 'challengeNanos': 13_000_000_000,
             'remainingPhaseNanos': 0, 'cleanShutdown': True, 'timingUncertain': False,
         })

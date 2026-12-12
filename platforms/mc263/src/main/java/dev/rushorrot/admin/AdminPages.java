@@ -2,7 +2,6 @@ package dev.rushorrot.admin;
 
 import dev.rushorrot.core.admin.AdminText;
 import dev.rushorrot.core.book.SafeBookText;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.hunt.LateShelter;
 import dev.rushorrot.core.record.AdminAudit;
 import dev.rushorrot.core.round.Bounty;
@@ -75,8 +74,7 @@ public final class AdminPages {
     public static MultiActionDialog main(Main state) {
         var round = state.round();
         var lines = new ArrayList<String>();
-        lines.add("第 " + round.sequence() + " 轮 · " + phase(round.phase()) + " · "
-                + (round.rules().mode() == GameMode.HARDCORE ? "极限挑战" : "普通模式"));
+        lines.add("第 " + round.sequence() + " 轮 · " + phase(round.phase()));
         if (state.fault().isPresent()) return faultMain(state, lines);
         var view = state.view();
         if (timed(round.phase())) lines.add("阶段剩余 " + Notices.secondsCeil(view.remainingPhaseNanos()) + " 秒");
@@ -276,7 +274,6 @@ public final class AdminPages {
             case "CLOSE_RECOVERY" -> "放弃故障轮";
             case "AUTO_VOID_RECOVERY" -> "自动作废故障轮";
             case "RECOVER_CHECKPOINT" -> "恢复到存档";
-            case "NEXT_RULES" -> "修改下轮规则";
             case "REVIVAL_ADJUST" -> "调整复生图腾";
             case "COINS_ADJUST" -> "调整怪物币";
             case "BOUNTY_LOCK" -> "锁定悬赏";
@@ -321,11 +318,10 @@ public final class AdminPages {
         UUID id = p.id();
         var live = view.participants().getOrDefault(id, p);
         boolean racing = round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE;
-        boolean hardcore = round.rules().mode() == GameMode.HARDCORE;
         boolean coins = MonsterCoins.enabled(round.rules());
         var lines = new ArrayList<String>();
         lines.add(p.name() + " · " + role(p) + (online ? "" : " · 离线") + (p.lifeSequence() > 0 ? " · 第 " + p.lifeSequence() + " 条命" : ""));
-        if (hardcore) lines.add("复生图腾 " + live.revivalCharges() + " 个");
+        lines.add("复生图腾 " + live.revivalCharges() + " 个");
         if (p.role().isMonster()) {
             if (coins) lines.add("怪物币 " + live.wallet().coins() + " 枚");
             lines.add("出击冷却 " + Notices.secondsCeil(live.monsterCooldownNanos()) + " 秒 · 击败锁定 " + live.huntLocks().size() + " 个");
@@ -339,7 +335,7 @@ public final class AdminPages {
         String at = "/" + id;
         var buttons = new ArrayList<ActionButton>();
         boolean adjustable = (p.role().isMonster() || p.role().isActiveHuman()) && p.lifeSequence() > 0 && p.joinedAtChallengeNanos() >= 0;
-        if (racing && hardcore && adjustable) {
+        if (racing && adjustable) {
             buttons.add(button("发图腾", "do/totem-give" + at));
             if (live.revivalCharges() > 0) {
                 buttons.add(button("扣图腾", "do/totem-take" + at));
@@ -448,7 +444,6 @@ public final class AdminPages {
         return switch (p.role()) {
             case LOBBY -> p.ready() ? "已准备" : "营地";
             case HUMAN_ACTIVE -> "人类";
-            case HUMAN_RESPAWNING -> "人类·重生中";
             case MONSTER_LOBBY -> "怪物·营地";
             case MONSTER_DEPLOYED -> "怪物·出击中";
             case WITHDRAWN -> "已退出";

@@ -25,8 +25,6 @@ import java.util.TreeMap;
  * the 26.3 numbers from defaults().
  */
 public record RulesConfig(
-        int schemaVersion,
-        GameMode mode,
         String minecraftVersion,
         Difficulty difficulty,
         String generationRule,
@@ -34,18 +32,13 @@ public record RulesConfig(
         long startCountdownMillis,
         long successCelebrationMillis,
         long failureDisplayMillis) {
-    public static final int CURRENT_SCHEMA_VERSION = 2;
     private static final Set<String> SUPPORTED_VERSIONS = Set.of("26.1.2", "26.2", "26.3");
-    private static final Set<String> FIXED_KEYS = Set.of("schemaVersion", "mode", "minecraftVersion",
+    private static final Set<String> FIXED_KEYS = Set.of("minecraftVersion",
             "difficulty", "generationRule", "startCountdownMillis",
             "successCelebrationMillis", "failureDisplayMillis");
     private static final int MAX_CONFIG_LENGTH = 131_072;
 
     public RulesConfig {
-        if (schemaVersion != CURRENT_SCHEMA_VERSION) {
-            throw new IllegalArgumentException("不支持的规则配置版本: " + schemaVersion);
-        }
-        Objects.requireNonNull(mode, "mode");
         Objects.requireNonNull(difficulty, "difficulty");
         minecraftVersion = requireText(minecraftVersion, "minecraftVersion");
         if (!SUPPORTED_VERSIONS.contains(minecraftVersion)) {
@@ -161,7 +154,7 @@ public record RulesConfig(
 
     /** New rounds use the current native roles. */
     public static RulesConfig defaults() {
-        return new RulesConfig(CURRENT_SCHEMA_VERSION, GameMode.HARDCORE, "26.3", Difficulty.HARD,
+        return new RulesConfig("26.3", Difficulty.HARD,
                 "normal", Map.ofEntries(
                 Map.entry("zombie.maxHealth", 20.0),
                 Map.entry("zombie.movementAttribute", 0.23),
@@ -486,7 +479,7 @@ public record RulesConfig(
         SORTIE_DEFAULTS.forEach(values::putIfAbsent);
         TOTEM_DEFAULTS.forEach(values::putIfAbsent);
         END_PORTAL_DEFAULTS.forEach(values::putIfAbsent);
-        return new RulesConfig(schemaVersion, mode, minecraftVersion, difficulty, generationRule, values,
+        return new RulesConfig(minecraftVersion, difficulty, generationRule, values,
                 countdown, successCelebrationMillis, failureDisplay);
     }
 
@@ -520,20 +513,13 @@ public record RulesConfig(
     }
 
     public RulesConfig withDifficulty(Difficulty nextDifficulty) {
-        return new RulesConfig(schemaVersion, mode, minecraftVersion, Objects.requireNonNull(nextDifficulty), generationRule,
-                combatValues, startCountdownMillis, successCelebrationMillis, failureDisplayMillis);
-    }
-
-    public RulesConfig withMode(GameMode nextMode) {
-        return new RulesConfig(schemaVersion, nextMode, minecraftVersion, difficulty, generationRule,
+        return new RulesConfig(minecraftVersion, Objects.requireNonNull(nextDifficulty), generationRule,
                 combatValues, startCountdownMillis, successCelebrationMillis, failureDisplayMillis);
     }
 
     /** Stable UTF-8 Java-properties representation with no timestamp or iteration-order dependence. */
     public String encode() {
         var values = new TreeMap<String, String>();
-        values.put("schemaVersion", Integer.toString(schemaVersion));
-        values.put("mode", mode.name());
         values.put("minecraftVersion", minecraftVersion);
         values.put("difficulty", difficulty.name());
         values.put("generationRule", generationRule);
@@ -572,8 +558,7 @@ public record RulesConfig(
             if (!values.containsKey(key)) throw new IllegalArgumentException("缺少规则配置字段: " + key);
         }
         try {
-            return new RulesConfig(Integer.parseInt(values.getProperty("schemaVersion")),
-                    GameMode.valueOf(values.getProperty("mode")), values.getProperty("minecraftVersion"),
+            return new RulesConfig(values.getProperty("minecraftVersion"),
                     Difficulty.valueOf(values.getProperty("difficulty")), values.getProperty("generationRule"),
                     combat, Long.parseLong(values.getProperty("startCountdownMillis")),
                     Long.parseLong(values.getProperty("successCelebrationMillis")),

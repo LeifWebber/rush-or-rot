@@ -3,7 +3,6 @@ package dev.rushorrot.gametest;
 import dev.rushorrot.RushOrRotProperties;
 import com.mojang.authlib.GameProfile;
 import dev.rushorrot.core.api.MonotonicClock;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.monster.MonsterBow;
 import dev.rushorrot.monster.MonsterRoles;
@@ -734,7 +733,6 @@ public final class LobbyRuntimeGameTest {
             session = service("SESSIONS", RoundSession.class);
             profiles = service("PROFILES", PlayerProfiles.class);
             test.assertValueEqual(round().sequence(), 1L, "Dedicated storage starts at its first round");
-            test.assertValueEqual(round().rules().mode(), GameMode.HARDCORE, "Actual runtime mode is hardcore");
             clock = new AtomicLong(System.nanoTime());
             try {
                 var field = RoundSession.class.getDeclaredField("clock"); field.setAccessible(true);

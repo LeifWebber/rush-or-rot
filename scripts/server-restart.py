@@ -257,8 +257,7 @@ def run_operation(spec, directory, phase, operation, timeout):
     if result_path.exists():
         raise RuntimeError(f'Refusing stale fixture result: {result_path}')
     prefixes = tuple(f'-Dror.test.restart.{name}=' for name in RESTART_PROPERTIES)
-    jvm_args = [arg for arg in spec['jvmArgs'] if not arg.startswith(prefixes) and not arg.startswith('-Dror.round.initialMode=')]
-    jvm_args.append('-Dror.round.initialMode=' + ('hardcore' if phase == 'RESCUE' else 'normal'))
+    jvm_args = [arg for arg in spec['jvmArgs'] if not arg.startswith(prefixes)]
     jvm_args.extend((f'-Dror.test.restart.phase={phase}',
                      f'-Dror.test.restart.operation={operation}',
                      f'-Dror.test.restart.directory={directory}'))

@@ -5,14 +5,12 @@ public final class RushOrRotProperties {
     private RushOrRotProperties() {}
 
     public static final String COMPETITION_ENABLED = "ror.competition.enabled";
-    public static final String ROUND_INITIAL_MODE = "ror.round.initialMode";
     public static final String STORAGE_FULL_CHECKPOINT_INTERVAL_SECONDS = "ror.storage.fullCheckpointIntervalSeconds";
     public static final String STORAGE_MINIMUM_FREE_BYTES = "ror.storage.minimumFreeBytes";
     /** showDistance, hideDistance, darken and darkenDistance; read once per server start. */
     public static final String HUNT_BOSS_BAR_PREFIX = "ror.hunt.bossBar.";
 
     public static boolean competitionEnabled() { return Boolean.getBoolean(COMPETITION_ENABLED); }
-    public static String initialMode() { return System.getProperty(ROUND_INITIAL_MODE, "hardcore"); }
     /** Vanilla's own autosave period; each point still costs one native save on the server thread. */
     public static final long DEFAULT_FULL_CHECKPOINT_INTERVAL_SECONDS = 300L;
     public static long fullCheckpointIntervalSeconds() { return Long.getLong(STORAGE_FULL_CHECKPOINT_INTERVAL_SECONDS, DEFAULT_FULL_CHECKPOINT_INTERVAL_SECONDS); }

@@ -5,7 +5,6 @@ import dev.rushorrot.RushOrRotProperties;
 import dev.rushorrot.core.api.DamagePort.AttackKind;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.gametest.TestArenas;
@@ -172,9 +171,6 @@ public final class TotemDropGameTest {
             test.assertTrue(f.drops(inside).isEmpty() && f.drops(heldSave).isEmpty(), "Cleared for the steps below");
             for (var c : f.clients) c.chat().clear();
             s.put(victim.id(), victim.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0, true);
-            s.rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
-            test.assertTrue(prepare(victim.player, s.snapshot(), s.melee(killer.id())).isEmpty(), "Normal mode drops nothing");
-            s.rules = RulesConfig.defaults();
             // A suicide and a death without credit release an unclaimed totem (守恒 1.1).
             for (var credit : List.of(s.melee(victim.id()), Optional.<CombatOrigin>empty())) {
                 var token = prepare(victim.player, s.snapshot(), credit);
@@ -688,7 +684,7 @@ public final class TotemDropGameTest {
 
     private static RulesConfig withCombat(Map<String, Double> values) {
         var rules = RulesConfig.defaults();
-        return new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+        return new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
                 rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
     }
 

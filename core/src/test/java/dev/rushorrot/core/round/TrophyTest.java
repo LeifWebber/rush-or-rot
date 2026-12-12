@@ -7,7 +7,6 @@ import dev.rushorrot.core.api.MonotonicClock;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatEvent;
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -142,9 +141,6 @@ class TrophyTest {
         // The tally is kept by the snapshot, and by a later identity of the same participant.
         assertEquals(engine.committed(), RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(engine.committed())));
         assertEquals(first, player(engine, MONSTER).exitCompetition(ParticipantRole.WITHDRAWN).monsterKills());
-        var normal = fixture(RULES.withMode(GameMode.NORMAL), human(ALICE), human(BOB), camp(MONSTER, 0));
-        commit(normal, death(normal, ALICE, monsterHit()));
-        assertEquals(MonsterKills.NONE, player(normal, MONSTER).monsterKills());
     }
 
     @Test void humanKillsAndNaturalDeathsGiveNoHead() {
@@ -153,9 +149,6 @@ class TrophyTest {
             commit(engine, death(engine, ALICE, credit).withTrophy(head(ALICE)));
             engine.view().participants().values().forEach(p -> assertEquals(Trophies.NONE, p.trophies()));
         }
-        var normal = fixture(RULES.withMode(GameMode.NORMAL), human(ALICE), human(BOB), camp(MONSTER, 0));
-        commit(normal, death(normal, ALICE, monsterHit()).withTrophy(head(ALICE)));
-        assertEquals(Trophies.NONE, player(normal, MONSTER).trophies());
     }
 
     @Test void forcedOutPickedUpAndGrantedTotemsGiveNoHead() {
@@ -372,10 +365,6 @@ class TrophyTest {
         refused(() -> engine.proposeTrophyPickup(UUID.randomUUID(), round, MONSTER, 1, 4, head(ALICE)));
         assertFalse(engine.pending());
         assertEquals(List.of(mine), held(engine, MONSTER));
-
-        var normal = fixture(RULES.withMode(GameMode.NORMAL), human(ALICE), holding(camp(MONSTER, 0), mine));
-        refused(() -> normal.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 3, mine.id()));
-        refused(() -> normal.proposeTrophyPickup(UUID.randomUUID(), round, MONSTER, 1, 3, head(ALICE)));
     }
 
     @Test void transfersEndWithTheRescueDeadlineAndPickupsAtTheRoundsBound() {

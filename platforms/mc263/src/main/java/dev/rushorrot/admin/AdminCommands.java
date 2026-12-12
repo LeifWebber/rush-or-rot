@@ -11,7 +11,6 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import dev.rushorrot.core.admin.*;
 import dev.rushorrot.core.book.SafeBookText;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.hunt.LateShelter;
 import dev.rushorrot.core.record.*;
 import dev.rushorrot.core.round.Bounty;
@@ -131,10 +130,6 @@ public final class AdminCommands {
                 .executes(c -> current(c.getSource(), AdminAction.CLOSE_RECOVERY, "管理员放弃故障轮并开始新轮"))
                 .then(Commands.argument("reason", StringArgumentType.greedyString())
                     .executes(c -> current(c.getSource(), AdminAction.CLOSE_RECOVERY, StringArgumentType.getString(c, "reason")))))
-            .then(Commands.literal("next-mode").requires(RushOrRotPermissions.require(RushOrRotPermissions.OP_ADMIN))
-                .then(reasoned(Commands.argument("mode", StringArgumentType.word())
-                        .suggests((c, b) -> b.suggest("normal").suggest("hardcore").buildFuture()),
-                    (c, r) -> nextMode(c.getSource(), StringArgumentType.getString(c, "mode"), r))))
             .then(Commands.literal("correct").requires(RushOrRotPermissions.require(RushOrRotPermissions.OP_OWNER))
                 .then(Commands.argument("round", StringArgumentType.word())
                     .then(Commands.argument("millis", LongArgumentType.longArg(0, Long.MAX_VALUE / 1_000_000))
@@ -230,7 +225,6 @@ public final class AdminCommands {
         say(source, session.status());
         if (rules) {
             session.snapshot().ifPresent(r -> say(source, "当轮不可变规则：\n" + r.rules().encode()));
-            session.nextRules().ifPresent(r -> say(source, "下轮待生效规则：\n" + r.encode()));
         } else worldFailure.apply(source.getServer()).ifPresent(f -> say(source, "世界准备故障：" + safe(f)));
         return 1;
     }
@@ -342,7 +336,6 @@ public final class AdminCommands {
         Predicate<Participant> eligible = totem
                 ? p -> (p.role().isMonster() || p.role().isActiveHuman()) && p.lifeSequence() > 0 && p.joinedAtChallengeNanos() >= 0
                 : p -> p.role().isMonster();
-        if (totem && round.rules().mode() != GameMode.HARDCORE) return failure(source, "普通模式没有复生图腾。", after);
         if (!totem && !MonsterCoins.enabled(round.rules())) return failure(source, "本轮没有怪物币。", after);
         var targets = resolve(source, round, input, eligible,
                 totem ? "只能调整本轮已参赛的人类或怪物的复生图腾。" : "只有怪物持有怪物币。", after);
@@ -467,21 +460,7 @@ public final class AdminCommands {
         return 1;
     }
 
-    // ---- Next round and records ----------------------------------------------------------------------------------
-
-    public int nextMode(CommandSourceStack source, String value, String reason) {
-        if (!permitted(source, AdminAction.SET_RULES)) return failure(source, "当前权限不足，管理操作未受理。", null);
-        try { AdminText.reason(reason); }
-        catch (IllegalArgumentException error) { return failure(source, error.getMessage(), null); }
-        var session = session(source);
-        if (session == null || session.snapshot().isEmpty()) return 0;
-        GameMode mode;
-        if (value.equals("normal")) mode = GameMode.NORMAL;
-        else if (value.equals("hardcore")) mode = GameMode.HARDCORE;
-        else return failure(source, "模式只接受 normal 或 hardcore。", null);
-        session.updateNextMode(mode, actor(source).identity(), reason, r -> reply(source, r, null));
-        return 1;
-    }
+    // ---- Records ----------------------------------------------------------------------------------
 
     /**
      * {@code verify} re-checks a trusted first-dragon winner; otherwise the owner corrects time and winner, which must be
@@ -747,8 +726,7 @@ public final class AdminCommands {
         var round = session == null ? null : session.snapshot().orElse(null);
         if (round == null) return;
         for (var p : round.participants().values()) {
-            if (p.id().equals(except) || !(p.role().isActiveHuman() || p.role().isMonster()
-                    || p.role() == ParticipantRole.HUMAN_RESPAWNING)) continue;
+            if (p.id().equals(except) || !(p.role().isActiveHuman() || p.role().isMonster())) continue;
             var player = server.getPlayerList().getPlayer(p.id());
             if (player != null) Notices.hint(player, markup);
         }

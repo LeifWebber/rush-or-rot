@@ -2,7 +2,6 @@ package dev.rushorrot.core.round;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.hunt.LateShelter;
 import dev.rushorrot.core.hunt.PersonalHuntRequest;
@@ -36,11 +35,6 @@ class AdminAdjustmentTest {
                 "A stale balance is refused");
         assertThrows(IllegalArgumentException.class, () -> engine.proposeAdminRevival(UUID.randomUUID(), round, human, 1, 1, 0));
         assertFalse(engine.pending());
-    }
-
-    @Test void normalRoundsHaveNoTotems() {
-        var engine = live(0, RULES.withMode(GameMode.NORMAL));
-        assertThrows(IllegalStateException.class, () -> engine.proposeAdminRevival(UUID.randomUUID(), round, human, 1, 0, 1));
     }
 
     @Test void takingTheLastRevivalARescueWaitsForFailsTheRound() {

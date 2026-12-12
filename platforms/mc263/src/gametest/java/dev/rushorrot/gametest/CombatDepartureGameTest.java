@@ -8,7 +8,6 @@ import dev.rushorrot.core.api.MonotonicClock;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatOrigin;
 import dev.rushorrot.core.combat.KillCreditMemory;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.player.PlayerProfiles;
 import dev.rushorrot.revival.RevivalTotems;
@@ -78,7 +77,6 @@ public final class CombatDepartureGameTest {
                         && f.actors.stream().noneMatch(actor -> PlayerProfiles.isLocked(actor.player)), "Every human is out in the round"))
                 .thenExecute(() -> {
                     f.roundLevel = f.service("WORLDS", RoundWorldBundle.class).level(Level.OVERWORLD);
-                    test.assertValueEqual(f.round().rules().mode(), GameMode.HARDCORE, "The run is hardcore");
                     // Far enough apart that each one's drops are told apart.
                     var spots = f.standings(5);
                     for (int i = 0; i < f.actors.size(); i++) f.actors.get(i).move(spots.get(i));

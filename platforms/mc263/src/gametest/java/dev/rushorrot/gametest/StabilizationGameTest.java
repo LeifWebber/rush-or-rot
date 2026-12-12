@@ -1,7 +1,6 @@
 package dev.rushorrot.gametest;
 
 import com.mojang.authlib.GameProfile;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.round.*;
 import dev.rushorrot.lobby.*;
@@ -30,7 +29,6 @@ public final class StabilizationGameTest {
         var peers=new ArrayList<LobbyRuntimeGameTest.Fixture.Peer>();
         peers.add(f.monster);peers.add(f.target);
         for(int i=2;i<20;i++)peers.add(f.new Peer("Stabilize"+i));
-        var reply=new AtomicReference<RoundSession.Reply>();
         var state=new State(f,scene,peers,test);
         test.onEachTick(()->{
             if(f.clock!=null)f.clock.accumulateAndGet(System.nanoTime(),Math::max);
@@ -60,18 +58,18 @@ public final class StabilizationGameTest {
                     .thenExecute(()->f.clock.addAndGet(TimeUnit.SECONDS.toNanos(30)))
                     .thenWaitUntil(()->f.await(f.round().phase()==RoundPhase.RUNNING&&!f.session.mutationPending()&&peers.stream().filter(p->p.current()!=null).allMatch(p->!PlayerProfiles.isLocked(p.player)),"All connected humans admitted "+round))
                     .thenExecute(()->{
-                        test.assertValueEqual(f.round().rules().mode(),round==1?GameMode.NORMAL:GameMode.HARDCORE,"Alternating actual rules");
+                        // TODO(S3b): 原流程三轮交替规则（极限→普通→极限），这里断言实际规则模式；模式已删除，每轮都是极限挑战。
                         if(round==0){
                             var offline=peers.get(19);offline.player.getInventory().setItem(0,new ItemStack(Items.DIAMOND,13));
                             offline.player.getEnderChestInventory().setItem(0,new ItemStack(Items.EMERALD,7));offline.disconnect();
                         }
-                    }).thenWaitUntil(()->f.await(!f.session.mutationPending(),"Offline checkpoint drained "+round))
-                    .thenExecute(()->{reply.set(null);f.session.updateNextMode(round==0?GameMode.NORMAL:round==1?GameMode.HARDCORE:GameMode.NORMAL,"stabilization operator fixture",reply::set);
-                    }).thenWaitUntil(()->f.await(reply.get()!=null&&!f.session.mutationPending(),"Operator next-mode setting persisted "+round));
-            seq.thenExecute(()->test.assertTrue(reply.get().success(),"Next mode accepted: "+reply.get().message()));
+                    }).thenWaitUntil(()->f.await(!f.session.mutationPending(),"Offline checkpoint drained "+round));
+            // TODO(S3b): 原流程每轮在这里用 updateNextMode 持久化下一轮模式并断言成功；下轮规则入口已删除。
             if(round==1){
+                // TODO(S3b): 原流程在第 2 轮（普通模式）让怪物视角的玩家原版阵亡、点“重生”拿到第 2 条命。
+                // 极限挑战没有原版重生，这一段需要按极限流程（阵亡成为怪物 / 祭坛复生）重写；现在只改成能编译。
                 seq.thenExecute(()->f.monster.player.hurtServer(f.monster.player.level(),f.monster.player.damageSources().genericKill(),Float.MAX_VALUE))
-                        .thenWaitUntil(()->f.await(f.monster.participant().role()==ParticipantRole.HUMAN_RESPAWNING&&!f.session.mutationPending(),"Normal native death"))
+                        .thenWaitUntil(()->f.await(f.monster.participant().role()==ParticipantRole.MONSTER_LOBBY&&!f.session.mutationPending(),"Normal native death"))
                         .thenExecute(()->{
                             f.monster.player.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
                             f.monster.player=f.monster.current();f.monster.acknowledge();

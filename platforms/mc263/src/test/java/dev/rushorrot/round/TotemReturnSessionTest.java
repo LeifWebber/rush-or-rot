@@ -79,7 +79,7 @@ class TotemReturnSessionTest {
                 .replaceAll("(?m)^combat\\.coin\\.creeperUnlock=.*\n", ""));
         var values = new HashMap<>(base.combatValues());
         values.put(TotemExpiry.EXPIRE_KEY, 1_000.0);
-        var rules = new RulesConfig(base.schemaVersion(), base.mode(), base.minecraftVersion(), base.difficulty(),
+        var rules = new RulesConfig(base.minecraftVersion(), base.difficulty(),
                 base.generationRule(), values, base.startCountdownMillis(), base.successCelebrationMillis(), base.failureDisplayMillis());
         assertTrue(TotemExpiry.enabled(rules), "A coin round");
         var totems = new LinkedHashMap<UUID, LooseTotem>();

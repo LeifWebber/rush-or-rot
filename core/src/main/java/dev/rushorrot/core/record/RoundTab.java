@@ -34,7 +34,7 @@ public record RoundTab(String header, String footer) {
                 || round.phase() == RoundPhase.SETTLING || round.phase() == RoundPhase.CELEBRATING) {
             state += " · 剩余 " + seconds(round.remainingPhaseNanos()) + " 秒";
         }
-        String header = "怪猎速通 · 第 " + round.sequence() + " 轮 · " + RecordText.mode(round.rules().mode())
+        String header = "怪猎速通 · 第 " + round.sequence() + " 轮"
                 + "\n" + state + " · 用时 " + duration(round.challengeMillis())
                 + (racing(round) && serverRecord.isPresent() ? " · 纪录 " + RaceTime.format(serverRecord.getAsLong()) : "");
         String footer = "人类 " + humans + (offline > 0 ? "（离线 " + offline + "）· " : " · ")

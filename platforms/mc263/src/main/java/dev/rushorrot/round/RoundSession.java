@@ -1,9 +1,7 @@
 package dev.rushorrot.round;
 
-import dev.rushorrot.RushOrRotProperties;
 import dev.rushorrot.core.api.MonotonicClock;
 import dev.rushorrot.core.config.Difficulty;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.Bounty;
 import dev.rushorrot.core.round.HumanThreat;
@@ -43,7 +41,6 @@ import dev.rushorrot.core.record.BookClaim;
 import dev.rushorrot.core.record.AdminAudit;
 import dev.rushorrot.core.record.HistoryRevision;
 import java.util.List;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.ArrayDeque;
@@ -97,7 +94,6 @@ public final class RoundSession implements AutoCloseable {
     private final ExecutorService io;
     private final CompletableFuture<Loaded> opening;
     private final Map<UUID, String> online = new LinkedHashMap<>();
-    private final Map<UUID, Integer> requestedRespawns = new LinkedHashMap<>();
     // The newest connection report each player still has waiting in {@link #events}; see onOnline.
     private final Map<UUID, ConnectionReport> queuedConnections = new LinkedHashMap<>();
     // Assigned and used only by the single IO worker.
@@ -105,7 +101,6 @@ public final class RoundSession implements AutoCloseable {
     private final String modVersion;
     private State state = State.OPENING;
     private RoundEngine engine;
-    private RulesConfig nextRules;
     private String problem = "";
     private boolean stopping;
     private boolean unsupportedPhase;
@@ -149,7 +144,6 @@ public final class RoundSession implements AutoCloseable {
     private long lastCheckpointNanos;
     private RoundTransition pendingTransition;
     private CompletableFuture<CommitResult> pendingWrite;
-    private CompletableFuture<CommitResult> pendingRulesWrite;
     private int evidencePending;
     private volatile Throwable evidenceFailure;
     private CombatEvent terminalCandidate;
@@ -221,21 +215,6 @@ public final class RoundSession implements AutoCloseable {
 
     private Loaded open(Path database) throws Exception {
         store = new SqliteRoundStore(database, modVersion);
-        var pending = store.loadPendingRules();
-        RulesConfig rules = pending.isPresent()
-                ? RulesConfig.decode(new String(pending.get(), StandardCharsets.UTF_8)).forNewRound()
-                : RulesConfig.defaults();
-        if (pending.isEmpty()) {
-            String initialMode = RushOrRotProperties.initialMode();
-            if (!initialMode.equals("normal") && !initialMode.equals("hardcore")) {
-                throw new IllegalArgumentException("首次开发模式只接受 normal 或 hardcore");
-            }
-            if (initialMode.equals("normal")) rules = rules.withMode(GameMode.NORMAL);
-        }
-        requireVersion(rules);
-        if (pending.isEmpty() || !java.util.Arrays.equals(pending.get(), encodedRules(rules))) {
-            requireCommitted(store.savePendingRules(encodedRules(rules), UUID.randomUUID(), "server-bootstrap"));
-        }
         var latest = store.latest();
         RoundSnapshot snapshot;
         if (latest.isPresent()) {
@@ -246,11 +225,11 @@ public final class RoundSession implements AutoCloseable {
             requireVersion(snapshot.rules());
         } else {
             snapshot = RoundEngine.create(UUID.randomUUID(), 1, ThreadLocalRandom.current().nextLong(),
-                    withDifficulty(rules, firstRoundDifficulty), () -> 0).committed();
+                    withDifficulty(RulesConfig.defaults(), firstRoundDifficulty), () -> 0).committed();
             requireCommitted(store.commit(new SnapshotWrite(snapshot.roundId(), -1, 0,
                     RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "ROUND_PREPARING")));
         }
-        return new Loaded(snapshot, rules, latest.isEmpty(), store.endEntrantCount(snapshot.roundId()));
+        return new Loaded(snapshot, latest.isEmpty(), store.endEntrantCount(snapshot.roundId()));
     }
 
     private void install(Loaded loaded) {
@@ -263,7 +242,6 @@ public final class RoundSession implements AutoCloseable {
         // A round resumed from its full checkpoint is not a fault: its note stays in the status and the timing is in
         // doubt, but TAB must not tell players something went wrong for the rest of the round.
         if (!restoredFullCheckpoint && !startupRecoveryMessage.isEmpty()) problem = startupRecoveryMessage;
-        nextRules = loaded.nextRules();
         endEntrants = loaded.endEntrants();
         recoveringCountdown = !loaded.fresh() && stored.cleanShutdown() && stored.phase() == RoundPhase.COUNTDOWN
                 && stored.participants().values().stream().anyMatch(player -> player.ready()
@@ -289,8 +267,7 @@ public final class RoundSession implements AutoCloseable {
     public Optional<RoundSnapshot> snapshot() {
         return engine == null ? Optional.empty() : Optional.of(engine.committed());
     }
-    public Optional<RulesConfig> nextRules() { return Optional.ofNullable(nextRules); }
-    public boolean mutationPending() { return pendingWrite != null || pendingRulesWrite != null || pendingRotationWrite != null || pendingAdminWrite != null || pendingRecoveryWrite != null; }
+    public boolean mutationPending() { return pendingWrite != null || pendingRotationWrite != null || pendingAdminWrite != null || pendingRecoveryWrite != null; }
     /** Monster damage credit is buffered or queued and has not reached the committed round yet. */
     public boolean damageCreditPending() { return !damageCoins.isEmpty() || !queuedDamage.isEmpty(); }
     public Optional<RoundSnapshot> view() { return engine == null ? Optional.empty() : Optional.of(engine.view()); }
@@ -574,7 +551,7 @@ public final class RoundSession implements AutoCloseable {
                 || !engine.committed().roundId().equals(oldRoundId)
                 || engine.committed().phase() != RoundPhase.ROTATING) return;
         var next = RoundEngine.create(UUID.randomUUID(), Math.addExact(engine.committed().sequence(), 1),
-                ThreadLocalRandom.current().nextLong(), withDifficulty(nextRules, serverDifficulty.get()), this::engineTime).committed();
+                ThreadLocalRandom.current().nextLong(), withDifficulty(RulesConfig.defaults(), serverDifficulty.get()), this::engineTime).committed();
         pendingNextRound = next;
         adaptersReady = false;
         unsupportedPhase = true;
@@ -604,7 +581,6 @@ public final class RoundSession implements AutoCloseable {
         capturedDeaths.clear();
         clearTotemSaves();
         adminBoundary = null;
-        requestedRespawns.clear();
         endPortalProposals.clear();
         endEntrants = 0;
         adaptersReady = false;
@@ -1146,9 +1122,6 @@ public final class RoundSession implements AutoCloseable {
             }
             requireVersion(durable.rules());
             store.roundHistory(durable.roundId()); // Verify the immutable terminal and any audited projections.
-            var pending = store.loadPendingRules().orElseThrow(() -> new IllegalStateException("下轮规则缺失"));
-            var rules = RulesConfig.decode(new String(pending, StandardCharsets.UTF_8));
-            requireVersion(rules);
             var recovered = RoundEngine.restoreForRecovery(durable, () -> 0);
             var transition = recovered.proposeCheckpoint(UUID.randomUUID(), false);
             var after = transition.after();
@@ -1157,7 +1130,7 @@ public final class RoundSession implements AutoCloseable {
                     adminValue(after), System.currentTimeMillis());
             requireCommitted(store.commitAdmin(new SnapshotWrite(after.roundId(), durable.version(), after.version(),
                     RoundSnapshotCodec.encode(after), transition.eventId(), "RECOVERY_RECHECK"), audit));
-            return new Loaded(after, rules, false, store.endEntrantCount(after.roundId()));
+            return new Loaded(after, false, store.endEntrantCount(after.roundId()));
         });
         pendingRecoveryWrite = write;
         write.whenComplete((loaded, error) -> callbacks.execute(() -> {
@@ -1175,10 +1148,9 @@ public final class RoundSession implements AutoCloseable {
 
     private void installRecovery(Loaded loaded) {
         engine = RoundEngine.restoreForRecovery(loaded.snapshot(), this::engineTime);
-        nextRules = loaded.nextRules();
         endEntrants = loaded.endEntrants();
         events.clear(); queuedOnce.clear(); queuedConnections.clear(); queuedDamage.clear(); damageCoins.clear(); openRuns.clear();
-        requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear(); endPortalProposals.clear();
+        deathBatches.clear(); capturedDeaths.clear(); endPortalProposals.clear();
         clearTotemSaves();
         terminalCandidate = null; firstDragonId = null; terminalFinisher = null; terminalQueued = false;
         evidenceFailure = null; failureBoundary = null; adminBoundary = null;
@@ -1360,7 +1332,6 @@ public final class RoundSession implements AutoCloseable {
         if (state == State.CLOSED) return "比赛模式已停止。";
         var round = engine.committed();
         return "轮次 " + round.sequence() + "（" + round.roundId() + "），阶段 " + round.phase()
-                + "，本轮模式 " + modeName(round.rules().mode()) + "，下轮模式 " + modeName(nextRules.mode())
                 + "，已持久化版本 " + round.version() + "，规则 " + round.rules().fingerprint()
                 + "。" + (mutationPending() ? "正在提交状态。" : "")
                 + (startupRecoveryMessage().isEmpty() ? "" : startupRecoveryMessage() + "。")
@@ -1828,13 +1799,6 @@ public final class RoundSession implements AutoCloseable {
         return pendingTransition != null ? pendingTransition.after() : engine.committed();
     }
 
-    public void normalRespawn(UUID playerId, int lifeSequence) {
-        if (stopping || state != State.OPEN || !adaptersReady || competitionLocked()
-                || Objects.equals(requestedRespawns.get(playerId), lifeSequence)) return;
-        requestedRespawns.put(playerId, lifeSequence);
-        enqueue(e -> e.proposeAdmissionRespawn(UUID.randomUUID(), playerId, lifeSequence));
-    }
-
     private long engineTime() {
         if (eventTime != Long.MIN_VALUE) return eventTime;
         if (adminBoundary != null) return adminBoundary;
@@ -1880,37 +1844,6 @@ public final class RoundSession implements AutoCloseable {
         try { submit(event.action().apply(engine)); }
         catch (RuntimeException error) { fail("关键事件应用失败", error); }
         finally { eventTime = Long.MIN_VALUE; }
-    }
-
-    /** Never reports the next mode as changed before SQLite accepts it. */
-    public void updateNextMode(GameMode mode, String actor, Consumer<Reply> reply) {
-        updateNextMode(mode, actor, "管理命令设置下一轮模式", reply);
-    }
-
-    public void updateNextMode(GameMode mode, String actor, String reason, Consumer<Reply> reply) {
-        Objects.requireNonNull(mode); Objects.requireNonNull(actor); Objects.requireNonNull(reply);
-        if (fullCheckpointSaving) { reply.accept(new Reply(false, "正在保存完整对局，请稍候。")); return; }
-        if (state != State.OPEN || stopping) { reply.accept(new Reply(false, status())); return; }
-        if (mutationPending()) { reply.accept(new Reply(false, "上一项状态仍在提交，请稍后重试。")); return; }
-        var proposed = nextRules.withMode(mode);
-        var eventId = UUID.randomUUID();
-        var audit = new AdminAudit(eventId, engine.committed().roundId(), actor, "NEXT_RULES", reason,
-                nextRules.encode(), proposed.encode(), System.currentTimeMillis());
-        var write = supplyIo(() -> store.savePendingRulesAdmin(encodedRules(proposed), eventId, audit));
-        pendingRulesWrite = write;
-        write.whenComplete((result, error) -> callbacks.execute(() -> {
-            if (stopping || pendingRulesWrite != write) return;
-            pendingRulesWrite = null;
-            if (state == State.FAILED) { reply.accept(new Reply(false, problem)); return; }
-            if (error != null || result == CommitResult.STALE) {
-                fail("下轮规则提交失败", error != null ? error : new IllegalStateException("状态版本已过期"));
-                reply.accept(new Reply(false, "下轮模式未应用：" + problem));
-                return;
-            }
-            nextRules = proposed;
-            reply.accept(new Reply(true, "下轮模式已持久化为" + modeName(mode)
-                    + "；本轮规则快照保持原值。规则指纹：" + proposed.fingerprint()));
-        }));
     }
 
     public void celebrationComplete(UUID roundId) {
@@ -2064,10 +1997,6 @@ public final class RoundSession implements AutoCloseable {
                 pendingWrite = null;
                 pendingTransition = null;
             }
-            if (pendingRulesWrite != null) {
-                requireCommitted(pendingRulesWrite.get());
-                pendingRulesWrite = null;
-            }
             if (pendingAdminWrite != null) {
                 try { pendingAdminWrite.get(); }
                 catch (java.util.concurrent.ExecutionException failedRequest) {
@@ -2167,7 +2096,6 @@ public final class RoundSession implements AutoCloseable {
         return error;
     }
 
-    private static byte[] encodedRules(RulesConfig rules) { return rules.encode().getBytes(StandardCharsets.UTF_8); }
     private static void requireCommitted(CommitResult result) {
         if (result != CommitResult.APPLIED && result != CommitResult.DUPLICATE) {
             throw new IllegalStateException("数据库状态版本已过期");
@@ -2176,8 +2104,7 @@ public final class RoundSession implements AutoCloseable {
     private static void requireVersion(RulesConfig rules) {
         if (!"26.3".equals(rules.minecraftVersion())) throw new IllegalArgumentException("此适配器仅支持 Minecraft 26.3");
     }
-    private static String modeName(GameMode mode) { return mode == GameMode.HARDCORE ? "极限" : "普通"; }
-    private record Loaded(RoundSnapshot snapshot, RulesConfig nextRules, boolean fresh, long endEntrants) {}
+    private record Loaded(RoundSnapshot snapshot, boolean fresh, long endEntrants) {}
     private record QueuedEvent(long time, Function<RoundEngine, RoundTransition> action) {}
 
     /** Compared by identity in {@link #queuedConnections}: equal reports may be queued more than once. */

@@ -2,7 +2,6 @@ package dev.rushorrot.revival;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.revival.TotemAttendance.Stand;
@@ -73,7 +72,7 @@ class TotemAttendanceTest {
         assertTrue(near(round(deployed), PLAYER, new Stand(OVERWORLD, 100.5, 200.5)));
         var camp = participant(PLAYER, ParticipantRole.MONSTER_LOBBY, true, 1);
         assertFalse(near(round(camp), PLAYER, new Stand(OVERWORLD, 100.5, 200.5)));
-        for (var role : List.of(ParticipantRole.LOBBY, ParticipantRole.HUMAN_RESPAWNING, ParticipantRole.TRANSITION_PENDING,
+        for (var role : List.of(ParticipantRole.LOBBY, ParticipantRole.TRANSITION_PENDING,
                 ParticipantRole.WITHDRAWN, ParticipantRole.DISQUALIFIED)) {
             assertFalse(near(round(participant(PLAYER, role, true, 1)), PLAYER, new Stand(OVERWORLD, 100.5, 200.5)), role.name());
         }
@@ -90,7 +89,12 @@ class TotemAttendanceTest {
         var far = participant(UUID.randomUUID(), ParticipantRole.HUMAN_ACTIVE, true, 1);
         var stands = Map.of(far.id(), new Stand(OVERWORLD, 1000, 1000), PLAYER, new Stand(OVERWORLD, 101, 201));
         assertEquals(Set.of(TOKEN), TotemAttendance.attended(round(far, human()), stands));
-        assertTrue(TotemAttendance.attended(round(RulesConfig.defaults().withMode(GameMode.NORMAL), human()), stands).isEmpty(),
+        var values = new HashMap<>(RulesConfig.defaults().combatValues());
+        values.keySet().removeIf(key -> key.startsWith(dev.rushorrot.core.round.MonsterCoins.STARTER));
+        var d = RulesConfig.defaults();
+        var noCoins = new RulesConfig(d.minecraftVersion(), d.difficulty(), d.generationRule(), values,
+                d.startCountdownMillis(), d.successCelebrationMillis(), d.failureDisplayMillis());
+        assertTrue(TotemAttendance.attended(round(noCoins, human()), stands).isEmpty(),
                 "Totems never return without coins: nothing to report");
     }
 
@@ -98,7 +102,7 @@ class TotemAttendanceTest {
         var values = new HashMap<>(RulesConfig.defaults().combatValues());
         values.put(TotemExpiry.RADIUS_KEY, 8.0);
         var d = RulesConfig.defaults();
-        var rules = new RulesConfig(d.schemaVersion(), d.mode(), d.minecraftVersion(), d.difficulty(), d.generationRule(), values,
+        var rules = new RulesConfig(d.minecraftVersion(), d.difficulty(), d.generationRule(), values,
                 d.startCountdownMillis(), d.successCelebrationMillis(), d.failureDisplayMillis());
         assertTrue(near(round(rules, human()), PLAYER, new Stand(OVERWORLD, 108.5, 200.5)));
         assertFalse(near(round(rules, human()), PLAYER, new Stand(OVERWORLD, 109, 200.5)));

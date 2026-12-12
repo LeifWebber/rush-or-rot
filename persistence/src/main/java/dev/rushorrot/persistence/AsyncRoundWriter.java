@@ -51,15 +51,6 @@ public final class AsyncRoundWriter implements AutoCloseable {
 
     public CompletionStage<Optional<SnapshotData>> latest() { return enqueue(store::latest); }
 
-    public CompletionStage<CommitResult> savePendingRules(byte[] canonicalRules, UUID eventId, String actor) {
-        byte[] payload = Objects.requireNonNull(canonicalRules, "canonicalRules").clone();
-        Objects.requireNonNull(eventId, "eventId");
-        String auditActor = StoreValues.text(actor, "actor", 256);
-        return enqueue(() -> store.savePendingRules(payload, eventId, auditActor));
-    }
-
-    public CompletionStage<Optional<byte[]>> loadPendingRules() { return enqueue(store::loadPendingRules); }
-
     public CompletionStage<List<OperationData>> pendingOperations(UUID roundId) {
         Objects.requireNonNull(roundId, "roundId");
         return enqueue(() -> store.pendingOperations(roundId));

@@ -1,6 +1,5 @@
 package dev.rushorrot.core.round;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 
 /** Monster coin economy values, read from the round's immutable rules snapshot. */
@@ -47,8 +46,7 @@ public final class MonsterCoins {
 
     /** Rounds saved before the economy existed keep playing without it. */
     public static boolean enabled(RulesConfig rules) {
-        return rules.mode() == GameMode.HARDCORE
-                && (rules.combatValues().containsKey(STARTER) || rules.combatValues().containsKey(STARTER_PREFIX + 1));
+        return rules.combatValues().containsKey(STARTER) || rules.combatValues().containsKey(STARTER_PREFIX + 1);
     }
 
     /**

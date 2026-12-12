@@ -2,7 +2,6 @@ package dev.rushorrot.core.round;
 
 import dev.rushorrot.core.admin.AdminText;
 import dev.rushorrot.core.api.MonotonicClock;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.combat.CombatEvent;
 import dev.rushorrot.core.combat.CombatOrigin;
@@ -283,21 +282,6 @@ public final class RoundEngine {
         return proposal(eventId, online ? "ONLINE" : "OFFLINE", before, phase, remaining, players, before.result(), false);
     }
 
-    public RoundTransition proposeAdmissionRespawn(UUID eventId, UUID playerId, int expectedLifeSequence) {
-        RoundSnapshot before = capture();
-        requirePhase(before, RoundPhase.RUNNING);
-        if (before.rules().mode() != GameMode.NORMAL) throw new IllegalStateException("Normal identity event requires NORMAL mode");
-        Participant player = requirePlayer(before, playerId);
-        requireLife(player, ParticipantRole.HUMAN_RESPAWNING, expectedLifeSequence);
-        Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
-        players.put(playerId, new Participant(player.id(), player.name(), ParticipantRole.HUMAN_ACTIVE, player.online(), false,
-                player.humanNanos(), player.joinedAtChallengeNanos(), Math.addExact(player.lifeSequence(), 1), false,
-                player.monsterRole(), player.monsterDimension(), player.monsterCooldownNanos(),
-                player.monsterDeploymentSequence(), player.monsterSkillReadyAtMillis()).withWitch(player.witch())
-                .withRecordOf(player).awaitingAdmission());
-        return proposal(eventId, "NORMAL_RESPAWN", before, before.phase(), 0, players, before.result(), false);
-    }
-
     /**
      * Atomically commits all actual deaths, their revival rewards and the resulting phase.
      * completion is supplied only by the adapter's verified first-dragon arbiter for this batch.
@@ -338,16 +322,14 @@ public final class RoundEngine {
                 damageBatch = cause.batchId();
             }
             if (player.role().isActiveHuman()) {
-                players.put(player.id(), before.rules().mode() == GameMode.NORMAL
-                        ? player.withRole(ParticipantRole.HUMAN_RESPAWNING)
-                        : new Participant(player.id(), player.name(), ParticipantRole.MONSTER_LOBBY,
-                                player.online(), false, player.humanNanos(), player.joinedAtChallengeNanos(),
-                                player.lifeSequence(), player.revivalCharges(), MonsterRole.ZOMBIE,
-                                MonsterDimension.OVERWORLD, deployCooldownNanos(before.rules()),
-                                player.monsterDeploymentSequence(), player.monsterSkillReadyAtMillis(),
-                                becameMonster(before.rules(), player.wallet(), Bounty.standing(before.rules(),
-                                        before.participants(), player.id()).stars())).withWitch(player.witch())
-                                .withRecordOf(player));
+                players.put(player.id(), new Participant(player.id(), player.name(), ParticipantRole.MONSTER_LOBBY,
+                        player.online(), false, player.humanNanos(), player.joinedAtChallengeNanos(),
+                        player.lifeSequence(), player.revivalCharges(), MonsterRole.ZOMBIE,
+                        MonsterDimension.OVERWORLD, deployCooldownNanos(before.rules()),
+                        player.monsterDeploymentSequence(), player.monsterSkillReadyAtMillis(),
+                        becameMonster(before.rules(), player.wallet(), Bounty.standing(before.rules(),
+                                before.participants(), player.id()).stars())).withWitch(player.witch())
+                        .withRecordOf(player));
             } else {
                 // A defeat no longer benches the monster: only the humans it locks get their respite (applied below).
                 players.put(player.id(), endSortie(before.rules(), player, 0));
@@ -359,47 +341,45 @@ public final class RoundEngine {
         // life releases one totem: a qualifying monster gains it, anything else drops it where the human fell (a
         // human's kill, or unclaimed). A settling batch keeps no registration.
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
-        if (before.rules().mode() == GameMode.HARDCORE) {
+        for (RoundDeath death : deaths) {
+            TotemDrop.release(before, death).ifPresent(release -> {
+                release(before, players, looseTotems, release, death.playerId(), death.lifeSequence(),
+                        death.drop(), death.trophy());
+                // The kill the head goes with is the one the records count (a 头号猎手 of the round).
+                if (release instanceof TotemDrop.Release.ToMonster monster) players.computeIfPresent(monster.owner(),
+                        (id, owner) -> owner.creditMonsterKill(before.challengeNanos()));
+            });
+        }
+        // Use vanilla's player-damage memory captured at death, including subsequent environmental damage.
+        for (RoundDeath death : deaths) {
+            if (before.participants().get(death.playerId()).role() != ParticipantRole.MONSTER_DEPLOYED
+                    || !death.recentlyHurtByPlayer()) continue;
+            // A stronger human's kill pays more; a kill nobody is credited with pays the plainest.
+            int killerStars = humanKiller(before, players, victims, death)
+                    .map(killer -> Bounty.standing(before.rules(), before.participants(), killer.id()).stars()).orElse(1);
+            players.put(death.playerId(), creditCoins(before.rules(), players.get(death.playerId()),
+                    MonsterCoins.killedByHuman(before.rules(), killerStars)));
+        }
+        var standings = Bounty.standings(before.rules(), before.participants());
+        for (RoundDeath death : defeats) {
+            lockedBy(before, players, victims, death).ifPresent(human -> players.put(death.playerId(),
+                    players.get(death.playerId()).withHuntLock(human, HuntPressure.lockNanos(lockStars(before, standings, human, death)))));
+        }
+        if (Bounty.enabled(before.rules())) {
             for (RoundDeath death : deaths) {
-                TotemDrop.release(before, death).ifPresent(release -> {
-                    release(before, players, looseTotems, release, death.playerId(), death.lifeSequence(),
-                            death.drop(), death.trophy());
-                    // The kill the head goes with is the one the records count (a 头号猎手 of the round).
-                    if (release instanceof TotemDrop.Release.ToMonster monster) players.computeIfPresent(monster.owner(),
-                            (id, owner) -> owner.creditMonsterKill(before.challengeNanos()));
-                });
-            }
-            // Use vanilla's player-damage memory captured at death, including subsequent environmental damage.
-            for (RoundDeath death : deaths) {
-                if (before.participants().get(death.playerId()).role() != ParticipantRole.MONSTER_DEPLOYED
-                        || !death.recentlyHurtByPlayer()) continue;
-                // A stronger human's kill pays more; a kill nobody is credited with pays the plainest.
-                int killerStars = humanKiller(before, players, victims, death)
-                        .map(killer -> Bounty.standing(before.rules(), before.participants(), killer.id()).stars()).orElse(1);
-                players.put(death.playerId(), creditCoins(before.rules(), players.get(death.playerId()),
-                        MonsterCoins.killedByHuman(before.rules(), killerStars)));
-            }
-            var standings = Bounty.standings(before.rules(), before.participants());
-            for (RoundDeath death : defeats) {
-                lockedBy(before, players, victims, death).ifPresent(human -> players.put(death.playerId(),
-                        players.get(death.playerId()).withHuntLock(human, HuntPressure.lockNanos(lockStars(before, standings, human, death)))));
-            }
-            if (Bounty.enabled(before.rules())) {
-                for (RoundDeath death : deaths) {
-                    humanKiller(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
-                            killer.withThreat(killer.threat().killedMonster(killer.lifeSequence()))));
-                    // A human felled by another scores the victim's stars before this batch ended its life.
-                    humanSlayer(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
-                            killer.withThreat(killer.threat().killedHuman(killer.lifeSequence(),
-                                    standings.getOrDefault(death.playerId(), Bounty.Standing.NONE).stars()))));
-                }
+                humanKiller(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
+                        killer.withThreat(killer.threat().killedMonster(killer.lifeSequence()))));
+                // A human felled by another scores the victim's stars before this batch ended its life.
+                humanSlayer(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
+                        killer.withThreat(killer.threat().killedHuman(killer.lifeSequence(),
+                                standings.getOrDefault(death.playerId(), Bounty.Standing.NONE).stars()))));
             }
         }
         if (completion != null) {
             return proposal(eventId, "DEATH_BATCH", before, RoundPhase.SETTLING,
                     millisToNanos(successCelebrationMillis(before.rules())), withoutEntitlements(players), completion, false);
         }
-        if (before.rules().mode() == GameMode.HARDCORE && !hasHuman(players)) {
+        if (!hasHuman(players)) {
             return lastHumanGone(eventId, "DEATH_BATCH", before, players, "ALL_HUMANS_DEAD", false, looseTotems);
         }
         // With humans left the phase follows from who is still connected; see live().
@@ -441,7 +421,6 @@ public final class RoundEngine {
             int expectedLifeSequence, int expectedDeploymentSequence) {
         Objects.requireNonNull(token);
         RoundSnapshot before = capture();
-        if (before.rules().mode() != GameMode.HARDCORE) throw new IllegalStateException("仅极限模式有复生图腾掉落。");
         requirePhase(before, RoundPhase.RUNNING, RoundPhase.RESCUE);
         requireOpenRescue(before);
         if (!before.roundId().equals(roundId)) throw new IllegalStateException("轮次已改变，请重新拾取。");
@@ -505,7 +484,7 @@ public final class RoundEngine {
         Participant player = before.participants().get(playerId);
         boolean open = before.phase() == RoundPhase.RUNNING
                 || before.phase() == RoundPhase.RESCUE && before.remainingPhaseNanos() > 0;
-        if (before.rules().mode() != GameMode.HARDCORE || !before.roundId().equals(roundId) || !open
+        if (!before.roundId().equals(roundId) || !open
                 || player == null || player.role() != ParticipantRole.HUMAN_ACTIVE
                 || player.lifeSequence() != expectedLifeSequence || player.revivalCharges() == 0) {
             return proposal(eventId, "TOTEM_SAVE_VOID", before, before.phase(), before.remainingPhaseNanos(),
@@ -528,7 +507,6 @@ public final class RoundEngine {
     public RoundTransition proposeRevival(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence) {
         RoundSnapshot before = capture();
-        if (before.rules().mode() != GameMode.HARDCORE) throw new IllegalStateException("Revival requires HARDCORE mode");
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
         requireOpenRescue(before);
@@ -1034,7 +1012,6 @@ public final class RoundEngine {
     /** Rounds without monster coins have heads too, and a monster holding a revival may still hand its own on. */
     private static Participant requireTrophyHolder(RoundSnapshot before, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence) {
-        if (before.rules().mode() != GameMode.HARDCORE) throw new IllegalStateException("仅极限模式有受害者头颅。");
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
         requireOpenRescue(before);
@@ -1299,7 +1276,6 @@ public final class RoundEngine {
             int expectedLifeSequence, int expectedCharges, int delta) {
         RoundSnapshot before = capture();
         requireAdminLive(before, roundId);
-        if (before.rules().mode() != GameMode.HARDCORE) throw new IllegalStateException("仅极限模式支持复生图腾。");
         if (delta == 0) throw new IllegalArgumentException("数量必须为正整数。");
         Participant player = requirePlayer(before, playerId);
         if ((!player.role().isMonster() && !player.role().isActiveHuman())
@@ -1797,7 +1773,7 @@ public final class RoundEngine {
         return players.values().stream().anyMatch(RoundEngine::human);
     }
 
-    /** A human present on the server: playing, entering, or on the native respawn screen. */
+    /** A human present on the server: playing or entering. */
     private static boolean hasConnectedHuman(Map<UUID, Participant> players) {
         return players.values().stream().anyMatch(p -> p.connected() && human(p));
     }
@@ -1809,7 +1785,7 @@ public final class RoundEngine {
     }
 
     private static boolean human(Participant p) {
-        return p.role().isActiveHuman() || p.role() == ParticipantRole.HUMAN_RESPAWNING;
+        return p.role().isActiveHuman();
     }
 
     /** How long a rescue waits for a revival or a mid-round join after the last human died. */

@@ -185,7 +185,7 @@ class PotionBoxTest {
 
         var values = new TreeMap<>(RULES.combatValues());
         values.keySet().removeIf(key -> key.startsWith("coin.potionBox."));
-        var old = new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        var old = new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
         assertFalse(MonsterCoins.offered(old, ShopOffer.EPIC_POTION_BOX));
         assertTrue(MonsterCoins.offered(old, ShopOffer.ABSORPTION));
@@ -195,7 +195,7 @@ class PotionBoxTest {
         var values = new TreeMap<>(RULES.combatValues());
         values.put("coin.potionBox.epicMinSeconds", 300.0);
         values.put("coin.potionBox.epicMaxSeconds", 300.0);
-        assertDoesNotThrow(() -> new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        assertDoesNotThrow(() -> new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()));
     }
 
@@ -204,8 +204,7 @@ class PotionBoxTest {
                 Map.of("coin.potionBox.epicMaxSeconds", 301.0),
                 Map.of("coin.potionBox.rareMinSeconds", 250.0))) {
             var values = new TreeMap<>(RULES.combatValues()); values.putAll(bad);
-            assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.schemaVersion(), RULES.mode(),
-                    RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), values,
+            assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), values,
                     RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()), bad.toString());
         }
     }
@@ -216,7 +215,7 @@ class PotionBoxTest {
         values.put("coin.price.fireResistance", 6.0);
         values.put("coin.price.regeneration", 8.0); values.put("coin.limit.regeneration", 1.0);
         values.put("coin.potion.regenerationSeconds", 45.0);
-        var stored = new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        var stored = new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
         var migrated = stored.withEconomyDefaults();
         assertEquals(5.0, migrated.combatValues().get("coin.price.fireResistance"));
@@ -229,7 +228,7 @@ class PotionBoxTest {
         var values = new TreeMap<>(RULES.combatValues());
         values.put(RulesConfig.DEFAULTS_REVISION_KEY, 8.0);
         values.putAll(overrides);
-        return new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        return new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
     }
 

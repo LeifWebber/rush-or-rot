@@ -2,7 +2,6 @@ package dev.rushorrot.revival;
 
 import com.mojang.authlib.GameProfile;
 import dev.rushorrot.RushOrRotProperties;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.gametest.TestClients;
@@ -137,7 +136,10 @@ public final class TotemTabGameTest {
 
             // Normal mode gives the list slot back at once: our objective goes, the server's own is shown again.
             clear(clients);
-            s.rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
+            // TODO(S3b): 原流程把规则切成普通模式，验证 TAB 立即交还列表槽位：移除我们的目标、恢复服务器自己的列表目标，
+            // 新加入者也只看到服务器目标，交还只发一次。普通模式已删除，需要换一个会让 TotemTab 交还槽位的极限场景
+            // （例如回合结算/非比赛阶段）迁移这段断言；现在只改成能编译，下面的断言运行必然失败。
+            s.rules = RulesConfig.defaults();
             TotemTab.tick(server);
             for (var c : clients) {
                 test.assertTrue(c.removed() && c.adds() == 0 && c.scores().findAny().isEmpty(), "Normal mode removes ours: " + c.name());

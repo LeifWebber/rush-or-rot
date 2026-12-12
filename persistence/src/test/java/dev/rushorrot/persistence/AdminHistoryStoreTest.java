@@ -52,7 +52,7 @@ class AdminHistoryStoreTest {
         try (var store = new SqliteRoundStore(db, "test")) { assertEquals(1, store.audits(round, 10, 0).size()); }
     }
 
-    @Test void auditFailureRollsBackSnapshotPreparedOperationsAndRulesWithRetry() throws Exception {
+    @Test void auditFailureRollsBackSnapshotAndPreparedOperationsWithRetry() throws Exception {
         Path db = database();
         try (var store = new SqliteRoundStore(db, "test"); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             create(store); var before = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
@@ -60,19 +60,14 @@ class AdminHistoryStoreTest {
             var write = new SnapshotWrite(round, 0, 1, RoundSnapshotCodec.encode(snapshot(before, 1, null, 200, false)), operation,
                     "ADMIN_CHECKPOINT", List.of(new PreparedOperation(UUID.randomUUID(), "SAVE", 1, new byte[]{7})));
             var audit = audit(operation, "CHECKPOINT", "0", "1");
-            store.savePendingRules(new byte[]{1}, UUID.randomUUID(), "old-admin");
-            UUID rulesOperation = UUID.randomUUID(); var rulesAudit = audit(rulesOperation, "RULES", "old", "new");
             sql.execute("CREATE TRIGGER fail_audit BEFORE INSERT ON admin_audits BEGIN SELECT RAISE(ABORT,'injected'); END");
             assertThrows(SQLException.class, () -> store.commitAdmin(write, audit));
             assertEquals(0, store.load(round).orElseThrow().version()); assertTrue(store.operations(round).isEmpty());
-            assertThrows(SQLException.class, () -> store.savePendingRulesAdmin(new byte[]{2}, rulesOperation, rulesAudit));
-            assertArrayEquals(new byte[]{1}, store.loadPendingRules().orElseThrow()); assertTrue(store.audits(null, 10, 0).isEmpty());
+            assertTrue(store.audits(null, 10, 0).isEmpty());
             sql.execute("DROP TRIGGER fail_audit");
             assertEquals(CommitResult.APPLIED, store.commitAdmin(write, audit));
-            assertEquals(CommitResult.APPLIED, store.savePendingRulesAdmin(new byte[]{2}, rulesOperation, rulesAudit));
-            assertEquals(CommitResult.DUPLICATE, store.savePendingRulesAdmin(new byte[]{2}, rulesOperation, rulesAudit));
-            assertThrows(EventCollisionException.class, () -> store.savePendingRulesAdmin(new byte[]{3}, rulesOperation, rulesAudit));
-            assertEquals(2, store.audits(null, 10, 0).size()); assertEquals(1, store.operations(round).size());
+            assertEquals(CommitResult.DUPLICATE, store.commitAdmin(write, audit));
+            assertEquals(1, store.audits(null, 10, 0).size()); assertEquals(1, store.operations(round).size());
         }
     }
 

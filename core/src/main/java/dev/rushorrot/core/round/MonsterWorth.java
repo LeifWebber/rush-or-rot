@@ -1,6 +1,5 @@
 package dev.rushorrot.core.round;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 
 /**
@@ -25,7 +24,7 @@ public final class MonsterWorth {
 
     /** Rounds saved before worth existed keep playing without it. */
     public static boolean enabled(RulesConfig rules) {
-        return rules.mode() == GameMode.HARDCORE && rules.combatValues().containsKey(BASE_LEVEL);
+        return rules.combatValues().containsKey(BASE_LEVEL);
     }
 
     /** Rounds saved before kill spoils count no investment and drop no iron. */

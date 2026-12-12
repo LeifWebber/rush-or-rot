@@ -10,7 +10,6 @@ import dev.rushorrot.core.book.BookPage.Hover;
 import dev.rushorrot.core.book.BookPage.Text;
 import dev.rushorrot.core.book.BookPage.Tone;
 import dev.rushorrot.core.book.BookPage.TurnTo;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.record.BookClaim;
 import dev.rushorrot.core.record.Career;
@@ -140,7 +139,7 @@ class HistoryBookTest {
 
     @Test void aRoundWithoutHighlightsSkipsThatPageAndItsLink() {
         var quiet = new ArrayList<ParticipantRecord>();
-        for (int i = 0; i < 3; i++) quiet.add(record(UUID.randomUUID(), "quiet" + i, null, 0, 0, ParticipantRole.HUMAN_RESPAWNING, null));
+        for (int i = 0; i < 3; i++) quiet.add(record(UUID.randomUUID(), "quiet" + i, null, 0, 0, ParticipantRole.MONSTER_LOBBY, null));
         var failed = new RoundHistory(UUID.randomUUID(), 3, 1, RulesConfig.defaults(),
                 new RoundResult(RoundResult.Kind.FAILED, null, "ALL_HUMANS_DEAD"), 1_000, false, false, 1, Set.of());
         var book = HistoryBookComposer.compose(facts(failed, quiet, false));
@@ -391,7 +390,7 @@ class HistoryBookTest {
         all.add(record(UUID.randomUUID(), "phoenix", null, 0, 2, ParticipantRole.HUMAN_ACTIVE, null));
         all.add(record(UUID.randomUUID(), "quitter", null, 0, 0, ParticipantRole.WITHDRAWN, null));
         all.add(record(UUID.randomUUID(), "monster", null, 0, 0, ParticipantRole.MONSTER_LOBBY, null));
-        for (int i = all.size(); i < size; i++) all.add(record(UUID.randomUUID(), "player" + i, null, 0, 0, ParticipantRole.HUMAN_RESPAWNING, null));
+        for (int i = all.size(); i < size; i++) all.add(record(UUID.randomUUID(), "player" + i, null, 0, 0, ParticipantRole.MONSTER_LOBBY, null));
         return List.copyOf(all.subList(0, size));
     }
 
@@ -402,7 +401,7 @@ class HistoryBookTest {
     }
 
     private static RoundHistory completed(long sequence, boolean trusted, boolean uncertain) {
-        return new RoundHistory(UUID.randomUUID(), sequence, 1, RulesConfig.defaults().withMode(GameMode.NORMAL),
+        return new RoundHistory(UUID.randomUUID(), sequence, 1, RulesConfig.defaults(),
                 new RoundResult(RoundResult.Kind.COMPLETED, trusted ? WINNER : null, "FIRST_DRAGON_HUMAN_FINAL_HIT"),
                 2_232_084_000_000L, uncertain, trusted, 1, Set.of());
     }

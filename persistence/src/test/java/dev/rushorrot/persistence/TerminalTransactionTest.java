@@ -7,7 +7,6 @@ import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatEvent;
 import dev.rushorrot.core.combat.CombatEventCodec;
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import java.nio.file.Path;
@@ -204,8 +203,8 @@ class TerminalTransactionTest {
     }
 
     private RoundSnapshot running() {
-        return new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults().withMode(GameMode.NORMAL), RoundPhase.RUNNING,
-                PauseReason.NONE, 100, 0, Map.of(player, new Participant(player, "Alice", ParticipantRole.HUMAN_RESPAWNING,
+        return new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
+                PauseReason.NONE, 100, 0, Map.of(player, new Participant(player, "Alice", ParticipantRole.MONSTER_LOBBY,
                 true, false, 100, 0, 1, false)), false, false, null);
     }
 

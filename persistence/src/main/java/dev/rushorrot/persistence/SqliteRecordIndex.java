@@ -211,7 +211,7 @@ final class SqliteRecordIndex {
     private record DragonShare(double damage, long lastSequence) {}
 
     private static boolean isDeadHuman(ParticipantRole role) {
-        return role == ParticipantRole.HUMAN_RESPAWNING || role.isMonster();
+        return role.isMonster();
     }
 
     CommitResult progress(ProgressWrite write, SnapshotData stored) throws SQLException {

@@ -134,7 +134,7 @@ public final class RecordPages {
             List<AdminAudit> audits, Function<String, String> actorName, ListState back) {
         var status = Status.of(round);
         var lines = new ArrayList<String>();
-        lines.add(Season.roundLabel(seasons, round.sequence()) + " · " + RecordText.mode(round.rules().mode()) + " · " + status.label);
+        lines.add(Season.roundLabel(seasons, round.sequence()) + " · " + status.label);
         lines.add("结果：" + RecordText.outcome(round.result()));
         if (round.result().kind() == RoundResult.Kind.COMPLETED) {
             String winner = Optional.ofNullable(round.result().winner()).map(id -> name(roster, id)).orElse("无");
