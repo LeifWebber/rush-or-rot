@@ -368,8 +368,7 @@ public final class FullCheckpoint {
         if (!expected.isEmpty()) throw new IOException("保存点不完整");
         var snapshot = SqliteRoundStore.inspectLatest(data.resolve(RoundStoragePaths.DATABASE)).orElseThrow();
         if (!snapshot.roundId().equals(roundId) || snapshot.sequence() != sequence || snapshot.version() != version
-                || snapshot.phase() != RoundPhase.RUNNING || snapshot.result() != null
-                || dev.rushorrot.core.round.RoundEngine.requiresLegacyClosure(snapshot)) throw new IOException("保存点数据库与清单不一致");
+                || snapshot.phase() != RoundPhase.RUNNING || snapshot.result() != null) throw new IOException("保存点数据库与清单不一致");
         for (String name : allowed) {
             Path source = data.resolve(name);
             checked(source, !name.endsWith(".json") && !name.endsWith(".sqlite"));

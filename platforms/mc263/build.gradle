@@ -199,8 +199,6 @@ def gameTestSuites = [
     // The production round lifecycle alone: other GameTests intentionally mutate the shared lobby.
     tenRounds        : [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'ten-rounds'],
     celebration      : [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'celebration-regression'],
-    // The record beat of issue #131 through three real celebrations, on a production lifecycle of its own.
-    celebrationRecord: [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'celebration-record'],
     // The deliberately impossible disk reserve, away from every production-runtime regression.
     storageReserve   : [filter: 'storage_reserve_game_test*', storage: 'storage-reserve'],
     // Recovery mutates the formal runtime deliberately.

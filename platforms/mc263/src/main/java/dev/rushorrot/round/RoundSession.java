@@ -264,9 +264,8 @@ public final class RoundSession implements AutoCloseable {
         // doubt, but TAB must not tell players something went wrong for the rest of the round.
         if (!restoredFullCheckpoint && !startupRecoveryMessage.isEmpty()) problem = startupRecoveryMessage;
         nextRules = loaded.nextRules();
-        if (RoundEngine.requiresLegacyClosure(stored)) problem = "旧投票规则活动轮需在旧构建完成，或经审计结束恢复轮；禁止自动恢复投票或切换个人追猎。";
         endEntrants = loaded.endEntrants();
-        recoveringCountdown = !RoundEngine.requiresLegacyClosure(stored) && !loaded.fresh() && stored.cleanShutdown() && stored.phase() == RoundPhase.COUNTDOWN
+        recoveringCountdown = !loaded.fresh() && stored.cleanShutdown() && stored.phase() == RoundPhase.COUNTDOWN
                 && stored.participants().values().stream().anyMatch(player -> player.ready()
                         && player.role() == dev.rushorrot.core.round.ParticipantRole.LOBBY);
         restoredReady.clear();

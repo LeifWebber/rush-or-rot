@@ -106,7 +106,7 @@ public final class RoundEngine {
         stored.participants().forEach((id, p) -> players.put(id, p.withSession(p.name(), false)));
         boolean uncertain = stored.timingUncertain() || !stored.cleanShutdown();
         // A dirty shutdown is never silently presented as a complete timing interval.
-        RoundPhase phase = stored.cleanShutdown() && !requiresLegacyClosure(stored)
+        RoundPhase phase = stored.cleanShutdown()
                 ? stored.phase() : RoundPhase.RECOVERY_REQUIRED;
         long remaining = stored.remainingPhaseNanos();
         // The winner's celebration lives only in the running process; a restart rotates instead of resuming it.
@@ -138,12 +138,6 @@ public final class RoundEngine {
         return commons.withEndPortals(commons.endPortals().awaitingReturn());
     }
 
-    /** An old active round must finish on the old build or be closed through audited recovery. */
-    public static boolean requiresLegacyClosure(RoundSnapshot stored) {
-        return stored.rules().huntRule() == RulesConfig.HuntRule.LEGACY_VOTE
-                && stored.result() == null && stored.phase() != RoundPhase.ROTATING;
-    }
-
     /** A repaired database proves durable facts, never that native world/profile effects completed. */
     public static RoundEngine restoreForRecovery(RoundSnapshot stored, MonotonicClock clock) {
         return restore(new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(), stored.rules(),
@@ -153,7 +147,7 @@ public final class RoundEngine {
 
     /** Only a complete, verified world + profile + database checkpoint permits crash continuation. */
     public static RoundEngine restoreVerifiedCheckpoint(RoundSnapshot stored, MonotonicClock clock) {
-        if (stored.phase() != RoundPhase.RUNNING || stored.result() != null || requiresLegacyClosure(stored)) {
+        if (stored.phase() != RoundPhase.RUNNING || stored.result() != null) {
             throw new IllegalArgumentException("Only a current active round can resume from a full checkpoint");
         }
         var players = new LinkedHashMap<UUID, Participant>();
@@ -550,7 +544,7 @@ public final class RoundEngine {
         RoundSnapshot before = capture();
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence,
                 ParticipantRole.MONSTER_LOBBY);
-        if (before.rules().huntRule() == RulesConfig.HuntRule.PERSONAL_TARGET && dimension != player.monsterDimension())
+        if (dimension != player.monsterDimension())
             throw new IllegalStateException("个人追猎由系统决定维度。");
         requireNoRevival(before.rules(), player);
         player = unlockCreeper(before, player, role);
@@ -598,8 +592,7 @@ public final class RoundEngine {
 
     public RoundTransition proposePersonalHunt(UUID eventId, dev.rushorrot.core.hunt.PersonalHuntRequest request, int sortie) {
         RoundSnapshot before = capture();
-        if (before.rules().huntRule() != RulesConfig.HuntRule.PERSONAL_TARGET
-                || !request.hunterMatches(before, ParticipantRole.MONSTER_LOBBY, sortie)
+        if (!request.hunterMatches(before, ParticipantRole.MONSTER_LOBBY, sortie)
                 || !request.targetMatches(before) || sortie < request.initialSortie())
             throw new IllegalStateException("追猎目标、生命或发起身份已改变。");
         Participant hunter = before.participants().get(request.hunter());

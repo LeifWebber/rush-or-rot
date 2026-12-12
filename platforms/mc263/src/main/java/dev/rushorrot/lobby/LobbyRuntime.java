@@ -402,7 +402,6 @@ public final class LobbyRuntime {
     }
     private static boolean personalOpen(Binding b, RoundSnapshot r) {
         return r.rules().mode() == dev.rushorrot.core.config.GameMode.HARDCORE
-                && r.rules().huntRule() == RulesConfig.HuntRule.PERSONAL_TARGET
                 && (r.phase() == RoundPhase.RUNNING || r.phase() == RoundPhase.RESCUE)
                 && !b.session.competitionLocked();
     }

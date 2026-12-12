@@ -20,7 +20,7 @@ public final class LateShelter {
 
     /** Only the courtyard's personal hunt lets a monster choose its target, and only hardcore rounds have monsters. */
     public static boolean enabled(RulesConfig rules) {
-        return rules.mode() == GameMode.HARDCORE && rules.huntRule() == RulesConfig.HuntRule.PERSONAL_TARGET;
+        return rules.mode() == GameMode.HARDCORE;
     }
 
     public static long durationNanos(RulesConfig rules) {

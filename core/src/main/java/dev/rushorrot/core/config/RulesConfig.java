@@ -42,7 +42,7 @@ public record RulesConfig(
     private static final int MAX_CONFIG_LENGTH = 131_072;
 
     public RulesConfig {
-        if (schemaVersion < 1 || schemaVersion > CURRENT_SCHEMA_VERSION) {
+        if (schemaVersion != CURRENT_SCHEMA_VERSION) {
             throw new IllegalArgumentException("不支持的规则配置版本: " + schemaVersion);
         }
         Objects.requireNonNull(mode, "mode");
@@ -519,22 +519,9 @@ public record RulesConfig(
         return null;
     }
 
-    /** Schema 1 is the byte-for-byte historical voting rule; schema 2 is personal direct hunt. */
-    public enum HuntRule { LEGACY_VOTE, PERSONAL_TARGET }
-
-    public HuntRule huntRule() {
-        return schemaVersion == 1 ? HuntRule.LEGACY_VOTE : HuntRule.PERSONAL_TARGET;
-    }
-
     /** Only for pending/new rounds. Never apply this to an existing round snapshot. */
     public RulesConfig forNewRound() {
-        return withHuntRule(HuntRule.PERSONAL_TARGET).withEconomyDefaults();
-    }
-
-    public RulesConfig withHuntRule(HuntRule rule) {
-        return new RulesConfig(Objects.requireNonNull(rule) == HuntRule.LEGACY_VOTE ? 1 : 2,
-                mode, minecraftVersion, difficulty, generationRule, combatValues,
-                startCountdownMillis, successCelebrationMillis, failureDisplayMillis);
+        return withEconomyDefaults();
     }
 
     public RulesConfig withDifficulty(Difficulty nextDifficulty) {

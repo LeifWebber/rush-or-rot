@@ -32,23 +32,27 @@ class RulesConfigTest {
         assertNull(rules.combatValues().get("skeleton.burstIntervalMillis"), "The triple volley is retired");
     }
 
-    @Test void retiredSummonRuleKeysStillDecodeAndRoundTripFromHistoricalSnapshots() throws IOException {
-        try (var input = getClass().getResourceAsStream("/legacy-vote-rules.properties")) {
-            assertNotNull(input);
-            var legacy = RulesConfig.decode(new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
-            assertEquals(2, legacy.combatValues().get("zombie.summonCount"));
-            assertEquals(90_000, legacy.combatValues().get("zombie.summonCooldownMillis"));
-            assertEquals(2, legacy.combatValues().get("zombie.summonMinDistance"));
-            assertEquals(4, legacy.combatValues().get("zombie.summonMaxDistance"));
-            // The triple volley's keys are retired too: still read from a saved round, dropped from pending rules.
-            assertEquals(3, legacy.combatValues().get("skeleton.burstCount"));
-            assertEquals(600, legacy.combatValues().get("skeleton.burstIntervalMillis"));
-            var pending = legacy.forNewRound();
-            assertNull(pending.combatValues().get("skeleton.burstCount"));
-            assertNull(pending.combatValues().get("skeleton.burstIntervalMillis"));
-            assertEquals(legacy, RulesConfig.decode(legacy.encode()));
-            assertEquals(legacy.fingerprint(), RulesConfig.decode(legacy.encode()).fingerprint());
-        }
+    @Test void retiredSummonRuleKeysStillDecodeAndRoundTripFromSavedRounds() {
+        var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
+        values.put("zombie.summonCount", 2.0);
+        values.put("zombie.summonCooldownMillis", 90_000.0);
+        values.put("zombie.summonMinDistance", 2.0);
+        values.put("zombie.summonMaxDistance", 4.0);
+        values.put("skeleton.burstCount", 3.0);
+        values.put("skeleton.burstIntervalMillis", 600.0);
+        var saved = withCombat(values);
+        assertEquals(2, saved.combatValues().get("zombie.summonCount"));
+        assertEquals(90_000, saved.combatValues().get("zombie.summonCooldownMillis"));
+        assertEquals(2, saved.combatValues().get("zombie.summonMinDistance"));
+        assertEquals(4, saved.combatValues().get("zombie.summonMaxDistance"));
+        // The triple volley's keys are retired too: still read from a saved round, dropped from pending rules.
+        assertEquals(3, saved.combatValues().get("skeleton.burstCount"));
+        assertEquals(600, saved.combatValues().get("skeleton.burstIntervalMillis"));
+        var pending = saved.forNewRound();
+        assertNull(pending.combatValues().get("skeleton.burstCount"));
+        assertNull(pending.combatValues().get("skeleton.burstIntervalMillis"));
+        assertEquals(saved, RulesConfig.decode(saved.encode()));
+        assertEquals(saved.fingerprint(), RulesConfig.decode(saved.encode()).fingerprint());
     }
 
     @Test void roundsRetainIndependentImmutableSnapshotsWhenPendingConfigChanges() {
@@ -103,7 +107,7 @@ class RulesConfigTest {
         RulesConfig[] alternatives = {
                 defaults.withMode(GameMode.NORMAL),
                 rules("26.2", "normal", defaults.combatValues(), 30_000, 600_000, 30_000),
-                new RulesConfig(1, GameMode.HARDCORE, "26.3", Difficulty.NORMAL, "normal", defaults.combatValues(), 30_000, 600_000, 30_000),
+                defaults.withDifficulty(Difficulty.NORMAL),
                 rules("26.3", "custom", defaults.combatValues(), 30_000, 600_000, 30_000),
                 withCombat(combat),
                 rules("26.3", "normal", defaults.combatValues(), 31_000, 600_000, 30_000),
@@ -121,6 +125,10 @@ class RulesConfigTest {
             assertDoesNotThrow(() -> rules(version, "normal", Map.of("health", 20.0), 30_000, 600_000, 30_000));
         }
         assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(RulesConfig.defaults().encode().replace("schemaVersion=2", "schemaVersion=3")));
+        // The retired voting rule (schema 1) is no longer readable.
+        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(RulesConfig.defaults().encode().replace("schemaVersion=2", "schemaVersion=1")));
+        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(1, GameMode.HARDCORE, "26.3", RulesConfig.defaults().difficulty(),
+                "normal", RulesConfig.defaults().combatValues(), 30_000, 600_000, 30_000));
     }
 
     @Test void invalidCombatAndTimersAreRejectedBeforeApplication() {
@@ -261,7 +269,7 @@ class RulesConfigTest {
 
     private static RulesConfig rules(String version, String generation, Map<String, Double> combat,
             long countdown, long celebration, long failure) {
-        return new RulesConfig(1, GameMode.HARDCORE, version, Difficulty.HARD, generation, combat,
+        return new RulesConfig(RulesConfig.CURRENT_SCHEMA_VERSION, GameMode.HARDCORE, version, Difficulty.HARD, generation, combat,
                 countdown, celebration, failure);
     }
 }

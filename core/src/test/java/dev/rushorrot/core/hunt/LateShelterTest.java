@@ -36,9 +36,8 @@ class LateShelterTest {
         assertFalse(LateShelter.sheltered(hardcore, null));
     }
 
-    @Test void onlyHardcorePersonalHuntsHaveIt() {
+    @Test void onlyHardcoreHasIt() {
         assertFalse(LateShelter.sheltered(RulesConfig.defaults().withMode(GameMode.NORMAL), human(1, 1, 0)));
-        assertFalse(LateShelter.sheltered(hardcore.withHuntRule(RulesConfig.HuntRule.LEGACY_VOTE), human(1, 1, 0)));
     }
 
     @Test void theDurationIsARuleAndOlderRulesWithoutTheKeyKeepTheDefault() {
