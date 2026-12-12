@@ -56,7 +56,7 @@ public final class MonsterNativeWeapons {
             if (state.model == model && state.hand == hand && holding(state) && player.isUsingItem()) return true;
             stop(state);
         }
-        if (trident && now(player) < state.nextTridentTick) return false;
+        if (trident && tridentResting(player)) return false;
         state.model = model;
         state.weapon = weapon;
         state.hand = hand;
@@ -74,15 +74,14 @@ public final class MonsterNativeWeapons {
         State state = STATES.get(player.getUUID());
         if (state == null || state.player != player || state.model == null) return;
         Mob model = state.model;
+        ItemStack weapon = state.held.copy();
         boolean throwTrident = usableModel(player) == model && model instanceof Drowned
                 && holding(state) && state.weapon.is(Items.TRIDENT) && now(player) - state.started >= 10
-                && now(player) >= state.nextTridentTick;
-        ItemStack weapon = state.held.copy();
+                && !tridentResting(player);
         stop(state);
         if (!throwTrident) return;
-        state.nextTridentTick = now(player) + TRIDENT_INTERVAL_TICKS;
-        // The native drowned's throw interval, shown on the hotbar as the vanilla cooldown sweep.
-        player.getCooldowns().addCooldown(weapon, TRIDENT_INTERVAL_TICKS);
+        // The native drowned's throw interval: the vanilla item cooldown is both the hotbar sweep and the only record.
+        player.getCooldowns().addCooldown(tridentGroup(player), TRIDENT_INTERVAL_TICKS);
         sync(player, model);
         var projectileWeapon = copyForProjectile(weapon);
         var trident = new ThrownTrident(player.level(), model, projectileWeapon);
@@ -215,9 +214,30 @@ public final class MonsterNativeWeapons {
         return null;
     }
 
+    /**
+     * Drops the held use. A sortie that goes on keeps its trident's cooldown: it is the throw interval itself, and
+     * clearing it would hand out a free throw.
+     */
     public static void clear(ServerPlayer player) {
         State state = STATES.remove(player.getUUID());
         if (state != null) stop(state);
+    }
+
+    /**
+     * The body is left: the rest after its last throw goes, which the vanilla cooldown keeps by item kind and would
+     * otherwise follow the player back to a human's trident.
+     */
+    static void leave(ServerPlayer player) {
+        player.getCooldowns().removeCooldown(tridentGroup(player));
+    }
+
+    /** One group for every trident a drowned throws, whatever cooldown group a stack names for itself. */
+    private static net.minecraft.resources.Identifier tridentGroup(ServerPlayer player) {
+        return player.getCooldowns().getCooldownGroup(new ItemStack(Items.TRIDENT));
+    }
+
+    private static boolean tridentResting(ServerPlayer player) {
+        return player.getCooldowns().isOnCooldown(new ItemStack(Items.TRIDENT));
     }
 
     static ItemStack copyForProjectile(ItemStack weapon) {
@@ -275,7 +295,7 @@ public final class MonsterNativeWeapons {
         ItemStack held = ItemStack.EMPTY;
         InteractionHand hand = InteractionHand.MAIN_HAND;
         int slot;
-        long started, nextJabTick, nextTridentTick, lastTick = Long.MIN_VALUE;
+        long started, nextJabTick, lastTick = Long.MIN_VALUE;
         State(ServerPlayer player) { this.player = player; }
     }
 }

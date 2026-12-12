@@ -539,9 +539,14 @@ public final class MonsterRoles {
         restoreOriginal(player, role);
         dropEndlessEffects(player);
         if (dead) player.setHealth(0);
-        MonsterDisguise.clear(player); MonsterBow.leave(player);
+        MonsterDisguise.clear(player); leaveWeapons(player);
         player.level().getServer().getPlayerList().sendAllPlayerInfo(player);
         MonsterAiIdentity.changed(player);
+    }
+
+    /** The body is left: every native weapon takes back its own cooldown and presentation. Register new ones here. */
+    private static void leaveWeapons(ServerPlayer player) {
+        MonsterBow.leave(player); MonsterNativeWeapons.leave(player);
     }
 
     /** Leave the monster form without settling items: the body is carried into the lobby or replaced natively. */
@@ -555,7 +560,7 @@ public final class MonsterRoles {
         restoreOriginal(player, role);
         dropEndlessEffects(player);
         if (dead) player.setHealth(0);
-        MonsterDisguise.clear(player); MonsterBow.leave(player);
+        MonsterDisguise.clear(player); leaveWeapons(player);
         player.level().getServer().getPlayerList().sendAllPlayerInfo(player);
         MonsterAiIdentity.changed(player);
     }
