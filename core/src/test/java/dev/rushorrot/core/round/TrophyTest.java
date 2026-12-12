@@ -534,42 +534,45 @@ class TrophyTest {
         var id = new UUID(5, 1);
         var head = new Trophy(id, ALICE, "A", 2, "end", 7, "e", "s");
         byte[] one = RoundSnapshotCodec.encode(snapshot(RULES, human(ALICE), holding(camp(MONSTER, 0), head)));
-        // From the end: the carried count, the carried life, then the head's skin index and what precedes it.
-        int indexAt = one.length - 4 - 4 - 4;
+        // From the end: Alice's flag that she owns none, the monster's carried count and carried life, then its head's
+        // skin index and what precedes it, back to the monster's flag (the monster's id sorts first) and the skins.
+        int aliceAt = one.length - 1;
+        int carriedAt = aliceAt - 4;
+        int indexAt = carriedAt - 4 - 4;
         int timeAt = indexAt - (4 + 1) - 8;
         int dimensionAt = timeAt - "end".length();
         int starsAt = dimensionAt - 4 - 4;
         int heldAt = starsAt - (4 + 1) - 16 - 16 - 4;
-        int ownerAt = heldAt - 16;
-        int ownersAt = ownerAt - 4;
-        int skinsAt = ownersAt - (4 + 1) - 4;
+        int ownerAt = heldAt - 1;
+        int skinsAt = ownerAt - (4 + 1) - 4;
         for (int value : new int[] {-1, 1}) corruptInt(one, indexAt, 0, value);
         for (int value : new int[] {-1, 6}) corruptInt(one, starsAt, 2, value);
         for (int value : new int[] {-1, 0, 2, Trophies.MAX_IN_ROUND + 1}) corruptInt(one, heldAt, 1, value);
-        for (int value : new int[] {-1, 0, 2, 3}) corruptInt(one, ownersAt, 1, value);
         for (int value : new int[] {-1, 0, 2, Trophies.MAX_IN_ROUND + 1}) corruptInt(one, skinsAt, 1, value);
-        for (int value : new int[] {-1, 1}) corruptInt(one, one.length - 4, 0, value);
-        corruptInt(one, one.length - 8, 0, -1);
+        for (int value : new int[] {-1, 1}) corruptInt(one, carriedAt, 0, value);
+        corruptInt(one, carriedAt - 4, 0, -1);
         corruptInt(one, skinsAt + 4, 1, Trophy.MAX_TEXT_BYTES + 1);
+        // Owners are flagged in participant order: an owner flagged as none, or one who owns none flagged as one.
+        assertEquals(1, one[ownerAt]);
+        assertEquals(0, one[aliceAt]);
+        byte[] unowned = one.clone();
+        unowned[ownerAt] = 0;
+        corrupt(unowned);
+        byte[] owning = one.clone();
+        owning[aliceAt] = 1;
+        corrupt(owning);
+        // Flagged as an owner, with no head held or carried.
+        byte[] none = java.util.Arrays.copyOf(one, one.length + 4 + 4 + 4);
+        none[none.length - 13] = 1;
+        corrupt(none);
         byte[] time = one.clone();
         java.nio.ByteBuffer.wrap(time).putLong(timeAt, -1);
         corrupt(time);
         byte[] dimension = one.clone();
         dimension[dimensionAt] = 'x';
         corrupt(dimension);
-        byte[] unknown = one.clone();
-        java.nio.ByteBuffer.wrap(unknown).putLong(ownerAt, 99);
-        corrupt(unknown);
         corrupt(java.util.Arrays.copyOf(one, one.length + 1));
         corrupt(java.util.Arrays.copyOf(one, one.length - 1));
-
-        // Two owners of the same size: the second entry renamed to the first.
-        byte[] two = RoundSnapshotCodec.encode(snapshot(RULES, holding(camp(MONSTER, 0), head),
-                holding(camp(RIVAL, 0), new Trophy(new UUID(5, 2), ALICE, "A", 2, "end", 7, "e", "s"))));
-        int secondAt = two.length - (one.length - ownerAt);
-        assertEquals(RIVAL.getLeastSignificantBits(), java.nio.ByteBuffer.wrap(two).getLong(secondAt + 8));
-        java.nio.ByteBuffer.wrap(two).putLong(secondAt + 8, MONSTER.getLeastSignificantBits());
-        corrupt(two);
 
         // The same head twice in the round, and more heads than a round may hold.
         corrupt(RoundSnapshotCodec.encode(snapshot(RULES, holding(camp(MONSTER, 0), head),

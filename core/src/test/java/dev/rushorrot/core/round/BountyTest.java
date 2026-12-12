@@ -208,11 +208,12 @@ class BountyTest {
                 Map.of(strong, human(strong, true, threat)), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        // The human kill score sits just before the empty bounty lock, stronghold and banked spending counts, the empty End portals and the heads' two; a life listed there scored something.
-        int pointsAt = bytes.length - 4 - 4 - 4 - 4 - RoundSnapshotCodecTest.STRONGHOLDS - RoundSnapshotCodecTest.BANKED_SPENDING
-                - RoundSnapshotCodecTest.END_PORTALS;
+        // The human's only record ends with its threat: the human kill score, the locked stars, then the milestones.
+        int milestones = 4 + threat.milestones().stream().mapToInt(id -> 4 + id.length()).sum();
+        int pointsAt = bytes.length - RoundSnapshotCodecTest.roundTail(snapshot) - RoundSnapshotCodecTest.AFTER_THREAT
+                - milestones - 4 - 4;
         assertEquals(4, java.nio.ByteBuffer.wrap(bytes).getInt(pointsAt));
-        java.nio.ByteBuffer.wrap(bytes).putInt(pointsAt, 0);
+        java.nio.ByteBuffer.wrap(bytes).putInt(pointsAt, -1);
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(bytes));
     }
 
@@ -222,11 +223,10 @@ class BountyTest {
                 Map.of(strong, human(strong, true, locked)), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        // The bounty lock sits just before the empty stronghold and banked spending counts, the empty End portals and the heads' two: a count, an id, then the stars.
-        int starsAt = bytes.length - 4 - 4 - 4 - RoundSnapshotCodecTest.STRONGHOLDS - RoundSnapshotCodecTest.BANKED_SPENDING
-                - RoundSnapshotCodecTest.END_PORTALS;
+        // The human's only record ends with its threat: the locked stars, then an empty milestone count.
+        int starsAt = bytes.length - RoundSnapshotCodecTest.roundTail(snapshot) - RoundSnapshotCodecTest.AFTER_THREAT - 4 - 4;
         assertEquals(4, java.nio.ByteBuffer.wrap(bytes).getInt(starsAt));
-        for (int stars : new int[] {0, 6}) {
+        for (int stars : new int[] {-1, 6}) {
             byte[] corrupt = bytes.clone();
             java.nio.ByteBuffer.wrap(corrupt).putInt(starsAt, stars);
             assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt), String.valueOf(stars));

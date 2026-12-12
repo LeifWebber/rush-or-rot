@@ -75,10 +75,8 @@ class JoinOrderTest {
         assertEquals(current, RoundSnapshotCodec.decode(bytes));
         assertEquals(List.of(D, A, C), RoundSnapshotCodec.decode(bytes).joinOrder());
 
-        // The order sits just before the empty skin and monster kill counts, the empty human kill, bounty lock, stronghold and banked spending ones, the empty End portals and the heads' two: a count, then the ids.
-        int countAt = bytes.length - 8 - RoundSnapshotCodecTest.END_PORTALS - RoundSnapshotCodecTest.BANKED_SPENDING - RoundSnapshotCodecTest.STRONGHOLDS
-                - RoundSnapshotCodecTest.BOUNTY_LOCKS - RoundSnapshotCodecTest.HUMAN_KILLS
-                - RoundSnapshotCodecTest.HONOURS - (4 + 3 * 16);
+        // The order sits just before the empty End portals and the heads nobody owns: a count, then the ids.
+        int countAt = bytes.length - RoundSnapshotCodecTest.headsTail(current) - RoundSnapshotCodecTest.END_PORTALS - (4 + 3 * 16);
         assertEquals(3, ByteBuffer.wrap(bytes).getInt(countAt));
         for (int count : new int[] {-1, 4}) {
             byte[] corrupt = bytes.clone();

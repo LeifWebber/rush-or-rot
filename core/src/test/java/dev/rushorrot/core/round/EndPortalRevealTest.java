@@ -348,9 +348,9 @@ class EndPortalRevealTest {
                 players, false, false, null, new RoundCommons(Map.of(), 0, portals), false, List.of());
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        // The section before the heads' two empty counts: occupancy, no occupant, nobody awaited, a count, then one
-        // portal with one entrant.
-        int sectionAt = bytes.length - 8 - (1 + 8 + 4 + 4 + 4 + (4 * 3 + 1 + 8 + 4 + 16));
+        // The section before the heads nobody owns: occupancy, no occupant, nobody awaited, a count, then one portal
+        // with one entrant.
+        int sectionAt = bytes.length - RoundSnapshotCodecTest.headsTail(snapshot) - (1 + 8 + 4 + 4 + 4 + (4 * 3 + 1 + 8 + 4 + 16));
         int countAt = sectionAt + 1 + 8 + 4 + 4;
         assertEquals(1, java.nio.ByteBuffer.wrap(bytes).getInt(countAt));
         int entrantAt = countAt + 4 + 4 * 3 + 1 + 8 + 4;
