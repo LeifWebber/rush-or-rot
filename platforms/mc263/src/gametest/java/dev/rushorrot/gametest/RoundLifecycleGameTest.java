@@ -28,9 +28,9 @@ public final class RoundLifecycleGameTest {
         test.assertValueEqual(dispatch(server.createCommandSourceStack(), "ror status"), 1,
                 "Read-only status dispatches on a real server");
         if (!RushOrRotProperties.competitionEnabled()) {
-            test.assertTrue(RoundRuntime.sessionState(server).isEmpty(), "Default runtime is disabled");
+            test.assertTrue(RoundRuntime.sessionState(server).isEmpty(), "A switched-off runtime has no session");
             test.assertTrue(RoundRuntime.snapshot(server).isEmpty(), "Disabled runtime has no competition round");
-            test.assertTrue(RoundRuntime.status(server).contains("默认关闭"), "Disabled status is explicit");
+            test.assertTrue(RoundRuntime.status(server).contains("已被服务端启动参数"), "Disabled status is explicit");
             test.succeed();
             return;
         }

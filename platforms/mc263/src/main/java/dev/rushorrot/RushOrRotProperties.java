@@ -10,7 +10,8 @@ public final class RushOrRotProperties {
     /** showDistance, hideDistance, darken and darkenDistance; read once per server start. */
     public static final String HUNT_BOSS_BAR_PREFIX = "ror.hunt.bossBar.";
 
-    public static boolean competitionEnabled() { return Boolean.getBoolean(COMPETITION_ENABLED); }
+    /** The competition runtime (lobby, rounds, profiles); on unless started with {@code -Dror.competition.enabled=false}. */
+    public static boolean competitionEnabled() { return Boolean.parseBoolean(System.getProperty(COMPETITION_ENABLED, "true")); }
     /** Vanilla's own autosave period; each point still costs one native save on the server thread. */
     public static final long DEFAULT_FULL_CHECKPOINT_INTERVAL_SECONDS = 300L;
     public static long fullCheckpointIntervalSeconds() { return Long.getLong(STORAGE_FULL_CHECKPOINT_INTERVAL_SECONDS, DEFAULT_FULL_CHECKPOINT_INTERVAL_SECONDS); }

@@ -42,6 +42,8 @@ dependencies {
 test {
     useJUnitPlatform()
     jvmArgs '--enable-native-access=ALL-UNNAMED'
+    // The competition runtime is on by default; unit tests run without a server and keep it off.
+    systemProperty 'ror.competition.enabled', 'false'
 }
 
 sourceSets {
@@ -282,6 +284,8 @@ def gameTestSuites = [
 def baselineStorage = 'baseline-check'
 def gameTestFilterArg = '-Dfabric-api.gametest.filter=rush_or_rot_gametest:'
 def competitionVmArgs = ['-Dror.competition.enabled=true', '--enable-native-access=ALL-UNNAMED']
+// The baseline and every plain fixture run without the competition runtime, which is on unless switched off.
+def competitionOffVmArg = '-Dror.competition.enabled=false'
 def suiteSwitch = { String name -> "ror${name.capitalize()}".toString() }
 // A suite's own JVM arguments, apart from the competition runtime's and the test filter.
 def suiteVmArgs = { String name, String fault ->
@@ -305,11 +309,15 @@ def selectedSuite = requestedSuites.find()
 if (selectedSuite != null && competitionRequested && !gameTestSuites[selectedSuite].competition)
     throw new GradleException("-P${suiteSwitch(selectedSuite)} runs without -ProrCompetition=true")
 
-// Explicit opt-in for the server-only competition runtime; never enables a graphical test client.
+// The competition runtime is on by default in production, so every development and test launch states its own choice:
+// -ProrCompetition=true (or a suite that needs it) turns it on, anything else turns it off explicitly. Never enables a
+// graphical test client: the mod is server-only, so the client runs never load it and need no switch.
 ['server', 'debugServer', 'gameTest'].each { name ->
     loom.runs.named(name) {
         if (competitionRequested || (name == 'gameTest' && selectedSuite != null && gameTestSuites[selectedSuite].competition)) {
             competitionVmArgs.each { vmArg it }
+        } else {
+            vmArg competitionOffVmArg
         }
     }
 }

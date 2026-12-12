@@ -1128,5 +1128,5 @@ public final class RoundRuntime {
     }
 
     private static final String DISABLED_STATUS =
-            "比赛模式默认关闭；服务端启动参数 -Dror.competition.enabled=true 可启用独立世界／档案。";
+            "比赛模式已被服务端启动参数 -Dror.competition.enabled=false 关闭；去掉该参数即可启用独立世界／档案。";
 }

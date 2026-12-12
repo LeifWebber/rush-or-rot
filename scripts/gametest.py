@@ -178,8 +178,17 @@ def everything(spec):
     return words
 
 
+def property_name(argument):
+    """The name of a -Dname=value argument; None for any other."""
+    return argument[2:].partition('=')[0] if argument.startswith('-D') else None
+
+
 def command(spec, target, extra=()):
-    return [spec['java'], *spec['jvmArgs'], *extra, *target.jvm_args, REPORT_ARG + REPORT, '-cp', os.pathsep.join(spec['classpath']),
+    """The shared launch, then the target's own arguments; a system property the target sets again replaces the shared one
+    (the shared launch switches the competition runtime off, a suite that needs it switches it on)."""
+    own = {property_name(argument) for argument in (*extra, *target.jvm_args)} - {None}
+    shared = [argument for argument in spec['jvmArgs'] if property_name(argument) not in own]
+    return [spec['java'], *shared, *extra, *target.jvm_args, REPORT_ARG + REPORT, '-cp', os.pathsep.join(spec['classpath']),
             spec['mainClass'], *spec['programArgs']]
 
 
