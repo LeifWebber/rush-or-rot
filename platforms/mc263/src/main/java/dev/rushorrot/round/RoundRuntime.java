@@ -288,6 +288,8 @@ public final class RoundRuntime {
                 // A workshop fault must not stop the round; the profile service still ends invalid builders itself.
                 try { dev.rushorrot.lobby.workshop.Workshop.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Workshop update failed", error); }
+                try { dev.rushorrot.lobby.CampTool.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("Camp tools update failed", error); }
                 // Before recovery may end the tick: honours are taken back from every body that left camp, paused or not.
                 try { dev.rushorrot.lobby.CampHonours.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Camp honours update failed", error); }

@@ -10,7 +10,6 @@ import dev.rushorrot.core.lobby.plan.Landing;
 import dev.rushorrot.core.round.RoundPhase;
 import dev.rushorrot.lobby.pack.LobbyAdmin;
 import dev.rushorrot.lobby.workshop.Toolkit;
-import dev.rushorrot.lobby.workshop.WorkshopTable;
 import dev.rushorrot.player.PlayerProfiles;
 import dev.rushorrot.world.LobbyDimension;
 import dev.rushorrot.world.LobbyWorld;
@@ -164,7 +163,7 @@ final class WorkshopRotationSteps {
         var inventory = player.getInventory();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
             var stack = inventory.getItem(i);
-            test.assertTrue(stack.isEmpty() || WorkshopTable.is(stack) || WrittenBookPort.isHistoryBook(stack),
+            test.assertTrue(stack.isEmpty() || dev.rushorrot.lobby.CampTool.any(stack) || WrittenBookPort.isHistoryBook(stack),
                     what + ": slot " + i + " holds only what the camp hands out: " + stack);
         }
         test.assertTrue(player.getEnderChestInventory().isEmpty(), what + ": a new round's ender chest");

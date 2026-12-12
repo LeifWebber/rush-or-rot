@@ -1,7 +1,7 @@
 package dev.rushorrot.player.mixin;
 
 import dev.rushorrot.lobby.workshop.Toolkit;
-import dev.rushorrot.lobby.workshop.WorkshopTable;
+import dev.rushorrot.lobby.CampTool;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * Builders' tool clicks (design 4.4): the toolbox opens its chest instead of being placed, the binding wand opens its
  * menus, and a marker armor stand is edited instead of dressed. Only builders inside their draft are affected, besides
- * the camp's workshop table, which opens the workshop chest instead of being placed; the
+ * the camp's tools ({@link CampTool}), which open their menus instead of being placed; the
  * replay on the server thread is where the decision is made, ahead of every other guard.
  */
 @Mixin(value = ServerGamePacketListenerImpl.class, priority = 900)
@@ -26,7 +26,7 @@ public abstract class WorkshopToolMixin {
     @Inject(method = "handleUseItem", at = @At("HEAD"), cancellable = true)
     private void ror$toolboxInAir(ServerboundUseItemPacket packet, CallbackInfo ci) {
         if (player.level().getServer().isSameThread()
-                && (Toolkit.useItem(player, packet.hand()) || WorkshopTable.useItem(player, packet.hand()))) {
+                && (Toolkit.useItem(player, packet.hand()) || CampTool.useItem(player, packet.hand()))) {
             player.inventoryMenu.sendAllDataToRemote();
             ci.cancel();
         }
@@ -35,7 +35,7 @@ public abstract class WorkshopToolMixin {
     @Inject(method = "handleUseItemOn", at = @At("HEAD"), cancellable = true)
     private void ror$toolOnBlock(ServerboundUseItemOnPacket packet, CallbackInfo ci) {
         if (player.level().getServer().isSameThread()
-                && (Toolkit.useItemOn(player, packet) || WorkshopTable.useItemOn(player, packet))) ci.cancel();
+                && (Toolkit.useItemOn(player, packet) || CampTool.useItemOn(player, packet))) ci.cancel();
     }
 
     @Inject(method = "handleInteract", at = @At("HEAD"), cancellable = true)
