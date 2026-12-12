@@ -354,7 +354,10 @@ public final class TenRoundGameTest {
                         fight.init(end, end.getSeed(), BlockPos.ZERO); fight.skipArenaLoadedCheck(); end.setDragonFight(fight);
                         end.getChunkSource().addTicketWithRadius(net.minecraft.server.level.TicketType.PORTAL, new ChunkPos(0, 0), 3);
                     })
-                    .thenWaitUntil(() -> await(fight.dragonUUID() != null && worlds.level(Level.END).getEntity(fight.dragonUUID()) instanceof EnderDragon, "Native first dragon"))
+                    // The kit above earns advancements, and a running round commits their bounty: finish only once that
+                    // write has landed, or a pending transition would carry the old snapshot over markTimingUncertain.
+                    .thenWaitUntil(() -> await(fight.dragonUUID() != null && worlds.level(Level.END).getEntity(fight.dragonUUID()) instanceof EnderDragon
+                            && !session.mutationPending(), "Native first dragon"))
                     .thenExecute(() -> {
                         var dragon = (EnderDragon) worlds.level(Level.END).getEntity(fight.dragonUUID());
                         dragon.snapTo(.5, 68, .5, 0, 0); dragon.setNoAi(true);
@@ -420,7 +423,7 @@ public final class TenRoundGameTest {
         }
 
         void round(GameTestSequence sequence, int number) {
-            if (number == 5) login(sequence, offline);
+            if (number == 2 || number == 5) login(sequence, offline);
             sequence.thenWaitUntil(() -> await(round().sequence() == number && round().phase() == RoundPhase.WAITING
                             && !session.mutationPending() && profiles.isReady(first.profile.id(), round()), "Round " + number + " WAITING"))
                     .thenExecute(() -> {
@@ -437,7 +440,7 @@ public final class TenRoundGameTest {
                         }
                         test.assertTrue(releasedKeys.stream().allMatch(key -> server.getLevel(key) == null), "Previously closed worlds do not return to the server registry");
                         fresh(first);
-                        if (number == 5) fresh(offline);
+                        if (number == 2 || number == 5) fresh(offline);
                         if (number == 1) consoleWorldCommandsTargetRound(levels[0]);
                     });
             if (number > 1) {
@@ -472,6 +475,30 @@ public final class TenRoundGameTest {
                         test.assertTrue(first.player.level() == levels[1], "Native transition stays within this round's nether");
                         move(first, levels[0], Vec3.atBottomCenterOf(worlds.spawn()));
                     });
+            if (number == 2) {
+                // The second human drops in and dies while the first races on: it becomes a camp monster, and the round
+                // goes on. Killed in the nether, away from the racer, so the released revival totem stays where it fell.
+                sequence.thenExecute(() -> SpatialInputFixtures.enterAssembly(offline.player))
+                        .thenWaitUntil(() -> await(!session.mutationPending() && !PlayerProfiles.isLocked(offline.player), "Drop-in human profile admission"))
+                        .thenExecute(() -> {
+                            move(offline, levels[1], new Vec3(40.5, 128, 40.5));
+                            test.assertTrue(offline.player.hurtServer(offline.player.level(),
+                                    offline.player.damageSources().genericKill(), Float.MAX_VALUE), "Native lethal damage is applied");
+                        })
+                        .thenWaitUntil(() -> {
+                            offline.client.acknowledge();
+                            var current = server.getPlayerList().getPlayer(offline.profile.id());
+                            await(!session.mutationPending() && round().participants().get(offline.profile.id()).role() == ParticipantRole.MONSTER_LOBBY
+                                    && current != null && current.isAlive() && current.level() == LobbyWorld.open(server).holdingLevel()
+                                    && profiles.isReady(offline.profile.id(), round()), "A death that leaves a racer behind sends the dead human to camp");
+                        })
+                        .thenExecute(() -> {
+                            test.assertValueEqual(round().phase(), RoundPhase.RUNNING, "The surviving human keeps the round running");
+                            offline.player = server.getPlayerList().getPlayer(offline.profile.id());
+                            offline.client.acknowledge();
+                            disconnect(offline);
+                        }).thenWaitUntil(() -> await(!session.mutationPending() && !round().participants().get(offline.profile.id()).online(), "The camp monster leaves"));
+            }
             if (number == 1 || number == 5) {
                 sequence.thenExecute(() -> SpatialInputFixtures.enterAssembly(offline.player))
                         .thenWaitUntil(() -> await(!session.mutationPending() && !PlayerProfiles.isLocked(offline.player), "Drop-in human profile admission"))
@@ -498,20 +525,10 @@ public final class TenRoundGameTest {
                             test.assertValueEqual(first.player.getEnderChestInventory().getItem(0).getCount(), 3, "Same-round ender inventory is preserved");
                         });
             }
-            if (number == 2) {
-                // TODO(S3b): 原流程第 2 轮是普通模式：first 原版阵亡后持久化为 HUMAN_RESPAWNING，发原版重生包后
-                // 替身等到持久化的第 2 条命才解锁，然后继续拿龙通关。极限挑战里单人阵亡即全灭，这段需按极限流程重写；现在只改成能编译。
-                sequence.thenExecute(() -> test.assertTrue(first.player.hurtServer(first.player.level(),
-                                first.player.damageSources().genericKill(), Float.MAX_VALUE), "Native ordinary death damage is applied"))
-                        .thenWaitUntil(() -> await(!session.mutationPending() && round().participants().get(first.profile.id()).role() == ParticipantRole.MONSTER_LOBBY, "Native death commits ordinary respawn role"))
-                        .thenExecute(() -> {
-                            first.player.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
-                            first.player = first.player.connection.player;
-                            first.client.acknowledge();
-                        }).thenWaitUntil(() -> await(!session.mutationPending() && round().participants().get(first.profile.id()).lifeSequence() == 2
-                                && !PlayerProfiles.isLocked(first.player), "Native replacement waits for its durable next life"));
-            }
-            sequence.thenExecute(() -> {
+            // The advancements just awarded commit a bounty change; while it is pending the round's view stands still,
+            // and the End entry below would be recorded at the challenge time before advance().
+            sequence.thenIdle(2).thenWaitUntil(() -> await(!session.mutationPending(), "Admission effects committed before the End"))
+                    .thenExecute(() -> {
                 advance(number);
                 move(first, levels[2], new Vec3(.5, 128, .5));
                 fight = new EnderDragonFight(false, false, false, Optional.empty(), 0, Optional.empty(),
@@ -538,11 +555,15 @@ public final class TenRoundGameTest {
                         test.assertValueEqual(round().challengeMillis(), number * 1000L, "Only this round's active interval is scored");
                         frozenTime = round().challengeNanos();
                         checked = session.participants(round().roundId(), 20, 0).thenAccept(roster -> {
-                            test.assertValueEqual(roster.size(), number == 1 || number == 5 ? 2 : 1, "Offline players are not fabricated in absent rounds");
+                            test.assertValueEqual(roster.size(), number == 1 || number == 2 || number == 5 ? 2 : 1, "Offline players are not fabricated in absent rounds");
                             var a = roster.stream().filter(value -> value.playerId().equals(first.profile.id())).findFirst().orElseThrow();
                             test.assertTrue(a.advancementCount() >= 1 && a.firstEndNanos() == frozenTime, "Native progress and first End entry persist in this round");
-                            test.assertValueEqual(a.deathCount(), number == 2 ? 1 : 0, "Native deaths do not leak across rounds");
-                            test.assertValueEqual(a.revivalCount(), number == 2 ? 1 : 0, "Native ordinary respawn is counted once");
+                            test.assertValueEqual(a.deathCount(), 0, "The racer never died");
+                            test.assertValueEqual(a.revivalCount(), 0, "The racer was never revived");
+                            roster.stream().filter(value -> value.playerId().equals(offline.profile.id())).findFirst().ifPresent(b -> {
+                                test.assertValueEqual(b.deathCount(), number == 2 ? 1 : 0, "A death is recorded in its own round only");
+                                test.assertValueEqual(b.revivalCount(), 0, "Becoming a camp monster is no revival");
+                            });
                         });
                     }).thenWaitUntil(() -> await(checked.isDone(), "Per-round records are read after atomic terminal"))
                     .thenExecute(() -> {

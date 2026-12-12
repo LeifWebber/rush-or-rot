@@ -30,7 +30,6 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -200,21 +199,32 @@ public final class ServerRestartRegression implements ModInitializer {
             waitFor("native ordinary admission", () -> round().phase() == RoundPhase.RUNNING && idle()
                     && !PlayerProfiles.isLocked(a.player) && !PlayerProfiles.isLocked(b.player));
             if (target == RoundPhase.RESCUE) { writeRescue(); return; }
-            act("ordinary native death", () -> a.player.hurtServer(a.player.level(), a.player.damageSources().genericKill(), Float.MAX_VALUE));
-            // TODO(S3b): 原流程是普通模式：A 原版阵亡后持久化为 HUMAN_RESPAWNING，发原版重生包拿到第 2 条命，
-            // 再以 RUNNING 进度和末影龙战覆盖重启恢复。极限挑战里 A 阵亡即成为怪物，这段需按极限流程重写；现在只改成能编译。
-            waitFor("durable death", () -> idle() && round().participants().get(a.profile.id()).role() == ParticipantRole.MONSTER_LOBBY);
-            act("native respawn packet", () -> {
-                a.client.listener().handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
-                a.player = a.client.player(); a.client.acknowledge(); a.client.clearPackets();
+            // A falls while B races on in the End: A becomes a camp monster, and the round goes on. B leaves first, so
+            // nobody stands where A's revival totem drops.
+            act("write actual player state", () -> {
+                var progress = server.getAdvancements().get(Identifier.parse("minecraft:story/mine_stone"));
+                progress.value().criteria().keySet().forEach(key -> a.player.getAdvancements().award(progress, key));
+                state(b, 1); advance(5);
             });
-            waitFor("second native life admitted", () -> idle() && round().participants().get(a.profile.id()).lifeSequence() == 2
-                    && !PlayerProfiles.isLocked(a.player));
-            act("write actual player state", () -> { state(a, 0); state(b, 1); advance(13); });
+            waitFor("human progress persisted before the death", () -> idle() && (int) get(session, "progressPending") == 0);
+            act("native death while another human races", () -> require(a.player.hurtServer(a.player.level(),
+                    a.player.damageSources().genericKill(), Float.MAX_VALUE), "native death accepted"));
+            waitFor("dead human becomes a camp monster", () -> {
+                var current = server.getPlayerList().getPlayer(a.profile.id());
+                if (current != null) a.player = current;
+                return idle() && round().participants().get(a.profile.id()).role() == ParticipantRole.MONSTER_LOBBY
+                        && a.player.isAlive() && LobbyWorld.isLobby(a.player.level()) && profiles.isReady(a.profile.id(), round());
+            });
+            act("the surviving human keeps the race running", () -> {
+                require(round().phase() == RoundPhase.RUNNING, "a death that leaves a human racing ends nothing");
+                require(round().participants().get(a.profile.id()).lifeSequence() == 1, "becoming a monster creates no human life");
+                a.client.acknowledge(); a.client.clearPackets();
+                advance(8);
+            });
             waitFor("native progress persisted", () -> idle() && (int) get(session, "progressPending") == 0);
-            if (target == RoundPhase.RUNNING) { act("stop active humans in separate native dimensions", this::stop); return; }
+            if (target == RoundPhase.RUNNING) { act("stop a racing human and a camp monster", this::stop); return; }
             act("native first dragon fight", () -> {
-                move(a, worlds.level(Level.END), new Vec3(.5, 128, .5));
+                move(b, worlds.level(Level.END), new Vec3(.5, 128, .5));
                 // Use the exact SavedData object installed by the native ServerLevel constructor.
                 // setDragonFight alone changes only the ticking field, not the persisted TYPE entry.
                 fight = worlds.level(Level.END).getDragonFight();
@@ -226,7 +236,7 @@ public final class ServerRestartRegression implements ModInitializer {
                 var dragon = (EnderDragon) worlds.level(Level.END).getEntity(fight.dragonUUID());
                 dragon.snapTo(.5, 68, .5, 0, 0); dragon.setOldPosAndRot(); dragon.setNoAi(true);
                 dragon.getPhaseManager().setPhase(EnderDragonPhase.SITTING_SCANNING); dragon.setHealth(.1f);
-                a.player.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD)); a.player.attack(dragon.head);
+                b.player.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD)); b.player.attack(dragon.head);
                 require(session.competitionLocked(), "actual native lethal capture locks competition");
                 // Stop while the real accepted terminal is still pending, before another server tick.
                 if (target == RoundPhase.SETTLING) stop();
@@ -239,13 +249,20 @@ public final class ServerRestartRegression implements ModInitializer {
             // Pin a distinct sentinel, then record it now: rotation may start closing the old worlds before stop().
             act("pin and record round clock before rotation", () -> { pinWorldClock(6000); recordWorldClock(); });
             if (target == RoundPhase.CELEBRATING) {
-                waitFor("everyone gathered around the winner", () -> dev.rushorrot.celebration.CelebrationRuntime.arena(a.player)
-                        && dev.rushorrot.celebration.CelebrationRuntime.arena(b.player));
+                // The camp monster is gathered too, in a body of its own: follow the live entities.
+                waitFor("everyone gathered around the winner", () -> {
+                    for (var actor : List.of(a, b)) {
+                        var current = server.getPlayerList().getPlayer(actor.profile.id());
+                        if (current != null) actor.player = current;
+                    }
+                    return dev.rushorrot.celebration.CelebrationRuntime.arena(a.player)
+                            && dev.rushorrot.celebration.CelebrationRuntime.arena(b.player);
+                });
                 act("winner kit and inert pool for others", () -> {
-                    require(a.player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA), "winner wears the native elytra");
-                    require(!b.player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA), "only the winner receives an elytra");
+                    require(b.player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA), "winner wears the native elytra");
+                    require(!a.player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA), "only the winner receives an elytra");
                     var portal = (net.minecraft.world.level.block.EndPortalBlock) Blocks.END_PORTAL;
-                    require(portal.getPortalDestination(b.player.level(), b.player, BlockPos.containing(b.player.position())) == null,
+                    require(portal.getPortalDestination(a.player.level(), a.player, BlockPos.containing(a.player.position())) == null,
                             "exit portal never moves a non-winner");
                 });
                 act("elapsed celebration", () -> advance(29)); act("stop celebration", this::stop); return;
@@ -384,19 +401,19 @@ public final class ServerRestartRegression implements ModInitializer {
                 for (String dimension : List.of("overworld", "nether", "end")) require(server.getLevel(key(oldRound, dimension)) == null, "old dimension unregistered");
                 require(Files.exists(RoundWorldPaths.manifest(root, oldRound)), "old manifest retained");
                 require(round().participants().isEmpty(), "new round roster isolated");
-                require(a.player.getEnderChestInventory().isEmpty() && a.player.totalExperience == 0 && a.player.getActiveEffects().isEmpty(), "new profile clears combat state");
+                require(b.player.getEnderChestInventory().isEmpty() && b.player.totalExperience == 0 && b.player.getActiveEffects().isEmpty(), "new profile clears combat state");
             });
-            waitFor("latest real history book", () -> a.player.getInventory().contains(stack -> {
+            waitFor("latest real history book", () -> b.player.getInventory().contains(stack -> {
                 if (!WrittenBookPort.isHistoryBook(stack)) return false;
                 var tag = stack.get(DataComponents.CUSTOM_DATA).copyTag();
                 return tag.getStringOr("ror_book_round", "").equals(oldRound.toString())
                         && tag.getIntOr("ror_book_edition", 0) == 1 && tag.getBooleanOr("ror_book_automatic", false);
             }));
-            act("query durable book claim", () -> query = session.ensureBook(a.profile.id(), oldRound, 1).thenApply(java.util.Optional::orElseThrow));
+            act("query durable book claim", () -> query = session.ensureBook(b.profile.id(), oldRound, 1).thenApply(java.util.Optional::orElseThrow));
             waitFor("inventory-save book ACK", () -> {
                 if (!query.isDone()) return false;
                 if (((dev.rushorrot.core.record.BookClaim) query.join()).delivered()) return true;
-                query = session.ensureBook(a.profile.id(), oldRound, 1).thenApply(java.util.Optional::orElseThrow); return false;
+                query = session.ensureBook(b.profile.id(), oldRound, 1).thenApply(java.util.Optional::orElseThrow); return false;
             });
             act("check unique history", () -> query = session.history(10, 0).thenAccept(history -> require(history.size() == 1 && history.getFirst().roundId().equals(oldRound), "exactly one original terminal")));
             waitFor("history read", () -> query.isDone());
@@ -463,10 +480,17 @@ public final class ServerRestartRegression implements ModInitializer {
         }
 
         void recoverActive() {
-            waitFor("same-round profile admission", () -> idle() && !PlayerProfiles.isLocked(a.player) && !PlayerProfiles.isLocked(b.player));
-            act("check original human profiles", () -> {
-                checkState(a, 0); checkState(b, 1);
-                require(round().participants().get(a.profile.id()).lifeSequence() == 2, "ordinary second life persists");
+            waitFor("same-round profile admission", () -> {
+                var current = server.getPlayerList().getPlayer(a.profile.id());
+                if (current != null) a.player = current;
+                return idle() && !PlayerProfiles.isLocked(b.player) && profiles.isReady(a.profile.id(), round())
+                        && LobbyWorld.isLobby(a.player.level()) && PlayerProfiles.canMoveInLobby(a.player);
+            });
+            act("check original identities", () -> {
+                checkState(b, 1);
+                var fallen = round().participants().get(a.profile.id());
+                require(fallen.role() == ParticipantRole.MONSTER_LOBBY && fallen.lifeSequence() == 1, "the fallen human returns as the same camp monster, on its first life");
+                require(PlayerProfiles.isLocked(a.player), "a camp monster is never admitted into the round worlds");
                 require(round().challengeNanos() == expected.challengeNanos(), "no stop/drain/downtime counted");
                 require(round().phase() == RoundPhase.RUNNING, "same live round resumes");
                 advance(5);
@@ -620,8 +644,8 @@ public final class ServerRestartRegression implements ModInitializer {
                         if (target == RoundPhase.CELEBRATING) require(saved.remainingPhaseNanos() == TimeUnit.SECONDS.toNanos(60), "writer saves 90 minus 30 celebration seconds");
                         if (target == RoundPhase.RUNNING || saved.result() != null) {
                             require(saved.challengeNanos() == TimeUnit.SECONDS.toNanos(13), "writer saves known thirteen active seconds");
-                            require(saved.participants().get(a.profile.id()).humanNanos() == TimeUnit.SECONDS.toNanos(13)
-                                    && saved.participants().get(b.profile.id()).humanNanos() == TimeUnit.SECONDS.toNanos(13), "both human durations use actual admitted interval");
+                            require(saved.participants().get(a.profile.id()).humanNanos() == TimeUnit.SECONDS.toNanos(5)
+                                    && saved.participants().get(b.profile.id()).humanNanos() == TimeUnit.SECONDS.toNanos(13), "human durations end at the death and run on for the survivor");
                         }
                     }
                     else if (target == RoundPhase.RUNNING) require(saved.challengeNanos() == expected.challengeNanos() + TimeUnit.SECONDS.toNanos(5), "resumed timer adds only five active test seconds");
@@ -632,14 +656,14 @@ public final class ServerRestartRegression implements ModInitializer {
                         for (var record : records) {
                             boolean first = record.playerId().equals(a.profile.id());
                             require(record.advancementCount() >= 1 && record.deathCount() == (first ? 1 : 0)
-                                    && record.revivalCount() == (first ? 1 : 0), "native progress and ordinary death/respawn records persist");
-                            if (!first || target != RoundPhase.RUNNING) require(record.firstEndNanos() != null, "native first End entry persists");
+                                    && record.revivalCount() == 0, "native progress and the one death persist; becoming a monster is no revival");
+                            if (!first) require(record.firstEndNanos() != null, "native first End entry persists");
                         }
                         if (target != RoundPhase.RUNNING) {
                             var terminal = store.terminal(source).orElseThrow();
                             var original = RoundSnapshotCodec.decode(terminal.snapshot().payload());
                             var history = store.roundHistory(source).orElseThrow();
-                            require(original.result().winner().equals(a.profile.id()) && original.challengeNanos() == TimeUnit.SECONDS.toNanos(13), "one original native trusted terminal persists");
+                            require(original.result().winner().equals(b.profile.id()) && original.challengeNanos() == TimeUnit.SECONDS.toNanos(13), "one original native trusted terminal persists");
                             require(history.result().equals(original.result()) && history.trustedWinner() && store.history(10, 0).size() == 1, "history matches exactly one original terminal");
                         }
                     }

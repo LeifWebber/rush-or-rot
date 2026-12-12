@@ -113,33 +113,7 @@ public final class HumanEntryGameTest {
                     test.assertTrue(f.a.player.level() == worlds.level(net.minecraft.world.level.Level.OVERWORLD), "Natural round overworld admission");
                     test.assertTrue(Math.abs(f.a.player.getBlockX() - worlds.spawn().getX()) <= 10 && Math.abs(f.a.player.getBlockZ() - worlds.spawn().getZ()) <= 10
                             && dev.rushorrot.world.RoundWorldBundle.safeStanding(f.a.player.level(), f.a.player.blockPosition()), "An opening life lands in vanilla's respawn square");
-                    f.a.player.setRespawnPosition(new ServerPlayer.RespawnConfig(net.minecraft.world.level.storage.LevelData.RespawnData.of(f.a.player.level().dimension(), worlds.spawn(), 0, 0), true), false);
-                    f.a.player.getEnderChestInventory().setItem(0, new ItemStack(Items.DIAMOND, 3));
-                    f.a.player.hurtServer(f.a.player.level(), f.a.player.damageSources().genericKill(), Float.MAX_VALUE);
-                })
-                // TODO(S3b): 原流程是普通模式：单人类阵亡后持久化为 HUMAN_RESPAWNING，点原版“重生”按钮按床/锚/自然出生点
-                // 复活成第 2 条命，保留末影箱和重生绑定；随后 nativeRespawn 依次验证床、下界锚（消耗 1 格充能）、
-                // 失效锚回落到本轮自然出生点（第 3～5 条命），再验证活着断线重连不新增生命。
-                // 只剩极限挑战后单人阵亡即全灭结算，这段需要按极限流程重写；现在只改成能编译，运行必然失败。
-                .thenWaitUntil(() -> f.await(f.round().participants().get(f.a.profile.id()).role() == dev.rushorrot.core.round.ParticipantRole.MONSTER_LOBBY && f.idle(), "Ordinary death persists"))
-                .thenExecute(() -> { f.a.player.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN)); f.a.player = f.a.player.connection.player; f.a.acknowledge(); })
-                .thenWaitUntil(() -> f.await(!PlayerProfiles.isLocked(f.a.player) && f.round().participants().get(f.a.profile.id()).lifeSequence() == 2 && f.idle(), "Native respawn commits exactly one next life"))
-                .thenExecute(() -> {
-                    test.assertValueEqual(f.a.player.getEnderChestInventory().getItem(0).getCount(), 3, "Ordinary death preserves ender storage");
-                    test.assertTrue(f.a.player.getRespawnConfig() != null, "Ordinary death preserves respawn binding");
                 });
-        f.nativeRespawn(sequence, f::bed, 3, () -> {
-            test.assertTrue(f.a.player.level() == f.bindingLevel && f.a.player.position().distanceTo(Vec3.atBottomCenterOf(f.binding)) < 4, "Valid native bed wins over natural spawn");
-        });
-        f.nativeRespawn(sequence, f::anchor, 4, () -> {
-            test.assertTrue(f.a.player.level() == f.bindingLevel && f.a.player.position().distanceTo(Vec3.atBottomCenterOf(f.binding)) < 4, "Valid Nether anchor preserves dimension");
-            test.assertValueEqual(f.bindingLevel.getBlockState(f.binding).getValue(net.minecraft.world.level.block.RespawnAnchorBlock.CHARGE), 3, "Vanilla consumes one anchor charge");
-        });
-        f.nativeRespawn(sequence, () -> f.bindingLevel.setBlockAndUpdate(f.binding, Blocks.AIR.defaultBlockState()), 5, () -> {
-            var worlds = (dev.rushorrot.world.RoundWorldBundle) f.service("WORLDS");
-            test.assertTrue(f.a.player.level() == worlds.level(net.minecraft.world.level.Level.OVERWORLD)
-                    && f.a.player.position().distanceTo(Vec3.atBottomCenterOf(worlds.spawn())) < 4, "Invalid anchor falls back to this round's natural spawn");
-        });
         sequence.thenExecute(() -> {
                     f.a.player.getInventory().setItem(4, new ItemStack(Items.GOLD_INGOT, 7));
                     f.savedPosition = f.a.player.position(); f.savedLevel = f.a.player.level(); f.a.disconnect();
@@ -148,7 +122,7 @@ public final class HumanEntryGameTest {
         sequence.thenExecute(() -> {
                     test.assertTrue(f.a.player.level() == f.savedLevel && f.a.player.position().distanceTo(f.savedPosition) < .1, "Living reconnect restores saved native location");
                     test.assertValueEqual(f.a.player.getInventory().getItem(4).getCount(), 7, "Living reconnect preserves inventory");
-                    test.assertValueEqual(f.round().participants().get(f.a.profile.id()).lifeSequence(), 5, "Reconnect never creates another life");
+                    test.assertValueEqual(f.round().participants().get(f.a.profile.id()).lifeSequence(), 1, "Reconnect never creates another life");
                     f.place(f.b, Landing.RESTORE_READY);
                 })
                 .thenIdle(40)
@@ -185,15 +159,12 @@ public final class HumanEntryGameTest {
                 .thenWaitUntil(() -> f.await(f.hint(f.b).startsWith("你在出生点"), "The far landing's bearing reaches the action bar"))
                 .thenExecute(() -> {
                     test.assertTrue(f.hint(f.b).endsWith(" 格"), "Bearing names a rounded distance: " + f.hint(f.b));
-                    test.assertFalse(dev.rushorrot.hunt.LateShelterRuntime.showing(f.b.player), "A normal round has no monsters to shelter a late entrant from");
-                    test.assertTrue(f.round().participants().values().stream().allMatch(p -> p.role() == dev.rushorrot.core.round.ParticipantRole.HUMAN_ACTIVE), "Both are active ordinary humans");
-                    // TODO(S3b): 原流程在这里用 updateNextMode 把下一轮设为极限挑战，再中止普通轮，验证极限轮里死者被祭坛/集结区拒绝。
-                    // 下轮规则入口已删除，每一轮都是极限挑战，这一步只剩等待空闲。
+                    test.assertTrue(f.round().participants().values().stream().allMatch(p -> p.role() == dev.rushorrot.core.round.ParticipantRole.HUMAN_ACTIVE), "Both are active humans");
                 })
                 .thenWaitUntil(() -> f.await(f.idle(), "Idle before aborting the first round"))
-                .thenExecute(() -> { f.reply.set(null); f.session.adminAbort("fixture", "结束普通模式入场测试，验证极限死者拒绝", f.reply::set); })
+                .thenExecute(() -> { f.reply.set(null); f.session.adminAbort("fixture", "结束第一轮入场测试，验证准备中的营地与死者拒绝", f.reply::set); })
                 .thenWaitUntil(() -> f.await(f.round().sequence() == 2 && f.round().phase() == RoundPhase.PREPARING
-                        && PlayerProfiles.canMoveInLobby(f.a.player) && PlayerProfiles.canMoveInLobby(f.b.player), "Hardcore round preparing with both back in camp"))
+                        && PlayerProfiles.canMoveInLobby(f.a.player) && PlayerProfiles.canMoveInLobby(f.b.player), "Next round preparing with both back in camp"))
                 .thenExecute(() -> {
                     f.place(f.a, Landing.RESTORE_READY);
                     var hint = f.hint(f.a);
@@ -352,39 +323,6 @@ public final class HumanEntryGameTest {
             catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
         }
         void drain() { if (!hold) { Runnable task; while ((task = held.poll()) != null) task.run(); } }
-        BlockPos binding;
-        net.minecraft.server.level.ServerLevel bindingLevel;
-        // Controlled bed/anchor terrain exists only in this test artifact, never in camp production.
-        void clearRespawnArea(net.minecraft.server.level.ServerLevel level, BlockPos pos) {
-            level.getChunk(pos);
-            for (int x=-3;x<=3;x++) for (int z=-3;z<=3;z++) {
-                level.setBlockAndUpdate(pos.offset(x,-1,z), Blocks.OBSIDIAN.defaultBlockState());
-                for(int y=0;y<3;y++) level.setBlockAndUpdate(pos.offset(x,y,z), Blocks.AIR.defaultBlockState());
-            }
-        }
-        void bed() {
-            var worlds = (dev.rushorrot.world.RoundWorldBundle) service("WORLDS");
-            bindingLevel = worlds.level(net.minecraft.world.level.Level.OVERWORLD); binding = worlds.spawn().offset(8,10,0);
-            clearRespawnArea(bindingLevel, binding);
-            var bed = Blocks.BED.pick(net.minecraft.world.item.DyeColor.RED).defaultBlockState().setValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING, Direction.EAST);
-            bindingLevel.setBlock(binding.west(), bed.setValue(net.minecraft.world.level.block.AbstractBedBlock.PART, net.minecraft.world.level.block.state.properties.BedPart.FOOT), 2);
-            bindingLevel.setBlock(binding, bed.setValue(net.minecraft.world.level.block.AbstractBedBlock.PART, net.minecraft.world.level.block.state.properties.BedPart.HEAD), 2);
-            a.player.setRespawnPosition(new ServerPlayer.RespawnConfig(net.minecraft.world.level.storage.LevelData.RespawnData.of(bindingLevel.dimension(), binding, 0, 0), false), false);
-        }
-        void anchor() {
-            var worlds = (dev.rushorrot.world.RoundWorldBundle) service("WORLDS");
-            bindingLevel = worlds.level(net.minecraft.world.level.Level.NETHER); binding = new BlockPos(0,60,0); clearRespawnArea(bindingLevel,binding);
-            bindingLevel.setBlockAndUpdate(binding, Blocks.RESPAWN_ANCHOR.defaultBlockState().setValue(net.minecraft.world.level.block.RespawnAnchorBlock.CHARGE, 4));
-            a.player.setRespawnPosition(new ServerPlayer.RespawnConfig(net.minecraft.world.level.storage.LevelData.RespawnData.of(bindingLevel.dimension(), binding, 0, 0), false), false);
-        }
-        void nativeRespawn(GameTestSequence sequence, Runnable setup, int life, Runnable assertion) {
-            sequence.thenExecute(() -> { setup.run(); a.player.hurtServer(a.player.level(), a.player.damageSources().genericKill(), Float.MAX_VALUE); })
-                    // TODO(S3b): 原为普通模式原版重生：死亡后等 HUMAN_RESPAWNING，再点“重生”进入下一条命。极限挑战没有原版重生，需重写。
-                    .thenWaitUntil(() -> await(idle() && round().participants().get(a.profile.id()).role() == dev.rushorrot.core.round.ParticipantRole.MONSTER_LOBBY, "Native death for life " + life))
-                    .thenExecute(() -> { a.player.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN)); a.player = a.player.connection.player; a.acknowledge(); })
-                    .thenWaitUntil(() -> await(idle() && !PlayerProfiles.isLocked(a.player) && round().participants().get(a.profile.id()).lifeSequence() == life, "Native respawn life " + life))
-                    .thenExecute(assertion);
-        }
         void profileReady(Peer peer, boolean ready) {
             // Controlled per-UUID pending adapter, not a simulated disk failure.
             try {

@@ -113,8 +113,15 @@ public final class TabListGameTest {
         var packet = capture.packets(ClientboundTabListPacket.class).getLast();
         test.assertTrue(packet.header().getContents() instanceof PlainTextContents && packet.footer().getContents() instanceof PlainTextContents,
                 "TAB uses literal plain-text Components, never interpreted names or translated command content");
-        test.assertTrue(packet.header().getSiblings().isEmpty() && packet.footer().getSiblings().isEmpty(), "The TAB text has no embedded interactive Components");
+        // Personal footer lines (a running round's bounty, an audience) are appended as literal siblings.
+        test.assertTrue(plain(packet.header()) && plain(packet.footer()), "The TAB text has no embedded interactive Components");
         return packet;
+    }
+    /** Literal text all the way down, with nothing to click, hover or insert. */
+    private static boolean plain(net.minecraft.network.chat.Component component) {
+        var style = component.getStyle();
+        return component.getContents() instanceof PlainTextContents && style.getClickEvent() == null && style.getHoverEvent() == null
+                && style.getInsertion() == null && component.getSiblings().stream().allMatch(TabListGameTest::plain);
     }
     private static void onlyTabPackets(GameTestHelper test, TestClient capture) {
         test.assertTrue(capture.packets().stream().noneMatch(packet -> packet instanceof ClientboundPlayerInfoUpdatePacket

@@ -31,7 +31,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.storage.LevelResource;
 
-/** Administrator exits: permissions, profile archives, no observation, death-screen replacement and a complete rotation. */
+/** Administrator exits: permissions, profile archives, no observation, the last eligible exit and a complete rotation. */
 public final class ParticipationExitGameTest {
     @GameTest(maxTicks = 60000)
     public void durableExitsSealTheBodyAndNeverGrantObservation(GameTestHelper test) {
@@ -123,20 +123,21 @@ public final class ParticipationExitGameTest {
                 .thenExecute(() -> {
                     try { test.assertTrue(java.util.Arrays.equals(sealed[0], Files.readAllBytes(archive[0])), "First equipment archive is immutable"); }
                     catch (Exception e) { throw new IllegalStateException(e); }
-                    c.player.hurtServer(c.player.level(), c.player.damageSources().genericKill(), Float.MAX_VALUE);
+                    // C, alive, is now the last eligible human: disqualifying her leaves the round nobody to race.
+                    c.player.getInventory().setItem(4, new ItemStack(Items.DIAMOND, 5));
+                    execute(f.server.createCommandSourceStack(), "ror admin disqualify CampHumanC 最后一名参赛者被取消资格");
                 })
-                // TODO(S3b): 原流程是普通模式：C 原版阵亡后停在死亡界面（HUMAN_RESPAWNING），管理员此时取消资格，
-                // 验证死亡界面上的身体被安全替换回营地。极限挑战里阵亡直接成为怪物，这段尾部需要按极限流程重写；现在只改成能编译。
-                .thenWaitUntil(() -> f.await(role(f, c.profile.id()) == ParticipantRole.MONSTER_LOBBY && f.idle(), "Native death durable"))
-                .thenExecute(() -> execute(f.server.createCommandSourceStack(), "ror admin disqualify CampHumanC 等待重生时取消资格"))
                 .thenWaitUntil(() -> {
-                    c.player = c.player.connection.player;
+                    var current = f.server.getPlayerList().getPlayer(c.profile.id());
+                    if (current != null) c.player = current;
                     f.await(role(f, c.profile.id()) == ParticipantRole.DISQUALIFIED && c.player.isAlive()
-                            && LobbyWorld.isLobby(c.player.level()) && f.idle(), "Death-screen target safely replaced");
+                            && LobbyWorld.isLobby(c.player.level()) && f.idle(), "Last eligible human returns to camp");
                 })
                 .thenExecute(() -> {
                     test.assertTrue(f.round().phase() == RoundPhase.SETTLING && f.round().result().reason().equals("NO_ELIGIBLE_PARTICIPANTS"), "Last eligible human exit settles the round");
-                    test.assertValueEqual(f.round().participants().get(c.profile.id()).lifeSequence(), 1, "No extra respawn life");
+                    test.assertValueEqual(f.round().participants().get(c.profile.id()).lifeSequence(), 1, "No artificial death or new life");
+                    test.assertFalse(c.player.getInventory().contains(stack -> stack.is(Items.DIAMOND)), "The last competitor's equipment is sealed too");
+                    test.assertFalse(PlayerProfiles.isAdministrativeSpectator(c.player) || c.player.isSpectator(), "Disqualification never grants free flight");
                     f.clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(f.round().rules().failureDisplayMillis() + 1000));
                 })
                 .thenWaitUntil(() -> f.await(f.round().sequence() == 2 && f.round().phase() == RoundPhase.WAITING

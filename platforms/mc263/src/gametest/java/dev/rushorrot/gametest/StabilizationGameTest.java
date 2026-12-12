@@ -58,22 +58,22 @@ public final class StabilizationGameTest {
                     .thenExecute(()->f.clock.addAndGet(TimeUnit.SECONDS.toNanos(30)))
                     .thenWaitUntil(()->f.await(f.round().phase()==RoundPhase.RUNNING&&!f.session.mutationPending()&&peers.stream().filter(p->p.current()!=null).allMatch(p->!PlayerProfiles.isLocked(p.player)),"All connected humans admitted "+round))
                     .thenExecute(()->{
-                        // TODO(S3b): 原流程三轮交替规则（极限→普通→极限），这里断言实际规则模式；模式已删除，每轮都是极限挑战。
                         if(round==0){
                             var offline=peers.get(19);offline.player.getInventory().setItem(0,new ItemStack(Items.DIAMOND,13));
                             offline.player.getEnderChestInventory().setItem(0,new ItemStack(Items.EMERALD,7));offline.disconnect();
                         }
                     }).thenWaitUntil(()->f.await(!f.session.mutationPending(),"Offline checkpoint drained "+round));
-            // TODO(S3b): 原流程每轮在这里用 updateNextMode 持久化下一轮模式并断言成功；下轮规则入口已删除。
             if(round==1){
-                // TODO(S3b): 原流程在第 2 轮（普通模式）让怪物视角的玩家原版阵亡、点“重生”拿到第 2 条命。
-                // 极限挑战没有原版重生，这一段需要按极限流程（阵亡成为怪物 / 祭坛复生）重写；现在只改成能编译。
-                seq.thenExecute(()->f.monster.player.hurtServer(f.monster.player.level(),f.monster.player.damageSources().genericKill(),Float.MAX_VALUE))
-                        .thenWaitUntil(()->f.await(f.monster.participant().role()==ParticipantRole.MONSTER_LOBBY&&!f.session.mutationPending(),"Normal native death"))
+                // One racer falls: a camp monster now, while the others race on.
+                var fallen=peers.get(10);
+                seq.thenExecute(()->test.assertTrue(fallen.player.hurtServer(fallen.player.level(),fallen.player.damageSources().genericKill(),Float.MAX_VALUE),"Native lethal damage is applied"))
+                        .thenWaitUntil(()->{fallen.acknowledge();f.await(fallen.participant().role()==ParticipantRole.MONSTER_LOBBY&&fallen.current()!=null&&fallen.current().isAlive()
+                                &&LobbyWorld.isLobby(fallen.current().level())&&!f.session.mutationPending(),"A fallen racer becomes a camp monster");})
                         .thenExecute(()->{
-                            f.monster.player.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
-                            f.monster.player=f.monster.current();f.monster.acknowledge();
-                        }).thenWaitUntil(()->f.await(f.monster.participant().lifeSequence()==2&&!PlayerProfiles.isLocked(f.monster.player)&&!f.session.mutationPending(),"Normal button creates one life"));
+                            fallen.player=fallen.current();fallen.acknowledge();
+                            test.assertValueEqual(f.round().phase(),RoundPhase.RUNNING,"The other racers keep the round running");
+                            test.assertValueEqual(fallen.participant().lifeSequence(),1,"Becoming a monster creates no human life");
+                        });
             }
             seq.thenExecute(()->scene.prepareDragon(f.target.player,f.monster.player))
                     .thenWaitUntil(()->f.await(scene.dragon()!=null,"Native first dragon fixture "+round))
@@ -81,7 +81,7 @@ public final class StabilizationGameTest {
                     .thenWaitUntil(()->f.await(CelebrationRuntime.arena(f.target.player)&&CelebrationRuntime.arena(f.monster.player)&&!f.session.mutationPending(),"Everyone gathered around the winner "+round))
                     .thenExecute(()->scene.portal(f.target.player))
                     .thenWaitUntil(()->f.await(f.round().sequence()==round+2&&f.round().phase()==RoundPhase.WAITING&&!f.session.mutationPending()
-                            &&peers.stream().filter(p->p.current()!=null).allMatch(p->PlayerProfiles.canMoveInLobby(p.player)),"Safe next round "+round))
+                            &&peers.stream().filter(p->p.current()!=null).allMatch(p->PlayerProfiles.canMoveInLobby(p.current())),"Safe next round "+round))
                     .thenExecute(()->state.afterRotation(round+2));
         }
         peers.get(19).login(seq);
@@ -101,7 +101,7 @@ public final class StabilizationGameTest {
                             "No desk page after "+entry.getKey().profile.name()+" disconnected");
                     test.assertValueEqual(f.server.getPlayerList().getPlayers().size(),0,"All native peers removed");
                     scene.clearClock();
-                    System.out.println("STABILIZATION_PASS connections=20 rounds=3 modes=hardcore/normal/hardcore cycles=8 offlineAcross=3; synthetic projection targets=41; low-health dragon/test clock; no graphics or performance claim");
+                    System.out.println("STABILIZATION_PASS connections=20 rounds=3 cycles=8 offlineAcross=3; synthetic projection targets=41; low-health dragon/test clock; no graphics or performance claim");
                 }).thenSucceed();
     }
 
