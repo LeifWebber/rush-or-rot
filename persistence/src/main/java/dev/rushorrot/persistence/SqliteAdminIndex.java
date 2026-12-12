@@ -129,39 +129,48 @@ final class SqliteAdminIndex {
         }
     }
 
-    /** A history projection as its revisions leave it: the payload, the trust in its winner and the two admin flags. */
-    private record Projection(byte[] payload, boolean trusted, boolean voided, boolean corrected) {
-        byte[] digest(long edition) { return RecordEncoding.historyDigest(payload, trusted, edition, voided); }
+    /** A history projection as its revisions leave it: the snapshot, the trust in its winner and the two admin flags. */
+    private record Projection(RoundSnapshot snapshot, boolean trusted, boolean voided, boolean corrected) {}
+
+    /** A void and its undoing keep the projection's bytes as they found them; every other revision re-encodes it. */
+    private static boolean keepsPayload(HistoryRevision request) {
+        return request.action() == HistoryRevision.Action.VOID || request.action() == HistoryRevision.Action.UNVOID;
     }
 
     /**
-     * The projection {@code request} leaves after {@code before}. A void or its undoing keeps the payload byte for byte
-     * and the trust as it was, and only flips the flag, so undoing a void lands exactly on the projection it set aside.
-     * A voided projection takes no other revision.
+     * The projection {@code request} leaves after {@code before}. A void or its undoing keeps the snapshot and the trust
+     * as they were, and only flips the flag, so undoing a void lands exactly on the projection it set aside. A voided
+     * projection takes no other revision.
      */
     private static Projection next(Projection before, HistoryRevision request, Original original) {
-        boolean voiding = request.action() == HistoryRevision.Action.VOID, unvoiding = request.action() == HistoryRevision.Action.UNVOID;
-        if (voiding || unvoiding) {
-            var snapshot = RoundSnapshotCodec.decode(before.payload());
+        if (keepsPayload(request)) {
+            boolean voiding = request.action() == HistoryRevision.Action.VOID;
+            var snapshot = before.snapshot();
             if (snapshot.result().kind() != RoundResult.Kind.COMPLETED) throw new IllegalArgumentException("只有通关的轮次可以作废");
             if (voiding && before.voided()) throw new IllegalArgumentException("这一轮的成绩已经作废");
-            if (unvoiding && !before.voided()) throw new IllegalArgumentException("这一轮的成绩没有作废，无需恢复");
+            if (!voiding && !before.voided()) throw new IllegalArgumentException("这一轮的成绩没有作废，无需恢复");
             if (!request.result().equals(snapshot.result()) || request.challengeNanos() != snapshot.challengeNanos()
                     || request.timingUncertain() != snapshot.timingUncertain()) {
                 throw new IllegalArgumentException("作废和恢复不能改变结果或用时");
             }
-            return new Projection(before.payload(), before.trusted(), voiding, before.corrected());
+            return new Projection(snapshot, before.trusted(), voiding, before.corrected());
         }
         if (before.voided()) throw new IllegalArgumentException("这一轮的成绩已作废，请先恢复再修订");
-        return new Projection(projectionPayload(RoundSnapshotCodec.decode(before.payload()), request), verifiedTrust(request, original),
+        return new Projection(projectionSnapshot(before.snapshot(), request), verifiedTrust(request, original),
                 false, before.corrected() || request.action() == HistoryRevision.Action.CORRECT);
     }
 
-    /** Rebuild the projection from its immutable original and each audited revision. */
+    /**
+     * Rebuild the projection from its immutable original and each audited revision. Each stored digest covers the bytes
+     * written at the time, and the stored bytes are the authority: nothing here asks the current encoder to reproduce
+     * them (issue #177 was a build whose encoder no longer could). So the digests are only checked as an unbroken chain
+     * from the original's bytes to the stored projection's, while the content is checked by replaying every revision on
+     * decoded snapshots and comparing the result with the decoded stored projection.
+     */
     Original verifyProjection(RoundHistory history) throws SQLException {
         Original original = original(history.roundId());
-        var projection = new Projection(original.payload(), original.trusted(), false, false); long edition = 1;
-        byte[] beforeDigest = projection.digest(edition);
+        var projection = new Projection(original.snapshot(), original.trusted(), false, false); long edition = 1;
+        byte[] chain = RecordEncoding.historyDigest(original.payload(), original.trusted());
         try (var statement = connection.prepareStatement("""
             SELECT revisions.*,audits.actor,audits.action,audits.reason,audits.before_value,audits.after_value,
             audits.occurred_at_epoch_millis,audits.audit_digest,audits.write_digest AS owner_digest,
@@ -174,7 +183,7 @@ final class SqliteAdminIndex {
                     byte[] requestPayload = rows.getBytes("payload");
                     digest(WriteDigest.payload(requestPayload), rows.getBytes("write_digest"), "History revision");
                     digest(WriteDigest.payload(requestPayload), rows.getBytes("owner_digest"), "Revision audit owner");
-                    digest(beforeDigest, rows.getBytes("before_digest"), "Revision predecessor");
+                    digest(chain, rows.getBytes("before_digest"), "Revision predecessor");
                     HistoryRevision request;
                     try { request = RecordEncoding.revision(requestPayload); }
                     catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history revision", invalid); }
@@ -188,13 +197,12 @@ final class SqliteAdminIndex {
                     audit(rows);
                     try { projection = next(projection, request, original); }
                     catch (IllegalArgumentException invalid) { throw new SQLException("Invalid revised projection", invalid); }
-                    beforeDigest = projection.digest(++edition);
-                    digest(beforeDigest, rows.getBytes("after_digest"), "Revision projection");
+                    edition++;
+                    chain = rows.getBytes("after_digest");
                 }
             }
         }
-        byte[] payload = projection.payload();
-        var snapshot = RoundSnapshotCodec.decode(payload);
+        var snapshot = projection.snapshot();
         if (history.edition() != edition || history.sequence() != snapshot.sequence() || history.seed() != snapshot.seed()
                 || !history.rules().equals(snapshot.rules()) || !history.result().equals(snapshot.result())
                 || history.challengeNanos() != snapshot.challengeNanos() || history.timingUncertain() != snapshot.timingUncertain()
@@ -203,11 +211,26 @@ final class SqliteAdminIndex {
         try (var statement = connection.prepareStatement("SELECT payload,payload_digest FROM history_rounds WHERE round_id=?")) {
             statement.setString(1, history.roundId().toString());
             try (var rows = statement.executeQuery()) {
-                if (!rows.next() || !Arrays.equals(payload, rows.getBytes("payload"))) throw new SQLException("Revised history payload mismatch");
-                digest(beforeDigest, rows.getBytes("payload_digest"), "Revised history digest");
+                if (!rows.next()) throw new SQLException("Revised history missing");
+                byte[] stored = rows.getBytes("payload"), storedDigest = rows.getBytes("payload_digest");
+                // Unrevised, the projection is the original byte for byte; revised, it is what the replay rebuilt.
+                if (edition == 1 ? !Arrays.equals(original.payload(), stored) : !replays(stored, snapshot)) {
+                    throw new SQLException("Revised history payload mismatch");
+                }
+                digest(RecordEncoding.historyDigest(stored, projection.trusted(), edition, projection.voided()), storedDigest, "Revised history");
+                digest(chain, storedDigest, "Revision chain");
             }
         }
         return original;
+    }
+
+    /**
+     * Whether {@code stored} decodes to {@code replayed}. Snapshots are records of records, immutable collections and
+     * values with no array component, so their equality is the snapshot's value, whatever bytes it was read from.
+     */
+    private static boolean replays(byte[] stored, RoundSnapshot replayed) throws SQLException {
+        try { return RoundSnapshotCodec.decode(stored).equals(replayed); }
+        catch (IllegalArgumentException invalid) { throw new SQLException("Invalid revised history", invalid); }
     }
 
     void revise(HistoryRevision request, AdminAudit audit, RoundHistory current, Original original) throws SQLException {
@@ -216,17 +239,19 @@ final class SqliteAdminIndex {
             statement.setString(1, request.roundId().toString());
             try (var rows = statement.executeQuery()) { if (!rows.next()) throw new SQLException("History missing"); previous = rows.getBytes(1); }
         }
-        var before = new Projection(previous, current.trustedWinner(), current.voided(), current.corrected());
+        var before = new Projection(RoundSnapshotCodec.decode(previous), current.trustedWinner(), current.voided(), current.corrected());
         var after = next(before, request, original);
-        byte[] payload = after.payload(); boolean trusted = after.trusted();
+        // A void or its undoing keeps the stored bytes exactly as it found them, and so does their digest below.
+        byte[] payload = keepsPayload(request) ? previous : RoundSnapshotCodec.encode(after.snapshot()); boolean trusted = after.trusted();
         long edition = current.edition() + 1;
         byte[] requestPayload = RecordEncoding.revision(request), ownerDigest = WriteDigest.payload(requestPayload);
-        byte[] afterDigest = after.digest(edition);
+        byte[] afterDigest = RecordEncoding.historyDigest(payload, trusted, edition, after.voided());
         insert(audit, ownerDigest);
         try (var statement = connection.prepareStatement("INSERT INTO history_revisions VALUES (?,?,?,?,?,?,?)")) {
             statement.setString(1, request.operationId().toString()); statement.setString(2, request.roundId().toString());
             statement.setLong(3, edition); statement.setBytes(4, requestPayload); statement.setBytes(5, ownerDigest);
-            statement.setBytes(6, before.digest(current.edition()));
+            // The predecessor digest is over the stored bytes, as the one before it wrote them.
+            statement.setBytes(6, RecordEncoding.historyDigest(previous, current.trustedWinner(), current.edition(), current.voided()));
             statement.setBytes(7, afterDigest); statement.executeUpdate();
         }
         var snapshot = RoundSnapshotCodec.decode(payload);
@@ -279,10 +304,11 @@ final class SqliteAdminIndex {
         return true;
     }
 
-    private static byte[] projectionPayload(RoundSnapshot before, HistoryRevision request) {
-        return RoundSnapshotCodec.encode(new RoundSnapshot(before.roundId(), before.sequence(), before.seed(), before.version(), before.rules(),
+    /** The snapshot a correction or verification leaves: {@code before} with the request's result and timing. */
+    private static RoundSnapshot projectionSnapshot(RoundSnapshot before, HistoryRevision request) {
+        return new RoundSnapshot(before.roundId(), before.sequence(), before.seed(), before.version(), before.rules(),
                 before.phase(), before.pauseReason(), request.challengeNanos(), before.remainingPhaseNanos(), before.participants(),
-                before.cleanShutdown(), request.timingUncertain(), request.result()));
+                before.cleanShutdown(), request.timingUncertain(), request.result());
     }
 
     private static void digest(byte[] actual, byte[] expected, String subject) throws SQLException {

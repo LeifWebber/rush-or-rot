@@ -221,6 +221,117 @@ class AdminHistoryStoreTest {
         }
     }
 
+    /** Issue #177: a round settled and revised in bytes the current encoder does not write still reads and revises. */
+    @Test void revisionsInBytesTheCurrentEncoderDoesNotWriteStillReplay() throws Exception {
+        Path db = foreignRevisedDatabase("foreign.sqlite");
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+            for (String table : List.of("history_originals", "history_rounds", "round_terminals")) {
+                try (var rows = sql.executeQuery("SELECT payload FROM " + table)) {
+                    assertTrue(rows.next());
+                    byte[] stored = rows.getBytes(1);
+                    assertFalse(java.util.Arrays.equals(stored, RoundSnapshotCodec.encode(RoundSnapshotCodec.decode(stored))),
+                            table + " holds bytes the current encoder does not write");
+                }
+            }
+        }
+        try (var store = new SqliteRoundStore(db, "test")) {
+            var history = store.roundHistory(round).orElseThrow();
+            assertEquals(5, history.edition()); assertEquals(5_000_000, history.challengeNanos());
+            assertEquals(new RoundResult(RoundResult.Kind.COMPLETED, player, "checked result"), history.result());
+            assertTrue(history.trustedWinner()); assertFalse(history.voided()); assertTrue(history.corrected());
+            var card = store.roundCard(round).orElseThrow();
+            assertEquals(player, card.winner().orElseThrow().playerId()); assertEquals(5, card.round().challengeMillis());
+            var book = HistoryBookComposer.compose(store.reportFacts(round, player).orElseThrow());
+            assertEquals(5, book.edition());
+            assertEquals(5, store.leaderboard(10, 0).getFirst().round().challengeMillis());
+            assertEquals(4, store.historyRevisions(round, 10, 0).size());
+            // A further revision lands on the foreign bytes: its predecessor digest is theirs.
+            var again = revision(5, 4_000_000, false, HistoryRevision.Action.CORRECT, player);
+            assertEquals(CommitResult.APPLIED, store.reviseHistory(again, audit(again.operationId(), "HISTORY_CORRECT", "5 ms", "4 ms")));
+            assertEquals(4_000_000, store.roundHistory(round).orElseThrow().challengeNanos());
+        }
+    }
+
+    @Test void aForeignChainStillRejectsTamperedProjectionsDigestsAndMissingRevisions() throws Exception {
+        record Tamper(String name, String refusal, String[] statements, java.util.function.Function<RoundSnapshot, RoundSnapshot> projection) {}
+        String unaudited = "History projection does not match its audited revisions";
+        var forgedTime = new Tamper("time", unaudited, new String[0], s -> projected(s, s.result(), 1_000_000));
+        var forgedResult = new Tamper("result", unaudited, new String[0],
+                s -> projected(s, new RoundResult(RoundResult.Kind.COMPLETED, player, "forged"), s.challengeNanos()));
+        // No index column and no history field carries the snapshot's version: only the replayed snapshot does.
+        var forgedContent = new Tamper("content", "Revised history payload mismatch", new String[0], s -> new RoundSnapshot(s.roundId(),
+                s.sequence(), s.seed(), s.version() + 1, s.rules(), s.phase(), s.pauseReason(), s.challengeNanos(), s.remainingPhaseNanos(),
+                s.participants(), s.cleanShutdown(), s.timingUncertain(), s.result()));
+        var after = new Tamper("after", "digest mismatch", new String[] {"UPDATE history_revisions SET after_digest=zeroblob(32) WHERE edition=3"}, null);
+        var before = new Tamper("before", "digest mismatch", new String[] {"UPDATE history_revisions SET before_digest=zeroblob(32) WHERE edition=4"}, null);
+        var missing = new Tamper("missing", "digest mismatch", new String[] {"DELETE FROM history_revisions WHERE edition=3"}, null);
+        for (var tamper : List.of(forgedTime, forgedResult, forgedContent, after, before, missing)) {
+            Path db = foreignRevisedDatabase(tamper.name() + ".sqlite");
+            try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+                for (String statement : tamper.statements()) sql.execute(statement);
+                if (tamper.projection() != null) {
+                    byte[] stored;
+                    try (var rows = sql.executeQuery("SELECT payload FROM history_rounds")) { rows.next(); stored = rows.getBytes(1); }
+                    // Forged bytes of the same foreign encoder, with the index and the digest chain made to agree with them:
+                    // only the replay of the audited revisions can tell.
+                    var snapshot = tamper.projection().apply(RoundSnapshotCodec.decode(stored));
+                    byte[] forged = ForeignEncoding.of(RoundSnapshotCodec.encode(snapshot));
+                    byte[] sealed = RecordEncoding.historyDigest(forged, true, 5, false);
+                    try (var statement = raw.prepareStatement("UPDATE history_rounds SET payload=?,payload_digest=?,challenge_millis=?")) {
+                        statement.setBytes(1, forged); statement.setBytes(2, sealed); statement.setLong(3, snapshot.challengeMillis());
+                        statement.executeUpdate();
+                    }
+                    try (var statement = raw.prepareStatement("UPDATE history_revisions SET after_digest=? WHERE edition=5")) {
+                        statement.setBytes(1, sealed); assertEquals(1, statement.executeUpdate());
+                    }
+                }
+            }
+            try (var store = new SqliteRoundStore(db, "test")) {
+                var refused = assertThrows(SQLException.class, () -> store.roundHistory(round), tamper.name());
+                assertTrue(refused.getMessage().contains(tamper.refusal()), tamper.name() + ": " + refused.getMessage());
+                assertThrows(SQLException.class, () -> store.roundCard(round), tamper.name());
+            }
+        }
+    }
+
+    /**
+     * A round settled in {@linkplain ForeignEncoding foreign} bytes, then corrected, verified, voided and restored, every
+     * projection and digest as the build that wrote such bytes left them.
+     */
+    private Path foreignRevisedDatabase(String name) throws Exception {
+        Path db = directory.toRealPath().resolve(name);
+        try (var store = new SqliteRoundStore(db, "test")) {
+            var participant = new Participant(player, "Alice", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
+            var value = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE, 100, 0,
+                    Map.of(player, participant), false, false, null);
+            store.commit(new SnapshotWrite(round, -1, 0, ForeignEncoding.of(RoundSnapshotCodec.encode(value)),
+                    UUID.randomUUID(), "ROUND_CREATED"));
+            var running = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
+            var origin = Optional.of(new CombatOrigin(round, UUID.randomUUID(), new CombatActor(player, ParticipantRole.HUMAN_ACTIVE, 1, 0),
+                    AttackKind.MELEE, Optional.of(player), List.of()));
+            var death = new CombatEvent(round, UUID.randomUUID(), UUID.randomUUID(), 1, dragon, origin, CombatEvent.classify(round, origin),
+                    "minecraft:player", Optional.of(player), Optional.of(player), 1, true, 100);
+            var settled = snapshot(running, 1, DragonDeathArbiter.adjudicate(running, death, dragon), 10_000_000, true);
+            byte[] foreign = ForeignEncoding.of(RoundSnapshotCodec.encode(settled));
+            store.commitTerminal(new SnapshotWrite(round, 0, 1, foreign, UUID.randomUUID(), "FINISH"),
+                    new EvidenceWrite(round, death.eventId(), "COMBAT", CombatEventCodec.encode(death)), dragon, null);
+            long edition = 1;
+            for (var action : List.of(HistoryRevision.Action.CORRECT, HistoryRevision.Action.VERIFY,
+                    HistoryRevision.Action.VOID, HistoryRevision.Action.UNVOID)) {
+                var request = revision(edition++, 5_000_000, false, action, player);
+                assertEquals(CommitResult.APPLIED, store.reviseHistory(request, audit(request.operationId(), "HISTORY_" + action, "before", "after")));
+            }
+        }
+        ForeignEncoding.revise(db);
+        return db;
+    }
+
+    private static RoundSnapshot projected(RoundSnapshot before, RoundResult result, long nanos) {
+        return new RoundSnapshot(before.roundId(), before.sequence(), before.seed(), before.version(), before.rules(), before.phase(),
+                before.pauseReason(), nanos, before.remainingPhaseNanos(), before.participants(), before.cleanShutdown(),
+                before.timingUncertain(), result);
+    }
+
     private AdminAudit audit(UUID operation, String action, String before, String after) {
         return new AdminAudit(operation, round, "admin-uuid", action, "人工检查原始证据后的原因", before, after, 1000);
     }

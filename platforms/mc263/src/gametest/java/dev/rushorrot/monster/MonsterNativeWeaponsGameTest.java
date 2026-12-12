@@ -135,6 +135,74 @@ public final class MonsterNativeWeaponsGameTest {
         });
     }
 
+    /** The sortie ends within the forty-tick interval of its last throw: the rest must not follow the player out. */
+    @GameTest(maxTicks = 200)
+    public void drownedTridentCooldownIsClearedWhenTheSortieIsCleared(GameTestHelper test) {
+        tridentCooldownLeavesWith(test, MonsterRoles::clear);
+    }
+
+    @GameTest(maxTicks = 200)
+    public void drownedTridentCooldownIsClearedWhenTheSortieIsSuspended(GameTestHelper test) {
+        tridentCooldownLeavesWith(test, MonsterRoles::suspend);
+    }
+
+    private static void tridentCooldownLeavesWith(GameTestHelper test, java.util.function.Consumer<net.minecraft.server.level.ServerPlayer> leave) {
+        var player = actor(test);
+        test.runAfterDelay(80, () -> {
+            try {
+                throwTrident(test, player, () -> {
+                    try {
+                        test.assertTrue(player.getCooldowns().isOnCooldown(new ItemStack(Items.TRIDENT)), "A throw puts the trident on the vanilla cooldown");
+                        player.getCooldowns().addCooldown(new ItemStack(Items.COMPASS), 100);
+                        leave.accept(player);
+                        test.assertFalse(player.getCooldowns().isOnCooldown(new ItemStack(Items.TRIDENT)),
+                                "Leaving the body takes the trident's rest with it");
+                        test.assertTrue(player.getCooldowns().isOnCooldown(new ItemStack(Items.COMPASS)),
+                                "Only the sortie's own cooldown goes; other items keep theirs");
+                    } finally { tridents(player).forEach(Entity::discard); remove(player); }
+                    test.succeed();
+                });
+            } catch (Throwable error) { tridents(player).forEach(Entity::discard); remove(player); throw error; }
+        });
+    }
+
+    /** Dropping the held use mid-sortie (stopActions, a round that cannot act) never resets the throw interval. */
+    @GameTest(maxTicks = 220)
+    public void drownedTridentCooldownSurvivesMidSortieInterruption(GameTestHelper test) {
+        var player = actor(test);
+        test.runAfterDelay(80, () -> {
+            try {
+                throwTrident(test, player, () -> {
+                    try {
+                        tridents(player).forEach(Entity::discard);
+                        MonsterNativeWeapons.clear(player);
+                        test.assertTrue(player.getCooldowns().isOnCooldown(new ItemStack(Items.TRIDENT)), "An interruption keeps the cooldown");
+                        test.assertFalse(MonsterNativeWeapons.startUse(player, InteractionHand.OFF_HAND), "The interval is not reset by the interruption");
+                        test.runAfterDelay(40, () -> {
+                            try {
+                                MonsterNativeWeapons.clear(player);
+                                test.assertTrue(MonsterNativeWeapons.startUse(player, InteractionHand.OFF_HAND), "The interval still ends forty ticks after the throw");
+                            } finally { tridents(player).forEach(Entity::discard); remove(player); }
+                            test.succeed();
+                        });
+                    } catch (Throwable error) { tridents(player).forEach(Entity::discard); remove(player); throw error; }
+                });
+            } catch (Throwable error) { tridents(player).forEach(Entity::discard); remove(player); throw error; }
+        });
+    }
+
+    /** A drowned form throws its offhand trident one tick after the charge is ready; {@code then} runs just after. */
+    private static void throwTrident(GameTestHelper test, net.minecraft.server.level.ServerPlayer player, Runnable then) {
+        MonsterRoles.select(player, "zombie"); MonsterRoles.convert(player, MonsterForm.DROWNED);
+        player.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.TRIDENT)); player.setYRot(0); player.setXRot(-30);
+        test.assertTrue(MonsterNativeWeapons.startUse(player, InteractionHand.OFF_HAND), "A drowned can use its real offhand trident");
+        test.runAfterDelay(11, () -> {
+            player.releaseUsingItem();
+            test.assertValueEqual(tridents(player).size(), 1, "The charged release throws one trident");
+            then.run();
+        });
+    }
+
     @GameTest(maxTicks = 200)
     public void tridentOverrideRejectsOwnImpactBeforeNativeSideEffects(GameTestHelper test) {
         var player = actor(test);
