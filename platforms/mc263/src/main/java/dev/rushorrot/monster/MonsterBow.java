@@ -115,7 +115,7 @@ public final class MonsterBow {
             var arms = arms(player);
             int tier = MonsterRoundRuntime.sortieTier(player);
             MonsterBowDisplay.update(player, body.form(), arms, body.model() == null ? null : profile(player, body, arms, tier), tier,
-                    quiverCooldownRemaining(player), quiverCooldownMillis(player, body));
+                    armsForSale(player), quiverCooldownRemaining(player), quiverCooldownMillis(player, body));
         } else MonsterBowDisplay.clear(player);
         var bow = body.bow();
         boolean raised = raised(player);
@@ -400,6 +400,8 @@ public final class MonsterBow {
      * winner's celebration keeps them, as it keeps its form and skills ({@link MonsterRoundRuntime#canAct}).
      */
     private static BowArms arms(ServerPlayer player) { return MonsterRoundRuntime.sortieKit(player).bowArms(); }
+    /** Whether a witch sells this body bow upgrades: in a formal round, not to a development fixture outside one. */
+    private static boolean armsForSale(ServerPlayer player) { return MonsterRoundRuntime.rules(player).isPresent(); }
     /** This sortie's bow: its upgrades at the sortie's tier ({@link #profile(ServerPlayer, Body, BowArms, int)}). */
     private static BowProfile profile(ServerPlayer player, Body body) {
         return profile(player, body, arms(player), MonsterRoundRuntime.sortieTier(player));

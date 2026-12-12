@@ -11,10 +11,11 @@ import org.junit.jupiter.api.Test;
 /** The bow's description of its skills and upgrades (docs/plan/骷髅专武.md §5, §8), from the upgrades, the profile and the tier alone. */
 class MonsterBowDisplayTest {
     @Test
-    void aBowWithoutUpgradesPointsToTheWitch() {
+    void aBowWithoutUpgradesPointsToTheWitchWhereSheSellsThem() {
         for (int tier = 1; tier <= 5; tier++) {
             var profile = BowArms.NONE.profile(20, 20, 3, tier);
-            assertEquals(List.of(MonsterBowDisplay.UPGRADE_HINT), MonsterBowDisplay.armsLines(BowArms.NONE, profile, tier));
+            assertEquals(List.of(MonsterBowDisplay.UPGRADE_HINT), MonsterBowDisplay.armsLines(BowArms.NONE, profile, tier, true));
+            assertEquals(List.of(), MonsterBowDisplay.armsLines(BowArms.NONE, profile, tier, false), "Nothing to point to where no upgrade is sold");
         }
         assertEquals("女巫那里能买专武，升级这把弓", MonsterBowDisplay.UPGRADE_HINT);
     }
@@ -26,7 +27,7 @@ class MonsterBowDisplayTest {
                 "冲锋 **1** 级 · 沉稳 **5** 级 · 重弓 **1** 级",
                 "本次追 **★5**，专武发挥 **100%**",
                 "拉满 **0.8** 秒 · 射后间隔 **0.8** 秒 · 箭速 **3.2** · 散布 **0**"),
-                MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 3, 5), 5));
+                MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 3, 5), 5, true));
     }
 
     @Test
@@ -37,10 +38,10 @@ class MonsterBowDisplayTest {
                 "本次追 **★3**，专武发挥 **70%**",
                 "拉满 **0.5** 秒 · 射后间隔 **0.3** 秒 · 箭速 **1.6** · 散布 **4.8**",
                 "最长蓄力 **3.1** 秒"),
-                MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 3, 3), 3), "The full draw counts as its first second");
+                MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 3, 3), 3, false), "The full draw counts as its first second");
         var top = new BowArms(1, 1, 5, Set.of(BowSkill.BREATH));
-        assertEquals("最长蓄力 **10** 秒", MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 5), 5).getLast());
-        assertEquals("最长蓄力 **4.6** 秒", MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 1), 1).getLast());
+        assertEquals("最长蓄力 **10** 秒", MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 5), 5, true).getLast());
+        assertEquals("最长蓄力 **4.6** 秒", MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 1), 1, true).getLast());
     }
 
     @Test
@@ -48,9 +49,10 @@ class MonsterBowDisplayTest {
         var arms = new BowArms(4, 4, 4, Set.of());
         var profile = arms.profile(20, 20, 3, 5);
         assertEquals(List.of(), MonsterBowDisplay.skillLines(profile, true));
-        assertEquals(MonsterBowDisplay.armsLines(arms, profile, 5), MonsterBowDisplay.lore(arms, profile, 5, true));
+        assertEquals(MonsterBowDisplay.armsLines(arms, profile, 5, true), MonsterBowDisplay.lore(arms, profile, 5, true, true));
         var plain = BowArms.NONE.profile(20, 20, 3, 1);
-        assertEquals(List.of(MonsterBowDisplay.UPGRADE_HINT), MonsterBowDisplay.lore(BowArms.NONE, plain, 1, true));
+        assertEquals(List.of(MonsterBowDisplay.UPGRADE_HINT), MonsterBowDisplay.lore(BowArms.NONE, plain, 1, true, true));
+        assertEquals(List.of(), MonsterBowDisplay.lore(BowArms.NONE, plain, 1, false, true));
     }
 
     @Test
@@ -60,9 +62,9 @@ class MonsterBowDisplayTest {
         assertEquals("备箭：潜行时拉满弓松手，5 秒内右键连射，共 5 支", MonsterBowDisplay.QUIVER_HOW_TO);
         assertEquals(List.of(MonsterBowDisplay.QUIVER_HOW_TO, "备箭已就绪", MonsterBowDisplay.QUIVER_ONLY), MonsterBowDisplay.skillLines(profile, true));
         assertEquals(List.of(MonsterBowDisplay.QUIVER_HOW_TO, "备箭冷却中", MonsterBowDisplay.QUIVER_ONLY), MonsterBowDisplay.skillLines(profile, false));
-        var lore = MonsterBowDisplay.lore(arms, profile, 5, false);
+        var lore = MonsterBowDisplay.lore(arms, profile, 5, true, false);
         assertEquals(MonsterBowDisplay.skillLines(profile, false), lore.subList(0, 3));
-        assertEquals(MonsterBowDisplay.armsLines(arms, profile, 5), lore.subList(3, lore.size()), "The upgrades follow the skills");
+        assertEquals(MonsterBowDisplay.armsLines(arms, profile, 5, true), lore.subList(3, lore.size()), "The upgrades follow the skills");
     }
 
     @Test
