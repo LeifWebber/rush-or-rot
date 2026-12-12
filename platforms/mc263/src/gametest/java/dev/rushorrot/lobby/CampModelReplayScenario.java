@@ -34,12 +34,14 @@ import net.casual.arcade.replay.recorder.settings.SimpleRecorderSettings;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundChangeDifficultyPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
@@ -305,6 +307,15 @@ final class CampModelReplayScenario {
             worn.forEach((slot, stack) -> test.assertTrue(ItemStack.matches(stack, restatedGear.get(slot)),
                     "Model " + id + "'s " + slot + " in " + where + " as the client holds it"));
         }
+        // Flashback creates each model on its replay server at the difficulty the footage last gave, which creates no
+        // hostile mob at peaceful: the camp's zombie, skeleton and creeper went missing from every replay that way.
+        Difficulty difficulty = null;
+        for (var packet : written) {
+            if (packet instanceof ClientboundChangeDifficultyPacket change) difficulty = change.difficulty();
+            else if (packet instanceof ClientboundAddEntityPacket spawn && ids.contains(spawn.getId()))
+                test.assertTrue(difficulty != null && (difficulty != Difficulty.PEACEFUL || spawn.getType().isAllowedInPeaceful()),
+                        "Model " + id(spawn) + " can be created at the difficulty " + where + " gives (" + difficulty + ")");
+        }
         var held = teams(live, teamPrefix);
         test.assertValueEqual(teams(written, teamPrefix), held, "The gold teams in " + where + " as the client holds them");
         for (int i = 0; i <= lastSpawn; i++) {
@@ -323,6 +334,8 @@ final class CampModelReplayScenario {
             }
         }
     }
+
+    private static String id(ClientboundAddEntityPacket spawn) { return spawn.getId() + " (" + spawn.getType().getDescriptionId() + ")"; }
 
     private static ClientboundAddEntityPacket lastSpawn(List<Packet<?>> packets, int id) {
         ClientboundAddEntityPacket last = null;

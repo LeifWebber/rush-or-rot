@@ -41,12 +41,14 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundChangeDifficultyPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
 import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityTypes;
@@ -193,6 +195,51 @@ public final class ReplayCompatScenario {
                             packet instanceof ClientboundUpdateMobEffectPacket effect && effect.getEntityId() == filmed.getId()
                                     && effect.getEffect().equals(MobEffects.NIGHT_VISION)),
                             "The filmed player created anew is given its night vision again");
+                    RecordedPackets.forget(recorder);
+                    recorder.stop(false).whenComplete((length, failure) -> delete(directory, removed));
+                })
+                .thenWaitUntil(() -> test.assertTrue(removed.get(), "The stopped recording is removed"))
+                .thenSucceed();
+    }
+
+    /**
+     * Flashback creates the footage's entities on a replay server of its own, at the difficulty the footage last gave,
+     * and vanilla creates no hostile mob at peaceful: the footage is told easy in place of peaceful, its lock kept, so a
+     * peaceful dimension's monsters play back. The filmed player's own client is still told peaceful, and any other
+     * difficulty reaches the footage as it is.
+     */
+    public static void peacefulIsWrittenAsEasy(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        test.assertTrue(ReplayMixinPlugin.active(), "The compatibility layer is active beside the locked ServerReplay");
+        var client = TestClient.named(server, "Peaceful");
+        var filmed = client.place(test);
+        Path directory = server.getServerDirectory().resolve("replay-compat").resolve(UUID.randomUUID().toString());
+        var recorder = ReplayPlayerRecorders.create(filmed, directory, ReplayFormat.Flashback, SimpleRecorderSettings.Companion.getDEFAULT());
+        var written = RecordedPackets.watch(recorder);
+        var removed = new AtomicBoolean();
+        TestTeardown.atEnd(test, () -> {
+            RecordedPackets.forget(recorder);
+            if (!recorder.getStopped()) recorder.stop(false).whenComplete((length, failure) -> delete(directory, removed));
+        });
+        test.startSequence()
+                .thenExecute(() -> {
+                    test.assertTrue(recorder.start(ReplayRecorder.StartingMode.Start), "The recorder starts with its first snapshot");
+                    for (var sent : List.of(new ClientboundChangeDifficultyPacket(Difficulty.PEACEFUL, true),
+                            new ClientboundChangeDifficultyPacket(Difficulty.PEACEFUL, false),
+                            new ClientboundChangeDifficultyPacket(Difficulty.HARD, false))) {
+                        written.clear();
+                        client.clearPackets();
+                        filmed.connection.send(sent);
+                        var shown = client.packets(ClientboundChangeDifficultyPacket.class);
+                        test.assertTrue(shown.size() == 1 && shown.getFirst().difficulty() == sent.difficulty()
+                                && shown.getFirst().locked() == sent.locked(), "The client is told " + sent.difficulty() + " as sent");
+                        var filmedAs = written.stream().filter(ClientboundChangeDifficultyPacket.class::isInstance)
+                                .map(ClientboundChangeDifficultyPacket.class::cast).toList();
+                        var expected = sent.difficulty() == Difficulty.PEACEFUL ? Difficulty.EASY : sent.difficulty();
+                        test.assertTrue(filmedAs.size() == 1 && filmedAs.getFirst().difficulty() == expected
+                                && filmedAs.getFirst().locked() == sent.locked(),
+                                "The footage is told " + expected + (sent.locked() ? ", locked," : "") + " for " + sent.difficulty());
+                    }
                     RecordedPackets.forget(recorder);
                     recorder.stop(false).whenComplete((length, failure) -> delete(directory, removed));
                 })
