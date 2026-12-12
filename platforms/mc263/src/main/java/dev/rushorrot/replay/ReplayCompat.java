@@ -23,10 +23,12 @@ import net.casual.arcade.replay.util.flashback.FlashbackMeta;
 import net.casual.arcade.utils.entity.EntityUtilsKt;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundChangeDifficultyPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.ChunkPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,7 +41,9 @@ import org.slf4j.LoggerFactory;
  * first, exactly as {@code DisguiseConnectionMixin} shows the live ones (issue #153), and every snapshot ends with what
  * its player's client is shown that no packet of the server's own state carries (packet-only entities, teams and
  * player-list text: {@link ObserverView#restatements}). The filmed player itself is written as its own client shows
- * it, in the skin of its monster form (issue #154). On top of that, and never shown to a client, a player disguised as a monster carries their name above its head in the footage (issue #155). The round's
+ * it, in the skin of its monster form (issue #154). On top of that, and never shown to a client, a player disguised as
+ * a monster carries their name above its head in the footage (issue #155), and a peaceful dimension is written as easy,
+ * or Flashback would create none of its monsters when it plays the replay ({@link #monstersPlayBack}). The round's
  * moments are marked on the recordings' timelines ({@link ReplayTimeline}, issue #156), and each Flashback replay is
  * titled with the name of the player it films ({@link #titled}).
  *
@@ -79,11 +83,11 @@ public final class ReplayCompat {
      */
     public static Packet<?> recorded(ReplayRecorder recorder, Packet<?> packet) {
         try {
-            // An area recorder films for no one in particular: nothing to show it.
-            if (!(recorder instanceof ReplayPlayerRecorder playerRecorder)) return packet;
+            // An area recorder films for no one in particular: nothing to show it, only what any footage needs.
+            if (!(recorder instanceof ReplayPlayerRecorder playerRecorder)) return monstersPlayBack(packet);
             var owner = owner(playerRecorder);
             var observed = owner == null ? packet : ObserverView.rewrite(owner, packet);
-            return namedInFootage(playerRecorder.getRecordingPlayerUUID(), observed);
+            return monstersPlayBack(namedInFootage(playerRecorder.getRecordingPlayerUUID(), observed));
         } catch (RuntimeException | LinkageError failure) {
             failed("录像写入的数据包", failure);
             return packet;
@@ -193,6 +197,21 @@ public final class ReplayCompat {
         values.add(SynchedEntityData.DataValue.create(customName, Optional.of(Component.literal(name))));
         values.add(SynchedEntityData.DataValue.create(nameVisible, true));
         return new ClientboundSetEntityDataPacket(data.id(), values);
+    }
+
+    /**
+     * Footage only, never a client: the difficulty a replay is told is never peaceful, so the hostile mobs of a peaceful
+     * dimension play back. Flashback plays a replay on a server of its own and creates every entity of the footage there
+     * ({@code EntityType.create(level, LOAD)}), at the difficulty the footage last gave; vanilla creates no hostile
+     * mob at peaceful, so the camp's own monsters and the courtyard's zombie, skeleton and creeper models went missing
+     * from every replay, while the players' clients showed them all along. Easy is the nearest difficulty that has
+     * them; the replay server ticks no mob, so the footage plays the same otherwise. The lock is kept. Any thread.
+     */
+    // TODO: [Refactor] A workaround for Flashback, which should create the footage's entities ignoring the spawn checks
+    // (EntitySpawnRequest with ignoreChecks) as the client itself does; once it does, the footage can keep the peaceful.
+    private static Packet<?> monstersPlayBack(Packet<?> packet) {
+        if (!(packet instanceof ClientboundChangeDifficultyPacket change) || change.difficulty() != Difficulty.PEACEFUL) return packet;
+        return new ClientboundChangeDifficultyPacket(Difficulty.EASY, change.locked());
     }
 
     /**
