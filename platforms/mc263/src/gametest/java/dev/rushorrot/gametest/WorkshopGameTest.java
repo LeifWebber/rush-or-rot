@@ -10,6 +10,7 @@ import dev.rushorrot.lobby.ButtonMenu;
 import dev.rushorrot.lobby.workshop.Draft;
 import dev.rushorrot.lobby.workshop.Toolkit;
 import dev.rushorrot.lobby.workshop.Workshop;
+import dev.rushorrot.admin.AdminConsole;
 import dev.rushorrot.lobby.workshop.WorkshopTable;
 import dev.rushorrot.player.PlayerProfiles;
 import dev.rushorrot.round.RoundRuntime;
@@ -74,10 +75,29 @@ public final class WorkshopGameTest {
                 .thenIdle(3)
                 .thenExecute(() -> {
                     test.assertValueEqual(tables(f.a.player), 0, "A 2-level operator alone is no builder and carries no workshop table");
+                    test.assertValueEqual(consoles(f.a.player), 0, "…nor the admin panel, which only a 3-level operator can use");
                     packet(f.a.player, "ror lobby");
+                    op(f, f.b, PermissionLevel.ADMINS);
                 })
                 .thenIdle(2)
                 .thenExecute(() -> {
+                    test.assertValueEqual(consoles(f.b.player), 1, "A 3-level operator in camp is handed the admin panel");
+                    test.assertTrue(AdminConsole.CONSOLE.is(f.b.player.getInventory().getItem(AdminConsole.CONSOLE.slot())), "…in its own hotbar slot");
+                    test.assertValueEqual(tables(f.b.player), 0, "…and no workshop table: running the match is no builder role");
+                    f.b.player.getInventory().setSelectedSlot(AdminConsole.CONSOLE.slot());
+                    f.b.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    test.assertTrue(InfoDialogs.page(f.b).contains("立即开局"), "Right-clicking the admin panel opens /ror admin: " + InfoDialogs.page(f.b));
+                    test.assertValueEqual(consoles(f.b.player), 1, "…and the panel item stays");
+                    InfoDialogs.press(test, f.b, "关闭", java.util.Map.of());
+                    f.server.getPlayerList().deop(new NameAndId(f.b.profile));
+                })
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    test.assertTrue(InfoDialogs.showing(f.b).isEmpty(), "Closing the panel closes it");
+                    test.assertValueEqual(consoles(f.b.player), 0, "A deopped player loses the admin panel");
                     test.assertFalse(ButtonMenu.isMenu(f.a.player), "A 2-level operator alone cannot open the workshop");
                     test.assertTrue(workshop(f).drafts().isEmpty(), "…nor start the first draft");
                     grant(f, f.a, WorkshopRoster.Role.BUILDER);
@@ -87,7 +107,7 @@ public final class WorkshopGameTest {
                     test.assertValueEqual(tables(f.b.player), 0, "Others carry no workshop table");
                     var inventory = f.a.player.getInventory();
                     int slot = -1;
-                    for (int i = 0; i < 9; i++) if (WorkshopTable.is(inventory.getItem(i))) slot = i;
+                    for (int i = 0; i < 9; i++) if (WorkshopTable.TABLE.is(inventory.getItem(i))) slot = i;
                     test.assertTrue(slot >= 0, "The table is in the hotbar");
                     inventory.setSelectedSlot(slot);
                     f.a.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
@@ -378,10 +398,10 @@ public final class WorkshopGameTest {
                         List<String> advancements, String dimension, int effects) {
         static Body of(ServerPlayer p) {
             var inventory = new ArrayList<ItemStack>();
-            // The camp's workshop table is projected for builders, never a possession: a body that lost the role lacks it.
+            // The camp's tools are projected for their holders, never a possession: a body that lost the role lacks them.
             for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
                 var stack = p.getInventory().getItem(i);
-                inventory.add(dev.rushorrot.lobby.workshop.WorkshopTable.is(stack) ? ItemStack.EMPTY : stack.copy());
+                inventory.add(dev.rushorrot.lobby.CampTool.any(stack) ? ItemStack.EMPTY : stack.copy());
             }
             var ender = new ArrayList<ItemStack>();
             for (int i = 0; i < p.getEnderChestInventory().getContainerSize(); i++) ender.add(p.getEnderChestInventory().getItem(i).copy());
@@ -493,11 +513,18 @@ public final class WorkshopGameTest {
                 && Toolkit.kind(inventory.getItem(Toolkit.PUBLISH_SLOT)).orElse("").equals("publish")
                 && Toolkit.kind(inventory.getItem(Toolkit.TOOLBOX_SLOT)).orElse("").equals("toolbox");
     }
+    /** Admin panels on the body, the cursor included. */
+    static int consoles(ServerPlayer player) {
+        int n = AdminConsole.CONSOLE.is(player.containerMenu.getCarried()) ? 1 : 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++)
+            if (AdminConsole.CONSOLE.is(player.getInventory().getItem(i))) n += player.getInventory().getItem(i).getCount();
+        return n;
+    }
     /** Workshop tables on the body, the cursor included. */
     static int tables(ServerPlayer player) {
-        int n = WorkshopTable.is(player.containerMenu.getCarried()) ? 1 : 0;
+        int n = WorkshopTable.TABLE.is(player.containerMenu.getCarried()) ? 1 : 0;
         for (int i = 0; i < player.getInventory().getContainerSize(); i++)
-            if (WorkshopTable.is(player.getInventory().getItem(i))) n += player.getInventory().getItem(i).getCount();
+            if (WorkshopTable.TABLE.is(player.getInventory().getItem(i))) n += player.getInventory().getItem(i).getCount();
         return n;
     }
     static void op(HumanEntryGameTest.Fixture f, HumanEntryGameTest.Fixture.Peer peer, PermissionLevel level) {

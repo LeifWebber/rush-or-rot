@@ -699,7 +699,6 @@ public final class Workshop {
         tickPastes();
         tickPublishes();
         tickBuilders();
-        WorkshopTable.tick(server);
         checks.tick(this, server.getTickCount());
         view.tick(this, server.getTickCount());
         markerPreview.tick(this, server.getTickCount());
