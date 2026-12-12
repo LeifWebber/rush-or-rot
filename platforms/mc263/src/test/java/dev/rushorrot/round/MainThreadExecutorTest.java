@@ -30,6 +30,15 @@ final class MainThreadExecutorTest {
         assertEquals(2,applied.get());assertFalse(loop.active());
     }
 
+    @Test void deferredCallbackNeverRunsInsideTheOwnersCall(){
+        var loop=new Loop();var applied=new AtomicInteger();
+        // Already complete when the owner attaches the callback: the completion fires on the owner itself.
+        CompletableFuture.completedFuture(null).whenComplete((ignored,error)->loop.callbacks().deferred().execute(applied::incrementAndGet));
+        assertEquals(0,applied.get());loop.drain();assertEquals(1,applied.get());
+        loop.stopped=true;loop.callbacks().deferred().execute(applied::incrementAndGet);loop.drain();
+        assertEquals(1,applied.get());
+    }
+
     @Test void queuedCallbackRejectsWhenShutdownWinsTheRace()throws Exception{
         var loop=new Loop();var applied=new AtomicInteger();var rejected=new AtomicInteger();
         try(var worker=Executors.newSingleThreadExecutor()){
