@@ -114,48 +114,16 @@ class MonsterSkillSessionTest {
         }
     }
 
-    @Test void staleIdentityRetiredSkillAndShutdownDoNotReserveCooldownOrCallSuccess() throws Exception {
+    @Test void staleIdentityAndShutdownDoNotReserveCooldownOrCallSuccess() throws Exception {
         try (var session = open(seed())) {
             request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
             reject(reply -> session.requestMonsterSkill(UUID.randomUUID(), player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             reject(reply -> session.requestMonsterSkill(round, player, 4, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             reject(reply -> session.requestMonsterSkill(round, player, 3, 4, MonsterSkill.SKELETON_QUIVER, NOW, reply));
-            reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.ZOMBIE_SUMMON, NOW, reply));
             assertTrue(session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().isEmpty());
             session.prepareStop();
             reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             assertEquals(RoundSession.State.OPEN, session.state());
-        }
-    }
-
-    @Test void retiredZombieSkillKeepsHistoricalDeadlineButCannotWriteOrInvokeEffect() throws Exception {
-        Path path = seed(MonsterRole.ZOMBIE, Map.of(MonsterSkill.ZOMBIE_SUMMON, NOW + 90_000));
-        try (var session = open(path)) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
-            var before = session.snapshot().orElseThrow();
-            var effects = new AtomicInteger();
-            var answer = new AtomicReference<RoundSession.Reply>();
-            session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.ZOMBIE_SUMMON, NOW + 90_000, reply -> {
-                if (reply.success()) effects.incrementAndGet();
-                answer.set(reply);
-            });
-            pump(() -> answer.get() != null);
-            assertFalse(answer.get().success());
-            assertTrue(answer.get().message().contains("已退役"));
-            assertEquals(0, effects.get());
-            assertFalse(session.mutationPending());
-            assertEquals(before, session.snapshot().orElseThrow());
-            // The active skill still separately enforces the deployed species requirement.
-            reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
-            try (var store = new SqliteRoundStore(path, "test")) {
-                var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
-                assertEquals(before.version(), saved.version());
-                assertEquals(NOW + 90_000, saved.participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.ZOMBIE_SUMMON));
-            }
-        }
-        try (var session = open(path)) {
-            assertEquals(45_000, session.snapshot().orElseThrow().participants().get(player)
-                    .monsterSkillRemainingMillis(MonsterSkill.ZOMBIE_SUMMON, NOW + 45_000));
         }
     }
 

@@ -552,8 +552,8 @@ public record MonsterWallet(int coins, boolean roleChosen,
      * goods return to {@code order}, and its parked body still holds the gear it set out with ({@link #parkedGear}).
      */
     public MonsterWallet cancelDeploy(RulesConfig rules) {
-        // A resumed outing not yet landed when it was read from schema 18 recorded no investment (0), so taking back what
-        // it froze would go negative: clamp to 0.
+        // What the resumption froze is recomputed from the current rules, never recorded: it must not take back more
+        // than the recorded investment, so clamp to 0.
         long investment = !hasParkedBody() || !MonsterWorth.spoilsEnabled(rules) ? 0
                 : Math.max(0, sortieInvestment - frozenInvestment(rules));
         var restored = new EnumMap<ShopOffer, Integer>(ShopOffer.class); restored.putAll(order);

@@ -1074,8 +1074,6 @@ public final class MonsterRoles {
     static boolean bowShot(Entity entity) { return entity instanceof AbstractArrow && taggedOwner(entity, SHOT_OWNER) != null; }
     /** The monster player whose bow loosed {@code entity}, or null when no monster's bow did ({@link #tagShot}). */
     static UUID shotOwner(Entity entity) { return entity instanceof AbstractArrow ? taggedOwner(entity, SHOT_OWNER) : null; }
-    /** Retained as a rejected historical prototype entry point, never a second egg supply. */
-    @Deprecated public static boolean summon(ServerPlayer player) { return false; }
     public static boolean ignite(ServerPlayer player) { return MonsterCreeper.use(player, InteractionHand.MAIN_HAND); }
     /** Igniting on purpose or burning a lit fuse; the passive swell a landing adds is not igniting. */
     public static boolean isIgniting(ServerPlayer player) { return MonsterCreeper.isIgniting(player); }

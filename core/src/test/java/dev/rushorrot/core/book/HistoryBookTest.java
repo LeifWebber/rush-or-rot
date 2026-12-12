@@ -262,12 +262,12 @@ class HistoryBookTest {
         assertEquals(fake.player, fake.lastReader, "The report is composed for its recipient");
     }
 
-    @Test void automaticOperationIdIsTheOneTheVolumeBuildsGaveTheFirstVolume() {
+    @Test void automaticOperationIdKeepsItsDerivation() {
         UUID player = UUID.randomUUID(), round = UUID.randomUUID();
-        // Exactly what schema-6 builds derived for (player, round, edition 2, volume 1).
-        var legacy = UUID.nameUUIDFromBytes(("ror-auto-book/" + player + "/" + round + "/2/1")
+        // The trailing /1 included: changing the derivation would give every claim a different operation.
+        var expected = UUID.nameUUIDFromBytes(("ror-auto-book/" + player + "/" + round + "/2/1")
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        assertEquals(legacy, HistoryBookService.automaticOperationId(new BookClaim(player, round, 2, false)));
+        assertEquals(expected, HistoryBookService.automaticOperationId(new BookClaim(player, round, 2, false)));
     }
 
     @Test void fullAndOfflineLeaveAutomaticClaimPending() {

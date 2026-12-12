@@ -15,7 +15,7 @@ class ParticipationExitTest {
     private final AtomicLong clock = new AtomicLong();
     private Participant human(UUID id) { return new Participant(id, "Human" + id.toString().substring(0, 4),
             ParticipantRole.HUMAN_ACTIVE, true, false, 70, 0, 2, 3,
-            MonsterRole.CREEPER, MonsterDimension.NETHER, 0, 4, Map.of(MonsterSkill.ZOMBIE_SUMMON, 80_000L)); }
+            MonsterRole.CREEPER, MonsterDimension.NETHER, 0, 4, Map.of(MonsterSkill.SKELETON_QUIVER, 80_000L)); }
     private Participant monster() { return new Participant(m, "Monster", ParticipantRole.MONSTER_LOBBY,
             true, false, 50, 0, 1, 2, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 3, Map.of()); }
     private RoundEngine engine(GameMode mode, RoundPhase phase, long remaining, Participant... participants) {

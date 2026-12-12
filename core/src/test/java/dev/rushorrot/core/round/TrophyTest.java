@@ -265,21 +265,11 @@ class TrophyTest {
         crowd.set(3, camp(RIVAL, 0));
         var over = snapshot(RULES, crowd.toArray(Participant[]::new));
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.encode(over));
-        // Nor is it read: not as written now, and not as the schema before heads wrote it, without their empty tail.
+        // Nor is it read.
         byte[] unread = RoundSnapshotCodec.encode(over, Integer.MAX_VALUE);
         assertTrue(unread.length <= 4 * 1024 * 1024 + RoundSnapshotCodec.MAX_TROPHY_BYTES);
         corrupt(unread);
-        corrupt(schema20(RoundSnapshotCodecMigrationTest.currentAsV22(unread, over.joinOrder().size())));
-        crowd.removeLast();
-        var within = snapshot(RULES, crowd.toArray(Participant[]::new));
-        assertEquals(within, RoundSnapshotCodec.decode(schema20(RoundSnapshotCodecMigrationTest.encodeV22(within))));
     }
-
-    /**
-     * A snapshot without heads as schema 20 wrote it: no heads' empty counts, and none of what schema 22 added (each
-     * wallet's net spending, the witch's stock).
-     */
-    private static byte[] schema20(byte[] headless) { return RoundSnapshotCodecMigrationTest.asOlderSchema(headless, 20); }
 
     @Test void aRevivalCarriesEverythingHeldIntoTheNewLifeOnce() {
         var first = head(ALICE);

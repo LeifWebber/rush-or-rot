@@ -17,7 +17,7 @@ import java.util.UUID;
  * @param joinOrder       the order participants entered play: each one's id, once, from the moment it first leaves
  *                        {@link ParticipantRole#LOBBY}. Nobody leaves the list, whatever happens to the participant
  *                        afterwards. The canonical constructor appends anyone missing, by id, so those who entered
- *                        together and a snapshot built without it (an older schema, a test) still name everyone in
+ *                        together and a snapshot built without it (a convenience constructor, a test) still name everyone in
  *                        play, deterministically
  */
 public record RoundSnapshot(UUID roundId, long sequence, long seed, long version, RulesConfig rules,

@@ -12,11 +12,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.UUID;
 
-/** Bounded, deterministic format. Schema upgrades must be explicit, never Java object deserialization. */
+/**
+ * Bounded, deterministic format, never Java object deserialization. Only the current {@link #SCHEMA} is read: any change
+ * to the format bumps it, and snapshots written under another version are refused rather than migrated.
+ */
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 32;
+    static final int SCHEMA = 33;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -25,9 +28,6 @@ public final class RoundSnapshotCodec {
      * and skin, each with an owner and a skin of its own.
      */
     static final int MAX_TROPHY_BYTES = 8 + Trophies.MAX_IN_ROUND * 2 * (Trophy.MAX_TEXT_BYTES + 512);
-
-    /** Stands in for the place a schema 10–21 entry never recorded, only to validate the entry before dropping it. */
-    private static final TotemPlace LEGACY_PLACE = new TotemPlace("legacy", 0, 0, 0);
 
     private RoundSnapshotCodec() {}
 
@@ -78,13 +78,13 @@ public final class RoundSnapshotCodec {
                 out.writeBoolean(totem.killer().isPresent());
                 if (totem.killer().isPresent()) writeUuid(out, totem.killer().get());
                 out.writeLong(totem.droppedAtChallengeNanos());
-                // Schema 22: where it lies, and when someone was last near it once it expired.
+                // Where it lies, and when someone was last near it once it expired.
                 writeText(out, totem.place().dimension());
                 out.writeInt(totem.place().x()); out.writeInt(totem.place().y()); out.writeInt(totem.place().z());
                 out.writeBoolean(totem.attendedAtChallengeNanos().isPresent());
                 if (totem.attendedAtChallengeNanos().isPresent()) out.writeLong(totem.attendedAtChallengeNanos().getAsLong());
             }
-            // Only lives that have shown some threat are written, after everything older schemas held.
+            // Only lives that have shown some threat are written.
             var threats = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
                     .filter(entry -> !entry.getValue().threat().equals(HumanThreat.NONE)).toList();
             out.writeInt(threats.size());
@@ -99,12 +99,12 @@ public final class RoundSnapshotCodec {
                 out.writeInt(locks.size());
                 for (var lock : locks) { writeUuid(out, lock.getKey()); out.writeLong(lock.getValue()); }
             }
-            // Schema 14: only players the witch remembers anything of; what earlier lives spent is schema 29's.
+            // Only players the witch remembers anything of; what earlier lives spent is written further on.
             var witches = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
                     .filter(entry -> !entry.getValue().witch().withSpent(0).equals(WitchRecord.NONE)).toList();
             out.writeInt(witches.size());
             for (var entry : witches) { writeUuid(out, entry.getKey()); writeWitch(out, entry.getValue().witch()); }
-            // Schema 15: each monster's personal hunt, whom it is out on and its tier, or a paused one's tier.
+            // Each monster's personal hunt, whom it is out on and its tier, or a paused one's tier.
             var hunts = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
                     .filter(entry -> !entry.getValue().sortie().equals(Sortie.NONE)).toList();
             out.writeInt(hunts.size());
@@ -113,21 +113,21 @@ public final class RoundSnapshotCodec {
                 var sortie = entry.getValue().sortie();
                 out.writeInt(sortie.tier());
                 out.writeBoolean(sortie.quarry().isPresent());
-                // Schema 18: whether an outing out on its quarry is still landing.
+                // Whether an outing out on its quarry is still landing.
                 if (sortie.quarry().isPresent()) { writeUuid(out, sortie.quarry().get()); out.writeBoolean(sortie.landing()); }
             }
-            // Schema 16: an administrator's pause, then the lives whose 初入荒野 an administrator ended.
+            // An administrator's pause, then the lives whose 初入荒野 an administrator ended.
             out.writeBoolean(snapshot.adminPaused());
             var waived = snapshot.participants().keySet().stream().sorted()
                     .filter(id -> snapshot.participants().get(id).shelterWaived()).toList();
             out.writeInt(waived.size());
             for (var id : waived) writeUuid(out, id);
-            // Schema 22: the witch's stock of returned totems, still within that limit.
+            // The witch's stock of returned totems, still within that limit.
             out.writeInt(snapshot.commons().witchTotemStock());
-            // Schema 23: the order participants entered play, which the locator bar's colours follow.
+            // The order participants entered play, which the locator bar's colours follow.
             out.writeInt(snapshot.joinOrder().size());
             for (var id : snapshot.joinOrder()) writeUuid(out, id);
-            // Schema 24: the skins participants entered with, then the humans each killed while a monster.
+            // The skins participants entered with, then the humans each killed while a monster.
             var skinned = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
                     .filter(entry -> entry.getValue().skin() != null).toList();
             out.writeInt(skinned.size());
@@ -144,17 +144,17 @@ public final class RoundSnapshotCodec {
                 writeUuid(out, entry.getKey());
                 out.writeInt(entry.getValue().monsterKills().count()); out.writeLong(entry.getValue().monsterKills().lastAtChallengeNanos());
             }
-            // Schema 25: what each life's kills of other humans scored, completing the threat written above.
+            // What each life's kills of other humans scored, completing the threat written above.
             var slayers = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
                     .filter(entry -> entry.getValue().threat().humanKillPoints() > 0).toList();
             out.writeInt(slayers.size());
             for (var entry : slayers) { writeUuid(out, entry.getKey()); out.writeInt(entry.getValue().threat().humanKillPoints()); }
-            // Schema 26: the bounties an administrator locked, completing the threat written above.
+            // The bounties an administrator locked, completing the threat written above.
             var locks = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
                     .filter(entry -> entry.getValue().threat().locked()).toList();
             out.writeInt(locks.size());
             for (var entry : locks) { writeUuid(out, entry.getKey()); out.writeInt(entry.getValue().threat().lockedStars()); }
-            // Schema 28: the stronghold each participant found this round.
+            // The stronghold each participant found this round.
             var finders = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
                     .filter(entry -> entry.getValue().stronghold() != null).toList();
             out.writeInt(finders.size());
@@ -163,17 +163,17 @@ public final class RoundSnapshotCodec {
                 var place = entry.getValue().stronghold();
                 out.writeInt(place.x()); out.writeInt(place.y()); out.writeInt(place.z());
             }
-            // Schema 29: what earlier monster lives spent toward the witch's totem trade, completing the witch records.
+            // What earlier monster lives spent toward the witch's totem trade, completing the witch records.
             var banked = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
                     .filter(entry -> entry.getValue().witch().spent() > 0).toList();
             out.writeInt(banked.size());
             for (var entry : banked) { writeUuid(out, entry.getKey()); out.writeInt(entry.getValue().witch().spent()); }
-            // Schema 31: since when the End is occupied, who is counted in it, who is awaited back after a restart, then the
+            // Since when the End is occupied, who is counted in it, who is awaited back after a restart, then the
             // End portals counting down or revealed, by place.
             writeEndPortals(out, snapshot.commons().endPortals());
             out.flush();
             if (bytes.size() > limit) throw new IllegalArgumentException("Snapshot exceeds size limit");
-            // Schema 21: the heads, last and outside that limit, bounded by their number instead.
+            // The heads, last and outside that limit, bounded by their number instead.
             int rest = bytes.size();
             writeTrophies(out, snapshot);
             out.flush();
@@ -260,14 +260,13 @@ public final class RoundSnapshotCodec {
         var supply = new java.util.EnumMap<ShopOffer, Integer>(ShopOffer.class);
         for (int i = 0; i < count; i++) {
             String id = readText(in, 128); int value = in.readInt();
-            if (ShopOffer.retired(id)) continue;
             if (supply.put(ShopOffer.fromId(id), value) != null) throw new IOException("Duplicate revival supply");
         }
         try { return new WitchRecord(seen, life, supply, landed, 0); }
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid witch record", invalid); }
     }
 
-    /** Schema 21: each skin once, then the heads of every participant that owns any, naming their skin by its index. */
+    /** Each skin once, then the heads of every participant that owns any, naming their skin by its index. */
     private static void writeTrophies(DataOutputStream out, RoundSnapshot snapshot) throws IOException {
         var owners = snapshot.participants().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
                 .filter(entry -> !entry.getValue().trophies().equals(Trophies.NONE)).toList();
@@ -345,20 +344,13 @@ public final class RoundSnapshotCodec {
         return trophies;
     }
 
-    private static HumanThreat readThreat(DataInputStream in, int schema) throws IOException {
+    private static HumanThreat readThreat(DataInputStream in) throws IOException {
         int life = in.readInt(), kills = in.readInt();
-        // Schemas 11–14 also counted hunts launched at the life, and when each hunter last counted.
-        if (schema < 15) in.readInt();
         int count = in.readInt();
         if (count < 0 || count > Bounty.MILESTONES.size()) throw new IOException("Invalid threat milestone count");
         var milestones = new java.util.HashSet<String>();
         for (int i = 0; i < count; i++) {
             if (!milestones.add(readText(in, 256))) throw new IOException("Duplicate threat milestone");
-        }
-        if (schema < 15) {
-            int hunters = in.readInt();
-            if (hunters < 0 || hunters > MAX_PARTICIPANTS) throw new IOException("Invalid threat hunter count");
-            for (int i = 0; i < hunters; i++) { readUuid(in); in.readLong(); }
         }
         try { return new HumanThreat(life, kills, 0, milestones); }
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid human threat", invalid); }
@@ -369,8 +361,7 @@ public final class RoundSnapshotCodec {
         try {
             var in = new DataInputStream(new ByteArrayInputStream(bytes));
             if (in.readInt() != MAGIC) throw new IOException("Unsupported snapshot format");
-            int schema = in.readInt();
-            if (schema < 1 || schema > SCHEMA) throw new IOException("Unsupported snapshot schema");
+            if (in.readInt() != SCHEMA) throw new IOException("Unsupported snapshot schema");
             UUID id = readUuid(in);
             long sequence = in.readLong(), seed = in.readLong(), version = in.readLong();
             RulesConfig rules = RulesConfig.decode(readText(in, 131_072));
@@ -388,29 +379,20 @@ public final class RoundSnapshotCodec {
                 boolean online = in.readBoolean(), ready = in.readBoolean();
                 long humanNanos = in.readLong(), joinedAt = in.readLong();
                 int lifeSequence = in.readInt();
-                int revivalCharges = schema >= 6 ? in.readInt() : (in.readBoolean() ? 1 : 0);
-                // Schemas 2–8 recorded a spawn-protection exit flag; the protection no longer exists.
-                if (schema >= 2 && schema <= 8) in.readBoolean();
-                MonsterRole monsterRole = schema >= 3 ? MonsterRole.valueOf(readText(in, 64)) : MonsterRole.ZOMBIE;
-                MonsterDimension monsterDimension = schema >= 3 ? MonsterDimension.valueOf(readText(in, 64)) : MonsterDimension.OVERWORLD;
-                // Older snapshots did not admit monster outings. Grant no bypass of the first wait.
-                long monsterCooldown = schema >= 3 ? in.readLong()
-                        : role == ParticipantRole.MONSTER_LOBBY || role == ParticipantRole.MONSTER_DEPLOYED
-                                ? RoundEngine.MONSTER_COOLDOWN_NANOS : 0;
-                int deploymentSequence = schema >= 3 ? in.readInt() : 0;
+                int revivalCharges = in.readInt();
+                MonsterRole monsterRole = MonsterRole.valueOf(readText(in, 64));
+                MonsterDimension monsterDimension = MonsterDimension.valueOf(readText(in, 64));
+                long monsterCooldown = in.readLong();
+                int deploymentSequence = in.readInt();
                 var skillCooldowns = new LinkedHashMap<MonsterSkill, Long>();
-                if (schema >= 4) {
-                    int skills = in.readInt();
-                    if (skills < 0 || skills > MonsterSkill.values().length) throw new IOException("Invalid skill cooldown count");
-                    for (int skillIndex = 0; skillIndex < skills; skillIndex++) {
-                        var skill = MonsterSkill.fromId(readText(in, 128));
-                        if (skillCooldowns.put(skill, in.readLong()) != null) throw new IOException("Duplicate skill cooldown");
-                    }
+                int skills = in.readInt();
+                if (skills < 0 || skills > MonsterSkill.values().length) throw new IOException("Invalid skill cooldown count");
+                for (int skillIndex = 0; skillIndex < skills; skillIndex++) {
+                    var skill = MonsterSkill.fromId(readText(in, 128));
+                    if (skillCooldowns.put(skill, in.readLong()) != null) throw new IOException("Duplicate skill cooldown");
                 }
-                // Rounds saved before the coin economy carry an empty wallet; their rules keep it disabled.
-                MonsterWallet wallet = schema >= 7 ? readWallet(in, schema) : MonsterWallet.EMPTY;
-                // Older lives start their survival bounty from the upgrade instead of inheriting cross-life time.
-                long lifeHumanNanos = schema >= 7 ? in.readLong() : 0;
+                MonsterWallet wallet = readWallet(in);
+                long lifeHumanNanos = in.readLong();
                 Participant p = new Participant(playerId, name, role, online, ready,
                         humanNanos, joinedAt, lifeSequence, revivalCharges,
                         monsterRole, monsterDimension, monsterCooldown, deploymentSequence, skillCooldowns, wallet, lifeHumanNanos);
@@ -422,221 +404,163 @@ public final class RoundSnapshotCodec {
                 UUID winner = in.readBoolean() ? readUuid(in) : null;
                 result = new RoundResult(kind, winner, readText(in, 4096));
             }
-            // Schemas 1–9 predate dropped revival totems: nothing lies in the world. Schemas 10–21 recorded no place:
-            // their entries are read and dropped, so those totems can no longer be taken, and the platform's sweep
-            // removes the entities their tokens name (issue #110; the mod was in development, losing them was accepted).
             var looseTotems = new LinkedHashMap<UUID, LooseTotem>();
-            var unplaced = new java.util.HashSet<UUID>();
-            if (schema >= 10) {
-                int loose = in.readInt();
-                if (loose < 0 || loose > LooseTotem.MAX_REGISTERED) throw new IOException("Invalid loose totem count");
-                for (int i = 0; i < loose; i++) {
-                    UUID token = readUuid(in);
-                    UUID victim = readUuid(in);
-                    int victimLife = in.readInt();
-                    // Schemas 10–11 only dropped totems at a human's attack, always naming the killer.
-                    LooseTotem.Source source = schema >= 12 ? LooseTotem.Source.valueOf(readText(in, 64)) : LooseTotem.Source.HUMAN;
-                    java.util.Optional<UUID> killer = schema < 12 || in.readBoolean() ? java.util.Optional.of(readUuid(in)) : java.util.Optional.empty();
-                    long droppedAt = in.readLong();
-                    if (schema < 22) {
-                        if (looseTotems.containsKey(token) || !unplaced.add(token)) throw new IOException("Duplicate loose totem token");
-                        new LooseTotem(victim, victimLife, source, killer, droppedAt, LEGACY_PLACE); // Still validated.
-                        continue;
-                    }
-                    var place = new TotemPlace(readText(in, TotemPlace.MAX_DIMENSION_LENGTH * 4), in.readInt(), in.readInt(), in.readInt());
-                    var attended = in.readBoolean() ? java.util.OptionalLong.of(in.readLong()) : java.util.OptionalLong.empty();
-                    var totem = new LooseTotem(victim, victimLife, source, killer, droppedAt, place, attended);
-                    if (looseTotems.put(token, totem) != null) throw new IOException("Duplicate loose totem token");
-                }
+            int loose = in.readInt();
+            if (loose < 0 || loose > LooseTotem.MAX_REGISTERED) throw new IOException("Invalid loose totem count");
+            for (int i = 0; i < loose; i++) {
+                UUID token = readUuid(in);
+                UUID victim = readUuid(in);
+                int victimLife = in.readInt();
+                LooseTotem.Source source = LooseTotem.Source.valueOf(readText(in, 64));
+                java.util.Optional<UUID> killer = in.readBoolean() ? java.util.Optional.of(readUuid(in)) : java.util.Optional.empty();
+                long droppedAt = in.readLong();
+                var place = new TotemPlace(readText(in, TotemPlace.MAX_DIMENSION_LENGTH * 4), in.readInt(), in.readInt(), in.readInt());
+                var attended = in.readBoolean() ? java.util.OptionalLong.of(in.readLong()) : java.util.OptionalLong.empty();
+                var totem = new LooseTotem(victim, victimLife, source, killer, droppedAt, place, attended);
+                if (looseTotems.put(token, totem) != null) throw new IOException("Duplicate loose totem token");
             }
-            // Schemas 1–10 predate relative bounties: every life starts with no threat.
-            if (schema >= 11) {
-                int threats = in.readInt();
-                if (threats < 0 || threats > players.size()) throw new IOException("Invalid threat count");
-                var seen = new java.util.HashSet<UUID>();
-                for (int i = 0; i < threats; i++) {
-                    UUID playerId = readUuid(in);
-                    Participant p = players.get(playerId);
-                    if (p == null || !seen.add(playerId)) throw new IOException("Threat for an unknown or repeated participant");
-                    players.put(playerId, p.withThreat(readThreat(in, schema)));
-                }
+            int threats = in.readInt();
+            if (threats < 0 || threats > players.size()) throw new IOException("Invalid threat count");
+            var seen = new java.util.HashSet<UUID>();
+            for (int i = 0; i < threats; i++) {
+                UUID playerId = readUuid(in);
+                Participant p = players.get(playerId);
+                if (p == null || !seen.add(playerId)) throw new IOException("Threat for an unknown or repeated participant");
+                players.put(playerId, p.withThreat(readThreat(in)));
             }
-            // Schemas 1–12 predate defeat locks: a defeat then benched the monster instead.
-            if (schema >= 13) {
-                int locked = in.readInt();
-                if (locked < 0 || locked > players.size()) throw new IOException("Invalid hunt lock holder count");
-                var seen = new java.util.HashSet<UUID>();
-                for (int i = 0; i < locked; i++) {
-                    UUID playerId = readUuid(in);
-                    Participant p = players.get(playerId);
-                    if (p == null || !seen.add(playerId)) throw new IOException("Hunt locks for an unknown or repeated participant");
-                    int lockCount = in.readInt();
-                    if (lockCount < 1 || lockCount > Participant.MAX_HUNT_LOCKS) throw new IOException("Invalid hunt lock count");
-                    var locks = new LinkedHashMap<UUID, Long>();
-                    for (int j = 0; j < lockCount; j++) {
-                        if (locks.put(readUuid(in), in.readLong()) != null) throw new IOException("Duplicate hunt lock");
-                    }
-                    players.put(playerId, p.withHuntLocks(locks));
+            int locked = in.readInt();
+            if (locked < 0 || locked > players.size()) throw new IOException("Invalid hunt lock holder count");
+            seen.clear();
+            for (int i = 0; i < locked; i++) {
+                UUID playerId = readUuid(in);
+                Participant p = players.get(playerId);
+                if (p == null || !seen.add(playerId)) throw new IOException("Hunt locks for an unknown or repeated participant");
+                int lockCount = in.readInt();
+                if (lockCount < 1 || lockCount > Participant.MAX_HUNT_LOCKS) throw new IOException("Invalid hunt lock count");
+                var locks = new LinkedHashMap<UUID, Long>();
+                for (int j = 0; j < lockCount; j++) {
+                    if (locks.put(readUuid(in), in.readLong()) != null) throw new IOException("Duplicate hunt lock");
                 }
+                players.put(playerId, p.withHuntLocks(locks));
             }
-            // Schemas 1–13 predate the witch's guide and revival supplies: she remembers nobody.
-            if (schema >= 14) {
-                int witches = in.readInt();
-                if (witches < 0 || witches > players.size()) throw new IOException("Invalid witch record count");
-                var seen = new java.util.HashSet<UUID>();
-                for (int i = 0; i < witches; i++) {
-                    UUID playerId = readUuid(in);
-                    Participant p = players.get(playerId);
-                    if (p == null || !seen.add(playerId)) throw new IOException("Witch record for an unknown or repeated participant");
-                    players.put(playerId, p.withWitch(readWitch(in)));
-                }
+            int witches = in.readInt();
+            if (witches < 0 || witches > players.size()) throw new IOException("Invalid witch record count");
+            seen.clear();
+            for (int i = 0; i < witches; i++) {
+                UUID playerId = readUuid(in);
+                Participant p = players.get(playerId);
+                if (p == null || !seen.add(playerId)) throw new IOException("Witch record for an unknown or repeated participant");
+                players.put(playerId, p.withWitch(readWitch(in)));
             }
-            // Schemas 1–14 did not record personal hunts: an outing out then locks nobody when it falls, has no tier,
-            // and its volley keeps the round's single configured cooldown.
-            if (schema >= 15) {
-                int hunts = in.readInt();
-                if (hunts < 0 || hunts > players.size()) throw new IOException("Invalid sortie count");
-                var seen = new java.util.HashSet<UUID>();
-                for (int i = 0; i < hunts; i++) {
-                    UUID playerId = readUuid(in);
-                    Participant p = players.get(playerId);
-                    if (p == null || !seen.add(playerId)) throw new IOException("Sortie for an unknown or repeated participant");
-                    int tier = in.readInt();
-                    var quarry = in.readBoolean() ? java.util.Optional.of(readUuid(in)) : java.util.Optional.<UUID>empty();
-                    // Schemas 15–17 did not record landing: an outing out then had landed, as it was settled.
-                    boolean landing = schema >= 18 && quarry.isPresent() && in.readBoolean();
-                    Sortie sortie;
-                    try { sortie = new Sortie(quarry, tier, landing); }
-                    catch (IllegalArgumentException invalid) { throw new IOException("Invalid sortie", invalid); }
-                    var restored = p.withSortie(sortie);
-                    if (!restored.sortie().equals(sortie)) throw new IOException("Sortie the participant cannot hold");
-                    players.put(playerId, restored);
-                }
+            int hunts = in.readInt();
+            if (hunts < 0 || hunts > players.size()) throw new IOException("Invalid sortie count");
+            seen.clear();
+            for (int i = 0; i < hunts; i++) {
+                UUID playerId = readUuid(in);
+                Participant p = players.get(playerId);
+                if (p == null || !seen.add(playerId)) throw new IOException("Sortie for an unknown or repeated participant");
+                int tier = in.readInt();
+                var quarry = in.readBoolean() ? java.util.Optional.of(readUuid(in)) : java.util.Optional.<UUID>empty();
+                boolean landing = quarry.isPresent() && in.readBoolean();
+                Sortie sortie;
+                try { sortie = new Sortie(quarry, tier, landing); }
+                catch (IllegalArgumentException invalid) { throw new IOException("Invalid sortie", invalid); }
+                var restored = p.withSortie(sortie);
+                if (!restored.sortie().equals(sortie)) throw new IOException("Sortie the participant cannot hold");
+                players.put(playerId, restored);
             }
-            // Schemas 1–15 predate administrator pauses and shelter waivers.
-            boolean adminPaused = false;
-            if (schema >= 16) {
-                adminPaused = in.readBoolean();
-                int waived = in.readInt();
-                if (waived < 0 || waived > players.size()) throw new IOException("Invalid shelter waiver count");
-                var seen = new java.util.HashSet<UUID>();
-                for (int i = 0; i < waived; i++) {
-                    UUID playerId = readUuid(in);
-                    Participant p = players.get(playerId);
-                    if (p == null || !seen.add(playerId)) throw new IOException("Shelter waiver for an unknown or repeated participant");
-                    players.put(playerId, p.waiveShelter());
-                }
+            boolean adminPaused = in.readBoolean();
+            int waived = in.readInt();
+            if (waived < 0 || waived > players.size()) throw new IOException("Invalid shelter waiver count");
+            seen.clear();
+            for (int i = 0; i < waived; i++) {
+                UUID playerId = readUuid(in);
+                Participant p = players.get(playerId);
+                if (p == null || !seen.add(playerId)) throw new IOException("Shelter waiver for an unknown or repeated participant");
+                players.put(playerId, p.waiveShelter());
             }
-            // Schemas 1–21 predate the witch's totem trade: she holds none.
-            int witchTotemStock = schema >= 22 ? in.readInt() : 0;
+            int witchTotemStock = in.readInt();
             if (witchTotemStock < 0) throw new IOException("Invalid witch totem stock");
-            // Schemas 1–22 predate the join order: the snapshot derives one from its participants, as decoded.
             var joinOrder = new java.util.ArrayList<UUID>();
-            if (schema >= 23) {
-                int entered = in.readInt();
-                if (entered < 0 || entered > players.size()) throw new IOException("Invalid join order count");
-                for (int i = 0; i < entered; i++) joinOrder.add(readUuid(in));
+            int entered = in.readInt();
+            if (entered < 0 || entered > players.size()) throw new IOException("Invalid join order count");
+            for (int i = 0; i < entered; i++) joinOrder.add(readUuid(in));
+            int skinned = in.readInt();
+            if (skinned < 0 || skinned > players.size()) throw new IOException("Invalid skin count");
+            seen.clear();
+            for (int i = 0; i < skinned; i++) {
+                UUID playerId = readUuid(in);
+                Participant p = players.get(playerId);
+                if (p == null || !seen.add(playerId)) throw new IOException("Skin for an unknown or repeated participant");
+                String value = readText(in, PlayerSkin.MAX_BYTES);
+                String signature = in.readBoolean() ? readText(in, PlayerSkin.MAX_BYTES) : null;
+                players.put(playerId, p.withSkinSeen(new PlayerSkin(value, signature)));
             }
-            // Schemas 1–23 recorded no skins and no monster kills: every participant's are unknown and none.
-            if (schema >= 24) {
-                int skinned = in.readInt();
-                if (skinned < 0 || skinned > players.size()) throw new IOException("Invalid skin count");
-                var seen = new java.util.HashSet<UUID>();
-                for (int i = 0; i < skinned; i++) {
-                    UUID playerId = readUuid(in);
-                    Participant p = players.get(playerId);
-                    if (p == null || !seen.add(playerId)) throw new IOException("Skin for an unknown or repeated participant");
-                    String value = readText(in, PlayerSkin.MAX_BYTES);
-                    String signature = in.readBoolean() ? readText(in, PlayerSkin.MAX_BYTES) : null;
-                    players.put(playerId, p.withSkinSeen(new PlayerSkin(value, signature)));
-                }
-                int hunters = in.readInt();
-                if (hunters < 0 || hunters > players.size()) throw new IOException("Invalid monster kill tally count");
-                seen.clear();
-                for (int i = 0; i < hunters; i++) {
-                    UUID playerId = readUuid(in);
-                    Participant p = players.get(playerId);
-                    if (p == null || !seen.add(playerId)) throw new IOException("Monster kills for an unknown or repeated participant");
-                    var kills = new MonsterKills(in.readInt(), in.readLong());
-                    if (kills.equals(MonsterKills.NONE)) throw new IOException("Monster kill tally of a participant that killed none");
-                    players.put(playerId, p.withMonsterKills(kills));
-                }
+            int hunters = in.readInt();
+            if (hunters < 0 || hunters > players.size()) throw new IOException("Invalid monster kill tally count");
+            seen.clear();
+            for (int i = 0; i < hunters; i++) {
+                UUID playerId = readUuid(in);
+                Participant p = players.get(playerId);
+                if (p == null || !seen.add(playerId)) throw new IOException("Monster kills for an unknown or repeated participant");
+                var kills = new MonsterKills(in.readInt(), in.readLong());
+                if (kills.equals(MonsterKills.NONE)) throw new IOException("Monster kill tally of a participant that killed none");
+                players.put(playerId, p.withMonsterKills(kills));
             }
-            // Schemas 1–24 scored no kills of other humans.
-            if (schema >= 25) {
-                int slayers = in.readInt();
-                if (slayers < 0 || slayers > players.size()) throw new IOException("Invalid human kill score count");
-                var seen = new java.util.HashSet<UUID>();
-                for (int i = 0; i < slayers; i++) {
-                    UUID playerId = readUuid(in);
-                    Participant p = players.get(playerId);
-                    if (p == null || !seen.add(playerId)) throw new IOException("Human kills for an unknown or repeated participant");
-                    int points = in.readInt();
-                    if (points <= 0) throw new IOException("Human kill score of a life that scored none");
-                    var t = p.threat();
-                    players.put(playerId, p.withThreat(new HumanThreat(t.lifeSequence(), t.monsterKills(), points, t.milestones())));
-                }
+            int slayers = in.readInt();
+            if (slayers < 0 || slayers > players.size()) throw new IOException("Invalid human kill score count");
+            seen.clear();
+            for (int i = 0; i < slayers; i++) {
+                UUID playerId = readUuid(in);
+                Participant p = players.get(playerId);
+                if (p == null || !seen.add(playerId)) throw new IOException("Human kills for an unknown or repeated participant");
+                int points = in.readInt();
+                if (points <= 0) throw new IOException("Human kill score of a life that scored none");
+                var t = p.threat();
+                players.put(playerId, p.withThreat(new HumanThreat(t.lifeSequence(), t.monsterKills(), points, t.milestones())));
             }
-            // Schemas 1–25 had no bounty locks.
-            if (schema >= 26) {
-                int locks = in.readInt();
-                if (locks < 0 || locks > players.size()) throw new IOException("Invalid bounty lock count");
-                var seen = new java.util.HashSet<UUID>();
-                for (int i = 0; i < locks; i++) {
-                    UUID playerId = readUuid(in);
-                    Participant p = players.get(playerId);
-                    if (p == null || !seen.add(playerId)) throw new IOException("Bounty lock for an unknown or repeated participant");
-                    int stars = in.readInt();
-                    if (stars == HumanThreat.UNLOCKED) throw new IOException("Bounty lock that locks nothing");
-                    var t = p.threat();
-                    try {
-                        players.put(playerId, p.withThreat(new HumanThreat(t.lifeSequence(), t.monsterKills(), t.humanKillPoints(),
-                                t.milestones(), stars)));
-                    } catch (IllegalArgumentException invalid) { throw new IOException("Invalid bounty lock", invalid); }
-                }
+            int bountyLocks = in.readInt();
+            if (bountyLocks < 0 || bountyLocks > players.size()) throw new IOException("Invalid bounty lock count");
+            seen.clear();
+            for (int i = 0; i < bountyLocks; i++) {
+                UUID playerId = readUuid(in);
+                Participant p = players.get(playerId);
+                if (p == null || !seen.add(playerId)) throw new IOException("Bounty lock for an unknown or repeated participant");
+                int stars = in.readInt();
+                if (stars == HumanThreat.UNLOCKED) throw new IOException("Bounty lock that locks nothing");
+                var t = p.threat();
+                try {
+                    players.put(playerId, p.withThreat(new HumanThreat(t.lifeSequence(), t.monsterKills(), t.humanKillPoints(),
+                            t.milestones(), stars)));
+                } catch (IllegalArgumentException invalid) { throw new IOException("Invalid bounty lock", invalid); }
             }
-            // Schemas 1–27 recorded no stronghold found.
-            if (schema >= 28) {
-                int finders = in.readInt();
-                if (finders < 0 || finders > players.size()) throw new IOException("Invalid stronghold count");
-                var seen = new java.util.HashSet<UUID>();
-                for (int i = 0; i < finders; i++) {
-                    UUID playerId = readUuid(in);
-                    Participant p = players.get(playerId);
-                    if (p == null || !seen.add(playerId)) throw new IOException("Stronghold for an unknown or repeated participant");
-                    players.put(playerId, p.withStronghold(new StrongholdPlace(in.readInt(), in.readInt(), in.readInt())));
-                }
+            int finders = in.readInt();
+            if (finders < 0 || finders > players.size()) throw new IOException("Invalid stronghold count");
+            seen.clear();
+            for (int i = 0; i < finders; i++) {
+                UUID playerId = readUuid(in);
+                Participant p = players.get(playerId);
+                if (p == null || !seen.add(playerId)) throw new IOException("Stronghold for an unknown or repeated participant");
+                players.put(playerId, p.withStronghold(new StrongholdPlace(in.readInt(), in.readInt(), in.readInt())));
             }
-            // Schemas 1–28 forgot a monster's spending at its revival: no earlier life counts toward the totem trade.
-            if (schema >= 29) {
-                int banked = in.readInt();
-                if (banked < 0 || banked > players.size()) throw new IOException("Invalid banked spending count");
-                var seen = new java.util.HashSet<UUID>();
-                for (int i = 0; i < banked; i++) {
-                    UUID playerId = readUuid(in);
-                    Participant p = players.get(playerId);
-                    if (p == null || !seen.add(playerId)) throw new IOException("Banked spending for an unknown or repeated participant");
-                    int spent = in.readInt();
-                    if (spent <= 0) throw new IOException("Banked spending of a player that banked none");
-                    players.put(playerId, p.withWitch(p.witch().withSpent(spent)));
-                }
+            int banked = in.readInt();
+            if (banked < 0 || banked > players.size()) throw new IOException("Invalid banked spending count");
+            seen.clear();
+            for (int i = 0; i < banked; i++) {
+                UUID playerId = readUuid(in);
+                Participant p = players.get(playerId);
+                if (p == null || !seen.add(playerId)) throw new IOException("Banked spending for an unknown or repeated participant");
+                int spent = in.readInt();
+                if (spent <= 0) throw new IOException("Banked spending of a player that banked none");
+                players.put(playerId, p.withWitch(p.witch().withSpent(spent)));
             }
-            // Schemas 1–30 knew no End portal: none is counting or revealed, and the End reads as empty.
-            var endPortals = schema >= 31 ? readEndPortals(in, players) : EndPortals.EMPTY;
-            // Schemas 1–20 predate trophies: nobody owns a head.
-            // Read as written: the limit every schema had bounds what precedes the heads, never the heads with it.
+            var endPortals = readEndPortals(in, players);
+            // The heads come last: the size limit bounds what precedes them, never the heads with it.
             if (bytes.length - in.available() > MAX_BYTES) throw new IOException("Snapshot exceeds size limit");
             if (in.available() > MAX_TROPHY_BYTES) throw new IOException("Too many trophies in snapshot");
-            if (schema >= 21) readTrophies(in, players);
+            readTrophies(in, players);
             if (in.available() != 0) throw new IOException("Trailing snapshot data");
             if (remaining < 0) throw new IOException("Invalid remaining phase time");
-            // Schemas 1–4 stored the configured (formerly ten-minute) success timer.
-            // Keep elapsed server time and immutable rules; v5 already stores the capped timer.
-            if (schema < 5 && result != null && result.kind() == RoundResult.Kind.COMPLETED
-                    && (phase == RoundPhase.SETTLING || phase == RoundPhase.CELEBRATING)) {
-                long removedMillis = Math.max(0, rules.successCelebrationMillis() - RoundEngine.MAX_SUCCESS_CELEBRATION_MILLIS);
-                remaining = Math.max(0, remaining - removedMillis * 1_000_000L);
-            }
             return new RoundSnapshot(id, sequence, seed, version, rules, phase, pause, challenge, remaining,
                     players, clean, uncertain, result, new RoundCommons(looseTotems, witchTotemStock, endPortals), adminPaused, joinOrder);
         } catch (IOException | IllegalArgumentException invalid) {
@@ -728,29 +652,17 @@ public final class RoundSnapshotCodec {
         };
     }
 
-    /** Schemas 1–26 wore, of each armour slot, the piece with the newest serial; the piece is now marked worn. */
-    private static java.util.List<MonsterWallet.GearPiece> wornNewest(java.util.List<MonsterWallet.GearPiece> pieces) {
-        var newest = new java.util.EnumMap<MonsterWallet.GearSlot, Integer>(MonsterWallet.GearSlot.class);
-        for (var piece : pieces) if (piece.slot() != MonsterWallet.GearSlot.MAINHAND) newest.merge(piece.slot(), piece.serial(), Math::max);
-        return pieces.stream().map(piece -> piece.withState(Integer.valueOf(piece.serial()).equals(newest.get(piece.slot()))
-                ? MonsterWallet.GearState.WORN : MonsterWallet.GearState.CARRIED)).toList();
-    }
-
-    private static MonsterWallet readWallet(DataInputStream in, int schema) throws IOException {
+    private static MonsterWallet readWallet(DataInputStream in) throws IOException {
         int coins = in.readInt();
         boolean chosen = in.readBoolean();
         int serial = in.readInt();
         var counts = new java.util.ArrayList<java.util.Map<ShopOffer, Integer>>();
-        // Schemas 17–19 sold the creeper's charge as a witch offer; it is now a grade of the ticket.
-        boolean heldCharge = false;
         for (int map = 0; map < 3; map++) {
             int size = in.readInt();
-            if (size < 0 || size > ShopOffer.values().length + (schema < 20 ? 1 : 0)) throw new IOException("Invalid offer count");
+            if (size < 0 || size > ShopOffer.values().length) throw new IOException("Invalid offer count");
             var values = new java.util.EnumMap<ShopOffer, Integer>(ShopOffer.class);
             for (int i = 0; i < size; i++) {
                 String id = readText(in, 128); int value = in.readInt();
-                if (schema < 20 && id.equals(ShopOffer.RETIRED_CHARGED) && value > 0) heldCharge = true;
-                if (ShopOffer.retired(id)) continue;
                 if (values.put(ShopOffer.fromId(id), value) != null) throw new IOException("Duplicate offer");
             }
             counts.add(values);
@@ -767,51 +679,23 @@ public final class RoundSnapshotCodec {
                 var roles = java.util.EnumSet.noneOf(MonsterRole.class);
                 for (var role : MonsterRole.values()) if ((mask & 1 << role.ordinal()) != 0) roles.add(role);
                 String item = readText(in, MonsterWallet.MAX_GEAR_TEXT * 4);
-                // Keys' prices are first recorded on the gear they open in schema 19.
-                int paid = schema >= 19 ? in.readInt() : 0;
-                // Schemas 27–29 recorded only whether a piece was worn; 30 records its state, the locker's included.
-                var state = schema >= 30 ? gearState(in.readByte())
-                        : schema >= 27 && in.readBoolean() ? MonsterWallet.GearState.WORN : MonsterWallet.GearState.CARRIED;
+                int paid = in.readInt();
+                var state = gearState(in.readByte());
                 if (state == MonsterWallet.GearState.WORN && !slot.armor()) throw new IOException("A worn weapon");
                 pieces.add(new MonsterWallet.GearPiece(pieceSerial, slot, roles, item, paid, state));
             }
             var wornSlots = java.util.EnumSet.noneOf(MonsterWallet.GearSlot.class);
             for (var piece : pieces) if (piece.worn() && !wornSlots.add(piece.slot())) throw new IOException("Two worn pieces in one slot");
-            gear.add(schema >= 27 ? pieces : wornNewest(pieces));
+            gear.add(pieces);
         }
         var damage = readCredits(in);
-        // Schema 7 predates paused sorties: every stored return already ended its sortie.
-        String parked = schema >= 8 ? readText(in, MonsterWallet.MAX_PARKED_TEXT * 4) : "";
-        CreeperTicket ticket;
-        if (schema >= 20) {
-            ticket = ticket(in.readByte());
-        } else {
-            // Paid creeper tickets first appear in schema 17 as a flag, beside the goods a parked body held.
-            boolean unlocked = schema >= 17 && in.readBoolean();
-            if (schema >= 17) {
-                int size = in.readInt();
-                if (size < 0 || size > ShopOffer.values().length + 1) throw new IOException("Invalid parked goods count");
-                var heldIds = new java.util.HashSet<String>();
-                for (int i = 0; i < size; i++) {
-                    String id = readText(in, 128); int value = in.readInt();
-                    if (!heldIds.add(id)) throw new IOException("Duplicate parked goods");
-                    if (id.equals(ShopOffer.RETIRED_CHARGED) && value > 0) heldCharge = true;
-                    else if (!ShopOffer.retired(id)) ShopOffer.fromId(id);
-                }
-            }
-            // A charge paid for while the ticket was held becomes the ticket's grade; one without a ticket is dropped.
-            ticket = !unlocked ? CreeperTicket.NONE : heldCharge ? CreeperTicket.CHARGED : CreeperTicket.PLAIN;
-        }
-        // Sortie investment (kill spoils) first appears in schema 19.
-        long investment = schema >= 19 ? in.readLong() : 0;
-        // Net spending (the witch's totem trade) first appears in schema 22: older wallets start from nothing.
-        int netSpent = schema >= 22 ? in.readInt() : 0;
-        // The vault gear a parked body set out with first appears in schema 30. An older parked body's gear cannot be
-        // told from its opaque encoding, so it counts as none: such a body may bring back more than the carry limit once.
-        int parkedGear = schema >= 30 ? in.readInt() : 0;
-        // The skeleton's bow upgrades first appear in schema 32: older wallets bought none, so earned no skill and gathered nothing.
-        var sneak = schema >= 32 ? sneakSkill(in.readByte()) : java.util.Optional.<BowSkill>empty();
-        var gathered = schema >= 32 ? readCredits(in) : java.util.Map.<UUID, MonsterWallet.DamageCredit>of();
+        String parked = readText(in, MonsterWallet.MAX_PARKED_TEXT * 4);
+        CreeperTicket ticket = ticket(in.readByte());
+        long investment = in.readLong();
+        int netSpent = in.readInt();
+        int parkedGear = in.readInt();
+        var sneak = sneakSkill(in.readByte());
+        var gathered = readCredits(in);
         return new MonsterWallet(coins, chosen, counts.get(0), counts.get(1), counts.get(2),
                 gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, netSpent, gathered, sneak);
     }

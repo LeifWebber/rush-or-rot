@@ -41,7 +41,7 @@ class DeathBatchRevivalTest {
     private Participant monster(boolean online, boolean entitled) {
         return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, online, false,
                 70, 20, 1, entitled, MonsterRole.CREEPER, MonsterDimension.NETHER,
-                0, 3, Map.of(MonsterSkill.ZOMBIE_SUMMON, 80_000L));
+                0, 3, Map.of(MonsterSkill.SKELETON_QUIVER, 80_000L));
     }
     private RoundEngine fixture(GameMode mode, Participant... participants) {
         Map<UUID, Participant> players = new LinkedHashMap<>();

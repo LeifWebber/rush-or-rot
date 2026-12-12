@@ -68,7 +68,7 @@ class JoinOrderTest {
         }
     }
 
-    @Test void schemaTwentyThreeRoundTripsAndOlderSchemasDeriveTheOrderById() {
+    @Test void theJoinOrderRoundTripsAndRejectsCorruption() {
         var players = players(Map.of(A, ParticipantRole.HUMAN_ACTIVE, C, ParticipantRole.MONSTER_DEPLOYED, D, ParticipantRole.HUMAN_ACTIVE));
         var current = snapshot(players, List.of(D, A, C));
         byte[] bytes = RoundSnapshotCodec.encode(current);
@@ -76,13 +76,10 @@ class JoinOrderTest {
         assertEquals(current, RoundSnapshotCodec.decode(bytes));
         assertEquals(List.of(D, A, C), RoundSnapshotCodec.decode(bytes).joinOrder());
 
-        var migrated = RoundSnapshotCodec.decode(RoundSnapshotCodecMigrationTest.currentAsV22(bytes, 3));
-        assertEquals(List.of(A, C, D), migrated.joinOrder());
-
-        // The order sits just before the two empty v24 counts, the empty v25, v26, v28 and v29 ones, the empty v31 End portals and the heads' two: a count, then the ids.
-        int countAt = bytes.length - 8 - RoundSnapshotCodecMigrationTest.END_PORTALS - RoundSnapshotCodecMigrationTest.BANKED_SPENDING - RoundSnapshotCodecMigrationTest.STRONGHOLDS
-                - RoundSnapshotCodecMigrationTest.BOUNTY_LOCKS - RoundSnapshotCodecMigrationTest.HUMAN_KILLS
-                - RoundSnapshotCodecMigrationTest.HONOURS - (4 + 3 * 16);
+        // The order sits just before the empty skin and monster kill counts, the empty human kill, bounty lock, stronghold and banked spending ones, the empty End portals and the heads' two: a count, then the ids.
+        int countAt = bytes.length - 8 - RoundSnapshotCodecTest.END_PORTALS - RoundSnapshotCodecTest.BANKED_SPENDING - RoundSnapshotCodecTest.STRONGHOLDS
+                - RoundSnapshotCodecTest.BOUNTY_LOCKS - RoundSnapshotCodecTest.HUMAN_KILLS
+                - RoundSnapshotCodecTest.HONOURS - (4 + 3 * 16);
         assertEquals(3, ByteBuffer.wrap(bytes).getInt(countAt));
         for (int count : new int[] {-1, 4}) {
             byte[] corrupt = bytes.clone();

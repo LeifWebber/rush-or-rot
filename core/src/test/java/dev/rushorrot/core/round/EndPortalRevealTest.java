@@ -315,7 +315,7 @@ class EndPortalRevealTest {
         assertEquals(EndPortalReveal.Kind.PENDING, enter(engine, b, new EndPortalPlace(0, 0, 0)).kind(), "A known one still takes entrants");
     }
 
-    @Test void portalsSurviveARestartAndOlderSchemasKnowNone() {
+    @Test void portalsSurviveARestart() {
         var engine = engine(RulesConfig.defaults());
         enter(engine, a, P);
         seconds(60);
@@ -337,9 +337,7 @@ class EndPortalRevealTest {
         assertArrayEquals(bytes, RoundSnapshotCodec.encode(same));
 
         var empty = withPortals(saved, EndPortals.EMPTY);
-        byte[] v30 = RoundSnapshotCodecMigrationTest.asSchemaThirty(RoundSnapshotCodecMigrationTest.asSchemaThirtyOne(RoundSnapshotCodec.encode(empty)));
-        assertEquals(30, java.nio.ByteBuffer.wrap(v30).getInt(4));
-        assertEquals(empty, RoundSnapshotCodec.decode(v30));
+        assertEquals(empty, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(empty)));
     }
 
     @Test void corruptPortalsAreRefused() {

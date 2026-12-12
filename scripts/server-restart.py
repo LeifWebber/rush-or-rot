@@ -24,14 +24,11 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / '.local/server-restart'
 PHASES = ('PREPARING', 'WAITING', 'COUNTDOWN', 'RUNNING', 'RESCUE', 'SETTLING', 'CELEBRATING', 'ROTATING')
-# The one place the snapshot format states its version; every schema bump edits it, never this script.
+# The one place the snapshot format states its version; every schema bump edits it, never this script. Like the
+# codec, this script reads only that version: a snapshot of any other is refused.
 SNAPSHOT_CODEC = ROOT / 'core/src/main/java/dev/rushorrot/core/round/RoundSnapshotCodec.java'
-# The first schema with the prefix read_snapshot_header reads. A layout change raises it to the schema that
-# made the change, so older payloads are refused instead of misread.
-FIRST_PREFIX_SCHEMA = 1
-# RoundSnapshotCodec's MAX_BYTES, and from TROPHY_SCHEMA on its MAX_TROPHY_BYTES for the heads written after everything else.
+# RoundSnapshotCodec's MAX_BYTES, and its MAX_TROPHY_BYTES for the heads written after everything else.
 MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
-TROPHY_SCHEMA = 21
 MAX_TROPHY_BYTES = 8 + 256 * 2 * (4096 + 512)
 RESTART_PROPERTIES = ('phase', 'operation', 'directory')
 SAVE_FAILURE = re.compile(
@@ -141,9 +138,8 @@ def current_snapshot_schema():
 def read_snapshot_header(payload):
     """Read the identity and timing prefix of a round snapshot, through its stop markers.
 
-    Every schema from FIRST_PREFIX_SCHEMA up to the codec's current one starts with this prefix; what later
-    schemas added follows it and is not read here. RoundSnapshotCodecMigrationTest pins the layout on the Java
-    side and fails when it changes. The JVM decodes the complete payload; this is an independent bounded check.
+    Only the codec's current schema is accepted; what follows the prefix is not read here. RoundSnapshotCodecTest
+    pins the layout on the Java side and fails when it changes. The JVM decodes the complete payload; this is an independent bounded check.
     """
     if len(payload) > MAX_SNAPSHOT_BYTES + MAX_TROPHY_BYTES:
         raise RuntimeError('Round snapshot exceeds size limit')
@@ -171,12 +167,8 @@ def read_snapshot_header(payload):
         raise RuntimeError('Unsupported round snapshot format')
     schema = number('>i')
     current = current_snapshot_schema()
-    if not FIRST_PREFIX_SCHEMA <= schema <= current:
-        raise RuntimeError(f'Unsupported round snapshot schema {schema}; '
-                           f'this checkout reads {FIRST_PREFIX_SCHEMA} to {current}')
-    # Where the heads begin is the JVM's to check; here only the whole a schema may have written.
-    if schema < TROPHY_SCHEMA and len(payload) > MAX_SNAPSHOT_BYTES:
-        raise RuntimeError('Round snapshot exceeds size limit')
+    if schema != current:
+        raise RuntimeError(f'Unsupported round snapshot schema {schema}; this checkout reads only {current}')
     result = {'schema': schema, 'roundId': str(uuid.UUID(bytes=take(16))), 'sequence': number('>q'),
               'seed': number('>q'), 'version': number('>q'), 'rules': text(131072),
               'phase': text(64), 'pauseReason': text(64), 'challengeNanos': number('>q'),

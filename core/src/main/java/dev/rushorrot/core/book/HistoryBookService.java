@@ -135,9 +135,8 @@ public final class HistoryBookService {
     }
 
     /**
-     * The deterministic operation of a claim's automatic delivery. The trailing {@code /1} is the volume the builds before
-     * reports derived it from (the automatic copy was always volume 1): keeping it lets a schema-6 book that reached an
-     * inventory but was never acknowledged be found again by its operation when the migrated claim is retried.
+     * The deterministic operation of a claim's automatic delivery. The trailing {@code /1} is part of the derivation, not
+     * a volume: changing it would give every claim a different operation.
      */
     public static UUID automaticOperationId(BookClaim claim) {
         return UUID.nameUUIDFromBytes(("ror-auto-book/" + claim.playerId() + "/" + claim.roundId()

@@ -128,15 +128,6 @@ public enum ShopOffer {
     /** Optional: the doubling ladder stops climbing at this price; rounds without it double all the way. */
     public String capKey() { return "coin.cap." + id; }
 
-    /**
-     * Offers taken off the shelf; a stored count of one is dropped when an older round is read. The charged sortie
-     * became a grade of the creeper's ticket ({@link CreeperTicket#CHARGED}).
-     */
-    public static boolean retired(String id) { return id.equals("regeneration") || id.equals(RETIRED_CHARGED); }
-
-    /** Id of the retired charged-sortie offer, which an older wallet's ticket is upgraded from. */
-    static final String RETIRED_CHARGED = "charged";
-
     public static ShopOffer fromId(String id) {
         for (var offer : values()) if (offer.id.equals(id)) return offer;
         throw new IllegalArgumentException("Unknown shop offer: " + id);

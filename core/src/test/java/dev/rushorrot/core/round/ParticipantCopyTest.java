@@ -51,7 +51,7 @@ class ParticipantCopyTest {
     private static Participant lobby(int lifeSequence) {
         return new Participant(ID, "Bravo", ParticipantRole.LOBBY, true, true,
                 8_000, 400, lifeSequence, 5, MonsterRole.CREEPER, MonsterDimension.END, 6_000, 4,
-                Map.of(MonsterSkill.ZOMBIE_SUMMON, 654_321L), WALLET, 1_500, false, THREAT, LOCKS, WITCH,
+                Map.of(MonsterSkill.SKELETON_QUIVER, 654_321L), WALLET, 1_500, false, THREAT, LOCKS, WITCH,
                 Sortie.NONE, true, TROPHIES);
     }
 
@@ -59,7 +59,7 @@ class ParticipantCopyTest {
     private static Participant human() {
         return new Participant(ID, "Charlie", ParticipantRole.HUMAN_ACTIVE, true, false,
                 7_000, 600, 2, 3, MonsterRole.ZOMBIE, MonsterDimension.END, 5_000, 6,
-                Map.of(MonsterSkill.ZOMBIE_SUMMON, 111L, MonsterSkill.SKELETON_QUIVER, 222L), WALLET, 1_000, false,
+                Map.of(MonsterSkill.SKELETON_QUIVER, 222L), WALLET, 1_000, false,
                 THREAT, LOCKS, WITCH, Sortie.NONE, false, TROPHIES);
     }
 

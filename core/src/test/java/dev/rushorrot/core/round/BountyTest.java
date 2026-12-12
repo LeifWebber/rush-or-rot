@@ -251,9 +251,9 @@ class BountyTest {
                 Map.of(strong, human(strong, true, threat)), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        // The v25 score sits just before the empty v26, v28 and v29 counts, the empty v31 End portals and the heads' two; a life listed there scored something.
-        int pointsAt = bytes.length - 4 - 4 - 4 - 4 - RoundSnapshotCodecMigrationTest.STRONGHOLDS - RoundSnapshotCodecMigrationTest.BANKED_SPENDING
-                - RoundSnapshotCodecMigrationTest.END_PORTALS;
+        // The human kill score sits just before the empty bounty lock, stronghold and banked spending counts, the empty End portals and the heads' two; a life listed there scored something.
+        int pointsAt = bytes.length - 4 - 4 - 4 - 4 - RoundSnapshotCodecTest.STRONGHOLDS - RoundSnapshotCodecTest.BANKED_SPENDING
+                - RoundSnapshotCodecTest.END_PORTALS;
         assertEquals(4, java.nio.ByteBuffer.wrap(bytes).getInt(pointsAt));
         java.nio.ByteBuffer.wrap(bytes).putInt(pointsAt, 0);
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(bytes));
@@ -265,9 +265,9 @@ class BountyTest {
                 Map.of(strong, human(strong, true, locked)), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        // The v26 lock sits just before the empty v28 and v29 counts, the empty v31 End portals and the heads' two: a count, an id, then the stars.
-        int starsAt = bytes.length - 4 - 4 - 4 - RoundSnapshotCodecMigrationTest.STRONGHOLDS - RoundSnapshotCodecMigrationTest.BANKED_SPENDING
-                - RoundSnapshotCodecMigrationTest.END_PORTALS;
+        // The bounty lock sits just before the empty stronghold and banked spending counts, the empty End portals and the heads' two: a count, an id, then the stars.
+        int starsAt = bytes.length - 4 - 4 - 4 - RoundSnapshotCodecTest.STRONGHOLDS - RoundSnapshotCodecTest.BANKED_SPENDING
+                - RoundSnapshotCodecTest.END_PORTALS;
         assertEquals(4, java.nio.ByteBuffer.wrap(bytes).getInt(starsAt));
         for (int stars : new int[] {0, 6}) {
             byte[] corrupt = bytes.clone();

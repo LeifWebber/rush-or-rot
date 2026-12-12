@@ -5,8 +5,6 @@ import java.util.Objects;
 
 /** Stable persisted skill IDs; cooldown values come from this round's immutable rules. */
 public enum MonsterSkill {
-    // Historical snapshots retain this stable ID and any already recorded deadline.
-    ZOMBIE_SUMMON("zombie.summon", MonsterRole.ZOMBIE, "zombie.summonCooldownMillis"),
     // The quiver keeps the stable ID and the rule key of the triple volley it replaced (docs/plan/骷髅专武.md §5.1).
     SKELETON_QUIVER("skeleton.burst", MonsterRole.SKELETON, "skeleton.burstCooldownMillis");
 
@@ -23,7 +21,6 @@ public enum MonsterSkill {
 
     public String id() { return id; }
     public MonsterRole role() { return role; }
-    public boolean retired() { return this == ZOMBIE_SUMMON; }
 
     /**
      * The cooldown one use reserves, counted from the use. A skeleton's quiver rests by its sortie's tier

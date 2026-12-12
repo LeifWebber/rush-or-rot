@@ -73,11 +73,6 @@ public record RulesConfig(
             Double min = copy.get("coin.potionBox." + box + "MinSeconds"), max = copy.get("coin.potionBox." + box + "MaxSeconds");
             if (min != null && max != null && min > max) throw new IllegalArgumentException("盲盒最短时长不能大于最长时长: " + box);
         }
-        Double summonMin = copy.get("zombie.summonMinDistance");
-        Double summonMax = copy.get("zombie.summonMaxDistance");
-        if (summonMin != null && summonMax != null && summonMin > summonMax) {
-            throw new IllegalArgumentException("召唤最小距离不能大于最大距离");
-        }
         // A shared price ladder climbs as one: its members are all stocked or none, at one base price and one cap.
         for (var offer : dev.rushorrot.core.round.ShopOffer.values()) {
             var ladder = offer.ladder();
@@ -164,7 +159,7 @@ public record RulesConfig(
         requireDuration(failureDisplayMillis, "failureDisplayMillis");
     }
 
-    /** New rounds use the current native roles; retired summon keys remain valid when reading older rounds. */
+    /** New rounds use the current native roles. */
     public static RulesConfig defaults() {
         return new RulesConfig(CURRENT_SCHEMA_VERSION, GameMode.HARDCORE, "26.3", Difficulty.HARD,
                 "normal", Map.ofEntries(
@@ -690,9 +685,6 @@ public record RulesConfig(
         // Positive also by the "Distance" suffix above; stated here so the radius' own rule matches its message.
         if (key.equals(dev.rushorrot.core.round.TotemExpiry.RADIUS_KEY) && (value <= 0 || value != Math.rint(value) || value > 30_000_000)) {
             throw new IllegalArgumentException("图腾判定半径必须是不超过 30000000 的正整数格数: " + key);
-        }
-        if (key.equals("zombie.summonMaxDistance") && value > 30_000_000) {
-            throw new IllegalArgumentException("召唤距离超出有效世界范围");
         }
     }
 

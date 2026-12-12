@@ -26,26 +26,17 @@ class RulesConfigTest {
         assertEquals(20, rules.combatValues().get("zombie.maxHealth"));
         assertEquals(20, rules.combatValues().get("skeleton.maxHealth"));
         assertEquals(30, rules.combatValues().get("creeper.fuseTicks"));
-        assertTrue(rules.combatValues().keySet().stream().noneMatch(key -> key.startsWith("zombie.summon")));
         assertNull(rules.combatValues().get("skeleton.burstCooldownMillis"), "The quiver rests by its sortie's tier");
         assertNull(rules.combatValues().get("skeleton.burstCount"), "The triple volley is retired");
         assertNull(rules.combatValues().get("skeleton.burstIntervalMillis"), "The triple volley is retired");
     }
 
-    @Test void retiredSummonRuleKeysStillDecodeAndRoundTripFromSavedRounds() {
+    @Test void retiredVolleyRuleKeysStillDecodeAndRoundTripButPendingRulesDropThem() {
         var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
-        values.put("zombie.summonCount", 2.0);
-        values.put("zombie.summonCooldownMillis", 90_000.0);
-        values.put("zombie.summonMinDistance", 2.0);
-        values.put("zombie.summonMaxDistance", 4.0);
         values.put("skeleton.burstCount", 3.0);
         values.put("skeleton.burstIntervalMillis", 600.0);
         var saved = withCombat(values);
-        assertEquals(2, saved.combatValues().get("zombie.summonCount"));
-        assertEquals(90_000, saved.combatValues().get("zombie.summonCooldownMillis"));
-        assertEquals(2, saved.combatValues().get("zombie.summonMinDistance"));
-        assertEquals(4, saved.combatValues().get("zombie.summonMaxDistance"));
-        // The triple volley's keys are retired too: still read from a saved round, dropped from pending rules.
+        // The triple volley's keys are retired: still read from a saved round, dropped from pending rules.
         assertEquals(3, saved.combatValues().get("skeleton.burstCount"));
         assertEquals(600, saved.combatValues().get("skeleton.burstIntervalMillis"));
         var pending = saved.forNewRound();
@@ -137,9 +128,8 @@ class RulesConfigTest {
         }
         assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("zombie.maxHealth", 0.0)));
         assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("health", 0.0)));
-        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("zombie.summonCount", 1.5)));
-        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("zombie.summonMinDistance", 4.0, "zombie.summonMaxDistance", 2.0)));
-        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("zombie.summonCooldownMillis", 0.0)));
+        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("creeper.fuseTicks", 1.5)));
+        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("monster.deployCooldownMillis", 0.0)));
         assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("bad\nkey", 20.0)));
         assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of()));
         for (long invalid : new long[] {-1, 0, Long.MAX_VALUE}) {

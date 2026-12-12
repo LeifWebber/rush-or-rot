@@ -222,7 +222,7 @@ class PotionBoxTest {
         assertEquals(5.0, migrated.combatValues().get("coin.price.fireResistance"));
         assertFalse(migrated.combatValues().containsKey("coin.price.regeneration"));
         assertFalse(migrated.combatValues().containsKey("coin.potion.regenerationSeconds"));
-        assertTrue(ShopOffer.retired("regeneration"));
+        assertThrows(IllegalArgumentException.class, () -> ShopOffer.fromId("regeneration"));
     }
 
     private static RulesConfig stored(Map<String, Double> overrides) {

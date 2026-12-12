@@ -510,7 +510,6 @@ class MonsterCoinsTest {
         assertTrue(MonsterCoins.creeperChargeable(RULES));
         assertFalse(RULES.combatValues().containsKey("coin.price.charged"));
         assertFalse(RULES.combatValues().containsKey("coin.limit.charged"));
-        assertTrue(ShopOffer.retired("charged"));
         assertThrows(IllegalArgumentException.class, () -> ShopOffer.fromId("charged"));
     }
 

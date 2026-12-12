@@ -132,9 +132,8 @@ class MonsterSkillTest {
         assertThrows(IllegalStateException.class, () -> skill(human, MonsterSkill.SKELETON_QUIVER, NOW));
     }
 
-    @Test void activeSkillUsesRoundConfigWhileLegacyDeadlinesSurviveRolesOutingsAndDeath() {
-        var engine = fixture(ParticipantRole.MONSTER_LOBBY, skillRules(7_000),
-                Map.of(MonsterSkill.ZOMBIE_SUMMON, NOW + 123_000));
+    @Test void activeSkillUsesRoundConfigAndItsDeadlineSurvivesRolesOutingsAndDeath() {
+        var engine = fixture(ParticipantRole.MONSTER_LOBBY, skillRules(7_000), Map.of());
         apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 4));
         apply(engine, skill(engine, MonsterSkill.SKELETON_QUIVER, NOW));
         apply(engine, engine.proposeMonsterDeath(UUID.randomUUID(), round, player, 3, 5));
@@ -142,37 +141,17 @@ class MonsterSkillTest {
         clock.seconds(45);
         apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 5));
         assertThrows(IllegalStateException.class, () -> skill(engine, MonsterSkill.SKELETON_QUIVER, NOW + 30_000));
-        assertThrows(IllegalStateException.class, () -> skill(engine, MonsterSkill.ZOMBIE_SUMMON, NOW + 30_000));
-        assertEquals(Map.of(MonsterSkill.ZOMBIE_SUMMON, NOW + 123_000,
-                MonsterSkill.SKELETON_QUIVER, NOW + 7_000), current(engine).monsterSkillReadyAtMillis());
+        assertEquals(Map.of(MonsterSkill.SKELETON_QUIVER, NOW + 7_000), current(engine).monsterSkillReadyAtMillis());
         apply(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, player, 3, 6));
         apply(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, player, 3, 6, MonsterRole.SKELETON));
         clock.seconds(30);
         apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 6));
         apply(engine, skill(engine, MonsterSkill.SKELETON_QUIVER, NOW + 60_000));
         assertEquals(NOW + 67_000, current(engine).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
-        assertEquals(63_000, current(engine).monsterSkillRemainingMillis(MonsterSkill.ZOMBIE_SUMMON, NOW + 60_000));
-    }
-
-    @Test void retiredSummonIdAndCooldownCodecRemainReadableButNoNewReservationCanBeMade() {
-        assertEquals(MonsterSkill.ZOMBIE_SUMMON, MonsterSkill.fromId("zombie.summon"));
-        assertTrue(MonsterSkill.ZOMBIE_SUMMON.retired());
-        assertFalse(MonsterSkill.SKELETON_QUIVER.retired());
-        var engine = fixture(ParticipantRole.MONSTER_LOBBY, MonsterRole.ZOMBIE, RulesConfig.defaults(),
-                Map.of(MonsterSkill.ZOMBIE_SUMMON, NOW + 90_000));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 4));
-        var before = engine.committed();
-        var decoded = RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(before));
-        assertEquals(before, decoded);
-        assertEquals(45_000, decoded.participants().get(player).monsterSkillRemainingMillis(MonsterSkill.ZOMBIE_SUMMON, NOW + 45_000));
-        var rejected = assertThrows(IllegalStateException.class, () -> skill(engine, MonsterSkill.ZOMBIE_SUMMON, NOW + 90_000));
-        assertTrue(rejected.getMessage().contains("已退役"));
-        assertFalse(engine.pending());
-        assertEquals(before, engine.committed());
     }
 
     @Test void normalNewHumanLifeAndHardcoreDeathKeepTheSameUuidSkillDeadlines() {
-        var cooldowns = Map.of(MonsterSkill.ZOMBIE_SUMMON, NOW + 90_000, MonsterSkill.SKELETON_QUIVER, NOW + 20_000);
+        var cooldowns = Map.of(MonsterSkill.SKELETON_QUIVER, NOW + 20_000);
         var normal = fixture(ParticipantRole.HUMAN_ACTIVE, RulesConfig.defaults().withMode(GameMode.NORMAL), cooldowns);
         apply(normal, normal.proposeDeathBatch(UUID.randomUUID(), round,
                 List.of(new RoundDeath(player, 3, 4, Optional.empty())), null));
