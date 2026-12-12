@@ -126,9 +126,16 @@ public final class RoundEngine {
         boolean paused = stored.adminPaused() && (phase == RoundPhase.RUNNING || phase == RoundPhase.RESCUE);
         RoundSnapshot restored = new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(),
                 stored.rules(), phase, paused ? PauseReason.ADMIN : pause(phase, players), stored.challengeNanos(), remaining,
-                players, stored.cleanShutdown(), uncertain, stored.result(), stored.looseTotems(), paused, stored.witchTotemStock(),
-                stored.joinOrder());
+                players, stored.cleanShutdown(), uncertain, stored.result(), awaitingReturn(stored.commons()), paused, stored.joinOrder());
         return new RoundEngine(restored, clock);
+    }
+
+    /**
+     * The commons of a round restored after a restart, which leaves every participant offline: whoever counted in the
+     * End or for a portal's countdown is awaited back before an absence cancels or empties anything (末地传送门公布).
+     */
+    private static RoundCommons awaitingReturn(RoundCommons commons) {
+        return commons.withEndPortals(commons.endPortals().awaitingReturn());
     }
 
     /** An old active round must finish on the old build or be closed through audited recovery. */
@@ -141,8 +148,7 @@ public final class RoundEngine {
     public static RoundEngine restoreForRecovery(RoundSnapshot stored, MonotonicClock clock) {
         return restore(new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(), stored.rules(),
                 stored.phase(), stored.pauseReason(), stored.challengeNanos(), stored.remainingPhaseNanos(),
-                stored.participants(), false, true, stored.result(), stored.looseTotems(), false, stored.witchTotemStock(),
-                stored.joinOrder()), clock);
+                stored.participants(), false, true, stored.result(), stored.commons(), false, stored.joinOrder()), clock);
     }
 
     /** Only a complete, verified world + profile + database checkpoint permits crash continuation. */
@@ -154,8 +160,8 @@ public final class RoundEngine {
         stored.participants().forEach((id, p) -> players.put(id, p.withSession(p.name(), false)));
         return new RoundEngine(new RoundSnapshot(stored.roundId(), stored.sequence(), stored.seed(), stored.version(),
                 stored.rules(), RoundPhase.RUNNING, PauseReason.NO_ONLINE_HUMANS, stored.challengeNanos(),
-                stored.remainingPhaseNanos(), players, false, true, null, stored.looseTotems(), stored.adminPaused(),
-                stored.witchTotemStock(), stored.joinOrder()), clock);
+                stored.remainingPhaseNanos(), players, false, true, null, awaitingReturn(stored.commons()), stored.adminPaused(),
+                stored.joinOrder()), clock);
     }
 
     /** A full checkpoint pauses native simulation; its disk-copy interval is not challenge time. */
@@ -404,7 +410,7 @@ public final class RoundEngine {
         }
         // With humans left the phase follows from who is still connected; see live().
         return proposal(eventId, "DEATH_BATCH", before, RoundPhase.RUNNING, 0, players, null, false,
-                before.timingUncertain(), looseTotems);
+                before.timingUncertain(), withLooseTotems(before, looseTotems));
     }
 
     /**
@@ -460,7 +466,7 @@ public final class RoundEngine {
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
         looseTotems.remove(token);
         return proposal(eventId, "TOTEM_PICKUP", before, before.phase(), before.remainingPhaseNanos(), players,
-                before.result(), false, before.timingUncertain(), looseTotems);
+                before.result(), false, before.timingUncertain(), withLooseTotems(before, looseTotems));
     }
 
     /** The event type of {@link #proposeLooseTotemMoved}. */
@@ -485,7 +491,7 @@ public final class RoundEngine {
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
         looseTotems.put(token, totem.movedTo(place));
         return proposal(eventId, TOTEM_MOVED, before, before.phase(), before.remainingPhaseNanos(), before.participants(),
-                before.result(), false, before.timingUncertain(), looseTotems);
+                before.result(), false, before.timingUncertain(), withLooseTotems(before, looseTotems));
     }
 
     /**
@@ -517,7 +523,7 @@ public final class RoundEngine {
         TotemDrop.release(before, playerId, killCredit).ifPresent(release ->
                 release(before, players, looseTotems, release, playerId, expectedLifeSequence, drop, Optional.empty()));
         return proposal(eventId, "TOTEM_SAVE", before, before.phase(), before.remainingPhaseNanos(), players,
-                before.result(), false, before.timingUncertain(), looseTotems);
+                before.result(), false, before.timingUncertain(), withLooseTotems(before, looseTotems));
     }
 
     /**
@@ -681,6 +687,25 @@ public final class RoundEngine {
             players.put(playerId, player.withStronghold(place));
         }
         return proposal(eventId, "STRONGHOLD_FOUND", before, before.phase(), before.remainingPhaseNanos(), players, before.result(), false);
+    }
+
+    /** Event type of {@link #proposeEndPortalEntry}. */
+    public static final String END_PORTAL_ENTRY = "END_PORTAL_ENTRY";
+
+    /**
+     * {@code playerId} entered the round's End from its overworld through the End portal centred on {@code place}
+     * (末地传送门公布). The change and what the platform says about it are {@link EndPortalReveal#enter} on this
+     * transition's {@code before}: the platform recomputes that {@link EndPortalReveal.Entry} from the committed
+     * transition. Like {@link #proposeStrongholdFound}, an entry that means nothing (not a valid human, a round no
+     * longer live) leaves the round untouched instead of failing; only a stale round id is refused.
+     */
+    public RoundTransition proposeEndPortalEntry(UUID eventId, UUID roundId, UUID playerId, EndPortalPlace place) {
+        Objects.requireNonNull(playerId); Objects.requireNonNull(place);
+        RoundSnapshot before = capture();
+        if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale End portal round");
+        var entry = EndPortalReveal.enter(before, playerId, place);
+        return proposal(eventId, END_PORTAL_ENTRY, before, before.phase(), before.remainingPhaseNanos(), before.participants(),
+                before.result(), false, before.timingUncertain(), before.commons().withEndPortals(entry.next()));
     }
 
     /** The platform may apply the effect only after this cooldown reservation is durably accepted. */
@@ -857,7 +882,7 @@ public final class RoundEngine {
         return new RoundSnapshot(base.roundId(), base.sequence(), base.seed(), base.version(), base.rules(), base.phase(),
                 base.pauseReason(), base.challengeNanos(), base.remainingPhaseNanos(),
                 creditDamageCoins(base, roundId, entries), base.cleanShutdown(), base.timingUncertain(), base.result(),
-                base.looseTotems(), base.adminPaused(), base.witchTotemStock(), base.joinOrder());
+                base.commons(), base.adminPaused(), base.joinOrder());
     }
 
     /** A flushed damage batch waiting in the adapter's event queue, credited at its own event time. */
@@ -924,8 +949,8 @@ public final class RoundEngine {
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(playerId, player.tradeTotem());
         return proposal(eventId, "TOTEM_TRADE", before, before.phase(), before.remainingPhaseNanos(), players,
-                before.result(), false, before.timingUncertain(), before.looseTotems(), before.adminPaused(),
-                before.witchTotemStock() - 1);
+                before.result(), false, before.timingUncertain(),
+                before.commons().withWitchTotemStock(before.witchTotemStock() - 1));
     }
 
     /** The witch's guide was shown to this player; it is shown once per round, across lives. */
@@ -1414,7 +1439,7 @@ public final class RoundEngine {
         requireAdminLive(before, roundId);
         if (before.adminPaused() == paused) throw new IllegalStateException(paused ? "比赛已经处于暂停状态。" : "比赛没有暂停。");
         return proposal(eventId, paused ? "ADMIN_PAUSE" : "ADMIN_RESUME", before, before.phase(), before.remainingPhaseNanos(),
-                before.participants(), before.result(), false, true, before.looseTotems(), paused);
+                before.participants(), before.result(), false, true, before.commons(), paused);
     }
 
     private static void requireAdminLive(RoundSnapshot before, UUID roundId) {
@@ -1498,9 +1523,14 @@ public final class RoundEngine {
      * loose totems the platform found someone near ({@link TotemExpiry#attendRadius}); unregistered tokens are ignored.
      * A countdown that runs out here leaves its entrants entering until the platform confirms each landed
      * ({@link #proposeOnline}), so the time spent finding a spot and teleporting does not count.
+     * <p>
+     * {@code inEnd} holds the participants whose bodies stand in the round's End now ({@link EndPortalReveal#tick}:
+     * cancelled and revealed End portals, the End's occupancy). The portals a tick revealed are
+     * {@link EndPortalReveal#newlyRevealed}.
      */
-    public RoundTransition proposeTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems) {
-        Objects.requireNonNull(attendedTotems);
+    public RoundTransition proposeTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems,
+            java.util.Set<UUID> inEnd) {
+        Objects.requireNonNull(attendedTotems); Objects.requireNonNull(inEnd);
         RoundSnapshot before = capture();
         RoundPhase phase = before.phase();
         long remaining = before.remainingPhaseNanos();
@@ -1525,8 +1555,18 @@ public final class RoundEngine {
             phase = remaining == 0 ? RoundPhase.ROTATING
                     : before.result().kind() == RoundResult.Kind.COMPLETED ? RoundPhase.CELEBRATING : RoundPhase.SETTLING;
         }
+        var commons = withLooseTotems(before, looseTotems).withWitchTotemStock(Math.addExact(before.witchTotemStock(), returned))
+                .withEndPortals(EndPortalReveal.tick(before, inEnd));
         return proposal(eventId, returned > 0 ? TOTEM_RETURN : "TICK", before, phase, remaining, players, before.result(), false,
-                before.timingUncertain(), looseTotems, before.adminPaused(), Math.addExact(before.witchTotemStock(), returned));
+                before.timingUncertain(), commons);
+    }
+
+    /**
+     * {@link #proposeTick(UUID, java.util.Set, java.util.Set, java.util.Set)} with nobody in the End: for tests that do
+     * not exercise it. The server always reports who stands in its End.
+     */
+    public RoundTransition proposeTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems) {
+        return proposeTick(eventId, eligible, attendedTotems, java.util.Set.of());
     }
 
     /**
@@ -1568,8 +1608,8 @@ public final class RoundEngine {
         RoundSnapshot before = transition.before();
         committed = new RoundSnapshot(before.roundId(), before.sequence(), before.seed(), before.version(), before.rules(),
                 RoundPhase.RECOVERY_REQUIRED, PauseReason.RECOVERY_REQUIRED, before.challengeNanos(),
-                before.remainingPhaseNanos(), before.participants(), false, true, before.result(), before.looseTotems(),
-                false, before.witchTotemStock(), before.joinOrder());
+                before.remainingPhaseNanos(), before.participants(), false, true, before.result(), before.commons(),
+                false, before.joinOrder());
         boundary = transition.capturedNanos();
         pending = null;
         return true;
@@ -1593,25 +1633,18 @@ public final class RoundEngine {
 
     private RoundTransition proposal(UUID id, String type, RoundSnapshot before, RoundPhase phase, long remaining,
                                      Map<UUID, Participant> players, RoundResult result, boolean clean, boolean uncertain) {
-        return proposal(id, type, before, phase, remaining, players, result, clean, uncertain, before.looseTotems());
+        return proposal(id, type, before, phase, remaining, players, result, clean, uncertain, before.commons());
     }
 
     private RoundTransition proposal(UUID id, String type, RoundSnapshot before, RoundPhase phase, long remaining,
                                      Map<UUID, Participant> players, RoundResult result, boolean clean, boolean uncertain,
-                                     Map<UUID, LooseTotem> looseTotems) {
-        return proposal(id, type, before, phase, remaining, players, result, clean, uncertain, looseTotems, before.adminPaused());
+                                     RoundCommons commons) {
+        return proposal(id, type, before, phase, remaining, players, result, clean, uncertain, commons, before.adminPaused());
     }
 
     private RoundTransition proposal(UUID id, String type, RoundSnapshot before, RoundPhase phase, long remaining,
                                      Map<UUID, Participant> players, RoundResult result, boolean clean, boolean uncertain,
-                                     Map<UUID, LooseTotem> looseTotems, boolean adminPaused) {
-        return proposal(id, type, before, phase, remaining, players, result, clean, uncertain, looseTotems, adminPaused,
-                before.witchTotemStock());
-    }
-
-    private RoundTransition proposal(UUID id, String type, RoundSnapshot before, RoundPhase phase, long remaining,
-                                     Map<UUID, Participant> players, RoundResult result, boolean clean, boolean uncertain,
-                                     Map<UUID, LooseTotem> looseTotems, boolean adminPaused, int witchTotemStock) {
+                                     RoundCommons commons, boolean adminPaused) {
         // capture() and proposal() share one event timestamp, even if the clock advances between calls.
         long captured = capturedTime;
         // Every transition of a live round passes here, so no path can leave it running without a
@@ -1627,20 +1660,18 @@ public final class RoundEngine {
                 Math.addExact(before.version(), 1), before.rules(), phase,
                 clean ? PauseReason.SERVER_STOPPED : paused ? PauseReason.ADMIN : pause(phase, players),
                 before.challengeNanos(), remaining, players, clean, before.timingUncertain() || uncertain, result,
-                retainedLooseTotems(phase, result, looseTotems), paused, settled(phase, result) ? 0 : witchTotemStock,
-                before.joinOrder());
+                settled(phase, result) ? RoundCommons.EMPTY : commons, paused, before.joinOrder());
         pending = new RoundTransition(id, type, before, after, captured);
         return pending;
     }
 
     /**
-     * The loose-totem registry a transition leaves, applied to every transition alike: a settled round keeps
-     * none; otherwise every entry stays (only the tick returns expired ones to the witch), and beyond
-     * {@link LooseTotem#MAX_REGISTERED} the earliest drops (then the lowest tokens) give way. It never fails.
+     * {@code before}'s commons with {@code looseTotems} as the registry, applied to every transition that changes it:
+     * every entry stays (only the tick returns expired ones to the witch), and beyond {@link LooseTotem#MAX_REGISTERED}
+     * the earliest drops (then the lowest tokens) give way. It never fails. A settled round keeps none (see
+     * {@link #settled}).
      */
-    private static Map<UUID, LooseTotem> retainedLooseTotems(RoundPhase phase, RoundResult result,
-                                                             Map<UUID, LooseTotem> looseTotems) {
-        if (settled(phase, result) || looseTotems.isEmpty()) return Map.of();
+    private static RoundCommons withLooseTotems(RoundSnapshot before, Map<UUID, LooseTotem> looseTotems) {
         var retained = new LinkedHashMap<UUID, LooseTotem>(looseTotems);
         if (retained.size() > LooseTotem.MAX_REGISTERED) {
             retained.entrySet().stream()
@@ -1650,10 +1681,10 @@ public final class RoundEngine {
                     .map(Map.Entry::getKey).toList()
                     .forEach(retained::remove);
         }
-        return retained;
+        return before.commons().withLooseTotems(retained);
     }
 
-    /** A settled round keeps no loose totem and no witch's stock: nothing of either outlives the race. */
+    /** A settled round keeps nothing of its {@link RoundCommons}: no loose totem, no witch's stock, no End portal outlives the race. */
     private static boolean settled(RoundPhase phase, RoundResult result) {
         return phase == RoundPhase.SETTLING || phase == RoundPhase.CELEBRATING || phase == RoundPhase.ROTATING || result != null;
     }
@@ -1684,8 +1715,8 @@ public final class RoundEngine {
         }
         return new RoundSnapshot(base.roundId(), base.sequence(), base.seed(), base.version(), base.rules(), base.phase(),
                 base.cleanShutdown() ? PauseReason.SERVER_STOPPED : base.adminPaused() ? PauseReason.ADMIN : pause(base.phase(), players),
-                challenge, remaining, players, base.cleanShutdown(), base.timingUncertain(), base.result(), base.looseTotems(),
-                base.adminPaused(), base.witchTotemStock(), base.joinOrder());
+                challenge, remaining, players, base.cleanShutdown(), base.timingUncertain(), base.result(), base.commons(),
+                base.adminPaused(), base.joinOrder());
     }
 
     private static PauseReason pause(RoundPhase phase, Map<UUID, Participant> players) {
@@ -1738,7 +1769,8 @@ public final class RoundEngine {
             // A wait for absent humans may have longer left than a rescue is allowed; never extend either.
             remaining = before.awaitingReconnect() ? Math.min(before.remainingPhaseNanos(), remaining) : before.remainingPhaseNanos();
         }
-        return proposal(eventId, type, before, RoundPhase.RESCUE, remaining, players, null, false, uncertain, looseTotems);
+        return proposal(eventId, type, before, RoundPhase.RESCUE, remaining, players, null, false, uncertain,
+                withLooseTotems(before, looseTotems));
     }
 
     private static Map<UUID, Participant> withoutEntitlements(Map<UUID, Participant> players) {

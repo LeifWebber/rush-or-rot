@@ -24,6 +24,13 @@ public abstract class EndPortalRoutingMixin {
             CallbackInfoReturnable<TeleportTransition> ci) {
         if (entity instanceof ServerPlayer player && CelebrationRuntime.enterExitPortal(player)) ci.setReturnValue(null);
     }
+    /** An End portal entry from the round's overworld is noted here and confirmed by the dimension change it makes. */
+    @Inject(method = "getPortalDestination", at = @At("RETURN"))
+    private void ror$noteEndPortalEntry(ServerLevel source, Entity entity, BlockPos entry,
+            CallbackInfoReturnable<TeleportTransition> ci) {
+        dev.rushorrot.endportal.EndPortalEntries.portalDestination(source, entity, entry, ci.getReturnValue());
+    }
+
     @Redirect(method = "getPortalDestination", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/server/level/ServerLevel;dimension()Lnet/minecraft/resources/ResourceKey;"))
     private ResourceKey<Level> ror$semanticDimension(ServerLevel level) {

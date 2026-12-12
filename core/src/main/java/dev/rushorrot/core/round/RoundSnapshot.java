@@ -13,8 +13,7 @@ import java.util.UUID;
 /**
  * Durable accumulated values. No process-local clock origin or wall-clock race arithmetic.
  *
- * @param witchTotemStock revival totems the witch holds for her totem trade ({@link TotemTrade}): loose totems nobody
- *                        took returned to her ({@link TotemExpiry}). The round's end empties it, like the registry
+ * @param commons         the world state every participant shares ({@link RoundCommons}): the round's end empties it
  * @param joinOrder       the order participants entered play: each one's id, once, from the moment it first leaves
  *                        {@link ParticipantRole#LOBBY}. Nobody leaves the list, whatever happens to the participant
  *                        afterwards. The canonical constructor appends anyone missing, by id, so those who entered
@@ -25,8 +24,7 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
                             RoundPhase phase, PauseReason pauseReason, long challengeNanos,
                             long remainingPhaseNanos, Map<UUID, Participant> participants,
                             boolean cleanShutdown, boolean timingUncertain, RoundResult result,
-                            Map<UUID, LooseTotem> looseTotems, boolean adminPaused, int witchTotemStock,
-                            List<UUID> joinOrder) {
+                            RoundCommons commons, boolean adminPaused, List<UUID> joinOrder) {
     /** A snapshot whose join order is derived from its participants (see {@link #joinOrder}). */
     public RoundSnapshot(UUID roundId, long sequence, long seed, long version, RulesConfig rules,
                          RoundPhase phase, PauseReason pauseReason, long challengeNanos,
@@ -34,7 +32,8 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
                          boolean cleanShutdown, boolean timingUncertain, RoundResult result,
                          Map<UUID, LooseTotem> looseTotems, boolean adminPaused, int witchTotemStock) {
         this(roundId, sequence, seed, version, rules, phase, pauseReason, challengeNanos, remainingPhaseNanos,
-                participants, cleanShutdown, timingUncertain, result, looseTotems, adminPaused, witchTotemStock, List.of());
+                participants, cleanShutdown, timingUncertain, result, new RoundCommons(looseTotems, witchTotemStock),
+                adminPaused, List.of());
     }
 
     /** A snapshot an administrator has not paused, whose witch holds no revival totem. */
@@ -59,17 +58,14 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
     public RoundSnapshot {
         Objects.requireNonNull(roundId); Objects.requireNonNull(rules);
         Objects.requireNonNull(phase); Objects.requireNonNull(pauseReason); Objects.requireNonNull(participants);
-        Objects.requireNonNull(looseTotems);
-        if (sequence < 1 || version < 0 || challengeNanos < 0 || remainingPhaseNanos < 0 || witchTotemStock < 0) {
+        Objects.requireNonNull(commons);
+        if (sequence < 1 || version < 0 || challengeNanos < 0 || remainingPhaseNanos < 0) {
             throw new IllegalArgumentException("Invalid round counters");
         }
         participants.forEach((id, player) -> {
             if (!id.equals(player.id())) throw new IllegalArgumentException("Participant key mismatch");
         });
         participants = Collections.unmodifiableMap(new LinkedHashMap<>(participants));
-        looseTotems.forEach((token, totem) -> { Objects.requireNonNull(token); Objects.requireNonNull(totem); });
-        if (looseTotems.size() > LooseTotem.MAX_REGISTERED) throw new IllegalArgumentException("Too many loose totems");
-        looseTotems = Collections.unmodifiableMap(new LinkedHashMap<>(looseTotems));
         joinOrder = joinOrder(joinOrder, participants);
         boolean terminal = phase == RoundPhase.SETTLING || phase == RoundPhase.CELEBRATING || phase == RoundPhase.ROTATING;
         if (terminal && result == null || !terminal && phase != RoundPhase.RECOVERY_REQUIRED && result != null) {
@@ -107,9 +103,15 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
         return List.copyOf(order);
     }
 
+    /** The revival totems lying in the world, by token ({@link RoundCommons#looseTotems}). */
+    public Map<UUID, LooseTotem> looseTotems() { return commons.looseTotems(); }
+
+    /** The revival totems the witch holds for her totem trade ({@link RoundCommons#witchTotemStock}). */
+    public int witchTotemStock() { return commons.witchTotemStock(); }
+
     /** The registered loose totem behind {@code token}; in a coin round an expired one returns to the witch. */
     public java.util.Optional<LooseTotem> looseTotem(UUID token) {
-        return java.util.Optional.ofNullable(looseTotems.get(token));
+        return java.util.Optional.ofNullable(looseTotems().get(token));
     }
 
     public long challengeMillis() { return challengeNanos / 1_000_000; }

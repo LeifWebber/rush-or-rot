@@ -22,6 +22,12 @@ class RuleBookTextTest {
         assertFalse(page(pages(GameMode.NORMAL), "黄昏契约").contains("复生图腾"));
     }
 
+    @Test void theFirstPageTellsWhenAnEndPortalIsRevealedInEveryMode() {
+        for (var mode : GameMode.values()) {
+            assertTrue(page(pages(mode), "怪猎速通").contains("有人类进入末地后，其使用的末地传送门在 60 秒后公布给主世界的人类。"), mode.name());
+        }
+    }
+
     @Test void hardcoreSplitsTheTotemAndRevivalPages() {
         var hardcore = pages(GameMode.HARDCORE);
         var totem = page(hardcore, "复生图腾");

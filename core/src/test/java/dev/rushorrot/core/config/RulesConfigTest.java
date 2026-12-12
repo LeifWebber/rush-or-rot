@@ -167,6 +167,28 @@ class RulesConfigTest {
         assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.rushorrot.core.round.TotemExpiry.EXTEND_MAX_KEY, 1.5)));
     }
 
+    @Test void endPortalRevealDelayArrivesWithTheDefaultsAndMustBeAPositiveWholeMillisecondCount() {
+        var rules = RulesConfig.defaults();
+        assertEquals(60_000, rules.combatValues().get(dev.rushorrot.core.round.EndPortalReveal.KEY));
+        assertEquals(60_000_000_000L, dev.rushorrot.core.round.EndPortalReveal.delayNanos(rules));
+        assertSame(rules, rules.withEconomyDefaults(), "Current rules already carry it");
+        // Pending rules stored before the key gain it once; a round stored before it reads the default.
+        var values = new java.util.TreeMap<>(rules.combatValues());
+        values.remove(dev.rushorrot.core.round.EndPortalReveal.KEY);
+        var stored = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        assertEquals(60_000_000_000L, dev.rushorrot.core.round.EndPortalReveal.delayNanos(stored));
+        assertEquals(60_000, stored.withEconomyDefaults().combatValues().get(dev.rushorrot.core.round.EndPortalReveal.KEY));
+        values.put(dev.rushorrot.core.round.EndPortalReveal.KEY, 30_000.0);
+        var tuned = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
+                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        assertEquals(30_000, tuned.withEconomyDefaults().combatValues().get(dev.rushorrot.core.round.EndPortalReveal.KEY),
+                "An operator's value is kept");
+        for (double invalid : new double[] {0, 1.5}) {
+            assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.rushorrot.core.round.EndPortalReveal.KEY, invalid)));
+        }
+    }
+
     @Test void revisionThirteenShortensAStartCountdownStillOnTheOldDefaultToFifteenSeconds() {
         var rules = RulesConfig.defaults();
         var values = new java.util.TreeMap<>(rules.combatValues());

@@ -70,5 +70,24 @@ class NoticesTest {
 
     @Test void plainTextStillDropsEveryMarker() {
         assertEquals("复生图腾 3", Notices.plain("复生图腾 *3*"));
+        assertEquals("末地传送门", Notices.plain(Notices.END_PORTAL));
+    }
+
+    @Test void theMarkedEndPortalIsTheEndsPurpleAndOnlyWhereMarked() {
+        var purple = BODY.withColor(TextColor.fromRgb(dev.rushorrot.locator.MarkerColors.END_PURPLE));
+        assertEquals(joined(run("末地传送门", purple), run("位置已出现在你的定位栏", BODY)),
+                Notices.format(Notices.END_PORTAL + "位置已出现在你的定位栏"));
+        assertEquals(joined(run("定位栏上出现了更近的", BODY), run("末地传送门", purple)),
+                Notices.format("定位栏上出现了更近的" + Notices.END_PORTAL));
+        assertEquals(joined(run("这扇末地传送门", BODY)), Notices.format("这扇末地传送门"));
+        assertEquals(run("末地传送门", KEY), Notices.bar(Notices.END_PORTAL));
+    }
+
+    @Test void anyOtherDoubleAngleTextStaysAsItIs() {
+        assertEquals(joined(run("草稿 <<示例>> 已保存", BODY)), Notices.format("草稿 <<示例>> 已保存"));
+        assertEquals("<<示例>>", Notices.plain("<<示例>>"));
+        assertEquals("末地传送门", Notices.plain("<<<<末地传送门>>>>").replace("<", "").replace(">", ""));
+        assertFalse(Notices.plain("<<<<末地传送门>>>>").contains(Notices.END_PORTAL), "No token survives plain");
+        assertFalse(Notices.plain("<<末地·传送门>>").contains(Notices.END_PORTAL));
     }
 }

@@ -328,6 +328,12 @@ public record RulesConfig(
     private static final Map<String, Double> TOTEM_DEFAULTS = dev.rushorrot.core.round.TotemExpiry.DEFAULTS;
 
     /**
+     * A human's End portal is revealed to the humans outside a minute of challenge time after the human entered the End
+     * through it (末地传送门公布). See {@link dev.rushorrot.core.round.EndPortalReveal}.
+     */
+    private static final Map<String, Double> END_PORTAL_DEFAULTS = dev.rushorrot.core.round.EndPortalReveal.DEFAULTS;
+
+    /**
      * Revision of the defaults that stored pending rules have been migrated to; rules stored before revisions were
      * recorded read as revision 1. A migration runs once, when pending rules are first read under a newer revision:
      * after that the revision is stored with them, so an operator may set any value again, an earlier default included.
@@ -427,7 +433,7 @@ public record RulesConfig(
     }
 
     /**
-     * Adds missing coin, worth, sortie and totem values to stored pending rules and migrates them to the current
+     * Adds missing coin, worth, sortie, totem and End portal values to stored pending rules and migrates them to the current
      * {@link #DEFAULTS_REVISION} once; values an operator already set are otherwise kept.
      */
     public RulesConfig withEconomyDefaults() {
@@ -437,6 +443,7 @@ public record RulesConfig(
                 && SPOILS_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
                 && SORTIE_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
                 && TOTEM_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
+                && END_PORTAL_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
                 && BOUNTY_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
                 && combatValues.keySet().stream().noneMatch(RulesConfig::retiredKey)) return this;
         var values = new TreeMap<>(combatValues);
@@ -461,6 +468,7 @@ public record RulesConfig(
         SPOILS_DEFAULTS.forEach(values::putIfAbsent);
         SORTIE_DEFAULTS.forEach(values::putIfAbsent);
         TOTEM_DEFAULTS.forEach(values::putIfAbsent);
+        END_PORTAL_DEFAULTS.forEach(values::putIfAbsent);
         return new RulesConfig(schemaVersion, mode, minecraftVersion, difficulty, generationRule, values,
                 countdown, successCelebrationMillis, failureDisplay);
     }

@@ -16,7 +16,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 30;
+    static final int SCHEMA = 31;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -69,9 +69,9 @@ public final class RoundSnapshotCodec {
                 if (snapshot.result().winner() != null) writeUuid(out, snapshot.result().winner());
                 writeText(out, snapshot.result().reason());
             }
-            if (snapshot.looseTotems().size() > LooseTotem.MAX_REGISTERED) throw new IllegalArgumentException("Too many loose totems in snapshot");
-            out.writeInt(snapshot.looseTotems().size());
-            for (var entry : snapshot.looseTotems().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey()).toList()) {
+            if (snapshot.commons().looseTotems().size() > LooseTotem.MAX_REGISTERED) throw new IllegalArgumentException("Too many loose totems in snapshot");
+            out.writeInt(snapshot.commons().looseTotems().size());
+            for (var entry : snapshot.commons().looseTotems().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey()).toList()) {
                 LooseTotem totem = entry.getValue();
                 writeUuid(out, entry.getKey()); writeUuid(out, totem.victim()); out.writeInt(totem.victimLife());
                 writeText(out, totem.source().name());
@@ -123,7 +123,7 @@ public final class RoundSnapshotCodec {
             out.writeInt(waived.size());
             for (var id : waived) writeUuid(out, id);
             // Schema 22: the witch's stock of returned totems, still within that limit.
-            out.writeInt(snapshot.witchTotemStock());
+            out.writeInt(snapshot.commons().witchTotemStock());
             // Schema 23: the order participants entered play, which the locator bar's colours follow.
             out.writeInt(snapshot.joinOrder().size());
             for (var id : snapshot.joinOrder()) writeUuid(out, id);
@@ -168,6 +168,9 @@ public final class RoundSnapshotCodec {
                     .filter(entry -> entry.getValue().witch().spent() > 0).toList();
             out.writeInt(banked.size());
             for (var entry : banked) { writeUuid(out, entry.getKey()); out.writeInt(entry.getValue().witch().spent()); }
+            // Schema 31: since when the End is occupied, who is counted in it, who is awaited back after a restart, then the
+            // End portals counting down or revealed, by place.
+            writeEndPortals(out, snapshot.commons().endPortals());
             out.flush();
             if (bytes.size() > limit) throw new IllegalArgumentException("Snapshot exceeds size limit");
             // Schema 21: the heads, last and outside that limit, bounded by their number instead.
@@ -179,6 +182,59 @@ public final class RoundSnapshotCodec {
         } catch (IOException impossible) {
             throw new IllegalStateException(impossible);
         }
+    }
+
+    private static void writeEndPortals(DataOutputStream out, EndPortals portals) throws IOException {
+        out.writeBoolean(portals.occupiedSince().isPresent());
+        if (portals.occupiedSince().isPresent()) out.writeLong(portals.occupiedSince().getAsLong());
+        for (var ids : java.util.List.of(portals.occupants(), portals.unconfirmed())) {
+            out.writeInt(ids.size());
+            for (var id : ids) writeUuid(out, id); // Sorted.
+        }
+        out.writeInt(portals.portals().size());
+        for (var entry : portals.portals().entrySet()) { // Sorted by place.
+            var place = entry.getKey(); var portal = entry.getValue();
+            out.writeInt(place.x()); out.writeInt(place.y()); out.writeInt(place.z());
+            out.writeBoolean(portal.revealed()); out.writeLong(portal.sinceNanos());
+            out.writeInt(portal.entrants().size());
+            for (var id : portal.entrants()) writeUuid(out, id); // Sorted.
+        }
+    }
+
+    /** Occupants, the awaited and entrants must be participants, each at most once per set; constructors check the rest. */
+    private static EndPortals readEndPortals(DataInputStream in, java.util.Map<UUID, Participant> players) throws IOException {
+        var occupied = in.readBoolean() ? java.util.OptionalLong.of(in.readLong()) : java.util.OptionalLong.empty();
+        var occupants = readParticipantIds(in, players);
+        var unconfirmed = readParticipantIds(in, players);
+        int count = in.readInt();
+        if (count < 0 || count > EndPortals.MAX_PORTALS) throw new IOException("Invalid End portal count");
+        var portals = new LinkedHashMap<EndPortalPlace, EndPortals.Portal>();
+        for (int i = 0; i < count; i++) {
+            var place = new EndPortalPlace(in.readInt(), in.readInt(), in.readInt());
+            boolean revealed = in.readBoolean();
+            long since = in.readLong();
+            int entrants = in.readInt();
+            if (entrants < 0 || entrants > players.size()) throw new IOException("Invalid End portal entrant count");
+            var ids = new java.util.HashSet<UUID>();
+            for (int j = 0; j < entrants; j++) {
+                UUID id = readUuid(in);
+                if (!players.containsKey(id) || !ids.add(id)) throw new IOException("End portal entrant unknown or repeated");
+            }
+            if (portals.put(place, new EndPortals.Portal(revealed, since, ids)) != null) throw new IOException("Duplicate End portal");
+        }
+        return new EndPortals(portals, occupied, occupants, unconfirmed);
+    }
+
+    /** A count, then that many distinct ids of participants. */
+    private static java.util.Set<UUID> readParticipantIds(DataInputStream in, java.util.Map<UUID, Participant> players) throws IOException {
+        int count = in.readInt();
+        if (count < 0 || count > players.size()) throw new IOException("Invalid End occupant count");
+        var ids = new java.util.HashSet<UUID>();
+        for (int i = 0; i < count; i++) {
+            UUID id = readUuid(in);
+            if (!players.containsKey(id) || !ids.add(id)) throw new IOException("End occupant unknown or repeated");
+        }
+        return ids;
     }
 
     private static void writeThreat(DataOutputStream out, HumanThreat threat) throws IOException {
@@ -565,6 +621,8 @@ public final class RoundSnapshotCodec {
                     players.put(playerId, p.withWitch(p.witch().withSpent(spent)));
                 }
             }
+            // Schemas 1–30 knew no End portal: none is counting or revealed, and the End reads as empty.
+            var endPortals = schema >= 31 ? readEndPortals(in, players) : EndPortals.EMPTY;
             // Schemas 1–20 predate trophies: nobody owns a head.
             // Read as written: the limit every schema had bounds what precedes the heads, never the heads with it.
             if (bytes.length - in.available() > MAX_BYTES) throw new IOException("Snapshot exceeds size limit");
@@ -580,7 +638,7 @@ public final class RoundSnapshotCodec {
                 remaining = Math.max(0, remaining - removedMillis * 1_000_000L);
             }
             return new RoundSnapshot(id, sequence, seed, version, rules, phase, pause, challenge, remaining,
-                    players, clean, uncertain, result, looseTotems, adminPaused, witchTotemStock, joinOrder);
+                    players, clean, uncertain, result, new RoundCommons(looseTotems, witchTotemStock, endPortals), adminPaused, joinOrder);
         } catch (IOException | IllegalArgumentException invalid) {
             throw new IllegalArgumentException("Invalid round snapshot", invalid);
         }

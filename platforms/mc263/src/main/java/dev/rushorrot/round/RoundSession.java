@@ -117,6 +117,12 @@ public final class RoundSession implements AutoCloseable {
     private final ArrayDeque<QueuedEvent> events = new ArrayDeque<>();
     private BiConsumer<RoundSnapshot, RoundSnapshot> committedListener = (before, after) -> {};
     private String committedEventType = "";
+    /** A human's entry into the End through the overworld's End portal centred on {@code place} (末地传送门公布). */
+    public record EndPortalEntered(UUID playerId, dev.rushorrot.core.round.EndPortalPlace place) {}
+    // The End portal entries proposed and not yet committed or refused, by event id; the one committing is named to the
+    // commit listener (committedEndPortalEntry).
+    private final java.util.Map<UUID, EndPortalEntered> endPortalProposals = new java.util.HashMap<>();
+    private EndPortalEntered committedEndPortalEntry;
     // Per-hit monster damage is summed here and committed about once per second, never per hit.
     // The bounty weight is fixed when the hit lands, so a killing blow keeps the stars its victim died with.
     // Hits are kept in order: the per-human cap counts the earliest damage first, so only consecutive hits on the
@@ -582,6 +588,7 @@ public final class RoundSession implements AutoCloseable {
         clearTotemSaves();
         adminBoundary = null;
         requestedRespawns.clear();
+        endPortalProposals.clear();
         endEntrants = 0;
         adaptersReady = false;
         unsupportedPhase = false;
@@ -597,6 +604,9 @@ public final class RoundSession implements AutoCloseable {
 
     /** The durable event type while the commit listener runs; empty otherwise. */
     public String committedEventType() { return committedEventType; }
+
+    /** While the commit listener runs for an End portal entry ({@code RoundEngine.END_PORTAL_ENTRY}): whose, and which portal. */
+    public Optional<EndPortalEntered> committedEndPortalEntry() { return Optional.ofNullable(committedEndPortalEntry); }
 
     public void onCommitted(BiConsumer<RoundSnapshot, RoundSnapshot> listener) {
         committedListener = Objects.requireNonNull(listener);
@@ -1151,7 +1161,7 @@ public final class RoundSession implements AutoCloseable {
         nextRules = loaded.nextRules();
         endEntrants = loaded.endEntrants();
         events.clear(); queuedOnce.clear(); queuedConnections.clear(); queuedDamage.clear(); damageCoins.clear(); openRuns.clear();
-        requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear();
+        requestedRespawns.clear(); deathBatches.clear(); capturedDeaths.clear(); endPortalProposals.clear();
         clearTotemSaves();
         terminalCandidate = null; firstDragonId = null; terminalFinisher = null; terminalQueued = false;
         evidenceFailure = null; failureBoundary = null; adminBoundary = null;
@@ -1362,6 +1372,17 @@ public final class RoundSession implements AutoCloseable {
     private java.util.function.Function<RoundSnapshot, java.util.Set<UUID>> totemAttendance = round -> java.util.Set.of();
     public void totemAttendance(java.util.function.Function<RoundSnapshot, java.util.Set<UUID>> attendance) {
         totemAttendance = Objects.requireNonNull(attendance);
+    }
+
+    /**
+     * The participants of the committed round whose bodies stand in its End now, asked once a second for the tick
+     * (末地传送门公布); the round counts the online active humans among them. The platform installs
+     * {@code EndPortalEntries.inEnd}, which leaves out entrants whose entry has yet to reach {@link #endPortalEntered};
+     * without it the End is always empty.
+     */
+    private java.util.function.Function<RoundSnapshot, java.util.Set<UUID>> endPresence = round -> java.util.Set.of();
+    public void endPresence(java.util.function.Function<RoundSnapshot, java.util.Set<UUID>> presence) {
+        endPresence = Objects.requireNonNull(presence);
     }
     /** Per-player reservation begins only after the final native position proof has been accepted. */
     public boolean admissionReserved(UUID id) {
@@ -1679,6 +1700,34 @@ public final class RoundSession implements AutoCloseable {
         return queuedOnce.contains(key) || !newFind(projected(), playerId, lifeSequence, place);
     }
 
+    /**
+     * A human life entered the round's End from its overworld through the End portal centred on {@code place}
+     * (末地传送门公布). Queued once like {@link #strongholdFound}; one that went stale while queued commits a checkpoint
+     * instead. True once nothing is left to report: queued (by this call or an earlier one), or meaningless (another
+     * round, no longer this active human life). False while the round takes no event (a full checkpoint save, a frozen
+     * round); the caller reports it again.
+     */
+    public boolean endPortalEntered(UUID roundId, UUID playerId, int lifeSequence, dev.rushorrot.core.round.EndPortalPlace place) {
+        var key = "endportal/" + playerId + "/" + lifeSequence + "/" + place.x() + "/" + place.y() + "/" + place.z();
+        if (queuedOnce.contains(key)) return true;
+        if (engine == null || !engine.committed().roundId().equals(roundId) || !portalEntrant(projected(), playerId, lifeSequence)) return true;
+        if (stopping || state != State.OPEN || competitionLocked()) return false;
+        var entered = new EndPortalEntered(playerId, place);
+        return enqueueOnce(key, e -> {
+            if (!e.committed().roundId().equals(roundId) || !portalEntrant(e.committed(), playerId, lifeSequence))
+                return e.proposeCheckpoint(UUID.randomUUID(), false);
+            var transition = e.proposeEndPortalEntry(UUID.randomUUID(), roundId, playerId, place);
+            endPortalProposals.put(transition.eventId(), entered);
+            return transition;
+        });
+    }
+
+    private static boolean portalEntrant(RoundSnapshot round, UUID playerId, int lifeSequence) {
+        var player = round.participants().get(playerId);
+        return (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE) && round.result() == null
+                && player != null && player.role() == ParticipantRole.HUMAN_ACTIVE && player.lifeSequence() == lifeSequence;
+    }
+
     private static boolean newFind(RoundSnapshot round, UUID playerId, int lifeSequence, dev.rushorrot.core.round.StrongholdPlace place) {
         var player = round.participants().get(playerId);
         return (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE)
@@ -1784,11 +1833,15 @@ public final class RoundSession implements AutoCloseable {
     /**
      * Queues {@code action} unless an event under {@code key} is already waiting, so callers that ask again before it
      * applies (a periodic reconcile, repeated bolts on one sortie) queue it once. The key is released when the event
-     * applies or is refused here; {@link #installRecovery} drops it together with the queue it belonged to.
+     * applies or is refused here; {@link #installRecovery} drops it together with the queue it belonged to. Returns
+     * whether the event is taken: queued now (even if it already applied within this call), or still waiting under
+     * {@code key}; false only when the queue refused it.
      */
-    private void enqueueOnce(String key, Function<RoundEngine, RoundTransition> action) {
-        if (!queuedOnce.add(key)) return;
-        if (!enqueueAt(clock.nanoTime(), e -> { queuedOnce.remove(key); return action.apply(e); })) queuedOnce.remove(key);
+    private boolean enqueueOnce(String key, Function<RoundEngine, RoundTransition> action) {
+        if (!queuedOnce.add(key)) return true;
+        if (enqueueAt(clock.nanoTime(), e -> { queuedOnce.remove(key); return action.apply(e); })) return true;
+        queuedOnce.remove(key);
+        return false;
     }
 
     // Keys of the enqueueOnce events still in the event queue; namespaced per caller ("move/", "strike/", "milestone/").
@@ -1894,7 +1947,10 @@ public final class RoundSession implements AutoCloseable {
             if (adaptersReady) {
                 var eligible = assemblyGuard == null ? null : engine.committed().participants().keySet().stream()
                         .filter(assemblyGuard).collect(java.util.stream.Collectors.toSet());
-                submit(engine.proposeTick(UUID.randomUUID(), eligible, java.util.Set.copyOf(totemAttendance.apply(engine.committed()))));
+                // Only with no event queued or in flight, so no End portal entry is still on its way: an entrant counts
+                // in the End from the first tick after its entry commits, never before.
+                submit(engine.proposeTick(UUID.randomUUID(), eligible, java.util.Set.copyOf(totemAttendance.apply(engine.committed())),
+                        java.util.Set.copyOf(endPresence.apply(engine.committed()))));
             }
             else submit(engine.proposeCheckpoint(UUID.randomUUID(), false));
         }
@@ -1947,12 +2003,14 @@ public final class RoundSession implements AutoCloseable {
             else if (!stopping && state != State.FAILED) {
                 if (transition.after().phase() != RoundPhase.COUNTDOWN) { recoveringCountdown = false; restoredReady.clear(); }
                 committedEventType = transition.eventType();
+                committedEndPortalEntry = endPortalProposals.remove(transition.eventId());
                 try { committedListener.accept(transition.before(), transition.after()); }
                 catch (RuntimeException failure) { fail("已持久化状态的玩家应用失败", failure); }
-                finally { committedEventType = ""; }
+                finally { committedEventType = ""; committedEndPortalEntry = null; }
             }
         }
         else {
+            endPortalProposals.remove(transition.eventId());
             engine.reject(transition, "持久化失败");
             fail("轮次提交失败", error != null ? error : new IllegalStateException("状态版本已过期"));
         }

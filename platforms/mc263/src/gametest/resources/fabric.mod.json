@@ -107,6 +107,7 @@
       "dev.rushorrot.revival.TotemBlessingGameTest",
       "dev.rushorrot.revival.TotemTabGameTest",
       "dev.rushorrot.locator.TotemWaypointGameTest",
+      "dev.rushorrot.locator.EndPortalRevealGameTest",
       "dev.rushorrot.lobby.pack.PackRoundTripGameTest",
       "dev.rushorrot.lobby.pack.LobbyInstallGameTest",
       "dev.rushorrot.gametest.LobbyAdminGameTest",

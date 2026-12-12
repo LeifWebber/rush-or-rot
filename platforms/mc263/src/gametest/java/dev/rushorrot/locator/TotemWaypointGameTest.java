@@ -375,7 +375,7 @@ public final class TotemWaypointGameTest {
         @Override public Optional<RoundSnapshot> committed() {
             if (!live) return Optional.empty();
             return Optional.of(new RoundSnapshot(roundId, 1, 1, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
-                    0, 0, new LinkedHashMap<>(players), false, false, null, new LinkedHashMap<>(totems), false, 0, List.copyOf(order)));
+                    0, 0, new LinkedHashMap<>(players), false, false, null, new RoundCommons(totems, 0), false, List.copyOf(order)));
         }
 
         @Override public int humanCharges(ServerPlayer player) { return charges.getOrDefault(player.getUUID(), 0); }

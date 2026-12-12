@@ -304,7 +304,7 @@ public final class TenRoundGameTest {
                 var c = (RoundSnapshot) committedField.get(engine);
                 committedField.set(engine, new RoundSnapshot(c.roundId(), c.sequence(), c.seed(), c.version(), c.rules(), c.phase(),
                         c.pauseReason(), c.challengeNanos(), c.remainingPhaseNanos(), c.participants(), c.cleanShutdown(), true,
-                        c.result(), c.looseTotems(), c.adminPaused(), c.witchTotemStock(), c.joinOrder()));
+                        c.result(), c.commons(), c.adminPaused(), c.joinOrder()));
             } catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
         }
 
