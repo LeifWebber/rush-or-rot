@@ -106,16 +106,16 @@ class MonsterWorthTest {
                 RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
     }
 
-    /** A running round with one human and a monster deployed as sortie 3. */
+    /** A running round with one human and a monster deployed onto it as sortie 3. */
     private RoundEngine engine() {
         var players = new LinkedHashMap<UUID, Participant>();
-        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false));
+        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false));
         players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
                 MonsterRole.ZOMBIE, 0, 2, Map.of()));
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), clock);
         for (var p : players.values()) accept(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        TestHunts.deploy(engine, round, monster, 1, 2, human, t -> accept(engine, t));
         return engine;
     }
 

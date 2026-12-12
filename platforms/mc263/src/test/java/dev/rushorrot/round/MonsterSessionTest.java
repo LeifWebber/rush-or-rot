@@ -26,15 +26,16 @@ class MonsterSessionTest {
     private final LinkedBlockingQueue<Runnable> callbacks = new LinkedBlockingQueue<>();
 
     @Test void choiceAdmissionReturnAndDuplicateDeathsAreDurableAndOutingScoped() throws Exception {
-        Path path = seed();
+        Path path = seed(quarry());
         try (var session = open(path)) {
+            online(session, quarry);
             var answer = new AtomicReference<RoundSession.Reply>();
             session.requestMonsterRole(round, player, 3, 4, MonsterRole.SKELETON, answer::set);
             assertNull(answer.get());
             assertEquals(MonsterRole.ZOMBIE, session.snapshot().orElseThrow().participants().get(player).monsterRole());
             pump(() -> answer.get() != null);
             assertTrue(answer.get().success(), answer.get().message());
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 3, 4, quarry);
             assertEquals(5, session.snapshot().orElseThrow().participants().get(player).monsterDeploymentSequence());
             assertEquals(ParticipantRole.MONSTER_DEPLOYED, session.snapshot().orElseThrow().participants().get(player).role());
             session.monsterDeath(round, player, 3, 5);
@@ -43,7 +44,7 @@ class MonsterSessionTest {
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(45_000_000_000L, session.snapshot().orElseThrow().participants().get(player).monsterCooldownNanos());
             clock.addAndGet(45_000_000_000L);
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 5, reply));
+            deploy(session, 3, 5, quarry);
             session.monsterDeath(round, player, 3, 5);
             pump(() -> !session.mutationPending());
             assertEquals(ParticipantRole.MONSTER_DEPLOYED, session.snapshot().orElseThrow().participants().get(player).role());
@@ -63,13 +64,15 @@ class MonsterSessionTest {
     }
 
     @Test void adapterCancellationKeepsOpportunityAndStaleRequestsCannotMutateTheNextOuting() throws Exception {
-        try (var session = open(seed())) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+        try (var session = open(seed(quarry()))) {
+            online(session, quarry);
+            // Cancelled by the platform's safety recheck before the body landed.
+            assertTrue(TestSessions.hunt(session, this::pump, round, player, 3, 4, quarry).success());
             request(reply -> session.requestMonsterDeployCancelled(round, player, 3, 5, reply));
             var cancelled = session.snapshot().orElseThrow().participants().get(player);
             assertEquals(ParticipantRole.MONSTER_LOBBY, cancelled.role());
             assertEquals(0, cancelled.monsterCooldownNanos());
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 5, reply));
+            assertTrue(TestSessions.hunt(session, this::pump, round, player, 3, 5, quarry).success());
             var stale = new AtomicReference<RoundSession.Reply>();
             session.requestMonsterDeployCancelled(round, player, 3, 5, stale::set);
             assertFalse(stale.get().success());
@@ -116,7 +119,8 @@ class MonsterSessionTest {
 
     @Test void bufferedDamagePaysCoinsThatBuyGoodsForTheNextSortie() throws Exception {
         UUID human = UUID.randomUUID();
-        Path path = seed(new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 50, 1, false));
+        // In the round from its start (no 初入荒野 shelter), so the monster can hunt it.
+        Path path = seed(new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false));
         try (var session = open(path)) {
             session.onOnline(human, "Human", true);
             pump(() -> !session.mutationPending());
@@ -125,7 +129,7 @@ class MonsterSessionTest {
             session.requestShopPurchase(round, player, 3, 4, ShopOffer.FIRE_RESISTANCE, 5, broke::set);
             pump(() -> broke.get() != null);
             assertFalse(broke.get().success(), "No coins yet");
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 3, 4, human);
             session.recordMonsterDamage(round, player, 3, 5, human, 4_000);
             session.recordMonsterDamage(round, player, 3, 5, human, 3_500);
             session.tick();
@@ -168,6 +172,23 @@ class MonsterSessionTest {
             assertEquals(6, restored.wallet().coins());
             assertEquals(1, restored.revivalCharges());
         }
+    }
+
+    private final UUID quarry = UUID.randomUUID();
+
+    /** A human the monster can hunt: active, outside any shelter, brought online by {@link #online}. */
+    private Participant quarry() {
+        return new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false);
+    }
+
+    private void online(RoundSession session, UUID human) throws Exception {
+        session.onOnline(human, "Quarry", true);
+        pump(() -> !session.mutationPending());
+    }
+
+    private void deploy(RoundSession session, int life, int sortie, UUID target) throws Exception {
+        var reply = TestSessions.deploy(session, this::pump, round, player, life, sortie, target);
+        assertTrue(reply.success(), reply.message());
     }
 
     private Path seed(Participant... others) throws Exception { return seed(false, others); }

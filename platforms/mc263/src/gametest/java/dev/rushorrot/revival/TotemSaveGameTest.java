@@ -7,6 +7,7 @@ import dev.rushorrot.core.api.DamagePort.AttackKind;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatOrigin;
 import dev.rushorrot.core.config.RulesConfig;
+import dev.rushorrot.core.hunt.PersonalHuntRequest;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.gametest.RuntimeFixtures;
 import dev.rushorrot.gametest.TestArenas;
@@ -116,9 +117,14 @@ public final class TotemSaveGameTest {
             for (var client : c.values()) h.session.onOnline(client.id(), client.name(), true);
             h.session.onOnline(monster, "Hunter", true);
         }).thenWaitUntil(() -> require(!h.session.mutationPending() && h.online(), "everyone online")).thenExecute(() -> {
-            h.session.requestMonsterDeploy(h.round, monster, 1, 0, h.reply::set);
+            // Sent onto K, the attacker no one hits, as a camp hunt would be.
+            h.session.requestPersonalHunt(new PersonalHuntRequest(h.round, monster, 1, 0, MonsterRole.ZOMBIE,
+                    c.get("K").id(), 1), 0, h.reply::set);
         }).thenWaitUntil(() -> require(h.reply.get() != null && !h.session.mutationPending(), "the monster deploys")).thenExecute(() -> {
             test.assertTrue(h.reply.get().success(), "Deployed: " + h.reply.get().message());
+            // Its body reached the drop point: the sortie is out, no longer landing.
+            h.session.monsterLanded(h.round, monster, 1, 1);
+        }).thenWaitUntil(() -> require(!h.session.mutationPending(), "the monster lands")).thenExecute(() -> {
             h.configure();
 
             // Every human's stack is the committed balance; then each is placed in the hand its case needs.

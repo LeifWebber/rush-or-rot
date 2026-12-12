@@ -245,10 +245,8 @@ class TotemSaveSessionTest {
         pump(() -> !session.mutationPending());
         session.onOnline(hunter, "Hunter", true);
         pump(() -> !session.mutationPending());
-        var reply = new AtomicReference<RoundSession.Reply>();
-        session.requestMonsterDeploy(round, hunter, 1, 0, reply::set);
-        pump(() -> reply.get() != null);
-        assertTrue(reply.get().success(), reply.get().message());
+        var reply = TestSessions.deploy(session, this::pump, round, hunter, 1, 0, human);
+        assertTrue(reply.success(), reply.message());
         session.onCommitted((before, after) -> committed.add(session.committedEventType()));
         return session;
     }

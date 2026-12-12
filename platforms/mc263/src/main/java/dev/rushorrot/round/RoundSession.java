@@ -1528,13 +1528,6 @@ public final class RoundSession implements AutoCloseable {
                 });
     }
 
-    /** Trusted durability primitive retained for historical/internal fixtures; no player route calls it. */
-    public void requestMonsterDeploy(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
-            Consumer<Reply> reply) {
-        requestAction(() -> engine.proposeMonsterDeploy(UUID.randomUUID(), roundId, playerId,
-                lifeSequence, deploymentSequence), reply, "怪物出场身份已保存。");
-    }
-
     public void requestMonsterRole(UUID round, UUID player, int life, int sortie, MonsterRole role, Consumer<Reply> reply) {
         requestAction(() -> engine.proposeMonsterRole(UUID.randomUUID(), round, player, life, sortie, role),
                 reply, "怪物角色已保存；维度由追猎目标决定。");

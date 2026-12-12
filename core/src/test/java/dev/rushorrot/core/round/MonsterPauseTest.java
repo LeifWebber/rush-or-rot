@@ -36,7 +36,7 @@ class MonsterPauseTest {
 
         // Only goods bought during the pause are frozen for the resumed deployment.
         accept(engine, engine.proposeShopPurchase(UUID.randomUUID(), round, monster, 1, 3, ShopOffer.ADULT_EGG, 16));
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        TestHunts.deploy(engine, round, monster, 1, 3, human, t -> accept(engine, t));
         var resumed = engine.view().participants().get(monster);
         assertEquals(1, resumed.wallet().carried(ShopOffer.ADULT_EGG));
         assertEquals(BODY, resumed.wallet().parked(), "The resumed deployment rebuilds from the parked body");
@@ -68,7 +68,8 @@ class MonsterPauseTest {
         accept(engine, engine.proposeMonsterDamageCoins(UUID.randomUUID(), round,
                 List.of(new RoundEngine.DamageCoins(monster, 1, 3, human, 1000, 3_000))));
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, BODY));
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        // Cancelled by the platform's safety recheck before it lands.
+        accept(engine, TestHunts.propose(engine, round, monster, 1, 3, human));
         accept(engine, engine.proposeMonsterDeployCancelled(UUID.randomUUID(), round, monster, 1, 4));
         var camp = engine.view().participants().get(monster).wallet();
         assertEquals(BODY, camp.parked());
@@ -118,7 +119,7 @@ class MonsterPauseTest {
         assertEquals(8_000, engine.view().participants().get(monster).wallet().sortieInvestment());
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, BODY));
         accept(engine, engine.proposeShopPurchase(UUID.randomUUID(), round, monster, 1, 3, ShopOffer.ADULT_EGG, 16));
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        accept(engine, TestHunts.propose(engine, round, monster, 1, 3, human));
         assertEquals(24_000, engine.view().participants().get(monster).wallet().sortieInvestment());
         accept(engine, engine.proposeMonsterDeployCancelled(UUID.randomUUID(), round, monster, 1, 4));
         var camp = engine.view().participants().get(monster).wallet();
@@ -132,16 +133,16 @@ class MonsterPauseTest {
                 RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
     }
 
-    /** A human and a monster deployed as sortie 3. */
+    /** A human and a monster deployed onto it as sortie 3. */
     private RoundEngine engine(RulesConfig rules, MonsterWallet wallet) {
         Map<UUID, Participant> players = new LinkedHashMap<>();
-        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false));
+        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false));
         players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
                 MonsterRole.ZOMBIE, 0, 2, Map.of()).withWallet(wallet));
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, rules, RoundPhase.RUNNING, dev.rushorrot.core.round.PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), clock);
         for (var p : players.values()) accept(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        TestHunts.deploy(engine, round, monster, 1, 2, human, t -> accept(engine, t));
         return engine;
     }
 

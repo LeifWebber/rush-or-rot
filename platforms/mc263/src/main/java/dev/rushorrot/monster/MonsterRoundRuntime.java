@@ -46,7 +46,7 @@ public final class MonsterRoundRuntime {
     public static int sortieTier(ServerPlayer player) { return dev.rushorrot.core.round.HuntPressure.tier(committedTier(player)); }
 
     /**
-     * The committed tier as the round stores it: 0 for an outing with no personal hunt.
+     * The committed tier as the round stores it: 0 when not out on a sortie.
      * Skill cooldowns read this one, exactly as the engine's reservation does.
      */
     public static int committedTier(ServerPlayer player) {

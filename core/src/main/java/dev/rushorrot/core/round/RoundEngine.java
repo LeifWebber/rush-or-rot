@@ -569,13 +569,6 @@ public final class RoundEngine {
                 .filter(p -> p.role() == ParticipantRole.MONSTER_DEPLOYED && p.quarry().filter(human::equals).isPresent()).count();
     }
 
-    public RoundTransition proposeMonsterDeploy(UUID eventId, UUID roundId, UUID playerId,
-            int expectedLifeSequence, int expectedDeploymentSequence) {
-        RoundSnapshot before = capture();
-        return monsterProposal(eventId, "MONSTER_DEPLOY", before,
-                deployMonster(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence));
-    }
-
     private static Participant deployMonster(RoundSnapshot before, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence) {
         requireOpenRescue(before);
@@ -728,8 +721,8 @@ public final class RoundEngine {
         RoundSnapshot before = capture();
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence,
                 ParticipantRole.MONSTER_DEPLOYED);
-        // A personal hunt the platform already put down has been used; only its ordinary ends settle it.
-        if (player.quarry().isPresent() && !player.sortie().landing()) throw new IllegalStateException("出击已经落地，不能取消。");
+        // A hunt the platform already put down has been used; only its ordinary ends settle it.
+        if (!player.sortie().landing()) throw new IllegalStateException("出击已经落地，不能取消。");
         return monsterProposal(eventId, "MONSTER_DEPLOY_CANCELLED", before, neverLanded(before.rules(), player));
     }
 

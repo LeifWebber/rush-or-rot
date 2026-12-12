@@ -26,18 +26,26 @@ class MonsterRoundTest {
         var engine = RoundEngine.create(round, 1, 123, RulesConfig.defaults(), clock);
         apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
         apply(engine, TestJoins.ready(engine, player, "Monster"));
+        // The survivor starts with the round, so no 初入荒野 shelter keeps the monster from hunting it.
+        apply(engine, TestJoins.ready(engine, survivor, "Survivor"));
         clock.seconds(30);
         apply(engine, TestTicks.tick(engine));
         TestJoins.landAll(engine, t -> apply(engine, t));
-        apply(engine, TestJoins.admit(engine, survivor, "Survivor"));
-        apply(engine, TestJoins.landed(engine, survivor, "Survivor"));
         clock.seconds(4);
         apply(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
                 List.of(new RoundDeath(player, 1, 0, Optional.empty())), null));
         return engine;
     }
+    /** Hunts the survivor and lands. */
     private void deploy(RoundEngine engine, int expected) {
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 1, expected));
+        TestHunts.deploy(engine, round, player, 1, expected, survivor, t -> apply(engine, t));
+    }
+    /** Hunts the survivor without landing yet, as before the platform finds the drop point. */
+    private void hunt(RoundEngine engine, int expected) {
+        apply(engine, hunting(engine, round, 1, expected));
+    }
+    private RoundTransition hunting(RoundEngine engine, UUID roundId, int life, int expected) {
+        return TestHunts.propose(engine, roundId, player, life, expected, survivor);
     }
 
     @Test void firstDeathStartsFullWaitAndMonsterWaitDoesNotResumeHumanTiming() {
@@ -47,14 +55,17 @@ class MonsterRoundTest {
         assertEquals(MonsterRole.ZOMBIE, player(engine).monsterRole());
         clock.seconds(44);
         assertEquals(1_000_000_000L, player(engine).monsterCooldownNanos());
+        assertEquals(4_000_000_000L, engine.view().challengeNanos());
+        assertEquals(PauseReason.RESCUE, engine.view().pauseReason());
+        // A monster only sets out onto an online human: the survivor returns for the last second of the wait.
+        apply(engine, engine.proposeOnline(UUID.randomUUID(), survivor, "Survivor", true));
         assertThrows(IllegalStateException.class, () -> deploy(engine, 0));
         clock.seconds(1);
         deploy(engine, 0);
         assertEquals(ParticipantRole.MONSTER_DEPLOYED, player(engine).role());
         assertEquals(1, player(engine).monsterDeploymentSequence());
         assertEquals(4_000_000_000L, player(engine).humanNanos());
-        assertEquals(4_000_000_000L, engine.view().challengeNanos());
-        assertEquals(PauseReason.RESCUE, engine.view().pauseReason());
+        assertEquals(5_000_000_000L, engine.view().challengeNanos(), "Only the survivor's second back counts");
     }
 
     @Test void choicesAndQualificationSurviveOutingsReturnsDeathsAndSessionUpdates() {
@@ -82,9 +93,9 @@ class MonsterRoundTest {
     @Test void currentRoundLifeOutingOnlineAndPhaseAllGateEveryMutation() {
         var engine = monster();
         clock.seconds(45);
-        assertThrows(IllegalStateException.class, () -> engine.proposeMonsterDeploy(UUID.randomUUID(), UUID.randomUUID(), player, 1, 0));
-        assertThrows(IllegalStateException.class, () -> engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 2, 0));
-        assertThrows(IllegalStateException.class, () -> engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 1, 3));
+        assertThrows(IllegalStateException.class, () -> hunting(engine, UUID.randomUUID(), 1, 0));
+        assertThrows(IllegalStateException.class, () -> hunting(engine, round, 2, 0));
+        assertThrows(IllegalStateException.class, () -> hunting(engine, round, 1, 3));
         deploy(engine, 0);
         assertThrows(IllegalStateException.class, () -> engine.proposeMonsterReturn(UUID.randomUUID(), round, player, 1, 0));
         assertThrows(IllegalStateException.class, () -> engine.proposeMonsterDeath(UUID.randomUUID(), round, player, 1, 0));
@@ -95,7 +106,7 @@ class MonsterRoundTest {
                 MonsterRole.CREEPER));
         assertThrows(IllegalStateException.class, () -> deploy(engine, 1));
         apply(engine, engine.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.FAILED, null, "fixture")));
-        assertThrows(IllegalStateException.class, () -> engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 1, 1));
+        assertThrows(IllegalStateException.class, () -> hunting(engine, round, 1, 1));
         assertFalse(engine.pending());
     }
 
@@ -120,6 +131,7 @@ class MonsterRoundTest {
         var restored = RoundEngine.restore(RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(engine.committed())), clock);
         assertEquals(34_000_000_000L, player(restored).monsterCooldownNanos());
         apply(restored, restored.proposeOnline(UUID.randomUUID(), player, "Monster", true));
+        apply(restored, restored.proposeOnline(UUID.randomUUID(), survivor, "Survivor", true));
         clock.seconds(34);
         deploy(restored, 0);
         apply(restored, restored.proposeCheckpoint(UUID.randomUUID(), true));
@@ -134,7 +146,7 @@ class MonsterRoundTest {
     @Test void failedOrPendingDurableAdmissionCannotExposeOutsideIdentity() {
         var engine = monster();
         clock.seconds(45);
-        var proposal = engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 1, 0);
+        var proposal = hunting(engine, round, 1, 0);
         assertEquals(ParticipantRole.MONSTER_LOBBY, player(engine).role());
         assertThrows(IllegalStateException.class, () -> deploy(engine, 0));
         assertTrue(engine.reject(proposal, "disk failure"));
@@ -145,11 +157,12 @@ class MonsterRoundTest {
     @Test void safetyCancellationRefundsCooldownButCannotCancelTheReplacementOuting() {
         var engine = monster();
         clock.seconds(45);
-        deploy(engine, 0);
+        // The platform's safety recheck cancels a hunt before it lands.
+        hunt(engine, 0);
         apply(engine, engine.proposeMonsterDeployCancelled(UUID.randomUUID(), round, player, 1, 1));
         assertEquals(ParticipantRole.MONSTER_LOBBY, player(engine).role());
         assertEquals(0, player(engine).monsterCooldownNanos());
-        deploy(engine, 1);
+        hunt(engine, 1);
         assertThrows(IllegalStateException.class, () -> engine.proposeMonsterDeployCancelled(UUID.randomUUID(), round, player, 1, 1));
         assertEquals(2, player(engine).monsterDeploymentSequence());
     }

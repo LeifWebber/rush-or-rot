@@ -34,8 +34,13 @@ class LooseTotemTest {
 
     private static void apply(RoundEngine engine, RoundTransition event) { assertTrue(engine.accept(event)); }
 
+    /** Sends a first-life camp monster out of its {@code sortie} onto {@code target}, landed. */
+    private void hunt(RoundEngine engine, UUID hunter, int sortie, UUID target) {
+        TestHunts.deploy(engine, round, hunter, 1, sortie, target, t -> apply(engine, t));
+    }
+
     private static Participant human(UUID id) {
-        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
     }
 
     private Participant monster(int charges) {
@@ -129,7 +134,7 @@ class LooseTotemTest {
 
     @Test void aMonsterKillStillPaysOneChargeRecallsTheHunterAndDropsNothing() {
         var engine = fixture(human(killer), human(victim), monster(0));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(engine, monster, 3, victim);
         var death = death(engine, victim, monsterHit(), UUID.randomUUID());
         assertEquals(Optional.of(new TotemDrop.Release.ToMonster(monster)), TotemDrop.release(engine.view(), death));
         apply(engine, batch(engine, death));
@@ -196,13 +201,13 @@ class LooseTotemTest {
         }
         // A monster's body is not a human life: nothing is released.
         var hunting = fixture(human(killer), monster(0));
-        apply(hunting, hunting.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(hunting, monster, 3, killer);
         assertEquals(Optional.empty(), TotemDrop.release(hunting.view(), death(hunting, monster, humanHit(killer), UUID.randomUUID())));
     }
 
     @Test void aMonsterThatLeftTheRoundEarnsNothingAndTheTotemDropsUnclaimed() {
         var engine = fixture(human(killer), human(victim), monster(0));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(engine, monster, 3, victim);
         var hit = monsterHit();
         apply(engine, engine.proposeParticipationExit(UUID.randomUUID(), round, monster, ParticipantRole.MONSTER_DEPLOYED, 1, 4,
                 ParticipantRole.WITHDRAWN));
@@ -251,7 +256,7 @@ class LooseTotemTest {
     /** One human and one monster out on a sortie; the human then dies with nobody to credit, dropping {@code token}. */
     private RoundEngine lastHumanFallsNearAHunter(UUID token) {
         var engine = fixture(human(victim), monster(0));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(engine, monster, 3, victim);
         apply(engine, batch(engine, death(engine, victim, null, token)));
         return engine;
     }
@@ -275,7 +280,7 @@ class LooseTotemTest {
 
     @Test void anEarlierDropCountsAsMuchAsTheOneOfTheLastDeath() {
         var engine = fixture(Map.of(UUID.randomUUID(), byHuman(0)), human(victim), monster(0));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(engine, monster, 3, victim);
         apply(engine, batch(engine, death(engine, victim, null, null)));
         assertEquals(RoundPhase.RESCUE, engine.view().phase());
     }
@@ -287,14 +292,14 @@ class LooseTotemTest {
         assertTrue(inCamp.view().looseTotems().isEmpty());
 
         var offline = fixture(human(victim), monster(0));
-        apply(offline, offline.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(offline, monster, 3, victim);
         apply(offline, offline.proposeOnline(UUID.randomUUID(), monster, "Monster", false));
         assertEquals(ParticipantRole.MONSTER_LOBBY, player(offline, monster).role(), "A disconnect ends the sortie");
         apply(offline, batch(offline, death(offline, victim, null, UUID.randomUUID())));
         assertEquals(RoundResult.Kind.FAILED, offline.view().result().kind(), "An absent hunter fetches nothing");
 
         var nothingDropped = fixture(human(victim), monster(0));
-        apply(nothingDropped, nothingDropped.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(nothingDropped, monster, 3, victim);
         apply(nothingDropped, batch(nothingDropped, death(nothingDropped, victim, null, null)));
         assertEquals(RoundResult.Kind.FAILED, nothingDropped.view().result().kind());
     }
@@ -489,7 +494,7 @@ class LooseTotemTest {
         var token = UUID.randomUUID();
         var engine = fixture(human(killer), human(victim), human(bystander), monster(0));
         apply(engine, batch(engine, death(engine, victim, humanHit(killer), token)));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(engine, monster, 3, bystander);
         assertThrows(IllegalStateException.class,
                 () -> engine.proposeLooseTotemPickup(UUID.randomUUID(), round, token, monster, 1, 3), "A stale sortie");
         apply(engine, pickup(engine, token, monster));
@@ -502,7 +507,7 @@ class LooseTotemTest {
         var token = UUID.randomUUID();
         var engine = fixture(human(killer), human(victim), human(bystander), monster(0));
         apply(engine, batch(engine, death(engine, victim, humanHit(killer), token)));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(engine, monster, 3, bystander);
         var sortie = player(engine, monster).monsterDeploymentSequence();
         apply(engine, engine.proposeOnline(UUID.randomUUID(), monster, "Monster", false));
         assertThrows(IllegalStateException.class,
@@ -526,7 +531,7 @@ class LooseTotemTest {
 
     @Test void aMonsterForcingOutATotemIsPaidAndRecalledLikeAKill() {
         var engine = fixture(human(killer).addRevivalCharges(1), human(victim), monster(0));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(engine, monster, 3, killer);
         assertEquals(Optional.of(monster), TotemDrop.monsterKiller(engine.view(), killer, Optional.of(monsterHit())));
         apply(engine, engine.proposeTotemSave(UUID.randomUUID(), round, killer, 1, Optional.of(monsterHit()), spot(UUID.randomUUID())));
         assertEquals(0, player(engine, killer).revivalCharges());
@@ -538,7 +543,7 @@ class LooseTotemTest {
 
     @Test void aSaveForcedOutByAnUnqualifiedMonsterAttackPaysNoOne() {
         var engine = fixture(human(killer).addRevivalCharges(1), human(victim), monster(0));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(engine, monster, 3, killer);
         // A later sortie than the monster ever had, and a non-monster attack kind.
         for (var credit : List.of(origin(monster, ParticipantRole.MONSTER_DEPLOYED, 1, 9, AttackKind.MELEE),
                 origin(monster, ParticipantRole.MONSTER_DEPLOYED, 1, 4, AttackKind.BED))) {
@@ -577,7 +582,7 @@ class LooseTotemTest {
         assertEquals(LooseTotem.Source.UNCLAIMED, engine.view().looseTotems().get(token).source(), "The environment forced it out");
         apply(engine, batch(engine, death(engine, victim, null, UUID.randomUUID())));
         clock.seconds(RoundEngine.deployCooldownNanos(engine.view().rules()) / 1_000_000_000L + 1);
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, victim, 1, 0));
+        hunt(engine, victim, 0, bystander);
         assertFalse(engine.view().looseTotems().get(token).ownedBy(player(engine, victim)), "A monster now, not that human life");
         apply(engine, pickup(engine, token, victim));
         assertEquals(1, player(engine, victim).revivalCharges());
@@ -629,7 +634,7 @@ class LooseTotemTest {
     @Test void staleOrUnqualifiedSavesCommitAVoidThatChangesNoParticipantAndNeverThrow() {
         // No charge, a changed life, another round, a missing player, a monster.
         var engine = fixture(human(killer), human(victim).addRevivalCharges(1), monster(0));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        hunt(engine, monster, 3, killer);
         var credit = Optional.of(monsterHit());
         assertVoid(engine, round, killer, 1, credit);
         assertVoid(engine, round, victim, 2, credit);

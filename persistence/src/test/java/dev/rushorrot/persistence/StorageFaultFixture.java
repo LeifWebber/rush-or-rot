@@ -56,8 +56,8 @@ final class StorageFaultFixture {
                 clock.millis(45_000);
                 accept(store, engine, engine.proposeTick(UUID.randomUUID(), null, Set.of()));
                 var bob = engine.committed().participants().get(BOB);
-                accept(store, engine, engine.proposeMonsterDeploy(UUID.randomUUID(), ROUND, BOB,
-                        bob.lifeSequence(), bob.monsterDeploymentSequence()));
+                TestHunts.deploy(engine, ROUND, BOB, bob.lifeSequence(), bob.monsterDeploymentSequence(), ALICE,
+                        t -> accept(store, engine, t));
                 bob = engine.committed().participants().get(BOB);
                 var origin = new CombatOrigin(ROUND, id("monster-origin"),
                         new CombatActor(BOB, bob.role(), bob.lifeSequence(), bob.monsterDeploymentSequence()),

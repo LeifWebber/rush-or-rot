@@ -172,7 +172,7 @@ class BowArmsWalletTest {
 
     @Test void theEngineGathersReportedHitsUnderTheRulesCap() {
         assertEquals(20.0, RULES.combatValues().get(MonsterCoins.GATHER_CAP));
-        var human = new Participant(this.human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        var human = new Participant(this.human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
         var skeleton = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
                 SKELETON, 0, 2, Map.of()).withWallet(buy(skeleton(500), times(ShopOffer.ARMS_STEADY, 4)));
         Map<UUID, Participant> players = new LinkedHashMap<>();
@@ -181,7 +181,7 @@ class BowArmsWalletTest {
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), clock);
         for (var p : players.values()) assertTrue(engine.accept(engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true)));
-        assertTrue(engine.accept(engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2)));
+        TestHunts.deploy(engine, round, monster, 1, 2, this.human, t -> assertTrue(engine.accept(t)));
         int before = engine.committed().participants().get(monster).wallet().coins();
         assertTrue(engine.accept(engine.proposeMonsterDamageCoins(UUID.randomUUID(), round, List.of(
                 new RoundEngine.DamageCoins(monster, 1, 3, this.human, 1000, 2_000, 1),

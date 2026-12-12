@@ -11,7 +11,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class MonsterSkillTest {
-    private final UUID round = UUID.randomUUID(), player = UUID.randomUUID();
+    private final UUID round = UUID.randomUUID(), player = UUID.randomUUID(), quarry = UUID.randomUUID();
     private final Clock clock = new Clock();
     private static final long NOW = 1_800_000_000_000L;
     private static class Clock implements MonotonicClock {
@@ -31,11 +31,18 @@ class MonsterSkillTest {
                                 MonsterWallet wallet) {
         var participant = new Participant(player, "Skill", role, false, false, 123, 0, 3, false,
                 monsterRole, 0, 4, cooldowns).withWallet(wallet);
+        // The one-star human every sortie hunts.
+        var human = new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false);
         var snapshot = new RoundSnapshot(round, 1, 123, 0, rules, RoundPhase.RUNNING,
-                PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant), true, false, null);
+                PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant, quarry, human), true, false, null);
         var engine = RoundEngine.restore(snapshot, clock);
         apply(engine, engine.proposeOnline(UUID.randomUUID(), player, "Skill", true));
+        apply(engine, engine.proposeOnline(UUID.randomUUID(), quarry, "Quarry", true));
         return engine;
+    }
+    /** Sends the monster out of the camp onto the quarry and lands it. */
+    private void deploy(RoundEngine engine, int sortie) {
+        TestHunts.deploy(engine, round, player, 3, sortie, quarry, t -> apply(engine, t));
     }
     /** A skeleton's wallet with the assault upgrade at its top level, which earns the quiver, and nothing left to spend. */
     private static MonsterWallet quiverWallet(RulesConfig rules) {
@@ -45,11 +52,11 @@ class MonsterSkillTest {
         assertTrue(wallet.bowArms().has(BowSkill.QUIVER));
         return wallet;
     }
-    /** What one quiver reserves on an outing with no tier: the window and a one-star rest. */
-    private static final long QUIVER = MonsterSkill.SKELETON_QUIVER.cooldownMillis(0);
+    /** What one quiver reserves on an outing onto a one-star human: the window and a one-star rest. */
+    private static final long QUIVER = MonsterSkill.SKELETON_QUIVER.cooldownMillis(1);
     private RoundEngine deployed() {
         var engine = fixture(ParticipantRole.MONSTER_LOBBY, RulesConfig.defaults(), Map.of());
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 4));
+        deploy(engine, 4);
         return engine;
     }
     private RoundTransition skill(RoundEngine engine, MonsterSkill skill, long now) {
@@ -83,8 +90,9 @@ class MonsterSkillTest {
         var reopened = RoundEngine.restore(RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(stored)), clock);
         assertTrue(current(reopened).monsterSkillReadyAtMillis().isEmpty());
         apply(reopened, reopened.proposeOnline(UUID.randomUUID(), player, "Skill", true));
+        apply(reopened, reopened.proposeOnline(UUID.randomUUID(), quarry, "Quarry", true));
         clock.seconds(45);
-        apply(reopened, reopened.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 5));
+        deploy(reopened, 5);
         apply(reopened, skill(reopened, MonsterSkill.SKELETON_QUIVER, NOW));
         assertEquals(NOW + QUIVER, current(reopened).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
     }
@@ -97,7 +105,7 @@ class MonsterSkillTest {
             almost = almost.buy(rules, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, almost.nextPrice(rules, ShopOffer.ARMS_ASSAULT));
         for (var wallet : List.of(MonsterWallet.EMPTY, almost)) {
             var engine = fixture(ParticipantRole.MONSTER_LOBBY, MonsterRole.SKELETON, rules, Map.of(), wallet);
-            apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 4));
+            deploy(engine, 4);
             assertThrows(IllegalStateException.class, () -> skill(engine, MonsterSkill.SKELETON_QUIVER, NOW));
             assertFalse(engine.pending());
             assertTrue(current(engine).monsterSkillReadyAtMillis().isEmpty(), "Nothing is reserved for a bow without the quiver");
@@ -109,7 +117,7 @@ class MonsterSkillTest {
     @Test void roleRoundLifeDeploymentOnlineAndRunningPhaseAreAllRequired() {
         var engine = deployed();
         var wrongRole = fixture(ParticipantRole.MONSTER_LOBBY, MonsterRole.ZOMBIE, RulesConfig.defaults(), Map.of());
-        apply(wrongRole, wrongRole.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 4));
+        deploy(wrongRole, 4);
         assertThrows(IllegalStateException.class, () -> skill(wrongRole, MonsterSkill.SKELETON_QUIVER, NOW));
         assertThrows(IllegalStateException.class, () -> engine.proposeMonsterSkill(UUID.randomUUID(), UUID.randomUUID(), player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW));
         assertThrows(IllegalStateException.class, () -> engine.proposeMonsterSkill(UUID.randomUUID(), round, player, 4, 5, MonsterSkill.SKELETON_QUIVER, NOW));
@@ -125,18 +133,18 @@ class MonsterSkillTest {
 
     @Test void activeSkillDeadlineSurvivesRolesOutingsAndDeath() {
         var engine = fixture(ParticipantRole.MONSTER_LOBBY, RulesConfig.defaults(), Map.of());
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 4));
+        deploy(engine, 4);
         apply(engine, skill(engine, MonsterSkill.SKELETON_QUIVER, NOW));
         apply(engine, engine.proposeMonsterDeath(UUID.randomUUID(), round, player, 3, 5));
         apply(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, player, 3, 5, MonsterRole.ZOMBIE));
         clock.seconds(45);
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 5));
+        deploy(engine, 5);
         assertThrows(IllegalStateException.class, () -> skill(engine, MonsterSkill.SKELETON_QUIVER, NOW + 30_000));
         assertEquals(Map.of(MonsterSkill.SKELETON_QUIVER, NOW + QUIVER), current(engine).monsterSkillReadyAtMillis());
         apply(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, player, 3, 6));
         apply(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, player, 3, 6, MonsterRole.SKELETON));
         clock.seconds(30);
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 6));
+        deploy(engine, 6);
         apply(engine, skill(engine, MonsterSkill.SKELETON_QUIVER, NOW + 60_000));
         assertEquals(NOW + 60_000 + QUIVER, current(engine).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
     }
@@ -170,15 +178,16 @@ class MonsterSkillTest {
         assertEquals(0, current(reopened).monsterSkillRemainingMillis(MonsterSkill.SKELETON_QUIVER, NOW + QUIVER));
         apply(reopened, reopened.proposeOnline(UUID.randomUUID(), player, "Skill", true));
         assertEquals(NOW + QUIVER, current(reopened).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
+        apply(reopened, reopened.proposeOnline(UUID.randomUUID(), quarry, "Quarry", true));
         clock.seconds(45);
-        apply(reopened, reopened.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 5));
+        deploy(reopened, 5);
         apply(reopened, skill(reopened, MonsterSkill.SKELETON_QUIVER, NOW + 500_000));
     }
 
     @Test void failedEffectCompensationRestoresOldDeadlineAndRejectsStaleNonceOrInvalidRefund() {
         var previous = NOW - 10;
         var engine = fixture(ParticipantRole.MONSTER_LOBBY, RulesConfig.defaults(), Map.of(MonsterSkill.SKELETON_QUIVER, previous));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, player, 3, 4));
+        deploy(engine, 4);
         apply(engine, skill(engine, MonsterSkill.SKELETON_QUIVER, NOW));
         assertThrows(IllegalStateException.class, () -> engine.proposeMonsterSkillCancelled(UUID.randomUUID(), round, player, 3, 5,
                 MonsterSkill.SKELETON_QUIVER, NOW + QUIVER, NOW + 1));

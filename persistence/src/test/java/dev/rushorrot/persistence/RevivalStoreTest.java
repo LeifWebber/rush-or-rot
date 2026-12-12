@@ -115,8 +115,8 @@ class RevivalStoreTest {
                                 attacker.lifeSequence(), attacker.monsterDeploymentSequence(), ShopOffer.ARMS_ASSAULT,
                                 fixture.player(monster).wallet().nextPrice(rules, ShopOffer.ARMS_ASSAULT)));
                 }
-                fixture.commit(fixture.engine.proposeMonsterDeploy(UUID.randomUUID(), fixture.round(), monster,
-                        attacker.lifeSequence(), attacker.monsterDeploymentSequence()));
+                TestHunts.deploy(fixture.engine, fixture.round(), monster, attacker.lifeSequence(),
+                        attacker.monsterDeploymentSequence(), human, fixture::commit);
                 attacker = fixture.player(monster);
                 if (!skillDeadlines.containsKey(monster)) {
                     fixture.commit(fixture.engine.proposeMonsterSkill(UUID.randomUUID(), fixture.round(), monster,
@@ -204,8 +204,9 @@ class RevivalStoreTest {
             fixture.clock.millis(45_000);
             fixture.commit(fixture.engine.proposeTick(UUID.randomUUID(), null, Set.of()));
             var bob = fixture.player(BOB);
-            fixture.commit(fixture.engine.proposeMonsterDeploy(UUID.randomUUID(), fixture.round(), BOB,
-                    bob.lifeSequence(), bob.monsterDeploymentSequence()));
+            // The newcomer is still in its 初入荒野 shelter: Bob hunts Alice.
+            TestHunts.deploy(fixture.engine, fixture.round(), BOB, bob.lifeSequence(), bob.monsterDeploymentSequence(), ALICE,
+                    fixture::commit);
             bob = fixture.player(BOB);
             var aliceCause = lethal(fixture.round(), bob, ALICE, AttackKind.CREEPER);
             var newcomerCause = new CombatEvent(fixture.round(), UUID.randomUUID(), aliceCause.batchId(), 2, newcomer,

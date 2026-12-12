@@ -79,12 +79,10 @@ class CreeperUnlockTest {
         assertEquals(20, hunter(engine).wallet().coins());
     }
 
-    @Test void bothDeploymentEntriesRequireATicketEvenWhenTheQuarryHasAHuntLock() {
+    @Test void aHuntRequiresATicketEvenWhenTheQuarryHasAHuntLock() {
         var engine = engine(RULES, camp(50).selectMonsterRole(MonsterRole.CREEPER)
                 .withHuntLock(threeStars, 1_000_000_000L), true);
         assertEquals(Refusal.CREEPER_LOCKED, huntRefusal(engine, threeStars));
-        assertEquals(Refusal.CREEPER_LOCKED, assertThrows(Refusal.Exception.class,
-                () -> engine.proposeMonsterDeploy(UUID.randomUUID(), round, hunter, 1, 0)).refusal());
         assertFalse(engine.pending());
     }
 

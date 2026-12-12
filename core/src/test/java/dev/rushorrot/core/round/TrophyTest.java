@@ -43,7 +43,7 @@ class TrophyTest {
     }
 
     private static Participant human(UUID id) {
-        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
     }
 
     private static Participant camp(UUID id, int charges) {
@@ -71,6 +71,11 @@ class TrophyTest {
     private RoundEngine fixture(Participant... participants) { return fixture(RULES, participants); }
 
     private static void apply(RoundEngine engine, RoundTransition event) { assertTrue(engine.accept(event)); }
+
+    /** The camp monster sets out on its sortie 4, hunting {@code target}. */
+    private void deploy(RoundEngine engine, UUID target) {
+        TestHunts.deploy(engine, round, MONSTER, 1, 3, target, t -> apply(engine, t));
+    }
 
     private static Participant player(RoundEngine engine, UUID id) { return engine.view().participants().get(id); }
 
@@ -115,7 +120,7 @@ class TrophyTest {
 
     @Test void aHuntingMonsterIsSentHomeWithTheHeadAndAKillWithoutAPreparedHeadGivesOnlyTheTotem() {
         var engine = fixture(human(ALICE), human(BOB), human(CAROL), camp(MONSTER, 0));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, MONSTER, 1, 3));
+        deploy(engine, ALICE);
         var hit = origin(MONSTER, ParticipantRole.MONSTER_DEPLOYED, 1, 4, AttackKind.MELEE);
         var head = head(ALICE);
         commit(engine, death(engine, ALICE, hit).withTrophy(head));
@@ -159,7 +164,7 @@ class TrophyTest {
         assertEquals(Trophies.NONE, player(engine, MONSTER).trophies());
 
         var pickup = fixture(human(ALICE), human(BOB), camp(MONSTER, 0));
-        apply(pickup, pickup.proposeMonsterDeploy(UUID.randomUUID(), round, MONSTER, 1, 3));
+        deploy(pickup, ALICE);
         var token = UUID.randomUUID();
         commit(pickup, death(pickup, ALICE, null).withDrop(new TotemDropSpot(token, LooseTotemTest.PLACE)).withTrophy(head(ALICE)));
         apply(pickup, pickup.proposeLooseTotemPickup(UUID.randomUUID(), round, token, MONSTER, 1, 4));
@@ -184,7 +189,7 @@ class TrophyTest {
 
     @Test void twoVictimsGiveTwoHeadsAndAKillerDyingInTheBatchStillGetsThem() {
         var engine = fixture(human(ALICE), human(BOB), human(CAROL), camp(MONSTER, 0));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, MONSTER, 1, 3));
+        deploy(engine, ALICE);
         var hit = origin(MONSTER, ParticipantRole.MONSTER_DEPLOYED, 1, 4, AttackKind.CREEPER);
         var first = head(ALICE);
         var second = head(BOB);
@@ -304,7 +309,7 @@ class TrophyTest {
         commit(engine, death(engine, ALICE, null));
         assertEquals(ParticipantRole.MONSTER_LOBBY, player(engine, ALICE).role());
         assertEquals(Trophies.NONE, player(engine, ALICE).trophies(), "They are real items in the world by now");
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, MONSTER, 1, 3));
+        deploy(engine, BOB);
         assertEquals(mine, held(engine, MONSTER));
         commit(engine, death(engine, MONSTER, humanHit(BOB)));
         assertEquals(mine, held(engine, MONSTER));
@@ -357,7 +362,7 @@ class TrophyTest {
         apply(engine, engine.proposeOnline(UUID.randomUUID(), RIVAL, "Monster", false));
         refused(() -> engine.proposeTrophyDrop(UUID.randomUUID(), round, RIVAL, 1, 3, theirs.id()));
         // Out hunting.
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, MONSTER, 1, 3));
+        deploy(engine, BOB);
         refused(() -> engine.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 4, mine.id()));
         refused(() -> engine.proposeTrophyPickup(UUID.randomUUID(), round, MONSTER, 1, 4, head(ALICE)));
         assertFalse(engine.pending());

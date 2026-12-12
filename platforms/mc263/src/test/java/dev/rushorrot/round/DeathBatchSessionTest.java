@@ -284,10 +284,8 @@ class DeathBatchSessionTest {
         pump(() -> !session.mutationPending());
         var monster = session.snapshot().orElseThrow().participants().get(hunter);
         if (monster.role().isMonster() && monster.monsterDeploymentSequence() == 0) {
-            var reply = new AtomicReference<RoundSession.Reply>();
-            session.requestMonsterDeploy(round, hunter, 1, 0, reply::set);
-            pump(() -> reply.get() != null);
-            assertTrue(reply.get().success(), reply.get().message());
+            var reply = TestSessions.deploy(session, this::pump, round, hunter, 1, 0, victim);
+            assertTrue(reply.success(), reply.message());
         }
         return session;
     }

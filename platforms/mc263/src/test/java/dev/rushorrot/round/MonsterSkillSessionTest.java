@@ -23,10 +23,10 @@ import org.junit.jupiter.api.io.TempDir;
 /** Real SQLite/main-thread arbitration without Minecraft clients or visual acceptance. */
 class MonsterSkillSessionTest {
     @TempDir Path temporary;
-    private final UUID round = UUID.randomUUID(), player = UUID.randomUUID();
+    private final UUID round = UUID.randomUUID(), player = UUID.randomUUID(), quarry = UUID.randomUUID();
     private static final long NOW = 1_800_000_000_000L;
-    /** What one quiver reserves on an outing with no tier. */
-    private static final long QUIVER = MonsterSkill.SKELETON_QUIVER.cooldownMillis(0);
+    /** What one quiver reserves on an outing onto a one-star human. */
+    private static final long QUIVER = MonsterSkill.SKELETON_QUIVER.cooldownMillis(1);
     private final AtomicLong clock = new AtomicLong();
     private final LinkedBlockingQueue<Runnable> callbacks = new LinkedBlockingQueue<>();
 
@@ -34,7 +34,7 @@ class MonsterSkillSessionTest {
         Path path = seed();
         var effects = new AtomicInteger();
         try (var session = open(path)) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 4);
             var answer = new AtomicReference<RoundSession.Reply>();
             session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply -> {
                 if (reply.success()) {
@@ -62,7 +62,7 @@ class MonsterSkillSessionTest {
             assertEquals(ParticipantRole.MONSTER_LOBBY, saved.role());
             assertEquals(QUIVER - 20_000, saved.monsterSkillRemainingMillis(MonsterSkill.SKELETON_QUIVER, NOW + 20_000));
             clock.addAndGet(45_000_000_000L);
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 5, reply));
+            deploy(session, 5);
             reject(reply -> session.requestMonsterSkill(round, player, 3, 6, MonsterSkill.SKELETON_QUIVER, NOW + QUIVER - 1, reply));
             request(reply -> session.requestMonsterSkill(round, player, 3, 6, MonsterSkill.SKELETON_QUIVER, NOW + QUIVER, reply));
             assertEquals(NOW + 2 * QUIVER, session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
@@ -72,7 +72,7 @@ class MonsterSkillSessionTest {
     @Test void sqliteSkillWriteFailureCannotEmitSuccessOrChangeTheDurableDeadline() throws Exception {
         Path path = seed();
         try (var session = open(path)) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 4);
             long version = session.snapshot().orElseThrow().version();
             try (var raw = DriverManager.getConnection("jdbc:sqlite:" + path); var sql = raw.createStatement()) {
                 sql.execute("CREATE TRIGGER fail_skill BEFORE INSERT ON store_events "
@@ -104,7 +104,7 @@ class MonsterSkillSessionTest {
 
     @Test void failedNativeEffectCanRefundOnlyItsCurrentReservation() throws Exception {
         try (var session = open(seed())) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 4);
             request(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             request(reply -> session.requestMonsterSkillCancelled(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER,
                     NOW + QUIVER, 0, reply));
@@ -118,7 +118,7 @@ class MonsterSkillSessionTest {
 
     @Test void staleIdentityAndShutdownDoNotReserveCooldownOrCallSuccess() throws Exception {
         try (var session = open(seed())) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 4);
             reject(reply -> session.requestMonsterSkill(UUID.randomUUID(), player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             reject(reply -> session.requestMonsterSkill(round, player, 4, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             reject(reply -> session.requestMonsterSkill(round, player, 3, 4, MonsterSkill.SKELETON_QUIVER, NOW, reply));
@@ -141,8 +141,10 @@ class MonsterSkillSessionTest {
             wallet = wallet.buy(base, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, wallet.nextPrice(base, ShopOffer.ARMS_ASSAULT));
         var participant = new Participant(player, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
                 123, 0, 3, 0, role, 0, 4, cooldowns, wallet);
+        // The one-star human every sortie hunts.
+        var human = new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false);
         var snapshot = new RoundSnapshot(round, 1, 123, 0, base, RoundPhase.RUNNING,
-                PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant), true, false, null);
+                PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant, quarry, human), true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"));
         }
@@ -156,7 +158,14 @@ class MonsterSkillSessionTest {
         pump(() -> !session.mutationPending());
         session.onOnline(player, "Monster", true);
         pump(() -> !session.mutationPending());
+        session.onOnline(quarry, "Quarry", true);
+        pump(() -> !session.mutationPending());
         return session;
+    }
+
+    private void deploy(RoundSession session, int sortie) throws Exception {
+        var reply = TestSessions.deploy(session, this::pump, round, player, 3, sortie, quarry);
+        assertTrue(reply.success(), reply.message());
     }
 
     private void request(Consumer<Consumer<RoundSession.Reply>> action) throws Exception {

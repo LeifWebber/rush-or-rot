@@ -6,6 +6,7 @@ import dev.rushorrot.core.api.DamagePort.AttackKind;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatOrigin;
 import dev.rushorrot.core.config.RulesConfig;
+import dev.rushorrot.core.hunt.PersonalHuntRequest;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.gametest.TestClient;
 import dev.rushorrot.gametest.TestTeardown;
@@ -314,7 +315,8 @@ public final class CampArrivalsGameTest {
             players.put(monster.id(), new Participant(monster.id(), monster.name(), ParticipantRole.MONSTER_LOBBY, true, false,
                     70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3, Map.of()));
             for (var c : List.of(alice, bob, carol, dave))
-                players.put(c.id(), new Participant(c.id(), c.name(), ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false));
+                // Joined at the start: a human who came in mid-round would still be sheltered from hunts.
+                players.put(c.id(), new Participant(c.id(), c.name(), ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false));
             engine = RoundEngine.restore(new RoundSnapshot(id, 1, 9, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                     PauseReason.SERVER_STOPPED, 100, 0, players, true, false, null), () -> 0);
             for (var c : List.of(alice, bob, carol, dave, monster)) require(engine.accept(engine.proposeOnline(UUID.randomUUID(), c.id(), c.name(), true)));
@@ -340,7 +342,12 @@ public final class CampArrivalsGameTest {
             arrivals.commit(transition.before(), transition.after(), transition.eventType());
         }
         void commit(RoundDeath... deaths) { accept(engine.proposeDeathBatch(UUID.randomUUID(), id, List.of(deaths), null)); }
-        void deploy() { accept(engine.proposeMonsterDeploy(UUID.randomUUID(), id, monster.id(), 1, 3)); }
+        /** Sends the monster onto Alice, the human it then kills, and lands it, as a camp hunt does. */
+        void deploy() {
+            accept(engine.proposePersonalHunt(UUID.randomUUID(),
+                    new PersonalHuntRequest(id, monster.id(), 1, 3, MonsterRole.ZOMBIE, alice.id(), 1), 3));
+            accept(engine.proposeMonsterLanded(UUID.randomUUID(), id, monster.id(), 1, 4));
+        }
 
         /** The monster kills {@code victim}, head and report prepared as {@code RoundRuntime} does. */
         void kill(TestClient victim, boolean kept, boolean avenged) {

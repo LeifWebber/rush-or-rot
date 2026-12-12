@@ -128,7 +128,7 @@ class BountyTest {
 
     @Test void killingADeployedMonsterPlayerScoresTheHumanKiller() {
         var engine = engine(human(strong, true, HumanThreat.NONE), camp());
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        TestHunts.deploy(engine, round, monster, 1, 2, strong, t -> accept(engine, t));
         var sword = new CombatOrigin(round, UUID.randomUUID(), new CombatActor(strong, ParticipantRole.HUMAN_ACTIVE, 1, 0),
                 AttackKind.MELEE, Optional.empty(), List.of());
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
@@ -139,7 +139,7 @@ class BountyTest {
 
     @Test void aKillerFromAnEarlierLifeScoresNothing() {
         var engine = engine(human(strong, true, HumanThreat.NONE), camp());
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        TestHunts.deploy(engine, round, monster, 1, 2, strong, t -> accept(engine, t));
         var stale = new CombatOrigin(round, UUID.randomUUID(), new CombatActor(strong, ParticipantRole.HUMAN_ACTIVE, 2, 0),
                 AttackKind.MELEE, Optional.empty(), List.of());
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
@@ -193,7 +193,7 @@ class BountyTest {
 
     @Test void damageKeepsTheWeightItLandedWith() {
         var engine = engine(human(strong, true, HumanThreat.NONE), camp());
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        TestHunts.deploy(engine, round, monster, 1, 2, strong, t -> accept(engine, t));
         accept(engine, engine.proposeMonsterDamageCoins(UUID.randomUUID(), round,
                 List.of(new RoundEngine.DamageCoins(monster, 1, 3, strong, 2500, 4_000))));
         assertEquals(10, engine.committed().participants().get(monster).wallet().coins(), "Four hearts at ×2.5");

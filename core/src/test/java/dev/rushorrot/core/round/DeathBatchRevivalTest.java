@@ -33,11 +33,15 @@ class DeathBatchRevivalTest {
     }
     private static void apply(RoundEngine engine, RoundTransition event) { assertTrue(engine.accept(event)); }
     private Participant human(UUID id, boolean online) {
-        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, online, false, 100, 50, 1, false);
+        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, online, false, 100, 0, 1, false);
     }
     private Participant monster(boolean online, boolean entitled) {
         return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, online, false,
                 70, 20, 1, entitled, MonsterRole.ZOMBIE, 0, 3, Map.of(MonsterSkill.SKELETON_QUIVER, 80_000L));
+    }
+    /** Sends the camp monster out as sortie 4, hunting {@link #human}, and lands it. */
+    private void deploy(RoundEngine engine) {
+        TestHunts.deploy(engine, round, monster, 1, 3, human, t -> apply(engine, t));
     }
     private RoundEngine fixture(Participant... participants) {
         Map<UUID, Participant> players = new LinkedHashMap<>();
@@ -126,7 +130,7 @@ class DeathBatchRevivalTest {
 
     @Test void humanKillsOfPlayerMonstersDoNotEarnCharges() {
         var engine = fixture(human(human, true), monster(true, false));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        deploy(engine);
         apply(engine, batch(engine, dropping(engine, monster, origin(human, ParticipantRole.HUMAN_ACTIVE, AttackKind.MELEE),
                 UUID.randomUUID())));
         assertEquals(0, engine.view().participants().get(human).revivalCharges());
@@ -172,7 +176,7 @@ class DeathBatchRevivalTest {
         }
         for (var kind : List.of(AttackKind.MELEE, AttackKind.SUMMON)) {
             var engine = fixture(human(human, true), human(other, true), monster(true, false));
-            apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+            deploy(engine);
             apply(engine, batch(engine, creditedDeath(engine, other, null, origin(monster, ParticipantRole.MONSTER_DEPLOYED, kind))));
             assertEquals(1, engine.view().participants().get(monster).revivalCharges(), kind.toString());
             assertEquals(ParticipantRole.MONSTER_LOBBY, engine.view().participants().get(monster).role(), "The kill recalls the hunter");
@@ -182,7 +186,7 @@ class DeathBatchRevivalTest {
     @Test void aCreatureLeftBehindStillPaysItsOwnerAfterTheOutingEnded() {
         // A soulcatcher creature keeps its owner's identity from the release; the owner has since died.
         var engine = fixture(human(human, true), human(other, true), monster(true, false));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        deploy(engine);
         // The release happens during this very outing: the identity is the deployed body's, not an older one.
         var deployed = engine.view().participants().get(monster);
         assertEquals(4, deployed.monsterDeploymentSequence(), "The fixture deploys a fresh sortie");
@@ -199,7 +203,7 @@ class DeathBatchRevivalTest {
     @Test void theKillCreditNotTheLethalSourceDecidesTheReward() {
         // A lethal hit whose credit the adapter resolved to no one pays no one, whatever its own source.
         var engine = fixture(human(human, true), human(other, true), monster(true, false));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        deploy(engine);
         apply(engine, batch(engine, creditedDeath(engine, other, origin(monster, ParticipantRole.MONSTER_DEPLOYED, AttackKind.SUMMON), null)));
         assertEquals(0, engine.view().participants().get(monster).revivalCharges());
         // An unattributed lethal hit after a human's blow within the window drops that human's spoils.
@@ -280,7 +284,7 @@ class DeathBatchRevivalTest {
     @Test void monsterKillsAddOneChargePerVictimAcrossBatches() {
         var third = UUID.randomUUID();
         var engine = fixture(human(human, true), human(other, true), human(third, true), monster(true, false));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        deploy(engine);
         for (var kind : List.of(AttackKind.MELEE, AttackKind.ARROW)) {
             var victim = kind == AttackKind.MELEE ? human : other;
             apply(engine, batch(engine, death(engine, victim, origin(monster, ParticipantRole.MONSTER_DEPLOYED, kind))));
@@ -296,7 +300,7 @@ class DeathBatchRevivalTest {
     @Test void monsterHoldingARevivalMustUseTheAltarBeforeHuntingAgain() {
         var engine = fixture(human(human, true), monster(true, true));
         assertEquals(RoundEngine.REVIVAL_FIRST, assertThrows(IllegalStateException.class,
-                () -> engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3)).getMessage());
+                () -> TestHunts.propose(engine, round, monster, 1, 3, human)).getMessage());
         assertFalse(engine.pending());
     }
 
@@ -329,7 +333,7 @@ class DeathBatchRevivalTest {
 
     @Test void selfExplosionMultikillAwardsOneChargePerVictimBeforeTestingLastHuman() {
         var engine = fixture(human(human, true), human(other, true), monster(true, false));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        deploy(engine);
         var explosion = origin(monster, ParticipantRole.MONSTER_DEPLOYED, AttackKind.CREEPER);
         clock.seconds(2);
         var humanLethal = death(engine, human, explosion);
@@ -397,9 +401,8 @@ class DeathBatchRevivalTest {
     @Test void cooldownLobbyRevivalIsAtomicFreshProtectedLifeAndRetainsProgressAndSkillDeadlines() {
         var engine = rescue(true);
         var before = engine.view().participants().get(monster);
-        // A monster holding a revival can only go to the altar; hunting is refused.
-        assertEquals(RoundEngine.REVIVAL_FIRST, assertThrows(IllegalStateException.class,
-                () -> engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3)).getMessage());
+        // A monster holding a revival can only go to the altar (monsterHoldingARevivalMustUseTheAltarBeforeHuntingAgain);
+        // here no living human is left to hunt anyway.
         assertThrows(IllegalStateException.class, () -> engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 4));
         var pending = engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 3);
         assertEquals(ParticipantRole.MONSTER_LOBBY, engine.view().participants().get(monster).role());
@@ -542,7 +545,7 @@ class DeathBatchRevivalTest {
         apply(engine, engine.proposeOnline(UUID.randomUUID(), monster, "Online", true));
         assertThrows(IllegalStateException.class, () -> engine.proposeMonsterRole(UUID.randomUUID(), round, monster, 1, 3,
                 MonsterRole.SKELETON));
-        assertThrows(IllegalStateException.class, () -> engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3));
+        assertThrows(IllegalStateException.class, () -> TestHunts.propose(engine, round, monster, 1, 3, human));
         assertFalse(engine.pending());
         assertEquals((RESCUE_SECONDS - 30) * 1_000, engine.view().remainingPhaseMillis());
     }

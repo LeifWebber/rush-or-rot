@@ -170,7 +170,7 @@ class MonsterLockerTest {
         accept(creeper, creeper.proposeGearMove(UUID.randomUUID(), round, monster, 1, 2, 0, GearMove.STORE));
 
         // Out on a sortie, and back with a parked body, the deployed gear is out of reach.
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        deploy(engine);
         assertThrows(IllegalStateException.class,
                 () -> engine.proposeGearMove(UUID.randomUUID(), round, monster, 1, 3, 0, GearMove.STORE));
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, "{form:\"ZOMBIE\"}"));
@@ -191,7 +191,7 @@ class MonsterLockerTest {
     private RoundEngine engine(MonsterWallet wallet, MonsterRole role) {
         UUID human = UUID.randomUUID();
         Map<UUID, Participant> players = new LinkedHashMap<>();
-        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false));
+        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false));
         players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
                 role, 0, 2, Map.of()).withWallet(wallet));
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
@@ -201,6 +201,13 @@ class MonsterLockerTest {
     }
 
     private static void accept(RoundEngine engine, RoundTransition transition) { assertTrue(engine.accept(transition)); }
+
+    /** Sends the camp monster out as sortie 3, hunting the fixture's human. */
+    private void deploy(RoundEngine engine) {
+        UUID human = engine.view().participants().values().stream()
+                .filter(p -> p.role() == ParticipantRole.HUMAN_ACTIVE).findFirst().orElseThrow().id();
+        TestHunts.deploy(engine, round, monster, 1, 2, human, t -> accept(engine, t));
+    }
 
     @Test void atMostSixteenPiecesStayOutOfTheLocker() {
         var slots = new GearSlot[MonsterWallet.MAX_CARRIED_GEAR];
@@ -276,7 +283,7 @@ class MonsterLockerTest {
 
     @Test void theEngineCountsAReturnsGearAndAnAbandonedPauseClearsIt() {
         var engine = engine(opened(GearSlot.HEAD, GearSlot.MAINHAND, GearSlot.CHEST));
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        deploy(engine);
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, "{form:\"ZOMBIE\"}"));
         var parked = engine.view().participants().get(monster);
         assertEquals(3, parked.wallet().parkedGear());

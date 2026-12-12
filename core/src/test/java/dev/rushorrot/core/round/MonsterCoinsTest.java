@@ -230,7 +230,7 @@ class MonsterCoinsTest {
                 .mapToObj(stars -> MonsterCoins.starter(RULES, stars)).toList());
         assertTrue(MonsterCoins.starter(RULES, 5) >= MonsterCoins.creeperUnlockPrice(RULES), "Five stars can unlock the creeper at once");
         // 15 kills score 30 threat: four stars, whatever the other human's stars.
-        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
         var engine = engine(humanParticipant().withThreat(new HumanThreat(1, 15, 0, Set.of())), other);
         assertEquals(4, Bounty.standing(RULES, engine.committed().participants(), human).stars());
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
@@ -247,7 +247,7 @@ class MonsterCoinsTest {
     }
 
     @Test void aKillPaysARevivalAndSendsTheHunterBack() {
-        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
         var engine = engine(humanParticipant(), other, deployedMonster());
         var bite = origin(monster, ParticipantRole.MONSTER_DEPLOYED, 3, AttackKind.MELEE);
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
@@ -257,7 +257,7 @@ class MonsterCoinsTest {
         assertEquals(1, owner.revivalCharges());
         assertEquals(ParticipantRole.MONSTER_LOBBY, owner.role(), "The hunter is sent back to the camp at once");
         for (var attempt : List.<java.util.function.Supplier<RoundTransition>>of(
-                () -> engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3),
+                () -> TestHunts.propose(engine, round, monster, 1, 3, other.id()),
                 () -> engine.proposeMonsterRole(UUID.randomUUID(), round, monster, 1, 3, MonsterRole.SKELETON),
                 () -> engine.proposeShopPurchase(UUID.randomUUID(), round, monster, 1, 3, ShopOffer.SWIFTNESS, 10))) {
             var refused = assertThrows(IllegalStateException.class, attempt::get);
@@ -459,7 +459,7 @@ class MonsterCoinsTest {
 
     /** A human holding a revival totem, killed with {@code coins} in the wallet: a camp monster that may only revive. */
     private RoundEngine totemHolder(int coins) {
-        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
         var engine = engine(humanParticipant().withWallet(MonsterWallet.EMPTY.credit(coins)), other);
         accept(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, human, 1, 0, 1));
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
@@ -590,10 +590,10 @@ class MonsterCoinsTest {
     }
 
     private Participant humanParticipant() {
-        return new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        return new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
     }
 
-    /** Camp monster at sortie 2; the engine fixture deploys it as sortie 3. */
+    /** Camp monster at sortie 2; the engine fixture deploys it as sortie 3, hunting {@link #human} if present. */
     private Participant deployedMonster() {
         return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
                 MonsterRole.ZOMBIE, 0, 2, Map.of());
@@ -605,7 +605,11 @@ class MonsterCoinsTest {
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), clock);
         for (var p : participants) accept(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
-        if (players.containsKey(monster)) accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        if (players.containsKey(monster)) {
+            UUID quarry = players.containsKey(human) ? human : players.values().stream()
+                    .filter(p -> p.role() == ParticipantRole.HUMAN_ACTIVE).findFirst().orElseThrow().id();
+            TestHunts.deploy(engine, round, monster, 1, 2, quarry, t -> accept(engine, t));
+        }
         return engine;
     }
 

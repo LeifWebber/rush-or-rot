@@ -15,11 +15,13 @@ class MonsterSnapshotPersistenceTest {
     @TempDir Path temporary;
 
     @Test void sqliteReopenKeepsMonsterSelectionRemainingCooldownEligibilityAndOutingLabels() throws Exception {
-        UUID round = UUID.randomUUID(), id = UUID.randomUUID();
+        UUID round = UUID.randomUUID(), id = UUID.randomUUID(), quarry = UUID.randomUUID();
         var selected = new Participant(id, "Saved", ParticipantRole.MONSTER_LOBBY, true, false,
                 123, 0, 2, false, MonsterRole.SKELETON, 19_000_000_000L, 7);
+        // The human the monster hunts once its wait is over.
+        var human = new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false);
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
-                PauseReason.SERVER_STOPPED, 123, 0, Map.of(id, selected), true, false, null);
+                PauseReason.SERVER_STOPPED, 123, 0, Map.of(id, selected, quarry, human), true, false, null);
         var path = temporary.toRealPath().resolve("monster.sqlite");
         try (var store = new SqliteRoundStore(path, "test")) {
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, -1, 0,
@@ -33,10 +35,12 @@ class MonsterSnapshotPersistenceTest {
             assertEquals(selected.monsterCooldownNanos(), engine.view().participants().get(id).monsterCooldownNanos());
             var online = engine.proposeOnline(UUID.randomUUID(), id, "Renamed", true);
             persist(store, engine, online);
+            persist(store, engine, engine.proposeOnline(UUID.randomUUID(), quarry, "Quarry", true));
             clock.addAndGet(19_000_000_000L);
-            var deploy = engine.proposeMonsterDeploy(UUID.randomUUID(), round, id, 2, 7);
+            var deploy = TestHunts.propose(engine, round, id, 2, 7, quarry);
             persist(store, engine, deploy);
             assertEquals(CommitResult.DUPLICATE, store.commit(write(deploy)));
+            persist(store, engine, TestHunts.landed(engine, round, id));
             assertEquals(8, engine.committed().participants().get(id).monsterDeploymentSequence());
             var stop = engine.proposeCheckpoint(UUID.randomUUID(), true);
             persist(store, engine, stop);

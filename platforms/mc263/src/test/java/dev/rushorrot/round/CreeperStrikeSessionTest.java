@@ -23,7 +23,8 @@ class CreeperStrikeSessionTest {
     private static final TotemPlace ARRIVAL = new TotemPlace("minecraft:the_end", 100, 49, 0);
 
     @TempDir Path temp;
-    final UUID round = UUID.randomUUID(), creeper = UUID.randomUUID(), victim = UUID.randomUUID(), token = UUID.randomUUID();
+    final UUID round = UUID.randomUUID(), creeper = UUID.randomUUID(), victim = UUID.randomUUID(), token = UUID.randomUUID(),
+            quarry = UUID.randomUUID();
     final AtomicLong clock = new AtomicLong();
     final LinkedBlockingQueue<Runnable> callbacks = new LinkedBlockingQueue<>();
     final List<String> committed = new ArrayList<>();
@@ -69,6 +70,8 @@ class CreeperStrikeSessionTest {
             pump(() -> !session.mutationPending());
             session.onOnline(creeper, "Creeper", true);
             pump(() -> !session.mutationPending());
+            session.onOnline(quarry, "Quarry", true);
+            pump(() -> !session.mutationPending());
             deploy(session);
             assertEquals(CreeperTicket.PLAIN, ticket(session), "The dropped strike never applied");
 
@@ -82,10 +85,8 @@ class CreeperStrikeSessionTest {
     }
 
     void deploy(RoundSession session) throws Exception {
-        var reply = new AtomicReference<RoundSession.Reply>();
-        session.requestMonsterDeploy(round, creeper, 1, 0, reply::set);
-        pump(() -> reply.get() != null);
-        assertTrue(reply.get().success(), reply.get().message());
+        var reply = TestSessions.deploy(session, this::pump, round, creeper, 1, 0, quarry);
+        assertTrue(reply.success(), reply.message());
         var player = session.snapshot().orElseThrow().participants().get(creeper);
         assertEquals(ParticipantRole.MONSTER_DEPLOYED, player.role());
         assertEquals(1, player.monsterDeploymentSequence());
@@ -109,7 +110,10 @@ class CreeperStrikeSessionTest {
         // In the camp with a plain ticket; open() sends it out on sortie 1.
         var player = new Participant(creeper, "Creeper", ParticipantRole.MONSTER_LOBBY, false, false, 100, 0, 1, 0,
                 MonsterRole.CREEPER, 0, 0, Map.of(), wallet, 0, false);
-        var players = new LinkedHashMap<UUID, Participant>(Map.of(creeper, player));
+        // A paid creeper hunts only three stars and up: nine monster kills are three.
+        var human = new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, new HumanThreat(1, 9, 0, Set.of()));
+        var players = new LinkedHashMap<UUID, Participant>(Map.of(creeper, player, quarry, human));
         var totems = new LinkedHashMap<UUID, LooseTotem>(Map.of(token,
                 new LooseTotem(victim, 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), 0, DROPPED)));
         var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
@@ -126,6 +130,8 @@ class CreeperStrikeSessionTest {
         session.adaptersReady(round);
         pump(() -> !session.mutationPending());
         session.onOnline(creeper, "Creeper", true);
+        pump(() -> !session.mutationPending());
+        session.onOnline(quarry, "Quarry", true);
         pump(() -> !session.mutationPending());
         deploy(session);
         assertEquals(CreeperTicket.PLAIN, ticket(session));

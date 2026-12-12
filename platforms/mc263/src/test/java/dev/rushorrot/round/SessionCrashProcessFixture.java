@@ -57,10 +57,9 @@ public final class SessionCrashProcessFixture {
         idle(session);
         session.onOnline(WINNER, "Winner", true);
         idle(session);
-        var deployed = new AtomicReference<RoundSession.Reply>();
-        session.requestMonsterDeploy(ROUND, HUNTER, 1, 0, deployed::set);
-        pump(() -> deployed.get() != null);
-        check(deployed.get().success(), deployed.get().message());
+        // Sent onto the online human; the victim it kills is offline, so it could not be hunted.
+        var deployed = TestSessions.deploy(session, this::pump, ROUND, HUNTER, 1, 0, WINNER);
+        check(deployed.success(), deployed.message());
         clock.addAndGet(TimeUnit.SECONDS.toNanos(3));
 
         if (!boundary.equals("AWARD")) {
