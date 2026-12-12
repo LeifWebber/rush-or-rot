@@ -90,11 +90,16 @@ public final class MonsterBoxGameTest {
         test.runAfterDelay(80, () -> {
             MonsterRoles.select(owner, "zombie");
             var golem = MonsterBox.letOut(owner, landing(owner), Result.IRON_GOLEM);
+            // It is let out with its opener for a target, so only a target in its second second shows its own goals at work.
+            var huntedLate = new boolean[1];
+            for (int tick = 21; tick <= 40; tick++) test.runAfterDelay(tick, () -> huntedLate[0] |= golem.getTarget() != null);
             test.runAfterDelay(40, () -> {
                 try {
+                    test.assertTrue(golem.isAlive() && MonsterCompanions.owner(golem) == null, "Two seconds on, the golem is alive and nobody's");
                     // Whom it hunts by now is its own choice: tests run side by side, and another's zombie may stand nearer.
-                    test.assertTrue(golem.isAlive() && golem.getTarget() != null && MonsterCompanions.owner(golem) == null,
-                            "Two seconds on, the golem is still hunting monsters on its own account");
+                    // Its blows are rolled, so it may have killed its opener already and stand without a target this very tick.
+                    test.assertTrue(huntedLate[0] || !owner.isAlive(),
+                            "The golem kept hunting monsters on its own account, or has killed its opener");
                     MonsterCompanions.clearOwner(owner);
                     test.assertTrue(golem.isAlive(), "Nobody's companion: the sortie ending does not clear it");
                 } finally { golem.discard(); clean(owner); }
