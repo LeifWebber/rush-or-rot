@@ -3,7 +3,7 @@
   "lanes": {
     "critic-codex": {
       "implementer": "codex",
-      "model": "gpt-6.2-astra",
+      "model": "gpt-6.2-sol",
       "effort": "xhigh",
       "readOnly": true
     },

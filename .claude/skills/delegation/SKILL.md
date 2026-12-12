@@ -35,7 +35,7 @@ description: 仅当用户明确要求把任务委派给子代理（例如“这�
 
 | lane | 技能 | 模型 |
 | --- | --- | --- |
-| `critic-codex` | `codex-delegate` | GPT 6.2 Astra，Extra High |
+| `critic-codex` | `codex-delegate` | GPT 6.2 Sol，Extra High |
 | `critic-cursor-gemini` | `cursor-delegate` | Gemini 4 Carbon High |
 
 只需要一个评审者时用 `critic-codex`；需要两个时两条都用。仓库里没有可写的外部 lane，不要把实现派给外部代理。
