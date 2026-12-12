@@ -3,7 +3,6 @@ package dev.rushorrot.gametest;
 import dev.rushorrot.RushOrRotProperties;
 import com.mojang.authlib.GameProfile;
 import dev.rushorrot.core.api.MonotonicClock;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.monster.MonsterBow;
 import dev.rushorrot.monster.MonsterRoles;
@@ -159,14 +158,12 @@ public final class LobbyRuntimeGameTest {
                             "The bought adult egg joins the eggs the tier brings");
                     f.assertFixedControlsStayOnDropPacket();
                     f.equipWorldSword();
-                    f.test.assertFalse(MonsterRoles.summon(f.monster.player), "Historical summon action remains retired");
                     // No baby egg comes with a sortie any more (docs/plan/悬赏分档与追猎强度.md §5.2); only a bought one would sit in
                     // slot 1. Ask the item itself: when native spawn gear fills an earlier slot, the world sword lands in slot 1.
                     boolean baby = dev.rushorrot.monster.MonsterItems.matches(f.monster.player, f.monster.player.getInventory().getItem(1), "baby_egg");
                     if (baby) f.spawnEgg(1, 2);
                     f.spawnEgg(2, -2);
                     f.test.assertValueEqual(f.summons(), baby ? 2 : 1, "The formal outing owns one companion per egg it hatched");
-                    f.test.assertFalse(f.monster.participant().monsterSkillReadyAtMillis().containsKey(MonsterSkill.ZOMBIE_SUMMON), "Egg use does not create retired cooldown state");
                     // Turned by the water mid-sortie with a full inventory of world loot: no trident this time. Its drowned
                     // eggs park with the body, but the drowned form stays behind: the resume lands as its site gives.
                     for (int i = 0; i < 36; i++) if (f.monster.player.getInventory().getItem(i).isEmpty())
@@ -661,8 +658,8 @@ public final class LobbyRuntimeGameTest {
                     var current = session.get();
                     var round = current.snapshot().orElseThrow();
                     var hunter = round.participants().get(hunterId);
-                    if (!MonsterCoins.creeperPaid(round.rules()) || hunter.role() != ParticipantRole.MONSTER_LOBBY)
-                        throw new IllegalStateException("Creeper funding requires a paid round and a camp monster");
+                    if (hunter.role() != ParticipantRole.MONSTER_LOBBY)
+                        throw new IllegalStateException("Creeper funding requires a camp monster");
                     current.requestMonsterCoinPickup(round.roundId(), hunterId, hunter.lifeSequence(), hunter.monsterDeploymentSequence(),
                             MonsterCoins.creeperUnlockPrice(round.rules()), credit::set);
                 })
@@ -736,7 +733,6 @@ public final class LobbyRuntimeGameTest {
             session = service("SESSIONS", RoundSession.class);
             profiles = service("PROFILES", PlayerProfiles.class);
             test.assertValueEqual(round().sequence(), 1L, "Dedicated storage starts at its first round");
-            test.assertValueEqual(round().rules().mode(), GameMode.HARDCORE, "Actual runtime mode is hardcore");
             clock = new AtomicLong(System.nanoTime());
             try {
                 var field = RoundSession.class.getDeclaredField("clock"); field.setAccessible(true);
@@ -1079,7 +1075,6 @@ public final class LobbyRuntimeGameTest {
         }
         void assertSkillCooldowns() {
             var cooldowns = monster.participant().monsterSkillReadyAtMillis();
-            test.assertFalse(cooldowns.containsKey(MonsterSkill.ZOMBIE_SUMMON), "Retired skill never creates a new deadline");
             test.assertFalse(cooldowns.containsKey(MonsterSkill.SKELETON_QUIVER), "A skeleton without the quiver never reserves its cooldown");
         }
         /** Runs under the production protection binding: the camp is sealed, yet the mod's own glass swap must land. */
@@ -1171,10 +1166,8 @@ public final class LobbyRuntimeGameTest {
                 var saved = RoundSnapshotCodec.decode(store.load(round().roundId()).orElseThrow().payload()).participants().get(monster.profile.id());
                 test.assertValueEqual(saved.role(), ParticipantRole.MONSTER_LOBBY, "Real SQLite stores the returned lobby identity");
                 test.assertValueEqual(saved.monsterRole(), MonsterRole.CREEPER, "Real SQLite retains role choice across reconnect");
-                test.assertValueEqual(saved.monsterDimension(), MonsterDimension.OVERWORLD, "Real SQLite retains the historical compatibility field across reconnect");
                 test.assertValueEqual(saved.monsterDeploymentSequence(), 4, "Real SQLite retains sortie label across reconnect");
                 test.assertValueEqual(saved.lifeSequence(), 1, "Real SQLite never revives the human through a monster respawn");
-                test.assertFalse(saved.monsterSkillReadyAtMillis().containsKey(MonsterSkill.ZOMBIE_SUMMON), "Real SQLite never receives a new retired skill deadline");
                 test.assertFalse(saved.monsterSkillReadyAtMillis().containsKey(MonsterSkill.SKELETON_QUIVER), "Real SQLite receives no quiver deadline");
                 var record = store.participantRecord(round().roundId(), monster.profile.id()).orElseThrow();
                 test.assertValueEqual(record.revivalCount(), 0, "Neither defeat nor reconnect consumes/grants a human revival");

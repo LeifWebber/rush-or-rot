@@ -32,14 +32,6 @@ final class WriteDigest {
         });
     }
 
-    static byte[] rules(byte[] payload, String actor) {
-        return encoded(out -> {
-            string(out, "RULES");
-            string(out, actor);
-            bytes(out, payload);
-        });
-    }
-
     static byte[] payload(byte[] payload) { return sha256().digest(payload); }
 
     static byte[] evidence(EvidenceWrite write) {

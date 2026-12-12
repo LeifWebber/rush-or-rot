@@ -184,9 +184,8 @@ def process(side):
     return data
 
 
-# The managed server runs either 'development' (the sandbox rordev and the client GameTest use) or 'competition/<mode>'.
-def competition_runtime(mode):
-    return 'competition/' + (mode or 'hardcore')
+# The managed server runs either 'development' (the sandbox rordev and the client GameTest use) or 'competition'.
+COMPETITION = 'competition'
 
 
 def wsl_gpu_environment():
@@ -223,7 +222,7 @@ def start(side, runtime=None):
         runtime = runtime or 'development'
         record['runtime'] = runtime
         if runtime != 'development':
-            command += ['-ProrCompetition=true', '-ProrInitialMode=' + runtime.split('/', 1)[1]]
+            command += ['-ProrCompetition=true']
     log = BASE / side / 'launch.log'
     with log.open('w') as output:
         p = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
@@ -340,14 +339,12 @@ def main():
     p.add_argument('--seconds', type=int, choices=range(1, 61), default=10)
     p.add_argument('--competition', action='store_true',
         help='start: run the server on the competition runtime (lobby and rounds) instead of the development sandbox')
-    p.add_argument('--mode', choices=['normal', 'hardcore'], help='start --competition: initial round mode, default hardcore')
     a = p.parse_args()
-    if a.mode and not a.competition: p.error('--mode requires --competition')
     if a.competition and a.action != 'start': p.error('--competition only applies to start')
     if a.action == 'prepare': prepare()
     elif a.action == 'configure-mcp': configure_mcp()
     elif a.action == 'register-mcp': configure_mcp(register=True)
-    elif a.action == 'start': start(a.side, competition_runtime(a.mode) if a.competition else None)
+    elif a.action == 'start': start(a.side, COMPETITION if a.competition else None)
     elif a.action == 'stop': stop(a.side)
     elif a.action == 'profile': profile(a.side, a.seconds)
     else:

@@ -281,8 +281,8 @@ final class SkeletonArmsFixtures {
      * from the rules' draw time. The rest between shots is left at 0: these tests read the rest off the bow's cooldown.
      */
     static BowProfile profile(LobbyRuntimeGameTest.Fixture f) {
-        var draw = f.round().rules().combatValues().getOrDefault("skeleton.bowChargeTicks", 20.0);
-        return f.monster.participant().wallet().bowArms().profile(draw.intValue(), 0, f.level.getDifficulty().getId(),
+        int draw = f.round().rules().intValue("skeleton.bowChargeTicks");
+        return f.monster.participant().wallet().bowArms().profile(draw, 0, f.level.getDifficulty().getId(),
                 MonsterRoundRuntime.sortieTier(f.monster.player));
     }
 

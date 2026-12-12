@@ -2,14 +2,13 @@ package dev.rushorrot.core.lobby;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.lobby.plan.Stay;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class RuleBookTextTest {
-    private static List<String> pages(GameMode mode) { return pages(RulesConfig.defaults().withMode(mode)); }
+    private static List<String> pages() { return pages(RulesConfig.defaults()); }
     /** The camp's default shape: pads to stand on. */
     private static List<String> pages(RulesConfig rules) { return RuleBookText.pages(rules, Stay.STAND, Stay.STAND); }
 
@@ -17,19 +16,17 @@ class RuleBookTextTest {
         return pages.stream().filter(page -> page.startsWith(title + "\n")).findFirst().orElse(null);
     }
 
-    @Test void hardcorePactPageAnnouncesTheTotemDropAndNormalDoesNot() {
-        assertTrue(page(pages(GameMode.HARDCORE), "黄昏契约").endsWith("日落后，人类被人类击杀时会掉落 1 个复生图腾。"));
-        assertFalse(page(pages(GameMode.NORMAL), "黄昏契约").contains("复生图腾"));
+    @Test void thePactPageAnnouncesTheTotemDrop() {
+        assertTrue(page(pages(), "黄昏契约").endsWith("日落后，人类被人类击杀时会掉落 1 个复生图腾。"));
     }
 
-    @Test void theFirstPageTellsWhenAnEndPortalIsRevealedInEveryMode() {
-        for (var mode : GameMode.values()) {
-            assertTrue(page(pages(mode), "怪猎速通").contains("有人类进入末地后，其使用的末地传送门在 60 秒后公布给主世界的人类。"), mode.name());
-        }
+    @Test void theFirstPageTellsWhenAnEndPortalIsRevealed() {
+        var first = page(pages(), "怪猎速通");
+        assertTrue(first.endsWith("有人类进入末地后，其使用的末地传送门在 60 秒后公布给主世界的人类。"), first);
     }
 
-    @Test void hardcoreSplitsTheTotemAndRevivalPages() {
-        var hardcore = pages(GameMode.HARDCORE);
+    @Test void theTotemAndRevivalPagesAreSplit() {
+        var hardcore = pages();
         var totem = page(hardcore, "复生图腾");
         assertTrue(totem.contains("人类每阵亡一次、每用掉一个图腾，都会放出 1 个：怪物击杀或逼出的直接归怪物，其余掉在原地，"));
         assertTrue(totem.contains("人类和出击中的怪物都能捡，但放出它的那条命捡不回来。"));
@@ -45,14 +42,10 @@ class RuleBookTextTest {
         assertTrue(coins.contains("药水出击时自己喝，药水盲盒喝下才揭晓；亡灵喝伤害药水会回血"), "The witch's potions are drunk");
         assertEquals(hardcore.indexOf(totem) + 1, hardcore.indexOf(revival));
         assertFalse(hardcore.stream().anyMatch(page -> page.contains("击杀一名人类获得")), "The old kill reward is gone");
-        var normal = pages(GameMode.NORMAL);
-        assertNull(page(normal, "复生图腾"));
-        assertNull(page(normal, "复生"));
-        assertNull(page(normal, "受害者头颅"));
     }
 
-    @Test void theTotemWhereaboutsPageNamesTheMarkersTheBlessingAndTheReturnOnlyWithCoins() {
-        var hardcore = pages(GameMode.HARDCORE);
+    @Test void theTotemWhereaboutsPageNamesTheMarkersTheBlessingAndTheReturn() {
+        var hardcore = pages();
         var page = page(hardcore, "图腾去向与幸运");
         assertTrue(page.contains("定位栏上的金色蝴蝶结是地上的图腾，其他蝴蝶结是带着图腾的人类。"), page);
         assertTrue(page.contains("人类带着图腾时获得幸运，击杀掉落如同抢夺。"), page);
@@ -60,26 +53,12 @@ class RuleBookTextTest {
         assertEquals(hardcore.indexOf(page(hardcore, "复生")) + 1, hardcore.indexOf(page), "Right after the revival page");
         assertTrue(page(hardcore, "救场").contains("有图腾的怪物可以复生（女巫有货时也能找她换），出击中的怪物可以去捡地上的图腾，也可以从集结区加入。"));
 
-        var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
-        values.put("totem.expireMillis", 30_000.0);
-        var rules = RulesConfig.defaults();
-        rules = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(), rules.generationRule(),
-                values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        var rules = RulesConfig.defaults().with("totem.expireMillis", 30_000.0);
         assertTrue(page(pages(rules), "图腾去向与幸运").contains("地上的图腾 30 秒没人捡就回到营地"));
-
-        values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
-        values.keySet().removeIf(key -> key.startsWith(dev.rushorrot.core.round.MonsterCoins.STARTER));
-        var noCoins = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
-        assertFalse(dev.rushorrot.core.round.MonsterCoins.enabled(noCoins));
-        var withoutCoins = page(pages(noCoins), "图腾去向与幸运");
-        assertFalse(withoutCoins.contains("营地") || withoutCoins.contains("女巫"), withoutCoins);
-        assertFalse(page(pages(noCoins), "救场").contains("女巫"));
-        assertNull(page(pages(GameMode.NORMAL), "图腾去向与幸运"));
     }
 
-    @Test void diggingPageReadsTheRoundsCapAndOnlyHardcoreHuntsHaveIt() {
-        var hardcore = pages(GameMode.HARDCORE);
+    @Test void diggingPageReadsTheRoundsCap() {
+        var hardcore = pages();
         var dig = page(hardcore, "挖掘");
         assertTrue(dig.contains("按住左键挖掘") && dig.contains("一次挖开 1×2"), dig);
         assertTrue(dig.contains("跟人类空手挖一样快") && dig.contains("拿着什么都一样"), dig);
@@ -89,91 +68,67 @@ class RuleBookTextTest {
         assertTrue(page(hardcore, "破壁出击").contains("墙后、屋顶上，或者藏进旁边的石头里，挖开一格就到人类身边"));
         assertTrue(page(hardcore, "角色").contains("困难难度下能敲开木门") && !page(hardcore, "角色").contains("空手敲开"),
                 page(hardcore, "角色"));
-        var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
-        values.put("monster.digMillis", 3_000.0);
-        var rules = RulesConfig.defaults();
-        rules = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(), rules.generationRule(),
-                values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        var rules = RulesConfig.defaults().with("monster.digMillis", 3_000.0);
         assertTrue(page(pages(rules), "挖掘").contains("最长 3 秒"));
-        assertNull(page(pages(GameMode.NORMAL), "挖掘"));
-        assertNull(page(pages(GameMode.NORMAL), "破壁出击"));
     }
 
-    @Test void entryPageNamesTheLateShelterOnlyWhenMonstersHuntAndRevivalPageTheBlessing() {
-        var hardcore = page(pages(GameMode.HARDCORE), "开局与加入");
+    @Test void entryPageNamesTheLateShelterAndRevivalPageTheBlessing() {
+        var hardcore = page(pages(), "开局与加入");
         assertTrue(hardcore.contains("落地后 5 分钟内怪物无法追猎你，离线不计时。"), hardcore);
         assertFalse(hardcore.contains("出生保护"));
-        var normal = page(pages(GameMode.NORMAL), "开局与加入");
-        assertFalse(normal.contains("追猎") || normal.contains("出生保护"), normal);
-        assertTrue(page(pages(GameMode.HARDCORE), "复生").contains("图腾之力庇护"));
+        assertTrue(page(pages(), "复生").contains("图腾之力庇护"));
     }
 
-    @Test void leavingMidFightCountsAsDeathOnlyInHardcore() {
-        assertTrue(page(pages(GameMode.HARDCORE), "离线与救场").contains("人类离线时保留资格，但被玩家打中后 5 秒内断线算作阵亡。"));
-        assertTrue(page(pages(GameMode.NORMAL), "离线与救场").contains("人类离线时保留资格。所有人类都离线时"));
+    @Test void leavingMidFightCountsAsDeath() {
+        assertTrue(page(pages(), "离线与救场").contains("人类离线时保留资格，但被玩家打中后 5 秒内断线算作阵亡。"));
     }
 
     @Test void deathByAMonsterKeepsBelongingsAndTheStarsSetLocksAndSlots() {
-        var hardcore = pages(GameMode.HARDCORE);
+        var hardcore = pages();
         assertTrue(page(hardcore, "阵亡").contains("被怪物玩家杀死时，身上的东西和经验都不掉落"));
         var wary = page(hardcore, "提防与满员");
         assertTrue(wary.contains("只有这次追的人类会提防它") && wary.contains("一星 120 秒，五星 30 秒") && wary.contains("几人合打按最高星算") && wary.contains("返回营地不算") && wary.contains("满员时排队"), wary);
         assertFalse(page(hardcore, "悬赏").contains("被怪物从营地追猎"), "Being hunted no longer scores");
         assertTrue(page(hardcore, "悬赏").contains("击杀其他人类按对方星级加分"), "A human's kill of another scores too");
-        assertFalse(page(pages(GameMode.NORMAL), "阵亡").contains("怪物玩家"));
     }
 
     @Test void theHuntPageTellsBothSidesAboutTheLandingOmen() {
-        assertTrue(page(pages(GameMode.HARDCORE), "追猎").contains("僵尸和骷髅落地时，目标会听到一声洞穴音；苦力怕悄无声息"));
+        assertTrue(page(pages(), "追猎").contains("僵尸和骷髅落地时，目标会听到一声洞穴音；苦力怕悄无声息"));
     }
 
-    @Test void theAvatarPageFollowsTheRolesAndOnlyHardcoreHasIt() {
-        var hardcore = pages(GameMode.HARDCORE);
+    @Test void theAvatarPageFollowsTheRoles() {
+        var hardcore = pages();
         var avatar = page(hardcore, "化身");
         assertNotNull(avatar);
         assertTrue(avatar.contains("出击、循迹落在哪里就化身当地怪物") && avatar.contains("下界是僵尸猪灵") && avatar.contains("沼泽是沼骸"), avatar);
         assertTrue(avatar.contains("僵尸猪灵不怕火和熔岩") && avatar.contains("落到下界以外就变回僵尸") && avatar.contains("附近的都会围上来"), avatar);
         assertEquals(hardcore.indexOf(page(hardcore, "角色")) + 1, hardcore.indexOf(avatar), "Right after the roles page");
-        assertNull(page(pages(GameMode.NORMAL), "化身"));
     }
 
     @Test void theCompassHasItsOwnPageWithTheRoundsChannelAndRest() {
-        var compass = page(pages(GameMode.HARDCORE), "追迹罗盘");
+        var compass = page(pages(), "追迹罗盘");
         assertTrue(compass.contains("边走边引导 5 秒") && compass.contains("冷却 10 秒"), compass);
-        assertNull(page(pages(GameMode.NORMAL), "追迹罗盘"));
     }
 
-    @Test void paidCreepersGetTheirOwnPageWithTheRoundsPrice() {
-        var encoded = RulesConfig.defaults().encode();
-        var custom = RulesConfig.decode(encoded.replace("combat.coin.creeperUnlock=30.0", "combat.coin.creeperUnlock=" + Integer.MAX_VALUE));
+    @Test void creepersGetTheirOwnUnlockPageWithTheRoundsPrice() {
+        var custom = RulesConfig.defaults().with("coin.creeperUnlock", (double) Integer.MAX_VALUE);
         var paidPage = page(pages(custom), "苦力怕解锁");
         assertTrue(paidPage.contains("付 " + Integer.MAX_VALUE + " 怪物币解锁"));
         assertTrue(paidPage.contains("只追三星以上的人类"));
         assertTrue(wrappedLines(paidPage) <= 14);
         assertTrue(page(pages(custom), "角色").endsWith("\n\n苦力怕按住引爆器（打火石）引爆，也能用它点燃原版苦力怕。"));
-
-        var legacy = RulesConfig.decode(encoded.replace("combat.coin.creeperUnlock=30.0\n", ""));
-        assertTrue(pages(legacy).stream().noneMatch(text -> text.startsWith("苦力怕解锁")));
     }
 
-    @Test void theWorthPageNamesInvestmentAndSpoilsOnlyWhenTheRoundHasThem() {
+    @Test void theWorthPageNamesInvestmentAndSpoils() {
         var worth = page(pages(RulesConfig.defaults()), "身价");
         assertEquals("身价\n\n出击时的经验等级就是身价：从 10 级起，出击带上的怪物币开销和伤害人类都会让它上涨，最高 30 级。\n\n"
                 + "被玩家击杀时掉出经验和铁锭；满 15 级再掉一本附魔书。", worth);
         assertTrue(wrappedLines(worth) <= 14, wrappedLines(worth) + " lines: " + worth);
-
-        var encoded = RulesConfig.defaults().encode();
-        for (var key : List.of("coinsPerLevel", "permanentPermille", "levelsPerIron"))
-            encoded = encoded.replaceAll("combat\\.worth\\." + key + "=[^\n]*\n", "");
-        var legacy = page(pages(RulesConfig.decode(encoded)), "身价");
-        assertEquals("身价\n\n出击时的经验等级就是身价：从 10 级起，伤害人类会上涨，最高 30 级。\n\n被玩家击杀时掉出经验，满 15 级再掉一本附魔书。", legacy);
-        assertTrue(wrappedLines(legacy) <= 14);
     }
 
     @Test void everyPageFitsTheFourteenLinesABookShows() {
         // A written book never scrolls: BookViewScreen shows 14 lines of 114 pixels and clips the rest.
-        for (var mode : GameMode.values())
-            for (var page : pages(mode)) assertTrue(wrappedLines(page) <= 14, wrappedLines(page) + " lines: " + page);
+        for (var page : pages()) assertTrue(wrappedLines(page) <= 14, wrappedLines(page) + " lines: " + page);
     }
 
     @Test void theWrapModelBreaksAtTheLastSpaceLikeTheVanillaSplitter() {
@@ -186,7 +141,7 @@ class RuleBookTextTest {
     private static int wrappedLines(String page) { return BookLayout.wrappedLines(page); }
 
     @Test void theJoinAndRevivalPagesAreWordedForHowTheCampBuiltItsAssemblyAndAltar() {
-        var rules = RulesConfig.defaults().withMode(GameMode.HARDCORE);
+        var rules = RulesConfig.defaults();
         var stood = RuleBookText.pages(rules, Stay.STAND, Stay.STAND);
         assertTrue(page(stood, "开局与加入").contains("在集结区站 4 秒可以空手中途加入"));
         assertTrue(page(stood, "复生").contains("可在营地祭坛站 4 秒复生"));

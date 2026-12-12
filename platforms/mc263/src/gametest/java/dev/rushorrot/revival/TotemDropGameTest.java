@@ -5,7 +5,6 @@ import dev.rushorrot.RushOrRotProperties;
 import dev.rushorrot.core.api.DamagePort.AttackKind;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.gametest.TestArenas;
@@ -84,7 +83,7 @@ public final class TotemDropGameTest {
         TotemDrops.configure(f.server, s);
         TestTeardown.atEnd(test, () -> TotemDrops.unconfigure(f.server));
         victim.move(f.base.offset(0, 0, 4)); second.move(f.base.offset(3, 0, 4));
-        var refs = new Object() { ItemEntity vetoed, first, other, reload, traveller, returning, kept; UUID firstToken, otherToken, reloadToken; };
+        var refs = new Object() { ItemEntity vetoed, first, other, reload, traveller, returning; UUID firstToken, otherToken, reloadToken; };
 
         test.startSequence().thenWaitUntil(f::awaitArena).thenExecute(() -> {
             TotemDrops.tick(f.server);
@@ -93,7 +92,7 @@ public final class TotemDropGameTest {
                     "Everyone online receives the packet-only gold team: " + c.name());
             test.assertTrue(f.server.getScoreboard().getPlayerTeam(TotemDrops.TEAM) == null, "The server scoreboard is never written");
 
-            // Deaths that drop nothing in the world: a monster's kill (it is paid), normal mode. A monster's kill still
+            // Deaths that drop nothing in the world: a monster's kill (it is paid). A monster's kill still
             // prepares its drop, held unspawned: the engine judges again on commit (issue #113).
             var round = s.snapshot();
             var monsterKill = Optional.of(new CombatOrigin(s.roundId, UUID.randomUUID(),
@@ -172,9 +171,6 @@ public final class TotemDropGameTest {
             test.assertTrue(f.drops(inside).isEmpty() && f.drops(heldSave).isEmpty(), "Cleared for the steps below");
             for (var c : f.clients) c.chat().clear();
             s.put(victim.id(), victim.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0, true);
-            s.rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
-            test.assertTrue(prepare(victim.player, s.snapshot(), s.melee(killer.id())).isEmpty(), "Normal mode drops nothing");
-            s.rules = RulesConfig.defaults();
             // A suicide and a death without credit release an unclaimed totem (守恒 1.1).
             for (var credit : List.of(s.melee(victim.id()), Optional.<CombatOrigin>empty())) {
                 var token = prepare(victim.player, s.snapshot(), credit);
@@ -408,7 +404,7 @@ public final class TotemDropGameTest {
             // Connected but not admitted yet: entering still hears it.
             var entering = f.client("E");
             s.players.put(entering.id(), new Participant(entering.id(), entering.name(), ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                    MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, true));
+                    MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, true));
             s.put(second.id(), second.name(), ParticipantRole.HUMAN_ACTIVE, 2, 0, 0, true);
             int humanBars = human.bars.size(), campBars = camp.bars.size();
             var single = prepare(second.player, s.snapshot(), s.melee(killer.id())).orElseThrow();
@@ -577,12 +573,8 @@ public final class TotemDropGameTest {
                     "The team is rebuilt empty for the new round");
         }).thenIdle(1).thenExecute(() -> {
             // Issue #110, in the new round: a registered totem nobody takes returns to the witch once its time is up,
-            // unless someone who could take it stands near it (horizontally, within the radius), and never without coins.
-            var values = new HashMap<>(RulesConfig.defaults().combatValues());
-            values.put(TotemExpiry.EXPIRE_KEY, 60_000.0);
-            values.put(TotemExpiry.RADIUS_KEY, 4.0);
-            s.rules = withCombat(values);
-            test.assertTrue(TotemExpiry.enabled(s.rules), "The fixture's rules have coins");
+            // unless someone who could take it stands near it (horizontally, within the radius).
+            s.rules = RulesConfig.defaults().with(Map.of(TotemExpiry.EXPIRE_KEY, 60_000.0, TotemExpiry.RADIUS_KEY, 4.0));
             // Everyone far from the corner the totem lies in.
             for (int i = 0; i < f.clients.size(); i++) f.clients.get(i).move(f.base.offset(10 - i, 0, -10));
             var corner = Vec3.atBottomCenterOf(f.base.offset(-10, 0, 10));
@@ -613,17 +605,6 @@ public final class TotemDropGameTest {
             for (var c : List.of(human, killer, second)) test.assertValueEqual(c.chat(), List.of(faded), "Humans hear the power fade: " + c.name());
             for (var c : List.of(camp, deployed, victim)) test.assertValueEqual(c.chat(), List.of(stocked), "Monsters hear of the stock: " + c.name());
             for (var c : List.of(withdrawn, outsider)) test.assertValueEqual(c.chat().size(), 0, "Not told: " + c.name());
-
-            // Without coins nothing returns, however long it lies.
-            var coinless = new HashMap<>(values);
-            coinless.keySet().removeIf(key -> key.startsWith("coin."));
-            s.rules = withCombat(coinless);
-            test.assertFalse(TotemExpiry.enabled(s.rules), "These rules have no coins");
-            refs.kept = f.placed(s, corner, victim.id());
-            var kept = RevivalTotems.dropToken(refs.kept.getItem()).orElseThrow();
-            s.challenge += 3_600_000_000_000L;
-            test.assertValueEqual(s.tick(), "TICK", "No coins: no return");
-            test.assertTrue(s.registry.containsKey(kept) && !refs.kept.isRemoved() && s.stock == 1, "It stays registered");
 
             // The last human's death opens a rescue and race time stands still from then on: its drop is takeable once
             // two seconds of server time have passed since its commit registered it.
@@ -686,12 +667,6 @@ public final class TotemDropGameTest {
         } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
     }
 
-    private static RulesConfig withCombat(Map<String, Double> values) {
-        var rules = RulesConfig.defaults();
-        return new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
-    }
-
     private static ItemEntity only(GameTestHelper test, List<ItemEntity> items, String what) {
         test.assertValueEqual(items.size(), 1, what);
         return items.getFirst();
@@ -736,7 +711,7 @@ public final class TotemDropGameTest {
 
         void put(UUID id, String name, ParticipantRole role, int life, int charges, int sortie, boolean online) {
             players.put(id, new Participant(id, name, role, online, false, 0, 0, life, charges,
-                    MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, sortie, Map.of(), MonsterWallet.EMPTY, 0, false));
+                    MonsterRole.ZOMBIE, 0, sortie, Map.of(), MonsterWallet.EMPTY, 0, false));
         }
 
         /** Registers {@code token} where its entity lies, as the session's commit would; the patrol moves it from there. */
@@ -776,8 +751,7 @@ public final class TotemDropGameTest {
             var next = new LinkedHashMap<UUID, LooseTotem>();
             int returned = 0;
             for (var entry : registry.entrySet()) {
-                var verdict = TotemExpiry.enabled(rules)
-                        ? TotemExpiry.judge(rules, entry.getValue(), challenge, attended.contains(entry.getKey())) : TotemExpiry.Verdict.KEEP;
+                var verdict = TotemExpiry.judge(rules, entry.getValue(), challenge, attended.contains(entry.getKey()));
                 switch (verdict) {
                     case KEEP -> next.put(entry.getKey(), entry.getValue());
                     case ATTENDED -> next.put(entry.getKey(), entry.getValue().attendedAt(challenge));

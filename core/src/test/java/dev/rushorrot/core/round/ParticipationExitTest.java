@@ -2,7 +2,6 @@ package dev.rushorrot.core.round;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -15,13 +14,13 @@ class ParticipationExitTest {
     private final AtomicLong clock = new AtomicLong();
     private Participant human(UUID id) { return new Participant(id, "Human" + id.toString().substring(0, 4),
             ParticipantRole.HUMAN_ACTIVE, true, false, 70, 0, 2, 3,
-            MonsterRole.CREEPER, MonsterDimension.NETHER, 0, 4, Map.of(MonsterSkill.ZOMBIE_SUMMON, 80_000L)); }
+            MonsterRole.CREEPER, 0, 4, Map.of(MonsterSkill.SKELETON_QUIVER, 80_000L)); }
     private Participant monster() { return new Participant(m, "Monster", ParticipantRole.MONSTER_LOBBY,
-            true, false, 50, 0, 1, 2, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 3, Map.of()); }
-    private RoundEngine engine(GameMode mode, RoundPhase phase, long remaining, Participant... participants) {
+            true, false, 50, 0, 1, 2, MonsterRole.ZOMBIE, 0, 3, Map.of()); }
+    private RoundEngine engine(RoundPhase phase, long remaining, Participant... participants) {
         var players = new LinkedHashMap<UUID, Participant>();
         for (var p : participants) players.put(p.id(), p);
-        var stored = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults().withMode(mode), phase,
+        var stored = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), phase,
                 PauseReason.SERVER_STOPPED, 100, remaining, players, true, false, null);
         var e = RoundEngine.restore(stored, clock::get);
         for (var p : participants) if (p.online()) apply(e, e.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
@@ -34,7 +33,7 @@ class ParticipationExitTest {
     private static void apply(RoundEngine e, RoundTransition t) { assertTrue(e.accept(t)); }
 
     @Test void voluntaryExitStopsOnlyThatPlayersClockAndRetainsHistoryWithoutDeathRewards() {
-        var e = engine(GameMode.HARDCORE, RoundPhase.RUNNING, 0, human(a), human(b), monster());
+        var e = engine(RoundPhase.RUNNING, 0, human(a), human(b), monster());
         clock.addAndGet(5_000_000_000L);
         var proposal = exit(e, a, ParticipantRole.WITHDRAWN);
         assertEquals(ParticipantRole.HUMAN_ACTIVE, e.committed().participants().get(a).role());
@@ -52,7 +51,7 @@ class ParticipationExitTest {
     }
 
     @Test void disqualificationRetainsOfflineIdentityAndMarksTheRoundForReview() {
-        var e = engine(GameMode.NORMAL, RoundPhase.RUNNING, 0, human(a).withSession("Offline", false), human(b));
+        var e = engine(RoundPhase.RUNNING, 0, human(a).withSession("Offline", false), human(b));
         apply(e, exit(e, a, ParticipantRole.DISQUALIFIED));
         assertTrue(e.view().timingUncertain());
         assertFalse(e.view().participants().get(a).online());
@@ -62,18 +61,50 @@ class ParticipationExitTest {
 
     @Test void excludedPlayersCannotReenterThroughAnyExistingLifeOrMonsterEntrance() {
         for (var role : new ParticipantRole[]{ParticipantRole.WITHDRAWN, ParticipantRole.DISQUALIFIED}) {
-            var e = engine(GameMode.HARDCORE, RoundPhase.RUNNING, 0, human(a), human(b), monster());
+            var e = engine(RoundPhase.RUNNING, 0, human(a), human(b), monster());
             apply(e, exit(e, a, role));
             assertThrows(IllegalStateException.class, () -> TestJoins.admit(e, a, "Again"));
             assertThrows(IllegalStateException.class, () -> e.proposeRevival(UUID.randomUUID(), round, a, 2, 4));
             assertThrows(IllegalStateException.class, () -> e.proposeAdminGrantRevival(UUID.randomUUID(), round, a, 2, 0, 1));
-            assertThrows(IllegalStateException.class, () -> e.proposeAdmissionRespawn(UUID.randomUUID(), a, 2));
             assertFalse(e.pending());
         }
     }
 
+    @Test void anExcludedCampMonsterLosesItsRevivalEntitlementAndTheAltarRefusesIt() {
+        for (var role : new ParticipantRole[]{ParticipantRole.WITHDRAWN, ParticipantRole.DISQUALIFIED}) {
+            var e = engine(RoundPhase.RUNNING, 0, human(a), monster().withWallet(MonsterWallet.EMPTY.credit(7)));
+            var held = e.committed().participants().get(m);
+            assertEquals(2, held.revivalCharges()); assertTrue(held.revivalEntitled());
+            assertEquals(7, held.wallet().coins());
+            apply(e, exit(e, m, role));
+            var excluded = e.committed().participants().get(m);
+            assertEquals(role, excluded.role());
+            assertEquals(0, excluded.revivalCharges(), "The entitlement dies with the seat: " + role);
+            assertFalse(excluded.revivalEntitled());
+            assertEquals(MonsterWallet.EMPTY, excluded.wallet());
+            assertEquals(1, excluded.lifeSequence(), "No artificial death or new life");
+            var life = excluded.lifeSequence(); var deployment = excluded.monsterDeploymentSequence();
+            assertThrows(IllegalStateException.class, () -> e.proposeRevival(UUID.randomUUID(), round, m, life, deployment));
+            assertThrows(IllegalStateException.class, () -> e.proposeAdminGrantRevival(UUID.randomUUID(), round, m, life, 0, 1));
+            assertFalse(e.pending());
+            assertEquals(ParticipantRole.HUMAN_ACTIVE, e.view().participants().get(a).role());
+            assertEquals(1, e.view().onlineHumans());
+        }
+    }
+
+    @Test void anUnexcludedCampMonsterWithTheSameEntitlementStillRevivesOnce() {
+        var e = engine(RoundPhase.RUNNING, 0, human(a), monster());
+        apply(e, e.proposeRevival(UUID.randomUUID(), round, m, 1, 3));
+        var revived = e.committed().participants().get(m);
+        assertEquals(ParticipantRole.HUMAN_ACTIVE, revived.role());
+        assertEquals(2, revived.lifeSequence());
+        assertEquals(1, revived.revivalCharges(), "One of the two charges is spent");
+        assertThrows(IllegalStateException.class, () -> e.proposeRevival(UUID.randomUUID(), round, m, 1, 3),
+                "The old camp identity is stale once the life has started");
+    }
+
     @Test void lastHumanExitUsesRescueAndRemovingTheRemainingReviverEndsTheRound() {
-        var e = engine(GameMode.HARDCORE, RoundPhase.RUNNING, 0, human(a), monster());
+        var e = engine(RoundPhase.RUNNING, 0, human(a), monster());
         apply(e, exit(e, a, ParticipantRole.WITHDRAWN));
         assertEquals(RoundPhase.RESCUE, e.view().phase());
         assertEquals(RoundEngine.rescueMillis(e.view().rules()), e.view().remainingPhaseMillis());
@@ -84,23 +115,16 @@ class ParticipationExitTest {
         assertEquals(RoundResult.Kind.FAILED, e.view().result().kind());
     }
 
-    @Test void ordinaryModeCannotRemainPausedForeverAfterItsLastHumanWithdraws() {
-        var e = engine(GameMode.NORMAL, RoundPhase.RUNNING, 0, human(a));
+    @Test void aRoundWithoutMonstersCannotRemainPausedForeverAfterItsLastHumanWithdraws() {
+        var e = engine(RoundPhase.RUNNING, 0, human(a));
         apply(e, exit(e, a, ParticipantRole.WITHDRAWN));
         assertEquals(RoundPhase.SETTLING, e.view().phase());
         assertEquals(0, e.view().onlineHumans());
     }
 
-    @Test void aPendingNormalRespawnCanBeCancelledWithoutCreatingAnotherLife() {
-        var e = engine(GameMode.NORMAL, RoundPhase.RUNNING, 0, human(a).withRole(ParticipantRole.HUMAN_RESPAWNING), human(b));
-        apply(e, exit(e, a, ParticipantRole.DISQUALIFIED));
-        assertEquals(2, e.view().participants().get(a).lifeSequence());
-        assertEquals(RoundPhase.RUNNING, e.view().phase());
-    }
-
     @Test void cancellingTheLastPreparedPlayerReturnsToWaitingAndBlocksAssembly() {
         var lobby = new Participant(a, "Prepared", ParticipantRole.LOBBY, true, true, 0, -1, 0, false);
-        var e = engine(GameMode.NORMAL, RoundPhase.COUNTDOWN, 20_000_000_000L, lobby);
+        var e = engine(RoundPhase.COUNTDOWN, 20_000_000_000L, lobby);
         apply(e, exit(e, a, ParticipantRole.DISQUALIFIED));
         assertEquals(RoundPhase.WAITING, e.view().phase());
         assertFalse(e.view().participants().get(a).ready());
@@ -108,7 +132,7 @@ class ParticipationExitTest {
     }
 
     @Test void exitDoesNotResetAnExistingRescueDeadline() {
-        var e = engine(GameMode.HARDCORE, RoundPhase.RESCUE, 30_000_000_000L, monster(),
+        var e = engine(RoundPhase.RESCUE, 30_000_000_000L, monster(),
                 new Participant(a, "Visitor", ParticipantRole.LOBBY, true, false, 0, -1, 0, false));
         clock.addAndGet(5_000_000_000L);
         apply(e, exit(e, a, ParticipantRole.WITHDRAWN));
@@ -116,7 +140,7 @@ class ParticipationExitTest {
     }
 
     @Test void sanctionsCanUpgradeWithdrawalButWithdrawalCannotEraseSanctions() {
-        var e = engine(GameMode.NORMAL, RoundPhase.RUNNING, 0, human(a), human(b));
+        var e = engine(RoundPhase.RUNNING, 0, human(a), human(b));
         apply(e, exit(e, a, ParticipantRole.WITHDRAWN));
         assertThrows(IllegalStateException.class, () -> exit(e, a, ParticipantRole.WITHDRAWN));
         apply(e, exit(e, a, ParticipantRole.DISQUALIFIED));
@@ -125,7 +149,7 @@ class ParticipationExitTest {
     }
 
     @Test void staleIdentityAndUnknownExitKindsCannotAlterTheRoster() {
-        var e = engine(GameMode.NORMAL, RoundPhase.RUNNING, 0, human(a), human(b));
+        var e = engine(RoundPhase.RUNNING, 0, human(a), human(b));
         assertThrows(IllegalStateException.class, () -> e.proposeParticipationExit(UUID.randomUUID(), UUID.randomUUID(), a,
                 ParticipantRole.HUMAN_ACTIVE, 2, 4, ParticipantRole.DISQUALIFIED));
         assertThrows(IllegalStateException.class, () -> e.proposeParticipationExit(UUID.randomUUID(), round, a,
@@ -136,7 +160,7 @@ class ParticipationExitTest {
     }
 
     @Test void snapshotRestartKeepsExclusionsWhileTheNextRoundStartsFresh() {
-        var e = engine(GameMode.NORMAL, RoundPhase.RUNNING, 0, human(a), human(b));
+        var e = engine(RoundPhase.RUNNING, 0, human(a), human(b));
         apply(e, exit(e, a, ParticipantRole.DISQUALIFIED));
         apply(e, e.proposeCheckpoint(UUID.randomUUID(), true));
         var stored = RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(e.committed()));

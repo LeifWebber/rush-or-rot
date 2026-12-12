@@ -2,7 +2,6 @@ package dev.rushorrot.gametest;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
@@ -55,8 +54,7 @@ public final class AdminCommandGameTest {
             parses(test, dispatcher, reader, command, true);
         }
         for (String command : new String[]{"ror admin start 测试原因", "ror admin abort 测试原因",
-                "ror admin start", "ror admin next-mode normal",
-                "ror admin retry-world 测试原因", "ror admin next-mode normal 测试原因",
+                "ror admin start", "ror admin retry-world 测试原因",
                 "ror admin recheck-storage 测试原因",
                 "ror admin give Tester totem 3 测试补偿", "ror admin take Tester coins 2",
                 "ror admin give all-monsters coins 5", "ror admin take Tester totem all",
@@ -85,7 +83,7 @@ public final class AdminCommandGameTest {
         parses(test, dispatcher, owner, "ror admin validate 1", true);
         // Retired duplicates: operator entries live under /ror admin only.
         for (String command : new String[]{"ror admin grant-revival Tester 3 测试补偿",
-                "ror retry-world 测试原因", "ror config next-mode normal 测试原因",
+                "ror retry-world 测试原因", "ror config next-mode normal 测试原因", "ror admin next-mode normal 测试原因",
                 "ror admin give Tester totem 0", "ror admin give Tester totem all", "ror admin timer -1",
                 "ror admin bounty Tester 0", "ror admin bounty Tester 6",
                 // Ending a round or a season cannot be undone, so their reasons are mandatory.
@@ -129,7 +127,7 @@ public final class AdminCommandGameTest {
     }
 
     @GameTest(maxTicks = 200)
-    public void rulesAndHistoryExecuteDirectlyWithPermissionsAndDurableResults(GameTestHelper test) throws Exception {
+    public void historyCommandsExecuteDirectlyWithPermissionsAndDurableResults(GameTestHelper test) throws Exception {
         var server = test.getLevel().getServer();
         Path database = Files.createTempDirectory("ror-admin-command-test-").toRealPath().resolve("rounds.sqlite");
         UUID historyId = seedHistoricalFixture(database);
@@ -141,22 +139,6 @@ public final class AdminCommandGameTest {
             dispatcher.register(commands.attach(Commands.literal("ror")));
             var source = server.createCommandSourceStack().withSource(output);
             var reader = permission(source, 2); var admin = permission(source, 3); var owner = permission(source, 4);
-            var oldRules = session.nextRules().orElseThrow();
-            GameMode target = oldRules.mode() == GameMode.NORMAL ? GameMode.HARDCORE : GameMode.NORMAL;
-            String targetName = target == GameMode.NORMAL ? "normal" : "hardcore";
-            parses(test, dispatcher, reader, "ror admin next-mode " + targetName + " 越权", false);
-            test.assertValueEqual(commands.nextMode(reader, targetName, "越权"), 0, "Alias handler also checks current permission");
-            test.assertValueEqual(commands.nextMode(admin, targetName, " "), 0, "Blank reason remains invalid without tickets");
-            test.assertValueEqual(session.nextRules().orElseThrow(), oldRules, "Denied requests preserve next rules");
-            test.assertFalse(session.mutationPending(), "Denied requests start no SQLite mutation");
-            execute(dispatcher, admin, "ror admin next-mode " + targetName + " 直接修改下轮");
-            test.assertValueEqual(session.nextRules().orElseThrow(), oldRules, "Rules publish only after SQLite acknowledgement");
-            execute(dispatcher, admin, "ror admin next-mode " + targetName + " 提交中重复请求");
-            test.assertTrue(output.last().contains("上一项状态仍在提交"), "Concurrent rule command cannot duplicate pending write");
-            pumpUntil(test, callbacks, () -> !session.mutationPending() && session.nextRules().orElseThrow().mode() == target);
-            var rulesAudits = query(test, callbacks, session.audits(null, 20, 0));
-            test.assertValueEqual(rulesAudits.size(), 1, "One direct rule command commits one audit");
-            test.assertValueEqual(rulesAudits.getFirst().action(), "NEXT_RULES", "Actual execution persists its action");
             var original = query(test, callbacks, session.history(historyId)).orElseThrow();
             long oldEdition = original.edition(); UUID historicalPlayer = original.result().winner();
             test.assertFalse(original.trustedWinner(), "The fixture's winner has no first-dragon evidence");
@@ -197,8 +179,8 @@ public final class AdminCommandGameTest {
             test.assertTrue(output.last().contains("不符合原始证据"), "Validation still refuses an original without first-dragon evidence");
             test.assertValueEqual(query(test, callbacks, session.history(historyId)).orElseThrow().edition(), oldEdition + 2,
                     "Rejected validation leaves the book edition unchanged");
-            test.assertValueEqual(query(test, callbacks, session.audits(null, 20, 0)).size(), 3,
-                    "Only the successful rule and correction writes are audited");
+            test.assertValueEqual(query(test, callbacks, session.audits(null, 20, 0)).size(), 2,
+                    "Only the successful correction writes are audited");
             // A void sets the clear aside: nobody's title, nothing on the board, the round itself kept.
             parses(test, dispatcher, admin, "ror admin void " + historyId + " 越权", false);
             int beforeVoid = output.messages.size();
@@ -243,11 +225,10 @@ public final class AdminCommandGameTest {
         var server = test.getLevel().getServer();
         Path database = Files.createTempDirectory("ror-start-abort-command-").toRealPath().resolve("rounds.sqlite");
         UUID player = UUID.randomUUID();
-        var rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
+        var rules = RulesConfig.defaults();
         var initial = new RoundSnapshot(UUID.randomUUID(), 1, 123, 0, rules, RoundPhase.WAITING, PauseReason.NOT_RUNNING,
                 0, 0, Map.of(player, new Participant(player, "Human", ParticipantRole.LOBBY, true, true, 0, -1, 0, false)), true, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {
-            store.savePendingRules(rules.encode().getBytes(java.nio.charset.StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             store.commit(new SnapshotWrite(initial.roundId(), -1, 0, RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "ROUND_CREATED"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>(); var output = new RecordingSource();
@@ -311,13 +292,12 @@ public final class AdminCommandGameTest {
         var server = test.getLevel().getServer();
         Path database = Files.createTempDirectory("ror-admin-revival-").toRealPath().resolve("rounds.sqlite");
         UUID roundId = UUID.randomUUID(), target = UUID.randomUUID(), human = UUID.randomUUID();
-        var rules = RulesConfig.defaults().withMode(GameMode.HARDCORE);
+        var rules = RulesConfig.defaults();
         var initial = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 0, 0, Map.of(target, new Participant(target, "Monster", ParticipantRole.MONSTER_LOBBY, false, false, 0, 0, 1, false),
                         human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)),
                 true, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {
-            store.savePendingRules(rules.encode().getBytes(java.nio.charset.StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             store.commit(new SnapshotWrite(roundId, -1, 0, RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "ROUND_CREATED"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
@@ -388,14 +368,13 @@ public final class AdminCommandGameTest {
         var server = test.getLevel().getServer();
         Path database = Files.createTempDirectory("ror-admin-adjust-").toRealPath().resolve("rounds.sqlite");
         UUID roundId = UUID.randomUUID(), first = UUID.randomUUID(), second = UUID.randomUUID(), human = UUID.randomUUID();
-        var rules = RulesConfig.defaults().withMode(GameMode.HARDCORE);
+        var rules = RulesConfig.defaults();
         long lock = 45_000_000_000L;
         var initial = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 0, 0, Map.of(first, monster(first, "First", Map.of(human, lock)), second, monster(second, "Second", Map.of()),
                         human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)),
                 true, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {
-            store.savePendingRules(rules.encode().getBytes(java.nio.charset.StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             store.commit(new SnapshotWrite(roundId, -1, 0, RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "ROUND_CREATED"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
@@ -494,7 +473,7 @@ public final class AdminCommandGameTest {
     public void panelDialogsEncodeAsAVanillaClientReceivesThem(GameTestHelper test) {
         var server = test.getLevel().getServer();
         UUID roundId = UUID.randomUUID(), human = UUID.randomUUID(), monster = UUID.randomUUID(), late = UUID.randomUUID();
-        var rules = RulesConfig.defaults().withMode(GameMode.HARDCORE);
+        var rules = RulesConfig.defaults();
         var players = new java.util.LinkedHashMap<UUID, Participant>();
         players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, false));
         players.put(late, new Participant(late, "Late", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 50, 1, false));
@@ -518,7 +497,7 @@ public final class AdminCommandGameTest {
         test.assertFalse(labels(dev.rushorrot.admin.AdminPages.bounty(live, players.get(human))).contains("解除锁定"), "Nothing to lift yet");
         var lockedPlayers = new java.util.LinkedHashMap<>(players);
         lockedPlayers.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, 0,
-                dev.rushorrot.core.round.MonsterRole.ZOMBIE, dev.rushorrot.core.round.MonsterDimension.OVERWORLD, 0, 0, Map.of(),
+                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 0, 0, Map.of(),
                 dev.rushorrot.core.round.MonsterWallet.EMPTY, 0, false, new dev.rushorrot.core.round.HumanThreat(1, 0, 0, java.util.Set.of(), 5)));
         var locked = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.NONE, 5, 0, lockedPlayers, false, true, null);
         var lockedPage = dev.rushorrot.admin.AdminPages.bounty(locked, lockedPlayers.get(human));
@@ -675,8 +654,7 @@ public final class AdminCommandGameTest {
 
     private static Participant monster(UUID id, String name, Map<UUID, Long> locks) {
         return new Participant(id, name, ParticipantRole.MONSTER_LOBBY, false, false, 0, 0, 1, 0,
-                dev.rushorrot.core.round.MonsterRole.ZOMBIE, dev.rushorrot.core.round.MonsterDimension.OVERWORLD,
-                45_000_000_000L, 0, Map.of(), dev.rushorrot.core.round.MonsterWallet.EMPTY.credit(10), 0, false,
+                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 45_000_000_000L, 0, Map.of(), dev.rushorrot.core.round.MonsterWallet.EMPTY.credit(10), 0, false,
                 dev.rushorrot.core.round.HumanThreat.NONE, locks);
     }
 
@@ -723,7 +701,7 @@ public final class AdminCommandGameTest {
     /** Synthetic historical completion only; this fixture neither simulates dragon causality nor enters a world. */
     private static UUID seedHistoricalFixture(Path database) throws Exception {
         UUID history = UUID.randomUUID(), player = UUID.randomUUID();
-        var rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
+        var rules = RulesConfig.defaults();
         var participant = new Participant(player, "Historical Player", ParticipantRole.HUMAN_ACTIVE,
                 false, false, 9_000_000_000L, 0, 1, false);
         var running = new RoundSnapshot(history, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.NO_ONLINE_HUMANS,

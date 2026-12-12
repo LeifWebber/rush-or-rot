@@ -8,7 +8,7 @@ import dev.rushorrot.core.api.MonotonicClock;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatOrigin;
 import dev.rushorrot.core.combat.KillCreditMemory;
-import dev.rushorrot.core.config.GameMode;
+import dev.rushorrot.core.hunt.PersonalHuntRequest;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.player.PlayerProfiles;
 import dev.rushorrot.revival.RevivalTotems;
@@ -78,7 +78,6 @@ public final class CombatDepartureGameTest {
                         && f.actors.stream().noneMatch(actor -> PlayerProfiles.isLocked(actor.player)), "Every human is out in the round"))
                 .thenExecute(() -> {
                     f.roundLevel = f.service("WORLDS", RoundWorldBundle.class).level(Level.OVERWORLD);
-                    test.assertValueEqual(f.round().rules().mode(), GameMode.HARDCORE, "The run is hardcore");
                     // Far enough apart that each one's drops are told apart.
                     var spots = f.standings(5);
                     for (int i = 0; i < f.actors.size(); i++) f.actors.get(i).move(spots.get(i));
@@ -140,11 +139,13 @@ public final class CombatDepartureGameTest {
                     test.assertValueEqual(brix.participant().revivalCharges(), 0, "The save spent his one charge");
                     test.assertValueEqual(f.totems(marks.brix).size(), 1, "The save releases one totem at his feet");
                     f.chat(eden, "靠复生图腾挺了过来");
-                    // Alma is sent out once and called back, so a hit of hers is still a monster's.
+                    // Alma is sent out once, hunting Eden, and called back before she lands, as when the platform's
+                    // safety recheck fails, so a hit of hers is still a monster's.
                     marks.almaCharges = alma.participant().revivalCharges();
                     // Past the cooldown a fresh camp monster waits out before its first sortie.
                     f.clock.addAndGet(TimeUnit.MINUTES.toNanos(10));
-                    f.session.requestMonsterDeploy(f.round().roundId(), alma.profile.id(), 1, 0, f.reply::set);
+                    f.session.requestPersonalHunt(new PersonalHuntRequest(f.round().roundId(), alma.profile.id(), 1, 0,
+                            alma.participant().monsterRole(), eden.profile.id(), eden.participant().lifeSequence()), 0, f.reply::set);
                 })
                 .thenWaitUntil(() -> f.await(f.reply.get() != null && !f.session.mutationPending(), "Alma deploys"))
                 .thenExecute(() -> {

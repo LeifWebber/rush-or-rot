@@ -3,11 +3,9 @@ package dev.rushorrot.monster;
 import dev.rushorrot.combat.MonsterCombatRuntime;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.lobby.LobbyHints;
-import dev.rushorrot.core.round.BowArm;
 import dev.rushorrot.core.round.BowArms;
 import dev.rushorrot.core.round.BowProfile;
 import dev.rushorrot.core.round.BowSkill;
-import dev.rushorrot.core.round.MonsterCoins;
 import dev.rushorrot.core.round.MonsterSkill;
 import dev.rushorrot.disguise.MonsterDisguise;
 import dev.rushorrot.lobby.LobbyInteractions;
@@ -307,7 +305,7 @@ public final class MonsterBow {
     /** The quiver's whole cooldown for this sortie's tier, its window included ({@link MonsterSkill#cooldownMillis}). */
     private static long quiverCooldownMillis(ServerPlayer player, Body body) {
         // The same tier the engine reserves the cooldown with, so the bow's display never disagrees with the round.
-        return MonsterSkill.SKELETON_QUIVER.cooldownMillis(body.rules(), MonsterRoundRuntime.committedTier(player));
+        return MonsterSkill.SKELETON_QUIVER.cooldownMillis(MonsterRoundRuntime.committedTier(player));
     }
     /**
      * Asks the round to open the quiver of the bow in {@code hand} once the cooldown is reserved; a cooling quiver only
@@ -402,11 +400,8 @@ public final class MonsterBow {
      * winner's celebration keeps them, as it keeps its form and skills ({@link MonsterRoundRuntime#canAct}).
      */
     private static BowArms arms(ServerPlayer player) { return MonsterRoundRuntime.sortieKit(player).bowArms(); }
-    /** Whether this round's witch sells bow upgrades at all: not in a round saved before them, nor without monster coins. */
-    private static boolean armsForSale(ServerPlayer player) {
-        return MonsterRoundRuntime.rules(player).filter(rules -> MonsterCoins.enabled(rules)
-                && java.util.Arrays.stream(BowArm.values()).anyMatch(arm -> MonsterCoins.offered(rules, arm.offer()))).isPresent();
-    }
+    /** Whether a witch sells this body bow upgrades: in a formal round, not to a development fixture outside one. */
+    private static boolean armsForSale(ServerPlayer player) { return MonsterRoundRuntime.rules(player).isPresent(); }
     /** This sortie's bow: its upgrades at the sortie's tier ({@link #profile(ServerPlayer, Body, BowArms, int)}). */
     private static BowProfile profile(ServerPlayer player, Body body) {
         return profile(player, body, arms(player), MonsterRoundRuntime.sortieTier(player));

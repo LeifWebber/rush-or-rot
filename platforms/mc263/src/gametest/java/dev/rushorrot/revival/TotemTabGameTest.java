@@ -2,7 +2,6 @@ package dev.rushorrot.revival;
 
 import com.mojang.authlib.GameProfile;
 import dev.rushorrot.RushOrRotProperties;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.gametest.TestClients;
@@ -31,7 +30,7 @@ import net.minecraft.world.scores.criteria.ObjectiveCriteria;
 /**
  * Revival charges in the player list (docs/plan/复生图腾掉落.md 1.7, 2.8) as the packets real fixture connections
  * receive: the objective right after vanilla's scoreboard at login, one packet per change, resets for whoever stops
- * showing, a rebuilt objective for a new round, the list slot given back outside a running hardcore round and left alone
+ * showing, a rebuilt objective for a new round, the list slot given back outside a running round and left alone
  * while another mod owns the name. Every connection's whole packet log is replayed as a client scoreboard: no name is
  * ever added twice without a removal in between, which would disconnect a vanilla client. The round runtime is
  * scripted through {@link TotemTab.Access}. {@code -ProrTotemTab=true} runs it alone.
@@ -135,27 +134,28 @@ public final class TotemTabGameTest {
                 test.assertValueEqual(c.score(human.name()).orElseThrow(), "✦2", "The new round's counts follow: " + c.name());
             }
 
-            // Normal mode gives the list slot back at once: our objective goes, the server's own is shown again.
+            // Leaving the race (here a new round waiting for its players) gives the list slot back at once: our
+            // objective goes, the server's own is shown again.
             clear(clients);
-            s.rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
+            s.phase = RoundPhase.WAITING;
             TotemTab.tick(server);
             for (var c : clients) {
-                test.assertTrue(c.removed() && c.adds() == 0 && c.scores().findAny().isEmpty(), "Normal mode removes ours: " + c.name());
-                test.assertValueEqual(c.lastListObjective(), SERVER_OBJECTIVE, "Normal mode restores the server's list objective: " + c.name());
+                test.assertTrue(c.removed() && c.adds() == 0 && c.scores().findAny().isEmpty(), "A round out of the race removes ours: " + c.name());
+                test.assertValueEqual(c.lastListObjective(), SERVER_OBJECTIVE, "A round out of the race restores the server's list objective: " + c.name());
             }
-            var normal = client(server, clients, "A" + run);
-            test.assertTrue(normal.ours().findAny().isEmpty(), "A newcomer in normal mode gets nothing of ours");
-            test.assertValueEqual(normal.lastListObjective(), SERVER_OBJECTIVE, "A newcomer in normal mode sees the server's list objective");
+            var waiting = client(server, clients, "A" + run);
+            test.assertTrue(waiting.ours().findAny().isEmpty(), "A newcomer out of the race gets nothing of ours");
+            test.assertValueEqual(waiting.lastListObjective(), SERVER_OBJECTIVE, "A newcomer out of the race sees the server's list objective");
             clear(clients);
             TotemTab.refresh(server);
             for (var c : clients) test.assertValueEqual(c.packets.size(), 0, "Given back once: " + c.name());
 
-            // Hardcore and running again: everyone, the newcomer too, gets the objective once more, added once.
-            s.rules = RulesConfig.defaults();
+            // Running again: everyone, the newcomer too, gets the objective once more, added once.
+            s.phase = RoundPhase.RUNNING;
             TotemTab.tick(server);
             for (var c : clients) {
                 test.assertTrue(c.adds() == 1 && !c.removed() && TotemTab.OBJECTIVE.equals(c.lastListObjective()),
-                        "A running hardcore round takes the list slot again: " + c.name());
+                        "A running round takes the list slot again: " + c.name());
                 test.assertValueEqual(c.score(human.name()).orElseThrow(), "✦2", "Its counts follow: " + c.name());
             }
 
@@ -236,7 +236,7 @@ public final class TotemTabGameTest {
 
     private static Participant participant(UUID id, String name, ParticipantRole role, int charges) {
         return new Participant(id, name, role, true, false, 0, 0, 1, charges,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
     }
 
     private static Client client(MinecraftServer server, List<Client> clients, String tag) {

@@ -286,7 +286,7 @@ class EndPortalRevealTest {
         var values = new TreeMap<>(RulesConfig.defaults().combatValues());
         values.put(EndPortalReveal.KEY, 10_000.0);
         var base = RulesConfig.defaults();
-        var rules = new RulesConfig(base.schemaVersion(), base.mode(), base.minecraftVersion(), base.difficulty(),
+        var rules = new RulesConfig(base.minecraftVersion(), base.difficulty(),
                 base.generationRule(), values, base.startCountdownMillis(), base.successCelebrationMillis(), base.failureDisplayMillis());
         var engine = engine(rules);
         assertEquals(10 * SECOND, enter(engine, a, P).remainingNanos());
@@ -315,7 +315,7 @@ class EndPortalRevealTest {
         assertEquals(EndPortalReveal.Kind.PENDING, enter(engine, b, new EndPortalPlace(0, 0, 0)).kind(), "A known one still takes entrants");
     }
 
-    @Test void portalsSurviveARestartAndOlderSchemasKnowNone() {
+    @Test void portalsSurviveARestart() {
         var engine = engine(RulesConfig.defaults());
         enter(engine, a, P);
         seconds(60);
@@ -337,9 +337,7 @@ class EndPortalRevealTest {
         assertArrayEquals(bytes, RoundSnapshotCodec.encode(same));
 
         var empty = withPortals(saved, EndPortals.EMPTY);
-        byte[] v30 = RoundSnapshotCodecMigrationTest.asSchemaThirty(RoundSnapshotCodecMigrationTest.asSchemaThirtyOne(RoundSnapshotCodec.encode(empty)));
-        assertEquals(30, java.nio.ByteBuffer.wrap(v30).getInt(4));
-        assertEquals(empty, RoundSnapshotCodec.decode(v30));
+        assertEquals(empty, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(empty)));
     }
 
     @Test void corruptPortalsAreRefused() {
@@ -350,9 +348,9 @@ class EndPortalRevealTest {
                 players, false, false, null, new RoundCommons(Map.of(), 0, portals), false, List.of());
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        // The section before the heads' two empty counts: occupancy, no occupant, nobody awaited, a count, then one
-        // portal with one entrant.
-        int sectionAt = bytes.length - 8 - (1 + 8 + 4 + 4 + 4 + (4 * 3 + 1 + 8 + 4 + 16));
+        // The section before the heads nobody owns: occupancy, no occupant, nobody awaited, a count, then one portal
+        // with one entrant.
+        int sectionAt = bytes.length - RoundSnapshotCodecTest.headsTail(snapshot) - (1 + 8 + 4 + 4 + 4 + (4 * 3 + 1 + 8 + 4 + 16));
         int countAt = sectionAt + 1 + 8 + 4 + 4;
         assertEquals(1, java.nio.ByteBuffer.wrap(bytes).getInt(countAt));
         int entrantAt = countAt + 4 + 4 * 3 + 1 + 8 + 4;
@@ -416,7 +414,7 @@ class EndPortalRevealTest {
 
     private static Participant human(UUID id) {
         return new Participant(id, "p" + id.getLeastSignificantBits(), ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
     }
 
     private RoundEngine engine(RulesConfig rules) {

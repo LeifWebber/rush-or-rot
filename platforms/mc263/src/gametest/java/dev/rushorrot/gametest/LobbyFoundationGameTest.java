@@ -5,7 +5,6 @@ import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.properties.PropertyMap;
 import com.google.common.collect.ImmutableMultimap;
 import dev.rushorrot.core.lobby.LobbyContext;
-import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.lobby.LobbyInteractions;
 import dev.rushorrot.core.lobby.PlaqueLayout;
 import dev.rushorrot.lobby.BoothPlaque;
@@ -172,7 +171,6 @@ public final class LobbyFoundationGameTest {
             click(f.a.player, stand.getId());
             test.assertTrue(f.a.player.getMainHandItem().is(Items.DIAMOND_CHESTPLATE), "Unregistered entity cannot take equipment");
             stand.discard(); f.a.player.getInventory().clearContent();
-            test.assertValueEqual(f.session.snapshot().orElseThrow().rules().huntRule(), RulesConfig.HuntRule.PERSONAL_TARGET, "New rounds use new semantics");
         }
         void project() {
             targets.clear(); selections.clear();

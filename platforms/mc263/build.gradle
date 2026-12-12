@@ -42,6 +42,8 @@ dependencies {
 test {
     useJUnitPlatform()
     jvmArgs '--enable-native-access=ALL-UNNAMED'
+    // The competition runtime is on by default; unit tests run without a server and keep it off.
+    systemProperty 'ror.competition.enabled', 'false'
 }
 
 sourceSets {
@@ -133,7 +135,6 @@ loom {
             ideConfigGenerated false
             vmArg '--enable-native-access=ALL-UNNAMED'
             vmArg '-Dror.competition.enabled=true'
-            vmArg '-Dror.round.initialMode=normal'
             vmArg "-Dror.test.restart.phase=${restartPhase}"
             vmArg "-Dror.test.restart.operation=${restartOperation}"
             vmArg "-Dror.test.restart.directory=${restartDirectory}"
@@ -187,7 +188,6 @@ loom.runs.named('clientGameTest') {
 // scripts/gametest.py starts several side by side from writeGameTestLaunchSpec. A new suite is one row here.
 //   competition  runs on the production competition runtime (the switch then implies -ProrCompetition=true);
 //                the other suites refuse it
-//   mode         -Dror.round.initialMode of that runtime
 //   filter       the suite's tests; -ProrGameTestFilter narrows them
 //   storage      a fresh directory below .local/<storage>/ for every launch; without it, the baseline's
 //   flag: false  plain fixtures that the baseline runs too, so the switch is only a name for their filter; every
@@ -197,73 +197,71 @@ loom.runs.named('clientGameTest') {
 //                other suite and the baseline run without them
 def gameTestSuites = [
     // The production round lifecycle alone: other GameTests intentionally mutate the shared lobby.
-    tenRounds        : [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'ten-rounds'],
-    celebration      : [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'celebration-regression'],
-    // The record beat of issue #131 through three real celebrations, on a production lifecycle of its own.
-    celebrationRecord: [competition: true, mode: 'normal', filter: 'ten_round_game_test*', storage: 'celebration-record'],
+    tenRounds        : [competition: true, filter: 'ten_round_game_test*', storage: 'ten-rounds'],
+    celebration      : [competition: true, filter: 'ten_round_game_test*', storage: 'celebration-regression'],
     // The deliberately impossible disk reserve, away from every production-runtime regression.
     storageReserve   : [filter: 'storage_reserve_game_test*', storage: 'storage-reserve'],
     // Recovery mutates the formal runtime deliberately.
     recovery         : [competition: true, filter: 'recovery_game_test*', storage: 'recovery'],
     // The formal identity listener/SQLite/profile flow, separate from legacy lobby fixtures.
-    identityRuntime  : [competition: true, mode: 'hardcore', filter: 'identity_runtime_game_test*', storage: 'identity-runtime'],
+    identityRuntime  : [competition: true, filter: 'identity_runtime_game_test*', storage: 'identity-runtime'],
     // Fixtures whose bodies need the competition runtime (player profiles stay inert without it) but bring their own
-    // rounds. A filter holds one glob, so each class is a row of its own. Round lifecycle also turns the production
-    // next-round mode and expects that round untouched, so it never shares a JVM with a suite that starts one.
+    // rounds. A filter holds one glob, so each class is a row of its own. Round lifecycle expects the production initial
+    // round untouched (no participant, no race time), so it never shares a JVM with a suite that starts one.
     playerProfile    : [competition: true, filter: 'player_profile_game_test*', storage: 'player-profile'],
     identityRespawn  : [competition: true, filter: 'identity_respawn_game_test*', storage: 'identity-respawn'],
     roundLifecycle   : [competition: true, filter: 'round_lifecycle_game_test*', storage: 'round-lifecycle'],
     progress         : [competition: true, filter: 'progress_game_test*', storage: 'progress'],
     // Leaving mid-fight (docs/plan/战斗中断线.md): five native humans in a fresh hardcore round.
-    combatDeparture  : [competition: true, mode: 'hardcore', filter: 'combat_departure_game_test*', storage: 'combat-departure'],
+    combatDeparture  : [competition: true, filter: 'combat_departure_game_test*', storage: 'combat-departure'],
     // Formal lobby/sortie lifecycle.
-    lobbyRuntime     : [competition: true, mode: 'hardcore', filter: 'lobby_runtime_game_test*', storage: 'lobby-runtime'],
+    lobbyRuntime     : [competition: true, filter: 'lobby_runtime_game_test*', storage: 'lobby-runtime'],
     // Shared lobby movement over real packets and the production lifecycle.
-    lobbyMovement    : [competition: true, mode: 'normal', filter: 'lobby_movement_game_test*', storage: 'lobby-movement'],
+    lobbyMovement    : [competition: true, filter: 'lobby_movement_game_test*', storage: 'lobby-movement'],
     // Round-1 native protocol proof: cannot share a server with fixtures that replace production services.
-    lobbyFoundation  : [competition: true, mode: 'normal', filter: 'lobby_foundation_game_test*', storage: 'lobby-foundation'],
+    lobbyFoundation  : [competition: true, filter: 'lobby_foundation_game_test*', storage: 'lobby-foundation'],
     // Round-2 spatial human entry owns the production lobby.
-    humanEntry       : [competition: true, mode: 'normal', filter: 'human_entry_game_test*', storage: 'lobby-human-entry'],
+    humanEntry       : [competition: true, filter: 'human_entry_game_test*', storage: 'lobby-human-entry'],
     // Workshop drafts and builder bodies on the production lifecycle and protection binding.
-    workshop         : [competition: true, mode: 'normal', filter: 'workshop_game_test*', storage: 'lobby-workshop'],
-    participationExit: [competition: true, mode: 'normal', filter: 'participation_exit_game_test*', storage: 'participation-exit'],
-    adminSpectator   : [competition: true, mode: 'normal', filter: 'administrative_spectator_game_test*', storage: 'admin-spectator'],
-    personalHunt     : [competition: true, mode: 'hardcore', filter: 'personal_hunt_game_test*', storage: 'personal-hunt',
+    workshop         : [competition: true, filter: 'workshop_game_test*', storage: 'lobby-workshop'],
+    participationExit: [competition: true, filter: 'participation_exit_game_test*', storage: 'participation-exit'],
+    adminSpectator   : [competition: true, filter: 'administrative_spectator_game_test*', storage: 'admin-spectator'],
+    personalHunt     : [competition: true, filter: 'personal_hunt_game_test*', storage: 'personal-hunt',
                         faults: ['adapter', 'storage']],
     // Paid creeper booths and tickets (docs/plan/苦力怕付费解锁.md) on a real hardcore round.
-    creeperUnlock    : [competition: true, mode: 'hardcore', filter: 'creeper_unlock_game_test*', storage: 'creeper-unlock'],
+    creeperUnlock    : [competition: true, filter: 'creeper_unlock_game_test*', storage: 'creeper-unlock'],
     // Skeleton bow upgrades (docs/plan/骷髅专武.md) on a real hardcore sortie: the bow reads the live round's wallet and
     // tier, and acts only on the round's own worlds, so it needs the production runtime and a round of its own.
-    skeletonArms     : [competition: true, mode: 'hardcore', filter: 'skeleton_arms_game_test*', storage: 'skeleton-arms'],
+    skeletonArms     : [competition: true, filter: 'skeleton_arms_game_test*', storage: 'skeleton-arms'],
     // Round 4: the full player flow.
-    fullFlow         : [competition: true, mode: 'hardcore', filter: 'full_flow_game_test*', storage: 'lobby-full-flow',
+    fullFlow         : [competition: true, filter: 'full_flow_game_test*', storage: 'lobby-full-flow',
                         faults: ['none', 'revival']],
     // Round 5 owns the production camp, twenty native connections and sequential worlds.
-    stabilization    : [competition: true, mode: 'hardcore', filter: 'stabilization_game_test*', storage: 'lobby-stabilization'],
+    stabilization    : [competition: true, filter: 'stabilization_game_test*', storage: 'lobby-stabilization'],
     // Winners' camp honours (issue #130): gliding, rockets and their removal on every way out, through a hardcore round.
-    campHonour       : [competition: true, mode: 'hardcore', filter: 'camp_honour_game_test*', storage: 'camp-honour'],
+    campHonour       : [competition: true, filter: 'camp_honour_game_test*', storage: 'camp-honour'],
     // The honours on the players for camp viewers only (stars, outlines, sparks), beside operator teams, through a round.
     // Its own JVM: it runs a round of its own, which the campHonour fixture would share in one batch.
-    campHonourDisplay: [competition: true, mode: 'hardcore', filter: 'camp_honour_display_game_test*', storage: 'camp-honour-display'],
+    campHonourDisplay: [competition: true, filter: 'camp_honour_display_game_test*', storage: 'camp-honour-display'],
     // Camp seats and beds (issue #159) on the production camp, protection and round start.
-    campSeats        : [competition: true, mode: 'normal', filter: 'camp_seat_game_test*', storage: 'camp-seats'],
+    campSeats        : [competition: true, filter: 'camp_seat_game_test*', storage: 'camp-seats'],
     // Assembly seats (issue #160): a lobby whose assembly is seats alone, swapped in on the production camp, through a
     // hardcore round (a fallen player is the monster refused a seat). Its own JVM: it replaces the live plan.
-    assemblySeats    : [competition: true, mode: 'hardcore', filter: 'assembly_seat_game_test*', storage: 'assembly-seats'],
+    assemblySeats    : [competition: true, filter: 'assembly_seat_game_test*', storage: 'assembly-seats'],
     // Altar seats (issue #161): a bed and a cushion as the whole altar, swapped in on the production camp, through a
     // hardcore round in which a fallen player revives from the bed. Its own JVM: it replaces the live plan.
-    altarSeats       : [competition: true, mode: 'hardcore', filter: 'altar_seat_game_test*', storage: 'altar-seats'],
+    altarSeats       : [competition: true, filter: 'altar_seat_game_test*', storage: 'altar-seats'],
     // The way to each camp errand (docs/plan/营地去处引导.md): the assembly, the wall of quarries and the altar on the
     // production camp, through a hardcore round in which a fallen player holds a totem.
-    campErrands      : [competition: true, mode: 'hardcore', filter: 'camp_errand_game_test*', storage: 'camp-errands'],
+    campErrands      : [competition: true, filter: 'camp_errand_game_test*', storage: 'camp-errands'],
     // The champion's crown ceremony and career cards (issue #131) on the production camp, through a hardcore round.
-    campCeremony     : [competition: true, mode: 'hardcore', filter: 'camp_ceremony_game_test*', storage: 'camp-ceremony'],
+    campCeremony     : [competition: true, filter: 'camp_ceremony_game_test*', storage: 'camp-ceremony'],
     // Installing and rolling back lobby packs replaces the production lobby dimension.
-    lobbyAdmin       : [competition: true, mode: 'normal', filter: 'lobby_admin_game_test*', storage: 'lobby-admin'],
+    lobbyAdmin       : [competition: true, filter: 'lobby_admin_game_test*', storage: 'lobby-admin'],
     // The camp archive (issue #131) on a pack installed on the spot, then rolled back; it replaces the production lobby too.
-    lobbyArchive     : [competition: true, mode: 'normal', filter: 'lobby_archive_game_test*', storage: 'lobby-archive'],
+    lobbyArchive     : [competition: true, filter: 'lobby_archive_game_test*', storage: 'lobby-archive'],
     // The camp's credit stands (design 作者展位 3) on a pack installed on the spot, then rolled back; it replaces the production lobby too.
-    creditBooths     : [competition: true, mode: 'normal', filter: 'credit_booth_game_test*', storage: 'credit-booths'],
+    creditBooths     : [competition: true, filter: 'credit_booth_game_test*', storage: 'credit-booths'],
     // In-place revival by a held revival totem binds the combat runtime to the test world, so it never runs beside
     // other fixtures.
     totemSave        : [filter: 'totem_save_game_test*'],
@@ -280,12 +278,14 @@ def gameTestSuites = [
     replayCompat     : [filter: 'replay_compat_game_test*', mods: ['ServerReplay', 'fabric-language-kotlin']],
     // What the camp shows in packets only (honours, courtyard models, podium, archive, hunt display, player-list text) in
     // ServerReplay's snapshots: the production camp, a native viewer and the locked ServerReplay.
-    campReplay       : [competition: true, mode: 'hardcore', filter: 'camp_replay_game_test*', storage: 'camp-replay',
+    campReplay       : [competition: true, filter: 'camp_replay_game_test*', storage: 'camp-replay',
                         mods: ['ServerReplay', 'fabric-language-kotlin']],
 ]
 def baselineStorage = 'baseline-check'
 def gameTestFilterArg = '-Dfabric-api.gametest.filter=rush_or_rot_gametest:'
 def competitionVmArgs = ['-Dror.competition.enabled=true', '--enable-native-access=ALL-UNNAMED']
+// The baseline and every plain fixture run without the competition runtime, which is on unless switched off.
+def competitionOffVmArg = '-Dror.competition.enabled=false'
 def suiteSwitch = { String name -> "ror${name.capitalize()}".toString() }
 // A suite's own JVM arguments, apart from the competition runtime's and the test filter.
 def suiteVmArgs = { String name, String fault ->
@@ -297,7 +297,6 @@ def suiteVmArgs = { String name, String fault ->
             throw new GradleException("Unknown -P${suiteSwitch(name)}Fault scenario '${fault}'; expected one of ${suite.faults.join(', ')}")
         args << "-Dror.test.${name}Fault=${fault ?: suite.faults[0]}".toString()
     }
-    if (suite.mode) args << "-Dror.round.initialMode=${suite.mode}".toString()
     if (suite.mods) args << "-Dfabric.addMods=${suite.mods.collect { lockedModJar(it).absolutePath }.join(File.pathSeparator)}".toString()
     args
 }
@@ -310,14 +309,15 @@ def selectedSuite = requestedSuites.find()
 if (selectedSuite != null && competitionRequested && !gameTestSuites[selectedSuite].competition)
     throw new GradleException("-P${suiteSwitch(selectedSuite)} runs without -ProrCompetition=true")
 
-// Explicit opt-in for the server-only competition runtime; never enables a graphical test client.
+// The competition runtime is on by default in production, so every development and test launch states its own choice:
+// -ProrCompetition=true (or a suite that needs it) turns it on, anything else turns it off explicitly. Never enables a
+// graphical test client: the mod is server-only, so the client runs never load it and need no switch.
 ['server', 'debugServer', 'gameTest'].each { name ->
     loom.runs.named(name) {
         if (competitionRequested || (name == 'gameTest' && selectedSuite != null && gameTestSuites[selectedSuite].competition)) {
             competitionVmArgs.each { vmArg it }
-            if (providers.gradleProperty('rorInitialMode').isPresent()) {
-                vmArg "-Dror.round.initialMode=${providers.gradleProperty('rorInitialMode').get()}"
-            }
+        } else {
+            vmArg competitionOffVmArg
         }
     }
 }
@@ -388,7 +388,7 @@ tasks.register('writeGameTestLaunchSpec') {
     // has chosen a suite with mods, so the baseline and --list never need them (nor the network).
     doLast {
         if (selectedSuite != null || competitionRequested || lobbyPack != null
-                || ['rorGameTestFilter', 'rorInitialMode'].any { providers.gradleProperty(it).isPresent() })
+                || providers.gradleProperty('rorGameTestFilter').isPresent())
             throw new GradleException('writeGameTestLaunchSpec describes every suite itself; run it without suite switches')
         def launch = launchTask.get()
         def programArgs = new ArrayList(launch.args ?: [])

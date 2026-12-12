@@ -2,7 +2,6 @@ package dev.rushorrot.round;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.RoundEngine;
 import dev.rushorrot.core.round.Participant;
@@ -89,54 +88,6 @@ final class RoundSessionTest {
     }
 
     @Test
-    void nextModeAcknowledgementWaitsForSqliteAndDoesNotMutateCurrentRules() throws Exception {
-        var database = directory.resolve("mode.sqlite");
-        var callbacks = new LinkedBlockingQueue<Runnable>();
-        var answer = new AtomicReference<RoundSession.Reply>();
-        try (var session = TestSessions.open(database, () -> 0, callbacks::add)) {
-            pumpUntil(callbacks, () -> session.state() != RoundSession.State.OPENING);
-            assertEquals(GameMode.HARDCORE, session.nextRules().orElseThrow().mode());
-            session.updateNextMode(GameMode.NORMAL, "operator-test", answer::set);
-            assertNull(answer.get());
-            assertEquals(GameMode.HARDCORE, session.nextRules().orElseThrow().mode());
-            assertTrue(session.mutationPending());
-            pumpUntil(callbacks, () -> answer.get() != null);
-            assertTrue(answer.get().success(), answer.get().message());
-            assertEquals(GameMode.NORMAL, session.nextRules().orElseThrow().mode());
-            assertEquals(GameMode.HARDCORE, session.snapshot().orElseThrow().rules().mode());
-        }
-        try (var store = new SqliteRoundStore(database, "test")) {
-            var savedRules = RulesConfig.decode(new String(store.loadPendingRules().orElseThrow(), StandardCharsets.UTF_8));
-            assertEquals(GameMode.NORMAL, savedRules.mode());
-            assertEquals(GameMode.HARDCORE, RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).rules().mode());
-        }
-    }
-
-    @Test
-    void writeLockFailureDoesNotPublishSuccessfulModeOrChangePendingConfig() throws Exception {
-        var database = directory.resolve("locked.sqlite");
-        var callbacks = new LinkedBlockingQueue<Runnable>();
-        var answer = new AtomicReference<RoundSession.Reply>();
-        try (var session = TestSessions.open(database, () -> 0, callbacks::add)) {
-            pumpUntil(callbacks, () -> session.state() != RoundSession.State.OPENING);
-            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
-                 var statement = connection.createStatement()) {
-                statement.execute("BEGIN IMMEDIATE");
-                session.updateNextMode(GameMode.NORMAL, "operator-test", answer::set);
-                pumpUntil(callbacks, () -> answer.get() != null);
-                assertFalse(answer.get().success());
-                assertEquals(RoundSession.State.FAILED, session.state());
-                assertEquals(GameMode.HARDCORE, session.nextRules().orElseThrow().mode());
-                statement.execute("ROLLBACK");
-            }
-        }
-        try (var store = new SqliteRoundStore(database, "test")) {
-            assertEquals(GameMode.HARDCORE,
-                    RulesConfig.decode(new String(store.loadPendingRules().orElseThrow(), StandardCharsets.UTF_8)).mode());
-        }
-    }
-
-    @Test
     void dirtySnapshotRestoresRecoveryAndKeepsRawSnapshotWithoutWorldProgression() throws Exception {
         var database = directory.resolve("dirty.sqlite");
         var original = RoundEngine.create(UUID.randomUUID(), 7, 123, RulesConfig.defaults(), () -> 0).committed();
@@ -212,26 +163,6 @@ final class RoundSessionTest {
     }
 
     @Test
-    void normalStopDrainsPendingConfigWithoutWaitingForItsReplyCallback() throws Exception {
-        var database = directory.resolve("pending-mode-stop.sqlite");
-        var callbacks = new LinkedBlockingQueue<Runnable>();
-        var answer = new AtomicReference<RoundSession.Reply>();
-        var session = TestSessions.open(database, () -> 0, callbacks::add);
-        pumpUntil(callbacks, () -> session.state() != RoundSession.State.OPENING);
-        session.updateNextMode(GameMode.NORMAL, "operator-test", answer::set);
-        assertTrue(session.mutationPending());
-        session.close();
-        for (var callback : callbacks) callback.run();
-        assertNull(answer.get(), "closed session must not send a delayed success reply");
-        assertEquals(RoundSession.State.CLOSED, session.state());
-        try (var store = new SqliteRoundStore(database, "test")) {
-            assertEquals(GameMode.NORMAL,
-                    RulesConfig.decode(new String(store.loadPendingRules().orElseThrow(), StandardCharsets.UTF_8)).mode());
-            assertTrue(RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).cleanShutdown());
-        }
-    }
-
-    @Test
     void openFailureCannotExposeAUsableRound() throws Exception {
         var parentFile = directory.resolve("regular-file");
         Files.writeString(parentFile, "do not replace");
@@ -241,29 +172,25 @@ final class RoundSessionTest {
             assertEquals(RoundSession.State.FAILED, session.state());
             assertTrue(session.snapshot().isEmpty());
             var answer = new AtomicReference<RoundSession.Reply>();
-            session.updateNextMode(GameMode.NORMAL, "operator-test", answer::set);
+            session.adminAbort("operator-test", "打开失败后不能管理", answer::set);
             assertFalse(answer.get().success());
         }
         assertEquals("do not replace", Files.readString(parentFile));
     }
 
     @Test
-    void verifiedAdaptersUnlockDurableAssemblyAndCountdownThenNormalDeathPausesAtCapturedEvent() throws Exception {
+    void verifiedAdaptersUnlockDurableAssemblyAndCountdownThenDeathCommitsAtCapturedEvent() throws Exception {
         Path database = directory.resolve("playable.sqlite");
-        try (var store = new SqliteRoundStore(database, "test")) {
-            store.savePendingRules(RulesConfig.defaults().withMode(GameMode.NORMAL).encode().getBytes(StandardCharsets.UTF_8),
-                    UUID.randomUUID(), "test-bootstrap");
-        }
         var callbacks = new LinkedBlockingQueue<Runnable>();
         var clock = new AtomicLong(0);
         var answer = new AtomicReference<RoundSession.Reply>();
-        UUID player = UUID.randomUUID();
+        UUID player = UUID.randomUUID(), survivor = UUID.randomUUID();
         try (var session = TestSessions.open(database, clock::get, callbacks::add)) {
             session.onCommitted((before, after) -> {
                 var participant = after.participants().get(player);
                 var previous = before.participants().get(player);
                 if (participant != null && participant.role() == ParticipantRole.HUMAN_ACTIVE && !participant.online()
-                        && (previous == null || previous.role() == ParticipantRole.LOBBY || previous.role() == ParticipantRole.HUMAN_RESPAWNING)) {
+                        && (previous == null || previous.role() == ParticipantRole.LOBBY)) {
                     session.onOnline(player, "Human", true); // The verified adapter's actual play-unlock boundary.
                 }
             });
@@ -283,22 +210,22 @@ final class RoundSessionTest {
             pumpUntil(callbacks, () -> !session.mutationPending());
             assertEquals(RoundPhase.RUNNING, session.snapshot().orElseThrow().phase());
             assertEquals(0, session.view().orElseThrow().challengeNanos(), "Pre-admission SQLite delay is excluded");
+            admitSurvivor(session, callbacks, survivor); // A second human keeps the race going after the death.
             clock.addAndGet(TimeUnit.SECONDS.toNanos(7));
             session.tick(); // Keep a durable checkpoint pending while the death arrives.
             clock.addAndGet(TimeUnit.SECONDS.toNanos(2));
             session.captureDeath(session.snapshot().orElseThrow().roundId(), player, 1, 0, null, Optional.empty(), false);
             clock.addAndGet(TimeUnit.SECONDS.toNanos(100)); // Delayed IO callback must not extend the death time.
-            pumpUntil(callbacks, () -> session.snapshot().orElseThrow().participants().get(player).role() == ParticipantRole.HUMAN_RESPAWNING);
+            pumpUntil(callbacks, () -> session.snapshot().orElseThrow().participants().get(player).role() == ParticipantRole.MONSTER_LOBBY);
             assertEquals(TimeUnit.SECONDS.toNanos(9), session.snapshot().orElseThrow().challengeNanos());
-            assertEquals(TimeUnit.SECONDS.toNanos(9), session.view().orElseThrow().challengeNanos());
-            session.normalRespawn(player, 1);
+            assertEquals(TimeUnit.SECONDS.toNanos(109), session.view().orElseThrow().challengeNanos(), "The survivor keeps the race running");
             pumpUntil(callbacks, () -> !session.mutationPending());
             clock.addAndGet(TimeUnit.SECONDS.toNanos(3));
-            session.onOnline(player, "Human", false);
+            session.onOnline(survivor, "Survivor", false);
             pumpUntil(callbacks, () -> !session.mutationPending());
-            assertEquals(TimeUnit.SECONDS.toNanos(12), session.view().orElseThrow().challengeNanos());
-            assertEquals(2, session.snapshot().orElseThrow().participants().get(player).lifeSequence());
-            assertEquals(RoundPhase.RESCUE, session.snapshot().orElseThrow().phase(), "The only human leaving starts a rescue");
+            assertEquals(TimeUnit.SECONDS.toNanos(112), session.view().orElseThrow().challengeNanos());
+            assertEquals(1, session.snapshot().orElseThrow().participants().get(player).lifeSequence());
+            assertEquals(RoundPhase.RESCUE, session.snapshot().orElseThrow().phase(), "The only human left leaving starts a rescue");
             clock.addAndGet(TimeUnit.SECONDS.toNanos(20));
         }
         clock.addAndGet(TimeUnit.DAYS.toNanos(3));
@@ -309,9 +236,9 @@ final class RoundSessionTest {
             // Nobody could reconnect during the downtime: the wait starts again once somebody is back.
             assertEquals(RoundPhase.RUNNING, session.snapshot().orElseThrow().phase());
             assertEquals(PauseReason.NO_ONLINE_HUMANS, session.snapshot().orElseThrow().pauseReason());
-            assertEquals(TimeUnit.SECONDS.toNanos(12), session.view().orElseThrow().challengeNanos());
+            assertEquals(TimeUnit.SECONDS.toNanos(112), session.view().orElseThrow().challengeNanos());
             assertFalse(session.snapshot().orElseThrow().timingUncertain());
-            session.onOnline(player, "Human", true);
+            session.onOnline(survivor, "Survivor", true);
             pumpUntil(callbacks, () -> !session.mutationPending());
             assertEquals(PauseReason.NONE, session.snapshot().orElseThrow().pauseReason());
         }
@@ -367,7 +294,7 @@ final class RoundSessionTest {
     @Test
     void lateOriginalNeedsItsOwnStandingProofAfterFirstOriginalAlreadyResumed() throws Exception {
         var db = directory.resolve("late-original.sqlite"); UUID a = UUID.randomUUID(), b = UUID.randomUUID(), round = UUID.randomUUID();
-        var rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
+        var rules = RulesConfig.defaults();
         var participants = Map.of(a, new Participant(a, "A", ParticipantRole.LOBBY, true, true, 0, -1, 0, false),
                 b, new Participant(b, "B", ParticipantRole.LOBBY, true, true, 0, -1, 0, false));
         var saved = new RoundSnapshot(round, 1, 8, 0, rules, RoundPhase.COUNTDOWN, PauseReason.SERVER_STOPPED,
@@ -543,14 +470,13 @@ final class RoundSessionTest {
     }
 
     private static RoundSnapshot seedCleanCountdown(Path database, UUID ready, UUID unready) throws Exception {
-        var rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
+        var rules = RulesConfig.defaults();
         var snapshot = new RoundSnapshot(UUID.randomUUID(), 1, 123, 0, rules, RoundPhase.COUNTDOWN,
                 PauseReason.SERVER_STOPPED, 0, TimeUnit.SECONDS.toNanos(17),
                 Map.of(ready, new Participant(ready, "Ready", ParticipantRole.LOBBY, true, true, 0, -1, 0, false),
                         unready, new Participant(unready, "Unready", ParticipantRole.LOBBY, true, false, 0, -1, 0, false)),
                 true, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {
-            store.savePendingRules(rules.encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "countdown-fixture");
             assertEquals(dev.rushorrot.persistence.CommitResult.APPLIED, store.commit(new SnapshotWrite(snapshot.roundId(), -1, 0,
                     RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL")));
         }
@@ -561,13 +487,12 @@ final class RoundSessionTest {
     void stopCapturesTimeBeforeDrainingBlockedSqliteWrites() throws Exception {
         Path database = directory.resolve("stop-boundary.sqlite");
         UUID player = UUID.randomUUID();
-        var rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
+        var rules = RulesConfig.defaults();
         var original = new RoundSnapshot(UUID.randomUUID(), 1, 123, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 0, 0,
                 Map.of(player, new Participant(player, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)),
                 true, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {
-            store.savePendingRules(rules.encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             store.commit(new SnapshotWrite(original.roundId(), -1, 0, RoundSnapshotCodec.encode(original), UUID.randomUUID(), "INITIAL"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
@@ -587,7 +512,8 @@ final class RoundSessionTest {
         clock.addAndGet(TimeUnit.SECONDS.toNanos(5));
         try (var lock = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = lock.createStatement()) {
             sql.execute("BEGIN IMMEDIATE");
-            session.updateNextMode(GameMode.HARDCORE, "test-operator", reply -> {});
+            // Any durable write queued behind the lock: the stop must capture its time before draining it.
+            session.recordEvidence(combat(original.roundId(), UUID.randomUUID()));
             var release = java.util.concurrent.CompletableFuture.runAsync(() -> {
                 try {
                     assertTrue(stopCaptured.await(5, TimeUnit.SECONDS));
@@ -615,15 +541,23 @@ final class RoundSessionTest {
         pumpUntil(callbacks, () -> session.state() == RoundSession.State.OPEN);
         UUID collision;
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = raw.createStatement();
-             var rows = sql.executeQuery("SELECT event_id FROM store_events WHERE scope_type='ROUND' ORDER BY sequence LIMIT 1")) {
+             var rows = sql.executeQuery("SELECT event_id FROM store_events ORDER BY sequence LIMIT 1")) {
             assertTrue(rows.next()); collision = UUID.fromString(rows.getString(1));
         }
-        session.recordEvidence(new dev.rushorrot.persistence.EvidenceWrite(session.snapshot().orElseThrow().roundId(), collision, "COMBAT", new byte[]{1}));
+        session.recordEvidence(combat(session.snapshot().orElseThrow().roundId(), collision));
         assertThrows(IllegalStateException.class, session::close);
         try (var store = new SqliteRoundStore(database, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertFalse(saved.cleanShutdown(), "Missing causal evidence must keep crash recovery mandatory");
         }
+    }
+
+    /** Decodable COMBAT evidence named {@code event}: a pending-attribution hit, since the store refuses evidence it cannot decode. */
+    private static dev.rushorrot.persistence.EvidenceWrite combat(UUID round, UUID event) {
+        var hit = new dev.rushorrot.core.combat.CombatEvent(round, event, UUID.randomUUID(), 1, UUID.randomUUID(), Optional.empty(),
+                dev.rushorrot.core.combat.CombatEvent.Attribution.PENDING_VERIFICATION, "minecraft:generic",
+                Optional.empty(), Optional.empty(), 1, false, 0);
+        return new dev.rushorrot.persistence.EvidenceWrite(round, event, "COMBAT", dev.rushorrot.core.combat.CombatEventCodec.encode(hit));
     }
 
     @Test
@@ -675,7 +609,10 @@ final class RoundSessionTest {
     }
 
     private static void admitSurvivor(RoundSession session, LinkedBlockingQueue<Runnable> callbacks) throws Exception {
-        UUID survivor = UUID.randomUUID();
+        admitSurvivor(session, callbacks, UUID.randomUUID());
+    }
+
+    private static void admitSurvivor(RoundSession session, LinkedBlockingQueue<Runnable> callbacks, UUID survivor) throws Exception {
         var reply = new AtomicReference<RoundSession.Reply>();
         session.onOnline(survivor, "Survivor", true);
         TestSessions.join(session, survivor, "Survivor", reply::set);

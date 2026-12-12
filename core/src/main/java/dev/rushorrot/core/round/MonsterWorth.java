@@ -1,6 +1,5 @@
 package dev.rushorrot.core.round;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 
 /**
@@ -23,16 +22,6 @@ public final class MonsterWorth {
 
     private MonsterWorth() {}
 
-    /** Rounds saved before worth existed keep playing without it. */
-    public static boolean enabled(RulesConfig rules) {
-        return rules.mode() == GameMode.HARDCORE && rules.combatValues().containsKey(BASE_LEVEL);
-    }
-
-    /** Rounds saved before kill spoils count no investment and drop no iron. */
-    public static boolean spoilsEnabled(RulesConfig rules) {
-        return enabled(rules) && rules.combatValues().containsKey(COINS_PER_LEVEL);
-    }
-
     /**
      * Base level, plus levels for each bounty-weighted damage point of this sortie, plus a level per
      * {@link #COINS_PER_LEVEL} coins it carries, in milli-levels, capped.
@@ -40,10 +29,10 @@ public final class MonsterWorth {
     public static int milliLevels(RulesConfig rules, MonsterWallet wallet) {
         long weightedMilli = 0;
         for (var credit : wallet.sortieDamage().values()) weightedMilli = Math.addExact(weightedMilli, credit.weightedMilli());
-        long milli = Math.addExact(amount(rules, BASE_LEVEL) * 1000L, Math.multiplyExact(weightedMilli, amount(rules, LEVELS_PER_DAMAGE)));
+        long milli = Math.addExact(rules.intValue(BASE_LEVEL) * 1000L, Math.multiplyExact(weightedMilli, rules.intValue(LEVELS_PER_DAMAGE)));
         // Investment is in milli-coins, so dividing by coins per level leaves milli-levels.
-        if (spoilsEnabled(rules)) milli = Math.addExact(milli, wallet.sortieInvestment() / amount(rules, COINS_PER_LEVEL));
-        return (int) Math.min(milli, amount(rules, MAX_LEVEL) * 1000L);
+        milli = Math.addExact(milli, wallet.sortieInvestment() / rules.intValue(COINS_PER_LEVEL));
+        return (int) Math.min(milli, rules.intValue(MAX_LEVEL) * 1000L);
     }
 
     /** The whole level shown on the experience bar. */
@@ -51,10 +40,4 @@ public final class MonsterWorth {
 
     /** The bar fill toward the next level. */
     public static float progress(int milliLevels) { return milliLevels % 1000 / 1000f; }
-
-    static int amount(RulesConfig rules, String key) {
-        Double value = rules.combatValues().get(key);
-        if (value == null) throw new IllegalStateException("本轮规则缺少身价参数：" + key);
-        return (int) Math.min(Integer.MAX_VALUE, Math.round(value));
-    }
 }

@@ -3,7 +3,6 @@ package dev.rushorrot.core.round;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.rushorrot.core.api.MonotonicClock;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -22,7 +21,7 @@ class RoundEngineTest {
         void millis(long value) { now += value * 1_000_000; }
     }
     private final Clock clock = new Clock();
-    private RoundEngine create() { return RoundEngine.create(UUID.randomUUID(), 1, 123, RulesConfig.defaults().withMode(GameMode.NORMAL), clock); }
+    private RoundEngine create() { return RoundEngine.create(UUID.randomUUID(), 1, 123, RulesConfig.defaults(), clock); }
     private static void apply(RoundEngine engine, RoundTransition event) { assertTrue(engine.accept(event)); }
     private RoundEngine waiting() {
         RoundEngine engine = create();
@@ -146,22 +145,6 @@ class RoundEngineTest {
         clock.millis(9_000); engine.resumeAfterCheckpoint(); clock.millis(2_000);
         assertEquals(7_000, engine.view().challengeMillis());
         assertEquals(7_000_000_000L, engine.view().participants().get(A).humanNanos());
-    }
-
-    @Test void deathScreenPausesOnlyDeadHumansWithoutEndingTheRound() {
-        RoundEngine engine = running();
-        clock.millis(2_000);
-        apply(engine, firstLifeDeath(engine));
-        clock.millis(30_000);
-        assertEquals(RoundPhase.RUNNING, engine.view().phase());
-        assertEquals(2_000, engine.view().challengeMillis());
-        assertThrows(IllegalStateException.class, () -> TestJoins.admit(engine, A, "Alice"));
-        apply(engine, engine.proposeAdmissionRespawn(UUID.randomUUID(), A, 1));
-        apply(engine, engine.proposeOnline(UUID.randomUUID(), A, "Alice", true));
-        assertThrows(IllegalStateException.class, () -> firstLifeDeath(engine));
-        clock.millis(3_000);
-        assertEquals(5_000, engine.view().challengeMillis());
-        assertEquals(2, engine.view().participants().get(A).lifeSequence());
     }
 
     @Test void oneDeadHumanDoesNotPauseOtherLiveHumans() {
@@ -300,45 +283,12 @@ class RoundEngineTest {
         assertEquals(engine.view().rules().failureDisplayMillis(), engine.view().remainingPhaseMillis());
     }
 
-    @Test void legacyFailedCelebrationRestoresAsFailureDisplayWithoutResettingItsTimer() {
-        var failed = new RoundResult(RoundResult.Kind.FAILED, null, "ALL_HUMANS_DEAD");
-        var stored = new RoundSnapshot(UUID.randomUUID(), 1, 123, 7, RulesConfig.defaults(),
-                RoundPhase.CELEBRATING, PauseReason.SERVER_STOPPED, 12_345_000_000L, 17_000_000_000L,
-                Map.of(), true, false, failed);
-        var engine = RoundEngine.restore(stored, clock);
-        clock.millis(100_000); // Time spent offline does not consume the saved display remainder.
-        apply(engine, TestTicks.tick(engine));
-        assertEquals(RoundPhase.SETTLING, engine.view().phase());
-        assertEquals(17_000, engine.view().remainingPhaseMillis());
-        clock.millis(16_999);
-        apply(engine, TestTicks.tick(engine));
-        assertEquals(RoundPhase.SETTLING, engine.view().phase());
-        assertEquals(1, engine.view().remainingPhaseMillis());
-        clock.millis(1);
-        apply(engine, TestTicks.tick(engine));
-        assertEquals(RoundPhase.ROTATING, engine.view().phase());
-        assertEquals(12_345, engine.view().challengeMillis());
-        assertEquals(failed, engine.view().result());
-    }
-
-    @Test void oldPendingTenMinuteRulesAreCappedWithoutChangingTheirFingerprint() {
-        var defaults = RulesConfig.defaults();
-        var legacy = RulesConfig.decode(defaults.encode().replace("successCelebrationMillis=" + defaults.successCelebrationMillis(), "successCelebrationMillis=600000"));
-        RoundEngine engine = RoundEngine.create(UUID.randomUUID(), 1, 1, legacy, clock);
-        apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
-        apply(engine, TestJoins.ready(engine, A, "Alice"));
-        clock.millis(30_000);
-        apply(engine, TestTicks.tick(engine));
-        TestJoins.landAll(engine, t -> apply(engine, t));
-        apply(engine, engine.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.COMPLETED, A, "verified hook")));
-        assertEquals(180_000, engine.view().remainingPhaseMillis());
-        assertEquals(legacy.fingerprint(), engine.view().rules().fingerprint());
-        clock.millis(179_999);
-        apply(engine, TestTicks.tick(engine));
-        assertEquals(RoundPhase.CELEBRATING, engine.view().phase());
-        clock.millis(1);
-        apply(engine, TestTicks.tick(engine));
-        assertEquals(RoundPhase.ROTATING, engine.view().phase());
+    @Test void onlyACompletedRoundCanBeCelebrating() {
+        for (var kind : java.util.List.of(RoundResult.Kind.FAILED, RoundResult.Kind.ABORTED)) {
+            assertThrows(IllegalArgumentException.class, () -> new RoundSnapshot(UUID.randomUUID(), 1, 123, 7,
+                    RulesConfig.defaults(), RoundPhase.CELEBRATING, PauseReason.SERVER_STOPPED, 12_345_000_000L,
+                    17_000_000_000L, Map.of(), true, false, new RoundResult(kind, null, "ALL_HUMANS_DEAD")), kind.name());
+        }
     }
 
     @Test void codecIsDeterministicRejectsTruncationAndDoesNotAliasMutablePlayerMap() {

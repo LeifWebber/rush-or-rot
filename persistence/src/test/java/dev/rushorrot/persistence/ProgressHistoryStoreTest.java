@@ -41,16 +41,17 @@ class ProgressHistoryStoreTest {
         }
     }
 
-    @Test void admissionNameAndTimeAreFrozenAndNormalDeathRespawnAreCountedOnce() throws Exception {
+    @Test void admissionNameAndTimeAreFrozenAndDeathAndRevivalAreCountedOnce() throws Exception {
         try (var store = new SqliteRoundStore(database(), "test")) {
-            UUID round = UUID.randomUUID(); create(store, round, 1, RulesConfig.defaults().withMode(GameMode.NORMAL), false);
+            UUID round = UUID.randomUUID(); create(store, round, 1, RulesConfig.defaults(), false);
             var before = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
-            var deadPlayer = new Participant(player,"Renamed",ParticipantRole.HUMAN_RESPAWNING,true,false,300,0,1,false);
+            // The human dies into a camp monster, then the altar revives it as a new human life.
+            var deadPlayer = new Participant(player,"Renamed",ParticipantRole.MONSTER_LOBBY,true,false,300,0,1,false);
             var dead = snapshot(before,1,RoundPhase.RUNNING,Map.of(player,deadPlayer),null,false,300);
             var write = new SnapshotWrite(round,0,1,RoundSnapshotCodec.encode(dead),UUID.randomUUID(),"DEATH_BATCH");
             assertEquals(CommitResult.APPLIED,store.commit(write)); assertEquals(CommitResult.DUPLICATE,store.commit(write));
             var respawned = new Participant(player,"RenamedAgain",ParticipantRole.HUMAN_ACTIVE,true,false,300,0,2,false);
-            store.commit(new SnapshotWrite(round,1,2,RoundSnapshotCodec.encode(snapshot(dead,2,RoundPhase.RUNNING,Map.of(player,respawned),null,false,300)),UUID.randomUUID(),"NORMAL_RESPAWN"));
+            store.commit(new SnapshotWrite(round,1,2,RoundSnapshotCodec.encode(snapshot(dead,2,RoundPhase.RUNNING,Map.of(player,respawned),null,false,300)),UUID.randomUUID(),"REVIVAL"));
             var record = store.participantRecord(round,player).orElseThrow();
             assertEquals("Alice",record.playerName()); assertEquals(0,record.joinedAtChallengeNanos());
             assertEquals(1,record.deathCount()); assertEquals(1,record.revivalCount()); assertEquals(300,record.humanNanos());
@@ -63,8 +64,8 @@ class ProgressHistoryStoreTest {
             var first = progress(round,event,Set.of(),setA,false,100);
             assertEquals(CommitResult.APPLIED,store.recordProgress(first));
             assertThrows(EventCollisionException.class,()->store.recordProgress(progress(round,event,Set.of(),setB,false,100)));
-            assertThrows(EventCollisionException.class,()->store.recordEvidence(new EvidenceWrite(round,event,"COMBAT",new byte[]{1})));
-            assertThrows(EventCollisionException.class,()->store.commit(new SnapshotWrite(round,0,1,new byte[]{1},event,"CHECKPOINT")));
+            assertThrows(EventCollisionException.class,()->store.recordEvidence(new EvidenceWrite(round,event,"COMBAT",TestPayloads.combat(round,event,1))));
+            assertThrows(EventCollisionException.class,()->store.commit(new SnapshotWrite(round,0,1,TestPayloads.snapshot(round,1,1),event,"CHECKPOINT")));
             assertEquals(0,store.load(round).orElseThrow().version()); assertEquals(0,store.participantRecord(round,player).orElseThrow().advancementCount());
         }
     }
@@ -86,22 +87,22 @@ class ProgressHistoryStoreTest {
             create(store,a,1,rules,false); finish(store,a,10_000_001,true);
             create(store,b,2,rules,false); finish(store,b,10_999_999,true);
             create(store,c,3,rules,false); finish(store,c,11_000_000,true);
-            var changed=new RulesConfig(rules.schemaVersion(),rules.mode(),rules.minecraftVersion(),rules.difficulty(),rules.generationRule(),rules.combatValues(),rules.startCountdownMillis()+1_000,rules.successCelebrationMillis(),rules.failureDisplayMillis());
+            var changed=rules.withDifficulty(dev.rushorrot.core.config.Difficulty.NORMAL);
             create(store,other,4,changed,false);finish(store,other,1_000_000,true);
-            // One player, four clears under two rule sets: one entry, the fastest, whatever its rules.
+            // One player, four clears at two difficulties: one entry, the fastest, whatever its difficulty.
             var board=store.leaderboard(10,0);
             assertEquals(List.of(other),board.stream().map(e->e.round().roundId()).toList());
             assertEquals(1,board.getFirst().rank()); assertEquals(1,store.leaderboardSize());
         }
     }
 
-    @Test void uncertainUnknownFailedAbortedAndLegacyCompletionRemainHistoryButNeverMixIntoBoard() throws Exception {
+    @Test void uncertainUnknownFailedAbortedAndUnprovenCompletionRemainHistoryButNeverMixIntoBoard() throws Exception {
         try(var store=new SqliteRoundStore(database(), "test")) {
             var rules=RulesConfig.defaults(); UUID uncertain=UUID.randomUUID(),unknown=UUID.randomUUID();
             create(store,uncertain,1,rules,true);finish(store,uncertain,1_000_000,true);
             create(store,unknown,2,rules,false);finish(store,unknown,1_000_000,false);
             long sequence=3;
-            for(var result:List.of(new RoundResult(RoundResult.Kind.FAILED,null,"failure"),new RoundResult(RoundResult.Kind.ABORTED,null,"admin reason"),new RoundResult(RoundResult.Kind.COMPLETED,player,"legacy without evidence"))) {
+            for(var result:List.of(new RoundResult(RoundResult.Kind.FAILED,null,"failure"),new RoundResult(RoundResult.Kind.ABORTED,null,"admin reason"),new RoundResult(RoundResult.Kind.COMPLETED,player,"completed without evidence"))) {
                 UUID round=UUID.randomUUID();create(store,round,sequence++,rules,false);
                 var before=RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
                 var after=snapshot(before,1,RoundPhase.SETTLING,before.participants(),result,false,1_000_000);
@@ -167,23 +168,6 @@ class ProgressHistoryStoreTest {
         }
     }
 
-    @Test void schemaThreeBackfillsExistingSnapshotsAndFailureRollsBackSchemaFourDdl() throws Exception {
-        Path db=database();UUID round=UUID.randomUUID();
-        try(var store=new SqliteRoundStore(db, "test")) {create(store,round,1,RulesConfig.defaults(),false);finish(store,round,1_000_000,true);}
-        try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
-            for(String table:List.of("book_deliveries","round_finishers","history_revisions","history_originals","round_advancements","advancement_sets","progress_events","participant_records","history_rounds"))sql.execute("DROP TABLE IF EXISTS "+table);
-            sql.execute("PRAGMA user_version=3");
-        }
-        try(var store=new SqliteRoundStore(db, "test")) {assertEquals(1,store.history(10,0).size());assertEquals(1,store.leaderboard(10,0).size());}
-        try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
-            for(String table:List.of("book_deliveries","round_finishers","history_revisions","history_originals","round_advancements","advancement_sets","progress_events","participant_records","history_rounds"))sql.execute("DROP TABLE IF EXISTS "+table);
-            sql.execute("CREATE TABLE history_rounds(bad TEXT)");sql.execute("PRAGMA user_version=3");
-        }
-        assertThrows(SQLException.class,()->new SqliteRoundStore(db, "test"));
-        try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement();var rows=sql.executeQuery("PRAGMA user_version")) {rows.next();assertEquals(3,rows.getInt(1));}
-        try(var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement();var rows=sql.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE name='participant_records'")) {rows.next();assertEquals(0,rows.getInt(1));}
-    }
-
     @Test void explicitDriverConnectWorksWhenNoDriverIsRegisteredWithDriverManager() throws Exception {
         // This mirrors a Knot bootstrap with JDBC initialized before its service loader sees mod classes.
         new org.sqlite.JDBC();
@@ -220,7 +204,7 @@ class ProgressHistoryStoreTest {
         }
     }
 
-    @Test void currentRoundRulesSeedAndSequenceCannotChangeInLiveOrLegacyFailedAbortedResults() throws Exception {
+    @Test void currentRoundRulesSeedAndSequenceCannotChangeInLiveOrFailedAbortedResults() throws Exception {
         try (var store=new SqliteRoundStore(database(), "test")) {
             long sequence=1;
             for (RoundResult result : Arrays.asList(null,new RoundResult(RoundResult.Kind.FAILED,null,"failed"),
@@ -236,7 +220,7 @@ class ProgressHistoryStoreTest {
                 for (int changedField=0;changedField<3;changedField++) {
                     var changed=new RoundSnapshot(round,changedField==0?base.sequence()+100:base.sequence(),
                             changedField==1?base.seed()+1:base.seed(),base.version()+1,
-                            changedField==2?base.rules().withMode(GameMode.NORMAL):base.rules(),base.phase(),base.pauseReason(),
+                            changedField==2?base.rules().withDifficulty(dev.rushorrot.core.config.Difficulty.NORMAL):base.rules(),base.phase(),base.pauseReason(),
                             base.challengeNanos(),base.remainingPhaseNanos(),base.participants(),false,false,base.result());
                     assertThrows(IllegalArgumentException.class,()->store.commit(new SnapshotWrite(round,base.version(),base.version()+1,
                             RoundSnapshotCodec.encode(changed),UUID.randomUUID(),"CHECKPOINT")));

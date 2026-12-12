@@ -14,112 +14,82 @@ final class SqliteRecordIndex {
     private final String modVersion;
     SqliteRecordIndex(Connection connection, String modVersion) { this.connection = connection; this.modVersion = modVersion; }
 
-    /** Schema 4's record tables, exactly as that version created them; {@link #migrateHonours} reshapes them for 6. */
-    void migrateRecordTables() throws SQLException {
+    /**
+     * The settled-round index and its records: history, participants, progress, the report ledger, finisher looks, crown
+     * ceremonies and seasons. Created once with the schema, inside the caller's transaction.
+     */
+    void createTables() throws SQLException {
         try (var sql = connection.createStatement()) {
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS history_rounds (
+                CREATE TABLE history_rounds (
                   round_id TEXT PRIMARY KEY REFERENCES round_snapshots(round_id),
-                  round_sequence INTEGER NOT NULL UNIQUE, rules_fingerprint TEXT NOT NULL,
+                  round_sequence INTEGER NOT NULL UNIQUE,
                   challenge_millis INTEGER NOT NULL, eligible INTEGER NOT NULL CHECK(eligible IN (0,1)),
                   trusted_winner INTEGER NOT NULL CHECK(trusted_winner IN (0,1)),
                   edition INTEGER NOT NULL DEFAULT 1 CHECK(edition BETWEEN 1 AND 1001),
-                  payload BLOB NOT NULL, payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32))
+                  payload BLOB NOT NULL, payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32),
+                  winner_id TEXT, rush_or_rot_version TEXT NOT NULL,
+                  voided INTEGER NOT NULL DEFAULT 0 CHECK(voided IN (0,1)),
+                  corrected INTEGER NOT NULL DEFAULT 0 CHECK(corrected IN (0,1)))
                 """);
-            // Like every step, safe to repeat over its own later shape: schema 6 dropped the fingerprint.
-            if (columns("history_rounds").contains("rules_fingerprint")) {
-                sql.execute("CREATE INDEX IF NOT EXISTS history_leaderboard ON history_rounds(rules_fingerprint,eligible,challenge_millis,round_sequence)");
-            }
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS participant_records (
+                CREATE TABLE participant_records (
                   round_id TEXT NOT NULL REFERENCES round_snapshots(round_id), player_id TEXT NOT NULL,
                   life_sequence INTEGER NOT NULL, first_end_nanos INTEGER, payload BLOB NOT NULL,
                   payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32), PRIMARY KEY(round_id,player_id))
                 """);
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS progress_events (
+                CREATE TABLE progress_events (
                   sequence INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT NOT NULL UNIQUE,
                   round_id TEXT NOT NULL REFERENCES round_snapshots(round_id),player_id TEXT NOT NULL,
                   payload BLOB NOT NULL,write_digest BLOB NOT NULL CHECK(length(write_digest)=32))
                 """);
-            sql.execute("CREATE INDEX IF NOT EXISTS participant_end_entries ON participant_records(round_id,first_end_nanos)");
+            sql.execute("CREATE INDEX participant_end_entries ON participant_records(round_id,first_end_nanos)");
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS round_advancements (
+                CREATE TABLE round_advancements (
                   round_id TEXT NOT NULL,player_id TEXT NOT NULL,advancement_id TEXT NOT NULL,
                   event_id TEXT NOT NULL REFERENCES progress_events(event_id),
                   PRIMARY KEY(round_id,player_id,advancement_id),
                   FOREIGN KEY(round_id,player_id) REFERENCES participant_records(round_id,player_id))
                 """);
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS advancement_sets (
+                CREATE TABLE advancement_sets (
                   round_id TEXT NOT NULL,player_id TEXT NOT NULL,fingerprint TEXT NOT NULL,
                   event_id TEXT NOT NULL REFERENCES progress_events(event_id),
                   PRIMARY KEY(round_id,player_id,fingerprint),
                   FOREIGN KEY(round_id,player_id) REFERENCES participant_records(round_id,player_id))
                 """);
+            // The ledger of automatic report copies: one per player, round and edition.
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS book_deliveries (
+                CREATE TABLE book_deliveries (
                   player_id TEXT NOT NULL,round_id TEXT NOT NULL REFERENCES history_rounds(round_id),
-                  edition INTEGER NOT NULL,volume INTEGER NOT NULL,delivered INTEGER NOT NULL CHECK(delivered IN (0,1)),
-                  claim_digest BLOB NOT NULL CHECK(length(claim_digest)=32), PRIMARY KEY(player_id,round_id,edition,volume))
+                  edition INTEGER NOT NULL,delivered INTEGER NOT NULL CHECK(delivered IN (0,1)),
+                  claim_digest BLOB NOT NULL CHECK(length(claim_digest)=32), PRIMARY KEY(player_id,round_id,edition))
                 """);
-            sql.execute("CREATE INDEX IF NOT EXISTS advancement_fingerprint_lookup ON advancement_sets(round_id,fingerprint)");
-        }
-    }
-
-    /**
-     * Schema 6: one server-wide board instead of one per rules fingerprint, an indexed established winner, the version
-     * that settled each round and the finisher's look. Corrections are replayed under the new trust rule first (see
-     * {@link SqliteAdminIndex#migrateCorrections()}). Older rounds record no skins, versions, kills, dragon damage or looks.
-     */
-    void migrateHonours() throws SQLException {
-        var columns = columns("history_rounds");
-        try (var sql = connection.createStatement()) {
-            sql.execute("DROP INDEX IF EXISTS history_leaderboard");
-            if (columns.contains("rules_fingerprint")) sql.execute("ALTER TABLE history_rounds DROP COLUMN rules_fingerprint");
-            if (!columns.contains("winner_id")) sql.execute("ALTER TABLE history_rounds ADD COLUMN winner_id TEXT");
-            if (!columns.contains("rush_or_rot_version")) sql.execute("ALTER TABLE history_rounds ADD COLUMN rush_or_rot_version TEXT");
-        }
-        var winners = new LinkedHashMap<String, String>();
-        try (var sql = connection.createStatement(); var rows = sql.executeQuery("SELECT round_id,payload,trusted_winner FROM history_rounds")) {
-            while (rows.next()) {
-                var winner = winner(decodeHistory(rows.getBytes("payload")), rows.getBoolean("trusted_winner"));
-                if (winner != null) winners.put(rows.getString("round_id"), winner.toString());
-            }
-        }
-        for (var entry : winners.entrySet()) {
-            try (var statement = connection.prepareStatement("UPDATE history_rounds SET winner_id=? WHERE round_id=?")) {
-                statement.setString(1, entry.getValue()); statement.setString(2, entry.getKey()); statement.executeUpdate();
-            }
-        }
-        try (var sql = connection.createStatement()) {
-            sql.execute("CREATE INDEX IF NOT EXISTS history_by_winner ON history_rounds(winner_id,round_sequence)");
-            sql.execute("CREATE INDEX IF NOT EXISTS history_fastest ON history_rounds(eligible,winner_id,challenge_millis,round_sequence)");
-            sql.execute("CREATE INDEX IF NOT EXISTS history_crowned ON history_rounds(round_sequence) WHERE winner_id IS NOT NULL");
-            sql.execute("CREATE INDEX IF NOT EXISTS participant_by_player ON participant_records(player_id,round_id)");
+            sql.execute("CREATE INDEX advancement_fingerprint_lookup ON advancement_sets(round_id,fingerprint)");
+            sql.execute("CREATE INDEX history_by_winner ON history_rounds(winner_id,round_sequence)");
+            sql.execute("CREATE INDEX history_fastest ON history_rounds(eligible,winner_id,challenge_millis,round_sequence)");
+            sql.execute("CREATE INDEX history_crowned ON history_rounds(round_sequence) WHERE winner_id IS NOT NULL");
+            sql.execute("CREATE INDEX participant_by_player ON participant_records(player_id,round_id)");
             sql.execute("""
-                CREATE TABLE IF NOT EXISTS round_finishers (
+                CREATE TABLE round_finishers (
                   round_id TEXT PRIMARY KEY REFERENCES history_rounds(round_id), player_id TEXT NOT NULL,
                   payload BLOB NOT NULL, payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32))
                 """);
-            sql.execute("PRAGMA user_version=6");
+            // The crown ceremonies already played in camp.
+            sql.execute("""
+                CREATE TABLE crown_ceremonies (
+                  round_id TEXT NOT NULL REFERENCES history_rounds(round_id), player_id TEXT NOT NULL,
+                  played_at_millis INTEGER NOT NULL, PRIMARY KEY(round_id,player_id))
+                """);
+            // The seasons an administrator started; the first season has no row.
+            sql.execute("""
+                CREATE TABLE seasons (
+                  number INTEGER PRIMARY KEY, first_sequence INTEGER NOT NULL UNIQUE,
+                  started_at_epoch_millis INTEGER NOT NULL,
+                  operation_id TEXT NOT NULL REFERENCES admin_audits(operation_id))
+                """);
         }
-    }
-
-    private Set<String> columns(String table) throws SQLException {
-        var result = new HashSet<String>();
-        try (var sql = connection.createStatement(); var rows = sql.executeQuery("PRAGMA table_info(" + table + ")")) {
-            while (rows.next()) result.add(rows.getString("name"));
-        }
-        return result;
-    }
-
-    private static RoundSnapshot decodeHistory(byte[] payload) throws SQLException {
-        try {
-            var snapshot = RoundSnapshotCodec.decode(payload);
-            if (snapshot.result() == null) throw new SQLException("History has no result");
-            return snapshot;
-        } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history snapshot", invalid); }
     }
 
     /** The indexed winner: a result's winner once established, otherwise none. */
@@ -154,18 +124,11 @@ final class SqliteRecordIndex {
 
     /**
      * Index one committed snapshot. {@code firstDragonId} is present only for the terminal commit of a first-dragon kill,
-     * whose winner the causal evidence establishes and whose damage evidence names the 屠龙功臣.
+     * whose winner the causal evidence establishes and whose damage evidence names the 屠龙功臣. The running build's
+     * version is recorded with the history of a round it settles. {@code snapshot} is {@code write}'s payload, which the
+     * store decoded and matched to the write's round and version tags before its transaction began.
      */
-    void index(SnapshotWrite write, UUID firstDragonId) throws SQLException { index(write, firstDragonId, modVersion); }
-
-    /** {@code settledBy} is the build that settled the round, or null when it is not known (rounds from before schema 4). */
-    void index(SnapshotWrite write, UUID firstDragonId, String settledBy) throws SQLException {
-        RoundSnapshot snapshot;
-        try { snapshot = RoundSnapshotCodec.decode(write.payload()); }
-        catch (IllegalArgumentException opaqueLegacySnapshot) { return; }
-        if (!snapshot.roundId().equals(write.roundId()) || snapshot.version() != write.newVersion()) {
-            throw new IllegalArgumentException("Record snapshot tags do not match");
-        }
+    void index(SnapshotWrite write, RoundSnapshot snapshot, UUID firstDragonId) throws SQLException {
         // The first terminal commit owns immutable participant facts and result data.
         if (history(snapshot.roundId()).isPresent()) return;
         Map<UUID, DragonShare> dragon = snapshot.result() != null && firstDragonId != null
@@ -206,7 +169,7 @@ final class SqliteRecordIndex {
                 statement.setString(1, snapshot.roundId().toString()); statement.setLong(2, snapshot.sequence());
                 statement.setLong(3, snapshot.challengeMillis()); statement.setBoolean(4, eligible(snapshot, trusted));
                 statement.setBoolean(5, trusted); statement.setString(6, winner == null ? null : winner.toString());
-                statement.setString(7, settledBy); statement.setBytes(8, write.payload());
+                statement.setString(7, modVersion); statement.setBytes(8, write.payload());
                 statement.setBytes(9, RecordEncoding.historyDigest(write.payload(), trusted)); statement.executeUpdate();
             }
         }
@@ -224,8 +187,9 @@ final class SqliteRecordIndex {
                     var write = new EvidenceWrite(round, UUID.fromString(rows.getString("event_id")), "COMBAT", payload);
                     digest(WriteDigest.evidence(write), rows.getBytes("write_digest"), "Combat evidence owner");
                     CombatEvent event;
-                    // Evidence is opaque to the store; a payload that is no combat event names nobody.
-                    try { event = CombatEventCodec.decode(payload); } catch (IllegalArgumentException opaque) { continue; }
+                    // COMBAT evidence is decoded before it is stored, so a row that no longer decodes is a damaged database.
+                    try { event = CombatEventCodec.decode(payload); }
+                    catch (IllegalArgumentException invalid) { throw new SQLException("Combat evidence cannot be decoded", invalid); }
                     // Pending, stale or monster attribution credits nobody.
                     if (!event.roundId().equals(round) || !event.victimId().equals(dragon)
                             || event.attribution() != CombatEvent.Attribution.HUMAN || event.appliedDamage() <= 0) continue;
@@ -240,7 +204,7 @@ final class SqliteRecordIndex {
     private record DragonShare(double damage, long lastSequence) {}
 
     private static boolean isDeadHuman(ParticipantRole role) {
-        return role == ParticipantRole.HUMAN_RESPAWNING || role.isMonster();
+        return role.isMonster();
     }
 
     CommitResult progress(ProgressWrite write, SnapshotData stored) throws SQLException {
@@ -331,42 +295,6 @@ final class SqliteRecordIndex {
             statement.setString(1, roundId.toString()); try (var rows = statement.executeQuery()) { rows.next(); return rows.getLong(1); }
         }
     }
-    /**
-     * Schema 7: the ledger records automatic report copies only, one per player, round and edition. A claim of the first
-     * volume carries over as that edition's claim; the other volumes (and the desk's copies recorded among them) go.
-     */
-    /**
-     * Schema 6 → 7: the ledger becomes automatic reports only, keyed by edition. Volume 1 rows carry over as the round's
-     * automatic report, other volumes are dropped. Schema 6 wrote volume 1 rows for a desk's first claim as well, and a row
-     * does not say which delivery made it, so a delivered volume 1 row counts as the automatic report already delivered:
-     * a player who only took volume 1 from the desk misses that round's automatic report. Accepted while there are no real
-     * users. An undelivered row keeps its operation ({@code HistoryBookService.automaticOperationId}), so a book that reached
-     * an inventory but was never acknowledged is found again on retry.
-     */
-    void migrateBookLedger() throws SQLException {
-        var kept = new ArrayList<BookClaim>();
-        try (var sql = connection.createStatement(); var rows = sql.executeQuery("SELECT * FROM book_deliveries")) {
-            while (rows.next()) {
-                var player = UUID.fromString(rows.getString("player_id")); var round = UUID.fromString(rows.getString("round_id"));
-                int edition = rows.getInt("edition"), volume = rows.getInt("volume"); boolean delivered = rows.getBoolean("delivered");
-                digest(RecordEncoding.volumeClaimDigest(player, round, edition, volume, delivered), rows.getBytes("claim_digest"), "Book claim");
-                if (volume == 1) kept.add(new BookClaim(player, round, edition, delivered));
-            }
-        }
-        try (var sql = connection.createStatement()) {
-            sql.execute("DROP TABLE book_deliveries");
-            sql.execute(BOOK_LEDGER);
-        }
-        for (var claim : kept) insertClaim(claim);
-        try (var sql = connection.createStatement()) { sql.execute("PRAGMA user_version=7"); }
-    }
-    private static final String BOOK_LEDGER = """
-        CREATE TABLE book_deliveries (
-          player_id TEXT NOT NULL,round_id TEXT NOT NULL REFERENCES history_rounds(round_id),
-          edition INTEGER NOT NULL,delivered INTEGER NOT NULL CHECK(delivered IN (0,1)),
-          claim_digest BLOB NOT NULL CHECK(length(claim_digest)=32), PRIMARY KEY(player_id,round_id,edition))
-        """;
-
     /**
      * The claim of {@code round}'s {@code edition}, created when missing; empty when an owner's revision has made that
      * edition stale since the caller read it. That race is ordinary (the next attempt claims the new edition), so it is
@@ -608,17 +536,6 @@ final class SqliteRecordIndex {
 
     // ---- Crown ceremonies: the camp's coronation of each champion, played once per round and player ----
 
-    /** Schema 8: the ledger of crown ceremonies already played in camp. */
-    void migrateCrownCeremonies() throws SQLException {
-        try (var sql = connection.createStatement()) {
-            sql.execute("""
-                CREATE TABLE IF NOT EXISTS crown_ceremonies (
-                  round_id TEXT NOT NULL REFERENCES history_rounds(round_id), player_id TEXT NOT NULL,
-                  played_at_millis INTEGER NOT NULL, PRIMARY KEY(round_id,player_id))
-                """);
-            sql.execute("PRAGMA user_version=8");
-        }
-    }
     boolean crownCeremonyPlayed(UUID round, UUID player) throws SQLException {
         try (var statement = connection.prepareStatement("SELECT 1 FROM crown_ceremonies WHERE round_id=? AND player_id=?")) {
             statement.setString(1, round.toString()); statement.setString(2, player.toString());
@@ -673,17 +590,6 @@ final class SqliteRecordIndex {
 
     // ---- Seasons: every season after the first, each started by an audited administrator operation ----
 
-    /** Schema 9: the seasons an administrator started; the first season has no row. Safe to repeat. */
-    void migrateSeasons() throws SQLException {
-        try (var sql = connection.createStatement()) {
-            sql.execute("""
-                CREATE TABLE IF NOT EXISTS seasons (
-                  number INTEGER PRIMARY KEY, first_sequence INTEGER NOT NULL UNIQUE,
-                  started_at_epoch_millis INTEGER NOT NULL,
-                  operation_id TEXT NOT NULL REFERENCES admin_audits(operation_id))
-                """);
-        }
-    }
     /** Every season by number, the implicit first included; each started season checked against its owning audit. */
     List<Season> seasons() throws SQLException {
         var result = new ArrayList<Season>(); result.add(Season.FIRST);
@@ -739,10 +645,14 @@ final class SqliteRecordIndex {
     }
     /** The season {@code sequence} belongs to: the latest one starting at or before it. */
     static Season seasonOf(List<Season> seasons, long sequence) { return Season.of(seasons, sequence); }
-    Optional<String> rushOrRotVersion(UUID round) throws SQLException {
+    /** The build that settled {@code round}, whose history must exist. */
+    String rushOrRotVersion(UUID round) throws SQLException {
         try (var statement = connection.prepareStatement("SELECT rush_or_rot_version FROM history_rounds WHERE round_id=?")) {
             statement.setString(1, round.toString());
-            try (var rows = statement.executeQuery()) { return rows.next() ? Optional.ofNullable(rows.getString(1)) : Optional.empty(); }
+            try (var rows = statement.executeQuery()) {
+                if (!rows.next()) throw new SQLException("Round history is missing");
+                return rows.getString(1);
+            }
         }
     }
     /** Every record of one round, for judgements over the whole roster; a round holds at most the snapshot's participants. */

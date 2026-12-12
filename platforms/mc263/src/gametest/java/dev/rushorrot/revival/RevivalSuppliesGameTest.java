@@ -1,7 +1,6 @@
 package dev.rushorrot.revival;
 
 import dev.rushorrot.core.round.HumanThreat;
-import dev.rushorrot.core.round.MonsterDimension;
 import dev.rushorrot.core.round.MonsterRole;
 import dev.rushorrot.core.round.MonsterWallet;
 import dev.rushorrot.core.round.Participant;
@@ -28,7 +27,7 @@ public final class RevivalSuppliesGameTest {
             player.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.TORCH, 3));
             for (int slot = 0; slot < 36; slot++) player.getInventory().setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
             var life = new Participant(player.getUUID(), "Revived", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 2, 0,
-                    MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE,
+                    MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE,
                     Map.of(), WitchRecord.NONE.supplied(2, Map.of(ShopOffer.SHIELD, 1, ShopOffer.BREAD, 1, ShopOffer.COAL, 3, ShopOffer.ARROWS, 2, ShopOffer.FLINT_AND_STEEL, 1)));
             var leftovers = new ArrayList<ItemStack>();
             RevivalSupplies.fill(player, life, leftovers);

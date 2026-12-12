@@ -169,7 +169,7 @@ public final class DuskPactGameTest {
             test.assertValueEqual(capture.sounds(), 12L, "Dusk sound occurs once");
             test.assertTrue(capture.lastSound() == net.minecraft.sounds.SoundEvents.BELL_BLOCK, "Dusk rings the vanilla bell");
             test.assertValueEqual(capture.titles(DuskPact.RELEASED), 1L, "Dusk title occurs once");
-            test.assertValueEqual(capture.subtitles(DuskPact.releasedSubtitle(true)), 1L, "Hardcore subtitle announces the hunt");
+            test.assertValueEqual(capture.subtitles(DuskPact.RELEASED_SUBTITLE), 1L, "Subtitle announces the hunt");
             test.assertValueEqual(capture.titles(DuskPact.TITLE), 1L, "Entry title never repeats within the round");
             test.assertValueEqual(capture.elderGhosts().size(), 1, "Warnings and pact release do not replay the entry ghost or sound");
             test.assertFalse(capture.client.packets().stream().anyMatch(ClientboundSystemChatPacket.class::isInstance), "Pact never writes to public chat");
@@ -293,7 +293,7 @@ public final class DuskPactGameTest {
         RoundSnapshot snapshot() {
             var participants = new LinkedHashMap<UUID, Participant>();
             roles.forEach((id, role) -> participants.put(id, new Participant(id, "Pact", role, true, false, 0, 0, 1, false,
-                    MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, role.isMonster() ? 1 : 0)));
+                    MonsterRole.ZOMBIE, 0, role.isMonster() ? 1 : 0)));
             return new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(), phase, PauseReason.NONE, 0, 0, participants, false, false, null);
         }
         net.minecraft.core.Holder<net.minecraft.world.clock.WorldClock> clockKey() { return level.registryAccess().lookupOrThrow(Registries.WORLD_CLOCK).getOrThrow(WorldClocks.OVERWORLD); }

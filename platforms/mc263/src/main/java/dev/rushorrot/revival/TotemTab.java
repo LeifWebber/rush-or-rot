@@ -1,6 +1,5 @@
 package dev.rushorrot.revival;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.RoundPhase;
 import dev.rushorrot.core.round.RoundSnapshot;
 import java.util.*;
@@ -86,14 +85,13 @@ public final class TotemTab {
     /** The fixed text a count is shown as. */
     static Component badge(int count) { return Component.literal("✦" + count).withStyle(ChatFormatting.GOLD); }
 
-    /** Whether {@code round} owns the list slot: a hardcore round that is running or rescuing. */
+    /** Whether {@code round} owns the list slot: a round that is running or rescuing. */
     static boolean takesOver(RoundSnapshot round) {
-        return round != null && round.rules().mode() == GameMode.HARDCORE
-                && (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE);
+        return round != null && (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE);
     }
 
     /**
-     * Who shows which count: online participants of a hardcore round that is running or rescuing, not withdrawn or
+     * Who shows which count: online participants of a round that is running or rescuing, not withdrawn or
      * disqualified, with at least one charge left; keyed by the name the player list shows. Empty while the round does
      * not {@linkplain #takesOver take over} the list slot.
      */

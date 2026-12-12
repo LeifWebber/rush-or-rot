@@ -18,6 +18,8 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class TotemReturnSessionTest {
     private static final TotemPlace PLACE = new TotemPlace("minecraft:overworld", 0, 64, 0);
+    /** Loose totems expire after a second; the session reads the seeded round back onto these rules. */
+    private static final RulesConfig RULES = RulesConfig.defaults().with(TotemExpiry.EXPIRE_KEY, 1_000.0);
 
     @TempDir Path temp;
     final UUID round = UUID.randomUUID(), hunter = UUID.randomUUID(), human = UUID.randomUUID();
@@ -71,21 +73,14 @@ class TotemReturnSessionTest {
     Path seed() throws Exception {
         Path path = temp.toRealPath().resolve("return-" + UUID.randomUUID() + ".sqlite");
         var monster = new Participant(hunter, "Hunter", ParticipantRole.MONSTER_LOBBY, false, false, 100, 0, 1, false,
-                MonsterRole.CREEPER, MonsterDimension.OVERWORLD, 0, 0);
+                MonsterRole.CREEPER, 0, 0);
         var player = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
         var players = new LinkedHashMap<UUID, Participant>(Map.of(hunter, monster, human, player));
-        var base = RulesConfig.decode(RulesConfig.defaults().encode()
-                .replaceAll("(?m)^combat\\.coin\\.creeperUnlock=.*\n", ""));
-        var values = new HashMap<>(base.combatValues());
-        values.put(TotemExpiry.EXPIRE_KEY, 1_000.0);
-        var rules = new RulesConfig(base.schemaVersion(), base.mode(), base.minecraftVersion(), base.difficulty(),
-                base.generationRule(), values, base.startCountdownMillis(), base.successCelebrationMillis(), base.failureDisplayMillis());
-        assertTrue(TotemExpiry.enabled(rules), "A coin round");
         var totems = new LinkedHashMap<UUID, LooseTotem>();
         for (var token : List.of(kept, lost))
             totems.put(token, new LooseTotem(hunter, 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), 0, PLACE));
-        var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
+        var snapshot = new RoundSnapshot(round, 1, 9, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null, totems);
         try (var store = new SqliteRoundStore(path, "test")) {
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE")));
@@ -94,7 +89,7 @@ class TotemReturnSessionTest {
     }
 
     RoundSession open(Path path) throws Exception {
-        var session = TestSessions.open(path, clock::get, callbacks::add);
+        var session = TestSessions.open(path, clock::get, callbacks::add, RULES);
         pump(() -> session.state() == RoundSession.State.OPEN);
         session.adaptersReady(round);
         pump(() -> !session.mutationPending());

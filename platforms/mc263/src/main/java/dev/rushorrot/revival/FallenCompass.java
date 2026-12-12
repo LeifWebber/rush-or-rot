@@ -46,7 +46,7 @@ public final class FallenCompass {
      * Server thread, while an altar revival builds {@code life}'s body, before it crosses to {@code landing} in
      * {@code level}: puts the compass to the previous life's death spot into the hotbar ({@link WaypointCompass#toHotbar}),
      * unless the landing is already within reach of it or the body already holds one to that spot. Whatever the compass
-     * displaces and finds no room joins {@code leftovers}. A normal-mode native respawn never comes here, so it gets none.
+     * displaces and finds no room joins {@code leftovers}.
      * The record stays until {@link #forget}, so a revival that fails to cross or to be written can still grant it on
      * its retry.
      */

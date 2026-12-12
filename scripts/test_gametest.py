@@ -70,6 +70,15 @@ class TargetTest(unittest.TestCase):
         self.assertEqual(['/jdk/bin/java', '-Dfabric-api.gametest', '-Dfilter=mod:monster_*', '-Dror.test.report=gametest-report.xml',
                           '-cp', os.pathsep.join(('a.jar', 'b.jar')), 'Main', 'nogui'], gametest.command(SPEC, target))
 
+    def test_a_property_a_target_sets_again_replaces_the_shared_one(self):
+        spec = {**SPEC, 'jvmArgs': ['-Dror.competition.enabled=false', '-Xmx3G']}
+        target = gametest.Target('suite', 'storage', ['-Dror.competition.enabled=true', '-Dfilter=mod:x*'])
+        launch = gametest.command(spec, target)
+        self.assertEqual(['-Dror.competition.enabled=true'], [a for a in launch if a.startswith('-Dror.competition')])
+        self.assertIn('-Xmx3G', launch)
+        self.assertEqual(['-Dror.competition.enabled=false'],
+                         [a for a in gametest.command(spec, gametest.resolve(SPEC, 'baseline')) if a.startswith('-Dror.competition')])
+
 
 class VerdictTest(unittest.TestCase):
     def test_a_clean_summary_passes(self):

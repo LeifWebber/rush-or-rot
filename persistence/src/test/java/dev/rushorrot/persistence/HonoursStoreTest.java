@@ -35,9 +35,7 @@ class HonoursStoreTest {
     @Test void oneBoardKeepsEachPlayersFastestClearAcrossRulesWithMillisecondRanks() throws Exception {
         try (var store = open()) {
             var rules = RulesConfig.defaults();
-            var changed = new RulesConfig(rules.schemaVersion(), rules.mode(), rules.minecraftVersion(), rules.difficulty(),
-                    rules.generationRule(), rules.combatValues(), rules.startCountdownMillis() + 1_000,
-                    rules.successCelebrationMillis(), rules.failureDisplayMillis());
+            var changed = rules.withDifficulty(dev.rushorrot.core.config.Difficulty.NORMAL);
             win(store, start(store, rules, false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B)), A, 30_000_000_000L);
             UUID fastest = start(store, changed, false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B));
             win(store, fastest, A, 20_000_000_000L);
@@ -51,7 +49,7 @@ class HonoursStoreTest {
             assertEquals(List.of(A, B, C), board.stream().map(LeaderboardEntry::playerId).toList());
             assertEquals(List.of(1, 1, 3), board.stream().map(LeaderboardEntry::rank).toList());
             assertEquals(List.of(fastest, tie), board.stream().limit(2).map(entry -> entry.round().roundId()).toList());
-            assertEquals(changed, board.getFirst().round().rules(), "Other rules stand on the same board");
+            assertEquals(changed, board.getFirst().round().rules(), "Another difficulty stands on the same board");
             assertEquals("Alice", board.getFirst().playerName()); assertEquals(SKIN_A, board.getFirst().skin());
             assertNull(board.get(2).skin());
             assertEquals(3, store.leaderboardSize());
@@ -226,20 +224,6 @@ class HonoursStoreTest {
         try (var store = open()) { assertTrue(store.crownCeremonyPlayed(round, A), "The ledger survives a restart"); }
     }
 
-    @Test void schemaSevenGainsAnEmptyCrownLedger() throws Exception {
-        UUID round;
-        try (var store = open()) {
-            round = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
-            win(store, round, A, 10_000_000_000L);
-        }
-        LegacySchema.downgradeToSeven(db);
-        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1)); }
-            assertFalse(store.crownCeremonyPlayed(round, A), "The champion of before plays once on the next return");
-            assertTrue(store.recordCrownCeremony(round, A));
-        }
-    }
-
     @Test void aRecordBreakComparesOnlyWithEarlierEligibleClears() throws Exception {
         try (var store = open()) {
             UUID first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
@@ -287,7 +271,7 @@ class HonoursStoreTest {
             win(store, round, A, 70_000_000_000L, look);
 
             var card = store.roundCard(round).orElseThrow();
-            assertEquals(Optional.of(VERSION), card.rushOrRotVersion()); assertEquals(4, card.participantCount());
+            assertEquals(VERSION, card.rushOrRotVersion()); assertEquals(4, card.participantCount());
             assertEquals(A, card.winner().orElseThrow().playerId()); assertEquals(SKIN_A, card.winner().orElseThrow().skin());
             assertEquals(B, card.highlights().endPioneer().orElseThrow().playerId());
             var slayer = card.highlights().dragonSlayer().orElseThrow();
@@ -473,38 +457,7 @@ class HonoursStoreTest {
         }
     }
 
-    @Test void schemaSixKeepsOnlyFirstVolumeClaimsAsTheAutomaticLedger() throws Exception {
-        UUID round;
-        try (var store = open()) {
-            round = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
-            win(store, round, A, 10_000_000_000L);
-            store.ensureAutomaticBookClaim(A, round, 1);
-            store.ensureAutomaticBookClaim(B, round, 1); store.markBookDelivered(B, round, 1);
-        }
-        LegacySchema.downgradeToSix(db);
-        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db)) {
-            LegacySchema.insertVolumeClaim(raw, A.toString(), round.toString(), 1, 2, true);
-        }
-        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1)); }
-            var columns = new HashSet<String>();
-            try (var rows = sql.executeQuery("PRAGMA table_info(book_deliveries)")) { while (rows.next()) columns.add(rows.getString("name")); }
-            assertFalse(columns.contains("volume"));
-            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM book_deliveries")) { rows.next(); assertEquals(2, rows.getInt(1)); }
-            assertFalse(store.latestAutomaticBookClaim(A).orElseThrow().delivered(), "The second volume's delivery is not the report's");
-            assertTrue(store.latestAutomaticBookClaim(B).orElseThrow().delivered());
-            assertTrue(store.markBookDelivered(A, round, 1));
-            assertTrue(store.ensureAutomaticBookClaim(A, round, 1).orElseThrow().delivered());
-        }
-        // A tampered legacy claim fails the migration instead of being carried over.
-        LegacySchema.downgradeToSix(db);
-        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            sql.execute("UPDATE book_deliveries SET delivered=0");
-        }
-        assertThrows(SQLException.class, this::open);
-    }
-
-    @Test void aCleanlyStoppedSchemaSixServerIsInspectedWithoutMigratingIt() throws Exception {
+    @Test void aCleanlyStoppedServerIsInspectedWithoutWritingIt() throws Exception {
         UUID round;
         try (var store = open()) {
             round = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
@@ -514,106 +467,11 @@ class HonoursStoreTest {
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, 0, 1, RoundSnapshotCodec.encode(stopped),
                     UUID.randomUUID(), "CLEAN_SHUTDOWN")));
         }
-        LegacySchema.downgradeToSix(db);
         var inspected = SqliteRoundStore.inspectLatest(db).orElseThrow();
         assertEquals(round, inspected.roundId());
         assertEquals(1, inspected.version());
         assertTrue(inspected.cleanShutdown(), "The startup checkpoint sees the clean stop, not a crash to recover");
-        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement();
-                var rows = sql.executeQuery("PRAGMA user_version")) {
-            rows.next(); assertEquals(6, rows.getInt(1), "Inspection never migrates");
-        }
-        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement();
-                var rows = sql.executeQuery("PRAGMA user_version")) {
-            rows.next(); assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1), "A read-write open migrates as usual");
-        }
-        // Below the oldest inspectable schema the snapshot tables may differ, so inspection still refuses.
-        LegacySchema.downgradeToFive(db);
-        assertThrows(SQLException.class, () -> SqliteRoundStore.inspectLatest(db));
-    }
-
-    @Test void schemaFiveMigratesToOneBoardReplayingCorrectionsUnderTheNewTrustRule() throws Exception {
-        UUID first, vetoed, stranger, verified, named, failed, active; byte[] activePayload;
-        try (var store = open()) {
-            first = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
-            win(store, first, A, 10_000_000_000L);
-            // An owner struck a cheating clear: it must not come back as a trusted record.
-            vetoed = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
-            win(store, vetoed, A, 5_000_000_000L);
-            revise(store, legacyCorrection(vetoed, 1, null, 5_000_000_000L));
-            // Schema 5 never checked a corrected winner against the round's participants.
-            stranger = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
-            win(store, stranger, A, 30_000_000_000L);
-            revise(store, legacyCorrection(stranger, 1, B, 25_000_000_000L));
-            verified = start(store, RulesConfig.defaults(), true, human(A, "Alice", SKIN_A));
-            win(store, verified, A, 7_000_000_000L);
-            revise(store, new HistoryRevision(UUID.randomUUID(), verified, 1, new RoundResult(RoundResult.Kind.COMPLETED, A, "checked"),
-                    7_000_000_000L, false, HistoryRevision.Action.VERIFY));
-            named = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
-            win(store, named, A, 20_000_000_000L, new FinisherLook(A, Collections.nCopies(6, null), "bow"));
-            revise(store, legacyCorrection(named, 1, B, 15_000_000_000L));
-            store.ensureAutomaticBookClaim(A, named, 2);
-            failed = start(store, RulesConfig.defaults(), false, human(B, "Bob", null));
-            end(store, failed, RoundResult.Kind.FAILED);
-            active = start(store, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A));
-            activePayload = store.load(active).orElseThrow().payload();
-        }
-        LegacySchema.downgradeToFive(db);
-        List<List<Object>> verification;
-        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            sql.execute("DELETE FROM participant_records WHERE round_id='" + stranger + "' AND player_id='" + B + "'");
-            verification = revisionRows(sql, verified);
-        }
-        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1)); }
-            var columns = new HashSet<String>();
-            try (var rows = sql.executeQuery("PRAGMA table_info(history_rounds)")) { while (rows.next()) columns.add(rows.getString("name")); }
-            assertFalse(columns.contains("rules_fingerprint")); assertTrue(columns.containsAll(Set.of("winner_id", "rush_or_rot_version")));
-            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE name='history_leaderboard'")) { rows.next(); assertEquals(0, rows.getInt(1)); }
-
-            var struck = store.roundHistory(vetoed).orElseThrow();
-            assertEquals(2, struck.edition()); assertTrue(struck.effectiveWinner().isEmpty()); assertFalse(struck.leaderboardEligible());
-            var demoted = store.roundHistory(stranger).orElseThrow();
-            assertEquals(2, demoted.edition()); assertNull(demoted.result().winner()); assertFalse(demoted.trustedWinner());
-            assertNull(store.historyRevisions(stranger, 10, 0).getFirst().result().winner());
-            var crowned = store.roundHistory(named).orElseThrow();
-            assertEquals(2, crowned.edition()); assertEquals(Optional.of(B), crowned.effectiveWinner());
-            assertTrue(crowned.timingUncertain()); assertFalse(crowned.leaderboardEligible());
-            assertEquals(1, store.historyRevisions(named, 10, 0).size()); assertEquals(1, store.audits(named, 10, 0).size());
-            assertEquals(2, store.latestAutomaticBookClaim(A).orElseThrow().edition(), "Book claims stay");
-            assertEquals(verification, revisionRows(sql, verified), "A verification chain is untouched");
-            assertEquals(Optional.of(A), store.roundHistory(verified).orElseThrow().effectiveWinner());
-
-            // Alice's struck 5 s clear stays off the board; her verified 7 s clear leads it.
-            var board = store.leaderboard(10, 0);
-            assertEquals(List.of(A), board.stream().map(LeaderboardEntry::playerId).toList());
-            assertEquals(verified, board.getFirst().round().roundId());
-            var champion = store.champion().orElseThrow();
-            assertEquals(B, champion.playerId()); assertEquals(named, champion.round().roundId()); assertEquals(1, champion.defenses());
-            assertEquals(2, store.career(A).orElseThrow().championships()); assertEquals(1, store.career(B).orElseThrow().championships());
-            assertEquals(B, store.roundCard(named).orElseThrow().winner().orElseThrow().playerId());
-            assertTrue(store.roundCard(stranger).orElseThrow().winner().isEmpty());
-            // Older rounds record no version, skin or look; their schema-5 participant records still read.
-            assertTrue(store.roundCard(first).orElseThrow().rushOrRotVersion().isEmpty());
-            assertNull(store.participantRecord(first, A).orElseThrow().skin());
-            assertTrue(store.finisherLook(named).isEmpty());
-            assertEquals(1, store.history(10, 0).stream().filter(h -> h.roundId().equals(failed)).count());
-            assertArrayEquals(activePayload, store.load(active).orElseThrow().payload());
-
-            // The active round settles under the new schema with its version and skins.
-            advance(store, active, 500, human(A, "Alice", SKIN_A), 1);
-            win(store, active, A, 6_000_000_000L);
-            assertEquals(Optional.of(VERSION), store.roundCard(active).orElseThrow().rushOrRotVersion());
-            assertEquals(SKIN_A, store.participantRecord(active, A).orElseThrow().skin());
-            assertEquals(6_000, store.leaderboard(10, 0).getFirst().challengeMillis());
-        }
-        try (var store = open()) {
-            // Every rewritten chain still replays after reopening, and a later correction extends it.
-            var again = correction(named, 2, A, 15_000_000_000L);
-            assertEquals(CommitResult.APPLIED, store.reviseHistory(again, audit(again)));
-            assertEquals(A, store.champion().orElseThrow().playerId());
-            assertEquals(3, store.roundHistory(named).orElseThrow().edition());
-        }
+        try (var store = open()) { assertEquals(1, store.load(round).orElseThrow().version()); }
     }
 
     // ---- Voided results ---------------------------------------------------------------------------------------------
@@ -751,33 +609,6 @@ class HonoursStoreTest {
         }
     }
 
-    @Test void schemaEightGainsTheHistoryFlagsAndTheSeasonTableAndRepeatsSafely() throws Exception {
-        UUID corrected, plain;
-        try (var store = open()) {
-            corrected = start(store, RulesConfig.defaults(), false, human(A, "Alice", null), human(B, "Bob", null));
-            win(store, corrected, A, 9_000_000_000L);
-            revise(store, correction(corrected, 1, B, 8_000_000_000L));
-            plain = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
-            win(store, plain, A, 7_000_000_000L);
-        }
-        LegacySchema.downgradeToEight(db);
-        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            try (var rows = sql.executeQuery("PRAGMA user_version")) { rows.next(); assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1)); }
-            assertTrue(store.roundHistory(corrected).orElseThrow().corrected(), "An earlier correction is found again");
-            assertFalse(store.roundHistory(plain).orElseThrow().corrected());
-            assertFalse(store.roundHistory(plain).orElseThrow().voided());
-            assertEquals(List.of(Season.FIRST), store.seasons());
-            assertEquals(2, store.leaderboard(10, 0).size());
-            // A migration interrupted after its DDL but before the version bump runs again over its own result.
-            sql.execute("PRAGMA user_version=8");
-        }
-        try (var store = open()) {
-            assertTrue(store.roundHistory(corrected).orElseThrow().corrected());
-            revise(store, revision(store, plain, HistoryRevision.Action.VOID));
-            assertEquals(1, store.leaderboard(10, 0).size());
-        }
-    }
-
     // ---- Seasons ----------------------------------------------------------------------------------------------------
 
     @Test void aSeasonStartsAfterTheCurrentOneAndNeverTakesASettledRound() throws Exception {
@@ -899,30 +730,14 @@ class HonoursStoreTest {
         return new AdminAudit(UUID.randomUUID(), null, "owner", "NEW_SEASON", "新赛季开始", "第 1 赛季", "第 2 赛季", 5_000);
     }
 
-    private static List<List<Object>> revisionRows(java.sql.Statement sql, UUID round) throws SQLException {
-        var result = new ArrayList<List<Object>>();
-        try (var rows = sql.executeQuery("SELECT payload,write_digest,before_digest,after_digest FROM history_revisions WHERE round_id='" + round + "'")) {
-            while (rows.next()) for (int column = 1; column <= 4; column++) result.add(List.of(HexFormat.of().formatHex(rows.getBytes(column))));
-        }
-        assertFalse(result.isEmpty());
-        return result;
-    }
-
     private static void revise(SqliteRoundStore store, HistoryRevision revision) throws Exception {
         assertEquals(CommitResult.APPLIED, store.reviseHistory(revision, audit(revision)));
-    }
-
-    /** A correction as schema 5's owner command stored it: always with its timing in doubt. */
-    private static HistoryRevision legacyCorrection(UUID round, long edition, UUID winner, long nanos) {
-        return new HistoryRevision(UUID.randomUUID(), round, edition, new RoundResult(RoundResult.Kind.COMPLETED, winner, "owner checked"),
-                nanos, true, HistoryRevision.Action.CORRECT);
     }
 
     // ---- Fixtures ---------------------------------------------------------------------------------------------------
 
     private static Participant player(UUID id, String name, ParticipantRole role, int life, PlayerSkin skin, MonsterKills kills) {
-        return new Participant(id, name, role, true, false, 100, 0, life, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD,
-                0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE,
+        return new Participant(id, name, role, true, false, 100, 0, life, 0, MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE,
                 false, Trophies.NONE, skin, kills);
     }
 
@@ -945,7 +760,7 @@ class HonoursStoreTest {
         var before = current(store, round);
         var players = new LinkedHashMap<>(before.participants());
         players.put(changed.id(), new Participant(changed.id(), changed.name(), changed.role(), true, false, 100, 0, life, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE,
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE,
                 Map.of(), WitchRecord.NONE, Sortie.NONE, false, Trophies.NONE, changed.skin(), changed.monsterKills()));
         var after = new RoundSnapshot(round, before.sequence(), before.seed(), before.version() + 1, before.rules(), RoundPhase.RUNNING,
                 PauseReason.NONE, challenge, 0, players, false, before.timingUncertain(), null);

@@ -438,7 +438,7 @@ public final class CelebrationRuntime {
         var participant = round.participants().get(player.getUUID());
         int tier = participant == null ? 0 : participant.sortie().tier();
         service.skillReadyAt.computeIfAbsent(player.getUUID(), ignored -> new EnumMap<>(MonsterSkill.class))
-                .put(skill, System.currentTimeMillis() + skill.cooldownMillis(round.rules(), tier));
+                .put(skill, System.currentTimeMillis() + skill.cooldownMillis(tier));
     }
 
     private long skillDeadline(ServerPlayer player, MonsterSkill skill) {

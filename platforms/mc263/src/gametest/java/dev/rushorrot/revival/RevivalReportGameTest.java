@@ -125,7 +125,7 @@ public final class RevivalReportGameTest {
     private static RoundSnapshot round(TestClient client, UUID id, ParticipantRole role, int life) {
         var players = new LinkedHashMap<UUID, Participant>();
         players.put(client.id(), new Participant(client.id(), client.name(), role, true, false, 0, 0, life, 0, MonsterRole.ZOMBIE,
-                MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE,
+                0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE,
                 Sortie.NONE, false, Trophies.NONE));
         return new RoundSnapshot(id, 1, 12345, 1, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE, 0, 0, players, false, false, null);
     }

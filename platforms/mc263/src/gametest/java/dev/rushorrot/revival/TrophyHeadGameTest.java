@@ -80,8 +80,6 @@ public final class TrophyHeadGameTest {
         var read = ItemStack.CODEC.parse(ops, ItemStack.CODEC.encodeStart(ops, head).getOrThrow()).getOrThrow();
         test.assertTrue(ItemStack.isSameItemSameComponents(head, read), "It survives saving");
 
-        test.assertValueEqual(lore(TrophyHead.item(trophy(0, "overworld", EPITAPH, ""), registries)).get(1), "主世界 · 挑战第 1:23:45",
-                "No stars in a round without bounties");
         test.assertValueEqual(lore(TrophyHead.item(trophy(1, "end", EPITAPH, ""), registries)).get(1), "★ · 末地 · 挑战第 1:23:45", "The End");
         for (var broken : List.of("not json {", "{\"translate\":5}", "[]", "\"")) {
             var plain = TrophyHead.item(trophy(1, "end", broken, broken), registries);
@@ -362,7 +360,7 @@ public final class TrophyHeadGameTest {
     }
 
     private static Participant participant(UUID id, String name, ParticipantRole role, int life, Trophies trophies) {
-        return new Participant(id, name, role, true, false, 0, 0, life, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(),
+        return new Participant(id, name, role, true, false, 0, 0, life, 0, MonsterRole.ZOMBIE, 0, 0, Map.of(),
                 MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE, false, trophies);
     }
 

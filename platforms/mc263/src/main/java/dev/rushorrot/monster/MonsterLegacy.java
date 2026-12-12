@@ -234,11 +234,7 @@ public final class MonsterLegacy {
         var participant = MonsterCombatRuntime.participant(server, origin.roundId(), owner).orElse(null);
         if (participant == null) return true;
         // A body just spent may still be on its way back to the camp; that is not moving on.
-        boolean stillMonster = switch (participant.role()) {
-            case MONSTER_LOBBY, MONSTER_DEPLOYED, TRANSITION_PENDING -> true;
-            default -> false;
-        };
-        return !stillMonster || participant.monsterDeploymentSequence() > origin.actor().deploymentSequence();
+        return !participant.role().isMonster() || participant.monsterDeploymentSequence() > origin.actor().deploymentSequence();
     }
 
     /** The owner a death message names a leftover after, or null once that owner has moved on. */

@@ -7,6 +7,7 @@ import dev.rushorrot.core.api.DamagePort.AttackKind;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatOrigin;
 import dev.rushorrot.core.config.RulesConfig;
+import dev.rushorrot.core.hunt.PersonalHuntRequest;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.gametest.RuntimeFixtures;
 import dev.rushorrot.gametest.TestArenas;
@@ -116,9 +117,14 @@ public final class TotemSaveGameTest {
             for (var client : c.values()) h.session.onOnline(client.id(), client.name(), true);
             h.session.onOnline(monster, "Hunter", true);
         }).thenWaitUntil(() -> require(!h.session.mutationPending() && h.online(), "everyone online")).thenExecute(() -> {
-            h.session.requestMonsterDeploy(h.round, monster, 1, 0, h.reply::set);
+            // Sent onto K, the attacker no one hits, as a camp hunt would be.
+            h.session.requestPersonalHunt(new PersonalHuntRequest(h.round, monster, 1, 0, MonsterRole.ZOMBIE,
+                    c.get("K").id(), 1), 0, h.reply::set);
         }).thenWaitUntil(() -> require(h.reply.get() != null && !h.session.mutationPending(), "the monster deploys")).thenExecute(() -> {
             test.assertTrue(h.reply.get().success(), "Deployed: " + h.reply.get().message());
+            // Its body reached the drop point: the sortie is out, no longer landing.
+            h.session.monsterLanded(h.round, monster, 1, 1);
+        }).thenWaitUntil(() -> require(!h.session.mutationPending(), "the monster lands")).thenExecute(() -> {
             h.configure();
 
             // Every human's stack is the committed balance; then each is placed in the hand its case needs.
@@ -276,7 +282,6 @@ public final class TotemSaveGameTest {
             test.assertValueEqual(h.committed(c.get("G").id()).revivalCharges(), 1, "Vanilla's totem spent no charge of G");
             var hunter = h.committed(monster);
             test.assertValueEqual(hunter.revivalCharges(), 1, "Forcing A's totem counts as the monster's kill");
-            test.assertTrue(MonsterCoins.enabled(h.rules), "The fixture round is a coin round");
             test.assertValueEqual(hunter.role(), ParticipantRole.MONSTER_LOBBY, "A coin round recalls the hunter to the altar, as after a kill");
             for (var tag : List.of("A", "B", "H", "G", "I", "K"))
                 test.assertValueEqual(h.committed(c.get(tag).id()).role(), ParticipantRole.HUMAN_ACTIVE, "Still the same human: " + tag);
@@ -347,8 +352,7 @@ public final class TotemSaveGameTest {
     }
 
     private static Participant participant(UUID id, String name, ParticipantRole role, int charges) {
-        return new Participant(id, name, role, false, false, 100, 0, 1, charges, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD,
-                0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+        return new Participant(id, name, role, false, false, 100, 0, 1, charges, MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
     }
 
     private static int total(ServerPlayer player) {

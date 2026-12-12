@@ -6,7 +6,6 @@ import dev.rushorrot.core.api.DamagePort.AttackKind;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatEvent;
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.hunt.PersonalHuntRequest;
 import java.util.LinkedHashMap;
@@ -31,7 +30,7 @@ class BountyTest {
 
     private static Participant human(UUID id, boolean online, HumanThreat threat) {
         return new Participant(id, id.toString().substring(0, 8), ParticipantRole.HUMAN_ACTIVE, online, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, threat);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, threat);
     }
 
     private static Map<UUID, Participant> players(Participant... participants) {
@@ -54,7 +53,7 @@ class BountyTest {
     @Test void anotherLifesRecordReadsAsEmpty() {
         var old = milestones(1, "minecraft:story/enter_the_end");
         var revived = new Participant(strong, "S", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 2, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, old);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, old);
         assertEquals(0, Bounty.threat(RULES, revived));
         assertEquals(Set.of("minecraft:story/mine_stone"), old.reached(2, "minecraft:story/mine_stone").milestones());
     }
@@ -106,57 +105,15 @@ class BountyTest {
         assertThrows(IllegalArgumentException.class, () -> Bounty.starText(0));
     }
 
-    @Test void roundsWithoutBountyKeysKeepThePlainRate() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.startsWith("bounty."));
-        var legacy = new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        assertFalse(Bounty.enabled(legacy));
-        assertEquals(1000, Bounty.permille(legacy, 5));
-        assertTrue(Bounty.standings(legacy, players(human(strong, true, milestones(1, "minecraft:story/enter_the_end")))).isEmpty());
-        assertFalse(Bounty.enabled(RULES.withMode(GameMode.NORMAL)), "Normal mode has no monster economy");
-    }
-
     @Test void bountyConfigurationMustBeCompleteAndOrdered() {
         var values = new TreeMap<>(RULES.combatValues());
         values.put("bounty.star3Threat", 8.0);
-        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.schemaVersion(), RULES.mode(),
-                RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), values,
+        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), values,
                 RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()));
         var partial = new TreeMap<>(RULES.combatValues());
         partial.remove("bounty.star4Threat");
-        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.schemaVersion(), RULES.mode(),
-                RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), partial,
+        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), partial,
                 RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()));
-    }
-
-    @Test void roundsSavedWithRelativeBountiesStillDecodeAndReadTheDefaultThresholds() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.endsWith("Threat"));
-        values.put("bounty.floor", 10.0); values.put("bounty.huntedPoints", 1.0); values.put("bounty.killPoints", 3.0);
-        values.put("bounty.star2Ratio", 0.2); values.put("bounty.star3Ratio", 0.45); values.put("bounty.star4Ratio", 0.7);
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 3.0);
-        var saved = new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        assertTrue(Bounty.enabled(saved));
-        assertEquals(5, Bounty.stars(saved, 43));
-        var migrated = saved.withEconomyDefaults();
-        assertTrue(migrated.combatValues().keySet().stream().noneMatch(key -> key.endsWith("Ratio") || key.equals("bounty.floor")
-                || key.equals("bounty.huntedPoints")));
-        assertEquals(2.0, migrated.combatValues().get("bounty.killPoints"), "The old default of 3 moves to 2");
-        assertEquals(43.0, migrated.combatValues().get("bounty.star5Threat"));
-    }
-
-    @Test void pendingRulesDropRetiredCoinBountyKeys() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.startsWith("bounty."));
-        values.put("coin.bounty.netherBonus", 0.5);
-        values.put("coin.survival.tier1Minutes", 10.0);
-        var stored = new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        var upgraded = stored.withEconomyDefaults();
-        assertTrue(upgraded.combatValues().keySet().stream().noneMatch(key -> key.startsWith("coin.bounty.") || key.startsWith("coin.survival.")));
-        assertTrue(Bounty.enabled(upgraded));
     }
 
     @Test void huntingFromTheCampScoresNothing() {
@@ -171,7 +128,7 @@ class BountyTest {
 
     @Test void killingADeployedMonsterPlayerScoresTheHumanKiller() {
         var engine = engine(human(strong, true, HumanThreat.NONE), camp());
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        TestHunts.deploy(engine, round, monster, 1, 2, strong, t -> accept(engine, t));
         var sword = new CombatOrigin(round, UUID.randomUUID(), new CombatActor(strong, ParticipantRole.HUMAN_ACTIVE, 1, 0),
                 AttackKind.MELEE, Optional.empty(), List.of());
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
@@ -182,7 +139,7 @@ class BountyTest {
 
     @Test void aKillerFromAnEarlierLifeScoresNothing() {
         var engine = engine(human(strong, true, HumanThreat.NONE), camp());
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        TestHunts.deploy(engine, round, monster, 1, 2, strong, t -> accept(engine, t));
         var stale = new CombatOrigin(round, UUID.randomUUID(), new CombatActor(strong, ParticipantRole.HUMAN_ACTIVE, 2, 0),
                 AttackKind.MELEE, Optional.empty(), List.of());
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
@@ -236,7 +193,7 @@ class BountyTest {
 
     @Test void damageKeepsTheWeightItLandedWith() {
         var engine = engine(human(strong, true, HumanThreat.NONE), camp());
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        TestHunts.deploy(engine, round, monster, 1, 2, strong, t -> accept(engine, t));
         accept(engine, engine.proposeMonsterDamageCoins(UUID.randomUUID(), round,
                 List.of(new RoundEngine.DamageCoins(monster, 1, 3, strong, 2500, 4_000))));
         assertEquals(10, engine.committed().participants().get(monster).wallet().coins(), "Four hearts at ×2.5");
@@ -251,11 +208,12 @@ class BountyTest {
                 Map.of(strong, human(strong, true, threat)), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        // The v25 score sits just before the empty v26, v28 and v29 counts, the empty v31 End portals and the heads' two; a life listed there scored something.
-        int pointsAt = bytes.length - 4 - 4 - 4 - 4 - RoundSnapshotCodecMigrationTest.STRONGHOLDS - RoundSnapshotCodecMigrationTest.BANKED_SPENDING
-                - RoundSnapshotCodecMigrationTest.END_PORTALS;
+        // The human's only record ends with its threat: the human kill score, the locked stars, then the milestones.
+        int milestones = 4 + threat.milestones().stream().mapToInt(id -> 4 + id.length()).sum();
+        int pointsAt = bytes.length - RoundSnapshotCodecTest.roundTail(snapshot) - RoundSnapshotCodecTest.AFTER_THREAT
+                - milestones - 4 - 4;
         assertEquals(4, java.nio.ByteBuffer.wrap(bytes).getInt(pointsAt));
-        java.nio.ByteBuffer.wrap(bytes).putInt(pointsAt, 0);
+        java.nio.ByteBuffer.wrap(bytes).putInt(pointsAt, -1);
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(bytes));
     }
 
@@ -265,11 +223,10 @@ class BountyTest {
                 Map.of(strong, human(strong, true, locked)), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        // The v26 lock sits just before the empty v28 and v29 counts, the empty v31 End portals and the heads' two: a count, an id, then the stars.
-        int starsAt = bytes.length - 4 - 4 - 4 - RoundSnapshotCodecMigrationTest.STRONGHOLDS - RoundSnapshotCodecMigrationTest.BANKED_SPENDING
-                - RoundSnapshotCodecMigrationTest.END_PORTALS;
+        // The human's only record ends with its threat: the locked stars, then an empty milestone count.
+        int starsAt = bytes.length - RoundSnapshotCodecTest.roundTail(snapshot) - RoundSnapshotCodecTest.AFTER_THREAT - 4 - 4;
         assertEquals(4, java.nio.ByteBuffer.wrap(bytes).getInt(starsAt));
-        for (int stars : new int[] {0, 6}) {
+        for (int stars : new int[] {-1, 6}) {
             byte[] corrupt = bytes.clone();
             java.nio.ByteBuffer.wrap(corrupt).putInt(starsAt, stars);
             assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt), String.valueOf(stars));
@@ -312,7 +269,7 @@ class BountyTest {
 
     private Participant camp() {
         return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 2, Map.of());
+                MonsterRole.ZOMBIE, 0, 2, Map.of());
     }
 
     private RoundEngine engine(Participant... participants) {

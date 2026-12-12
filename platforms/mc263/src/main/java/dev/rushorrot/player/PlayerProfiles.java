@@ -1,7 +1,6 @@
 package dev.rushorrot.player;
 
 import dev.rushorrot.RushOrRotProperties;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.RoundSnapshot;
 import dev.rushorrot.core.round.RoundPhase;
@@ -150,7 +149,7 @@ public final class PlayerProfiles implements AutoCloseable {
         var entry = service == null ? null : service.players.get(player.getUUID());
         return entry != null && entry.player == player && !service.closed && !entry.admitted
                 && (!dev.rushorrot.participation.ParticipationControl.disabled(player.level().getServer(), player.getUUID()) || entry.exclusionInitialized)
-                && !entry.deathHeld && !entry.awaitingRespawn && !entry.deathScreenPermit
+                && !entry.deathHeld
                 && player.isAlive() && player.gameMode.getGameModeForPlayer() == GameType.ADVENTURE
                 && dev.rushorrot.round.RoundRuntime.lobbyMovementAllowed(player);
     }
@@ -160,7 +159,7 @@ public final class PlayerProfiles implements AutoCloseable {
         var service = SERVICES.get(player.level().getServer());
         var entry = service == null ? null : service.players.get(player.getUUID());
         return entry != null && entry.player == player && !service.closed && !entry.admitted && !entry.adminSpectating
-                && !entry.deathHeld && !entry.awaitingRespawn && !entry.deathScreenPermit
+                && !entry.deathHeld
                 && entry.ready && entry.problem.isEmpty() && entry.diskSafe && player.isAlive()
                 && dev.rushorrot.world.LobbyWorld.isLobby(player.level());
     }
@@ -214,7 +213,7 @@ public final class PlayerProfiles implements AutoCloseable {
         var service = SERVICES.get(player.level().getServer());
         var entry = service == null ? null : service.players.get(player.getUUID());
         return entry != null && entry.player == player && !service.closed && entry.admitted && !entry.adminSpectating
-                && !entry.deathHeld && !entry.awaitingRespawn && !entry.deathScreenPermit && !entry.celebrationGuest
+                && !entry.deathHeld && !entry.celebrationGuest
                 && !entry.building && !entry.observing
                 && entry.ready && entry.problem.isEmpty() && entry.diskSafe && !isLocked(player)
                 && !player.isRemoved() && !player.isSpectator() && dev.rushorrot.world.RoundWorldBundle.owns(player.level());
@@ -363,7 +362,6 @@ public final class PlayerProfiles implements AutoCloseable {
         reloadSuspendedBody(entry, body);
         ((ProfileTagged) player).ror$generation(entry.target);
         ((ProfileTagged) player).ror$isolated(true);
-        ((ProfileTagged) player).ror$respawnPermitted(false);
         // Every way out of a draft ends here; the client goes back to the player's real level and command tree.
         dev.rushorrot.permission.DraftCommandScope.resync(player);
     }
@@ -407,7 +405,7 @@ public final class PlayerProfiles implements AutoCloseable {
         return service != null && !service.closed && entry != null && entry.player == player && entry.connected
                 && entry.ready && entry.diskSafe && entry.problem.isEmpty() && !entry.admitted
                 && (!dev.rushorrot.participation.ParticipationControl.disabled(player.level().getServer(), player.getUUID()) || entry.exclusionInitialized)
-                && !entry.deathHeld && !entry.awaitingRespawn && !entry.deathScreenPermit && player.isAlive();
+                && !entry.deathHeld && player.isAlive();
     }
 
     /** Commands or committed withdrawals grant observation; the target's OP status never implies a grant. */
@@ -842,11 +840,6 @@ public final class PlayerProfiles implements AutoCloseable {
         Spills.drop(player, owed);
     }
 
-    public static boolean isRespawnAllowed(ServerPlayer player) {
-        return RushOrRotProperties.competitionEnabled() && ((ProfileTagged) player).ror$respawnPermitted()
-                && isLocked(player);
-    }
-
     public void onLogin(ServerPlayer player) { suspend(player, true); }
 
     /**
@@ -871,7 +864,6 @@ public final class PlayerProfiles implements AutoCloseable {
         entry.fromLogin = fromLogin;
         players.put(player.getUUID(), entry);
         tagged.ror$isolated(true);
-        tagged.ror$respawnPermitted(false);
         // A camp body stood up in capture() already; a round body's mount stays in its suspension and is left here.
         standUp(player);
         if (player.connection == null) {
@@ -921,7 +913,6 @@ public final class PlayerProfiles implements AutoCloseable {
         entry.deathHeld = true;
         // The admitted native death remains the authoritative save until it is suspended.
         // Persisting isolated=true here would make prepare() prefer its older living archive.
-        ((ProfileTagged) player).ror$respawnPermitted(false);
     }
 
     /** Scoped override: a committed monster is born in the persistent lobby, never at a human bed/anchor;
@@ -941,7 +932,7 @@ public final class PlayerProfiles implements AutoCloseable {
         requireMainThread();
         var entry = players.get(player.getUUID());
         var participant = round.participants().get(player.getUUID());
-        if (closed || round.rules().mode() != GameMode.HARDCORE || participant == null
+        if (closed || participant == null
                 || participant.role() != ParticipantRole.MONSTER_LOBBY || entry == null || entry.player != player
                 || !isReady(player.getUUID(), round)) return false;
         if (entry.monsterLobbyInitialized) return true;
@@ -1023,7 +1014,6 @@ public final class PlayerProfiles implements AutoCloseable {
         ((ProfileTagged) replacement).ror$generation(old.target);
         ((ProfileTagged) replacement).ror$lifeSequence(p.lifeSequence());
         ((ProfileTagged) replacement).ror$isolated(true);
-        ((ProfileTagged) replacement).ror$respawnPermitted(false);
         ((ProfileTagged) replacement).ror$suspensionId(UUID.randomUUID().toString());
         placeExcluded(replacement);
         var rebound = new Entry(replacement, Optional.of(old.target), false, capture(replacement, false));
@@ -1073,7 +1063,6 @@ public final class PlayerProfiles implements AutoCloseable {
         if (!player.teleportTo(level, position.x, position.y, position.z, Set.of(), yaw, 0, true)) return false;
         player.setGameMode(GameType.SURVIVAL);
         ((ProfileTagged) player).ror$isolated(false);
-        ((ProfileTagged) player).ror$respawnPermitted(false);
         entry.admitted = true;
         entry.sortie = true;
         entry.deathHeld = false;
@@ -1102,7 +1091,7 @@ public final class PlayerProfiles implements AutoCloseable {
         var old = players.get(previous.getUUID());
         if (old != null && old.player == replacement && old.monsterLobbyInitialized) return;
         var participant = round.participants().get(replacement.getUUID());
-        if (round.rules().mode() != GameMode.HARDCORE || participant == null
+        if (participant == null
                 || participant.role() != ParticipantRole.MONSTER_LOBBY || old == null
                 || !generation(round).equals(old.target)) throw new IllegalStateException("怪物大厅缺少已提交死亡身份");
         var books = campHistoryBooks(old, previous);
@@ -1112,7 +1101,6 @@ public final class PlayerProfiles implements AutoCloseable {
         ((ProfileTagged) replacement).ror$generation(old.target);
         ((ProfileTagged) replacement).ror$lifeSequence(participant.lifeSequence());
         ((ProfileTagged) replacement).ror$isolated(true);
-        ((ProfileTagged) replacement).ror$respawnPermitted(false);
         ((ProfileTagged) replacement).ror$suspensionId(UUID.randomUUID().toString());
         var camp = dev.rushorrot.world.LobbyWorld.open(server);
         if (camp.ready() && lobby.get() == camp.holdingLevel()) placeInLobby(replacement, dev.rushorrot.core.lobby.plan.Landing.MONSTER);
@@ -1186,7 +1174,7 @@ public final class PlayerProfiles implements AutoCloseable {
             giveBackHistoryBooks(player, books);
             resetHumanAttributes(player);
             // Revoked before the resume snapshot is captured, or a reconnect would restore the previous life's progress.
-            if (dev.rushorrot.core.round.Bounty.enabled(round.rules())) revokeLifeProgress(player);
+            revokeLifeProgress(player);
             player.setAbsorptionAmount(0);
             ((PlayerProfileResetAccessor) player).ror$setFoodData(new FoodData());
             player.getAbilities().apply(new Abilities().pack());
@@ -1212,7 +1200,6 @@ public final class PlayerProfiles implements AutoCloseable {
             dev.rushorrot.revival.FallenCompass.give(player, round.roundId(), participant.lifeSequence(), spawnLevel, spawn, leftovers);
             dev.rushorrot.revival.StrongholdCompass.give(player, participant, spawnLevel, leftovers);
             ((ProfileTagged) player).ror$lifeSequence(participant.lifeSequence());
-            ((ProfileTagged) player).ror$respawnPermitted(false);
             if (!player.teleportTo(spawnLevel, spawn.x, spawn.y, spawn.z, Set.of(), landing.yaw(), 0, true)) {
                 applyLobbyMode(player);
                 return false;
@@ -1220,7 +1207,6 @@ public final class PlayerProfiles implements AutoCloseable {
             player.setGameMode(GameType.SURVIVAL);
             entry.monsterLobbyInitialized = false;
             entry.deathHeld = false;
-            entry.awaitingRespawn = false;
             entry.admitted = false;
             entry.ready = false;
             entry.fresh = false;
@@ -1268,17 +1254,17 @@ public final class PlayerProfiles implements AutoCloseable {
         var entry = players.get(player.getUUID());
         var participant = round.participants().get(player.getUUID());
         return !closed && entry != null && entry.player == player && !entry.admitted && !entry.fresh
-                && !entry.awaitingRespawn && entry.resume != null && participant != null
+                && entry.resume != null && participant != null
                 && isReady(player.getUUID(), round) && campBodyOfRevivedLife(entry.resume, round, participant);
     }
 
     /**
-     * {@code body} is the camp body {@code participant}'s current life was revived from at the altar. Only a hardcore
+     * {@code body} is the camp body {@code participant}'s current life was revived from at the altar. Only an altar
      * revival turns a life into the next human one, and every human body stands in a round world, so the previous
      * life saved anywhere else is that camp body. It holds nothing of the round, only what {@link #revive} keeps.
      */
     private static boolean campBodyOfRevivedLife(CompoundTag body, RoundSnapshot round, Participant participant) {
-        return round.rules().mode() == GameMode.HARDCORE && participant.role() == ParticipantRole.HUMAN_ACTIVE
+        return participant.role() == ParticipantRole.HUMAN_ACTIVE
                 && participant.lifeSequence() > 1
                 && body.getIntOr("ror_life_sequence", 0) == participant.lifeSequence() - 1
                 && !inRoundWorld(body, round);
@@ -1317,31 +1303,11 @@ public final class PlayerProfiles implements AutoCloseable {
         player.setHealth(player.getMaxHealth());
     }
 
-    /** Ordinary vanilla respawn preserves ender storage/advancements and the vanilla bed/anchor destination. */
-    public void onRespawn(ServerPlayer previous, ServerPlayer replacement, RoundSnapshot round) {
+    /** A human body respawned in a round world has no life to continue: it is quarantined in the lobby. */
+    public void onRespawn(ServerPlayer replacement) {
         requireMainThread();
-        var entry = players.get(previous.getUUID());
-        if (round.rules().mode() != GameMode.NORMAL || entry == null || entry.player != previous || !entry.admitted && !entry.deathScreenPermit
-                || !generation(round).equals(entry.target)) {
-            suspend(replacement, false);
-            moveToLobby(replacement);
-            return;
-        }
-        ((ProfileTagged) replacement).ror$generation(entry.target);
-        ((ProfileTagged) replacement).ror$suspensionId(((ProfileTagged) previous).ror$suspensionId());
-        ((ProfileTagged) replacement).ror$isolated(false);
-        var participant = round.participants().get(replacement.getUUID());
-        if (participant == null) throw new IllegalStateException("普通重生缺少本轮参与身份");
-        int nextLife = Math.addExact(participant.lifeSequence(), 1);
-        ((ProfileTagged) replacement).ror$lifeSequence(nextLife);
-        ((ProfileTagged) replacement).ror$respawnPermitted(false);
-        var rebound = new Entry(replacement, Optional.of(entry.target), false, capture(replacement, false));
-        rebound.target = entry.target;
-        rebound.awaitingRespawn = true;
-        rebound.expectedRespawnLife = nextLife;
-        ((ProfileTagged) replacement).ror$isolated(true);
-        players.put(replacement.getUUID(), rebound);
-        prepare(rebound, entry.target);
+        // A connected body: suspend() already moves it to the lobby.
+        suspend(replacement, false);
     }
 
     /**
@@ -1350,82 +1316,6 @@ public final class PlayerProfiles implements AutoCloseable {
      */
     private static boolean humansMayEnter(RoundSnapshot round) {
         return round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE;
-    }
-
-    /** Unlock the vanilla bed/anchor destination only after the replacement life has durably committed. */
-    public boolean confirmRespawn(ServerPlayer player, RoundSnapshot round) {
-        requireMainThread();
-        var entry = players.get(player.getUUID());
-        var participant = round.participants().get(player.getUUID());
-        if (closed || round.rules().mode() != GameMode.NORMAL || !humansMayEnter(round)
-                || entry == null || entry.player != player || !isReady(player.getUUID(), round)
-                || participant == null || participant.role() != ParticipantRole.HUMAN_ACTIVE
-                || participant.lifeSequence() != entry.expectedRespawnLife) return false;
-        if (!entry.awaitingRespawn) return entry.admitted;
-        entry.awaitingRespawn = false;
-        entry.admitted = true;
-        ((ProfileTagged) player).ror$isolated(false);
-        ((ProfileTagged) player).ror$respawnPermitted(false);
-        return true;
-    }
-
-    /** Restore a committed dead human's same-round context, exposing only vanilla's respawn request. */
-    public boolean permitRespawn(ServerPlayer player, RoundSnapshot round, Predicate<ServerLevel> belongsToRound) {
-        requireMainThread();
-        var entry = players.get(player.getUUID());
-        var participant = round.participants().get(player.getUUID());
-        if (closed || round.rules().mode() != GameMode.NORMAL || round.phase() != RoundPhase.RUNNING
-                || !isReady(player.getUUID(), round) || entry.player != player
-                || participant == null || participant.role() != ParticipantRole.HUMAN_RESPAWNING) return false;
-        if (entry.admitted && entry.deathHeld) {
-            entry.deathScreenPermit = true;
-            ((ProfileTagged) player).ror$respawnPermitted(true);
-            return true;
-        }
-        if (entry.fresh || entry.admitted) return false;
-        if (entry.deathScreenPermit || entry.awaitingRespawn) return true;
-        try {
-            var snapshot = entry.resume;
-            if (snapshot == null) throw new IllegalStateException("本轮死亡恢复档案缺失");
-            int savedLife = snapshot.getIntOr("ror_life_sequence", 0);
-            float health = snapshot.getFloatOr("Health", 0);
-            int nextLife = Math.addExact(participant.lifeSequence(), 1);
-            boolean deadLife = health <= 0 && savedLife == participant.lifeSequence();
-            boolean newbornLife = health > 0 && savedLife == nextLife;
-            if (!deadLife && !newbornLife) throw new IllegalStateException("原版存档与死亡生命序号不一致，保留档案等待核验");
-            var dimension = snapshot.getString("Dimension").map(Identifier::parse)
-                    .map(id -> ResourceKey.create(Registries.DIMENSION, id)).map(server::getLevel).orElse(null);
-            if (dimension == null || !belongsToRound.test(dimension)) throw new IllegalStateException("死亡位置不属于本轮已就绪维度");
-            player.load(TagValueInput.create(ProblemReporter.DISCARDING, server.registryAccess(), snapshot.copy()));
-            ((ProfileTagged) player).ror$clearLoadedProfile();
-            restoreCarriedAndCrafting(player, snapshot);
-            restoreAdvancements(player, snapshot);
-            var position = player.position();
-            if (!player.teleportTo(dimension, position.x, position.y, position.z, Set.of(), player.getYRot(), player.getXRot(), true)) {
-                throw new IllegalStateException("本轮死亡档案恢复传送被拒绝");
-            }
-            ((ProfileTagged) player).ror$generation(entry.target);
-            ((ProfileTagged) player).ror$isolated(true);
-            ((ProfileTagged) player).ror$lifeSequence(savedLife);
-            ((ProfileTagged) player).ror$respawnPermitted(deadLife);
-            entry.deathScreenPermit = deadLife;
-            entry.awaitingRespawn = newbornLife;
-            entry.expectedRespawnLife = nextLife;
-            player.resetSentInfo();
-            player.inventoryMenu.sendAllDataToRemote();
-            player.connection.send(new ClientboundSetHealthPacket(player.getHealth(), player.getFoodData().getFoodLevel(), player.getFoodData().getSaturationLevel()));
-            return true;
-        } catch (RuntimeException error) { fail(entry, error); moveToLobby(player); return false; }
-    }
-
-    /** A stamped vanilla newborn saved before SQLite completion needs the existing replacement life committed, not a second respawn. */
-    public boolean respawnCommitPending(ServerPlayer player, RoundSnapshot round) {
-        var entry = players.get(player.getUUID());
-        var participant = round.participants().get(player.getUUID());
-        return entry != null && entry.player == player && entry.awaitingRespawn && !entry.deathScreenPermit
-                && isReady(player.getUUID(), round) && participant != null
-                && participant.role() == ParticipantRole.HUMAN_RESPAWNING
-                && entry.expectedRespawnLife == participant.lifeSequence() + 1;
     }
 
     public void tick(RoundSnapshot round) {
@@ -1462,7 +1352,7 @@ public final class PlayerProfiles implements AutoCloseable {
             }
             // A new human life may already be at its round spawn while its journal is saving.
             // Only a completed profile can be reconciled as a movable lobby body.
-            if (entry.ready && !entry.admitted && !entry.deathHeld && !entry.awaitingRespawn && !entry.deathScreenPermit
+            if (entry.ready && !entry.admitted && !entry.deathHeld
                     && entry.player.isAlive()) {
                 if (entry.player.level() != lobby.get()) moveToLobby(entry.player);
                 applyLobbyMode(entry.player);
@@ -1495,7 +1385,7 @@ public final class PlayerProfiles implements AutoCloseable {
                 && server.getPlayerList().getPlayers().stream().allMatch(player -> {
                     var entry = players.get(player.getUUID());
                     return entry != null && (buildingInDraft(entry, player)
-                            || isReady(player.getUUID(), round) && !entry.awaitingRespawn && !entry.deathHeld);
+                            || isReady(player.getUUID(), round) && !entry.deathHeld);
                 });
     }
 
@@ -1549,7 +1439,6 @@ public final class PlayerProfiles implements AutoCloseable {
             closeSuspendedContainer(player);
             var tagged = (ProfileTagged) player;
             tagged.ror$isolated(true);
-            tagged.ror$respawnPermitted(false);
             tagged.ror$clearLoadedProfile();
             moveToLobby(player);
         }
@@ -1665,8 +1554,6 @@ public final class PlayerProfiles implements AutoCloseable {
         returnToLobby(player);
         entry = players.get(player.getUUID());
         entry.deathHeld = false;
-        entry.awaitingRespawn = false;
-        entry.deathScreenPermit = false;
         clearMonsterLobbyState(player);
         moveToLobby(player);
         player.setKnownMovement(Vec3.ZERO);
@@ -1694,8 +1581,6 @@ public final class PlayerProfiles implements AutoCloseable {
         entry.celebrationGuest = true;
         entry.adminSpectating = false;
         entry.deathHeld = false;
-        entry.awaitingRespawn = false;
-        entry.deathScreenPermit = false;
         entry.observing = false;
     }
 
@@ -1722,7 +1607,6 @@ public final class PlayerProfiles implements AutoCloseable {
         tags.ror$lifeSequence(((ProfileTagged) previous).ror$lifeSequence());
         tags.ror$suspensionId(((ProfileTagged) previous).ror$suspensionId());
         tags.ror$isolated(true);
-        tags.ror$respawnPermitted(false);
         var rebound = new Entry(replacement, old.source, true, old.original);
         rebound.target = old.target;
         rebound.resume = old.resume;
@@ -1781,9 +1665,8 @@ public final class PlayerProfiles implements AutoCloseable {
                 || participant.role() != ParticipantRole.HUMAN_ACTIVE
                 || entry.player != player || !generation(round).equals(entry.target)) return false;
         // A revival whose body was never built has no round body to gather at the pool; it stays in camp like a fresh one.
-        if (celebration && (entry.fresh || entry.awaitingRespawn || revivalBodyPending(player, round))) return false;
+        if (celebration && (entry.fresh || revivalBodyPending(player, round))) return false;
         if (entry.admitted) return true;
-        if (entry.awaitingRespawn) return confirmRespawn(player, round);
         try {
             // The camp's honours never enter a round. A fresh life takes this very body; a resumed one loads a
             // suspension that capture() already took them out of, and still loses whatever the camp body carried.
@@ -1824,7 +1707,6 @@ public final class PlayerProfiles implements AutoCloseable {
             ((ProfileTagged) player).ror$generation(entry.target);
             ((ProfileTagged) player).ror$lifeSequence(participant.lifeSequence());
             ((ProfileTagged) player).ror$isolated(false);
-            ((ProfileTagged) player).ror$respawnPermitted(false);
             entry.admitted = true;
             player.setGameMode(GameType.SURVIVAL);
             if (!entry.fresh) {
@@ -1948,7 +1830,6 @@ public final class PlayerProfiles implements AutoCloseable {
                     ((ProfileTagged) entry.player).ror$generation(target);
                     ((ProfileTagged) entry.player).ror$suspensionId(entry.resume.getStringOr(SUSPENSION_ID, ""));
                     ((ProfileTagged) entry.player).ror$isolated(true);
-                    ((ProfileTagged) entry.player).ror$respawnPermitted(false);
                     closeSuspendedContainer(entry.player);
                     if (plan.transition().phase() == ProfileJournal.Phase.VERIFIED) {
                         entry.diskSafe = true;
@@ -2019,7 +1900,6 @@ public final class PlayerProfiles implements AutoCloseable {
         entry.ready = false;
         entry.admitted = false;
         ((ProfileTagged) entry.player).ror$isolated(true);
-        ((ProfileTagged) entry.player).ror$respawnPermitted(false);
         LOGGER.error("{} UUID={}", entry.problem, entry.player.getUUID(), error);
         if (entry.connected && entry.player.connection != null) {
             dev.rushorrot.notice.Notices.personal(entry.player, "你的存档读取出错，本轮暂时不能参赛，请联系管理员");
@@ -2221,7 +2101,6 @@ public final class PlayerProfiles implements AutoCloseable {
         player.getAdvancements().flushDirty(player, true);
         ((ProfileTagged) player).ror$generation(generation);
         ((ProfileTagged) player).ror$lifeSequence(0);
-        ((ProfileTagged) player).ror$respawnPermitted(false);
         ((ProfileTagged) player).ror$isolated(true);
         player.resetSentInfo();
         player.onUpdateAbilities();
@@ -2282,9 +2161,6 @@ public final class PlayerProfiles implements AutoCloseable {
         boolean exclusionInitialized;
         ParticipantRole exclusionRole;
         boolean observing;
-        boolean awaitingRespawn;
-        int expectedRespawnLife;
-        boolean deathScreenPermit;
         boolean deathHeld;
         boolean monsterLobbyInitialized;
         boolean celebrationGuest;

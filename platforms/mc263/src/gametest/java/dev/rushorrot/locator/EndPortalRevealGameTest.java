@@ -347,7 +347,7 @@ public final class EndPortalRevealGameTest {
 
         void put(TestClient client, ParticipantRole role) {
             players.put(client.id(), new Participant(client.id(), client.name(), role, true, false, 0, 0, 1, 0,
-                    MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false));
+                    MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false));
         }
 
         boolean reported(UUID player) { return reports.containsKey(player); }

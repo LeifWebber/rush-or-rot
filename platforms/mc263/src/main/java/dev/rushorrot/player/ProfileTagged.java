@@ -15,6 +15,4 @@ public interface ProfileTagged {
     void ror$clearLoadedProfile();
     int ror$lifeSequence();
     void ror$lifeSequence(int lifeSequence);
-    boolean ror$respawnPermitted();
-    void ror$respawnPermitted(boolean permitted);
 }

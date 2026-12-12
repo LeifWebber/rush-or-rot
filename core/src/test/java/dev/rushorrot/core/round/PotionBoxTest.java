@@ -174,7 +174,7 @@ class PotionBoxTest {
         assertEquals(300, new PotionBox.Dose(PotionBrew.SWIFTNESS, PotionBrew.Grade.COMMON, 0, 300).seconds());
     }
 
-    @Test void instantHealthIsFlatAndOldRoundsStockNoBoxes() {
+    @Test void instantHealthIsFlat() {
         var wallet = MonsterWallet.EMPTY.credit(20).chooseRole(RULES, MonsterRole.ZOMBIE)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.INSTANT_HEALTH, 4)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.INSTANT_HEALTH, 4);
@@ -182,20 +182,13 @@ class PotionBoxTest {
         assertTrue(wallet.soldOut(RULES, ShopOffer.INSTANT_HEALTH));
         assertEquals(4, MonsterCoins.refund(RULES, ShopOffer.INSTANT_HEALTH, 2, 1));
         assertEquals(24, MonsterCoins.price(RULES, ShopOffer.RARE_POTION_BOX, 1));
-
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.startsWith("coin.potionBox."));
-        var old = new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        assertFalse(MonsterCoins.offered(old, ShopOffer.EPIC_POTION_BOX));
-        assertTrue(MonsterCoins.offered(old, ShopOffer.ABSORPTION));
     }
 
     @Test void boxSecondsUpToTheCapAreAccepted() {
         var values = new TreeMap<>(RULES.combatValues());
         values.put("coin.potionBox.epicMinSeconds", 300.0);
         values.put("coin.potionBox.epicMaxSeconds", 300.0);
-        assertDoesNotThrow(() -> new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        assertDoesNotThrow(() -> new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()));
     }
 
@@ -204,78 +197,8 @@ class PotionBoxTest {
                 Map.of("coin.potionBox.epicMaxSeconds", 301.0),
                 Map.of("coin.potionBox.rareMinSeconds", 250.0))) {
             var values = new TreeMap<>(RULES.combatValues()); values.putAll(bad);
-            assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.schemaVersion(), RULES.mode(),
-                    RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), values,
+            assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), values,
                     RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()), bad.toString());
         }
-    }
-
-    @Test void pendingRulesDropRegenerationAndRetuneFireResistance() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 4.0);
-        values.put("coin.price.fireResistance", 6.0);
-        values.put("coin.price.regeneration", 8.0); values.put("coin.limit.regeneration", 1.0);
-        values.put("coin.potion.regenerationSeconds", 45.0);
-        var stored = new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        var migrated = stored.withEconomyDefaults();
-        assertEquals(5.0, migrated.combatValues().get("coin.price.fireResistance"));
-        assertFalse(migrated.combatValues().containsKey("coin.price.regeneration"));
-        assertFalse(migrated.combatValues().containsKey("coin.potion.regenerationSeconds"));
-        assertTrue(ShopOffer.retired("regeneration"));
-    }
-
-    private static RulesConfig stored(Map<String, Double> overrides) {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 8.0);
-        values.putAll(overrides);
-        return new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-    }
-
-    private static final Map<String, Double> OLD_DURATIONS = Map.ofEntries(
-            Map.entry("coin.potion.swiftnessSeconds", 180.0), Map.entry("coin.potion.fireResistanceSeconds", 180.0),
-            Map.entry("coin.potion.absorptionSeconds", 120.0), Map.entry("coin.potion.resistanceSeconds", 90.0),
-            Map.entry("coin.potionBox.commonMinSeconds", 45.0), Map.entry("coin.potionBox.commonMaxSeconds", 90.0),
-            Map.entry("coin.potionBox.rareMinSeconds", 60.0), Map.entry("coin.potionBox.rareMaxSeconds", 120.0),
-            Map.entry("coin.potionBox.epicMinSeconds", 90.0), Map.entry("coin.potionBox.epicMaxSeconds", 180.0));
-
-    @Test void revisionNineMovesEveryOldDurationDefaultToTheNewOne() {
-        var migrated = stored(OLD_DURATIONS).withEconomyDefaults();
-        OLD_DURATIONS.keySet().forEach(key -> assertEquals(RULES.combatValues().get(key), migrated.combatValues().get(key), key));
-        assertEquals(300.0, migrated.combatValues().get("coin.potion.swiftnessSeconds"));
-        assertEquals(180.0, migrated.combatValues().get("coin.potion.resistanceSeconds"));
-        assertEquals(240.0, migrated.combatValues().get("coin.potionBox.rareMaxSeconds"));
-        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), migrated.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
-        assertEquals(migrated, migrated.withEconomyDefaults(), "Migrated rules are stable");
-    }
-
-    @Test void revisionNineKeepsWhatAnOperatorChanged() {
-        var overrides = new TreeMap<>(OLD_DURATIONS);
-        overrides.put("coin.potion.swiftnessSeconds", 200.0);
-        overrides.put("coin.potion.absorptionSeconds", 150.0);
-        var migrated = stored(overrides).withEconomyDefaults();
-        assertEquals(200.0, migrated.combatValues().get("coin.potion.swiftnessSeconds"));
-        assertEquals(150.0, migrated.combatValues().get("coin.potion.absorptionSeconds"));
-        assertEquals(300.0, migrated.combatValues().get("coin.potion.fireResistanceSeconds"));
-        assertEquals(180.0, migrated.combatValues().get("coin.potion.resistanceSeconds"));
-    }
-
-    @Test void revisionNineMovesABoxRangeOnlyWhenBothEndsAreStillTheOldDefaults() {
-        // The operator shortened the common box's top end only: moving the bottom to 90 would put it above 80 and
-        // the rules would refuse to load. Both ends stay; the untouched boxes still move together.
-        var overrides = new TreeMap<>(OLD_DURATIONS);
-        overrides.put("coin.potionBox.commonMaxSeconds", 80.0);
-        overrides.put("coin.potionBox.rareMinSeconds", 70.0);
-        var migrated = assertDoesNotThrow(() -> stored(overrides).withEconomyDefaults());
-        assertEquals(45.0, migrated.combatValues().get("coin.potionBox.commonMinSeconds"));
-        assertEquals(80.0, migrated.combatValues().get("coin.potionBox.commonMaxSeconds"));
-        assertEquals(70.0, migrated.combatValues().get("coin.potionBox.rareMinSeconds"));
-        assertEquals(120.0, migrated.combatValues().get("coin.potionBox.rareMaxSeconds"));
-        assertEquals(180.0, migrated.combatValues().get("coin.potionBox.epicMinSeconds"));
-        assertEquals(300.0, migrated.combatValues().get("coin.potionBox.epicMaxSeconds"));
-        assertEquals(migrated, migrated.withEconomyDefaults(), "A kept range stays kept");
-        // Rules written out and read back, as the pending rules are, still load.
-        assertEquals(migrated, RulesConfig.decode(migrated.encode()));
     }
 }

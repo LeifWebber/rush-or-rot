@@ -1,7 +1,6 @@
 package dev.rushorrot.revival;
 
 import dev.rushorrot.core.config.RulesConfig;
-import dev.rushorrot.core.round.MonsterDimension;
 import dev.rushorrot.core.round.MonsterRole;
 import dev.rushorrot.core.round.MonsterWallet;
 import dev.rushorrot.core.round.Participant;
@@ -164,7 +163,7 @@ public final class TotemTabReplayScenario {
         @Override public Optional<RoundSnapshot> committed() {
             var players = new LinkedHashMap<UUID, Participant>();
             charges.forEach((id, count) -> players.put(id, new Participant(id, names.get(id), ParticipantRole.HUMAN_ACTIVE, true, false,
-                    0, 0, 1, count, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false)));
+                    0, 0, 1, count, MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false)));
             return Optional.of(new RoundSnapshot(roundId, 1, 1, 1, RulesConfig.defaults(), phase, PauseReason.NONE, 0, 0,
                     players, false, false, phase == RoundPhase.SETTLING ? new RoundResult(RoundResult.Kind.FAILED, null, "all-humans-lost") : null));
         }

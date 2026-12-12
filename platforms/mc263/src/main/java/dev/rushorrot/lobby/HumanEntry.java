@@ -180,10 +180,10 @@ public final class HumanEntry {
                 case WAITING, COUNTDOWN -> approach(lobby) + "准备"; case RUNNING, RESCUE -> "挑战中 · 可中途加入";
                 case PREPARING -> "世界准备中";
                 case SETTLING -> RoundResultText.stageLabel(round.result(), "挑战成功");
-                case CELEBRATING -> RoundResultText.stageLabel(round.result(), "通关庆祝中");
+                case CELEBRATING -> "通关庆祝中";
                 case ROTATING -> "正在准备新一轮";
                 case RECOVERY_REQUIRED -> "比赛已暂停";
-            }, round.rules().mode() == dev.rushorrot.core.config.GameMode.NORMAL ? "普通模式" : "极限挑战"); lastLabel = label;
+            }); lastLabel = label;
         }
         var view = session.view().orElse(round);
         boolean counting = round.phase() == RoundPhase.COUNTDOWN;
@@ -384,7 +384,7 @@ public final class HumanEntry {
         intent.dwell++;
         var rules = session.snapshot().map(RoundSnapshot::rules).orElse(null);
         intent.joinBar.setName(dev.rushorrot.notice.Notices.bar("中途加入 · 世界已运转 " + dev.rushorrot.notice.Notices.key(worldDays())
-                + (rules != null && dev.rushorrot.core.hunt.LateShelter.enabled(rules)
+                + (rules != null
                 ? " · 落地后 " + dev.rushorrot.notice.Notices.key(dev.rushorrot.core.hunt.LateShelter.duration(rules)) + "不被追猎" : "")));
         intent.joinBar.setProgress(Math.max(0, 1 - (float)intent.dwell / MIDROUND_DWELL_TICKS));
         if (intent.dwell % 4 == 0) player.level().sendParticles(net.minecraft.core.particles.ParticleTypes.PORTAL,

@@ -110,11 +110,11 @@ class HuntBarsTest {
 
     Participant human(int life, boolean online) {
         return new Participant(a, "Alex", ParticipantRole.HUMAN_ACTIVE, online, false, 0, 0, life, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of());
+                MonsterRole.ZOMBIE, 0, 0, Map.of());
     }
     Participant as(Participant p, ParticipantRole role) {
         return new Participant(p.id(), p.name(), role, p.online(), false, 0, 0, p.lifeSequence(), 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of());
+                MonsterRole.ZOMBIE, 0, 0, Map.of());
     }
 
     @Test void targetStateFollowsTheSelectedLife() {
@@ -143,7 +143,6 @@ class HuntBarsTest {
         assertEquals("追猎目标 · Alex", HuntBars.targetTitle(TargetState.HUNTING, "Alex"));
         assertEquals("追猎目标 · Alex · ★★★★☆", HuntBars.targetTitle(TargetState.HUNTING, "Alex", 4));
         assertEquals("Alex 已阵亡", HuntBars.targetTitle(TargetState.KILLED, "Alex", 4));
-        assertEquals("追猎目标 · Alex", HuntBars.targetTitle(TargetState.HUNTING, "Alex", 0));
         assertEquals("Alex 已阵亡", HuntBars.targetTitle(TargetState.KILLED, "Alex"));
         assertEquals("Alex 已离线", HuntBars.targetTitle(TargetState.OFFLINE, "Alex"));
         assertEquals("Alex 去了其他维度", HuntBars.targetTitle(TargetState.OTHER_DIMENSION, "Alex"));

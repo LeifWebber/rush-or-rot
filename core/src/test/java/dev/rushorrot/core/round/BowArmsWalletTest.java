@@ -41,7 +41,6 @@ class BowArmsWalletTest {
         for (var arm : BowArm.values()) {
             assertEquals(Set.of(SKELETON), arm.offer().roles());
             assertTrue(arm.offer().permanent());
-            assertTrue(MonsterCoins.offered(RULES, arm.offer()));
             assertEquals(4, MonsterCoins.limit(RULES, arm.offer()));
         }
         var zombie = MonsterWallet.EMPTY.credit(100).chooseRole(RULES, MonsterRole.ZOMBIE);
@@ -129,7 +128,7 @@ class BowArmsWalletTest {
     @Test void revivalEmptiesTheUpgradesAndTheSkill() {
         var wallet = buy(skeleton(2000), times(ShopOffer.ARMS_ASSAULT, 4));
         var skeleton = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 1,
-                SKELETON, MonsterDimension.OVERWORLD, 0, 2, Map.of()).withWallet(wallet);
+                SKELETON, 0, 2, Map.of()).withWallet(wallet);
         assertEquals(BowArms.NONE, skeleton.revive().wallet().bowArms());
         assertEquals(Optional.empty(), skeleton.revive().wallet().sneakSkill());
     }
@@ -173,16 +172,16 @@ class BowArmsWalletTest {
 
     @Test void theEngineGathersReportedHitsUnderTheRulesCap() {
         assertEquals(20.0, RULES.combatValues().get(MonsterCoins.GATHER_CAP));
-        var human = new Participant(this.human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        var human = new Participant(this.human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
         var skeleton = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                SKELETON, MonsterDimension.OVERWORLD, 0, 2, Map.of()).withWallet(buy(skeleton(500), times(ShopOffer.ARMS_STEADY, 4)));
+                SKELETON, 0, 2, Map.of()).withWallet(buy(skeleton(500), times(ShopOffer.ARMS_STEADY, 4)));
         Map<UUID, Participant> players = new LinkedHashMap<>();
         players.put(this.human, human); players.put(monster, skeleton);
         MonotonicClock clock = () -> 0;
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), clock);
         for (var p : players.values()) assertTrue(engine.accept(engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true)));
-        assertTrue(engine.accept(engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2)));
+        TestHunts.deploy(engine, round, monster, 1, 2, this.human, t -> assertTrue(engine.accept(t)));
         int before = engine.committed().participants().get(monster).wallet().coins();
         assertTrue(engine.accept(engine.proposeMonsterDamageCoins(UUID.randomUUID(), round, List.of(
                 new RoundEngine.DamageCoins(monster, 1, 3, this.human, 1000, 2_000, 1),
@@ -195,7 +194,7 @@ class BowArmsWalletTest {
     }
 
     private static RulesConfig rules(Map<String, Double> values) {
-        return new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        return new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
     }
 
@@ -207,14 +206,11 @@ class BowArmsWalletTest {
         cap.put("coin.cap.armsHeavy", 32.0);
         assertThrows(IllegalArgumentException.class, () -> rules(cap));
         var uncapped = new TreeMap<>(RULES.combatValues());
-        uncapped.remove("coin.cap.armsAssault");
-        assertThrows(IllegalArgumentException.class, () -> rules(uncapped));
+        uncapped.put("coin.cap.armsAssault", 128.0);
+        assertThrows(IllegalArgumentException.class, () -> rules(uncapped), "a ladder shares one cap");
         var partial = new TreeMap<>(RULES.combatValues());
         partial.remove("coin.price.armsHeavy"); partial.remove("coin.limit.armsHeavy"); partial.remove("coin.cap.armsHeavy");
         assertThrows(IllegalArgumentException.class, () -> rules(partial), "a ladder is stocked whole or not at all");
-        var none = new TreeMap<>(RULES.combatValues());
-        for (var arm : BowArm.values()) { none.remove(arm.offer().priceKey()); none.remove(arm.offer().limitKey()); none.remove(arm.offer().capKey()); }
-        assertFalse(MonsterCoins.offered(rules(none), ShopOffer.ARMS_ASSAULT), "a round without them does not stock them");
         var allCheaper = new TreeMap<>(RULES.combatValues());
         for (var arm : BowArm.values()) allCheaper.put(arm.offer().priceKey(), 8.0);
         assertDoesNotThrow(() -> rules(allCheaper));
@@ -222,18 +218,10 @@ class BowArmsWalletTest {
 
     @Test void aSharedLadderMustFitTheTradeOverAllItsPurchases() {
         var uncapped = new TreeMap<>(RULES.combatValues());
-        for (var arm : BowArm.values()) uncapped.remove(arm.offer().capKey());
+        for (var arm : BowArm.values()) uncapped.put(arm.offer().capKey(), 1000.0);
         assertThrows(IllegalArgumentException.class, () -> rules(uncapped), "12 doublings of 16 pass the 128-coin ceiling");
         var limits = new TreeMap<>(RULES.combatValues());
         limits.put("coin.limit.armsAssault", 5.0);
         assertThrows(IllegalArgumentException.class, () -> rules(limits), "a fifth level would be paid for and change nothing");
-    }
-
-    @Test void storedPendingRulesGainTheNewKeys() {
-        var stored = new TreeMap<>(RULES.combatValues());
-        for (var arm : BowArm.values()) { stored.remove(arm.offer().priceKey()); stored.remove(arm.offer().limitKey()); stored.remove(arm.offer().capKey()); }
-        stored.remove(MonsterCoins.GATHER_CAP);
-        var migrated = rules(stored).withEconomyDefaults();
-        assertEquals(RULES.combatValues(), migrated.combatValues());
     }
 }

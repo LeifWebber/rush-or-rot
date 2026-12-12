@@ -26,15 +26,16 @@ class MonsterSessionTest {
     private final LinkedBlockingQueue<Runnable> callbacks = new LinkedBlockingQueue<>();
 
     @Test void choiceAdmissionReturnAndDuplicateDeathsAreDurableAndOutingScoped() throws Exception {
-        Path path = seed();
+        Path path = seed(quarry());
         try (var session = open(path)) {
+            online(session, quarry);
             var answer = new AtomicReference<RoundSession.Reply>();
-            session.requestMonsterRole(round, player, 3, 4, MonsterRole.CREEPER, answer::set);
+            session.requestMonsterRole(round, player, 3, 4, MonsterRole.SKELETON, answer::set);
             assertNull(answer.get());
             assertEquals(MonsterRole.ZOMBIE, session.snapshot().orElseThrow().participants().get(player).monsterRole());
             pump(() -> answer.get() != null);
             assertTrue(answer.get().success(), answer.get().message());
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 3, 4, quarry);
             assertEquals(5, session.snapshot().orElseThrow().participants().get(player).monsterDeploymentSequence());
             assertEquals(ParticipantRole.MONSTER_DEPLOYED, session.snapshot().orElseThrow().participants().get(player).role());
             session.monsterDeath(round, player, 3, 5);
@@ -43,15 +44,14 @@ class MonsterSessionTest {
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(45_000_000_000L, session.snapshot().orElseThrow().participants().get(player).monsterCooldownNanos());
             clock.addAndGet(45_000_000_000L);
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 5, reply));
+            deploy(session, 3, 5, quarry);
             session.monsterDeath(round, player, 3, 5);
             pump(() -> !session.mutationPending());
             assertEquals(ParticipantRole.MONSTER_DEPLOYED, session.snapshot().orElseThrow().participants().get(player).role());
             assertEquals(6, session.snapshot().orElseThrow().participants().get(player).monsterDeploymentSequence());
-            request(reply -> session.requestMonsterReturn(round, player, 3, 6, "{\"form\":\"CREEPER\"}", reply));
+            request(reply -> session.requestMonsterReturn(round, player, 3, 6, "{\"form\":\"SKELETON\"}", reply));
             var saved = session.snapshot().orElseThrow().participants().get(player);
-            assertEquals(MonsterRole.CREEPER, saved.monsterRole());
-            assertEquals(MonsterDimension.OVERWORLD, saved.monsterDimension());
+            assertEquals(MonsterRole.SKELETON, saved.monsterRole());
             assertFalse(saved.revivalEntitled());
         }
         try (var store = new SqliteRoundStore(path, "test")) {
@@ -59,18 +59,20 @@ class MonsterSessionTest {
             assertTrue(saved.cleanShutdown());
             assertEquals(6, saved.participants().get(player).monsterDeploymentSequence());
             assertEquals(0, saved.participants().get(player).monsterCooldownNanos(), "A deliberate return needs no deploy wait");
-            assertEquals("{\"form\":\"CREEPER\"}", saved.participants().get(player).wallet().parked(), "The paused body is durable in SQLite");
+            assertEquals("{\"form\":\"SKELETON\"}", saved.participants().get(player).wallet().parked(), "The paused body is durable in SQLite");
         }
     }
 
     @Test void adapterCancellationKeepsOpportunityAndStaleRequestsCannotMutateTheNextOuting() throws Exception {
-        try (var session = open(seed())) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+        try (var session = open(seed(quarry()))) {
+            online(session, quarry);
+            // Cancelled by the platform's safety recheck before the body landed.
+            assertTrue(TestSessions.hunt(session, this::pump, round, player, 3, 4, quarry).success());
             request(reply -> session.requestMonsterDeployCancelled(round, player, 3, 5, reply));
             var cancelled = session.snapshot().orElseThrow().participants().get(player);
             assertEquals(ParticipantRole.MONSTER_LOBBY, cancelled.role());
             assertEquals(0, cancelled.monsterCooldownNanos());
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 5, reply));
+            assertTrue(TestSessions.hunt(session, this::pump, round, player, 3, 5, quarry).success());
             var stale = new AtomicReference<RoundSession.Reply>();
             session.requestMonsterDeployCancelled(round, player, 3, 5, stale::set);
             assertFalse(stale.get().success());
@@ -82,7 +84,7 @@ class MonsterSessionTest {
     @Test void aDisconnectRacingTheLandingCancelsButOneQueuedBehindTheLandingEndsTheSortie() throws Exception {
         UUID human = UUID.randomUUID();
         var quarry = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE);
         try (var session = open(seed(quarry))) {
             session.onOnline(human, "Human", true);
             pump(() -> !session.mutationPending());
@@ -117,7 +119,8 @@ class MonsterSessionTest {
 
     @Test void bufferedDamagePaysCoinsThatBuyGoodsForTheNextSortie() throws Exception {
         UUID human = UUID.randomUUID();
-        Path path = seed(new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 50, 1, false));
+        // In the round from its start (no 初入荒野 shelter), so the monster can hunt it.
+        Path path = seed(new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false));
         try (var session = open(path)) {
             session.onOnline(human, "Human", true);
             pump(() -> !session.mutationPending());
@@ -126,7 +129,7 @@ class MonsterSessionTest {
             session.requestShopPurchase(round, player, 3, 4, ShopOffer.FIRE_RESISTANCE, 5, broke::set);
             pump(() -> broke.get() != null);
             assertFalse(broke.get().success(), "No coins yet");
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 3, 4, human);
             session.recordMonsterDamage(round, player, 3, 5, human, 4_000);
             session.recordMonsterDamage(round, player, 3, 5, human, 3_500);
             session.tick();
@@ -171,18 +174,34 @@ class MonsterSessionTest {
         }
     }
 
+    private final UUID quarry = UUID.randomUUID();
+
+    /** A human the monster can hunt: active, outside any shelter, brought online by {@link #online}. */
+    private Participant quarry() {
+        return new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false);
+    }
+
+    private void online(RoundSession session, UUID human) throws Exception {
+        session.onOnline(human, "Quarry", true);
+        pump(() -> !session.mutationPending());
+    }
+
+    private void deploy(RoundSession session, int life, int sortie, UUID target) throws Exception {
+        var reply = TestSessions.deploy(session, this::pump, round, player, life, sortie, target);
+        assertTrue(reply.success(), reply.message());
+    }
+
     private Path seed(Participant... others) throws Exception { return seed(false, others); }
 
     /** A camp monster holding a revival may only revive or transfer it, never hunt. */
     private Path seed(boolean entitled, Participant... others) throws Exception {
         var path = temporary.toRealPath().resolve("monster.sqlite");
         var participant = new Participant(player, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                123, 0, 3, entitled, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 4);
+                123, 0, 3, entitled, MonsterRole.ZOMBIE, 0, 4);
         var players = new java.util.LinkedHashMap<UUID, Participant>();
         players.put(player, participant);
         for (var other : others) players.put(other.id(), other);
-        var rules = RulesConfig.decode(RulesConfig.defaults().encode()
-                .replaceAll("(?m)^combat\\.coin\\.creeperUnlock=.*\n", ""));
+        var rules = RulesConfig.defaults();
         var snapshot = new RoundSnapshot(round, 1, 123, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, players, true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {

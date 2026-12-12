@@ -98,13 +98,13 @@ class HuntPressureTest {
 
     private static Participant human(UUID id, HumanThreat threat) {
         return new Participant(id, id.toString().substring(0, 8), ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, threat);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, threat);
     }
 
     private RoundEngine engine() {
         var players = new LinkedHashMap<UUID, Participant>();
         var camp = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.SKELETON, MonsterDimension.OVERWORLD, 0, 2, Map.of(), quiverWallet(RULES));
+                MonsterRole.SKELETON, 0, 2, Map.of(), quiverWallet(RULES));
         for (var p : List.of(human(strong, NETHER), human(weak, HumanThreat.NONE), camp)) players.put(p.id(), p);
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), () -> 0);

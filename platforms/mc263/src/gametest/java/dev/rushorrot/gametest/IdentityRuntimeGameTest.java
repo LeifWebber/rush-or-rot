@@ -3,7 +3,6 @@ package dev.rushorrot.gametest;
 import dev.rushorrot.RushOrRotProperties;
 import com.mojang.authlib.GameProfile;
 import dev.rushorrot.core.api.MonotonicClock;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.lobby.CampKit;
 import dev.rushorrot.round.RoundRuntime;
@@ -124,7 +123,6 @@ public final class IdentityRuntimeGameTest {
             session = service("SESSIONS", RoundSession.class);
             profiles = service("PROFILES", PlayerProfiles.class);
             test.assertValueEqual(round().sequence(), 1L, "Dedicated storage starts at its first round");
-            test.assertValueEqual(round().rules().mode(), GameMode.HARDCORE, "The actual initial rules are hardcore");
             clock = new AtomicLong(System.nanoTime());
             try {
                 var field = RoundSession.class.getDeclaredField("clock"); field.setAccessible(true);

@@ -28,9 +28,9 @@ public final class EndPortalReveal {
 
     private EndPortalReveal() {}
 
-    /** The reveal delay; rounds whose rules predate the key read the default. */
+    /** The reveal delay. */
     public static long delayNanos(RulesConfig rules) {
-        return Math.multiplyExact(rules.combatValues().getOrDefault(KEY, (double) DEFAULT_MILLIS).longValue(), 1_000_000L);
+        return Math.multiplyExact(rules.longValue(KEY), 1_000_000L);
     }
 
     /** The delay in whole seconds, rounded up, as players are told it. */

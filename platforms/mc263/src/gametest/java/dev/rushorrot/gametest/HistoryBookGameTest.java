@@ -263,37 +263,6 @@ public final class HistoryBookGameTest {
         test.succeed();
     }
 
-    /**
-     * A schema-6 book that reached the inventory but was never acknowledged has the operation the migrated claim derives
-     * again, yet no automatic marker or round sequence: the retry finds it instead of adding another, and it becomes the
-     * report, which an older automatic report then gives way to.
-     */
-    @GameTest
-    public void anUnacknowledgedSchemaSixBookIsFoundAgainByItsOperation(GameTestHelper test) {
-        var player = TestClient.mockPlayer(test);
-        var server = test.getLevel().getServer();
-        try {
-            var port = new WrittenBookPort(server, (scope, id) -> true, (p, slot, stack, superseded) -> CompletableFuture.completedFuture(true));
-            var inventory = player.getInventory();
-            var book = simpleBook(UUID.randomUUID(), 3, 1, "第 3 轮战报", "战报");
-            var claim = new dev.rushorrot.core.record.BookClaim(player.getUUID(), book.roundId(), 1, false);
-            var scope = new OperationTag(UUID.randomUUID(), dev.rushorrot.core.book.HistoryBookService.automaticOperationId(claim), 1);
-            var legacy = WrittenBookPort.createItem(scope, book, BookPort.Copy.MANUAL, test.getLevel().registryAccess());
-            var data = legacy.get(DataComponents.CUSTOM_DATA).copyTag();
-            data.remove("ror_book_sequence");
-            data.putInt("ror_book_volume", 1);
-            legacy.set(DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.of(data));
-            inventory.setItem(7, legacy);
-            inventory.setItem(2, item(test, simpleBook(UUID.randomUUID(), 2, 1, "第 2 轮战报", "旧"), BookPort.Copy.AUTOMATIC));
-            test.assertValueEqual(value(port.deliver(scope, player.getUUID(), book, BookPort.Copy.AUTOMATIC)), BookPort.Delivery.DELIVERED,
-                    "The retry acknowledges the book already there");
-            test.assertValueEqual(countBooks(player), 1, "No second copy was added and the older report gave way");
-            test.assertTrue(WrittenBookPort.isAutomaticReport(inventory.getItem(7)), "The schema-6 book became the report, in its slot");
-            test.assertValueEqual(newestSequence(player), 3L, "Round 3's");
-        } finally { server.getPlayerList().remove(player); }
-        test.succeed();
-    }
-
     @GameTest
     public void nativePlayerSaveIsReadBackAndMismatchCannotAcknowledge(GameTestHelper test) throws Exception {
         var player = TestClient.mockPlayer(test);

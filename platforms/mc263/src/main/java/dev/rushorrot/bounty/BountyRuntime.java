@@ -97,7 +97,7 @@ public final class BountyRuntime {
         if (!round.roundId().equals(binding.round)) {
             binding.round = round.roundId(); binding.seen.clear(); binding.leaders = null; binding.leaderToldAt.clear();
         }
-        if (!Bounty.enabled(round.rules()) || round.phase() != RoundPhase.RUNNING && round.phase() != RoundPhase.RESCUE) return;
+        if (round.phase() != RoundPhase.RUNNING && round.phase() != RoundPhase.RESCUE) return;
         // A milestone event lost to a crash or a refused write is found again on the player's own progress.
         if (server.getTickCount() % RECONCILE_TICKS == 0) reconcile(server, binding, round);
         var standings = Bounty.standings(round.rules(), round.participants());
@@ -202,9 +202,8 @@ public final class BountyRuntime {
         }
     }
 
-    /** The TAB footer line of a human: its own stars only. Empty for anyone else or a round without bounties. */
+    /** The TAB footer line of a human: its own stars only. Empty for anyone else. */
     public static Optional<String> tabLine(ServerPlayer player, RoundSnapshot round) {
-        if (!Bounty.enabled(round.rules())) return Optional.empty();
         var participant = round.participants().get(player.getUUID());
         if (participant == null || participant.role() != ParticipantRole.HUMAN_ACTIVE) return Optional.empty();
         var standing = Bounty.standing(round.rules(), round.participants(), player.getUUID());

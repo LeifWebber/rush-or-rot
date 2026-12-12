@@ -78,7 +78,7 @@ public final class TotemTrade {
      */
     public static boolean rescueInStock(RulesConfig rules, int stock, Collection<Participant> players) {
         Objects.requireNonNull(rules); Objects.requireNonNull(players);
-        return MonsterCoins.enabled(rules) && stock > 0 && players.stream().anyMatch(p -> p.role().isMonster()
+        return stock > 0 && players.stream().anyMatch(p -> p.role().isMonster()
                 && p.totemSpending() >= SPENT_THRESHOLD && p.wallet().coins() >= PRICE);
     }
 
@@ -88,7 +88,7 @@ public final class TotemTrade {
         var obstacles = EnumSet.noneOf(Obstacle.class);
         boolean live = round.phase() == RoundPhase.RUNNING
                 || round.phase() == RoundPhase.RESCUE && round.remainingPhaseNanos() > 0;
-        if (!MonsterCoins.enabled(round.rules()) || !live) obstacles.add(Obstacle.CLOSED);
+        if (!live) obstacles.add(Obstacle.CLOSED);
         Participant player = round.participants().get(playerId);
         int shortfall = 0;
         if (player == null || player.role() != ParticipantRole.MONSTER_LOBBY) {

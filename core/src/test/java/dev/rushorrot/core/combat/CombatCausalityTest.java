@@ -68,18 +68,11 @@ class CombatCausalityTest {
         assertThrows(IllegalArgumentException.class, () -> CombatEventCodec.decode(new byte[]{0, 0, 0, 3}));
         assertThrows(IllegalArgumentException.class, () -> CombatEventCodec.decode(new byte[]{0}));
     }
-    @Test void versionOneEvidenceRemainsReadableWithoutInventingRawEntities() throws Exception {
-        var value = event(UUID.randomUUID(), Optional.empty());
-        var bytes = new java.io.ByteArrayOutputStream(); var out = new java.io.DataOutputStream(bytes);
-        out.writeInt(1);
-        for (var id : List.of(value.roundId(), value.eventId(), value.batchId())) {
-            out.writeLong(id.getMostSignificantBits()); out.writeLong(id.getLeastSignificantBits());
+    @Test void evidenceOfAnyOtherVersionIsRefused() {
+        var bytes = CombatEventCodec.encode(event(UUID.randomUUID(), Optional.empty()));
+        for (int version : new int[] {CombatEventCodec.VERSION - 1, CombatEventCodec.VERSION + 1}) {
+            java.nio.ByteBuffer.wrap(bytes).putInt(0, version);
+            assertThrows(IllegalArgumentException.class, () -> CombatEventCodec.decode(bytes));
         }
-        out.writeLong(value.sequence()); out.writeLong(value.victimId().getMostSignificantBits()); out.writeLong(value.victimId().getLeastSignificantBits());
-        out.writeUTF(""); out.writeUTF(value.attribution().name()); out.writeUTF(value.rawDamageType());
-        out.writeFloat(value.appliedDamage()); out.writeBoolean(value.lethal()); out.writeLong(value.observedNanoTime());
-        var restored = CombatEventCodec.decode(bytes.toByteArray());
-        assertEquals(value.eventId(), restored.eventId()); assertEquals(value.attribution(), restored.attribution());
-        assertTrue(restored.rawDirectEntityId().isEmpty()); assertTrue(restored.rawCausingEntityId().isEmpty());
     }
 }

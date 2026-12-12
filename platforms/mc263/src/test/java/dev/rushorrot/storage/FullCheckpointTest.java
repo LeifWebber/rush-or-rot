@@ -239,16 +239,13 @@ class FullCheckpointTest {
 
     @Test void checkpointCannotRestoreANewerNonPlayableIdentityAfterItWasSaved() throws Exception {
         save();
-        // Exercise an optional sanction role when installed; the base adapter also retains pending transitions.
-        var retainedRole = java.util.Arrays.stream(ParticipantRole.values()).filter(role -> role.name().equals("DISQUALIFIED"))
-                .findFirst().orElse(ParticipantRole.TRANSITION_PENDING);
-        var excluded = new Participant(player, "ResumeHuman", retainedRole, true, false, 700, 0, 1, false);
+        var excluded = new Participant(player, "ResumeHuman", ParticipantRole.DISQUALIFIED, true, false, 700, 0, 1, false);
         var latest = new RoundSnapshot(round, 1, 123, 1, initial.rules(), RoundPhase.RUNNING, PauseReason.NO_ONLINE_HUMANS,
                 900, 0, Map.of(player, excluded), false, false, null);
         try (var store = new SqliteRoundStore(database, "test")) { commit(store, latest, 0); }
         var result = checkpoints.restore();
         assertFalse(result.restored()); assertTrue(result.message().contains("资格取消"), result.message());
-        assertEquals(retainedRole, SqliteRoundStore.inspectLatest(database).orElseThrow().participants().get(player).role());
+        assertEquals(ParticipantRole.DISQUALIFIED, SqliteRoundStore.inspectLatest(database).orElseThrow().participants().get(player).role());
     }
 
     @Test void noCheckpointAndMissingDatabaseExplainWhyRecoveryIsBlocked() throws Exception {

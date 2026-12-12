@@ -229,7 +229,6 @@ final class RecoverySessionTest {
         var running = new RoundSnapshot(UUID.randomUUID(), 1, 12345, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.NO_ONLINE_HUMANS, 10_000, 0, Map.of(player, participant), false, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {
-            store.savePendingRules(running.rules().encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             store.commit(new SnapshotWrite(running.roundId(), -1, 0, RoundSnapshotCodec.encode(running), UUID.randomUUID(), "INITIAL"));
             if (!terminal) return running;
             var engine = RoundEngine.restore(new RoundSnapshot(running.roundId(), 1, running.seed(), 0, running.rules(), running.phase(),

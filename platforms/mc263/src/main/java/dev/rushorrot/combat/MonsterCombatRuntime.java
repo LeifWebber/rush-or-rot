@@ -72,8 +72,8 @@ public final class MonsterCombatRuntime {
         var stamped = entity instanceof MonsterSourceHolder holder ? holder.ror$monsterSource()
                 : Optional.<FrozenMonsterSource>empty();
         if (stamped.isPresent()) return stamped;
-        // Existing combat entity provenance remains authoritative after upgrades. A historical hostile
-        // arrow must not regain permission merely because the monster-specific field did not yet exist.
+        // Something a deployed monster set off without stamping it (the PrimedTnt its creeper's blast lit) carries only
+        // combat provenance; that origin then stands for the monster source.
         return CombatRuntime.originOf(entity)
                 .filter(origin -> origin.actor().identity() == ParticipantRole.MONSTER_DEPLOYED)
                 .map(origin -> new FrozenMonsterSource(origin.roundId(), origin.actor().playerId(),

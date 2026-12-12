@@ -23,8 +23,10 @@ import org.junit.jupiter.api.io.TempDir;
 /** Real SQLite/main-thread arbitration without Minecraft clients or visual acceptance. */
 class MonsterSkillSessionTest {
     @TempDir Path temporary;
-    private final UUID round = UUID.randomUUID(), player = UUID.randomUUID();
+    private final UUID round = UUID.randomUUID(), player = UUID.randomUUID(), quarry = UUID.randomUUID();
     private static final long NOW = 1_800_000_000_000L;
+    /** What one quiver reserves on an outing onto a one-star human. */
+    private static final long QUIVER = MonsterSkill.SKELETON_QUIVER.cooldownMillis(1);
     private final AtomicLong clock = new AtomicLong();
     private final LinkedBlockingQueue<Runnable> callbacks = new LinkedBlockingQueue<>();
 
@@ -32,13 +34,13 @@ class MonsterSkillSessionTest {
         Path path = seed();
         var effects = new AtomicInteger();
         try (var session = open(path)) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 4);
             var answer = new AtomicReference<RoundSession.Reply>();
             session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply -> {
                 if (reply.success()) {
                     try (var store = new SqliteRoundStore(path, "test")) {
                         var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
-                        assertEquals(NOW + 90_000, saved.participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
+                        assertEquals(NOW + QUIVER, saved.participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
                     } catch (Exception error) { throw new AssertionError(error); }
                     effects.incrementAndGet();
                 }
@@ -58,19 +60,19 @@ class MonsterSkillSessionTest {
         try (var session = open(path)) {
             var saved = session.snapshot().orElseThrow().participants().get(player);
             assertEquals(ParticipantRole.MONSTER_LOBBY, saved.role());
-            assertEquals(45_000, saved.monsterSkillRemainingMillis(MonsterSkill.SKELETON_QUIVER, NOW + 45_000));
+            assertEquals(QUIVER - 20_000, saved.monsterSkillRemainingMillis(MonsterSkill.SKELETON_QUIVER, NOW + 20_000));
             clock.addAndGet(45_000_000_000L);
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 5, reply));
-            reject(reply -> session.requestMonsterSkill(round, player, 3, 6, MonsterSkill.SKELETON_QUIVER, NOW + 45_000, reply));
-            request(reply -> session.requestMonsterSkill(round, player, 3, 6, MonsterSkill.SKELETON_QUIVER, NOW + 90_000, reply));
-            assertEquals(NOW + 180_000, session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
+            deploy(session, 5);
+            reject(reply -> session.requestMonsterSkill(round, player, 3, 6, MonsterSkill.SKELETON_QUIVER, NOW + QUIVER - 1, reply));
+            request(reply -> session.requestMonsterSkill(round, player, 3, 6, MonsterSkill.SKELETON_QUIVER, NOW + QUIVER, reply));
+            assertEquals(NOW + 2 * QUIVER, session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
         }
     }
 
     @Test void sqliteSkillWriteFailureCannotEmitSuccessOrChangeTheDurableDeadline() throws Exception {
         Path path = seed();
         try (var session = open(path)) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 4);
             long version = session.snapshot().orElseThrow().version();
             try (var raw = DriverManager.getConnection("jdbc:sqlite:" + path); var sql = raw.createStatement()) {
                 sql.execute("CREATE TRIGGER fail_skill BEFORE INSERT ON store_events "
@@ -102,60 +104,28 @@ class MonsterSkillSessionTest {
 
     @Test void failedNativeEffectCanRefundOnlyItsCurrentReservation() throws Exception {
         try (var session = open(seed())) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 4);
             request(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             request(reply -> session.requestMonsterSkillCancelled(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER,
-                    NOW + 90_000, 0, reply));
+                    NOW + QUIVER, 0, reply));
             assertEquals(0, session.snapshot().orElseThrow().participants().get(player).monsterSkillRemainingMillis(MonsterSkill.SKELETON_QUIVER, NOW));
             request(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             reject(reply -> session.requestMonsterSkillCancelled(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER,
-                    NOW + 90_000, 0, reply));
-            assertEquals(NOW + 90_001, session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
+                    NOW + QUIVER, 0, reply));
+            assertEquals(NOW + QUIVER + 1, session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
         }
     }
 
-    @Test void staleIdentityRetiredSkillAndShutdownDoNotReserveCooldownOrCallSuccess() throws Exception {
+    @Test void staleIdentityAndShutdownDoNotReserveCooldownOrCallSuccess() throws Exception {
         try (var session = open(seed())) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
+            deploy(session, 4);
             reject(reply -> session.requestMonsterSkill(UUID.randomUUID(), player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             reject(reply -> session.requestMonsterSkill(round, player, 4, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             reject(reply -> session.requestMonsterSkill(round, player, 3, 4, MonsterSkill.SKELETON_QUIVER, NOW, reply));
-            reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.ZOMBIE_SUMMON, NOW, reply));
             assertTrue(session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().isEmpty());
             session.prepareStop();
             reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             assertEquals(RoundSession.State.OPEN, session.state());
-        }
-    }
-
-    @Test void retiredZombieSkillKeepsHistoricalDeadlineButCannotWriteOrInvokeEffect() throws Exception {
-        Path path = seed(MonsterRole.ZOMBIE, Map.of(MonsterSkill.ZOMBIE_SUMMON, NOW + 90_000));
-        try (var session = open(path)) {
-            request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
-            var before = session.snapshot().orElseThrow();
-            var effects = new AtomicInteger();
-            var answer = new AtomicReference<RoundSession.Reply>();
-            session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.ZOMBIE_SUMMON, NOW + 90_000, reply -> {
-                if (reply.success()) effects.incrementAndGet();
-                answer.set(reply);
-            });
-            pump(() -> answer.get() != null);
-            assertFalse(answer.get().success());
-            assertTrue(answer.get().message().contains("已退役"));
-            assertEquals(0, effects.get());
-            assertFalse(session.mutationPending());
-            assertEquals(before, session.snapshot().orElseThrow());
-            // The active skill still separately enforces the deployed species requirement.
-            reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
-            try (var store = new SqliteRoundStore(path, "test")) {
-                var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
-                assertEquals(before.version(), saved.version());
-                assertEquals(NOW + 90_000, saved.participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.ZOMBIE_SUMMON));
-            }
-        }
-        try (var session = open(path)) {
-            assertEquals(45_000, session.snapshot().orElseThrow().participants().get(player)
-                    .monsterSkillRemainingMillis(MonsterSkill.ZOMBIE_SUMMON, NOW + 45_000));
         }
     }
 
@@ -170,14 +140,11 @@ class MonsterSkillSessionTest {
         for (int level = 1; level < BowArm.MAX_LEVEL; level++)
             wallet = wallet.buy(base, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, wallet.nextPrice(base, ShopOffer.ARMS_ASSAULT));
         var participant = new Participant(player, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                123, 0, 3, 0, role, MonsterDimension.OVERWORLD, 0, 4, cooldowns, wallet);
-        var values = new java.util.LinkedHashMap<>(base.combatValues());
-        values.put("skeleton.burstCooldownMillis", 90_000.0);
-        var rules = new RulesConfig(base.schemaVersion(), base.mode(), base.minecraftVersion(), base.difficulty(),
-                base.generationRule(), values, base.startCountdownMillis(),
-                base.successCelebrationMillis(), base.failureDisplayMillis());
-        var snapshot = new RoundSnapshot(round, 1, 123, 0, rules, RoundPhase.RUNNING,
-                PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant), true, false, null);
+                123, 0, 3, 0, role, 0, 4, cooldowns, wallet);
+        // The one-star human every sortie hunts.
+        var human = new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false);
+        var snapshot = new RoundSnapshot(round, 1, 123, 0, base, RoundPhase.RUNNING,
+                PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant, quarry, human), true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"));
         }
@@ -191,7 +158,14 @@ class MonsterSkillSessionTest {
         pump(() -> !session.mutationPending());
         session.onOnline(player, "Monster", true);
         pump(() -> !session.mutationPending());
+        session.onOnline(quarry, "Quarry", true);
+        pump(() -> !session.mutationPending());
         return session;
+    }
+
+    private void deploy(RoundSession session, int sortie) throws Exception {
+        var reply = TestSessions.deploy(session, this::pump, round, player, 3, sortie, quarry);
+        assertTrue(reply.success(), reply.message());
     }
 
     private void request(Consumer<Consumer<RoundSession.Reply>> action) throws Exception {

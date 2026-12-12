@@ -31,7 +31,7 @@ class TotemTradeTest {
 
     private static Participant camp(UUID id, int charges, MonsterWallet wallet) {
         return new Participant(id, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                70, 20, 1, charges, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 3, Map.of()).withWallet(wallet);
+                70, 20, 1, charges, MonsterRole.ZOMBIE, 0, 3, Map.of()).withWallet(wallet);
     }
 
     private RoundEngine engine(int stock, Participant... monsters) {
@@ -81,7 +81,7 @@ class TotemTradeTest {
     @Test void theCreeperBoothCountsWhileGiftsIncomeAndAdministratorsDoNot() {
         var wallet = MonsterWallet.EMPTY.credit(100).chooseRole(RULES, MonsterRole.CREEPER).unlockCreeper(35);
         assertEquals(35, wallet.netSpent());
-        wallet = wallet.chargeCreeper(RULES, 40);
+        wallet = wallet.chargeCreeper(40);
         assertEquals(75, wallet.netSpent());
         assertEquals(75, wallet.spendCoins(10).netSpent(), "Dropped or taken coins are not spending");
         assertEquals(75, wallet.credit(50).netSpent(), "Income is not spending");
@@ -225,7 +225,7 @@ class TotemTradeTest {
         assertEquals(total, TotemLedger.total(engine.view()));
     }
 
-    @Test void staleBodiesHumansAndRoundsWithoutCoinsCannotTrade() {
+    @Test void staleBodiesAndHumansCannotTrade() {
         var engine = engine(1, camp(buyer, 0, spent(5, 250)));
         assertThrows(IllegalStateException.class, () -> engine.proposeTotemTrade(UUID.randomUUID(), UUID.randomUUID(), buyer, 1, 3));
         assertThrows(IllegalStateException.class, () -> engine.proposeTotemTrade(UUID.randomUUID(), round, buyer, 2, 3));
@@ -264,7 +264,7 @@ class TotemTradeTest {
     @Test void aBuyerOutOnASortieCountsToo() {
         var deployed = camp(buyer, 0, spent(5, 300));
         deployed = new Participant(buyer, "Monster", ParticipantRole.MONSTER_DEPLOYED, true, false,
-                70, 20, 1, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 3, Map.of()).withWallet(deployed.wallet());
+                70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3, Map.of()).withWallet(deployed.wallet());
         assertTrue(TotemTrade.rescueInStock(RULES, 1, List.of(deployed)), "It can come back to the witch and buy");
     }
 

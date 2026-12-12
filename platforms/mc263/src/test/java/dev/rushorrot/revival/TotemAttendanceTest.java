@@ -2,7 +2,6 @@ package dev.rushorrot.revival;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.revival.TotemAttendance.Stand;
@@ -19,8 +18,7 @@ class TotemAttendanceTest {
     private static final int RADIUS = TotemExpiry.DEFAULT_RADIUS;
 
     private static Participant participant(UUID id, ParticipantRole role, boolean online, int life) {
-        return new Participant(id, "P", role, online, false, 0, 0, life, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD,
-                0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+        return new Participant(id, "P", role, online, false, 0, 0, life, 0, MonsterRole.ZOMBIE, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, Map.of(), MonsterWallet.EMPTY, 0, false);
     }
 
     private static RoundSnapshot round(RulesConfig rules, Participant... players) {
@@ -73,7 +71,7 @@ class TotemAttendanceTest {
         assertTrue(near(round(deployed), PLAYER, new Stand(OVERWORLD, 100.5, 200.5)));
         var camp = participant(PLAYER, ParticipantRole.MONSTER_LOBBY, true, 1);
         assertFalse(near(round(camp), PLAYER, new Stand(OVERWORLD, 100.5, 200.5)));
-        for (var role : List.of(ParticipantRole.LOBBY, ParticipantRole.HUMAN_RESPAWNING, ParticipantRole.TRANSITION_PENDING,
+        for (var role : List.of(ParticipantRole.LOBBY,
                 ParticipantRole.WITHDRAWN, ParticipantRole.DISQUALIFIED)) {
             assertFalse(near(round(participant(PLAYER, role, true, 1)), PLAYER, new Stand(OVERWORLD, 100.5, 200.5)), role.name());
         }
@@ -86,20 +84,14 @@ class TotemAttendanceTest {
         assertFalse(near(round(human()), UUID.randomUUID(), new Stand(OVERWORLD, 100.5, 200.5)), "Not a participant");
     }
 
-    @Test void oneNearPlayerIsEnoughAndRoundsWithoutCoinsReportNobody() {
+    @Test void oneNearPlayerIsEnough() {
         var far = participant(UUID.randomUUID(), ParticipantRole.HUMAN_ACTIVE, true, 1);
         var stands = Map.of(far.id(), new Stand(OVERWORLD, 1000, 1000), PLAYER, new Stand(OVERWORLD, 101, 201));
         assertEquals(Set.of(TOKEN), TotemAttendance.attended(round(far, human()), stands));
-        assertTrue(TotemAttendance.attended(round(RulesConfig.defaults().withMode(GameMode.NORMAL), human()), stands).isEmpty(),
-                "Totems never return without coins: nothing to report");
     }
 
     @Test void theRadiusComesFromTheRules() {
-        var values = new HashMap<>(RulesConfig.defaults().combatValues());
-        values.put(TotemExpiry.RADIUS_KEY, 8.0);
-        var d = RulesConfig.defaults();
-        var rules = new RulesConfig(d.schemaVersion(), d.mode(), d.minecraftVersion(), d.difficulty(), d.generationRule(), values,
-                d.startCountdownMillis(), d.successCelebrationMillis(), d.failureDisplayMillis());
+        var rules = RulesConfig.defaults().with(TotemExpiry.RADIUS_KEY, 8.0);
         assertTrue(near(round(rules, human()), PLAYER, new Stand(OVERWORLD, 108.5, 200.5)));
         assertFalse(near(round(rules, human()), PLAYER, new Stand(OVERWORLD, 109, 200.5)));
     }

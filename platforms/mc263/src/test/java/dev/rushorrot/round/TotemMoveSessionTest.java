@@ -93,7 +93,7 @@ class TotemMoveSessionTest {
     Path seed() throws Exception {
         Path path = temp.toRealPath().resolve("move-" + UUID.randomUUID() + ".sqlite");
         var player = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
         var players = new LinkedHashMap<UUID, Participant>(Map.of(human, player));
         var rules = RulesConfig.defaults();
         var totems = new LinkedHashMap<UUID, LooseTotem>(Map.of(token,
@@ -101,7 +101,6 @@ class TotemMoveSessionTest {
         var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null, totems);
         try (var store = new SqliteRoundStore(path, "test")) {
-            store.savePendingRules(rules.encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE")));
         }
         return path;

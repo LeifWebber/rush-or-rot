@@ -241,21 +241,14 @@ public final class CampTrophyGameTest {
         f.eligible.add(f.donor.id());
         f.start();
 
-        // A round without monster coins shows heads, and only heads.
         var defaults = RulesConfig.defaults();
-        var values = new HashMap<>(defaults.combatValues());
-        values.keySet().removeIf(key -> key.startsWith(MonsterCoins.STARTER));
-        var plain = new RulesConfig(defaults.schemaVersion(), defaults.mode(), defaults.minecraftVersion(), defaults.difficulty(),
-                defaults.generationRule(), values, defaults.startCountdownMillis(), defaults.successCelebrationMillis(), defaults.failureDisplayMillis());
-        test.assertFalse(MonsterCoins.enabled(plain), "A round without coins");
         var heads = trophies(50);
         var wallet = wallet(10, Map.of());
-        f.committed = f.scripted(plain, wallet, heads.subList(0, 2));
+        f.committed = f.scripted(defaults, wallet, heads.subList(0, 2));
         f.tick();
-        test.assertValueEqual(f.shown(f.donor), ids(heads.subList(0, 2)), "Heads are shown without coins");
-        test.assertFalse(inventory.contains(CampKit::isCoin), "And nothing of the shop");
-        inventory.setSelectedSlot(0);
-        test.assertTrue(inventory.getItem(0).getMaxStackSize() == 1, "Never stacked");
+        test.assertValueEqual(f.shown(f.donor), ids(heads.subList(0, 2)), "Heads are shown");
+        f.select(f.donor, CampKit::isTrophy);
+        test.assertTrue(inventory.getSelectedItem().getMaxStackSize() == 1, "Never stacked");
         test.assertValueEqual(HeldItemHints.of(player), Optional.of("复生时自动带走"), "Its usage on the action bar");
         test.assertFalse(CampTransfers.is(TrophyHead.item(heads.getFirst(), f.server.registryAccess())), "A plain head is none of the camp's");
 
@@ -309,14 +302,14 @@ public final class CampTrophyGameTest {
         steady(f, "The rebuilt kit");
 
         inventory.clearContent();
-        f.committed = f.scripted(plain, wallet, heads.subList(0, 1));
+        f.committed = f.scripted(defaults, wallet, heads.subList(0, 1));
         player.setItemSlot(EquipmentSlot.HEAD, f.projection(CampKit.trophyData(heads.getFirst().id())));
         f.tick();
         test.assertTrue(player.getItemBySlot(EquipmentSlot.HEAD).isEmpty() && f.shown(f.donor).equals(ids(heads.subList(0, 1))), "Never left worn");
 
         // A watched vault animation holds the projection still.
         CampKit.hold(player, true);
-        f.committed = f.scripted(plain, wallet, heads.subList(0, 3));
+        f.committed = f.scripted(defaults, wallet, heads.subList(0, 3));
         f.tick();
         test.assertValueEqual(f.shown(f.donor).size(), 1, "Held");
         CampKit.hold(player, false);
@@ -359,7 +352,7 @@ public final class CampTrophyGameTest {
         return heads;
     }
     private static Participant participant(TestClient c, ParticipantRole role, MonsterWallet wallet, List<Trophy> heads) {
-        return new Participant(c.id(), c.name(), role, true, false, 0, 0, 1, 0, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(),
+        return new Participant(c.id(), c.name(), role, true, false, 0, 0, 1, 0, MonsterRole.ZOMBIE, 0, 0, Map.of(),
                 wallet, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE, false, new Trophies(heads, 0, List.of()));
     }
     private static CompoundTag unreadable() {

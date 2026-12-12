@@ -103,7 +103,7 @@ public final class LobbyStorage {
 
     /**
      * Startup cleanup (design 10.2): deletes leftover staging copies, every {@code dimensions/rush_or_rot/lobby_<n>} except
-     * {@code keep} and the {@code loaded} ones, the old flat camp's {@code dimensions/rush_or_rot/lobby} and its {@code rush_or_rot/lobby-layout.txt}.
+     * {@code keep} and the {@code loaded} ones.
      * Returns the highest lobby sequence seen anywhere, so a new install never reuses a number. Workshop directories are
      * the workshop's ({@code WorkshopStorage.cleanup}).
      */
@@ -131,13 +131,10 @@ public final class LobbyStorage {
                         highest = Math.max(highest, seq.getAsInt());
                         if (keep.isPresent() && keep.getAsInt() == seq.getAsInt() || loaded.contains(name)) continue;
                         deleteTree(child);
-                    } else if (name.equals("lobby") && !loaded.contains(name)) deleteTree(child);
+                    }
                 }
             }
         }
-        var legacyManifest = worldRoot.resolve("rush_or_rot/lobby-layout.txt");
-        RoundWorldPaths.checkAncestors(legacyManifest.getParent(), true);
-        Files.deleteIfExists(legacyManifest);
         return highest;
     }
 

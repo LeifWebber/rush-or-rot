@@ -19,7 +19,6 @@ if /i "%~1"=="--instance" set "KEY=Instance"
 if /i "%~1"=="--reset" set "KEY=Reset"
 if /i "%~1"=="--port" set "KEY=Port"
 if /i "%~1"=="--seed" set "KEY=Seed"
-if /i "%~1"=="--mode" set "KEY=Mode"
 if /i "%~1"=="--memory" set "KEY=Memory"
 if /i "%~1"=="--mc" set "KEY=Mc"
 if defined KEY (
@@ -80,7 +79,6 @@ echo                      两种重置都默认保留工坊草稿和导入文件
 echo   --drop-drafts      配合 --reset 使用：工坊草稿和导入文件夹也一起删掉（单独使用会报错）
 echo   --port PORT        服务端端口，默认 25565；不指定时若被占用，这次自动换下一个空闲端口
 echo   --seed SEED        新存档种子，默认 3leaves（配合 --reset world/all 使用）
-echo   --mode MODE        新一轮初始模式 normal ^| hardcore，默认 hardcore
 echo   --memory SIZE      最大内存，如 2G、4096M，默认 2G
 echo   --offline/--online 关闭／开启正版验证，默认开启
 echo   --no-competition   关闭比赛运行时（--competition 重新开启），默认开启

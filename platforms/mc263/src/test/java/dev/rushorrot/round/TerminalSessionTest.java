@@ -22,6 +22,10 @@ final class TerminalSessionTest {
     @TempDir Path directory;
     private final UUID player = UUID.randomUUID();
     private final UUID dragon = UUID.randomUUID();
+    /** Short timers so the terminal phases pass quickly; the session reads the seeded round back onto them. */
+    private static final RulesConfig RULES = new RulesConfig(RulesConfig.defaults().minecraftVersion(),
+            RulesConfig.defaults().difficulty(), RulesConfig.defaults().generationRule(), RulesConfig.defaults().combatValues(),
+            1, 2_000, 1_000);
 
     @BeforeEach void canonicalTemporaryDirectory() throws Exception { directory = directory.toRealPath(); }
 
@@ -46,7 +50,7 @@ final class TerminalSessionTest {
             pump(callbacks, () -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
             assertEquals(TimeUnit.SECONDS.toNanos(7), session.view().orElseThrow().challengeNanos());
             assertEquals(player, session.snapshot().orElseThrow().result().winner());
-            assertEquals(ParticipantRole.HUMAN_RESPAWNING, session.snapshot().orElseThrow().participants().get(player).role());
+            assertEquals(ParticipantRole.MONSTER_LOBBY, session.snapshot().orElseThrow().participants().get(player).role());
             session.captureDragonDeath(lethal(original.roundId(), clock.get()), dragon, null);
             assertFalse(session.mutationPending(), "Repeated lethal callbacks cannot overwrite terminal result");
             session.tick();
@@ -70,10 +74,10 @@ final class TerminalSessionTest {
         try (var store = new SqliteRoundStore(database, "test")) {
             assertTrue(store.terminal(original.roundId()).isPresent());
             assertEquals(1, store.evidence(original.roundId(), "COMBAT", 10).size());
-            var old = RoundSnapshotCodec.decode(store.load(original.roundId()).orElseThrow().payload());
+            var old = RoundSnapshotCodec.decode(store.load(original.roundId()).orElseThrow().payload(), RULES);
             assertEquals(TimeUnit.SECONDS.toNanos(7), old.challengeNanos());
             assertEquals(player, old.result().winner());
-            assertEquals(2, RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).sequence());
+            assertEquals(2, RoundSnapshotCodec.decode(store.latest().orElseThrow().payload(), RULES).sequence());
         }
     }
 
@@ -98,7 +102,7 @@ final class TerminalSessionTest {
         try (var store = new SqliteRoundStore(database, "test")) {
             assertTrue(store.terminal(original.roundId()).isEmpty());
             assertTrue(store.evidence(original.roundId(), "COMBAT", 10).isEmpty());
-            assertFalse(RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).cleanShutdown());
+            assertFalse(RoundSnapshotCodec.decode(store.latest().orElseThrow().payload(), RULES).cleanShutdown());
         }
     }
 
@@ -165,7 +169,7 @@ final class TerminalSessionTest {
         session.close();
         for (var callback : callbacks) callback.run();
         try (var store = new SqliteRoundStore(database, "test")) {
-            var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
+            var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload(), RULES);
             assertTrue(saved.cleanShutdown());
             assertEquals(TimeUnit.SECONDS.toNanos(3), saved.challengeNanos());
             assertEquals(player, saved.result().winner());
@@ -216,26 +220,21 @@ final class TerminalSessionTest {
         session.adapterFailure("world save failed", new IllegalStateException("fixture"));
         session.close();
         try (var store = new SqliteRoundStore(database, "test")) {
-            var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
+            var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload(), RULES);
             assertFalse(saved.cleanShutdown(), "Platform failure must not create a clean recovery marker");
             assertEquals(TimeUnit.SECONDS.toNanos(3), saved.challengeNanos());
             assertEquals(player, saved.result().winner());
-            assertEquals(ParticipantRole.HUMAN_RESPAWNING, saved.participants().get(player).role());
+            assertEquals(ParticipantRole.MONSTER_LOBBY, saved.participants().get(player).role());
             assertTrue(store.terminal(original.roundId()).isPresent(), "Accepted lethal evidence still drains atomically");
         }
     }
 
     private RoundSnapshot seed(Path database, RoundPhase phase, RoundResult result, long remaining) throws Exception {
-        var defaults = RulesConfig.defaults().withMode(GameMode.NORMAL);
-        var rules = new RulesConfig(defaults.schemaVersion(), defaults.mode(), defaults.minecraftVersion(),
-                defaults.difficulty(), defaults.generationRule(), defaults.combatValues(),
-                1, 2_000, 1_000);
-        var snapshot = new RoundSnapshot(UUID.randomUUID(), 1, 42, 0, rules, phase, PauseReason.SERVER_STOPPED,
+        var snapshot = new RoundSnapshot(UUID.randomUUID(), 1, 42, 0, RULES, phase, PauseReason.SERVER_STOPPED,
                 result == null ? 0 : 123_000_000, remaining,
                 Map.of(player, new Participant(player, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)),
                 true, false, result);
         try (var store = new SqliteRoundStore(database, "test")) {
-            store.savePendingRules(rules.encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             store.commit(new SnapshotWrite(snapshot.roundId(), -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL"));
         }
         return snapshot;
@@ -249,7 +248,7 @@ final class TerminalSessionTest {
     }
 
     private static RoundSession open(Path database, AtomicLong clock, LinkedBlockingQueue<Runnable> callbacks) throws Exception {
-        var session = TestSessions.open(database, clock::get, callbacks::add);
+        var session = TestSessions.open(database, clock::get, callbacks::add, RULES);
         pump(callbacks, () -> session.state() == RoundSession.State.OPEN);
         session.adaptersReady(session.snapshot().orElseThrow().roundId());
         pump(callbacks, () -> !session.mutationPending());

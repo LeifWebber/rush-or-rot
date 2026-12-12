@@ -10,7 +10,7 @@ import java.util.function.Consumer;
 public record Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                           long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                           int revivalCharges,
-                          MonsterRole monsterRole, MonsterDimension monsterDimension,
+                          MonsterRole monsterRole,
                           long monsterCooldownNanos, int monsterDeploymentSequence,
                           Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
                           long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
@@ -32,7 +32,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         Objects.requireNonNull(wallet);
         if (lifeHumanNanos < 0 || lifeHumanNanos > humanNanos) throw new IllegalArgumentException("Invalid life survival time");
         Objects.requireNonNull(id); Objects.requireNonNull(role); Objects.requireNonNull(name);
-        Objects.requireNonNull(monsterRole); Objects.requireNonNull(monsterDimension);
+        Objects.requireNonNull(monsterRole);
         monsterSkillReadyAtMillis = Map.copyOf(Objects.requireNonNull(monsterSkillReadyAtMillis));
         if (monsterSkillReadyAtMillis.values().stream().anyMatch(readyAt -> readyAt < 0)) {
             throw new IllegalArgumentException("Invalid monster skill cooldown");
@@ -42,8 +42,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
                 || revivalCharges < 0 || monsterCooldownNanos < 0 || monsterDeploymentSequence < 0) {
             throw new IllegalArgumentException("Invalid participant counters");
         }
-        if ((role == ParticipantRole.HUMAN_ACTIVE || role == ParticipantRole.HUMAN_RESPAWNING)
-                && (joinedAtChallengeNanos < 0 || lifeSequence == 0)) {
+        if (role == ParticipantRole.HUMAN_ACTIVE && (joinedAtChallengeNanos < 0 || lifeSequence == 0)) {
             throw new IllegalArgumentException("Human identity requires an admitted life");
         }
         if (ready && role != ParticipantRole.LOBBY) throw new IllegalArgumentException("Only lobby players can be ready");
@@ -59,14 +58,14 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,
-                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       MonsterRole monsterRole,
                        long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
                        long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
                        WitchRecord witch, Sortie sortie, boolean shelterWaived, Trophies trophies,
                        PlayerSkin skin, MonsterKills monsterKills) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                 monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
                 shelterWaived, trophies, skin, monsterKills, null);
     }
@@ -75,13 +74,13 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,
-                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       MonsterRole monsterRole,
                        long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
                        long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
                        WitchRecord witch, Sortie sortie, boolean shelterWaived, Trophies trophies) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                 monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
                 shelterWaived, trophies, null, MonsterKills.NONE);
     }
@@ -90,13 +89,13 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,
-                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       MonsterRole monsterRole,
                        long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
                        long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
                        WitchRecord witch, Sortie sortie, boolean shelterWaived) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                 monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
                 shelterWaived, Trophies.NONE);
     }
@@ -105,13 +104,13 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,
-                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       MonsterRole monsterRole,
                        long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
                        long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
                        WitchRecord witch, Sortie sortie) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                 monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, false);
     }
 
@@ -119,13 +118,13 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,
-                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       MonsterRole monsterRole,
                        long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
                        long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
                        WitchRecord witch) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                 monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, Sortie.NONE);
     }
 
@@ -136,12 +135,12 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,
-                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       MonsterRole monsterRole,
                        long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
                        long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                 monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, WitchRecord.NONE);
     }
 
@@ -149,12 +148,12 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,
-                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       MonsterRole monsterRole,
                        long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
                        long lifeHumanNanos, boolean entering, HumanThreat threat) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                 monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, Map.of(), WitchRecord.NONE);
     }
 
@@ -162,12 +161,12 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,
-                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       MonsterRole monsterRole,
                        long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet,
                        long lifeHumanNanos, boolean entering) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                 monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, HumanThreat.NONE);
     }
 
@@ -175,11 +174,11 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,
-                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       MonsterRole monsterRole,
                        long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet, long lifeHumanNanos) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                 monsterSkillReadyAtMillis, wallet, lifeHumanNanos, false);
     }
 
@@ -187,11 +186,11 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,
-                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       MonsterRole monsterRole,
                        long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis, MonsterWallet wallet) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                 monsterSkillReadyAtMillis, wallet, 0);
     }
 
@@ -199,11 +198,11 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,
-                       MonsterRole monsterRole, MonsterDimension monsterDimension,
+                       MonsterRole monsterRole,
                        long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                 monsterSkillReadyAtMillis, MonsterWallet.EMPTY);
     }
 
@@ -211,10 +210,10 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        boolean revivalEntitled, MonsterRole monsterRole,
-                       MonsterDimension monsterDimension, long monsterCooldownNanos, int monsterDeploymentSequence,
+                       long monsterCooldownNanos, int monsterDeploymentSequence,
                        Map<MonsterSkill, Long> monsterSkillReadyAtMillis) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                revivalEntitled ? 1 : 0, monsterRole, monsterDimension, monsterCooldownNanos,
+                revivalEntitled ? 1 : 0, monsterRole, monsterCooldownNanos,
                 monsterDeploymentSequence, monsterSkillReadyAtMillis);
     }
 
@@ -262,7 +261,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         if (!destination.isExcluded()) throw new IllegalArgumentException("退出身份必须为主动退出或取消资格");
         // Deliberately not a copy(): only the history survives, so any field added later is cleared on exit.
         return new Participant(id, name, destination, connected(), false, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, 0, monsterRole, monsterDimension, 0,
+                lifeSequence, 0, monsterRole, 0,
                 monsterDeploymentSequence, Map.of()).withRecordOf(this);
     }
 
@@ -291,9 +290,9 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        boolean revivalEntitled, MonsterRole monsterRole,
-                       MonsterDimension monsterDimension, long monsterCooldownNanos, int monsterDeploymentSequence) {
+                       long monsterCooldownNanos, int monsterDeploymentSequence) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                revivalEntitled, monsterRole, monsterDimension, monsterCooldownNanos,
+                revivalEntitled, monsterRole, monsterCooldownNanos,
                 monsterDeploymentSequence, Map.of());
     }
 
@@ -302,7 +301,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        boolean revivalEntitled) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                revivalEntitled, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0);
+                revivalEntitled, MonsterRole.ZOMBIE, 0, 0);
     }
 
     public Participant withSession(String newName, boolean connected) {
@@ -332,12 +331,9 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         });
     }
 
-    Participant selectMonster(MonsterRole selection, MonsterDimension dimension) {
-        return copy(c -> { c.ready = false; c.monsterRole = selection; c.monsterDimension = dimension; });
+    Participant selectMonsterRole(MonsterRole selection) {
+        return copy(c -> { c.ready = false; c.monsterRole = selection; });
     }
-
-    /** PERSONAL_TARGET never changes the historical dimension preference. */
-    Participant selectMonsterRole(MonsterRole selection) { return selectMonster(selection, monsterDimension); }
 
     Participant monsterLobby(long cooldown) {
         return copy(c -> {
@@ -475,7 +471,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     private static final class Copy {
         UUID id; String name; ParticipantRole role; boolean online; boolean ready;
         long humanNanos; long joinedAtChallengeNanos; int lifeSequence; int revivalCharges;
-        MonsterRole monsterRole; MonsterDimension monsterDimension;
+        MonsterRole monsterRole;
         long monsterCooldownNanos; int monsterDeploymentSequence;
         Map<MonsterSkill, Long> monsterSkillReadyAtMillis; MonsterWallet wallet;
         long lifeHumanNanos; boolean entering; HumanThreat threat; Map<UUID, Long> huntLocks;
@@ -486,7 +482,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
             id = from.id; name = from.name; role = from.role; online = from.online; ready = from.ready;
             humanNanos = from.humanNanos; joinedAtChallengeNanos = from.joinedAtChallengeNanos;
             lifeSequence = from.lifeSequence; revivalCharges = from.revivalCharges;
-            monsterRole = from.monsterRole; monsterDimension = from.monsterDimension;
+            monsterRole = from.monsterRole;
             monsterCooldownNanos = from.monsterCooldownNanos; monsterDeploymentSequence = from.monsterDeploymentSequence;
             monsterSkillReadyAtMillis = from.monsterSkillReadyAtMillis; wallet = from.wallet;
             lifeHumanNanos = from.lifeHumanNanos; entering = from.entering; threat = from.threat;
@@ -496,7 +492,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
 
         Participant build() {
             return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                    revivalCharges, monsterRole, monsterDimension, monsterCooldownNanos, monsterDeploymentSequence,
+                    revivalCharges, monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                     monsterSkillReadyAtMillis, wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
                     shelterWaived, trophies, skin, monsterKills, stronghold);
         }

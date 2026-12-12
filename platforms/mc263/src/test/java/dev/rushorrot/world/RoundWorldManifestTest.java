@@ -69,7 +69,8 @@ final class RoundWorldManifestTest {
         var snapshot = RoundEngine.create(ROUND, 1, 12345, RulesConfig.defaults(), () -> 0).committed();
         recovered.requireSnapshot(snapshot);
         assertEquals(initial.generators, recovered.generators);
-        assertEquals(initial.rules, recovered.rules);
+        assertEquals(initial.generationRule, recovered.generationRule);
+        assertEquals(initial.difficulty, recovered.difficulty);
         assertNull(recovered.spawn);
         var document = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
         for (String dimension : RoundWorldManifest.DIMENSIONS) {
@@ -98,7 +99,7 @@ final class RoundWorldManifestTest {
         assertThrows(IOException.class, () -> recovered.requireSnapshot(
                 RoundEngine.create(ROUND, 1, 54321, RulesConfig.defaults(), () -> 0).committed()));
         assertThrows(IOException.class, () -> recovered.requireSnapshot(
-                RoundEngine.create(ROUND, 1, 12345, RulesConfig.defaults().withMode(dev.rushorrot.core.config.GameMode.NORMAL), () -> 0).committed()));
+                RoundEngine.create(ROUND, 1, 12345, RulesConfig.defaults().withDifficulty(dev.rushorrot.core.config.Difficulty.NORMAL), () -> 0).committed()));
         assertEquals(before, Files.readString(file));
     }
 
@@ -186,6 +187,7 @@ final class RoundWorldManifestTest {
             generator.addProperty("settings", "minecraft:" + dimension);
             generators.put(dimension, generator);
         }
-        return new RoundWorldManifest(ROUND, 12345, RulesConfig.defaults().encode(), generators, null);
+        return new RoundWorldManifest(ROUND, 12345, RulesConfig.defaults().generationRule(),
+                RulesConfig.defaults().difficulty(), generators, null);
     }
 }

@@ -13,7 +13,6 @@ public final class TestProperties {
     public static final String CAMP_HONOUR_DISPLAY = "ror.test.campHonourDisplay";
     public static final String CAMP_REPLAY = "ror.test.campReplay";
     public static final String CELEBRATION = "ror.test.celebration";
-    public static final String CELEBRATION_RECORD = "ror.test.celebrationRecord";
     public static final String CAMP_CEREMONY = "ror.test.campCeremony";
     public static final String COMBAT_DEPARTURE = "ror.test.combatDeparture";
     public static final String CREEPER_UNLOCK = "ror.test.creeperUnlock";

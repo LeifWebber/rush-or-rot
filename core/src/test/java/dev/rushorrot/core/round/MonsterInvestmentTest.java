@@ -116,7 +116,7 @@ class MonsterInvestmentTest {
     }
 
     @Test void aChargedTicketCountsItsChargeOnEveryFreshSortie() {
-        var deployed = chosen(MonsterRole.CREEPER, 75).unlockCreeper(30).chargeCreeper(RULES, 40)
+        var deployed = chosen(MonsterRole.CREEPER, 75).unlockCreeper(30).chargeCreeper(40)
                 .deploy(RULES, MonsterRole.CREEPER);
         assertEquals(70_000, deployed.sortieInvestment(), "the unlock and the charge");
         var back = deployed.endSortie();
@@ -135,21 +135,9 @@ class MonsterInvestmentTest {
     @Test void aChargeBoughtDuringAPauseCountsAtOnceAndNotAgainOnResuming() {
         var parked = chosen(MonsterRole.CREEPER, 70).unlockCreeper(30).deploy(RULES, MonsterRole.CREEPER).park("creeper-body");
         assertEquals(30_000, parked.sortieInvestment());
-        var charged = parked.chargeCreeper(RULES, 40);
+        var charged = parked.chargeCreeper(40);
         assertEquals(0, charged.coins());
         assertEquals(70_000, charged.sortieInvestment());
         assertEquals(70_000, charged.deploy(RULES, MonsterRole.CREEPER).sortieInvestment());
-
-        var legacy = MonsterWorthTest.withoutSpoils();
-        var old = MonsterWallet.EMPTY.credit(70).chooseRole(legacy, MonsterRole.CREEPER).unlockCreeper(30)
-                .deploy(legacy, MonsterRole.CREEPER).park("creeper-body");
-        assertEquals(0, old.chargeCreeper(legacy, 40).sortieInvestment(), "rounds without spoils count nothing");
-    }
-
-    @Test void roundsWithoutSpoilsCountNothing() {
-        var legacy = MonsterWorthTest.withoutSpoils();
-        var wallet = MonsterWallet.EMPTY.credit(100).chooseRole(legacy, MonsterRole.ZOMBIE)
-                .buy(legacy, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 8);
-        assertEquals(0, wallet.deploy(legacy, MonsterRole.ZOMBIE).sortieInvestment());
     }
 }

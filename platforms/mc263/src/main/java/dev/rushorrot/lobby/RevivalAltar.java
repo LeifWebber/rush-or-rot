@@ -1,6 +1,5 @@
 package dev.rushorrot.lobby;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.lobby.LobbyHints;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.Presence;
@@ -156,7 +155,7 @@ public final class RevivalAltar {
 
     private void run(RoundSnapshot round, RoundSession session) {
         var lobby = LobbyWorld.open(server);
-        lobby.altarLit(round.rules().mode() == GameMode.HARDCORE && session.state() == RoundSession.State.OPEN
+        lobby.altarLit(session.state() == RoundSession.State.OPEN
                 && (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE));
         rites.entrySet().removeIf(e -> {
             boolean stale = server.getPlayerList().getPlayer(e.getKey()) != e.getValue().player;
@@ -262,7 +261,7 @@ public final class RevivalAltar {
                     BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.PROGRESS);
             dev.rushorrot.notice.StatusBars.show(player, dev.rushorrot.notice.StatusBars.Slot.PERSONAL, rite.bar);
             play(player, SoundEvents.BEACON_POWER_SELECT, .8f, 1f);
-            if (dev.rushorrot.core.round.MonsterCoins.enabled(round.rules()) && !supplied && wallet.affordsRevivalSupply(round.rules()))
+            if (!supplied && wallet.affordsRevivalSupply(round.rules()))
                 witchCalls(player, wallet.coins(), seat);
         }
         rite.dwell++;

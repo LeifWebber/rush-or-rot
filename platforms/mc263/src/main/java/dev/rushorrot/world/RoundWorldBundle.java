@@ -154,7 +154,8 @@ public final class RoundWorldBundle implements AutoCloseable {
             };
             generators.put(dimension, ChunkGenerator.CODEC.encodeStart(ops, worldDimensions.get(key).orElseThrow().generator()).getOrThrow());
         }
-        var initial = new RoundWorldManifest(snapshot.roundId(), snapshot.seed(), snapshot.rules().encode(), generators, null);
+        var initial = new RoundWorldManifest(snapshot.roundId(), snapshot.seed(), snapshot.rules().generationRule(),
+                snapshot.rules().difficulty(), generators, null);
         manifestIo = CompletableFuture.supplyAsync(() -> {
             try {
                 StorageGuard.requireWorldPreparation(root);
@@ -333,7 +334,7 @@ public final class RoundWorldBundle implements AutoCloseable {
             // A ready world can contain player changes. Recovery only validates it; it never repairs
             // blocks, recreates the End platform, clears containers, or regenerates terrain.
             if (!safeStanding(level, manifest.spawn)) throw new IllegalStateException("已准备出生点受损，保持大厅等待人工恢复；未修改世界");
-            // Legacy exit coordinates remain readable, but are no longer required or repaired.
+            // Only the spawn is checked: no exit point is required or repaired.
             state = State.READY;
             finishedNanos = System.nanoTime();
             return;

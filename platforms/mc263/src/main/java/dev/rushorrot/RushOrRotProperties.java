@@ -5,14 +5,19 @@ public final class RushOrRotProperties {
     private RushOrRotProperties() {}
 
     public static final String COMPETITION_ENABLED = "ror.competition.enabled";
-    public static final String ROUND_INITIAL_MODE = "ror.round.initialMode";
     public static final String STORAGE_FULL_CHECKPOINT_INTERVAL_SECONDS = "ror.storage.fullCheckpointIntervalSeconds";
     public static final String STORAGE_MINIMUM_FREE_BYTES = "ror.storage.minimumFreeBytes";
     /** showDistance, hideDistance, darken and darkenDistance; read once per server start. */
     public static final String HUNT_BOSS_BAR_PREFIX = "ror.hunt.bossBar.";
 
-    public static boolean competitionEnabled() { return Boolean.getBoolean(COMPETITION_ENABLED); }
-    public static String initialMode() { return System.getProperty(ROUND_INITIAL_MODE, "hardcore"); }
+    /** The competition runtime (lobby, rounds, profiles); on unless started with {@code -Dror.competition.enabled=false}. */
+    public static boolean competitionEnabled() { return unlessFalse(COMPETITION_ENABLED); }
+
+    /**
+     * A switch that is on by default: only the value {@code false} turns it off. A bare {@code -Dname} or a misspelt
+     * value leaves it on, where {@link Boolean#parseBoolean} would quietly read both as off.
+     */
+    private static boolean unlessFalse(String name) { return !"false".equalsIgnoreCase(System.getProperty(name)); }
     /** Vanilla's own autosave period; each point still costs one native save on the server thread. */
     public static final long DEFAULT_FULL_CHECKPOINT_INTERVAL_SECONDS = 300L;
     public static long fullCheckpointIntervalSeconds() { return Long.getLong(STORAGE_FULL_CHECKPOINT_INTERVAL_SECONDS, DEFAULT_FULL_CHECKPOINT_INTERVAL_SECONDS); }
@@ -24,14 +29,14 @@ public final class RushOrRotProperties {
      * or {@code close-recovery}, as the crash regressions need to inspect it.
      */
     public static final String RECOVERY_AUTO_VOID = "ror.recovery.autoVoid";
-    public static boolean recoveryAutoVoid() { return Boolean.parseBoolean(System.getProperty(RECOVERY_AUTO_VOID, "true")); }
+    public static boolean recoveryAutoVoid() { return unlessFalse(RECOVERY_AUTO_VOID); }
 
     /**
      * Whether ServerReplay footage shows each player disguised as a monster with their name above its head; on unless
      * set to false. Never affects what a client is shown in the game itself.
      */
     public static final String REPLAY_NAME_TAGS = "ror.replay.nameTags";
-    public static boolean replayNameTags() { return Boolean.parseBoolean(System.getProperty(REPLAY_NAME_TAGS, "true")); }
+    public static boolean replayNameTags() { return unlessFalse(REPLAY_NAME_TAGS); }
 
     /** Horizontal size limit of a lobby pack, in blocks per axis. */
     public static final String LOBBY_MAX_SIZE = "ror.lobby.maxSize";

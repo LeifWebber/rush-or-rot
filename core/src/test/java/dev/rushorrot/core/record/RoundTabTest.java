@@ -2,7 +2,6 @@ package dev.rushorrot.core.record;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import java.util.Map;
@@ -24,7 +23,7 @@ final class RoundTabTest {
         var round = snapshot(RoundPhase.RUNNING, PauseReason.NONE, 0,
                 Map.of(online.id(), online, offline.id(), offline, id, monster), false, null);
         var text = RoundTab.from(round, 2, null);
-        assertTrue(text.header().contains("极限挑战"));
+        assertTrue(text.header().lines().findFirst().orElseThrow().matches("怪猎速通 · 第 \\d+ 轮"), text.header());
         assertTrue(text.footer().contains("人类 1（离线 1）· 怪物 1\n"));
         assertTrue(text.footer().contains("进入过末地 2 人"));
         assertThrows(IllegalArgumentException.class, () -> RoundTab.from(round, -1, null));
@@ -54,19 +53,17 @@ final class RoundTabTest {
         assertTrue(failed.header().contains("挑战失败"));
         assertTrue(failed.header().contains("剩余 1 秒"));
     }
-    @Test void unsuccessfulDisplayAndLegacyCelebrationShowTheirActualOutcome() {
-        for (var phase : java.util.List.of(RoundPhase.SETTLING, RoundPhase.CELEBRATING)) {
-            for (var kind : java.util.List.of(RoundResult.Kind.FAILED, RoundResult.Kind.ABORTED)) {
-                var result = new RoundResult(kind, null, "terminal");
-                var text = RoundTab.from(snapshot(phase, PauseReason.SETTLED, 29_000_000_000L,
-                        Map.of(), false, result), 0, null);
-                String expected = kind == RoundResult.Kind.FAILED ? "挑战失败" : "本轮已中止";
-                assertTrue(text.header().contains(expected));
-                assertFalse(text.footer().contains(expected), "The outcome is the header's stage, not repeated");
-                assertTrue(text.header().contains("剩余 29 秒"));
-                assertFalse((text.header() + text.footer()).contains("庆祝"));
-                assertFalse(text.footer().contains("胜者"));
-            }
+    @Test void unsuccessfulDisplayShowsItsActualOutcome() {
+        for (var kind : java.util.List.of(RoundResult.Kind.FAILED, RoundResult.Kind.ABORTED)) {
+            var result = new RoundResult(kind, null, "terminal");
+            var text = RoundTab.from(snapshot(RoundPhase.SETTLING, PauseReason.SETTLED, 29_000_000_000L,
+                    Map.of(), false, result), 0, null);
+            String expected = kind == RoundResult.Kind.FAILED ? "挑战失败" : "本轮已中止";
+            assertTrue(text.header().contains(expected));
+            assertFalse(text.footer().contains(expected), "The outcome is the header's stage, not repeated");
+            assertTrue(text.header().contains("剩余 29 秒"));
+            assertFalse((text.header() + text.footer()).contains("庆祝"));
+            assertFalse(text.footer().contains("胜者"));
         }
     }
     @Test void rescueShowsRemainingTimeWithoutInventingOnlineHumansOrExposingEntitlementOwners() {
@@ -96,8 +93,8 @@ final class RoundTabTest {
         assertEquals(RoundTab.from(snapshot(RoundPhase.RUNNING, PauseReason.NONE, 0, Map.of(), false, null), 0, null).header().lines().skip(1).findFirst(),
                 none.header().lines().skip(1).findFirst());
         for (var phase : java.util.List.of(RoundPhase.WAITING, RoundPhase.COUNTDOWN, RoundPhase.SETTLING, RoundPhase.CELEBRATING, RoundPhase.ROTATING)) {
-            var result = phase == RoundPhase.WAITING || phase == RoundPhase.COUNTDOWN
-                    ? null : new RoundResult(RoundResult.Kind.FAILED, null, "terminal");
+            var result = phase == RoundPhase.WAITING || phase == RoundPhase.COUNTDOWN ? null
+                    : new RoundResult(phase == RoundPhase.CELEBRATING ? RoundResult.Kind.COMPLETED : RoundResult.Kind.FAILED, null, "terminal");
             var text = RoundTab.from(snapshot(phase, PauseReason.NOT_RUNNING, 0, Map.of(), false, result), 0, null, record);
             assertFalse(text.header().contains("纪录"), phase + " is not the challenge");
         }
@@ -107,7 +104,7 @@ final class RoundTabTest {
     }
     private static RoundSnapshot snapshot(RoundPhase phase, PauseReason pause, long remaining,
             Map<UUID, Participant> players, boolean uncertain, RoundResult result) {
-        return new RoundSnapshot(UUID.randomUUID(), 1, 12345, 1, RulesConfig.defaults().withMode(GameMode.HARDCORE),
+        return new RoundSnapshot(UUID.randomUUID(), 1, 12345, 1, RulesConfig.defaults(),
                 phase, pause, 3_723_999_000_000L, remaining, players, false, uncertain, result);
     }
 }

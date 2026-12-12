@@ -50,7 +50,6 @@ test-server.cmd                      # Windows（参数相同）
 | `--drop-drafts` | 配合 `--reset` 使用，工坊草稿和导入文件夹也一起删掉 |
 | `--instance NAME` | 使用另一个独立实例，默认 `default` |
 | `--port` / `--seed` / `--memory` | 端口（默认 25565）、新存档种子（默认 `3leaves`）、最大内存（默认 2G） |
-| `--mode normal\|hardcore` | 新一轮的初始模式，默认 `hardcore` |
 | `--offline` / `--online` | 关闭／开启正版验证 |
 | `--no-competition` | 关闭比赛运行时 |
 | `--no-build` | 不重新构建，直接启动 |

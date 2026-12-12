@@ -691,11 +691,9 @@ public final class LobbyInstallGameTest {
         var root = scratch(server, "lobby-cleanup");
         var dimensions = LobbyDimension.namespaceFolder(root);
         try {
-            for (var name : List.of("lobby_1/region", "lobby_3/region", "lobby_4", "lobby/region", "workshop_draft/region", "round_x/overworld"))
+            for (var name : List.of("lobby_1/region", "lobby_3/region", "lobby_4", "workshop_draft/region", "round_x/overworld"))
                 Files.createDirectories(dimensions.resolve(name));
             Files.writeString(dimensions.resolve("lobby_1/region/r.0.0.mca"), "old");
-            Files.createDirectories(root.resolve("rush_or_rot"));
-            Files.writeString(root.resolve("rush_or_rot/lobby-layout.txt"), "rush_or_rot:lobby\nCOMPLETE\n");
             var storage = new LobbyStorage(root.resolve("rush_or_rot/lobby"));
             Files.createDirectories(storage.installed(7).getParent());
             Files.writeString(storage.installed(7), "copy");
@@ -703,12 +701,11 @@ public final class LobbyInstallGameTest {
 
             int highest = storage.cleanup(root, OptionalInt.of(3), Set.of("lobby_4"));
             test.assertValueEqual(highest, 7, "The highest sequence counts installed copies too, so numbers are never reused");
-            test.assertTrue(!Files.exists(dimensions.resolve("lobby_1")) && !Files.exists(dimensions.resolve("lobby")), "Stale and legacy lobbies are deleted");
+            test.assertFalse(Files.exists(dimensions.resolve("lobby_1")), "A stale lobby is deleted");
             test.assertTrue(Files.isDirectory(dimensions.resolve("lobby_3/region")), "The current lobby is kept");
             test.assertTrue(Files.isDirectory(dimensions.resolve("lobby_4")), "A loaded dimension is never deleted");
             test.assertTrue(Files.isDirectory(dimensions.resolve("workshop_draft/region")) && Files.isDirectory(dimensions.resolve("round_x/overworld")),
                     "Other dimensions are not the lobby's to delete");
-            test.assertFalse(Files.exists(root.resolve("rush_or_rot/lobby-layout.txt")), "The old camp manifest is deleted");
             test.assertFalse(Files.exists(storage.staging(9)), "A staging copy an interrupted install left is deleted");
             test.assertTrue(Files.exists(storage.installed(7)), "Installed copies stay");
 

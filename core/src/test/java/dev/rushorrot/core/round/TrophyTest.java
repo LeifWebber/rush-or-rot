@@ -7,7 +7,6 @@ import dev.rushorrot.core.api.MonotonicClock;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatEvent;
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -20,7 +19,6 @@ import org.junit.jupiter.api.Test;
 /** The heads of hunted humans (docs/plan/猎杀成功与阵亡播报.md 2.2 and 2.4). */
 class TrophyTest {
     private static final RulesConfig RULES = RulesConfig.defaults();
-    private static final RulesConfig COINLESS = RulesConfig.decode(RULES.encode().replaceAll("(?m)^combat\\.coin\\..*\n", ""));
     private static final UUID MONSTER = new UUID(1, 1), RIVAL = new UUID(1, 2);
     private static final UUID ALICE = new UUID(2, 1), BOB = new UUID(2, 2), CAROL = new UUID(2, 3);
     private final UUID round = UUID.randomUUID();
@@ -45,12 +43,12 @@ class TrophyTest {
     }
 
     private static Participant human(UUID id) {
-        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
     }
 
     private static Participant camp(UUID id, int charges) {
         return new Participant(id, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                70, 20, 1, charges, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 3, Map.of());
+                70, 20, 1, charges, MonsterRole.ZOMBIE, 0, 3, Map.of());
     }
 
     private static Participant holding(Participant owner, Trophy... held) {
@@ -73,6 +71,11 @@ class TrophyTest {
     private RoundEngine fixture(Participant... participants) { return fixture(RULES, participants); }
 
     private static void apply(RoundEngine engine, RoundTransition event) { assertTrue(engine.accept(event)); }
+
+    /** The camp monster sets out on its sortie 4, hunting {@code target}. */
+    private void deploy(RoundEngine engine, UUID target) {
+        TestHunts.deploy(engine, round, MONSTER, 1, 3, target, t -> apply(engine, t));
+    }
 
     private static Participant player(RoundEngine engine, UUID id) { return engine.view().participants().get(id); }
 
@@ -117,7 +120,7 @@ class TrophyTest {
 
     @Test void aHuntingMonsterIsSentHomeWithTheHeadAndAKillWithoutAPreparedHeadGivesOnlyTheTotem() {
         var engine = fixture(human(ALICE), human(BOB), human(CAROL), camp(MONSTER, 0));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, MONSTER, 1, 3));
+        deploy(engine, ALICE);
         var hit = origin(MONSTER, ParticipantRole.MONSTER_DEPLOYED, 1, 4, AttackKind.MELEE);
         var head = head(ALICE);
         commit(engine, death(engine, ALICE, hit).withTrophy(head));
@@ -142,9 +145,6 @@ class TrophyTest {
         // The tally is kept by the snapshot, and by a later identity of the same participant.
         assertEquals(engine.committed(), RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(engine.committed())));
         assertEquals(first, player(engine, MONSTER).exitCompetition(ParticipantRole.WITHDRAWN).monsterKills());
-        var normal = fixture(RULES.withMode(GameMode.NORMAL), human(ALICE), human(BOB), camp(MONSTER, 0));
-        commit(normal, death(normal, ALICE, monsterHit()));
-        assertEquals(MonsterKills.NONE, player(normal, MONSTER).monsterKills());
     }
 
     @Test void humanKillsAndNaturalDeathsGiveNoHead() {
@@ -153,9 +153,6 @@ class TrophyTest {
             commit(engine, death(engine, ALICE, credit).withTrophy(head(ALICE)));
             engine.view().participants().values().forEach(p -> assertEquals(Trophies.NONE, p.trophies()));
         }
-        var normal = fixture(RULES.withMode(GameMode.NORMAL), human(ALICE), human(BOB), camp(MONSTER, 0));
-        commit(normal, death(normal, ALICE, monsterHit()).withTrophy(head(ALICE)));
-        assertEquals(Trophies.NONE, player(normal, MONSTER).trophies());
     }
 
     @Test void forcedOutPickedUpAndGrantedTotemsGiveNoHead() {
@@ -167,7 +164,7 @@ class TrophyTest {
         assertEquals(Trophies.NONE, player(engine, MONSTER).trophies());
 
         var pickup = fixture(human(ALICE), human(BOB), camp(MONSTER, 0));
-        apply(pickup, pickup.proposeMonsterDeploy(UUID.randomUUID(), round, MONSTER, 1, 3));
+        deploy(pickup, ALICE);
         var token = UUID.randomUUID();
         commit(pickup, death(pickup, ALICE, null).withDrop(new TotemDropSpot(token, LooseTotemTest.PLACE)).withTrophy(head(ALICE)));
         apply(pickup, pickup.proposeLooseTotemPickup(UUID.randomUUID(), round, token, MONSTER, 1, 4));
@@ -192,7 +189,7 @@ class TrophyTest {
 
     @Test void twoVictimsGiveTwoHeadsAndAKillerDyingInTheBatchStillGetsThem() {
         var engine = fixture(human(ALICE), human(BOB), human(CAROL), camp(MONSTER, 0));
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, MONSTER, 1, 3));
+        deploy(engine, ALICE);
         var hit = origin(MONSTER, ParticipantRole.MONSTER_DEPLOYED, 1, 4, AttackKind.CREEPER);
         var first = head(ALICE);
         var second = head(BOB);
@@ -265,21 +262,11 @@ class TrophyTest {
         crowd.set(3, camp(RIVAL, 0));
         var over = snapshot(RULES, crowd.toArray(Participant[]::new));
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.encode(over));
-        // Nor is it read: not as written now, and not as the schema before heads wrote it, without their empty tail.
+        // Nor is it read.
         byte[] unread = RoundSnapshotCodec.encode(over, Integer.MAX_VALUE);
         assertTrue(unread.length <= 4 * 1024 * 1024 + RoundSnapshotCodec.MAX_TROPHY_BYTES);
         corrupt(unread);
-        corrupt(schema20(RoundSnapshotCodecMigrationTest.currentAsV22(unread, over.joinOrder().size())));
-        crowd.removeLast();
-        var within = snapshot(RULES, crowd.toArray(Participant[]::new));
-        assertEquals(within, RoundSnapshotCodec.decode(schema20(RoundSnapshotCodecMigrationTest.encodeV22(within))));
     }
-
-    /**
-     * A snapshot without heads as schema 20 wrote it: no heads' empty counts, and none of what schema 22 added (each
-     * wallet's net spending, the witch's stock).
-     */
-    private static byte[] schema20(byte[] headless) { return RoundSnapshotCodecMigrationTest.asOlderSchema(headless, 20); }
 
     @Test void aRevivalCarriesEverythingHeldIntoTheNewLifeOnce() {
         var first = head(ALICE);
@@ -322,7 +309,7 @@ class TrophyTest {
         commit(engine, death(engine, ALICE, null));
         assertEquals(ParticipantRole.MONSTER_LOBBY, player(engine, ALICE).role());
         assertEquals(Trophies.NONE, player(engine, ALICE).trophies(), "They are real items in the world by now");
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, MONSTER, 1, 3));
+        deploy(engine, BOB);
         assertEquals(mine, held(engine, MONSTER));
         commit(engine, death(engine, MONSTER, humanHit(BOB)));
         assertEquals(mine, held(engine, MONSTER));
@@ -331,27 +318,25 @@ class TrophyTest {
         assertEquals(mine, held(engine, MONSTER));
     }
 
-    @Test void campMonstersHandHeadsOnEvenWithARevivalOrWithoutCoins() {
-        for (var rules : List.of(RULES, COINLESS)) {
-            assertEquals(rules == RULES, MonsterCoins.enabled(rules));
-            var kept = head(ALICE);
-            var given = head(BOB);
-            var engine = fixture(rules, human(CAROL), holding(camp(MONSTER, 1), kept, given), camp(RIVAL, 1));
-            var drop = engine.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 3, given.id());
-            assertEquals("TROPHY_DROP", drop.eventType());
-            apply(engine, drop);
-            assertEquals(List.of(kept), held(engine, MONSTER));
-            var pickup = engine.proposeTrophyPickup(UUID.randomUUID(), round, RIVAL, 1, 3, given);
-            assertEquals("TROPHY_PICKUP", pickup.eventType());
-            apply(engine, pickup);
-            assertEquals(List.of(given), held(engine, RIVAL));
-            assertEquals(1, player(engine, RIVAL).revivalCharges());
-            // The thrower may take its own head back, and dropping the last one leaves nothing behind.
-            apply(engine, engine.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 3, kept.id()));
-            assertEquals(Trophies.NONE, player(engine, MONSTER).trophies());
-            apply(engine, engine.proposeTrophyPickup(UUID.randomUUID(), round, MONSTER, 1, 3, kept));
-            assertEquals(List.of(kept), held(engine, MONSTER));
-        }
+    @Test void campMonstersHandHeadsOnEvenWithARevival() {
+        var rules = RULES;
+        var kept = head(ALICE);
+        var given = head(BOB);
+        var engine = fixture(rules, human(CAROL), holding(camp(MONSTER, 1), kept, given), camp(RIVAL, 1));
+        var drop = engine.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 3, given.id());
+        assertEquals("TROPHY_DROP", drop.eventType());
+        apply(engine, drop);
+        assertEquals(List.of(kept), held(engine, MONSTER));
+        var pickup = engine.proposeTrophyPickup(UUID.randomUUID(), round, RIVAL, 1, 3, given);
+        assertEquals("TROPHY_PICKUP", pickup.eventType());
+        apply(engine, pickup);
+        assertEquals(List.of(given), held(engine, RIVAL));
+        assertEquals(1, player(engine, RIVAL).revivalCharges());
+        // The thrower may take its own head back, and dropping the last one leaves nothing behind.
+        apply(engine, engine.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 3, kept.id()));
+        assertEquals(Trophies.NONE, player(engine, MONSTER).trophies());
+        apply(engine, engine.proposeTrophyPickup(UUID.randomUUID(), round, MONSTER, 1, 3, kept));
+        assertEquals(List.of(kept), held(engine, MONSTER));
     }
 
     @Test void transfersRefuseForeignRepeatedAndStaleRequests() {
@@ -377,15 +362,11 @@ class TrophyTest {
         apply(engine, engine.proposeOnline(UUID.randomUUID(), RIVAL, "Monster", false));
         refused(() -> engine.proposeTrophyDrop(UUID.randomUUID(), round, RIVAL, 1, 3, theirs.id()));
         // Out hunting.
-        apply(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, MONSTER, 1, 3));
+        deploy(engine, BOB);
         refused(() -> engine.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 4, mine.id()));
         refused(() -> engine.proposeTrophyPickup(UUID.randomUUID(), round, MONSTER, 1, 4, head(ALICE)));
         assertFalse(engine.pending());
         assertEquals(List.of(mine), held(engine, MONSTER));
-
-        var normal = fixture(RULES.withMode(GameMode.NORMAL), human(ALICE), holding(camp(MONSTER, 0), mine));
-        refused(() -> normal.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 3, mine.id()));
-        refused(() -> normal.proposeTrophyPickup(UUID.randomUUID(), round, MONSTER, 1, 3, head(ALICE)));
     }
 
     @Test void transfersEndWithTheRescueDeadlineAndPickupsAtTheRoundsBound() {
@@ -487,9 +468,9 @@ class TrophyTest {
     @Test void trophiesValidateTheirFields() {
         var id = UUID.randomUUID();
         String longest = "汉".repeat(Trophy.MAX_TEXT_BYTES / 3) + "a";
-        assertDoesNotThrow(() -> new Trophy(id, ALICE, "A", 0, "overworld", 0, longest, longest));
+        assertDoesNotThrow(() -> new Trophy(id, ALICE, "A", 1, "overworld", 0, longest, longest));
         assertDoesNotThrow(() -> new Trophy(id, ALICE, "A", 5, "end", 0, "e", ""));
-        for (int stars : new int[] {-1, 6}) invalid(() -> new Trophy(id, ALICE, "A", stars, "end", 0, "e", ""));
+        for (int stars : new int[] {-1, 0, 6}) invalid(() -> new Trophy(id, ALICE, "A", stars, "end", 0, "e", ""));
         for (String dimension : List.of("", "minecraft:the_end", "the_nether")) {
             invalid(() -> new Trophy(id, ALICE, "A", 1, dimension, 0, "e", ""));
         }
@@ -520,7 +501,7 @@ class TrophyTest {
     @Test void snapshotsRoundTripHeadsDeterministicallyAndStoreEachSkinOnce() {
         var skin = "s".repeat(1_000);
         var first = new Trophy(new UUID(5, 1), ALICE, "爱丽丝", 5, "overworld", 7, "墓志铭", skin);
-        var second = new Trophy(new UUID(5, 2), ALICE, "爱丽丝", 0, "end", 8, "e", skin);
+        var second = new Trophy(new UUID(5, 2), ALICE, "爱丽丝", 2, "end", 8, "e", skin);
         var third = new Trophy(new UUID(5, 3), BOB, "Bob", 1, "nether", 9, "e", "");
         var monster = camp(MONSTER, 1).withTrophies(new Trophies(List.of(second, first), 1, List.of(third)));
         var human = human(CAROL).withTrophies(new Trophies(List.of(), 1, List.of(head(new UUID(5, 4), BOB))));
@@ -553,42 +534,45 @@ class TrophyTest {
         var id = new UUID(5, 1);
         var head = new Trophy(id, ALICE, "A", 2, "end", 7, "e", "s");
         byte[] one = RoundSnapshotCodec.encode(snapshot(RULES, human(ALICE), holding(camp(MONSTER, 0), head)));
-        // From the end: the carried count, the carried life, then the head's skin index and what precedes it.
-        int indexAt = one.length - 4 - 4 - 4;
+        // From the end: Alice's flag that she owns none, the monster's carried count and carried life, then its head's
+        // skin index and what precedes it, back to the monster's flag (the monster's id sorts first) and the skins.
+        int aliceAt = one.length - 1;
+        int carriedAt = aliceAt - 4;
+        int indexAt = carriedAt - 4 - 4;
         int timeAt = indexAt - (4 + 1) - 8;
         int dimensionAt = timeAt - "end".length();
         int starsAt = dimensionAt - 4 - 4;
         int heldAt = starsAt - (4 + 1) - 16 - 16 - 4;
-        int ownerAt = heldAt - 16;
-        int ownersAt = ownerAt - 4;
-        int skinsAt = ownersAt - (4 + 1) - 4;
+        int ownerAt = heldAt - 1;
+        int skinsAt = ownerAt - (4 + 1) - 4;
         for (int value : new int[] {-1, 1}) corruptInt(one, indexAt, 0, value);
         for (int value : new int[] {-1, 6}) corruptInt(one, starsAt, 2, value);
         for (int value : new int[] {-1, 0, 2, Trophies.MAX_IN_ROUND + 1}) corruptInt(one, heldAt, 1, value);
-        for (int value : new int[] {-1, 0, 2, 3}) corruptInt(one, ownersAt, 1, value);
         for (int value : new int[] {-1, 0, 2, Trophies.MAX_IN_ROUND + 1}) corruptInt(one, skinsAt, 1, value);
-        for (int value : new int[] {-1, 1}) corruptInt(one, one.length - 4, 0, value);
-        corruptInt(one, one.length - 8, 0, -1);
+        for (int value : new int[] {-1, 1}) corruptInt(one, carriedAt, 0, value);
+        corruptInt(one, carriedAt - 4, 0, -1);
         corruptInt(one, skinsAt + 4, 1, Trophy.MAX_TEXT_BYTES + 1);
+        // Owners are flagged in participant order: an owner flagged as none, or one who owns none flagged as one.
+        assertEquals(1, one[ownerAt]);
+        assertEquals(0, one[aliceAt]);
+        byte[] unowned = one.clone();
+        unowned[ownerAt] = 0;
+        corrupt(unowned);
+        byte[] owning = one.clone();
+        owning[aliceAt] = 1;
+        corrupt(owning);
+        // Flagged as an owner, with no head held or carried.
+        byte[] none = java.util.Arrays.copyOf(one, one.length + 4 + 4 + 4);
+        none[none.length - 13] = 1;
+        corrupt(none);
         byte[] time = one.clone();
         java.nio.ByteBuffer.wrap(time).putLong(timeAt, -1);
         corrupt(time);
         byte[] dimension = one.clone();
         dimension[dimensionAt] = 'x';
         corrupt(dimension);
-        byte[] unknown = one.clone();
-        java.nio.ByteBuffer.wrap(unknown).putLong(ownerAt, 99);
-        corrupt(unknown);
         corrupt(java.util.Arrays.copyOf(one, one.length + 1));
         corrupt(java.util.Arrays.copyOf(one, one.length - 1));
-
-        // Two owners of the same size: the second entry renamed to the first.
-        byte[] two = RoundSnapshotCodec.encode(snapshot(RULES, holding(camp(MONSTER, 0), head),
-                holding(camp(RIVAL, 0), new Trophy(new UUID(5, 2), ALICE, "A", 2, "end", 7, "e", "s"))));
-        int secondAt = two.length - (one.length - ownerAt);
-        assertEquals(RIVAL.getLeastSignificantBits(), java.nio.ByteBuffer.wrap(two).getLong(secondAt + 8));
-        java.nio.ByteBuffer.wrap(two).putLong(secondAt + 8, MONSTER.getLeastSignificantBits());
-        corrupt(two);
 
         // The same head twice in the round, and more heads than a round may hold.
         corrupt(RoundSnapshotCodec.encode(snapshot(RULES, holding(camp(MONSTER, 0), head),

@@ -55,10 +55,10 @@ public final class HuntBars {
 
     public static String humanTitle(String monsterName) { return "来自 " + monsterName + " 的追猎"; }
 
-    /** The hunting title with the target's bounty stars; {@code stars} 0 shows none (a round without bounties). */
+    /** The hunting title with the target's bounty stars, 1 to 5. */
     public static String targetTitle(TargetState state, String targetName, int stars) {
         String title = targetTitle(state, targetName);
-        return state == TargetState.HUNTING && stars > 0 ? title + " · " + Bounty.starText(stars) : title;
+        return state == TargetState.HUNTING ? title + " · " + Bounty.starText(stars) : title;
     }
 
     public static String targetTitle(TargetState state, String targetName) {
@@ -124,7 +124,7 @@ public final class HuntBars {
         return switch (target.role()) {
             case HUMAN_ACTIVE -> !target.online() ? TargetState.OFFLINE
                     : sameDimension ? TargetState.HUNTING : TargetState.OTHER_DIMENSION;
-            case HUMAN_RESPAWNING, MONSTER_LOBBY, MONSTER_DEPLOYED -> TargetState.KILLED;
+            case MONSTER_LOBBY, MONSTER_DEPLOYED -> TargetState.KILLED;
             default -> TargetState.GONE;
         };
     }

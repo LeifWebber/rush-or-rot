@@ -32,7 +32,7 @@ class ParticipantCopyTest {
     private static final HumanThreat THREAT = new HumanThreat(3, 2, 0, Set.of());
     private static final WitchRecord WITCH = new WitchRecord(true, 1, Map.of(ShopOffer.IRON_BUCKET, 1), true, 0);
     private static final Trophy HELD = new Trophy(new UUID(7, 1), QUARRY, "Quarry", 3, "nether", 400, "\"held\"", "skin");
-    private static final Trophy CARRIED = new Trophy(new UUID(7, 2), OTHER, "Other", 0, "end", 300, "\"carried\"", "");
+    private static final Trophy CARRIED = new Trophy(new UUID(7, 2), OTHER, "Other", 1, "end", 300, "\"carried\"", "");
     private static final Trophies TROPHIES = new Trophies(List.of(HELD), 2, List.of(CARRIED));
     private static final Map<UUID, Long> LOCKS = Map.of(HUNTED_1, 800L, HUNTED_2, 200L);
     private static final PlayerSkin SKIN = new PlayerSkin("textures", "signature");
@@ -42,7 +42,7 @@ class ParticipantCopyTest {
     /** A monster out on a sortie that is still landing: every field but {@code ready} differs from its default. */
     private static Participant deployed() {
         return new Participant(ID, "Alpha", ParticipantRole.MONSTER_DEPLOYED, false, false,
-                9_000, 500, 3, 4, MonsterRole.SKELETON, MonsterDimension.NETHER, 7_000, 5,
+                9_000, 500, 3, 4, MonsterRole.SKELETON, 7_000, 5,
                 Map.of(MonsterSkill.SKELETON_QUIVER, 123_456L), WALLET, 2_000, true, THREAT, LOCKS, WITCH,
                 Sortie.onto(QUARRY, 3), true, TROPHIES, SKIN, KILLS, STRONGHOLD);
     }
@@ -50,23 +50,23 @@ class ParticipantCopyTest {
     /** A ready lobby player, online, with leftovers from an earlier monster identity. */
     private static Participant lobby(int lifeSequence) {
         return new Participant(ID, "Bravo", ParticipantRole.LOBBY, true, true,
-                8_000, 400, lifeSequence, 5, MonsterRole.CREEPER, MonsterDimension.END, 6_000, 4,
-                Map.of(MonsterSkill.ZOMBIE_SUMMON, 654_321L), WALLET, 1_500, false, THREAT, LOCKS, WITCH,
+                8_000, 400, lifeSequence, 5, MonsterRole.CREEPER, 6_000, 4,
+                Map.of(MonsterSkill.SKELETON_QUIVER, 654_321L), WALLET, 1_500, false, THREAT, LOCKS, WITCH,
                 Sortie.NONE, true, TROPHIES);
     }
 
     /** A human mid-life, online, whose shelter was never waived. */
     private static Participant human() {
         return new Participant(ID, "Charlie", ParticipantRole.HUMAN_ACTIVE, true, false,
-                7_000, 600, 2, 3, MonsterRole.ZOMBIE, MonsterDimension.END, 5_000, 6,
-                Map.of(MonsterSkill.ZOMBIE_SUMMON, 111L, MonsterSkill.SKELETON_QUIVER, 222L), WALLET, 1_000, false,
+                7_000, 600, 2, 3, MonsterRole.ZOMBIE, 5_000, 6,
+                Map.of(MonsterSkill.SKELETON_QUIVER, 222L), WALLET, 1_000, false,
                 THREAT, LOCKS, WITCH, Sortie.NONE, false, TROPHIES);
     }
 
     /** A camp monster with a paused sortie and revival supplies on order, online and fully admitted. */
     private static Participant camp() {
         return new Participant(ID, "Delta", ParticipantRole.MONSTER_LOBBY, true, false,
-                6_000, 300, 2, 2, MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 4_000, 3,
+                6_000, 300, 2, 2, MonsterRole.ZOMBIE, 4_000, 3,
                 Map.of(MonsterSkill.SKELETON_QUIVER, 333L), WALLET, 500, false, THREAT, LOCKS, WITCH,
                 new Sortie(Optional.empty(), 3), true, TROPHIES);
     }
@@ -143,12 +143,9 @@ class ParticipantCopyTest {
 
     @Test void selectMonsterClearsReadyAndChangesTheSelection() {
         var base = lobby(2);
-        assertChanged(base, base.selectMonster(MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD),
-                "ready", false, "monsterRole", MonsterRole.ZOMBIE, "monsterDimension", MonsterDimension.OVERWORLD);
         assertChanged(base, base.selectMonsterRole(MonsterRole.SKELETON), "ready", false, "monsterRole", MonsterRole.SKELETON);
         for (var other : List.of(deployed(), human(), camp())) {
-            assertChanged(other, other.selectMonster(MonsterRole.CREEPER, MonsterDimension.NETHER),
-                    "monsterRole", MonsterRole.CREEPER, "monsterDimension", MonsterDimension.NETHER);
+            assertChanged(other, other.selectMonsterRole(MonsterRole.CREEPER), "monsterRole", MonsterRole.CREEPER);
         }
     }
 

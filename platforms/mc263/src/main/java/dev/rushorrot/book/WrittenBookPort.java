@@ -87,10 +87,8 @@ public final class WrittenBookPort implements BookPort {
                 var inventory = player.getInventory();
                 // Check a retained item before free slots: SQLite ACK retry must not insert another copy.
                 int slot = deliverySlot(player, tag.operationId(), book);
-                // An automatic report gives way to the new one, and so does a schema-6 copy of this very delivery, which
-                // has no automatic marker but the same operation: the sealed suspension must drop it too.
-                Predicate<ItemStack> superseded = copy == Copy.AUTOMATIC
-                        ? stack -> isAutomaticReport(stack) || hasOperation(stack, tag.operationId()) : stack -> false;
+                // An automatic report gives way to the new one.
+                Predicate<ItemStack> superseded = copy == Copy.AUTOMATIC ? WrittenBookPort::isAutomaticReport : stack -> false;
                 var replaced = new ArrayList<Integer>();
                 for (int index = 0; index < inventory.getContainerSize(); index++) {
                     if (index != slot && superseded.test(inventory.getItem(index))) replaced.add(index);
@@ -108,11 +106,6 @@ public final class WrittenBookPort implements BookPort {
                     inventory.setItem(slot, item);
                     player.inventoryMenu.sendAllDataToRemote();
                 } else {
-                    // A schema-6 book left unacknowledged under this operation lacks the automatic marker; it becomes
-                    // the report in place, so the next automatic report can still replace it.
-                    if (copy == Copy.AUTOMATIC && !isAutomaticReport(inventory.getItem(slot))) {
-                        inventory.setItem(slot, createItem(tag, book, copy, player.registryAccess()));
-                    }
                     for (int index : replaced) inventory.setItem(index, ItemStack.EMPTY);
                     player.inventoryMenu.sendAllDataToRemote();
                 }
@@ -231,10 +224,6 @@ public final class WrittenBookPort implements BookPort {
             if (isAutomaticReport(stack) && (newest == null || order.compare(stack, newest) > 0)) newest = stack;
         }
         return Optional.ofNullable(newest);
-    }
-
-    private static boolean hasOperation(ItemStack stack, UUID operationId) {
-        return isHistoryBook(stack) && data(stack).getStringOr(OPERATION, "").equals(operationId.toString());
     }
 
     private static CompoundTag data(ItemStack stack) { return stack.get(DataComponents.CUSTOM_DATA).copyTag(); }

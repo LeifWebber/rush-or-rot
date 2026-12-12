@@ -1,4 +1,4 @@
 package dev.rushorrot.core.round;
 
-/** A lobby selection, never a forced identity change when an outside monster uses a portal. */
+/** One of the three challenge worlds, as the platform names where a player actually stands. */
 public enum MonsterDimension { OVERWORLD, NETHER, END }

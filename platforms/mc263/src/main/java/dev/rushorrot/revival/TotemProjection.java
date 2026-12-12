@@ -1,6 +1,5 @@
 package dev.rushorrot.revival;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.RoundPhase;
@@ -60,7 +59,7 @@ final class TotemProjection {
     static Decision decide(RoundSnapshot round, UUID player, boolean spectator, boolean locked, boolean bodyReady,
                            int pendingSaves) {
         var participant = round == null ? null : round.participants().get(player);
-        if (participant == null || round.rules().mode() != GameMode.HARDCORE || spectator) return Decision.CLEAR;
+        if (participant == null || spectator) return Decision.CLEAR;
         var role = participant.role();
         if (role != ParticipantRole.HUMAN_ACTIVE && role != ParticipantRole.MONSTER_LOBBY) return Decision.CLEAR;
         boolean live = round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE;

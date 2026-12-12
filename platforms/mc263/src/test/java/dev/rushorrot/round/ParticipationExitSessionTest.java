@@ -2,7 +2,6 @@ package dev.rushorrot.round;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.persistence.SnapshotWrite;
@@ -24,12 +23,11 @@ class ParticipationExitSessionTest {
     private Path seed() throws Exception {
         directory = directory.toRealPath();
         var path = directory.resolve("rounds.sqlite");
-        var rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
+        var rules = RulesConfig.defaults();
         var round = new RoundSnapshot(UUID.randomUUID(), 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 0, 0, Map.of(a, new Participant(a, "Alice", ParticipantRole.HUMAN_ACTIVE, false, false, 12, 0, 1, false),
                     b, new Participant(b, "Bob", ParticipantRole.HUMAN_ACTIVE, false, false, 34, 0, 1, false)), true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {
-            store.savePendingRules(rules.encode().getBytes(java.nio.charset.StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
             store.commit(new SnapshotWrite(round.roundId(), -1, 0, RoundSnapshotCodec.encode(round), UUID.randomUUID(), "INITIAL"));
         }
         return path;
@@ -124,6 +122,51 @@ class ParticipationExitSessionTest {
             assertTrue(reply.get().success()); assertFalse(session.participationExitReserved(a));
             assertEquals(ParticipantRole.DISQUALIFIED, session.snapshot().orElseThrow().participants().get(a).role());
             assertEquals(2, query(callbacks, session.audits(null, 20, 0)).size());
+        }
+    }
+    @Test void aDisqualifiedCampMonsterLosesItsEntitlementAtTheAltarThroughTheSession() throws Exception {
+        var round = UUID.randomUUID(); var path = directory.toRealPath().resolve("monsters.sqlite");
+        UUID excluded = UUID.randomUUID(), control = UUID.randomUUID();
+        var players = new java.util.LinkedHashMap<UUID, Participant>();
+        players.put(a, new Participant(a, "Alice", ParticipantRole.HUMAN_ACTIVE, false, false, 12, 0, 1, false));
+        players.put(excluded, new Participant(excluded, "Fallen", ParticipantRole.MONSTER_LOBBY, false, false, 50, 0, 1, 2,
+                MonsterRole.ZOMBIE, 0, 1, Map.of()));
+        players.put(control, new Participant(control, "Control", ParticipantRole.MONSTER_LOBBY, false, false, 50, 0, 1, 2,
+                MonsterRole.ZOMBIE, 0, 1, Map.of()));
+        var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
+                0, 0, players, true, false, null);
+        try (var store = new SqliteRoundStore(path, "test")) {
+            store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL"));
+        }
+        var callbacks = new LinkedBlockingQueue<Runnable>();
+        try (var session = open(path, callbacks)) {
+            session.onOnline(excluded, "Fallen", true); pump(callbacks, () -> !session.mutationPending());
+            session.onOnline(control, "Control", true); pump(callbacks, () -> !session.mutationPending());
+            var exit = new AtomicReference<RoundSession.Reply>();
+            session.requestParticipationExit(round, excluded, ParticipantRole.MONSTER_LOBBY, 1, 1,
+                    ParticipantRole.DISQUALIFIED, "admin:fixture", "营地怪物被取消资格", exit::set);
+            pump(callbacks, () -> exit.get() != null);
+            assertTrue(exit.get().success(), exit.get().message());
+            var sealed = session.snapshot().orElseThrow().participants().get(excluded);
+            assertEquals(ParticipantRole.DISQUALIFIED, sealed.role());
+            assertEquals(0, sealed.revivalCharges());
+            var refused = new AtomicReference<RoundSession.Reply>();
+            session.requestRevival(round, excluded, 1, 1, refused::set);
+            pump(callbacks, () -> refused.get() != null);
+            assertFalse(refused.get().success(), "The altar no longer accepts a disqualified monster");
+            pump(callbacks, () -> !session.mutationPending());
+            assertEquals(ParticipantRole.DISQUALIFIED, session.snapshot().orElseThrow().participants().get(excluded).role());
+            var revived = new AtomicReference<RoundSession.Reply>();
+            session.requestRevival(round, control, 1, 1, revived::set);
+            pump(callbacks, () -> revived.get() != null);
+            assertTrue(revived.get().success(), revived.get().message());
+            assertEquals(ParticipantRole.HUMAN_ACTIVE, session.snapshot().orElseThrow().participants().get(control).role());
+        }
+        try (var store = new SqliteRoundStore(path, "test")) {
+            var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants();
+            assertEquals(ParticipantRole.DISQUALIFIED, saved.get(excluded).role());
+            assertEquals(0, saved.get(excluded).revivalCharges());
+            assertEquals(2, saved.get(control).lifeSequence());
         }
     }
     private static <T> T query(LinkedBlockingQueue<Runnable> tasks, CompletableFuture<T> future) throws Exception {

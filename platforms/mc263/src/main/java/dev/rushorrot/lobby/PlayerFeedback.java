@@ -45,7 +45,7 @@ public final class PlayerFeedback {
         boolean rescue = round.phase() == RoundPhase.RESCUE;
         boolean displaying = round.phase() == RoundPhase.SETTLING || round.phase() == RoundPhase.CELEBRATING;
         boolean completed = displaying && round.result().kind() == RoundResult.Kind.COMPLETED;
-        boolean celebrating = round.phase() == RoundPhase.CELEBRATING && completed;
+        boolean celebrating = round.phase() == RoundPhase.CELEBRATING;
         boolean faulted = dev.rushorrot.round.RoundRuntime.sessionState(server).filter(state -> state != RoundSession.State.OPEN).isPresent();
         boolean recovery = faulted || round.phase() == RoundPhase.RECOVERY_REQUIRED;
         // The server ends a faulted round within seconds (RecoveryRuntime), unless an owner is restoring a checkpoint or
@@ -65,7 +65,7 @@ public final class PlayerFeedback {
         else text = displaying ? RoundResultText.stageLabel(round.result(), celebrating ? "通关庆祝" : "挑战成功") : "";
         stageBar.setName(Notices.bar(text));
         long total = rescue ? round.awaitingReconnect() ? RoundEngine.reconnectMillis(round.rules()) : RoundEngine.rescueMillis(round.rules()) : completed
-                ? RoundEngine.successCelebrationMillis(round.rules()) : round.rules().failureDisplayMillis();
+                ? round.rules().successCelebrationMillis() : round.rules().failureDisplayMillis();
         stageBar.setProgress(recovery || paused ? 0 : Math.max(0, Math.min(1, (float) round.remainingPhaseMillis() / Math.max(1, total))));
         stageBar.setVisible(visible);
         for (var player : server.getPlayerList().getPlayers()) {
@@ -110,8 +110,7 @@ public final class PlayerFeedback {
                 if (now - FROZEN_SINCE.computeIfAbsent(player, ignored -> now) >= FROZEN_HINT_DELAY_MILLIS)
                     hints.offer("profile", LobbyHints.Priority.RECOVERY, "正在整理行囊，稍等片刻……", now + 300);
             } else FROZEN_SINCE.remove(player);
-            boolean holdsTotem = p != null && p.role() == ParticipantRole.MONSTER_LOBBY && p.revivalEntitled()
-                    && dev.rushorrot.core.round.MonsterCoins.enabled(r.rules());
+            boolean holdsTotem = p != null && p.role() == ParticipantRole.MONSTER_LOBBY && p.revivalEntitled();
             CampErrands.update(player, p, r, suspended, hints, now);
             dev.rushorrot.world.FarLandings.arrived(player).ifPresent(text -> hints.offer("landing", LobbyHints.Priority.TARGET, text, now + 6000));
             // Absent humans are waited for as a rescue, which speaks through its stage bar; see RoundEngine.live.

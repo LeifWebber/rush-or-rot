@@ -17,7 +17,7 @@ import java.util.UUID;
  * @param joinOrder       the order participants entered play: each one's id, once, from the moment it first leaves
  *                        {@link ParticipantRole#LOBBY}. Nobody leaves the list, whatever happens to the participant
  *                        afterwards. The canonical constructor appends anyone missing, by id, so those who entered
- *                        together and a snapshot built without it (an older schema, a test) still name everyone in
+ *                        together and a snapshot built without it (a convenience constructor, a test) still name everyone in
  *                        play, deterministically
  */
 public record RoundSnapshot(UUID roundId, long sequence, long seed, long version, RulesConfig rules,
@@ -71,6 +71,10 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
         if (terminal && result == null || !terminal && phase != RoundPhase.RECOVERY_REQUIRED && result != null) {
             throw new IllegalArgumentException("Round phase and result disagree");
         }
+        // Only a completed round celebrates; a failed or aborted one displays its result while SETTLING.
+        if (phase == RoundPhase.CELEBRATING && result.kind() != RoundResult.Kind.COMPLETED) {
+            throw new IllegalArgumentException("Only a completed round celebrates");
+        }
         if (adminPaused && phase != RoundPhase.RUNNING && phase != RoundPhase.RESCUE) {
             throw new IllegalArgumentException("Only a live round can be paused by an administrator");
         }
@@ -109,7 +113,7 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
     /** The revival totems the witch holds for her totem trade ({@link RoundCommons#witchTotemStock}). */
     public int witchTotemStock() { return commons.witchTotemStock(); }
 
-    /** The registered loose totem behind {@code token}; in a coin round an expired one returns to the witch. */
+    /** The registered loose totem behind {@code token}; an expired one returns to the witch. */
     public java.util.Optional<LooseTotem> looseTotem(UUID token) {
         return java.util.Optional.ofNullable(looseTotems().get(token));
     }
@@ -119,7 +123,6 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
     public long onlineHumans() { return participants.values().stream().filter(p -> p.online() && p.role().isActiveHuman()).count(); }
     /** A rescue that started because every remaining human went offline; their reconnect also ends it. */
     public boolean awaitingReconnect() {
-        return phase == RoundPhase.RESCUE && participants.values().stream().anyMatch(p -> p.role().isActiveHuman()
-                || p.role() == ParticipantRole.HUMAN_RESPAWNING);
+        return phase == RoundPhase.RESCUE && participants.values().stream().anyMatch(p -> p.role().isActiveHuman());
     }
 }

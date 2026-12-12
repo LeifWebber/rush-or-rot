@@ -130,8 +130,8 @@ public final class MonsterSoulcatcher {
         return Math.min(TIERS - 1, MonsterRoundRuntime.sortieKit(player).bought(ShopOffer.SOULCATCHER_TIER));
     }
     private static int capacity(ServerPlayer player) {
-        var rules = MonsterRoundRuntime.rules(player);
-        int base = rules.filter(MonsterCoins::soulcatcher).map(r -> MonsterCoins.amount(r, MonsterCoins.SOULCATCHER_CAPACITY)).orElse(3);
+        int base = MonsterRoundRuntime.rules(player).orElseGet(dev.rushorrot.core.config.RulesConfig::defaults)
+                .intValue(MonsterCoins.SOULCATCHER_CAPACITY);
         return Math.max(1, Math.min(99, base + MonsterRoundRuntime.sortieKit(player).bought(ShopOffer.SOULCATCHER_CAPACITY)));
     }
 
@@ -140,11 +140,6 @@ public final class MonsterSoulcatcher {
         if (!stack.has(DataComponents.BUNDLE_CONTENTS) || !MonsterItems.matches(player, stack, PURPOSE)) return Optional.empty();
         int held = stack.getOrDefault(DataComponents.BUNDLE_CONTENTS, BundleContents.EMPTY).size();
         return Optional.of("袋中 " + dev.rushorrot.notice.Notices.key(held + "/" + capacity(player)) + " · 右键生物收编，右键方块或水面放出");
-    }
-
-    /** Whether this round issues a soulcatcher; development fixtures outside a round always carry one. */
-    public static boolean enabled(ServerPlayer player) {
-        return MonsterRoundRuntime.rules(player).map(MonsterCoins::soulcatcher).orElse(true);
     }
 
     /** A fresh, empty bag for a new zombie sortie. */

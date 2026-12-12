@@ -57,8 +57,7 @@ public final class TrophyHead {
     public static Optional<Trophy> of(ServerPlayer victim, RoundSnapshot round, Component epitaph) {
         try {
             var participant = round.participants().get(victim.getUUID());
-            int stars = Bounty.enabled(round.rules())
-                    ? Bounty.standing(round.rules(), round.participants(), victim.getUUID()).stars() : 0;
+            int stars = Bounty.standing(round.rules(), round.participants(), victim.getUUID()).stars();
             return Optional.of(new Trophy(UUID.randomUUID(), victim.getUUID(), participant.name(), stars, dimension(victim),
                     round.challengeNanos(), epitaph(victim, participant.name(), epitaph), skin(victim)));
         } catch (RuntimeException error) {
@@ -151,7 +150,7 @@ public final class TrophyHead {
             case "end" -> "末地";
             default -> "主世界";
         };
-        return (trophy.stars() > 0 ? "★".repeat(trophy.stars()) + " · " : "") + dimension
+        return "★".repeat(trophy.stars()) + " · " + dimension
                 + " · 挑战第 " + Notices.clock(trophy.challengeNanos() / 1_000_000);
     }
 

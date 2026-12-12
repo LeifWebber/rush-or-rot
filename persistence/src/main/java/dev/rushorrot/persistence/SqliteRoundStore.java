@@ -1,5 +1,6 @@
 package dev.rushorrot.persistence;
 
+import dev.rushorrot.core.combat.CombatEvent;
 import dev.rushorrot.core.combat.CombatEventCodec;
 import dev.rushorrot.core.round.DragonDeathArbiter;
 import dev.rushorrot.core.round.RoundPhase;
@@ -24,15 +25,12 @@ import java.util.UUID;
 
 /** Durable, Minecraft-independent storage. Calls serialize on one connection and may block for IO. */
 public final class SqliteRoundStore implements AutoCloseable {
-    public static final int SCHEMA_VERSION = 9;
     /**
-     * The oldest schema a read-only inspection accepts as is. A server stopped by the build before this one left schema 6,
-     * and the startup checkpoint inspects it before any read-write open migrates it, so rejecting it would turn every clean
-     * upgrade into a recovery. Inspection reads only the round snapshot tables, which schemas 7 to 9 left untouched (7
-     * rebuilt book_deliveries alone, 8 only added crown_ceremonies, 9 added history flags and seasons). Raise this
-     * whenever a migration changes a table inspection reads.
+     * The one schema this build reads and writes. A fresh database is created at it in one step; any other version is
+     * refused, older ones included: until release, changing the format raises this number and an old database is reset,
+     * never converted.
      */
-    static final int OLDEST_INSPECTABLE_SCHEMA = 6;
+    public static final int SCHEMA_VERSION = 10;
     public static final int DEFAULT_BUSY_TIMEOUT_MILLIS = 1_000;
 
     private final Path databasePath;
@@ -63,9 +61,9 @@ public final class SqliteRoundStore implements AutoCloseable {
         admins = new SqliteAdminIndex(connection);
         try {
             var version = schemaVersion();
-            if (version > SCHEMA_VERSION) throw new SQLException("Database schema is newer than this build: " + version);
+            requireSupported(version);
             if (readOnly) {
-                if (version < OLDEST_INSPECTABLE_SCHEMA) throw new SQLException("Checkpoint inspection requires schema " + OLDEST_INSPECTABLE_SCHEMA + " or newer: " + version);
+                if (version != SCHEMA_VERSION) throw new SQLException("Checkpoint inspection requires schema " + SCHEMA_VERSION + ": " + version);
                 return;
             }
             try (var statement = connection.createStatement()) {
@@ -77,22 +75,11 @@ public final class SqliteRoundStore implements AutoCloseable {
                 statement.execute("PRAGMA synchronous=FULL");
                 statement.execute("PRAGMA foreign_keys=ON");
             }
-            if (version < SCHEMA_VERSION) transaction(() -> {
-                // Another connection may have migrated while this one waited for the write lock.
+            if (version == 0) transaction(() -> {
+                // Another connection may have created the schema while this one waited for the write lock.
                 int lockedVersion = schemaVersion();
-                if (lockedVersion > SCHEMA_VERSION) throw new SQLException("Database schema is newer than this build: " + lockedVersion);
-                if (lockedVersion == 0) migrateInitialSchema();
-                if (schemaVersion() == 1) migrateEvidenceSchema();
-                if (schemaVersion() == 2) migrateTerminalSchema();
-                boolean firstRecords = schemaVersion() == 3;
-                if (firstRecords) migrateRecordSchema();
-                if (schemaVersion() == 4) admins.migrate();
-                if (schemaVersion() == 5) { admins.migrateCorrections(); records.migrateHonours(); }
-                if (schemaVersion() == 6) records.migrateBookLedger();
-                if (schemaVersion() == 7) records.migrateCrownCeremonies();
-                if (schemaVersion() == 8) migrateSeasonSchema();
-                // Existing rounds are indexed only once their tables have reached this build's shape.
-                if (firstRecords) indexExistingRounds();
+                if (lockedVersion == 0) createSchema();
+                else requireSupported(lockedVersion);
                 return null;
             });
         } catch (SQLException | RuntimeException | Error failure) {
@@ -101,7 +88,23 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    /** Inspect a stopped server without migrating it or checkpointing its WAL. */
+    /** Refuses a database this build cannot use: one from a newer build, or one from an older schema, which is never converted. */
+    private static void requireSupported(int version) throws SQLException {
+        if (version > SCHEMA_VERSION) throw new SQLException("Database schema is newer than this build: " + version);
+        if (version != 0 && version < SCHEMA_VERSION) {
+            throw new SQLException("数据库来自不再兼容的旧版本（schema " + version + "），请重置存档后重新启动");
+        }
+    }
+
+    /** Every table, index and trigger of {@link #SCHEMA_VERSION}, created with the version inside the caller's transaction. */
+    private void createSchema() throws SQLException {
+        createRoundTables();
+        records.createTables();
+        admins.createTables();
+        try (var statement = connection.createStatement()) { statement.execute("PRAGMA user_version=" + SCHEMA_VERSION); }
+    }
+
+    /** Inspect a stopped server of this schema without writing to it or checkpointing its WAL. */
     public static Optional<RoundSnapshot> inspectLatest(Path database) throws IOException, SQLException {
         if (!java.nio.file.Files.isRegularFile(database, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("比赛数据库缺失，禁止创建空库代替恢复");
@@ -129,35 +132,72 @@ public final class SqliteRoundStore implements AutoCloseable {
 
     public synchronized CommitResult commit(SnapshotWrite write) throws SQLException {
         Objects.requireNonNull(write, "write");
+        RoundSnapshot after = decodeWrite(write);
         checkOpenPath();
         var digest = WriteDigest.snapshot(write);
-        return transaction(() -> commitInternal(write, digest));
+        return transaction(() -> commitInternal(write, after, digest));
     }
 
-    private CommitResult commitInternal(SnapshotWrite write, byte[] digest) throws SQLException {
+    /** {@code after} is {@code write}'s payload, decoded once by {@link #decodeWrite} and reused by every check and the index. */
+    private CommitResult commitInternal(SnapshotWrite write, RoundSnapshot after, byte[] digest) throws SQLException {
         if (duplicate(write.eventId(), digest)) return CommitResult.DUPLICATE;
         var current = loadInternal(write.roundId());
         if (current.map(SnapshotData::version).orElse(-1L) != write.expectedVersion()) return CommitResult.STALE;
-        if (current.isPresent()) preserveRoundIdentity(write, current.orElseThrow());
-        var terminal = terminalInternal(write.roundId());
-        if (terminal.isPresent()) preserveTerminal(write, terminal.orElseThrow());
-        else if (current.isPresent()) preserveLegacyTerminal(write, current.orElseThrow());
+        requireTags(write, after);
+        // A round with no snapshot yet has no terminal (round_terminals references round_snapshots) and nothing to preserve.
+        if (current.isPresent()) {
+            RoundSnapshot before = storedSnapshot(current.orElseThrow().payload());
+            var terminal = storedTerminal(write.roundId());
+            preserveRoundIdentity(after, before);
+            if (terminal.isPresent()) preserveTerminal(after, terminal.orElseThrow().settling());
+            // A round settled without a terminal record (a failed or aborted round, which has no first-dragon evidence)
+            // keeps its result and stopped time just as a terminal round does; no terminal record is invented for it.
+            else if (before.result() != null) preserveTerminal(after, before);
+        }
         insertSnapshot(write, digest);
-        records.index(write, null);
+        records.index(write, after, null);
         return CommitResult.APPLIED;
+    }
+
+    /**
+     * The snapshot {@code write} carries, decoded before any transaction begins. The store keeps only snapshots this build
+     * can read back, so one it cannot decode is refused here, leaving no row, rather than surfacing at the next recovery.
+     */
+    private static RoundSnapshot decodeWrite(SnapshotWrite write) {
+        try { return RoundSnapshotCodec.decode(write.payload()); }
+        catch (IllegalArgumentException undecodable) {
+            throw new IllegalArgumentException("快照负载无法被当前版本解码，拒绝写入：" + undecodable.getMessage(), undecodable);
+        }
+    }
+
+    private static void requireTags(SnapshotWrite write, RoundSnapshot after) {
+        if (!after.roundId().equals(write.roundId()) || after.version() != write.newVersion()) {
+            throw new IllegalArgumentException("Snapshot payload does not match its round/version tags");
+        }
+    }
+
+    /**
+     * A snapshot already in the store. Every one was decoded on its way in ({@link #decodeWrite}), so one that no longer
+     * decodes is a damaged database, never a payload to step over.
+     */
+    private static RoundSnapshot storedSnapshot(byte[] payload) throws SQLException {
+        try { return RoundSnapshotCodec.decode(payload); }
+        catch (IllegalArgumentException invalid) { throw new SQLException("Stored round snapshot cannot be decoded", invalid); }
     }
 
     /** The administrator snapshot and complete audit either both commit or both roll back. */
     public synchronized CommitResult commitAdmin(SnapshotWrite write, AdminAudit audit) throws SQLException {
-        Objects.requireNonNull(write); validateAdminOwner(write.eventId(), write.roundId(), audit); checkOpenPath();
+        Objects.requireNonNull(write); validateAdminOwner(write.eventId(), write.roundId(), audit);
+        RoundSnapshot after = decodeWrite(write);
+        checkOpenPath();
         byte[] digest = WriteDigest.snapshot(write);
         return transaction(() -> {
             boolean audited = admins.duplicate(audit, digest);
             if (audited) {
-                verifyAdminOwnerEvent(write.eventId(), digest, "ROUND");
+                verifyAdminOwnerEvent(write.eventId(), digest);
                 return CommitResult.DUPLICATE;
             }
-            CommitResult result = commitInternal(write, digest);
+            CommitResult result = commitInternal(write, after, digest);
             if (result == CommitResult.DUPLICATE) throw new EventCollisionException(write.eventId());
             if (result == CommitResult.APPLIED) admins.insert(audit, digest);
             return result;
@@ -199,7 +239,7 @@ public final class SqliteRoundStore implements AutoCloseable {
                 throw new IllegalArgumentException("修正的胜者不是这一轮的参赛者：" + winner);
             }
             SqliteAdminIndex.Original original = admins.original(request.roundId());
-            // Even a coherent legacy history cannot manufacture causal first-dragon evidence.
+            // A history settled without first-dragon evidence (a failed or aborted round) cannot be verified into one that has it.
             if (request.action() == HistoryRevision.Action.VERIFY && terminalInternal(request.roundId()).isEmpty()) {
                 throw new IllegalArgumentException("Verification requires original first-dragon evidence");
             }
@@ -291,7 +331,8 @@ public final class SqliteRoundStore implements AutoCloseable {
     public synchronized CommitResult commitTerminal(SnapshotWrite write, EvidenceWrite evidence,
                                                     UUID firstDragonId, FinisherLook finisher) throws SQLException {
         Objects.requireNonNull(write); Objects.requireNonNull(evidence); Objects.requireNonNull(firstDragonId);
-        RoundSnapshot settling = validateTerminalTags(write, evidence, firstDragonId);
+        Terminal decoded = validateTerminalTags(write, evidence, firstDragonId);
+        RoundSnapshot settling = decoded.settling();
         if (finisher != null && !finisher.playerId().equals(settling.result().winner())) {
             throw new IllegalArgumentException("The finisher's look must be the first-dragon winner's");
         }
@@ -310,10 +351,9 @@ public final class SqliteRoundStore implements AutoCloseable {
             var current = loadInternal(write.roundId());
             if (current.isEmpty() || current.orElseThrow().version() != write.expectedVersion()) return CommitResult.STALE;
             if (terminalInternal(write.roundId()).isPresent()) return CommitResult.STALE;
-            RoundSnapshot before = RoundSnapshotCodec.decode(current.orElseThrow().payload());
+            RoundSnapshot before = storedSnapshot(current.orElseThrow().payload());
             if (before.result() != null) return CommitResult.STALE;
-            var death = CombatEventCodec.decode(evidence.payload());
-            if (!settling.result().equals(DragonDeathArbiter.adjudicate(before, death, firstDragonId))) {
+            if (!settling.result().equals(DragonDeathArbiter.adjudicate(before, decoded.death(), firstDragonId))) {
                 throw new IllegalArgumentException("SETTLING result does not match actual dragon-death evidence");
             }
             if (before.sequence() != settling.sequence() || before.seed() != settling.seed()
@@ -331,7 +371,7 @@ public final class SqliteRoundStore implements AutoCloseable {
                 statement.setBytes(5, write.payload()); statement.setBytes(6, WriteDigest.payload(write.payload()));
                 statement.executeUpdate();
             }
-            records.index(write, firstDragonId);
+            records.index(write, settling, firstDragonId);
             if (finisher != null) records.saveFinisher(write.roundId(), finisher);
             return CommitResult.APPLIED;
         });
@@ -591,7 +631,7 @@ public final class SqliteRoundStore implements AutoCloseable {
         if (terminal.isEmpty()) {
             // Only first-dragon evidence establishes an original winner; a correction's trust was replayed above.
             if (source.trusted()) throw new SQLException("Trusted history has no original terminal evidence");
-            return; // Legacy results and explicit failure/abort can legitimately have no dragon-death evidence.
+            return; // A failed or aborted round settles without dragon-death evidence.
         }
         var original = RoundSnapshotCodec.decode(terminal.orElseThrow().snapshot().payload());
         var indexed = source.snapshot();
@@ -601,33 +641,6 @@ public final class SqliteRoundStore implements AutoCloseable {
                 || indexed.challengeNanos() != original.challengeNanos() || indexed.timingUncertain() != original.timingUncertain()
                 || source.trusted() != (original.result().winner() != null)) {
             throw new SQLException("History original does not match its terminal evidence");
-        }
-    }
-
-    /** Schema 9: voided and corrected flags on every history, and the table of seasons after the first. */
-    private void migrateSeasonSchema() throws SQLException {
-        admins.migrateVoids();
-        records.migrateSeasons();
-        try (var statement = connection.createStatement()) { statement.execute("PRAGMA user_version=9"); }
-    }
-
-    private void migrateRecordSchema() throws SQLException {
-        records.migrateRecordTables();
-        try (var statement = connection.createStatement()) { statement.execute("PRAGMA user_version=4"); }
-    }
-
-    /** Schema 3 had no record tables: its rounds are indexed as this build would have indexed them. */
-    private void indexExistingRounds() throws SQLException {
-        var snapshots = new ArrayList<SnapshotData>();
-        try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT round_id FROM round_snapshots")) {
-            while (rows.next()) snapshots.add(loadInternal(UUID.fromString(rows.getString(1))).orElseThrow());
-        }
-        for (var snapshot : snapshots) {
-            var terminal = terminalInternal(snapshot.roundId());
-            // The build that settled these rounds is not known.
-            if (terminal.isPresent()) records.index(terminal.orElseThrow().snapshot(), terminal.orElseThrow().firstDragonId(), null);
-            else records.index(new SnapshotWrite(snapshot.roundId(), snapshot.version() - 1, snapshot.version(),
-                    snapshot.payload(), UUID.randomUUID(), "LEGACY_INDEX"), null, null);
         }
     }
 
@@ -652,8 +665,14 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
+    /**
+     * {@code COMBAT} evidence must decode as a {@link CombatEvent} of this build, checked before any transaction so
+     * undecodable evidence leaves no row; every other kind is opaque bytes to the store.
+     */
     public synchronized CommitResult recordEvidence(EvidenceWrite write) throws SQLException {
-        Objects.requireNonNull(write); checkOpenPath();
+        Objects.requireNonNull(write);
+        if ("COMBAT".equals(write.kind())) decodeCombat(write);
+        checkOpenPath();
         byte[] digest = WriteDigest.evidence(write);
         return transaction(() -> {
             if (duplicate(write.eventId(), digest)) return CommitResult.DUPLICATE;
@@ -692,13 +711,13 @@ public final class SqliteRoundStore implements AutoCloseable {
         checkOpenPath();
         try (var statement = connection.prepareStatement("""
                 SELECT snapshots.round_id, snapshots.version, snapshots.payload,
-                    committed.payload_digest, committed.scope_type AS event_scope,
+                    committed.payload_digest,
                     committed.round_id AS event_round_id, committed.new_version AS event_version,
                     creation.event_id AS creation_event_id
                 FROM round_snapshots AS snapshots
                 LEFT JOIN store_events AS committed ON committed.sequence=snapshots.revision
                 LEFT JOIN store_events AS creation ON creation.round_id=snapshots.round_id
-                    AND creation.scope_type='ROUND' AND creation.new_version=0
+                    AND creation.new_version=0
                 ORDER BY (creation.sequence IS NULL) DESC, creation.sequence DESC LIMIT 1
                 """); var rows = statement.executeQuery()) {
             if (!rows.next()) return Optional.empty();
@@ -708,82 +727,6 @@ public final class SqliteRoundStore implements AutoCloseable {
             var stored = snapshot(rows);
             verifyTerminalCurrent(stored);
             return Optional.of(stored);
-        }
-    }
-
-    public synchronized CommitResult savePendingRules(byte[] canonicalRules, UUID eventId, String actor) throws SQLException {
-        byte[] payload = Objects.requireNonNull(canonicalRules, "canonicalRules").clone();
-        Objects.requireNonNull(eventId, "eventId");
-        String auditActor = StoreValues.text(actor, "actor", 256);
-        checkOpenPath();
-        byte[] digest = WriteDigest.rules(payload, auditActor);
-        return transaction(() -> savePendingRulesInternal(payload, eventId, auditActor, digest));
-    }
-
-    public synchronized CommitResult savePendingRulesAdmin(byte[] canonicalRules, UUID eventId, AdminAudit audit) throws SQLException {
-        byte[] payload = Objects.requireNonNull(canonicalRules).clone();
-        Objects.requireNonNull(eventId); Objects.requireNonNull(audit);
-        // Rules affect a future round; an active round may be supplied as the administrator's context.
-        if (!eventId.equals(audit.operationId())) throw new IllegalArgumentException("Rules audit operation ID mismatch");
-        checkOpenPath(); byte[] digest = WriteDigest.rules(payload, audit.actor());
-        return transaction(() -> {
-            if (admins.duplicate(audit, digest)) {
-                verifyAdminOwnerEvent(eventId, digest, "RULES");
-                return CommitResult.DUPLICATE;
-            }
-            CommitResult result = savePendingRulesInternal(payload, eventId, audit.actor(), digest);
-            if (result == CommitResult.DUPLICATE) throw new EventCollisionException(eventId);
-            admins.insert(audit, digest); return result;
-        });
-    }
-
-    private CommitResult savePendingRulesInternal(byte[] payload, UUID eventId, String auditActor, byte[] digest) throws SQLException {
-            if (duplicate(eventId, digest)) return CommitResult.DUPLICATE;
-            long revision = insertEvent(eventId, "RULES", null, "RULES_CONFIG", auditActor,
-                    null, null, digest, WriteDigest.payload(payload));
-            try (var statement = connection.prepareStatement("""
-                    INSERT INTO config_events(event_id, actor, payload, revision) VALUES (?, ?, ?, ?)
-                    """)) {
-                statement.setString(1, eventId.toString());
-                statement.setString(2, auditActor);
-                statement.setBytes(3, payload);
-                statement.setLong(4, revision);
-                statement.executeUpdate();
-            }
-            try (var statement = connection.prepareStatement("""
-                    INSERT INTO pending_rules(singleton, payload, revision) VALUES (1, ?, ?)
-                    ON CONFLICT(singleton) DO UPDATE SET payload=excluded.payload, revision=excluded.revision
-                    """)) {
-                statement.setBytes(1, payload);
-                statement.setLong(2, revision);
-                statement.executeUpdate();
-            }
-            return CommitResult.APPLIED;
-    }
-
-    public synchronized Optional<byte[]> loadPendingRules() throws SQLException {
-        checkOpenPath();
-        try (var statement = connection.prepareStatement("""
-                SELECT pending.payload, audit.payload AS audit_payload,
-                    audit.actor AS audit_actor, committed.actor AS event_actor,
-                    committed.scope_type AS event_scope, committed.payload_digest
-                FROM pending_rules AS pending
-                LEFT JOIN config_events AS audit ON audit.revision=pending.revision
-                LEFT JOIN store_events AS committed ON committed.sequence=audit.revision
-                    AND committed.event_id=audit.event_id
-                WHERE pending.singleton=1
-                """);
-             var rows = statement.executeQuery()) {
-            if (!rows.next()) return Optional.empty();
-            if (!"RULES".equals(rows.getString("event_scope")) || rows.getString("audit_actor") == null
-                    || !Objects.equals(rows.getString("audit_actor"), rows.getString("event_actor"))) {
-                throw new SQLException("Pending rules have missing or inconsistent owning audit events");
-            }
-            byte[] payload = rows.getBytes("payload");
-            byte[] digest = rows.getBytes("payload_digest");
-            validatePayload(payload, digest, "Pending rules");
-            validatePayload(rows.getBytes("audit_payload"), digest, "Pending rules audit");
-            return Optional.of(payload);
         }
     }
 
@@ -846,26 +789,22 @@ public final class SqliteRoundStore implements AutoCloseable {
     @Override
     public synchronized void close() throws SQLException { connection.close(); }
 
-    private void migrateInitialSchema() throws SQLException {
-        // DDL and user_version are committed together; a failed statement leaves the old schema intact.
+    /** The event log, round snapshots, operations, evidence and first-dragon terminals. */
+    private void createRoundTables() throws SQLException {
         try (var statement = connection.createStatement()) {
             statement.execute("""
                     CREATE TABLE store_events (
                         sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                         event_id TEXT NOT NULL UNIQUE,
-                        scope_type TEXT NOT NULL CHECK(scope_type IN ('ROUND', 'RULES')),
                         round_id TEXT,
                         event_type TEXT NOT NULL,
-                        actor TEXT,
                         expected_version INTEGER,
                         new_version INTEGER,
                         write_digest BLOB NOT NULL CHECK(length(write_digest)=32),
                         payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32),
                         UNIQUE(round_id, new_version),
-                        CHECK((scope_type='ROUND' AND round_id IS NOT NULL AND actor IS NULL
+                        CHECK(round_id IS NOT NULL
                             AND expected_version>=-1 AND new_version=expected_version+1)
-                            OR (scope_type='RULES' AND round_id IS NULL AND actor IS NOT NULL
-                            AND expected_version IS NULL AND new_version IS NULL))
                     )
                     """);
             statement.execute("""
@@ -890,27 +829,6 @@ public final class SqliteRoundStore implements AutoCloseable {
                     """);
             statement.execute("CREATE INDEX operations_by_round ON operations(round_id, stage)");
             statement.execute("""
-                    CREATE TABLE config_events (
-                        event_id TEXT PRIMARY KEY REFERENCES store_events(event_id),
-                        actor TEXT NOT NULL CHECK(length(actor) BETWEEN 1 AND 256),
-                        payload BLOB NOT NULL,
-                        revision INTEGER NOT NULL UNIQUE REFERENCES store_events(sequence)
-                    )
-                    """);
-            statement.execute("""
-                    CREATE TABLE pending_rules (
-                        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-                        payload BLOB NOT NULL,
-                        revision INTEGER NOT NULL REFERENCES config_events(revision)
-                    )
-                    """);
-            statement.execute("PRAGMA user_version=1");
-        }
-    }
-
-    private void migrateEvidenceSchema() throws SQLException {
-        try (var statement = connection.createStatement()) {
-            statement.execute("""
                     CREATE TABLE evidence_events (
                         sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                         event_id TEXT NOT NULL UNIQUE,
@@ -922,12 +840,6 @@ public final class SqliteRoundStore implements AutoCloseable {
                     )
                     """);
             statement.execute("CREATE INDEX evidence_by_round ON evidence_events(round_id, kind, sequence)");
-            statement.execute("PRAGMA user_version=2");
-        }
-    }
-
-    private void migrateTerminalSchema() throws SQLException {
-        try (var statement = connection.createStatement()) {
             statement.execute("""
                     CREATE TABLE round_terminals (
                         round_id TEXT PRIMARY KEY REFERENCES round_snapshots(round_id),
@@ -938,16 +850,31 @@ public final class SqliteRoundStore implements AutoCloseable {
                         payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32)
                     )
                     """);
-            statement.execute("PRAGMA user_version=3");
         }
     }
 
-    private static RoundSnapshot validateTerminalTags(SnapshotWrite write, EvidenceWrite evidence, UUID firstDragonId) {
+    /** The combat event {@code evidence} carries; undecodable evidence is refused before any transaction begins. */
+    private static CombatEvent decodeCombat(EvidenceWrite evidence) {
+        try { return CombatEventCodec.decode(evidence.payload()); }
+        catch (IllegalArgumentException undecodable) {
+            throw new IllegalArgumentException("战斗证据无法被当前版本解码，拒绝写入：" + undecodable.getMessage(), undecodable);
+        }
+    }
+
+    /** A first-dragon terminal's SETTLING snapshot and the dragon's death, each decoded once. */
+    private record Terminal(RoundSnapshot settling, CombatEvent death) {}
+
+    /** A stored terminal with its original SETTLING snapshot, decoded while its tags were validated. */
+    private record StoredTerminal(TerminalData data, RoundSnapshot settling) {}
+
+    private static Terminal validateTerminalTags(SnapshotWrite write, EvidenceWrite evidence, UUID firstDragonId) {
         if (write.expectedVersion() < 0 || !("FINISH".equals(write.eventType()) || "DEATH_BATCH".equals(write.eventType()))
                 || !"COMBAT".equals(evidence.kind()) || !write.roundId().equals(evidence.roundId())
                 || write.eventId().equals(evidence.eventId())) {
             throw new IllegalArgumentException("Invalid first-dragon terminal write tags");
         }
+        // commitTerminal runs this before its transaction, so undecodable payloads are refused leaving no row; storedTerminal
+        // runs it on stored rows and reports a failure as a damaged database.
         var snapshot = RoundSnapshotCodec.decode(write.payload());
         var death = CombatEventCodec.decode(evidence.payload());
         if (!snapshot.roundId().equals(write.roundId()) || snapshot.version() != write.newVersion()
@@ -956,26 +883,16 @@ public final class SqliteRoundStore implements AutoCloseable {
                 || !death.victimId().equals(firstDragonId) || !death.lethal()) {
             throw new IllegalArgumentException("Terminal must contain this round's SETTLING snapshot and actual first-dragon death");
         }
-        return snapshot;
+        return new Terminal(snapshot, death);
     }
 
-    private static void preserveTerminal(SnapshotWrite write, TerminalData terminal) {
-        var original = RoundSnapshotCodec.decode(terminal.snapshot().payload());
-        var after = RoundSnapshotCodec.decode(write.payload());
-        if (!after.roundId().equals(write.roundId()) || after.version() != write.newVersion()) {
-            throw new IllegalArgumentException("Snapshot payload does not match its round/version tags");
-        }
-        preserveTerminal(after, original);
-    }
-
-    private static void preserveRoundIdentity(SnapshotWrite write, SnapshotData current) {
-        RoundSnapshot before;
-        try { before = RoundSnapshotCodec.decode(current.payload()); }
-        catch (IllegalArgumentException opaqueLegacyPayload) { return; }
-        var after = RoundSnapshotCodec.decode(write.payload());
-        if (!after.roundId().equals(write.roundId()) || after.version() != write.newVersion()
-                || after.sequence() != before.sequence() || after.seed() != before.seed() || !after.rules().equals(before.rules())) {
-            throw new IllegalArgumentException("A round's identity, seed and immutable rules snapshot cannot change");
+    /**
+     * A snapshot keeps only its round's difficulty and is decoded onto this build's rules, so comparing two decoded
+     * snapshots' rules compares their difficulties.
+     */
+    private static void preserveRoundIdentity(RoundSnapshot after, RoundSnapshot before) {
+        if (after.sequence() != before.sequence() || after.seed() != before.seed() || !after.rules().equals(before.rules())) {
+            throw new IllegalArgumentException("A round's identity, seed and difficulty cannot change");
         }
     }
 
@@ -988,30 +905,15 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    private static void preserveLegacyTerminal(SnapshotWrite write, SnapshotData current) {
-        // Earlier schemas allowed opaque snapshots, including a completed round without causal evidence.
-        // Preserve any recognizable legacy result without inventing a first-dragon terminal record.
-        RoundSnapshot before;
-        try { before = RoundSnapshotCodec.decode(current.payload()); }
-        catch (IllegalArgumentException opaqueLegacyPayload) { return; }
-        if (before.result() != null) {
-            var after = RoundSnapshotCodec.decode(write.payload());
-            if (!after.roundId().equals(write.roundId()) || after.version() != write.newVersion()) {
-                throw new IllegalArgumentException("Snapshot payload does not match its round/version tags");
-            }
-            preserveTerminal(after, before);
-        }
-    }
-
     private void verifyTerminalCurrent(SnapshotData current) throws SQLException {
-        var terminal = terminalInternal(current.roundId());
+        var terminal = storedTerminal(current.roundId());
         if (terminal.isPresent()) {
             try {
                 var snapshot = RoundSnapshotCodec.decode(current.payload());
                 if (snapshot.version() != current.version() || !snapshot.roundId().equals(current.roundId())) {
                     throw new IllegalArgumentException("Snapshot payload does not match its round/version tags");
                 }
-                preserveTerminal(snapshot, RoundSnapshotCodec.decode(terminal.orElseThrow().snapshot().payload()));
+                preserveTerminal(snapshot, terminal.orElseThrow().settling());
             } catch (IllegalArgumentException invalid) {
                 throw new SQLException("Current snapshot does not preserve its original terminal result", invalid);
             }
@@ -1040,8 +942,12 @@ public final class SqliteRoundStore implements AutoCloseable {
     }
 
     private Optional<TerminalData> terminalInternal(UUID roundId) throws SQLException {
+        return storedTerminal(roundId).map(StoredTerminal::data);
+    }
+
+    private Optional<StoredTerminal> storedTerminal(UUID roundId) throws SQLException {
         try (var statement = connection.prepareStatement("""
-                SELECT terminal.*, committed.scope_type AS event_scope, committed.round_id AS event_round_id,
+                SELECT terminal.*, committed.round_id AS event_round_id,
                     committed.expected_version, committed.new_version, committed.event_type, committed.write_digest,
                     committed.payload_digest AS event_payload_digest,
                     evidence.round_id AS evidence_round_id, evidence.kind AS evidence_kind,
@@ -1055,8 +961,7 @@ public final class SqliteRoundStore implements AutoCloseable {
             statement.setString(1, roundId.toString());
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()) return Optional.empty();
-                if (!"ROUND".equals(rows.getString("event_scope"))
-                        || !roundId.toString().equals(rows.getString("event_round_id"))
+                if (!roundId.toString().equals(rows.getString("event_round_id"))
                         || !roundId.toString().equals(rows.getString("evidence_round_id"))) {
                     throw new SQLException("Terminal record has missing or inconsistent owning events");
                 }
@@ -1075,12 +980,13 @@ public final class SqliteRoundStore implements AutoCloseable {
                     var evidence = new EvidenceWrite(roundId, UUID.fromString(rows.getString("combat_event_id")),
                             rows.getString("evidence_kind"), evidencePayload);
                     UUID firstDragonId = UUID.fromString(rows.getString("first_dragon_id"));
-                    validateTerminalTags(snapshot, evidence, firstDragonId);
+                    var decoded = validateTerminalTags(snapshot, evidence, firstDragonId);
                     if (!java.security.MessageDigest.isEqual(WriteDigest.evidence(evidence), rows.getBytes("evidence_write_digest"))
                             || !java.security.MessageDigest.isEqual(WriteDigest.terminal(snapshot, evidence, firstDragonId), rows.getBytes("write_digest"))) {
                         throw new SQLException("Terminal labels or owning write digests do not match");
                     }
-                    return Optional.of(new TerminalData(snapshot, evidence, firstDragonId, records.finisher(roundId).orElse(null)));
+                    return Optional.of(new StoredTerminal(new TerminalData(snapshot, evidence, firstDragonId,
+                            records.finisher(roundId).orElse(null)), decoded.settling()));
                 } catch (IllegalArgumentException malformed) {
                     throw new SQLException("Terminal payload or tags are invalid", malformed);
                 }
@@ -1098,7 +1004,7 @@ public final class SqliteRoundStore implements AutoCloseable {
     private Optional<SnapshotData> loadInternal(UUID roundId) throws SQLException {
         try (var statement = connection.prepareStatement("""
                 SELECT snapshots.round_id, snapshots.version, snapshots.payload,
-                    committed.payload_digest, committed.scope_type AS event_scope,
+                    committed.payload_digest,
                     committed.round_id AS event_round_id, committed.new_version AS event_version
                 FROM round_snapshots AS snapshots
                 LEFT JOIN store_events AS committed ON committed.sequence=snapshots.revision
@@ -1113,8 +1019,7 @@ public final class SqliteRoundStore implements AutoCloseable {
         String roundId = rows.getString("round_id");
         long version = rows.getLong("version");
         Object eventVersion = rows.getObject("event_version");
-        if (!"ROUND".equals(rows.getString("event_scope"))
-                || !Objects.equals(roundId, rows.getString("event_round_id"))
+        if (!Objects.equals(roundId, rows.getString("event_round_id"))
                 || !(eventVersion instanceof Number number) || number.longValue() != version) {
             throw new SQLException("Round snapshot has missing or inconsistent owning event tags");
         }
@@ -1153,11 +1058,11 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    private void verifyAdminOwnerEvent(UUID eventId, byte[] digest, String scope) throws SQLException {
-        try (var statement = connection.prepareStatement("SELECT scope_type,write_digest FROM store_events WHERE event_id=?")) {
+    private void verifyAdminOwnerEvent(UUID eventId, byte[] digest) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT write_digest FROM store_events WHERE event_id=?")) {
             statement.setString(1, eventId.toString());
             try (var rows = statement.executeQuery()) {
-                if (!rows.next() || !scope.equals(rows.getString("scope_type"))
+                if (!rows.next()
                         || !java.security.MessageDigest.isEqual(digest, rows.getBytes("write_digest"))) {
                     throw new SQLException("Administrator audit has no matching owning mutation");
                 }
@@ -1165,21 +1070,19 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    private long insertEvent(UUID eventId, String scope, UUID roundId, String eventType, String actor,
-            Long expectedVersion, Long newVersion, byte[] digest, byte[] payloadDigest) throws SQLException {
+    private long insertEvent(UUID eventId, UUID roundId, String eventType,
+            long expectedVersion, long newVersion, byte[] digest, byte[] payloadDigest) throws SQLException {
         try (var statement = connection.prepareStatement("""
-                INSERT INTO store_events(event_id, scope_type, round_id, event_type, actor,
-                    expected_version, new_version, write_digest, payload_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO store_events(event_id, round_id, event_type,
+                    expected_version, new_version, write_digest, payload_digest) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """)) {
             statement.setString(1, eventId.toString());
-            statement.setString(2, scope);
-            statement.setString(3, roundId == null ? null : roundId.toString());
-            statement.setString(4, eventType);
-            statement.setString(5, actor);
-            statement.setObject(6, expectedVersion);
-            statement.setObject(7, newVersion);
-            statement.setBytes(8, digest);
-            statement.setBytes(9, payloadDigest);
+            statement.setString(2, roundId.toString());
+            statement.setString(3, eventType);
+            statement.setLong(4, expectedVersion);
+            statement.setLong(5, newVersion);
+            statement.setBytes(6, digest);
+            statement.setBytes(7, payloadDigest);
             statement.executeUpdate();
         }
         try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT last_insert_rowid()")) {
@@ -1189,7 +1092,7 @@ public final class SqliteRoundStore implements AutoCloseable {
     }
 
     private void insertSnapshot(SnapshotWrite write, byte[] digest) throws SQLException {
-        long revision = insertEvent(write.eventId(), "ROUND", write.roundId(), write.eventType(), null,
+        long revision = insertEvent(write.eventId(), write.roundId(), write.eventType(),
                 write.expectedVersion(), write.newVersion(), digest, WriteDigest.payload(write.payload()));
         try (var statement = connection.prepareStatement("""
                 INSERT INTO round_snapshots(round_id, version, payload, revision) VALUES (?, ?, ?, ?)

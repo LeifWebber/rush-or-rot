@@ -1,6 +1,5 @@
 package dev.rushorrot.lobby;
 
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.MonsterCoins;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
@@ -133,7 +132,6 @@ public final class CampTransfers {
     }
 
     private void dropCoins(ServerPlayer player, RoundSnapshot r, Participant p, int count, boolean bagged) {
-        if (!MonsterCoins.enabled(r.rules())) { refuse(player, NOT_NOW); return; }
         int n = Math.min(count, p.wallet().coins() - pending(player));
         if (n <= 0) { refresh(player); return; }
         var coins = new Coins(n, bagged);
@@ -222,7 +220,7 @@ public final class CampTransfers {
     }
 
     private static boolean open(RoundSnapshot r) {
-        return r != null && r.rules().mode() == GameMode.HARDCORE && (r.phase() == RoundPhase.RUNNING || r.phase() == RoundPhase.RESCUE);
+        return r != null && (r.phase() == RoundPhase.RUNNING || r.phase() == RoundPhase.RESCUE);
     }
 
     /** A bag thrown whose balance no longer filled it lies there as the loose coins it was still worth. */

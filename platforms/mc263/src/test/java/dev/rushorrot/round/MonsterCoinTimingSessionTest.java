@@ -142,7 +142,7 @@ class MonsterCoinTimingSessionTest {
             session.onOnline(monster, "Monster", true);
             pump(() -> !session.mutationPending());
             clock.addAndGet(seconds(46));
-            request(reply -> session.requestMonsterDeploy(round, monster, 1, 3, reply));
+            deploy(session, 3);
             session.recordMonsterDamage(round, monster, 1, 3, human, 9_000);
             session.recordMonsterDamage(round, monster, 1, 4, human, 1_000);
             clock.addAndGet(seconds(1));
@@ -339,10 +339,10 @@ class MonsterCoinTimingSessionTest {
         var path = temporary.toRealPath().resolve("coins.sqlite");
         var players = new LinkedHashMap<UUID, Participant>();
         players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, humanThreat));
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, humanThreat));
         players.put(other, new Participant(other, "Other", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false));
         players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                100, 0, 1, 0, monsterRole, MonsterDimension.OVERWORLD, 0, 2, Map.of(), monsterWallet));
+                100, 0, 1, 0, monsterRole, 0, 2, Map.of(), monsterWallet));
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 0, 0, players, true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {
@@ -351,7 +351,7 @@ class MonsterCoinTimingSessionTest {
         return path;
     }
 
-    /** Opens the round with every participant online and the hunter deployed as sortie 3. */
+    /** Opens the round with every participant online and the hunter deployed onto {@link #other} as sortie 3. */
     private RoundSession open(Path path) throws Exception {
         var session = TestSessions.open(path, clock::get, callbacks::add);
         pump(() -> session.state() == RoundSession.State.OPEN);
@@ -362,8 +362,14 @@ class MonsterCoinTimingSessionTest {
             pump(() -> !session.mutationPending());
         }
         var hunter = session.snapshot().orElseThrow().participants().get(monster);
-        if (hunter.monsterDeploymentSequence() == 2) request(reply -> session.requestMonsterDeploy(round, monster, 1, 2, reply));
+        if (hunter.monsterDeploymentSequence() == 2) deploy(session, 2);
         return session;
+    }
+
+    /** Hunts the plain one-star human, so the sortie's tier never depends on the threat a test gives {@link #human}. */
+    private void deploy(RoundSession session, int sortie) throws Exception {
+        var reply = TestSessions.deploy(session, this::pump, round, monster, 1, sortie, other);
+        assertTrue(reply.success(), reply.message());
     }
 
     private void request(java.util.function.Consumer<java.util.function.Consumer<RoundSession.Reply>> action) throws Exception {

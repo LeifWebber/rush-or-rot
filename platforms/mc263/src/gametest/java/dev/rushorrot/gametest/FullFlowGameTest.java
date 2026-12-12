@@ -175,10 +175,8 @@ public final class FullFlowGameTest {
         seq.thenExecute(()->{
                     test.assertTrue(f.monster.participant().monsterCooldownNanos()>0,"Return starts sortie cooldown");
                     f.monster.player=f.monster.current();
-                    if(dev.rushorrot.core.round.MonsterCoins.enabled(f.round().rules())){
-                        var plan=LobbyPlanFixtures.plan(f.server);
-                        test.assertTrue(LobbyPlanFixtures.atLanding(plan,Landing.ALTAR,f.monster.player.position()),"A revival-earning kill summons the hunter exactly onto an altar landing: "+f.monster.player.position());
-                    }
+                    var plan=LobbyPlanFixtures.plan(f.server);
+                    test.assertTrue(LobbyPlanFixtures.atLanding(plan,Landing.ALTAR,f.monster.player.position()),"A revival-earning kill summons the hunter exactly onto an altar landing: "+f.monster.player.position());
                     test.assertFalse(dev.rushorrot.lobby.RevivalAltar.channeling(f.monster.player),"Arriving at the steps starts no rite");
                     state.altar(f.monster.player);
                 })
@@ -579,7 +577,7 @@ public final class FullFlowGameTest {
                     for(int index=0;index<22;index++){
                         var id=UUID.randomUUID();var participants=new LinkedHashMap<UUID,Participant>();
                         for(int n=0;n<42;n++){var p=new Participant(UUID.randomUUID(),"PageFixture"+n,ParticipantRole.HUMAN_ACTIVE,false,false,0,0,1,false);participants.put(p.id(),p);}
-                        var start=new RoundSnapshot(id,100+index,42,0,rules.withMode(index%2==0?dev.rushorrot.core.config.GameMode.NORMAL:dev.rushorrot.core.config.GameMode.HARDCORE),RoundPhase.RUNNING,PauseReason.NO_ONLINE_HUMANS,0,0,participants,false,false,null);
+                        var start=new RoundSnapshot(id,100+index,42,0,rules,RoundPhase.RUNNING,PauseReason.NO_ONLINE_HUMANS,0,0,participants,false,false,null);
                         store.commit(new dev.rushorrot.persistence.SnapshotWrite(id,-1,0,RoundSnapshotCodec.encode(start),UUID.randomUUID(),"ROUND_CREATED"));
                         var ended=new RoundSnapshot(id,start.sequence(),42,1,start.rules(),RoundPhase.SETTLING,PauseReason.SETTLED,0,0,participants,false,false,new RoundResult(RoundResult.Kind.ABORTED,null,"synthetic pagination fixture; not a played round"));
                         store.commit(new dev.rushorrot.persistence.SnapshotWrite(id,0,1,RoundSnapshotCodec.encode(ended),UUID.randomUUID(),"FINISH"));

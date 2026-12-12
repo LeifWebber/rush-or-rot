@@ -3,7 +3,6 @@ package dev.rushorrot.core.round;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.rushorrot.core.api.MonotonicClock;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
@@ -30,7 +29,7 @@ class JoinOrderTest {
     private static void apply(RoundEngine engine, RoundTransition event) { assertTrue(engine.accept(event)); }
 
     @Test void startersByIdThenLateJoinersAsTheyCome() {
-        var engine = RoundEngine.create(UUID.randomUUID(), 1, 1, RulesConfig.defaults().withMode(GameMode.NORMAL), clock);
+        var engine = RoundEngine.create(UUID.randomUUID(), 1, 1, RulesConfig.defaults(), clock);
         apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
         // C assembled first, but A and C start together: by id. B registers but stays in the lobby, unready.
         apply(engine, TestJoins.ready(engine, C, "Cleo"));
@@ -68,7 +67,7 @@ class JoinOrderTest {
         }
     }
 
-    @Test void schemaTwentyThreeRoundTripsAndOlderSchemasDeriveTheOrderById() {
+    @Test void theJoinOrderRoundTripsAndRejectsCorruption() {
         var players = players(Map.of(A, ParticipantRole.HUMAN_ACTIVE, C, ParticipantRole.MONSTER_DEPLOYED, D, ParticipantRole.HUMAN_ACTIVE));
         var current = snapshot(players, List.of(D, A, C));
         byte[] bytes = RoundSnapshotCodec.encode(current);
@@ -76,13 +75,8 @@ class JoinOrderTest {
         assertEquals(current, RoundSnapshotCodec.decode(bytes));
         assertEquals(List.of(D, A, C), RoundSnapshotCodec.decode(bytes).joinOrder());
 
-        var migrated = RoundSnapshotCodec.decode(RoundSnapshotCodecMigrationTest.currentAsV22(bytes, 3));
-        assertEquals(List.of(A, C, D), migrated.joinOrder());
-
-        // The order sits just before the two empty v24 counts, the empty v25, v26, v28 and v29 ones, the empty v31 End portals and the heads' two: a count, then the ids.
-        int countAt = bytes.length - 8 - RoundSnapshotCodecMigrationTest.END_PORTALS - RoundSnapshotCodecMigrationTest.BANKED_SPENDING - RoundSnapshotCodecMigrationTest.STRONGHOLDS
-                - RoundSnapshotCodecMigrationTest.BOUNTY_LOCKS - RoundSnapshotCodecMigrationTest.HUMAN_KILLS
-                - RoundSnapshotCodecMigrationTest.HONOURS - (4 + 3 * 16);
+        // The order sits just before the empty End portals and the heads nobody owns: a count, then the ids.
+        int countAt = bytes.length - RoundSnapshotCodecTest.headsTail(current) - RoundSnapshotCodecTest.END_PORTALS - (4 + 3 * 16);
         assertEquals(3, ByteBuffer.wrap(bytes).getInt(countAt));
         for (int count : new int[] {-1, 4}) {
             byte[] corrupt = bytes.clone();
@@ -101,7 +95,7 @@ class JoinOrderTest {
         var players = new LinkedHashMap<UUID, Participant>();
         roles.forEach((id, role) -> players.put(id, new Participant(id, "P" + id.getLeastSignificantBits(), role, true, false,
                 0, role == ParticipantRole.LOBBY ? -1 : 0, role == ParticipantRole.LOBBY ? 0 : 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0,
+                MonsterRole.ZOMBIE, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0,
                 Map.of(), MonsterWallet.EMPTY, 0, false)));
         return players;
     }

@@ -464,7 +464,7 @@ public final class TotemDrops {
         var level = id == null ? null : server.getLevel(net.minecraft.resources.ResourceKey.create(Registries.DIMENSION, id));
         return Notices.name(victim) + " 留下的复生图腾在 " + (level == null ? "主世界" : dimension(level))
                 + " " + Notices.key("(" + place.x() + ", " + place.y() + ", " + place.z() + ")") + " · 定位栏上可见"
-                + (TotemExpiry.enabled(rules) ? " · " + span(TotemExpiry.expireNanos(rules)) + "内无人拾取将回到营地" : "");
+                + " · " + span(TotemExpiry.expireNanos(rules)) + "内无人拾取将回到营地";
     }
 
     /** A rule's span as players read it: whole minutes where it is some, otherwise seconds (a shortened test rule). */

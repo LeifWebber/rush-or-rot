@@ -1,7 +1,6 @@
 package dev.rushorrot.core.record;
 
 import dev.rushorrot.core.config.Difficulty;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.RoundResult;
 import java.util.Locale;
@@ -20,8 +19,6 @@ public final class RecordText {
         long seconds = millis / 1000;
         return String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
     }
-
-    public static String mode(GameMode mode) { return mode == GameMode.NORMAL ? "普通模式" : "极限挑战"; }
 
     public static String outcome(RoundResult result) {
         return switch (result.kind()) { case COMPLETED -> "挑战成功"; case FAILED -> "挑战失败"; case ABORTED -> "本轮已中止"; };
@@ -46,11 +43,11 @@ public final class RecordText {
     /** How a participant left the round, as a roster states it after "最终". */
     public static String finalRole(ParticipantRole role) {
         return switch (role) {
-            case HUMAN_ACTIVE, HUMAN_RESPAWNING -> "是人类";
+            case HUMAN_ACTIVE -> "是人类";
             case MONSTER_LOBBY, MONSTER_DEPLOYED -> "是怪物";
             case WITHDRAWN -> "退出本轮";
             case DISQUALIFIED -> "被取消资格";
-            case LOBBY, TRANSITION_PENDING -> "未参赛";
+            case LOBBY -> "未参赛";
         };
     }
 

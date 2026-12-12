@@ -47,14 +47,13 @@ public final class CombatGameTest {
             java.nio.file.Files.createDirectories(root);
             database = root.resolve("terminal.sqlite");
         } catch (java.io.IOException error) { throw new IllegalStateException(error); }
-        var rules = dev.rushorrot.core.config.RulesConfig.defaults().withMode(dev.rushorrot.core.config.GameMode.NORMAL);
+        var rules = dev.rushorrot.core.config.RulesConfig.defaults();
         var snapshot = new dev.rushorrot.core.round.RoundSnapshot(UUID.randomUUID(), 1, 12345, 0, rules,
                 dev.rushorrot.core.round.RoundPhase.RUNNING, dev.rushorrot.core.round.PauseReason.SERVER_STOPPED,
                 0, 0, Map.of(player.getUUID(), new dev.rushorrot.core.round.Participant(player.getUUID(), player.getScoreboardName(),
                     ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)), true, false, null);
         var seeded = java.util.concurrent.CompletableFuture.runAsync(() -> {
             try (var store = new dev.rushorrot.persistence.SqliteRoundStore(database, "gametest")) {
-                store.savePendingRules(rules.encode().getBytes(java.nio.charset.StandardCharsets.UTF_8), UUID.randomUUID(), "native-terminal-fixture");
                 store.commit(new dev.rushorrot.persistence.SnapshotWrite(snapshot.roundId(), -1, 0,
                         dev.rushorrot.core.round.RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL"));
             } catch (Exception error) { throw new java.util.concurrent.CompletionException(error); }

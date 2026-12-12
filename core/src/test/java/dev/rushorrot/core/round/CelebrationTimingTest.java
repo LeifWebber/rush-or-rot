@@ -3,7 +3,6 @@ package dev.rushorrot.core.round;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.rushorrot.core.api.MonotonicClock;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import java.util.List;
 import java.util.UUID;
@@ -19,17 +18,16 @@ class CelebrationTimingTest {
         void millis(long value) { now += value * 1_000_000; }
     }
 
-    @Test void dragonAndGenericCompletionShareTheCapWithoutRewritingConfiguredRules() {
-        for (long[] duration : new long[][]{{30_000, 30_000}, {90_000, 90_000}, {180_000, 180_000}, {600_000, 180_000}}) {
-            var rules = configured(duration[0]);
+    @Test void dragonAndGenericCompletionCelebrateForTheConfiguredTime() {
+        for (long duration : new long[]{30_000, 90_000, RulesConfig.MAX_SUCCESS_CELEBRATION_MILLIS}) {
+            var rules = configured(duration);
             for (boolean dragon : List.of(false, true)) {
                 var clock = new Clock();
                 var engine = running(rules, clock);
                 finish(engine, dragon);
-                assertEquals(duration[1], engine.view().remainingPhaseMillis(), "dragon=" + dragon + ", configured=" + duration[0]);
+                assertEquals(duration, engine.view().remainingPhaseMillis(), "dragon=" + dragon + ", configured=" + duration);
                 assertEquals(rules, engine.view().rules());
-                assertEquals(rules.fingerprint(), engine.view().rules().fingerprint());
-                clock.millis(duration[1]);
+                clock.millis(duration);
                 apply(engine, TestTicks.tick(engine));
                 assertEquals(RoundPhase.ROTATING, engine.view().phase());
             }
@@ -77,7 +75,7 @@ class CelebrationTimingTest {
     }
 
     private static RoundEngine running(RulesConfig rules, Clock clock) {
-        var engine = RoundEngine.create(UUID.randomUUID(), 1, 123, rules.withMode(GameMode.NORMAL), clock);
+        var engine = RoundEngine.create(UUID.randomUUID(), 1, 123, rules, clock);
         apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
         apply(engine, TestJoins.ready(engine, HUMAN, "Human"));
         clock.millis(rules.startCountdownMillis());
@@ -87,8 +85,8 @@ class CelebrationTimingTest {
     }
 
     private static RulesConfig configured(long millis) {
-        var defaults = RulesConfig.defaults().withMode(GameMode.NORMAL);
-        return new RulesConfig(defaults.schemaVersion(), defaults.mode(), defaults.minecraftVersion(), defaults.difficulty(),
+        var defaults = RulesConfig.defaults();
+        return new RulesConfig(defaults.minecraftVersion(), defaults.difficulty(),
                 defaults.generationRule(), defaults.combatValues(),
                 defaults.startCountdownMillis(), millis, defaults.failureDisplayMillis());
     }

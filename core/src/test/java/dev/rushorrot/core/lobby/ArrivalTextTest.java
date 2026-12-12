@@ -34,39 +34,31 @@ class ArrivalTextTest {
 
     @Test void aHuntedHumanWithItsBelongingsKept() {
         String kept = "你的装备会在下一次复生保留";
-        assertEquals(new Title("你被猎杀了", kept, false), death(Death.MONSTER, true, false, true));
-        assertEquals(new Title("你被猎杀了", kept, true), death(Death.MONSTER, true, true, true));
-        assertEquals(new Title("你被猎杀了", kept, false), death(Death.MONSTER, true, false, false));
-        assertEquals(new Title("你被猎杀了", kept, false), death(Death.MONSTER, true, true, false));
+        assertEquals(new Title("你被猎杀了", kept, false), death(Death.MONSTER, true, false));
+        assertEquals(new Title("你被猎杀了", kept, true), death(Death.MONSTER, true, true));
     }
 
     @Test void aHuntedHumanWhoseBelongingsDropped() {
         String hunt = "化身怪物复仇吧！";
-        assertEquals(new Title("你被猎杀了", hunt, false), death(Death.MONSTER, false, false, true));
-        assertEquals(new Title("你被猎杀了", ALTAR, true), death(Death.MONSTER, false, true, true));
-        assertEquals(new Title("你被猎杀了", hunt, false), death(Death.MONSTER, false, false, false));
-        assertEquals(new Title("你被猎杀了", hunt, false), death(Death.MONSTER, false, true, false), "Without coins a holder may set out");
+        assertEquals(new Title("你被猎杀了", hunt, false), death(Death.MONSTER, false, false));
+        assertEquals(new Title("你被猎杀了", ALTAR, true), death(Death.MONSTER, false, true));
     }
 
     @Test void aHumanKilledByAHuman() {
         String hunt = "**Carol** 击败了你 · 化身怪物复仇吧！";
-        assertEquals(new Title("你被击杀了", hunt, false), death(Death.HUMAN, false, false, true));
-        assertEquals(new Title("你被击杀了", "**Carol** 击败了你 · " + ALTAR, false), death(Death.HUMAN, false, true, true));
-        assertEquals(new Title("你被击杀了", hunt, false), death(Death.HUMAN, false, false, false));
-        assertEquals(new Title("你被击杀了", hunt, false), death(Death.HUMAN, false, true, false));
+        assertEquals(new Title("你被击杀了", hunt, false), death(Death.HUMAN, false, false));
+        assertEquals(new Title("你被击杀了", "**Carol** 击败了你 · " + ALTAR, false), death(Death.HUMAN, false, true));
     }
 
     @Test void anyOtherDeath() {
         String hunt = "化身怪物开始猎杀吧！";
-        assertEquals(new Title("你阵亡了", hunt, false), death(Death.OTHER, false, false, true));
-        assertEquals(new Title("你阵亡了", ALTAR, false), death(Death.OTHER, false, true, true));
-        assertEquals(new Title("你阵亡了", hunt, false), death(Death.OTHER, false, false, false));
-        assertEquals(new Title("你阵亡了", hunt, false), death(Death.OTHER, false, true, false));
+        assertEquals(new Title("你阵亡了", hunt, false), death(Death.OTHER, false, false));
+        assertEquals(new Title("你阵亡了", ALTAR, false), death(Death.OTHER, false, true));
     }
 
     @Test void theAltarsSecondsComeFromThePlatform() {
         assertEquals("站上祭坛 **7** 秒，重返人间", ArrivalText.altar(Stay.STAND, 7));
-        assertEquals("站上祭坛 **7** 秒，重返人间", ArrivalText.death(Death.OTHER, false, "", true, true, Stay.STAND, 7).subtitle());
+        assertEquals("站上祭坛 **7** 秒，重返人间", ArrivalText.death(Death.OTHER, false, "", true, Stay.STAND, 7).subtitle());
     }
 
     @Test void theAltarIsWordedForHowTheCampBuiltIt() {
@@ -75,7 +67,7 @@ class ArrivalTextTest {
         assertEquals("坐上祭坛的席位 **4** 秒，重返人间", ArrivalText.altar(Stay.SIT, 4));
         assertEquals("在祭坛待满 **4** 秒，重返人间", ArrivalText.altar(Stay.ANY, 4));
         for (var stay : Stay.values())
-            assertEquals(ArrivalText.altar(stay, 4), ArrivalText.death(Death.OTHER, false, "", true, true, stay, 4).subtitle(),
+            assertEquals(ArrivalText.altar(stay, 4), ArrivalText.death(Death.OTHER, false, "", true, stay, 4).subtitle(),
                     "The title points to the altar the same way: " + stay);
     }
 
@@ -100,7 +92,7 @@ class ArrivalTextTest {
         assertEquals(Optional.of("奖励"), ArrivalText.coinReason("TOTEM_PICKUP", false, true));
     }
 
-    private static Title death(Death death, boolean kept, boolean totem, boolean coins) {
-        return ArrivalText.death(death, kept, "**Carol**", totem, coins, Stay.STAND, 4);
+    private static Title death(Death death, boolean kept, boolean totem) {
+        return ArrivalText.death(death, kept, "**Carol**", totem, Stay.STAND, 4);
     }
 }

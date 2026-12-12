@@ -78,11 +78,8 @@ public final class DuskPactRuntime {
     private static DuskPact.Display display(Binding binding, MinecraftServer server) {
         var level = binding.access.overworld();
         var clock = level.clockManager().getInstance(level.registryAccess().lookupOrThrow(Registries.WORLD_CLOCK).getOrThrow(WorldClocks.OVERWORLD));
-        boolean hardcore = binding.access.snapshot()
-                .map(round -> round.rules().mode() == dev.rushorrot.core.config.GameMode.HARDCORE).orElse(false);
         return DuskPact.display(clock.totalTicks(), clock.partialTick(), clock.rate(), server.tickRateManager().tickrate(),
-                clock.isPaused() || !level.getGameRules().get(GameRules.ADVANCE_TIME) || server.tickRateManager().isFrozen(),
-                hardcore);
+                clock.isPaused() || !level.getGameRules().get(GameRules.ADVANCE_TIME) || server.tickRateManager().isFrozen());
     }
     /**
      * Whether the release title is about to show or still on screen. Another one-off title (a late entrant's shelter
@@ -216,11 +213,10 @@ public final class DuskPactRuntime {
                 }
             }
         } else if (binding.wasProtected && !protectedNow && challenge(round) && access.overworld() != null && access.data().released()) {
-            boolean hardcore = round.rules().mode() == dev.rushorrot.core.config.GameMode.HARDCORE;
             binding.releasedTick = server.getTickCount();
             for (var player : viewers) {
-                // Long enough to read the hardcore subtitle about the revival totem a human kill now drops.
-                title(player, 5, hardcore ? 70 : 50, 10, DuskPact.RELEASED, DuskPact.releasedSubtitle(hardcore));
+                // Long enough to read the subtitle about the revival totem a human kill now drops.
+                title(player, 5, 70, 10, DuskPact.RELEASED, DuskPact.RELEASED_SUBTITLE);
                 sound(player, SoundEvents.BELL_BLOCK, 1);
             }
         }

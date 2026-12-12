@@ -7,7 +7,6 @@ import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatEvent;
 import dev.rushorrot.core.combat.CombatEventCodec;
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import java.nio.file.Path;
@@ -177,31 +176,11 @@ class TerminalTransactionTest {
         }
     }
 
-    @Test void schemaTwoMigratesWithoutChangingExistingSnapshotAndFailedMigrationPreservesVersion() throws Exception {
-        try (var store = new SqliteRoundStore(database, "test")) { create(store); }
-        try (var raw = raw(); var sql = raw.createStatement()) {
-            sql.execute("DROP TABLE round_terminals"); sql.execute("PRAGMA user_version=2");
-        }
-        try (var store = new SqliteRoundStore(database, "test")) {
-            assertEquals(0, store.load(round).orElseThrow().version()); assertTrue(store.terminal(round).isEmpty());
-        }
-        try (var raw = raw(); var sql = raw.createStatement()) {
-            sql.execute("PRAGMA user_version=2");
-        }
-        assertThrows(SQLException.class, () -> new SqliteRoundStore(database, "test"));
-        try (var raw = raw(); var sql = raw.createStatement(); var rows = sql.executeQuery("PRAGMA user_version")) {
-            assertTrue(rows.next()); assertEquals(2, rows.getInt(1));
-        }
-    }
-
-    @Test void migratedLegacyResultCannotBeReplacedOrAssignedInventedCausalEvidence() throws Exception {
+    @Test void settledResultWithoutTerminalCannotBeReplacedOrAssignedInventedCausalEvidence() throws Exception {
         var death = death(true); var finish = finish(death, UUID.randomUUID());
         try (var store = new SqliteRoundStore(database, "test")) { create(store); store.commit(finish); }
-        try (var raw = raw(); var sql = raw.createStatement()) {
-            sql.execute("DROP TABLE round_terminals"); sql.execute("PRAGMA user_version=2");
-        }
         try (var store = new SqliteRoundStore(database, "test")) {
-            assertTrue(store.terminal(round).isEmpty(), "Migration must not invent original combat evidence");
+            assertTrue(store.terminal(round).isEmpty(), "A plain commit must not invent original combat evidence");
             var original = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
             var replaced = new RoundSnapshot(round, 1, 123, 2, original.rules(), RoundPhase.SETTLING, PauseReason.SETTLED,
                     original.challengeNanos(), 0, original.participants(), false, false,
@@ -224,8 +203,8 @@ class TerminalTransactionTest {
     }
 
     private RoundSnapshot running() {
-        return new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults().withMode(GameMode.NORMAL), RoundPhase.RUNNING,
-                PauseReason.NONE, 100, 0, Map.of(player, new Participant(player, "Alice", ParticipantRole.HUMAN_RESPAWNING,
+        return new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
+                PauseReason.NONE, 100, 0, Map.of(player, new Participant(player, "Alice", ParticipantRole.MONSTER_LOBBY,
                 true, false, 100, 0, 1, false)), false, false, null);
     }
 

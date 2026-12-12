@@ -57,10 +57,9 @@ public final class SessionCrashProcessFixture {
         idle(session);
         session.onOnline(WINNER, "Winner", true);
         idle(session);
-        var deployed = new AtomicReference<RoundSession.Reply>();
-        session.requestMonsterDeploy(ROUND, HUNTER, 1, 0, deployed::set);
-        pump(() -> deployed.get() != null);
-        check(deployed.get().success(), deployed.get().message());
+        // Sent onto the online human; the victim it kills is offline, so it could not be hunted.
+        var deployed = TestSessions.deploy(session, this::pump, ROUND, HUNTER, 1, 0, WINNER);
+        check(deployed.success(), deployed.message());
         clock.addAndGet(TimeUnit.SECONDS.toNanos(3));
 
         if (!boundary.equals("AWARD")) {
@@ -150,11 +149,10 @@ public final class SessionCrashProcessFixture {
 
     private static void seed(Path database) throws Exception {
         var hunter = new Participant(HUNTER, "Hunter", ParticipantRole.MONSTER_LOBBY, false, false,
-                100, 0, 1, false, MonsterRole.CREEPER, MonsterDimension.OVERWORLD, 0, 0);
+                100, 0, 1, false, MonsterRole.ZOMBIE, 0, 0);
         var victim = new Participant(VICTIM, "Victim", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false);
         var winner = new Participant(WINNER, "Winner", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false);
-        var rules = RulesConfig.decode(RulesConfig.defaults().encode()
-                .replaceAll("(?m)^combat\\.coin\\.creeperUnlock=.*\n", ""));
+        var rules = RulesConfig.defaults();
         var initial = new RoundSnapshot(ROUND, 3, 12345, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 100, 0, Map.of(HUNTER, hunter, VICTIM, victim, WINNER, winner), true, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {

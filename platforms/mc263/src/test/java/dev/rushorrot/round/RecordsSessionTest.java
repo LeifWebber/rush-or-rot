@@ -241,12 +241,7 @@ final class RecordsSessionTest {
     }
 
     private Path seed(String name) throws Exception {
-        Path database = directory.toRealPath().resolve(name);
-        var rules = RulesConfig.defaults().withMode(GameMode.NORMAL);
-        try (var store = new SqliteRoundStore(database, "test")) {
-            store.savePendingRules(rules.encode().getBytes(StandardCharsets.UTF_8), UUID.randomUUID(), "fixture");
-        }
-        return database;
+        return directory.toRealPath().resolve(name);
     }
     private RoundSession open(Path database) throws Exception {
         callbacks.clear();

@@ -1,12 +1,10 @@
 package dev.rushorrot.lobby;
 
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.lobby.ArrivalText;
 import dev.rushorrot.core.lobby.ArrivalText.Death;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.round.Bounty;
-import dev.rushorrot.core.round.MonsterCoins;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.RoundPhase;
@@ -149,12 +147,12 @@ public final class CampArrivals {
             int coins = p.wallet().coins() - old.wallet().coins();
             int totems = p.revivalCharges() - old.revivalCharges();
             String reason = ArrivalText.coinReason(event, old.role().isActiveHuman(), totems > 0).orElse("");
-            var arrival = open && after.rules().mode() == GameMode.HARDCORE
+            var arrival = open
                     ? arrival(player, before, after, old, p, event, fell, wary) : null;
             if (arrival != null) {
                 arrival.coins = Math.max(0, coins); arrival.coinReason = reason;
                 // The fund follows the stars the human died with, read as the engine read them (docs/plan/阵亡启动资金.md).
-                if (arrival.kind == Kind.DEATH && Bounty.enabled(before.rules()))
+                if (arrival.kind == Kind.DEATH)
                     arrival.fundStars = Bounty.standing(before.rules(), before.participants(), p.id()).stars();
                 enqueue(p.id(), arrival);
                 continue;
@@ -192,7 +190,7 @@ public final class CampArrivals {
                     yield granted;
                 }
             };
-            return fell ? note(player, p, ArrivalText.defeated(wary, LobbyRuntime.paidCreeper(after.rules(), old))) : null;
+            return fell ? note(player, p, ArrivalText.defeated(wary, old.monsterRole() == dev.rushorrot.core.round.MonsterRole.CREEPER)) : null;
         }
         return deaths && old.role() == ParticipantRole.HUMAN_ACTIVE && p.role() == ParticipantRole.MONSTER_LOBBY
                 ? death(player, before, after, old, p) : null;
@@ -228,7 +226,7 @@ public final class CampArrivals {
         var verdict = report == null ? Verdict.OTHER : verdict(before, report);
         String killer = verdict.killer().map(after.participants()::get).map(k -> Notices.key(k.name())).orElse("");
         death.fixed = ArrivalText.death(verdict.kind(), report != null && report.kept(), killer,
-                p.revivalEntitled(), MonsterCoins.enabled(after.rules()), LobbyWorld.stay(server, LobbyFunction.ALTAR_PAD), altarSeconds());
+                p.revivalEntitled(), LobbyWorld.stay(server, LobbyFunction.ALTAR_PAD), altarSeconds());
         return death;
     }
 

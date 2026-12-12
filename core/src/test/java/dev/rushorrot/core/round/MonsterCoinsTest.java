@@ -7,7 +7,6 @@ import dev.rushorrot.core.api.MonotonicClock;
 import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatEvent;
 import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -231,24 +230,11 @@ class MonsterCoinsTest {
                 .mapToObj(stars -> MonsterCoins.starter(RULES, stars)).toList());
         assertTrue(MonsterCoins.starter(RULES, 5) >= MonsterCoins.creeperUnlockPrice(RULES), "Five stars can unlock the creeper at once");
         // 15 kills score 30 threat: four stars, whatever the other human's stars.
-        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
         var engine = engine(humanParticipant().withThreat(new HumanThreat(1, 15, 0, Set.of())), other);
         assertEquals(4, Bounty.standing(RULES, engine.committed().participants(), human).stars());
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
         assertEquals(22, engine.committed().participants().get(human).wallet().coins());
-    }
-
-    @Test void roundsSavedBeforeTheStarsPayTheirFlatStartingFund() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.startsWith(MonsterCoins.STARTER_PREFIX));
-        values.put(MonsterCoins.STARTER, 7.0);
-        var legacy = rules(values);
-        assertTrue(MonsterCoins.enabled(legacy));
-        assertEquals(7, MonsterCoins.starter(legacy, 1));
-        assertEquals(7, MonsterCoins.starter(legacy, 5));
-        var next = legacy.forNewRound();
-        assertNull(next.combatValues().get(MonsterCoins.STARTER), "Retired: the dead human's stars decide it");
-        assertEquals(30, MonsterCoins.starter(next, 5));
     }
 
     @Test void theStartingFundIsConfiguredForEveryStarAndNeverFalls() {
@@ -261,7 +247,7 @@ class MonsterCoinsTest {
     }
 
     @Test void aKillPaysARevivalAndSendsTheHunterBack() {
-        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
         var engine = engine(humanParticipant(), other, deployedMonster());
         var bite = origin(monster, ParticipantRole.MONSTER_DEPLOYED, 3, AttackKind.MELEE);
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
@@ -271,7 +257,7 @@ class MonsterCoinsTest {
         assertEquals(1, owner.revivalCharges());
         assertEquals(ParticipantRole.MONSTER_LOBBY, owner.role(), "The hunter is sent back to the camp at once");
         for (var attempt : List.<java.util.function.Supplier<RoundTransition>>of(
-                () -> engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 3),
+                () -> TestHunts.propose(engine, round, monster, 1, 3, other.id()),
                 () -> engine.proposeMonsterRole(UUID.randomUUID(), round, monster, 1, 3, MonsterRole.SKELETON),
                 () -> engine.proposeShopPurchase(UUID.randomUUID(), round, monster, 1, 3, ShopOffer.SWIFTNESS, 10))) {
             var refused = assertThrows(IllegalStateException.class, attempt::get);
@@ -314,7 +300,7 @@ class MonsterCoinsTest {
         var clock = new long[] {0};
         Map<UUID, Participant> players = new LinkedHashMap<>();
         players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 5_000, 50, 2, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0));
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0));
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), () -> clock[0]);
         clock[0] = 7_000;
@@ -371,8 +357,7 @@ class MonsterCoinsTest {
     @Test void pricesMustFitTwoEmeraldStacksAfterDoubling() {
         var values = new TreeMap<>(RULES.combatValues());
         values.put("coin.price.babyEgg", 70.0);
-        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.schemaVersion(), RULES.mode(),
-                RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), values,
+        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), values,
                 RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()));
     }
 
@@ -413,152 +398,17 @@ class MonsterCoinsTest {
         assertThrows(IllegalStateException.class, () -> chosen(100).buy(RULES, MonsterRole.SKELETON, ShopOffer.SOULCATCHER_TIER, 32));
     }
 
-    @Test void roundsSavedBeforeTheSoulcatcherNeitherCarryNorSellIt() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.contains("soulcatcher"));
-        var legacy = new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(),
-                RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        assertFalse(MonsterCoins.soulcatcher(legacy));
-        assertFalse(MonsterCoins.offered(legacy, ShopOffer.SOULCATCHER_TIER));
-        assertFalse(MonsterCoins.offered(legacy, ShopOffer.MONSTER_BOX), "The box draws by the soulcatcher's tier");
-        assertTrue(MonsterCoins.soulcatcher(RULES));
-        assertTrue(MonsterCoins.offered(RULES, ShopOffer.MONSTER_BOX));
-        var error = assertThrows(IllegalStateException.class,
-                () -> MonsterWallet.EMPTY.credit(30).chooseRole(legacy, MonsterRole.ZOMBIE)
-                        .buy(legacy, MonsterRole.ZOMBIE, ShopOffer.SOULCATCHER_TIER, 30));
-        assertTrue(error.getMessage().contains("不出售"));
-    }
-
-    @Test void pendingRulesStillOnTheOldKeyPricesFollowTheCheaperOnes() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 2.0);
-        values.put("coin.price.trialKey", 15.0);
-        values.put("coin.price.ominousKey", 40.0);
-        // Chosen by an operator after revision 2: a later migration must not replay revision 2 over it.
-        values.put("monster.deployCooldownMillis", 30_000.0);
-        values.put("coin.limit.trialKey", 2.0);
-        values.put("coin.limit.ominousKey", 1.0);
-        var next = RulesConfig.decode(rules(values).encode()).forNewRound();
-        assertEquals(3.0, next.combatValues().get("coin.price.trialKey"));
-        assertEquals(8.0, next.combatValues().get("coin.price.ominousKey"));
-        assertEquals(64.0, next.combatValues().get("coin.limit.trialKey"), "revisions 5 and 18 both replay");
-        assertEquals(64.0, next.combatValues().get("coin.limit.ominousKey"));
-        assertEquals(30_000.0, next.combatValues().get("monster.deployCooldownMillis"));
-        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
-
-        values.remove(RulesConfig.DEFAULTS_REVISION_KEY); // stored before revisions: every step replays once
-        values.put("coin.killedByHuman", 5.0);
-        values.put("coin.price.trialKey", 20.0); // an operator's own price is kept
-        var legacy = rules(values).forNewRound();
-        assertNull(legacy.combatValues().get("coin.killedByHuman"), "Retired: the killer's stars decide it");
-        assertEquals(20.0, legacy.combatValues().get("coin.price.trialKey"));
-        assertEquals(8.0, legacy.combatValues().get("coin.price.ominousKey"));
-
-        var operator = new TreeMap<>(RULES.combatValues());
-        operator.put(RulesConfig.DEFAULTS_REVISION_KEY, 4.0);
-        operator.put("coin.price.ominousKey", 10.0); // an operator's own key price and limit survive revision 5
-        operator.put("coin.limit.ominousKey", 3.0);
-        var kept = rules(operator).forNewRound();
-        assertEquals(10.0, kept.combatValues().get("coin.price.ominousKey"));
-        assertEquals(3.0, kept.combatValues().get("coin.limit.ominousKey"));
-        assertEquals(3.0, kept.combatValues().get("coin.price.trialKey"));
-        assertEquals(legacy, legacy.forNewRound(), "Migrated rules are stable");
-    }
-
-    @Test void revisionEighteenLetsKeysStillOnTheOldLimitBeBoughtUpToAStack() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 17.0);
-        values.put("coin.limit.trialKey", 16.0);
-        values.put("coin.limit.ominousKey", 5.0); // an operator's own limit is kept
-        var next = RulesConfig.decode(rules(values).encode()).forNewRound();
-        assertEquals(64.0, next.combatValues().get("coin.limit.trialKey"));
-        assertEquals(5.0, next.combatValues().get("coin.limit.ominousKey"));
-        assertEquals(19.0, next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
-        assertEquals(next, next.forNewRound(), "Migrated rules are stable");
-
-        var current = new TreeMap<>(RULES.combatValues());
-        current.put("coin.limit.trialKey", 16.0); // chosen after revision 18: an earlier default is a choice too
-        assertEquals(16.0, rules(current).forNewRound().combatValues().get("coin.limit.trialKey"));
-    }
-
     @Test void headBountiesDoubleFromSixteenPerStarUpToOneTradesCeiling() {
         assertEquals(List.of(16, 32, 64, 96, 128), java.util.stream.IntStream.rangeClosed(1, 5)
                 .mapToObj(stars -> MonsterCoins.headBounty(RULES, stars)).toList());
     }
 
-    @Test void revisionNineteenLowersHeadBountiesStillOnTheOldDefaults() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 18.0);
-        values.remove("coin.headBounty.star1");
-        values.put("coin.headBounty.star2", 40.0);
-        values.put("coin.headBounty.star3", 80.0);
-        values.put("coin.headBounty.star4", 150.0);
-        values.put("coin.headBounty.star5", 200.0); // an operator's own bounty is kept
-        var next = RulesConfig.decode(rules(values).encode()).forNewRound();
-        assertEquals(16.0, next.combatValues().get("coin.headBounty.star1"), "One star pays a bounty now");
-        assertEquals(32.0, next.combatValues().get("coin.headBounty.star2"));
-        assertEquals(64.0, next.combatValues().get("coin.headBounty.star3"));
-        assertEquals(96.0, next.combatValues().get("coin.headBounty.star4"));
-        assertEquals(200.0, next.combatValues().get("coin.headBounty.star5"));
-        assertEquals(next, next.forNewRound(), "Migrated rules are stable");
-    }
-
     @Test void theCreeperBoothSellsTheUnlockAndTheChargeAndTheWitchNoLongerSellsAChargedSortie() {
         assertEquals(30, MonsterCoins.creeperUnlockPrice(RULES));
         assertEquals(40, MonsterCoins.creeperChargePrice(RULES));
-        assertTrue(MonsterCoins.creeperChargeable(RULES));
         assertFalse(RULES.combatValues().containsKey("coin.price.charged"));
         assertFalse(RULES.combatValues().containsKey("coin.limit.charged"));
-        assertTrue(ShopOffer.retired("charged"));
         assertThrows(IllegalArgumentException.class, () -> ShopOffer.fromId("charged"));
-    }
-
-    @Test void revisionElevenRetiresTheWitchsChargeAndCheapensAnUnlockStillOnTheOldDefault() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 10.0);
-        values.put("coin.creeperUnlock", 40.0);
-        values.remove(MonsterCoins.CREEPER_CHARGE);
-        values.put("coin.price.charged", 40.0); values.put("coin.limit.charged", 1.0);
-        var stored = rules(values);
-        assertFalse(MonsterCoins.creeperChargeable(stored), "a round saved before the booth's charge cannot charge");
-        var next = stored.forNewRound();
-        assertEquals(30.0, next.combatValues().get("coin.creeperUnlock"), "revision 12 then cheapens it again, 40 -> 35 -> 30");
-        assertEquals(40.0, next.combatValues().get(MonsterCoins.CREEPER_CHARGE));
-        assertFalse(next.combatValues().containsKey("coin.price.charged"));
-        assertFalse(next.combatValues().containsKey("coin.limit.charged"));
-        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
-
-        values.put("coin.creeperUnlock", 50.0); // an operator's own price is kept
-        assertEquals(50.0, rules(values).forNewRound().combatValues().get("coin.creeperUnlock"));
-    }
-
-    @Test void revisionTwelveCheapensAnUnlockStillOnTheOldDefaultToThirty() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 11.0);
-        values.put("coin.creeperUnlock", 35.0);
-        assertEquals(35, MonsterCoins.creeperUnlockPrice(rules(values)), "a round already running keeps its price");
-        var next = rules(values).forNewRound();
-        assertEquals(30.0, next.combatValues().get("coin.creeperUnlock"));
-        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
-
-        values.put("coin.creeperUnlock", 45.0); // an operator's own price is kept
-        assertEquals(45.0, rules(values).forNewRound().combatValues().get("coin.creeperUnlock"));
-    }
-
-    @Test void revisionFifteenRaisesSlainMonsterCoinsStillOnTheOldDefaults() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 14.0);
-        double[] old = {8, 10, 13, 16, 20};
-        for (int star = 1; star <= 5; star++) values.put(MonsterCoins.KILLED_BY_HUMAN_PREFIX + star, old[star - 1]);
-        values.put(MonsterCoins.KILLED_BY_HUMAN_PREFIX + 3, 9.0); // an operator's own amount is kept
-        assertEquals(20, MonsterCoins.killedByHuman(rules(values), 5), "a round already running keeps its amounts");
-        var next = rules(values).forNewRound();
-        double[] raised = {12, 15, 9, 24, 30};
-        for (int star = 1; star <= 5; star++) {
-            assertEquals(raised[star - 1], next.combatValues().get(MonsterCoins.KILLED_BY_HUMAN_PREFIX + star), "star " + star);
-        }
-        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
     }
 
     @Test void monsterBoxesDoubleToAHundredAndOnlyZombiesBuyThem() {
@@ -569,63 +419,6 @@ class MonsterCoinsTest {
         assertEquals(3, wallet.deploy(RULES, MonsterRole.ZOMBIE).carried(ShopOffer.MONSTER_BOX));
         assertThrows(IllegalStateException.class, () -> chosen(100).chooseRole(RULES, MonsterRole.SKELETON)
                 .buy(RULES, MonsterRole.SKELETON, ShopOffer.MONSTER_BOX, 25));
-    }
-
-    @Test void revisionSixRaisesEggAndSoulcatcherPricesStillOnTheOldDefaults() {
-        // Already on revision 5 (the key prices): revision 5 must not replay, and revision 6 must still run.
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 5.0);
-        values.put("coin.price.adultEgg", 6.0);
-        values.put("coin.price.babyEgg", 18.0); // an operator's own price is kept
-        values.put("coin.price.soulcatcherTier", 30.0);
-        values.put("coin.price.trialKey", 5.0); // chosen after revision 5, so revision 5 never replays over it
-        values.remove("coin.price.monsterBox"); values.remove("coin.limit.monsterBox");
-        var next = rules(values).forNewRound();
-        assertEquals(8.0, next.combatValues().get("coin.price.adultEgg"));
-        assertEquals(18.0, next.combatValues().get("coin.price.babyEgg"));
-        assertEquals(32.0, next.combatValues().get("coin.price.soulcatcherTier"));
-        assertEquals(5.0, next.combatValues().get("coin.price.trialKey"));
-        assertEquals(25.0, next.combatValues().get("coin.price.monsterBox"));
-        assertEquals(3.0, next.combatValues().get("coin.limit.monsterBox"));
-        // The later revisions follow and leave these prices alone.
-        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
-
-        // From revision 4 both steps run in order.
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 4.0);
-        values.put("coin.price.adultEgg", 6.0);
-        var both = rules(values).forNewRound();
-        assertEquals(3.0, both.combatValues().get("coin.price.trialKey"));
-        assertEquals(8.0, both.combatValues().get("coin.price.adultEgg"));
-        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), both.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
-    }
-
-    @Test void revisionEightRetunesTheSupplyShelfStillOnTheOldDefaults() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 7.0);
-        values.put("coin.price.bonusChest", 30.0);
-        values.put("coin.price.bell", 45.0);
-        values.put("coin.price.bread", 25.0); // an operator's own price is kept
-        values.remove("coin.price.coal"); values.remove("coin.limit.coal");
-        var next = rules(values).forNewRound();
-        assertEquals(35.0, next.combatValues().get("coin.price.bonusChest"));
-        assertEquals(15.0, next.combatValues().get("coin.price.bell"));
-        assertEquals(25.0, next.combatValues().get("coin.price.bread"));
-        assertEquals(20.0, next.combatValues().get("coin.price.coal"));
-        assertEquals(3.0, next.combatValues().get("coin.limit.coal"));
-        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
-    }
-
-    @Test void revisionTenCheapensBlindBoxesStillOnTheOldDefaults() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 9.0);
-        values.put("coin.price.commonPotionBox", 8.0);
-        values.put("coin.price.rarePotionBox", 15.0); // an operator's own price is kept
-        values.put("coin.price.epicPotionBox", 35.0);
-        var next = rules(values).forNewRound();
-        assertEquals(5.0, next.combatValues().get("coin.price.commonPotionBox"));
-        assertEquals(15.0, next.combatValues().get("coin.price.rarePotionBox"));
-        assertEquals(25.0, next.combatValues().get("coin.price.epicPotionBox"));
-        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
     }
 
     @Test void blindBoxesLeadTheWitchPotionsOnTheShelf() {
@@ -660,24 +453,13 @@ class MonsterCoinsTest {
     }
 
     private static RulesConfig rules(Map<String, Double> values) {
-        return new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        return new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-    }
-
-    @Test void roundsWithoutCoinRulesKeepTheEconomyDisabled() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.startsWith("coin."));
-        var legacy = new RulesConfig(RULES.schemaVersion(), GameMode.HARDCORE, RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(),
-                RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        assertFalse(MonsterCoins.enabled(legacy));
-        assertFalse(MonsterCoins.enabled(RULES.withMode(GameMode.NORMAL)));
-        assertTrue(MonsterCoins.enabled(legacy.forNewRound()));
     }
 
     /** A human holding a revival totem, killed with {@code coins} in the wallet: a camp monster that may only revive. */
     private RoundEngine totemHolder(int coins) {
-        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
         var engine = engine(humanParticipant().withWallet(MonsterWallet.EMPTY.credit(coins)), other);
         accept(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, human, 1, 0, 1));
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
@@ -774,7 +556,7 @@ class MonsterCoinsTest {
     }
 
     private static RulesConfig withValues(Map<String, Double> values) {
-        return new RulesConfig(RULES.schemaVersion(), RULES.mode(), RULES.minecraftVersion(), RULES.difficulty(),
+        return new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
     }
 
@@ -789,14 +571,12 @@ class MonsterCoinsTest {
         assertFalse(MonsterWallet.EMPTY.credit(30).chooseRole(RULES, MonsterRole.ZOMBIE).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SWIFTNESS,
                 MonsterCoins.price(RULES, ShopOffer.SWIFTNESS, 0)).revivalSupplied(), "Sortie goods are no revival supply");
 
-        var logsOnly = new TreeMap<>(RULES.combatValues());
-        for (var offer : ShopOffer.values())
-            if (offer.revival() && offer != ShopOffer.OAK_LOGS) { logsOnly.remove(offer.priceKey()); logsOnly.remove(offer.limitKey()); }
-        var shelf = withValues(logsOnly);
-        var rich = MonsterWallet.EMPTY.credit(1000);
-        for (int n = 0; n < MonsterCoins.limit(shelf, ShopOffer.OAK_LOGS); n++)
-            rich = rich.buy(shelf, MonsterRole.ZOMBIE, ShopOffer.OAK_LOGS, rich.nextPrice(shelf, ShopOffer.OAK_LOGS));
-        assertFalse(rich.affordsRevivalSupply(shelf), "A sold-out shelf has nothing left to sell");
+        var rich = MonsterWallet.EMPTY.credit(10_000);
+        for (var offer : MonsterCoins.revivalShelf(RULES))
+            for (int n = 0; n < MonsterCoins.limit(RULES, offer); n++)
+                rich = rich.buy(RULES, MonsterRole.ZOMBIE, offer, rich.nextPrice(RULES, offer));
+        assertTrue(rich.coins() > 0, "Coins are left over");
+        assertFalse(rich.affordsRevivalSupply(RULES), "A sold-out shelf has nothing left to sell");
     }
 
     @Test void deployingNeverCarriesRevivalSupplies() {
@@ -810,13 +590,13 @@ class MonsterCoinsTest {
     }
 
     private Participant humanParticipant() {
-        return new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        return new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
     }
 
-    /** Camp monster at sortie 2; the engine fixture deploys it as sortie 3. */
+    /** Camp monster at sortie 2; the engine fixture deploys it as sortie 3, hunting {@link #human} if present. */
     private Participant deployedMonster() {
         return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 2, Map.of());
+                MonsterRole.ZOMBIE, 0, 2, Map.of());
     }
 
     private RoundEngine engine(Participant... participants) {
@@ -825,7 +605,11 @@ class MonsterCoinsTest {
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), clock);
         for (var p : participants) accept(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
-        if (players.containsKey(monster)) accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        if (players.containsKey(monster)) {
+            UUID quarry = players.containsKey(human) ? human : players.values().stream()
+                    .filter(p -> p.role() == ParticipantRole.HUMAN_ACTIVE).findFirst().orElseThrow().id();
+            TestHunts.deploy(engine, round, monster, 1, 2, quarry, t -> accept(engine, t));
+        }
         return engine;
     }
 

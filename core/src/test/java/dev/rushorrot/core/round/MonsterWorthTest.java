@@ -3,7 +3,6 @@ package dev.rushorrot.core.round;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.rushorrot.core.api.MonotonicClock;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -52,19 +51,6 @@ class MonsterWorthTest {
         assertEquals(30_000, MonsterWorth.milliLevels(RULES, invested(Long.MAX_VALUE / 2)));
     }
 
-    @Test void roundsSavedBeforeSpoilsCountNoInvestment() {
-        assertTrue(MonsterWorth.spoilsEnabled(RULES));
-        assertFalse(MonsterWorth.spoilsEnabled(RULES.withMode(GameMode.NORMAL)));
-        var legacy = withoutSpoils();
-        assertTrue(MonsterWorth.enabled(legacy));
-        assertFalse(MonsterWorth.spoilsEnabled(legacy));
-        assertEquals(10_000, MonsterWorth.milliLevels(legacy, invested(25_000)));
-        var spoils = MonsterSpoils.of(legacy, 30_000);
-        assertEquals(0, spoils.ironIngots());
-        assertEquals(300, spoils.experience());
-        assertEquals(30, spoils.bookLevel());
-    }
-
     @Test void spoilsRulesComeAllOrNoneAndInRange() {
         for (var key : List.of(MonsterWorth.COINS_PER_LEVEL, MonsterWorth.PERMANENT_PERMILLE, MonsterWorth.LEVELS_PER_IRON)) {
             var partial = new TreeMap<>(RULES.combatValues());
@@ -86,38 +72,6 @@ class MonsterWorthTest {
         assertThrows(IllegalArgumentException.class, () -> rules(orphan));
     }
 
-    @Test void pendingRulesGainTheSpoilsDefaults() {
-        var restored = withoutSpoils().withEconomyDefaults();
-        assertEquals(5.0, restored.combatValues().get(MonsterWorth.COINS_PER_LEVEL));
-        assertEquals(100.0, restored.combatValues().get(MonsterWorth.PERMANENT_PERMILLE));
-        assertEquals(6.0, restored.combatValues().get(MonsterWorth.LEVELS_PER_IRON));
-        assertTrue(MonsterWorth.spoilsEnabled(restored));
-        assertSame(RULES, RULES.withEconomyDefaults());
-    }
-
-    @Test void revisionSeventeenMovesIronFromSevenToSixLevelsUnlessAnOperatorChoseIt() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 16.0);
-        values.put(MonsterWorth.LEVELS_PER_IRON, 7.0);
-        var migrated = rules(values).withEconomyDefaults();
-        assertEquals(6.0, migrated.combatValues().get(MonsterWorth.LEVELS_PER_IRON));
-        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY),
-                migrated.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
-
-        values.put(MonsterWorth.LEVELS_PER_IRON, 8.0);
-        assertEquals(8.0, rules(values).withEconomyDefaults().combatValues().get(MonsterWorth.LEVELS_PER_IRON));
-        // Seven set after the revision is the operator's own.
-        var current = new TreeMap<>(RULES.combatValues());
-        current.put(MonsterWorth.LEVELS_PER_IRON, 7.0);
-        assertEquals(7.0, rules(current).withEconomyDefaults().combatValues().get(MonsterWorth.LEVELS_PER_IRON));
-    }
-
-    static RulesConfig withoutSpoils() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeAll(List.of(MonsterWorth.COINS_PER_LEVEL, MonsterWorth.PERMANENT_PERMILLE, MonsterWorth.LEVELS_PER_IRON));
-        return rules(values);
-    }
-
     private static MonsterWallet invested(long milliCoins) {
         return new MonsterWallet(0, false, Map.of(), Map.of(), Map.of(), List.of(), List.of(), 0, Map.of(), "", 0,
                 CreeperTicket.NONE, milliCoins, 0);
@@ -134,16 +88,6 @@ class MonsterWorthTest {
         assertEquals(16_000, MonsterWorth.milliLevels(RULES, committed.wallet()));
     }
 
-    @Test void roundsWithoutWorthRulesOrOutsideHardcoreKeepWorthDisabled() {
-        assertTrue(MonsterWorth.enabled(RULES));
-        assertFalse(MonsterWorth.enabled(RULES.withMode(GameMode.NORMAL)));
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.startsWith("worth."));
-        var legacy = rules(values);
-        assertFalse(MonsterWorth.enabled(legacy));
-        assertTrue(MonsterWorth.enabled(legacy.forNewRound()));
-    }
-
     @Test void worthRulesMustBeCompleteWholeAndOrdered() {
         var partial = new TreeMap<>(RULES.combatValues());
         partial.remove(MonsterWorth.BOOK_MIN_LEVEL);
@@ -157,21 +101,21 @@ class MonsterWorthTest {
     }
 
     static RulesConfig rules(Map<String, Double> values) {
-        return new RulesConfig(RULES.schemaVersion(), GameMode.HARDCORE, RULES.minecraftVersion(), RULES.difficulty(),
+        return new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(),
                 RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
     }
 
-    /** A running round with one human and a monster deployed as sortie 3. */
+    /** A running round with one human and a monster deployed onto it as sortie 3. */
     private RoundEngine engine() {
         var players = new LinkedHashMap<UUID, Participant>();
-        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false));
+        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false));
         players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 2, Map.of()));
+                MonsterRole.ZOMBIE, 0, 2, Map.of()));
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), clock);
         for (var p : players.values()) accept(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
-        accept(engine, engine.proposeMonsterDeploy(UUID.randomUUID(), round, monster, 1, 2));
+        TestHunts.deploy(engine, round, monster, 1, 2, human, t -> accept(engine, t));
         return engine;
     }
 

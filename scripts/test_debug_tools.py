@@ -44,17 +44,17 @@ class ServerRuntimeTest(unittest.TestCase):
             self.assertNotIn('-ProrCompetition=true', launched[0][0])
             self.assertEqual('development', json.loads((base / 'server/process.json').read_text())['runtime'])
 
-    def test_competition_start_passes_the_runtime_and_mode_to_gradle(self):
+    def test_competition_start_passes_the_runtime_to_gradle(self):
         with managed() as (base, launched):
-            TOOLS.start('server', TOOLS.competition_runtime('normal'))
+            TOOLS.start('server', TOOLS.COMPETITION)
             self.assertIn('-ProrCompetition=true', launched[0][0])
-            self.assertIn('-ProrInitialMode=normal', launched[0][0])
-            self.assertEqual('competition/normal', json.loads((base / 'server/process.json').read_text())['runtime'])
+            self.assertFalse(any(arg.startswith('-ProrInitialMode') for arg in launched[0][0]))
+            self.assertEqual('competition', json.loads((base / 'server/process.json').read_text())['runtime'])
 
     def test_a_running_server_of_another_runtime_is_never_reused_silently(self):
         with managed({'pid': 1, 'command': 'gradlew', 'runtime': 'development'}) as (_, launched):
-            with self.assertRaisesRegex(RuntimeError, 'runs development, not competition/hardcore'):
-                TOOLS.start('server', TOOLS.competition_runtime(None))
+            with self.assertRaisesRegex(RuntimeError, 'runs development, not competition'):
+                TOOLS.start('server', TOOLS.COMPETITION)
             self.assertEqual([], launched)
 
     def test_a_server_recorded_before_runtimes_counts_as_development(self):
@@ -63,7 +63,7 @@ class ServerRuntimeTest(unittest.TestCase):
             self.assertEqual([], launched)
 
     def test_a_client_without_a_runtime_joins_the_running_competition_server(self):
-        with managed({'pid': 1, 'command': 'gradlew', 'runtime': 'competition/hardcore'}) as (_, launched):
+        with managed({'pid': 1, 'command': 'gradlew', 'runtime': 'competition'}) as (_, launched):
             TOOLS.start('client')
             self.assertEqual(1, len(launched))
             self.assertIn(':platforms:mc263:runDebugClient', launched[0][0])

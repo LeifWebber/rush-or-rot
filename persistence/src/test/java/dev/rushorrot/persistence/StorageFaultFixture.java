@@ -3,7 +3,6 @@ package dev.rushorrot.persistence;
 import dev.rushorrot.core.api.DamagePort.AttackKind;
 import dev.rushorrot.core.api.MonotonicClock;
 import dev.rushorrot.core.combat.*;
-import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import java.nio.charset.StandardCharsets;
@@ -29,7 +28,7 @@ final class StorageFaultFixture {
 
     static void prepare(Path database, Scenario scenario) throws Exception {
         var clock = new Clock();
-        var engine = RoundEngine.create(ROUND, 1, 123, RulesConfig.defaults().withMode(GameMode.HARDCORE), clock);
+        var engine = RoundEngine.create(ROUND, 1, 123, RulesConfig.defaults(), clock);
         try (var store = new SqliteRoundStore(database, "test")) {
             require(store.commit(new SnapshotWrite(ROUND, -1, 0, RoundSnapshotCodec.encode(engine.committed()),
                     id("created"), "ROUND_CREATED")) == CommitResult.APPLIED, "initial snapshot");
@@ -57,8 +56,8 @@ final class StorageFaultFixture {
                 clock.millis(45_000);
                 accept(store, engine, engine.proposeTick(UUID.randomUUID(), null, Set.of()));
                 var bob = engine.committed().participants().get(BOB);
-                accept(store, engine, engine.proposeMonsterDeploy(UUID.randomUUID(), ROUND, BOB,
-                        bob.lifeSequence(), bob.monsterDeploymentSequence()));
+                TestHunts.deploy(engine, ROUND, BOB, bob.lifeSequence(), bob.monsterDeploymentSequence(), ALICE,
+                        t -> accept(store, engine, t));
                 bob = engine.committed().participants().get(BOB);
                 var origin = new CombatOrigin(ROUND, id("monster-origin"),
                         new CombatActor(BOB, bob.role(), bob.lifeSequence(), bob.monsterDeploymentSequence()),
