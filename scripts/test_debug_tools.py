@@ -69,5 +69,14 @@ class ServerRuntimeTest(unittest.TestCase):
             self.assertIn(':platforms:mc263:runDebugClient', launched[0][0])
 
 
+class ClientEnvironmentTest(unittest.TestCase):
+    def test_wsl_clients_render_on_the_gpu_unless_the_driver_is_chosen(self):
+        with patch.object(TOOLS, 'Path', side_effect=lambda path: MagicMock(exists=MagicMock(return_value=path == '/dev/dxg'))):
+            with patch.dict(TOOLS.os.environ, {}, clear=True):
+                self.assertEqual('d3d12', TOOLS.wsl_gpu_environment()['GALLIUM_DRIVER'])
+            with patch.dict(TOOLS.os.environ, {'GALLIUM_DRIVER': 'llvmpipe'}, clear=True):
+                self.assertEqual('llvmpipe', TOOLS.wsl_gpu_environment()['GALLIUM_DRIVER'])
+
+
 if __name__ == '__main__':
     unittest.main()

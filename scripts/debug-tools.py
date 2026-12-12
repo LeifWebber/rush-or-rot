@@ -189,6 +189,14 @@ def competition_runtime(mode):
     return 'competition/' + (mode or 'hardcore')
 
 
+def wsl_gpu_environment():
+    """WSLg's Mesa falls back to llvmpipe (CPU rendering) unless told to use the GPU that WSL exposes through /dev/dxg."""
+    env = dict(os.environ)
+    if Path('/dev/dxg').exists() and 'GALLIUM_DRIVER' not in env:
+        env['GALLIUM_DRIVER'] = 'd3d12'
+    return env
+
+
 def start(side, runtime=None):
     """Starts one managed instance; the client also starts the server it joins. runtime None reuses whatever server is
     already managed and starts the development sandbox when there is none; a named runtime must match the running one."""
@@ -219,7 +227,7 @@ def start(side, runtime=None):
     log = BASE / side / 'launch.log'
     with log.open('w') as output:
         p = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-            start_new_session=True)
+            start_new_session=True, env=wsl_gpu_environment() if side == 'client' else None)
     time.sleep(.5)
     identity = subprocess.run(['ps', '-p', str(p.pid), '-o', 'command='], capture_output=True, text=True).stdout.strip()
     (BASE / side / 'process.json').write_text(json.dumps(dict(pid=p.pid, command=identity, **record)))
