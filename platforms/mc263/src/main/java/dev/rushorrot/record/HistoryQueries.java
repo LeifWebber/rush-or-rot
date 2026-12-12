@@ -30,8 +30,8 @@ public final class HistoryQueries {
                 + (row.leaderboardEligible() ? "计入最快榜" : "保留／待核验");
     }
     public static List<String> details(RoundHistory row) {
-        return List.of(line(row), "种子 " + row.seed() + " · 规则 " + row.rules().fingerprint(),
-                "Minecraft " + row.rules().minecraftVersion() + " · " + row.rules().difficulty() + " · " + row.rules().generationRule(),
+        return List.of(line(row), "种子 " + row.seed(),
+                "难度 " + row.rules().difficulty(),
                 "胜者UUID " + (row.result().winner() == null ? "无／待核验" : row.result().winner()),
                 "原因 " + safe(row.result().reason()) + " · 计时待核验 " + row.timingUncertain() + " · 胜者已确立 " + row.trustedWinner(),
                 "进度集合 " + (row.advancementSetFingerprints().isEmpty() ? "未采集" : String.join(",", row.advancementSetFingerprints().stream().sorted().toList())),

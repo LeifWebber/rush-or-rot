@@ -111,8 +111,7 @@ class RuleBookTextTest {
     }
 
     @Test void creepersGetTheirOwnUnlockPageWithTheRoundsPrice() {
-        var encoded = RulesConfig.defaults().encode();
-        var custom = RulesConfig.decode(encoded.replace("combat.coin.creeperUnlock=30.0", "combat.coin.creeperUnlock=" + Integer.MAX_VALUE));
+        var custom = RulesConfig.defaults().with("coin.creeperUnlock", (double) Integer.MAX_VALUE);
         var paidPage = page(pages(custom), "苦力怕解锁");
         assertTrue(paidPage.contains("付 " + Integer.MAX_VALUE + " 怪物币解锁"));
         assertTrue(paidPage.contains("只追三星以上的人类"));

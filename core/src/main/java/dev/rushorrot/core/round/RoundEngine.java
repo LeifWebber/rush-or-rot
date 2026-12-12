@@ -23,8 +23,6 @@ import java.util.UUID;
  * that order first.
  */
 public final class RoundEngine {
-    public static final long MAX_SUCCESS_CELEBRATION_MILLIS = 180_000;
-
     /** Wait before hunting after a disconnect, a recall or a first monster life; also how long a defeat locks a human. */
     public static long deployCooldownNanos(RulesConfig rules) {
         return Math.multiplyExact(rules.longValue("monster.deployCooldownMillis"), 1_000_000L);
@@ -58,11 +56,6 @@ public final class RoundEngine {
     /** Bare-handed work slower than this cannot be dug. */
     public static long digMaxMillis(RulesConfig rules) {
         return rules.longValue("monster.digMaxMillis");
-    }
-
-    /** Live server milliseconds, shared by every completion path and its player-facing duration. */
-    public static long successCelebrationMillis(RulesConfig rules) {
-        return Math.min(rules.successCelebrationMillis(), MAX_SUCCESS_CELEBRATION_MILLIS);
     }
 
     private final MonotonicClock clock;
@@ -361,7 +354,7 @@ public final class RoundEngine {
         }
         if (completion != null) {
             return proposal(eventId, "DEATH_BATCH", before, RoundPhase.SETTLING,
-                    millisToNanos(successCelebrationMillis(before.rules())), withoutEntitlements(players), completion, false);
+                    millisToNanos(before.rules().successCelebrationMillis()), withoutEntitlements(players), completion, false);
         }
         if (!hasHuman(players)) {
             return lastHumanGone(eventId, "DEATH_BATCH", before, players, "ALL_HUMANS_DEAD", false, looseTotems);
@@ -1177,7 +1170,7 @@ public final class RoundEngine {
             }
         }
         long duration = switch (result.kind()) {
-            case COMPLETED -> successCelebrationMillis(before.rules());
+            case COMPLETED -> before.rules().successCelebrationMillis();
             case FAILED -> before.rules().failureDisplayMillis();
             case ABORTED -> 0;
         };

@@ -291,26 +291,6 @@ class RoundEngineTest {
         }
     }
 
-    @Test void oldPendingTenMinuteRulesAreCappedWithoutChangingTheirFingerprint() {
-        var defaults = RulesConfig.defaults();
-        var legacy = RulesConfig.decode(defaults.encode().replace("successCelebrationMillis=" + defaults.successCelebrationMillis(), "successCelebrationMillis=600000"));
-        RoundEngine engine = RoundEngine.create(UUID.randomUUID(), 1, 1, legacy, clock);
-        apply(engine, engine.proposeWorldReady(UUID.randomUUID()));
-        apply(engine, TestJoins.ready(engine, A, "Alice"));
-        clock.millis(30_000);
-        apply(engine, TestTicks.tick(engine));
-        TestJoins.landAll(engine, t -> apply(engine, t));
-        apply(engine, engine.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.COMPLETED, A, "verified hook")));
-        assertEquals(180_000, engine.view().remainingPhaseMillis());
-        assertEquals(legacy.fingerprint(), engine.view().rules().fingerprint());
-        clock.millis(179_999);
-        apply(engine, TestTicks.tick(engine));
-        assertEquals(RoundPhase.CELEBRATING, engine.view().phase());
-        clock.millis(1);
-        apply(engine, TestTicks.tick(engine));
-        assertEquals(RoundPhase.ROTATING, engine.view().phase());
-    }
-
     @Test void codecIsDeterministicRejectsTruncationAndDoesNotAliasMutablePlayerMap() {
         RoundEngine engine = running();
         apply(engine, TestJoins.admit(engine, B, "Bob"));

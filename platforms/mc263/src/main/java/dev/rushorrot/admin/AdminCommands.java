@@ -223,7 +223,7 @@ public final class AdminCommands {
         if (session == null) return 0;
         say(source, session.status());
         if (rules) {
-            session.snapshot().ifPresent(r -> say(source, "当轮不可变规则：\n" + r.rules().encode()));
+            session.snapshot().ifPresent(r -> say(source, "当轮规则（难度随本轮保存，其余数值由当前模组版本决定）：\n" + r.rules().displayText()));
         } else worldFailure.apply(source.getServer()).ifPresent(f -> say(source, "世界准备故障：" + safe(f)));
         return 1;
     }

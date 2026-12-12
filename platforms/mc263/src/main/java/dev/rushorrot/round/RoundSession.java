@@ -90,6 +90,11 @@ public final class RoundSession implements AutoCloseable {
     private final BiConsumer<String, Throwable> diagnostics;
     private final Supplier<Difficulty> serverDifficulty;
     private final Difficulty firstRoundDifficulty;
+    /**
+     * The rules this build plays by, before a round's difficulty: every new round starts from them and every saved round
+     * is read back onto them. {@link RulesConfig#defaults()} except in a test that runs a session on variant rules.
+     */
+    private final RulesConfig baseRules;
     private final ExecutorService io;
     private final CompletableFuture<Loaded> opening;
     private final Map<UUID, String> online = new LinkedHashMap<>();
@@ -178,13 +183,22 @@ public final class RoundSession implements AutoCloseable {
     private boolean fullCheckpointResumePending;
 
     /**
-     * serverDifficulty is read when each new round is created; null keeps the stored rule (e.g. peaceful servers).
+     * serverDifficulty is read when each new round is created; null keeps the base rules' own difficulty (e.g. peaceful servers).
      * modVersion is recorded with each settled round; the caller supplies it so the session never needs a loader.
      */
     public RoundSession(Path database, MonotonicClock clock, Executor callbacks,
             BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
             Supplier<Difficulty> serverDifficulty, String modVersion) {
+        this(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage, serverDifficulty,
+                modVersion, RulesConfig.defaults());
+    }
+
+    /** A session on {@code baseRules} instead of the defaults: the seam for a test whose saved round runs on variant rules. */
+    RoundSession(Path database, MonotonicClock clock, Executor callbacks,
+            BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
+            Supplier<Difficulty> serverDifficulty, String modVersion, RulesConfig baseRules) {
         Objects.requireNonNull(database);
+        this.baseRules = Objects.requireNonNull(baseRules);
         this.modVersion = Objects.requireNonNull(modVersion);
         this.serverDifficulty = Objects.requireNonNull(serverDifficulty);
         // The first round may be created on the IO thread; sample the server once on the owner thread.
@@ -217,14 +231,13 @@ public final class RoundSession implements AutoCloseable {
         var latest = store.latest();
         RoundSnapshot snapshot;
         if (latest.isPresent()) {
-            snapshot = RoundSnapshotCodec.decode(latest.get().payload());
+            snapshot = RoundSnapshotCodec.decode(latest.get().payload(), baseRules);
             if (!snapshot.roundId().equals(latest.get().roundId()) || snapshot.version() != latest.get().version()) {
                 throw new IllegalStateException("轮次快照与数据库标签不一致");
             }
-            requireVersion(snapshot.rules());
         } else {
             snapshot = RoundEngine.create(UUID.randomUUID(), 1, ThreadLocalRandom.current().nextLong(),
-                    withDifficulty(RulesConfig.defaults(), firstRoundDifficulty), () -> 0).committed();
+                    withDifficulty(baseRules, firstRoundDifficulty), () -> 0).committed();
             requireCommitted(store.commit(new SnapshotWrite(snapshot.roundId(), -1, 0,
                     RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "ROUND_PREPARING")));
         }
@@ -550,7 +563,7 @@ public final class RoundSession implements AutoCloseable {
                 || !engine.committed().roundId().equals(oldRoundId)
                 || engine.committed().phase() != RoundPhase.ROTATING) return;
         var next = RoundEngine.create(UUID.randomUUID(), Math.addExact(engine.committed().sequence(), 1),
-                ThreadLocalRandom.current().nextLong(), withDifficulty(RulesConfig.defaults(), serverDifficulty.get()), this::engineTime).committed();
+                ThreadLocalRandom.current().nextLong(), withDifficulty(baseRules, serverDifficulty.get()), this::engineTime).committed();
         pendingNextRound = next;
         adaptersReady = false;
         unsupportedPhase = true;
@@ -1112,14 +1125,13 @@ public final class RoundSession implements AutoCloseable {
             store = new SqliteRoundStore(database, modVersion);
             store.checkIntegrity();
             var data = store.latest().orElseThrow(() -> new IllegalStateException("原数据库没有轮次快照"));
-            var durable = RoundSnapshotCodec.decode(data.payload());
+            var durable = RoundSnapshotCodec.decode(data.payload(), baseRules);
             if (!data.roundId().equals(durable.roundId()) || data.version() != durable.version()
                     || !durable.roundId().equals(previous.roundId()) || durable.version() < previous.version()
                     || durable.sequence() != previous.sequence() || durable.seed() != previous.seed()
                     || !durable.rules().equals(previous.rules())) {
                 throw new IllegalStateException("数据库最新轮次与故障目标不符，拒绝替换或回退原轮次");
             }
-            requireVersion(durable.rules());
             store.roundHistory(durable.roundId()); // Verify the immutable terminal and any audited projections.
             var recovered = RoundEngine.restoreForRecovery(durable, () -> 0);
             var transition = recovered.proposeCheckpoint(UUID.randomUUID(), false);
@@ -1280,7 +1292,7 @@ public final class RoundSession implements AutoCloseable {
     private static String adminValue(RoundSnapshot round) {
         return "round=" + round.roundId() + ",version=" + round.version() + ",phase=" + round.phase()
                 + ",challengeNanos=" + round.challengeNanos() + ",uncertain=" + round.timingUncertain()
-                + ",result=" + round.result() + ",rules=" + round.rules().fingerprint();
+                + ",result=" + round.result();
     }
     /** The automatic report claim of {@code roundId}'s {@code edition} for {@code player}; empty once that edition is stale. */
     public CompletableFuture<Optional<BookClaim>> ensureBook(UUID player, UUID roundId, int edition) {
@@ -1331,7 +1343,7 @@ public final class RoundSession implements AutoCloseable {
         if (state == State.CLOSED) return "比赛模式已停止。";
         var round = engine.committed();
         return "轮次 " + round.sequence() + "（" + round.roundId() + "），阶段 " + round.phase()
-                + "，已持久化版本 " + round.version() + "，规则 " + round.rules().fingerprint()
+                + "，已持久化版本 " + round.version()
                 + "。" + (mutationPending() ? "正在提交状态。" : "")
                 + (startupRecoveryMessage().isEmpty() ? "" : startupRecoveryMessage() + "。")
                 + (round.phase() == RoundPhase.RECOVERY_REQUIRED
@@ -2086,9 +2098,6 @@ public final class RoundSession implements AutoCloseable {
         if (result != CommitResult.APPLIED && result != CommitResult.DUPLICATE) {
             throw new IllegalStateException("数据库状态版本已过期");
         }
-    }
-    private static void requireVersion(RulesConfig rules) {
-        if (!"26.3".equals(rules.minecraftVersion())) throw new IllegalArgumentException("此适配器仅支持 Minecraft 26.3");
     }
     private record Loaded(RoundSnapshot snapshot, boolean fresh, long endEntrants) {}
     private record QueuedEvent(long time, Function<RoundEngine, RoundTransition> action) {}

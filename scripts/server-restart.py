@@ -170,7 +170,7 @@ def read_snapshot_header(payload):
     if schema != current:
         raise RuntimeError(f'Unsupported round snapshot schema {schema}; this checkout reads only {current}')
     result = {'schema': schema, 'roundId': str(uuid.UUID(bytes=take(16))), 'sequence': number('>q'),
-              'seed': number('>q'), 'version': number('>q'), 'rules': text(131072),
+              'seed': number('>q'), 'version': number('>q'), 'difficulty': text(64),
               'phase': text(64), 'pauseReason': text(64), 'challengeNanos': number('>q'),
               'remainingPhaseNanos': number('>q')}
     clean, uncertain = number('>B'), number('>B')

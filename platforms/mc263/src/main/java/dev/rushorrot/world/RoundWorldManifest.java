@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.rushorrot.core.config.Difficulty;
 import dev.rushorrot.core.round.RoundSnapshot;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -19,20 +20,27 @@ import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 
-/** Persisted identity before opening any dimension. Only immutable data crosses the IO worker. */
+/**
+ * Persisted identity before opening any dimension. Only immutable data crosses the IO worker. Of the round's rules it
+ * keeps what shapes the worlds: the generation rule they were generated under and the difficulty they run at; the
+ * Minecraft version is the manifest's own {@code minecraft} field.
+ */
 final class RoundWorldManifest {
     static final List<String> DIMENSIONS = List.of("overworld", "nether", "end");
     private static final int MAX_BYTES = 1_048_576;
     final UUID roundId;
     final long seed;
-    final String rules;
+    final String generationRule;
+    final Difficulty difficulty;
     final Map<String, JsonElement> generators;
     final BlockPos spawn;
 
-    RoundWorldManifest(UUID roundId, long seed, String rules, Map<String, JsonElement> generators, BlockPos spawn) {
+    RoundWorldManifest(UUID roundId, long seed, String generationRule, Difficulty difficulty,
+            Map<String, JsonElement> generators, BlockPos spawn) {
         this.roundId = roundId;
         this.seed = seed;
-        this.rules = rules;
+        this.generationRule = java.util.Objects.requireNonNull(generationRule, "generationRule");
+        this.difficulty = java.util.Objects.requireNonNull(difficulty, "difficulty");
         var copy = new LinkedHashMap<String, JsonElement>();
         generators.forEach((name, generator) -> copy.put(name, generator.deepCopy()));
         if (!copy.keySet().equals(java.util.Set.copyOf(DIMENSIONS))) throw new IllegalArgumentException("清单需三维度");
@@ -41,11 +49,12 @@ final class RoundWorldManifest {
     }
 
     RoundWorldManifest prepared(BlockPos spawn) {
-        return new RoundWorldManifest(roundId, seed, rules, generators, spawn);
+        return new RoundWorldManifest(roundId, seed, generationRule, difficulty, generators, spawn);
     }
 
     void requireSnapshot(RoundSnapshot snapshot) throws IOException {
-        if (!roundId.equals(snapshot.roundId()) || seed != snapshot.seed() || !rules.equals(snapshot.rules().encode())) {
+        if (!roundId.equals(snapshot.roundId()) || seed != snapshot.seed()
+                || !generationRule.equals(snapshot.rules().generationRule()) || difficulty != snapshot.rules().difficulty()) {
             throw new IOException("本轮清单 ID、种子或规则与已持久化快照不符；拒绝覆盖");
         }
     }
@@ -74,8 +83,8 @@ final class RoundWorldManifest {
                 generators.put(name, dimension.get("generator"));
             }
             BlockPos spawn = json.has("spawn") ? pos(json.getAsJsonObject("spawn")) : null;
-            return new RoundWorldManifest(round, json.get("seed").getAsLong(), json.get("rules").getAsString(),
-                    generators, spawn);
+            return new RoundWorldManifest(round, json.get("seed").getAsLong(), json.get("generationRule").getAsString(),
+                    Difficulty.valueOf(json.get("difficulty").getAsString()), generators, spawn);
         } catch (RuntimeException error) {
             throw new IOException("世界清单损坏，保留文件并停止准备: " + path, error);
         }
@@ -93,7 +102,8 @@ final class RoundWorldManifest {
         json.addProperty("minecraft", "26.3");
         json.addProperty("roundId", roundId.toString());
         json.addProperty("seed", seed);
-        json.addProperty("rules", rules);
+        json.addProperty("generationRule", generationRule);
+        json.addProperty("difficulty", difficulty.name());
         var dimensions = new JsonObject();
         for (String name : DIMENSIONS) {
             var dimension = new JsonObject();

@@ -154,7 +154,8 @@ public final class RoundWorldBundle implements AutoCloseable {
             };
             generators.put(dimension, ChunkGenerator.CODEC.encodeStart(ops, worldDimensions.get(key).orElseThrow().generator()).getOrThrow());
         }
-        var initial = new RoundWorldManifest(snapshot.roundId(), snapshot.seed(), snapshot.rules().encode(), generators, null);
+        var initial = new RoundWorldManifest(snapshot.roundId(), snapshot.seed(), snapshot.rules().generationRule(),
+                snapshot.rules().difficulty(), generators, null);
         manifestIo = CompletableFuture.supplyAsync(() -> {
             try {
                 StorageGuard.requireWorldPreparation(root);

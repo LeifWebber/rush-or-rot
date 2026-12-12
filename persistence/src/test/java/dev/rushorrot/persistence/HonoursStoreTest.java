@@ -35,9 +35,7 @@ class HonoursStoreTest {
     @Test void oneBoardKeepsEachPlayersFastestClearAcrossRulesWithMillisecondRanks() throws Exception {
         try (var store = open()) {
             var rules = RulesConfig.defaults();
-            var changed = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                    rules.generationRule(), rules.combatValues(), rules.startCountdownMillis() + 1_000,
-                    rules.successCelebrationMillis(), rules.failureDisplayMillis());
+            var changed = rules.withDifficulty(dev.rushorrot.core.config.Difficulty.NORMAL);
             win(store, start(store, rules, false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B)), A, 30_000_000_000L);
             UUID fastest = start(store, changed, false, human(A, "Alice", SKIN_A), human(B, "Bob", SKIN_B));
             win(store, fastest, A, 20_000_000_000L);
@@ -51,7 +49,7 @@ class HonoursStoreTest {
             assertEquals(List.of(A, B, C), board.stream().map(LeaderboardEntry::playerId).toList());
             assertEquals(List.of(1, 1, 3), board.stream().map(LeaderboardEntry::rank).toList());
             assertEquals(List.of(fastest, tie), board.stream().limit(2).map(entry -> entry.round().roundId()).toList());
-            assertEquals(changed, board.getFirst().round().rules(), "Other rules stand on the same board");
+            assertEquals(changed, board.getFirst().round().rules(), "Another difficulty stands on the same board");
             assertEquals("Alice", board.getFirst().playerName()); assertEquals(SKIN_A, board.getFirst().skin());
             assertNull(board.get(2).skin());
             assertEquals(3, store.leaderboardSize());

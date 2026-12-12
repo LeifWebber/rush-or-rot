@@ -1,24 +1,18 @@
 package dev.rushorrot.core.config;
 
-import java.io.IOException;
-import java.io.StringReader;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
-import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * Immutable rules for one round. A new round takes {@link #defaults()} at the server's difficulty; a saved round
- * reads back its own. Every round carries exactly the default key set: a missing or extra key is refused, so no reader
- * needs a fallback and no feature depends on whether a key is present. The adapter must use the matching Minecraft
- * version for native combat and generation semantics.
+ * Immutable rules for one round. Only the difficulty belongs to the round: a new round takes {@link #defaults()} at the
+ * server's difficulty, and a saved round keeps just its difficulty, so a restored round reads every other value from
+ * the build that restores it. Every rules value carries exactly the default key set: a missing or extra key is refused,
+ * so no reader needs a fallback and no feature depends on whether a key is present. The adapter must use the matching
+ * Minecraft version for native combat and generation semantics.
  */
 public record RulesConfig(
         String minecraftVersion,
@@ -29,10 +23,8 @@ public record RulesConfig(
         long successCelebrationMillis,
         long failureDisplayMillis) {
     private static final Set<String> SUPPORTED_VERSIONS = Set.of("26.3");
-    private static final Set<String> FIXED_KEYS = Set.of("minecraftVersion",
-            "difficulty", "generationRule", "startCountdownMillis",
-            "successCelebrationMillis", "failureDisplayMillis");
-    private static final int MAX_CONFIG_LENGTH = 131_072;
+    /** The longest a completed round celebrates before the next one opens. */
+    public static final long MAX_SUCCESS_CELEBRATION_MILLIS = 180_000;
 
     public RulesConfig {
         Objects.requireNonNull(difficulty, "difficulty");
@@ -49,7 +41,7 @@ public record RulesConfig(
             if (value == null || !Double.isFinite(value) || value < 0) {
                 throw new IllegalArgumentException("战斗参数必须是有限非负数: " + key);
             }
-            // Numerically equal rules must share one fingerprint.
+            // Numerically equal rules must be equal: -0.0 and 0.0 are one value.
             copy.put(key, value == 0 ? 0.0 : value);
         });
         var missing = new TreeSet<>(DEFAULT_COMBAT_VALUES.keySet());
@@ -117,6 +109,9 @@ public record RulesConfig(
         combatValues = Collections.unmodifiableSortedMap(copy);
         requireDuration(startCountdownMillis, "startCountdownMillis");
         requireDuration(successCelebrationMillis, "successCelebrationMillis");
+        if (successCelebrationMillis > MAX_SUCCESS_CELEBRATION_MILLIS) {
+            throw new IllegalArgumentException("通关庆祝时长不能超过 " + MAX_SUCCESS_CELEBRATION_MILLIS + " 毫秒");
+        }
         requireDuration(failureDisplayMillis, "failureDisplayMillis");
     }
 
@@ -298,10 +293,7 @@ public record RulesConfig(
     /** How long a failed round shows "挑战失败，等待下一局" before the next one opens (2026-12-07: 30 seconds became 15). */
     private static final long FAILURE_DISPLAY_MILLIS = 15_000;
 
-    /**
-     * Every rule value a round carries, and the only key set a round may carry: the groups above merged. The key set
-     * is part of the saved format (see RulesConfigKeysTest).
-     */
+    /** Every rule value a round carries, and the only key set a round may carry: the groups above merged. */
     private static final Map<String, Double> DEFAULT_COMBAT_VALUES = merged(BASE_DEFAULTS, COIN_DEFAULTS,
             BOUNTY_DEFAULTS, WORTH_DEFAULTS, SPOILS_DEFAULTS, SORTIE_DEFAULTS, TOTEM_DEFAULTS, END_PORTAL_DEFAULTS);
 
@@ -354,8 +346,8 @@ public record RulesConfig(
                 combatValues, startCountdownMillis, successCelebrationMillis, failureDisplayMillis);
     }
 
-    /** Stable UTF-8 Java-properties representation with no timestamp or iteration-order dependence. */
-    public String encode() {
+    /** Every value as sorted {@code key=value} lines, for an administrator to read; nothing parses it back. */
+    public String displayText() {
         var values = new TreeMap<String, String>();
         values.put("minecraftVersion", minecraftVersion);
         values.put("difficulty", difficulty.name());
@@ -365,53 +357,8 @@ public record RulesConfig(
         values.put("failureDisplayMillis", Long.toString(failureDisplayMillis));
         combatValues.forEach((key, value) -> values.put("combat." + key, Double.toString(value)));
         var result = new StringBuilder();
-        values.forEach((key, value) -> result.append(key).append('=').append(escape(value)).append('\n'));
+        values.forEach((key, value) -> result.append(key).append('=').append(value).append('\n'));
         return result.toString();
-    }
-
-    public static RulesConfig decode(String encoded) {
-        Objects.requireNonNull(encoded, "encoded");
-        if (encoded.length() > MAX_CONFIG_LENGTH) throw new IllegalArgumentException("规则配置文件过大");
-        var values = new Properties() {
-            @Override public synchronized Object put(Object key, Object value) {
-                if (containsKey(key)) throw new IllegalArgumentException("重复的规则配置字段: " + key);
-                return super.put(key, value);
-            }
-        };
-        try {
-            values.load(new StringReader(encoded));
-        } catch (IOException impossible) {
-            throw new IllegalArgumentException("规则配置读取失败", impossible);
-        }
-        var combat = new TreeMap<String, Double>();
-        for (String key : values.stringPropertyNames()) {
-            if (key.startsWith("combat.")) {
-                combat.put(key.substring("combat.".length()), parseDouble(values.getProperty(key), key));
-            } else if (!FIXED_KEYS.contains(key)) {
-                throw new IllegalArgumentException("未知规则配置字段: " + key);
-            }
-        }
-        for (String key : FIXED_KEYS) {
-            if (!values.containsKey(key)) throw new IllegalArgumentException("缺少规则配置字段: " + key);
-        }
-        try {
-            return new RulesConfig(values.getProperty("minecraftVersion"),
-                    Difficulty.valueOf(values.getProperty("difficulty")), values.getProperty("generationRule"),
-                    combat, Long.parseLong(values.getProperty("startCountdownMillis")),
-                    Long.parseLong(values.getProperty("successCelebrationMillis")),
-                    Long.parseLong(values.getProperty("failureDisplayMillis")));
-        } catch (NumberFormatException badNumber) {
-            throw new IllegalArgumentException("规则配置数值格式错误", badNumber);
-        }
-    }
-
-    public String fingerprint() {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(encode().getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("JDK 缺少 SHA-256", impossible);
-        }
     }
 
     private static String requireText(String value, String name) {
@@ -434,11 +381,6 @@ public record RulesConfig(
         if (millis <= 0 || millis > Long.MAX_VALUE / 1_000_000) {
             throw new IllegalArgumentException(name + " 必须是可计时的正毫秒数");
         }
-    }
-
-    private static double parseDouble(String value, String key) {
-        try { return Double.parseDouble(value); }
-        catch (NumberFormatException invalid) { throw new IllegalArgumentException("非法数值: " + key, invalid); }
     }
 
     private static void validateCombatValue(String key, double value) {
@@ -500,22 +442,5 @@ public record RulesConfig(
     private static java.util.Optional<dev.rushorrot.core.round.ShopOffer> offerLimitedBy(String key) {
         for (var offer : dev.rushorrot.core.round.ShopOffer.values()) if (offer.limitKey().equals(key)) return java.util.Optional.of(offer);
         return java.util.Optional.empty();
-    }
-
-    private static String escape(String value) {
-        var escaped = new StringBuilder();
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '\\' -> escaped.append("\\\\");
-                case '\n' -> escaped.append("\\n");
-                case '\r' -> escaped.append("\\r");
-                case '\t' -> escaped.append("\\t");
-                case '\f' -> escaped.append("\\f");
-                case ' ' -> { if (i == 0) escaped.append('\\'); escaped.append(c); }
-                default -> escaped.append(c);
-            }
-        }
-        return escaped.toString();
     }
 }

@@ -136,7 +136,7 @@ final class AdminSessionTest {
         var peaceful = directory.resolve("difficulty-peaceful.sqlite");
         try (var session = TestSessions.open(peaceful, clock::get, tasks::add, () -> null)) {
             pump(tasks, () -> session.state() == RoundSession.State.OPEN);
-            assertEquals(dev.rushorrot.core.config.Difficulty.HARD, session.snapshot().orElseThrow().rules().difficulty(), "Peaceful keeps the stored rule");
+            assertEquals(dev.rushorrot.core.config.Difficulty.HARD, session.snapshot().orElseThrow().rules().difficulty(), "Peaceful falls back to the default difficulty");
         }
     }
 

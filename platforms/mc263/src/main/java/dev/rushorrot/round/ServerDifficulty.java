@@ -32,11 +32,11 @@ final class ServerDifficulty {
         }
     }
 
-    /** Null keeps the stored rule: peaceful has no monsters and cannot hold a round. */
+    /** Null leaves a new round on the default difficulty: peaceful has no monsters and cannot hold a round. */
     static dev.rushorrot.core.config.Difficulty current(MinecraftServer server) {
         return switch (server.getWorldData().getDifficulty()) {
             case PEACEFUL -> {
-                LOGGER.warn("服务器难度为和平，新轮次沿用上一份规则难度");
+                LOGGER.warn("服务器难度为和平，新轮次改用默认难度");
                 yield null;
             }
             case EASY -> dev.rushorrot.core.config.Difficulty.EASY;

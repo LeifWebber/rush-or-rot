@@ -87,9 +87,9 @@ class ProgressHistoryStoreTest {
             create(store,a,1,rules,false); finish(store,a,10_000_001,true);
             create(store,b,2,rules,false); finish(store,b,10_999_999,true);
             create(store,c,3,rules,false); finish(store,c,11_000_000,true);
-            var changed=new RulesConfig(rules.minecraftVersion(),rules.difficulty(),rules.generationRule(),rules.combatValues(),rules.startCountdownMillis()+1_000,rules.successCelebrationMillis(),rules.failureDisplayMillis());
+            var changed=rules.withDifficulty(dev.rushorrot.core.config.Difficulty.NORMAL);
             create(store,other,4,changed,false);finish(store,other,1_000_000,true);
-            // One player, four clears under two rule sets: one entry, the fastest, whatever its rules.
+            // One player, four clears at two difficulties: one entry, the fastest, whatever its difficulty.
             var board=store.leaderboard(10,0);
             assertEquals(List.of(other),board.stream().map(e->e.round().roundId()).toList());
             assertEquals(1,board.getFirst().rank()); assertEquals(1,store.leaderboardSize());

@@ -1,5 +1,6 @@
 package dev.rushorrot.core.round;
 
+import dev.rushorrot.core.config.Difficulty;
 import dev.rushorrot.core.config.RulesConfig;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -15,14 +16,14 @@ import java.util.UUID;
 /**
  * Bounded, deterministic format, never Java object deserialization. Only the current {@link #SCHEMA} is read: any change
  * to the format bumps it, and snapshots written under another version are refused rather than migrated.
+ *
+ * <p>Of a round's rules only the difficulty belongs to the round and is saved; every other value belongs to the build
+ * that reads the snapshot back, so decoding applies the saved difficulty to a base, {@link RulesConfig#defaults()} in
+ * production.
  */
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
-    /**
-     * The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. The
-     * rules' key set is part of this format: adding or removing a rule key bumps it (and SqliteRoundStore.SCHEMA_VERSION),
-     * as RulesConfigKeysTest enforces.
-     */
+    /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
     static final int SCHEMA = 33;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
@@ -45,7 +46,7 @@ public final class RoundSnapshotCodec {
             out.writeInt(MAGIC); out.writeInt(SCHEMA);
             writeUuid(out, snapshot.roundId());
             out.writeLong(snapshot.sequence()); out.writeLong(snapshot.seed()); out.writeLong(snapshot.version());
-            writeText(out, snapshot.rules().encode());
+            writeText(out, snapshot.rules().difficulty().name());
             writeText(out, snapshot.phase().name()); writeText(out, snapshot.pauseReason().name());
             out.writeLong(snapshot.challengeNanos()); out.writeLong(snapshot.remainingPhaseNanos());
             out.writeBoolean(snapshot.cleanShutdown()); out.writeBoolean(snapshot.timingUncertain());
@@ -360,7 +361,15 @@ public final class RoundSnapshotCodec {
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid human threat", invalid); }
     }
 
-    public static RoundSnapshot decode(byte[] bytes) {
+    /** Decodes a snapshot onto the production base rules, {@link RulesConfig#defaults()}. */
+    public static RoundSnapshot decode(byte[] bytes) { return decode(bytes, RulesConfig.defaults()); }
+
+    /**
+     * Decodes a snapshot onto {@code base}: its rules are {@code base} at the saved difficulty. A test whose round runs
+     * on variant rules passes the same variant here; production always uses {@link #decode(byte[])}.
+     */
+    public static RoundSnapshot decode(byte[] bytes, RulesConfig base) {
+        java.util.Objects.requireNonNull(base, "base");
         if (bytes == null || bytes.length > MAX_BYTES + MAX_TROPHY_BYTES) throw new IllegalArgumentException("Invalid snapshot size");
         try {
             var in = new DataInputStream(new ByteArrayInputStream(bytes));
@@ -368,7 +377,7 @@ public final class RoundSnapshotCodec {
             if (in.readInt() != SCHEMA) throw new IOException("Unsupported snapshot schema");
             UUID id = readUuid(in);
             long sequence = in.readLong(), seed = in.readLong(), version = in.readLong();
-            RulesConfig rules = RulesConfig.decode(readText(in, 131_072));
+            RulesConfig rules = base.withDifficulty(Difficulty.valueOf(readText(in, 64)));
             RoundPhase phase = RoundPhase.valueOf(readText(in, 64));
             PauseReason pause = PauseReason.valueOf(readText(in, 64));
             long challenge = in.readLong(), remaining = in.readLong();

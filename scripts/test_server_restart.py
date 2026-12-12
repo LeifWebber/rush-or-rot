@@ -24,7 +24,7 @@ def encoded_text(value):
 def prefix(schema=None, clean=1, uncertain=0):
     schema = RUNNER.current_snapshot_schema() if schema is None else schema
     return (struct.pack('>Ii', 0x48525331, schema) + ROUND.bytes
-            + struct.pack('>qqq', 3, -12345, 14) + encoded_text('minecraftVersion=26.3\ndifficulty=HARD\n')
+            + struct.pack('>qqq', 3, -12345, 14) + encoded_text('HARD')
             + encoded_text('RUNNING') + encoded_text('SERVER_STOPPED')
             + struct.pack('>qqBB', 13_000_000_000, 0, clean, uncertain))
 
@@ -44,7 +44,7 @@ class SnapshotHeaderTest(unittest.TestCase):
         result = RUNNER.read_snapshot_header(prefix(schema) + b'participant-tail-is-checked-by-JVM')
         self.assertEqual(result, {
             'schema': schema, 'roundId': str(ROUND), 'sequence': 3, 'seed': -12345, 'version': 14,
-            'rules': 'minecraftVersion=26.3\ndifficulty=HARD\n', 'phase': 'RUNNING',
+            'difficulty': 'HARD', 'phase': 'RUNNING',
             'pauseReason': 'SERVER_STOPPED', 'challengeNanos': 13_000_000_000,
             'remainingPhaseNanos': 0, 'cleanShutdown': True, 'timingUncertain': False,
         })
@@ -91,13 +91,13 @@ class SnapshotHeaderTest(unittest.TestCase):
                 RUNNER.read_snapshot_header(value[:length])
 
     def test_text_bounds_and_utf8_remain_strict(self):
-        start = prefix()[:48]  # Magic/schema, UUID, sequence/seed/version; then rules byte length.
-        for length in (-1, 131073, 2**31 - 1):
+        start = prefix()[:48]  # Magic/schema, UUID, sequence/seed/version; then difficulty byte length.
+        for length in (-1, 65, 2**31 - 1):
             with self.subTest(length=length), self.assertRaisesRegex(RuntimeError, 'Invalid snapshot text length'):
                 RUNNER.read_snapshot_header(start + struct.pack('>i', length))
         with self.assertRaises(UnicodeDecodeError):
             RUNNER.read_snapshot_header(start + struct.pack('>i', 1) + b'\xff')
-        before_phase = start + encoded_text('rules')
+        before_phase = start + encoded_text('HARD')
         for length in (-1, 65):
             with self.subTest(phase_length=length), self.assertRaisesRegex(RuntimeError, 'Invalid snapshot text length'):
                 RUNNER.read_snapshot_header(before_phase + struct.pack('>i', length))

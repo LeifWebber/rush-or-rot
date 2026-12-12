@@ -2,6 +2,7 @@ package dev.rushorrot.core.round;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.rushorrot.core.config.Difficulty;
 import dev.rushorrot.core.config.RulesConfig;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -28,7 +29,7 @@ class RoundSnapshotCodecTest {
         var out = new DataOutputStream(expected);
         out.writeInt(0x48525331); out.writeInt(RoundSnapshotCodec.SCHEMA);
         uuid(out, ROUND); out.writeLong(3); out.writeLong(-12345); out.writeLong(14);
-        text(out, RulesConfig.defaults().encode()); text(out, "RUNNING"); text(out, "SERVER_STOPPED");
+        text(out, "HARD"); text(out, "RUNNING"); text(out, "SERVER_STOPPED");
         out.writeLong(13_000_000_000L); out.writeLong(77); out.writeBoolean(true); out.writeBoolean(false);
         out.writeInt(0); // The participant count follows directly.
         byte[] encoded = RoundSnapshotCodec.encode(new RoundSnapshot(ROUND, 3, -12345, 14, RulesConfig.defaults(),
@@ -49,13 +50,40 @@ class RoundSnapshotCodecTest {
         }
     }
 
+    @Test void defaultRulesRoundTripAtEveryDifficulty() {
+        for (var difficulty : Difficulty.values()) {
+            var snapshot = new RoundSnapshot(ROUND, 1, 1, 0, RulesConfig.defaults().withDifficulty(difficulty), RoundPhase.RUNNING,
+                    PauseReason.NONE, 0, 0, Map.of(), true, false, null);
+            assertEquals(snapshot, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(snapshot)), difficulty.name());
+        }
+    }
+
+    @Test void variantRulesRoundTripOntoTheSameBase() {
+        var base = RulesConfig.defaults().with(Map.of("zombie.maxHealth", 30.0, TotemExpiry.EXPIRE_KEY, 1_000.0));
+        for (var difficulty : Difficulty.values()) {
+            var snapshot = new RoundSnapshot(ROUND, 1, 1, 0, base.withDifficulty(difficulty), RoundPhase.RUNNING,
+                    PauseReason.NONE, 0, 0, Map.of(), true, false, null);
+            assertEquals(snapshot, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(snapshot), base), difficulty.name());
+        }
+    }
+
+    /** Only the difficulty is saved: every other value comes from the base the snapshot is decoded onto. */
+    @Test void tuningValuesAreNotSaved() {
+        var variant = RulesConfig.defaults().with("zombie.maxHealth", 30.0).withDifficulty(Difficulty.EASY);
+        var snapshot = new RoundSnapshot(ROUND, 1, 1, 0, variant, RoundPhase.RUNNING,
+                PauseReason.NONE, 0, 0, Map.of(), true, false, null);
+        var read = RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(snapshot));
+        assertEquals(RulesConfig.defaults().withDifficulty(Difficulty.EASY), read.rules());
+        assertEquals(20, read.rules().value("zombie.maxHealth"));
+    }
+
     @Test void trailingDataAndNegativeRemainingTimeAreRejected() {
         var rules = RulesConfig.defaults();
         byte[] bytes = RoundSnapshotCodec.encode(new RoundSnapshot(ROUND, 1, 1, 7, rules, RoundPhase.CELEBRATING, PauseReason.SETTLED,
                 123, 77, Map.of(), true, false, new RoundResult(RoundResult.Kind.COMPLETED, null, "finish")));
         byte[] trailing = Arrays.copyOf(bytes, bytes.length + 1);
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(trailing));
-        int remainingAt = 4 + 4 + 16 + 8 + 8 + 8 + (4 + rules.encode().getBytes(StandardCharsets.UTF_8).length)
+        int remainingAt = 4 + 4 + 16 + 8 + 8 + 8 + (4 + rules.difficulty().name().getBytes(StandardCharsets.UTF_8).length)
                 + (4 + "CELEBRATING".length()) + (4 + "SETTLED".length()) + 8;
         assertEquals(77, ByteBuffer.wrap(bytes).getLong(remainingAt));
         ByteBuffer.wrap(bytes).putLong(remainingAt, -1);

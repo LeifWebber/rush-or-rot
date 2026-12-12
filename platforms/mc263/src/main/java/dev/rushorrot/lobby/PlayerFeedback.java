@@ -65,7 +65,7 @@ public final class PlayerFeedback {
         else text = displaying ? RoundResultText.stageLabel(round.result(), celebrating ? "通关庆祝" : "挑战成功") : "";
         stageBar.setName(Notices.bar(text));
         long total = rescue ? round.awaitingReconnect() ? RoundEngine.reconnectMillis(round.rules()) : RoundEngine.rescueMillis(round.rules()) : completed
-                ? RoundEngine.successCelebrationMillis(round.rules()) : round.rules().failureDisplayMillis();
+                ? round.rules().successCelebrationMillis() : round.rules().failureDisplayMillis();
         stageBar.setProgress(recovery || paused ? 0 : Math.max(0, Math.min(1, (float) round.remainingPhaseMillis() / Math.max(1, total))));
         stageBar.setVisible(visible);
         for (var player : server.getPlayerList().getPlayers()) {

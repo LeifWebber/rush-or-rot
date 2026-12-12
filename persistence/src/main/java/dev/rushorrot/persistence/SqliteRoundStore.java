@@ -886,9 +886,13 @@ public final class SqliteRoundStore implements AutoCloseable {
         return new Terminal(snapshot, death);
     }
 
+    /**
+     * A snapshot keeps only its round's difficulty and is decoded onto this build's rules, so comparing two decoded
+     * snapshots' rules compares their difficulties.
+     */
     private static void preserveRoundIdentity(RoundSnapshot after, RoundSnapshot before) {
         if (after.sequence() != before.sequence() || after.seed() != before.seed() || !after.rules().equals(before.rules())) {
-            throw new IllegalArgumentException("A round's identity, seed and immutable rules snapshot cannot change");
+            throw new IllegalArgumentException("A round's identity, seed and difficulty cannot change");
         }
     }
 

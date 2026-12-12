@@ -2,6 +2,7 @@ package dev.rushorrot.round;
 
 import dev.rushorrot.core.api.MonotonicClock;
 import dev.rushorrot.core.config.Difficulty;
+import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.hunt.PersonalHuntRequest;
 import dev.rushorrot.core.round.MonsterRole;
 import dev.rushorrot.core.round.Participant;
@@ -29,6 +30,15 @@ public final class TestSessions {
             BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage) {
         return new RoundSession(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage,
                 () -> null, TEST_MOD_VERSION);
+    }
+
+    /**
+     * A session on variant base rules: a test that seeds a round on {@code baseRules} (at any difficulty) reads it back
+     * with them, where production always reads saved rounds onto {@link RulesConfig#defaults()}.
+     */
+    public static RoundSession open(Path database, MonotonicClock clock, Executor callbacks, RulesConfig baseRules) {
+        return new RoundSession(database, clock, callbacks, (message, error) -> {}, false, "", () -> null,
+                TEST_MOD_VERSION, baseRules);
     }
 
     public static RoundSession open(Path database, MonotonicClock clock, Executor callbacks, Supplier<Difficulty> serverDifficulty) {
