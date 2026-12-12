@@ -87,7 +87,7 @@ public final class WorkshopGameTest {
                     test.assertValueEqual(tables(f.b.player), 0, "Others carry no workshop table");
                     var inventory = f.a.player.getInventory();
                     int slot = -1;
-                    for (int i = 0; i < 9; i++) if (WorkshopTable.is(inventory.getItem(i))) slot = i;
+                    for (int i = 0; i < 9; i++) if (WorkshopTable.TABLE.is(inventory.getItem(i))) slot = i;
                     test.assertTrue(slot >= 0, "The table is in the hotbar");
                     inventory.setSelectedSlot(slot);
                     f.a.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
@@ -378,10 +378,10 @@ public final class WorkshopGameTest {
                         List<String> advancements, String dimension, int effects) {
         static Body of(ServerPlayer p) {
             var inventory = new ArrayList<ItemStack>();
-            // The camp's workshop table is projected for builders, never a possession: a body that lost the role lacks it.
+            // The camp's tools are projected for their holders, never a possession: a body that lost the role lacks them.
             for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
                 var stack = p.getInventory().getItem(i);
-                inventory.add(dev.rushorrot.lobby.workshop.WorkshopTable.is(stack) ? ItemStack.EMPTY : stack.copy());
+                inventory.add(dev.rushorrot.lobby.CampTool.any(stack) ? ItemStack.EMPTY : stack.copy());
             }
             var ender = new ArrayList<ItemStack>();
             for (int i = 0; i < p.getEnderChestInventory().getContainerSize(); i++) ender.add(p.getEnderChestInventory().getItem(i).copy());
@@ -495,9 +495,9 @@ public final class WorkshopGameTest {
     }
     /** Workshop tables on the body, the cursor included. */
     static int tables(ServerPlayer player) {
-        int n = WorkshopTable.is(player.containerMenu.getCarried()) ? 1 : 0;
+        int n = WorkshopTable.TABLE.is(player.containerMenu.getCarried()) ? 1 : 0;
         for (int i = 0; i < player.getInventory().getContainerSize(); i++)
-            if (WorkshopTable.is(player.getInventory().getItem(i))) n += player.getInventory().getItem(i).getCount();
+            if (WorkshopTable.TABLE.is(player.getInventory().getItem(i))) n += player.getInventory().getItem(i).getCount();
         return n;
     }
     static void op(HumanEntryGameTest.Fixture f, HumanEntryGameTest.Fixture.Peer peer, PermissionLevel level) {

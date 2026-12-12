@@ -239,8 +239,8 @@ public final class CampHonours {
         if (last != null && inventory.getItem(last).isEmpty()) return last;
         if (inventory.getItem(Inventory.SLOT_OFFHAND).isEmpty()) return Inventory.SLOT_OFFHAND;
         for (int slot = 0; slot < Inventory.getSelectionSize(); slot++) {
-            // The workshop table's own slot stays free for it.
-            if (slot != dev.rushorrot.lobby.workshop.WorkshopTable.SLOT && inventory.getItem(slot).isEmpty()) return slot;
+            // The camp tools' own slots stay free for them.
+            if (!CampTool.reserves(slot) && inventory.getItem(slot).isEmpty()) return slot;
         }
         return -1;
     }
