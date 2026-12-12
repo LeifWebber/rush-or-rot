@@ -1,6 +1,8 @@
 package dev.rushorrot.monster.mixin;
 
+import dev.rushorrot.monster.MonsterBow;
 import dev.rushorrot.monster.MonsterRoles;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.damagesource.DamageSource;
@@ -8,6 +10,7 @@ import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -34,5 +37,14 @@ public abstract class MonsterPlayerMixin {
             var sound=MonsterRoles.deathSound(player);
             if (sound!=null) callback.setReturnValue(sound);
         }
+    }
+    /**
+     * Caps a monster's bow arrow (MonsterBow.capArrowDamage) where vanilla 26.3's Player.hurtServer hands the
+     * difficulty-scaled damage to the shared LivingEntity path, which then applies the shield, the invulnerability window
+     * and armour.
+     */
+    @ModifyArg(method="hurtServer", at=@At(value="INVOKE", target="Lnet/minecraft/world/entity/Avatar;hurtServer(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/damagesource/DamageSource;F)Z"), index=2)
+    private float capBowArrow(ServerLevel level, DamageSource source, float damage) {
+        return MonsterBow.capArrowDamage(source, damage);
     }
 }

@@ -74,10 +74,10 @@ class LobbyHintsTest {
 
     @Test void changedFlashTextIsSentAtOnce() {
         var hints = new LobbyHints();
-        hints.flash("item", LobbyHints.Priority.ITEM, "三连射冷却中", 2_000);
-        assertEquals(Optional.of("三连射冷却中"), hints.render(0, false));
-        hints.flash("item", LobbyHints.Priority.ITEM, "潜行时拉满弓松手，触发三连射", 3_000);
-        assertEquals(Optional.of("潜行时拉满弓松手，触发三连射"), hints.render(1, false));
+        hints.flash("item", LobbyHints.Priority.ITEM, "备箭冷却中", 2_000);
+        assertEquals(Optional.of("备箭冷却中"), hints.render(0, false));
+        hints.flash("item", LobbyHints.Priority.ITEM, "备箭：潜行时拉满弓松手，5 秒内右键连射，共 5 支", 3_000);
+        assertEquals(Optional.of("备箭：潜行时拉满弓松手，5 秒内右键连射，共 5 支"), hints.render(1, false));
     }
 
     @Test void withdrawingAShownFlashBlanksTheBarOnce() {

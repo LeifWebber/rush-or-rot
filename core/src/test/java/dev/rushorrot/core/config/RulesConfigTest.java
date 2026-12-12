@@ -27,8 +27,9 @@ class RulesConfigTest {
         assertEquals(20, rules.combatValues().get("skeleton.maxHealth"));
         assertEquals(30, rules.combatValues().get("creeper.fuseTicks"));
         assertTrue(rules.combatValues().keySet().stream().noneMatch(key -> key.startsWith("zombie.summon")));
-        assertNull(rules.combatValues().get("skeleton.burstCooldownMillis"), "The volley rests by its sortie's tier");
-        assertEquals(200, rules.combatValues().get("skeleton.burstIntervalMillis"));
+        assertNull(rules.combatValues().get("skeleton.burstCooldownMillis"), "The quiver rests by its sortie's tier");
+        assertNull(rules.combatValues().get("skeleton.burstCount"), "The triple volley is retired");
+        assertNull(rules.combatValues().get("skeleton.burstIntervalMillis"), "The triple volley is retired");
     }
 
     @Test void retiredSummonRuleKeysStillDecodeAndRoundTripFromHistoricalSnapshots() throws IOException {
@@ -39,6 +40,12 @@ class RulesConfigTest {
             assertEquals(90_000, legacy.combatValues().get("zombie.summonCooldownMillis"));
             assertEquals(2, legacy.combatValues().get("zombie.summonMinDistance"));
             assertEquals(4, legacy.combatValues().get("zombie.summonMaxDistance"));
+            // The triple volley's keys are retired too: still read from a saved round, dropped from pending rules.
+            assertEquals(3, legacy.combatValues().get("skeleton.burstCount"));
+            assertEquals(600, legacy.combatValues().get("skeleton.burstIntervalMillis"));
+            var pending = legacy.forNewRound();
+            assertNull(pending.combatValues().get("skeleton.burstCount"));
+            assertNull(pending.combatValues().get("skeleton.burstIntervalMillis"));
             assertEquals(legacy, RulesConfig.decode(legacy.encode()));
             assertEquals(legacy.fingerprint(), RulesConfig.decode(legacy.encode()).fingerprint());
         }

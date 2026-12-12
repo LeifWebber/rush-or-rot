@@ -5,6 +5,7 @@ import com.mojang.authlib.GameProfile;
 import dev.rushorrot.core.api.MonotonicClock;
 import dev.rushorrot.core.config.GameMode;
 import dev.rushorrot.core.round.*;
+import dev.rushorrot.monster.MonsterBow;
 import dev.rushorrot.monster.MonsterRoles;
 import dev.rushorrot.round.RoundRuntime;
 import dev.rushorrot.world.LobbyWorld;
@@ -305,27 +306,30 @@ public final class LobbyRuntimeGameTest {
                 .thenWaitUntil(() -> f.await(f.deployed(3), "Second formal safe deployment"))
                 .thenExecute(() -> {
                     f.assertDeployment(3);
-                    f.monster.burst();
-                    f.monster.burst();
-                    f.test.assertTrue(MonsterRoles.status(f.monster.player).contains("arrowsFired=0"), "Pending burst requests do not fire before durable admission");
+                    f.test.assertTrue(MonsterRoles.useControl(f.monster.player, net.minecraft.world.InteractionHand.MAIN_HAND),
+                            "The skeleton draws its bow");
                 })
-                .thenWaitUntil(() -> f.awaitSkillEffect(MonsterRoles.status(f.monster.player).contains("arrowsFired=3") && !f.session.mutationPending(), "One admitted burst fires exactly three native arrows"))
+                .thenIdle(25)
                 .thenExecute(() -> {
-                    f.burstReadyAt = f.monster.participant().monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST);
-                    f.test.assertTrue(f.burstReadyAt > System.currentTimeMillis(), "Burst has a persisted epoch deadline");
-                    f.monster.burst();
-                    f.test.assertTrue(MonsterRoles.status(f.monster.player).contains("arrowsFired=3"), "Cooldown rejects another burst after the first finishes");
+                    // A sortie without bow upgrades has no skill: a sneaking full draw is one ordinary arrow and reserves nothing.
+                    f.monster.player.setShiftKeyDown(true);
+                    MonsterBow.release(f.monster.player);
+                    f.monster.player.setShiftKeyDown(false);
+                    var status = MonsterRoles.status(f.monster.player);
+                    f.test.assertTrue(status.contains("arrowsFired=1") && status.contains("quiverLeft=0"),
+                            "A sneaking full draw without the quiver looses one arrow: " + status);
+                    f.test.assertFalse(MonsterRoundRuntime.casting(f.monster.player), "Nothing is cast");
                     f.assertSkillCooldowns();
                 })
-                // The arena is already past dusk, so the volley's hits on the human earn real damage credit: it is
+                // The arena is already past dusk, so the arrow's hit on the human earns real damage credit: it is
                 // buffered on hit, flushed once the session clock has moved a second past the previous flush, committed
                 // through SQLite, and the experience bar follows on the next monster tick. The fixture clock only follows
                 // wall time once wall time catches up with its 30-second jumps, so this step moves it explicitly too.
                 // Baselines for the defeat payout are read only once all of that has settled.
-                .thenWaitUntil(() -> f.await(f.monsterArrowsSettled(), "The volley's arrows have landed"))
+                .thenWaitUntil(() -> f.await(f.monsterArrowsSettled(), "The arrow has landed"))
                 .thenExecute(() -> f.clock.addAndGet(TimeUnit.SECONDS.toNanos(1)))
                 .thenWaitUntil(() -> f.await(!f.session.damageCreditPending() && !f.session.mutationPending(),
-                        "The volley's damage credit is committed"))
+                        "The arrow's damage credit is committed"))
                 .thenIdle(1)
                 .thenExecute(() -> f.killMonsterPeer(true))
                 .thenWaitUntil(() -> f.await(f.monsterReady(true), "Monster defeat uses native replacement and returns to lobby"))
@@ -719,8 +723,7 @@ public final class LobbyRuntimeGameTest {
         int lootUnavailableSince = -1;
         AABB worldGearDrops;
         final Map<BlockPos, BlockState> summonRing = new java.util.LinkedHashMap<>();
-        final Map<String, Integer> skillWaitStarted = new java.util.HashMap<>();
-        long summonReadyAt, burstReadyAt;
+        long summonReadyAt;
         ChunkPos lootChunk;
         String lastStage = "";
         Fixture(GameTestHelper test) {
@@ -779,17 +782,6 @@ public final class LobbyRuntimeGameTest {
             }
             java.util.concurrent.locks.LockSupport.parkNanos(2_000_000);
             test.assertTrue(condition, message + ": " + RoundRuntime.status(server));
-        }
-        void awaitSkillEffect(boolean condition, String message) {
-            if (condition) { skillWaitStarted.remove(message); return; }
-            int started = skillWaitStarted.computeIfAbsent(message, ignored -> server.getTickCount());
-            if (server.getTickCount() - started >= 1000) {
-                throw new IllegalStateException(message + " exceeded 1000 native ticks: " + RoundRuntime.status(server)
-                        + ", mutationPending=" + session.mutationPending() + ", casting=" + MonsterRoundRuntime.casting(monster.player)
-                        + ", arenaTicking=" + arenaTicking() + ", summonCount=" + summons()
-                        + ", body=" + MonsterRoles.status(monster.player));
-            }
-            await(false, message);
         }
         boolean humansReady() {
             return round().phase() == RoundPhase.RUNNING && !session.mutationPending()
@@ -953,7 +945,7 @@ public final class LobbyRuntimeGameTest {
             test.assertValueEqual(monster.player.getAttribute(Attributes.ARMOR).getBaseValue(), values.get(key + ".armor"), "Formal intrinsic armor uses the round snapshot");
             test.assertValueEqual(monster.player.getFoodData().getFoodLevel(), 6, "The role body has no hunger or player sprint input");
             if (kind == MonsterRole.SKELETON) test.assertTrue(monster.player.getInventory().getItem(1).isEmpty()
-                    && monster.player.getMainHandItem().is(Items.BOW), "The skeleton's volley rides on its bow; no separate control item");
+                    && monster.player.getMainHandItem().is(Items.BOW), "The skeleton's bow needs no separate control item");
             else if (kind == MonsterRole.CREEPER) test.assertTrue(monster.player.getInventory().getItem(0).is(Items.FLINT_AND_STEEL),
                     "Only the selected role's fixed skill control is equipped");
             else {
@@ -1088,7 +1080,7 @@ public final class LobbyRuntimeGameTest {
         void assertSkillCooldowns() {
             var cooldowns = monster.participant().monsterSkillReadyAtMillis();
             test.assertFalse(cooldowns.containsKey(MonsterSkill.ZOMBIE_SUMMON), "Retired skill never creates a new deadline");
-            if (burstReadyAt != 0) test.assertValueEqual(cooldowns.get(MonsterSkill.SKELETON_BURST), burstReadyAt, "Burst deadline survives role changes, defeat, lobby and reconnect");
+            test.assertFalse(cooldowns.containsKey(MonsterSkill.SKELETON_QUIVER), "A skeleton without the quiver never reserves its cooldown");
         }
         /** Runs under the production protection binding: the camp is sealed, yet the mod's own glass swap must land. */
         void assertAltarBeam() {
@@ -1183,7 +1175,7 @@ public final class LobbyRuntimeGameTest {
                 test.assertValueEqual(saved.monsterDeploymentSequence(), 4, "Real SQLite retains sortie label across reconnect");
                 test.assertValueEqual(saved.lifeSequence(), 1, "Real SQLite never revives the human through a monster respawn");
                 test.assertFalse(saved.monsterSkillReadyAtMillis().containsKey(MonsterSkill.ZOMBIE_SUMMON), "Real SQLite never receives a new retired skill deadline");
-                test.assertValueEqual(saved.monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST), burstReadyAt, "Real SQLite retains the original burst deadline");
+                test.assertFalse(saved.monsterSkillReadyAtMillis().containsKey(MonsterSkill.SKELETON_QUIVER), "Real SQLite receives no quiver deadline");
                 var record = store.participantRecord(round().roundId(), monster.profile.id()).orElseThrow();
                 test.assertValueEqual(record.revivalCount(), 0, "Neither defeat nor reconnect consumes/grants a human revival");
             } catch (Exception error) { throw new IllegalStateException(error); }
@@ -1213,8 +1205,6 @@ public final class LobbyRuntimeGameTest {
                             test.assertTrue(player.level() == LobbyWorld.open(server).holdingLevel() && PlayerProfiles.isLocked(player), "Native login starts in real profile quarantine");
                         }).thenWaitUntil(() -> await(profiles.isReady(profile.id(), round()), "Real profile journal ready: " + profile.name()));
             }
-            /** The skeleton volley: a fully drawn, sneaking release funnels into this production call. */
-            void burst() { MonsterRoles.burst(player); }
             void useReturn() { dev.rushorrot.lobby.LobbyRuntime.useReturn(player); }
             /** The native movement keys a vanilla client reports; channels read only these. */
             void keys(boolean forward) {

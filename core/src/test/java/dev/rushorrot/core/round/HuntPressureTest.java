@@ -30,7 +30,7 @@ class HuntPressureTest {
                 List.of(1, 2, 3, 4, 5).stream().map(HuntPressure::lockMillis).toList());
         assertEquals(List.of(0, 1, 2, 3, 3), stars(HuntPressure::starterAdultEggs));
         assertEquals(List.of(40_000L, 30_000L, 20_000L, 10_000L, 10_000L),
-                List.of(1, 2, 3, 4, 5).stream().map(HuntPressure::volleyCooldownMillis).toList());
+                List.of(1, 2, 3, 4, 5).stream().map(HuntPressure::quiverCooldownMillis).toList());
         assertEquals(HuntPressure.armor(1), HuntPressure.armor(2), "One and two stars wear vanilla's own roll");
         assertTrue(HuntPressure.armor(2).materialWeights().isEmpty());
         assertEquals(1F, HuntPressure.armor(5).wearChance());
@@ -75,15 +75,16 @@ class HuntPressureTest {
         assertEquals(Sortie.onto(strong, 3), engine.committed().participants().get(monster).sortie());
     }
 
-    @Test void aVolleyRestsByItsSortiesTier() {
+    @Test void aQuiverRestsByItsSortiesTierAfterItsWindow() {
         var engine = engine();
         hunt(engine, strong, 2);
-        accept(engine, engine.proposeMonsterSkill(UUID.randomUUID(), round, monster, 1, 3, MonsterSkill.SKELETON_BURST, 1_000));
-        assertEquals(1_000 + 20_000L, engine.committed().participants().get(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
+        accept(engine, engine.proposeMonsterSkill(UUID.randomUUID(), round, monster, 1, 3, MonsterSkill.SKELETON_QUIVER, 1_000));
+        // Reserved when the quiver opens: the five-second window, then the tier's rest.
+        assertEquals(1_000 + 5_000 + 20_000L, engine.committed().participants().get(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3));
         hunt(engine, weak, 3);
-        accept(engine, engine.proposeMonsterSkill(UUID.randomUUID(), round, monster, 1, 4, MonsterSkill.SKELETON_BURST, 100_000));
-        assertEquals(100_000 + 40_000L, engine.committed().participants().get(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
+        accept(engine, engine.proposeMonsterSkill(UUID.randomUUID(), round, monster, 1, 4, MonsterSkill.SKELETON_QUIVER, 100_000));
+        assertEquals(100_000 + 5_000 + 40_000L, engine.committed().participants().get(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
     }
 
     private static List<Integer> stars(java.util.function.IntUnaryOperator table) {
@@ -103,12 +104,21 @@ class HuntPressureTest {
     private RoundEngine engine() {
         var players = new LinkedHashMap<UUID, Participant>();
         var camp = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.SKELETON, MonsterDimension.OVERWORLD, 0, 2, Map.of(), MonsterWallet.EMPTY);
+                MonsterRole.SKELETON, MonsterDimension.OVERWORLD, 0, 2, Map.of(), quiverWallet(RULES));
         for (var p : List.of(human(strong, NETHER), human(weak, HumanThreat.NONE), camp)) players.put(p.id(), p);
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), () -> 0);
         for (var p : players.values()) accept(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
         return engine;
+    }
+
+    /** A skeleton's wallet with the assault upgrade at its top level, which earns the quiver, and nothing left to spend. */
+    private static MonsterWallet quiverWallet(RulesConfig rules) {
+        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole(rules, MonsterRole.SKELETON);
+        for (int level = 1; level < BowArm.MAX_LEVEL; level++)
+            wallet = wallet.buy(rules, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, wallet.nextPrice(rules, ShopOffer.ARMS_ASSAULT));
+        assertTrue(wallet.bowArms().has(BowSkill.QUIVER));
+        return wallet;
     }
 
     private static void accept(RoundEngine engine, RoundTransition transition) { assertTrue(engine.accept(transition)); }

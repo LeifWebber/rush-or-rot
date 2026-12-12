@@ -34,11 +34,11 @@ class MonsterSkillSessionTest {
         try (var session = open(path)) {
             request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
             var answer = new AtomicReference<RoundSession.Reply>();
-            session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_BURST, NOW, reply -> {
+            session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply -> {
                 if (reply.success()) {
                     try (var store = new SqliteRoundStore(path, "test")) {
                         var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
-                        assertEquals(NOW + 90_000, saved.participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
+                        assertEquals(NOW + 90_000, saved.participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
                     } catch (Exception error) { throw new AssertionError(error); }
                     effects.incrementAndGet();
                 }
@@ -48,22 +48,22 @@ class MonsterSkillSessionTest {
             assertEquals(0, effects.get());
             assertTrue(session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().isEmpty());
             var pending = new AtomicReference<RoundSession.Reply>();
-            session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_BURST, NOW, pending::set);
+            session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, pending::set);
             assertFalse(pending.get().success());
             pump(() -> answer.get() != null);
             assertTrue(answer.get().success(), answer.get().message());
             assertEquals(1, effects.get());
-            reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_BURST, NOW, reply));
+            reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
         }
         try (var session = open(path)) {
             var saved = session.snapshot().orElseThrow().participants().get(player);
             assertEquals(ParticipantRole.MONSTER_LOBBY, saved.role());
-            assertEquals(45_000, saved.monsterSkillRemainingMillis(MonsterSkill.SKELETON_BURST, NOW + 45_000));
+            assertEquals(45_000, saved.monsterSkillRemainingMillis(MonsterSkill.SKELETON_QUIVER, NOW + 45_000));
             clock.addAndGet(45_000_000_000L);
             request(reply -> session.requestMonsterDeploy(round, player, 3, 5, reply));
-            reject(reply -> session.requestMonsterSkill(round, player, 3, 6, MonsterSkill.SKELETON_BURST, NOW + 45_000, reply));
-            request(reply -> session.requestMonsterSkill(round, player, 3, 6, MonsterSkill.SKELETON_BURST, NOW + 90_000, reply));
-            assertEquals(NOW + 180_000, session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
+            reject(reply -> session.requestMonsterSkill(round, player, 3, 6, MonsterSkill.SKELETON_QUIVER, NOW + 45_000, reply));
+            request(reply -> session.requestMonsterSkill(round, player, 3, 6, MonsterSkill.SKELETON_QUIVER, NOW + 90_000, reply));
+            assertEquals(NOW + 180_000, session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
         }
     }
 
@@ -74,11 +74,11 @@ class MonsterSkillSessionTest {
             long version = session.snapshot().orElseThrow().version();
             try (var raw = DriverManager.getConnection("jdbc:sqlite:" + path); var sql = raw.createStatement()) {
                 sql.execute("CREATE TRIGGER fail_skill BEFORE INSERT ON store_events "
-                        + "WHEN NEW.event_type='MONSTER_SKILL_SKELETON_BURST' "
+                        + "WHEN NEW.event_type='MONSTER_SKILL_SKELETON_QUIVER' "
                         + "BEGIN SELECT RAISE(FAIL, 'fixture skill storage failure'); END");
                 var effects = new AtomicInteger();
                 var answer = new AtomicReference<RoundSession.Reply>();
-                session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_BURST, NOW, reply -> {
+                session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply -> {
                     if (reply.success()) effects.incrementAndGet();
                     answer.set(reply);
                 });
@@ -103,27 +103,27 @@ class MonsterSkillSessionTest {
     @Test void failedNativeEffectCanRefundOnlyItsCurrentReservation() throws Exception {
         try (var session = open(seed())) {
             request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
-            request(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_BURST, NOW, reply));
-            request(reply -> session.requestMonsterSkillCancelled(round, player, 3, 5, MonsterSkill.SKELETON_BURST,
+            request(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
+            request(reply -> session.requestMonsterSkillCancelled(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER,
                     NOW + 90_000, 0, reply));
-            assertEquals(0, session.snapshot().orElseThrow().participants().get(player).monsterSkillRemainingMillis(MonsterSkill.SKELETON_BURST, NOW));
-            request(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_BURST, NOW, reply));
-            reject(reply -> session.requestMonsterSkillCancelled(round, player, 3, 5, MonsterSkill.SKELETON_BURST,
+            assertEquals(0, session.snapshot().orElseThrow().participants().get(player).monsterSkillRemainingMillis(MonsterSkill.SKELETON_QUIVER, NOW));
+            request(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
+            reject(reply -> session.requestMonsterSkillCancelled(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER,
                     NOW + 90_000, 0, reply));
-            assertEquals(NOW + 90_001, session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
+            assertEquals(NOW + 90_001, session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
         }
     }
 
     @Test void staleIdentityRetiredSkillAndShutdownDoNotReserveCooldownOrCallSuccess() throws Exception {
         try (var session = open(seed())) {
             request(reply -> session.requestMonsterDeploy(round, player, 3, 4, reply));
-            reject(reply -> session.requestMonsterSkill(UUID.randomUUID(), player, 3, 5, MonsterSkill.SKELETON_BURST, NOW, reply));
-            reject(reply -> session.requestMonsterSkill(round, player, 4, 5, MonsterSkill.SKELETON_BURST, NOW, reply));
-            reject(reply -> session.requestMonsterSkill(round, player, 3, 4, MonsterSkill.SKELETON_BURST, NOW, reply));
+            reject(reply -> session.requestMonsterSkill(UUID.randomUUID(), player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
+            reject(reply -> session.requestMonsterSkill(round, player, 4, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
+            reject(reply -> session.requestMonsterSkill(round, player, 3, 4, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.ZOMBIE_SUMMON, NOW, reply));
             assertTrue(session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().isEmpty());
             session.prepareStop();
-            reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_BURST, NOW, reply));
+            reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             assertEquals(RoundSession.State.OPEN, session.state());
         }
     }
@@ -146,7 +146,7 @@ class MonsterSkillSessionTest {
             assertFalse(session.mutationPending());
             assertEquals(before, session.snapshot().orElseThrow());
             // The active skill still separately enforces the deployed species requirement.
-            reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_BURST, NOW, reply));
+            reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
             try (var store = new SqliteRoundStore(path, "test")) {
                 var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                 assertEquals(before.version(), saved.version());
@@ -164,9 +164,13 @@ class MonsterSkillSessionTest {
     }
     private Path seed(MonsterRole role, Map<MonsterSkill, Long> cooldowns) throws Exception {
         var path = temporary.toRealPath().resolve("monster-skills.sqlite");
-        var participant = new Participant(player, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                123, 0, 3, false, role, MonsterDimension.OVERWORLD, 0, 4, cooldowns);
         var base = RulesConfig.defaults();
+        // The quiver is earned: assault at its top level (docs/plan/骷髅专武.md §5.1).
+        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole(base, MonsterRole.SKELETON);
+        for (int level = 1; level < BowArm.MAX_LEVEL; level++)
+            wallet = wallet.buy(base, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, wallet.nextPrice(base, ShopOffer.ARMS_ASSAULT));
+        var participant = new Participant(player, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
+                123, 0, 3, 0, role, MonsterDimension.OVERWORLD, 0, 4, cooldowns, wallet);
         var values = new java.util.LinkedHashMap<>(base.combatValues());
         values.put("skeleton.burstCooldownMillis", 90_000.0);
         var rules = new RulesConfig(base.schemaVersion(), base.mode(), base.minecraftVersion(), base.difficulty(),

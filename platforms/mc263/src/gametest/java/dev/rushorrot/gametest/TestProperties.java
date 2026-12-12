@@ -45,6 +45,7 @@ public final class TestProperties {
     public static final String RESTART_DIRECTORY = "ror.test.restart.directory";
     public static final String RESTART_OPERATION = "ror.test.restart.operation";
     public static final String RESTART_PHASE = "ror.test.restart.phase";
+    public static final String SKELETON_ARMS = "ror.test.skeletonArms";
     public static final String STABILIZATION = "ror.test.stabilization";
     public static final String STORAGE_RESERVE = "ror.test.storageReserve";
     public static final String TEN_ROUNDS = "ror.test.tenRounds";

@@ -92,7 +92,7 @@ public final class RushOrRotDevelopment implements ModInitializer {
                                 .then(Commands.argument("player", EntityArgument.player())
                                     .executes(context -> {
                                         var player = EntityArgument.getPlayer(context, "player");
-                                        boolean used = MonsterRoles.summon(player) || MonsterRoles.burst(player) || MonsterRoles.ignite(player);
+                                        boolean used = MonsterRoles.summon(player) || MonsterRoles.ignite(player);
                                         return reply(context.getSource(), used ? "已使用角色技能。" : "技能尚未就绪或场地／角色不允许。");
                                     })))
                         .then(Commands.literal("clear")

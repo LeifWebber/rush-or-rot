@@ -78,6 +78,18 @@ public record RulesConfig(
         if (summonMin != null && summonMax != null && summonMin > summonMax) {
             throw new IllegalArgumentException("召唤最小距离不能大于最大距离");
         }
+        // A shared price ladder climbs as one: its members are all stocked or none, at one base price and one cap.
+        for (var offer : dev.rushorrot.core.round.ShopOffer.values()) {
+            var ladder = offer.ladder();
+            if (ladder.size() < 2 || offer != ladder.getFirst()) continue;
+            for (var member : ladder) {
+                if (copy.containsKey(member.priceKey()) != copy.containsKey(offer.priceKey())
+                        || !Objects.equals(copy.get(member.priceKey()), copy.get(offer.priceKey()))
+                        || !Objects.equals(copy.get(member.capKey()), copy.get(offer.capKey()))) {
+                    throw new IllegalArgumentException("共用价格阶梯的商品必须一起配置，底价和封顶价一致: " + member.priceKey());
+                }
+            }
+        }
         copy.forEach((key, value) -> {
             if (!key.startsWith("coin.price.")) return;
             String limitKey = "coin.limit." + key.substring("coin.price.".length());
@@ -86,6 +98,9 @@ public record RulesConfig(
             boolean flat = offerLimitedBy(limitKey).filter(dev.rushorrot.core.round.ShopOffer::flatPrice).isPresent();
             Double cap = copy.get("coin.cap." + key.substring("coin.price.".length()));
             int max = dev.rushorrot.core.round.MonsterCoins.MAX_PRICE;
+            // A shared ladder climbs through every member's purchases.
+            if (limit != null) limit = offerLimitedBy(limitKey).map(offer -> offer.ladder().stream()
+                    .mapToDouble(member -> copy.getOrDefault(member.limitKey(), 0.0)).sum()).orElse(limit);
             double top = limit == null ? 0 : value * (flat ? 1 : Math.pow(2, limit - 1));
             if (cap != null) top = Math.min(top, cap);
             if (limit == null || top > max) {
@@ -162,8 +177,6 @@ public record RulesConfig(
                 Map.entry("skeleton.movementAttribute", 0.25),
                 Map.entry("skeleton.armor", 0.0),
                 Map.entry("skeleton.bowChargeTicks", 20.0),
-                Map.entry("skeleton.burstCount", 3.0),
-                Map.entry("skeleton.burstIntervalMillis", 200.0),
                 Map.entry("creeper.maxHealth", 20.0),
                 Map.entry("creeper.movementAttribute", 0.25),
                 Map.entry("creeper.armor", 0.0),
@@ -243,6 +256,13 @@ public record RulesConfig(
             Map.entry("coin.price.soulcatcherTier", 32.0), Map.entry("coin.limit.soulcatcherTier", 3.0),
             Map.entry("coin.cap.soulcatcherTier", 64.0),
             Map.entry("coin.price.soulcatcherCapacity", 20.0), Map.entry("coin.limit.soulcatcherCapacity", 3.0),
+            // The skeleton's bow upgrades (docs/plan/骷髅专武.md 第 4.1 节) share one ladder: 16, 32, then 64 for every
+            // further level, whichever direction it goes to. Each direction is bought up to its top level.
+            Map.entry("coin.price.armsAssault", 16.0), Map.entry("coin.limit.armsAssault", 4.0), Map.entry("coin.cap.armsAssault", 64.0),
+            Map.entry("coin.price.armsSteady", 16.0), Map.entry("coin.limit.armsSteady", 4.0), Map.entry("coin.cap.armsSteady", 64.0),
+            Map.entry("coin.price.armsHeavy", 16.0), Map.entry("coin.limit.armsHeavy", 4.0), Map.entry("coin.cap.armsHeavy", 64.0),
+            // The gathering skill's own cap: hits counted on one human per sortie, apart from coin.damageCapPerHuman.
+            Map.entry("coin.gatherCapPerHuman", 20.0),
             // Revival supplies (docs/plan/复生补给与女巫说明.md); longer blessings, bread, coal and arrows keep one price
             // (ShopOffer.flatPrice).
             Map.entry("coin.price.bonusChest", 35.0), Map.entry("coin.limit.bonusChest", 1.0),
@@ -278,12 +298,14 @@ public record RulesConfig(
     /**
      * Retired keys: rounds saved with them still decode, pending rules drop them. Coin bounty and survival keys
      * predate relative bounties; the floor, ratios and hunted points predate absolute stars; the flat coins for a
-     * slain monster, the flat starting fund and the single volley cooldown predate stars deciding them.
+     * slain monster, the flat starting fund and the single volley cooldown predate stars deciding them; the triple
+     * volley's arrow count and interval went with the volley (docs/plan/骷髅专武.md §5.1).
      */
     private static boolean retiredKey(String key) {
         return key.startsWith("coin.bounty.") || key.startsWith("coin.survival.") || key.equals("bounty.floor")
                 || key.startsWith("bounty.") && key.endsWith("Ratio") || key.equals("bounty.huntedPoints")
                 || key.equals("coin.killedByHuman") || key.equals("coin.starter") || key.equals("skeleton.burstCooldownMillis")
+                || key.equals("skeleton.burstCount") || key.equals("skeleton.burstIntervalMillis")
                 || key.equals("coin.price.regeneration") || key.equals("coin.limit.regeneration")
                 || key.equals("coin.potion.regenerationSeconds")
                 // The witch's charged sortie became the creeper booth's charge (coin.creeperCharge).
@@ -666,6 +688,9 @@ public record RulesConfig(
         if (offerLimitedBy(key).filter(dev.rushorrot.core.round.ShopOffer::key).isPresent()) {
             if (value > MAX_KEY_LIMIT) throw new IllegalArgumentException("钥匙限购不能超过 " + MAX_KEY_LIMIT + ": " + key);
         } else if (key.startsWith("coin.limit.") && value > 8) throw new IllegalArgumentException("单次出场购买上限不能超过 8: " + key);
+        // A bow upgrade bought past the top level would be paid for and change nothing.
+        if (offerLimitedBy(key).flatMap(dev.rushorrot.core.round.BowArm::of).isPresent() && value > dev.rushorrot.core.round.BowArm.MAX_LEVEL - 1)
+            throw new IllegalArgumentException("专武每个方向最多升 " + (dev.rushorrot.core.round.BowArm.MAX_LEVEL - 1) + " 次: " + key);
         // Revival supplies delivered once per life: a second purchase would be paid for and never handed out.
         if (java.util.Set.of("coin.limit.bonusChest", "coin.limit.ironBucket", "coin.limit.ironPickaxe", "coin.limit.shield").contains(key)
                 && value > 1) throw new IllegalArgumentException("只交付一次的复生补给限购只能为 1: " + key);

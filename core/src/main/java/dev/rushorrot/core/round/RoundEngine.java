@@ -719,6 +719,9 @@ public final class RoundEngine {
                 expectedDeploymentSequence, ParticipantRole.MONSTER_DEPLOYED);
         requireOpenRescue(before);
         if (player.monsterRole() != skill.role()) throw new IllegalStateException("当前怪物角色不能使用此技能。");
+        // The quiver is earned, not born with the form (docs/plan/骷髅专武.md §5.1): only a bow that has it may open it.
+        if (skill == MonsterSkill.SKELETON_QUIVER && !player.wallet().bowArms().has(BowSkill.QUIVER))
+            throw new IllegalStateException("这把弓还没有备箭，把" + ShopOffer.ARMS_ASSAULT.title() + "升满才有。");
         if (player.monsterSkillRemainingMillis(skill, nowEpochMillis) > 0) {
             throw new Refusal.Exception(Refusal.SKILL_COOLDOWN, "技能仍在冷却。");
         }
@@ -845,6 +848,9 @@ public final class RoundEngine {
                 && (before.phase() == RoundPhase.RUNNING || before.phase() == RoundPhase.RESCUE);
         if (!open) return players;
         long cap = Math.multiplyExact((long) MonsterCoins.amount(before.rules(), MonsterCoins.DAMAGE_CAP), 1000L);
+        // Rounds saved before the skeleton's gathering skill gather nothing.
+        Double gatherCap = before.rules().combatValues().get(MonsterCoins.GATHER_CAP);
+        long gatherCapMilli = gatherCap == null ? 0 : Math.multiplyExact(Math.round(gatherCap), 1000L);
         for (DamageCoins entry : List.copyOf(entries)) {
             Participant owner = players.get(entry.owner());
             Participant victim = before.participants().get(entry.victim());
@@ -856,7 +862,8 @@ public final class RoundEngine {
                     || !victim.role().isActiveHuman() && victim.role() != ParticipantRole.MONSTER_LOBBY) continue;
             // The weight was fixed where the hit landed: a killing blow keeps the stars its victim died with.
             int bounty = Bounty.enabled(before.rules()) ? Math.min(entry.bountyPermille(), Bounty.maxPermille(before.rules())) : 1000;
-            players.put(owner.id(), owner.withWallet(owner.wallet().creditDamage(entry.victim(), entry.damageMilli(), bounty, cap)));
+            players.put(owner.id(), owner.withWallet(owner.wallet().creditDamage(entry.victim(), entry.damageMilli(), bounty, cap)
+                    .creditGather(entry.victim(), entry.gatherHits(), bounty, gatherCapMilli)));
         }
         return players;
     }
@@ -895,13 +902,21 @@ public final class RoundEngine {
 
     /**
      * One buffered damage observation: actual milli-health a sortie took from one human, weighted by the
-     * victim's bounty at the moment of the hit.
+     * victim's bounty at the moment of the hit, and how many of its arrow hits that did damage the skeleton's
+     * gathering skill may count ({@link MonsterWallet#creditGather}; the wallet ignores them without the skill).
      */
-    public record DamageCoins(UUID owner, int ownerLife, int sortie, UUID victim, int bountyPermille, long damageMilli) {
+    public record DamageCoins(UUID owner, int ownerLife, int sortie, UUID victim, int bountyPermille, long damageMilli,
+                              int gatherHits) {
         public DamageCoins {
             Objects.requireNonNull(owner); Objects.requireNonNull(victim);
-            if (damageMilli <= 0) throw new IllegalArgumentException("Damage credit must be positive");
+            if (damageMilli < 0 || gatherHits < 0 || damageMilli == 0 && gatherHits == 0)
+                throw new IllegalArgumentException("Damage credit must be positive");
             if (bountyPermille < 1000) throw new IllegalArgumentException("Bounty weight below the plain rate");
+        }
+
+        /** Damage alone, with no hit for gathering. */
+        public DamageCoins(UUID owner, int ownerLife, int sortie, UUID victim, int bountyPermille, long damageMilli) {
+            this(owner, ownerLife, sortie, victim, bountyPermille, damageMilli, 0);
         }
     }
 

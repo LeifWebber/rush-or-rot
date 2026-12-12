@@ -324,7 +324,7 @@ class EndPortalRevealTest {
         enter(engine, c, Q);
         var saved = engine.committed();
         byte[] bytes = RoundSnapshotCodec.encode(saved);
-        assertEquals(31, java.nio.ByteBuffer.wrap(bytes).getInt(4));
+        assertEquals(RoundSnapshotCodec.SCHEMA, java.nio.ByteBuffer.wrap(bytes).getInt(4));
         var restored = RoundSnapshotCodec.decode(bytes);
         assertEquals(saved, restored);
         assertEquals(Set.of(b, c), restored.commons().endPortals().portals().get(Q).entrants());
@@ -337,7 +337,7 @@ class EndPortalRevealTest {
         assertArrayEquals(bytes, RoundSnapshotCodec.encode(same));
 
         var empty = withPortals(saved, EndPortals.EMPTY);
-        byte[] v30 = RoundSnapshotCodecMigrationTest.asSchemaThirty(RoundSnapshotCodec.encode(empty));
+        byte[] v30 = RoundSnapshotCodecMigrationTest.asSchemaThirty(RoundSnapshotCodecMigrationTest.asSchemaThirtyOne(RoundSnapshotCodec.encode(empty)));
         assertEquals(30, java.nio.ByteBuffer.wrap(v30).getInt(4));
         assertEquals(empty, RoundSnapshotCodec.decode(v30));
     }

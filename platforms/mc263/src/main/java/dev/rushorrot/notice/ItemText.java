@@ -32,4 +32,9 @@ public final class ItemText {
     public static List<Component> lines(List<String> markup) {
         return markup.stream().<Component>map(Notices::format).toList();
     }
+
+    /** A number in an item's description: "0.8", "2", "1.08", at most two decimals and no trailing zeros. */
+    public static String number(double value) {
+        return java.math.BigDecimal.valueOf(value).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+    }
 }

@@ -252,14 +252,14 @@ public final class RoundRuntime {
                 }
                 @Override public void batchClosed(UUID roundId, UUID batchId) { session.finishDamageBatch(roundId, batchId); }
                 @Override public void playerDamaged(net.minecraft.server.level.ServerLevel level, ServerPlayer victim,
-                        dev.rushorrot.core.combat.CombatOrigin origin, float incomingDamage) {
+                        dev.rushorrot.core.combat.CombatOrigin origin, float incomingDamage, boolean ownBowArrow) {
                     var round = session.snapshot().orElse(null);
                     var worlds = WORLDS.get(server);
                     var target = round == null ? null : round.participants().get(victim.getUUID());
                     if (target == null || target.role() != ParticipantRole.HUMAN_ACTIVE || worlds == null || !worlds.ready()) return;
                     dev.rushorrot.hunt.HuntBossBars.damaged(victim, origin, round);
                     session.recordMonsterDamage(origin.roundId(), origin.actor().playerId(), (int) origin.actor().lifeSequence(),
-                            (int) origin.actor().deploymentSequence(), victim.getUUID(), Math.round((double) incomingDamage * 1000));
+                            (int) origin.actor().deploymentSequence(), victim.getUUID(), Math.round((double) incomingDamage * 1000), ownBowArrow);
                 }
             }, (event, blow) -> {
                 var worlds = WORLDS.get(server);

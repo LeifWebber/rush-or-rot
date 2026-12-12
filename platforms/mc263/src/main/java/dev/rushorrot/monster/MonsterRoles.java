@@ -1,12 +1,10 @@
 package dev.rushorrot.monster;
 
 import dev.rushorrot.core.config.RulesConfig;
-import dev.rushorrot.core.round.MonsterSkill;
 import dev.rushorrot.core.round.RoundEngine;
 import dev.rushorrot.disguise.MonsterDisguise;
 import dev.rushorrot.monster.mixin.MonsterEntityAccessor;
 import dev.rushorrot.monster.mixin.MonsterLivingAccessor;
-import dev.rushorrot.monster.mixin.MonsterSkeletonAccessor;
 import dev.rushorrot.combat.MonsterCombatRuntime;
 import dev.rushorrot.protection.ProtectionRuntime;
 import dev.rushorrot.hunt.HuntRetracks;
@@ -42,7 +40,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.*;
-import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.enchantment.EnchantmentEffectComponents;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.*;
@@ -52,7 +49,6 @@ import net.minecraft.world.phys.Vec3;
 public final class MonsterRoles {
     private static final RulesConfig DEFAULT_RULES = RulesConfig.defaults();
     private static final Map<UUID, Role> ROLES = new HashMap<>();
-    private static final Map<UUID, Long> BURST_READY = new HashMap<>();
     private static final String SHOT_OWNER = "ror.shot-owner=";
     private static final String SHOT_BINDING = "ror.shot-binding=";
     /** The form that loosed an arrow, so a hit landing after the sortie still names the stray or skeleton it came from. */
@@ -259,10 +255,12 @@ public final class MonsterRoles {
             if (adult > 0) player.getInventory().setItem(2, MonsterCompanions.egg(player, false, role.form).copyWithCount(adult));
             if (MonsterSoulcatcher.enabled(player)) player.getInventory().setItem(3, MonsterSoulcatcher.bag(player));
         } else if (form == MonsterForm.CREEPER) player.getInventory().setItem(0, MonsterCreeper.createIgniter(player));
-        // A skeleton's volley lives on its own sortie bow; MonsterBowDisplay explains it on that bow itself.
+        // A skeleton's skills live on its own sortie bow; MonsterBowDisplay explains them on that bow itself.
         player.getInventory().setItem(7, returnShard(player, role));
         player.getInventory().setItem(6, trackingCompass(player, role));
         player.getInventory().setSelectedSlot(0);
+        // Ahead of the purchases, so the bought arrows come before it.
+        endlessArrow(player, role);
         applyPurchases(player, kit, form, spares);
         // A body that lands as a form with gear of its own holds or wears it at once.
         formGear(player, role.form, true);
@@ -291,6 +289,8 @@ public final class MonsterRoles {
             // Eggs follow the form the landing gave: a parked drowned resuming ashore takes zombie eggs back.
             // The fixed controls are issued afresh, so their item and description follow the current rules.
             if (lowered && purpose.equals(SPAWN_GEAR)) continue;
+            // One endless arrow a body: the parked one keeps its slot unless the body was already given one.
+            if (purpose.equals(MonsterBow.ENDLESS_ARROW) && (!role.form.skeleton() || carries(player, MonsterBow.ENDLESS_ARROW))) continue;
             int count = entry.getValue().getCount();
             if (surplusEggs > 0 && purpose.equals(MonsterCompanions.ADULT_EGG)) {
                 int taken = Math.min(count, surplusEggs);
@@ -505,7 +505,7 @@ public final class MonsterRoles {
                 dev.rushorrot.core.round.ShopOffer.POISON_ARROWS, net.minecraft.world.item.alchemy.Potions.POISON).entrySet()) {
             int count = kit.carried(entry.getKey()) * arrows;
             if (count > 0) player.getInventory().add(MonsterItems.bind(player, net.minecraft.world.item.alchemy.PotionContents
-                    .createItemStack(Items.TIPPED_ARROW, entry.getValue()).copyWithCount(count), SHOP_ARROW));
+                    .createItemStack(Items.TIPPED_ARROW, entry.getValue()).copyWithCount(count), MonsterBow.SHOP_ARROW));
         }
         // Witch potions are drunk by the monster itself (docs/plan/女巫药水与药水盲盒.md).
         MonsterPotions.give(player, kit, rules, form.role);
@@ -539,7 +539,7 @@ public final class MonsterRoles {
         restoreOriginal(player, role);
         dropEndlessEffects(player);
         if (dead) player.setHealth(0);
-        MonsterDisguise.clear(player); MonsterBowDisplay.clear(player);
+        MonsterDisguise.clear(player); MonsterBow.leave(player);
         player.level().getServer().getPlayerList().sendAllPlayerInfo(player);
         MonsterAiIdentity.changed(player);
     }
@@ -555,7 +555,7 @@ public final class MonsterRoles {
         restoreOriginal(player, role);
         dropEndlessEffects(player);
         if (dead) player.setHealth(0);
-        MonsterDisguise.clear(player); MonsterBowDisplay.clear(player);
+        MonsterDisguise.clear(player); MonsterBow.leave(player);
         player.level().getServer().getPlayerList().sendAllPlayerInfo(player);
         MonsterAiIdentity.changed(player);
     }
@@ -640,7 +640,7 @@ public final class MonsterRoles {
                 && player.level().getServer().getPlayerList().getPlayer(player.getUUID()) == player ? player : null;
     }
     public static ItemStack actualEquipment(ServerPlayer player, EquipmentSlot slot) {
-        return currentForm(player) == MonsterForm.CREEPER ? ItemStack.EMPTY : player.getItemBySlot(slot).copy();
+        return currentForm(player) == MonsterForm.CREEPER ? ItemStack.EMPTY : MonsterBow.observed(player, player.getItemBySlot(slot).copy());
     }
     public static boolean pickUpEquipment(ServerPlayer player, ItemEntity item) {
         if (!player.isAlive() || !MonsterRoundRuntime.canAct(player) || item.isRemoved() || item.hasPickUpDelay() || MonsterItems.bound(item.getItem())) return false;
@@ -882,9 +882,22 @@ public final class MonsterRoles {
         for (var place : stash(player)) if (MonsterItems.matches(player, place.get(), gear.purpose())) place.set(ItemStack.EMPTY);
     }
     /** Whether {@code player} carries a bound copy of {@code gear} anywhere {@link #dropFormGear} looks. */
-    private static boolean carriesFormGear(ServerPlayer player, MonsterForm.Gear gear) {
-        for (var place : stash(player)) if (MonsterItems.matches(player, place.get(), gear.purpose())) return true;
+    private static boolean carriesFormGear(ServerPlayer player, MonsterForm.Gear gear) { return carries(player, gear.purpose()); }
+    /** Whether {@code player} carries a bound {@code purpose} item anywhere: inventory, worn and held slots, cursor and crafting grid. */
+    private static boolean carries(ServerPlayer player, String purpose) {
+        for (var place : stash(player)) if (MonsterItems.matches(player, place.get(), purpose)) return true;
         return false;
+    }
+    /**
+     * A skeleton-line body carries one {@linkplain MonsterBow#ENDLESS_ARROW endless arrow}: put in the backpack's last
+     * slot, else the last free one, and put back wherever it went missing. Moved anywhere in its own inventory, it stays
+     * where the player put it. A full inventory goes without until a slot frees; a settled body gets none.
+     */
+    private static void endlessArrow(ServerPlayer player, Role role) {
+        if (!role.form.skeleton() || role.settled || carries(player, MonsterBow.ENDLESS_ARROW)) return;
+        var inventory = player.getInventory();
+        for (int slot = MonsterBow.ENDLESS_ARROW_SLOT; slot >= 0; slot--)
+            if (inventory.getItem(slot).isEmpty()) { inventory.setItem(slot, MonsterBow.endlessArrow(player)); return; }
     }
     /**
      * A form with its own {@link MonsterForm.Gear} has one bound copy of it, however it became that form: every
@@ -922,7 +935,7 @@ public final class MonsterRoles {
             + "; playerMovementEquivalent=" + player.getAttributeValue(Attributes.MOVEMENT_SPEED)
             + "; nativeAttackDamage=" + role.model.getAttributeValue(Attributes.ATTACK_DAMAGE)
             + "; intrinsicArmor=" + player.getAttribute(Attributes.ARMOR).getBaseValue()
-            + "; equipment=inventory; ordinaryItems=false; burstRemaining=" + role.burstRemaining + "; arrowsFired=" + role.arrowsFired;
+            + "; equipment=inventory; ordinaryItems=false; " + MonsterBow.status(role);
     }
     public static void tick(MinecraftServer server) {
         // Ahead of MonsterDisguise.tick: a rider boards in the tick after its skin refresh, never in the same one.
@@ -931,13 +944,9 @@ public final class MonsterRoles {
             Role role = entry.getValue(); ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
             if (player == null || !player.isAlive()) continue;
             MonsterWorthRewards.showWorth(player);
-            if (role.form.skeleton()) MonsterBowDisplay.update(player, role.form, burstCooldownRemaining(player),
-                    volleyCooldownMillis(player, role));
-            else MonsterBowDisplay.clear(player);
-            boolean aiming = volleying(player);
-            if (aiming != role.volleyPose) { role.volleyPose = aiming; MonsterDisguise.refreshMetadata(player); }
+            MonsterBow.show(player, role);
             if (!MonsterRoundRuntime.canAct(player)) {
-                role.burstRemaining = 0; role.chargeTick = -1; MonsterNativeWeapons.clear(player);
+                MonsterBow.cancel(player, role); MonsterNativeWeapons.clear(player);
                 MonsterMining.clear(player);
                 MonsterCreeper.cancelInput(player); player.stopUsingItem(); continue;
             }
@@ -958,22 +967,10 @@ public final class MonsterRoles {
                 MonsterMining.tick(player);
                 if (role.form == MonsterForm.CREEPER) MonsterCreeper.tick(player);
             }
-            if (role.chargeTick >= 0 && (!player.isUsingItem() || !player.getItemInHand(role.bowHand).is(Items.BOW))) role.chargeTick = -1;
-            if (role.chargeTick >= 0 && !role.volleyCued && player.isShiftKeyDown()
-                    && volleyBow(player, player.getItemInHand(role.bowHand)) && burstCooldownRemaining(player) <= 0
-                    && server.getTickCount() - role.chargeTick >= role.value("skeleton.bowChargeTicks")) {
-                role.volleyCued = true; MonsterBowDisplay.fullDrawCue(player);
-            }
             if (server.getTickCount() >= role.nextAmbientTick) {
                 role.model.playAmbientSound(); role.nextAmbientTick = server.getTickCount() + role.model.getAmbientSoundInterval() + player.getRandom().nextInt(80);
             }
-            if (role.burstRemaining > 0 && System.nanoTime() >= role.nextBurstAt) {
-                // The volley is loosed from the bow in hand; switching it away cancels the unfired arrows.
-                var bow = player.getItemInHand(role.bowHand);
-                if (volleyBow(player, bow)) { shoot(player, role, bow); role.burstRemaining--; }
-                else role.burstRemaining = 0;
-                role.nextBurstAt = System.nanoTime() + role.millis("skeleton.burstIntervalMillis") * 1_000_000L;
-            }
+            MonsterBow.tick(player, role, server);
         }
     }
     public static void onDisconnect(ServerPlayer player) {
@@ -998,10 +995,10 @@ public final class MonsterRoles {
     public static void stop(MinecraftServer server) {
         for (ServerPlayer player : List.copyOf(server.getPlayerList().getPlayers())) clear(player);
         for (var role : List.copyOf(ROLES.values())) if (role.disconnectedSource != null) clear(role.disconnectedSource);
-        ROLES.clear(); BURST_READY.clear(); MonsterBowDisplay.clearAll();
+        ROLES.clear(); MonsterBow.reset();
     }
     private static void stopActions(ServerPlayer player) {
-        var role = ROLES.get(player.getUUID()); if (role != null) { role.burstRemaining = 0; role.chargeTick = -1; }
+        var role = ROLES.get(player.getUUID()); if (role != null) MonsterBow.cancel(player, role);
         MonsterMining.clear(player);
         MonsterNativeWeapons.clear(player); MonsterCreeper.clear(player); player.stopUsingItem();
     }
@@ -1030,24 +1027,22 @@ public final class MonsterRoles {
         var item = player.getItemInHand(hand);
         if (MonsterItems.matches(player, item, RETURN_SHARD)) return dev.rushorrot.lobby.LobbyRuntime.useReturn(player);
         if (MonsterItems.matches(player, item, HuntRetracks.PURPOSE)) return dev.rushorrot.lobby.LobbyRuntime.useRetrack(player, item);
-        if (!MonsterRoundRuntime.canAct(player)) return false;
+        if (!MonsterRoundRuntime.canAct(player)) {
+            if (role.form.skeleton() && item.is(Items.BOW)) MonsterBow.refuse(player);
+            return false;
+        }
         dev.rushorrot.lobby.LobbyRuntime.interruptChannel(player, channelBreak(player, hand, "使用物品"));
         if (MonsterPotions.holds(player, hand)) return MonsterPotions.drink(player, hand);
         if (isEgg(player, item)) return MonsterCompanions.use(player, hand);
         if (MonsterBox.isBox(player, item)) return MonsterBox.use(player, hand);
         if (role.form == MonsterForm.CREEPER) return MonsterCreeper.use(player, hand);
-        if (role.form.skeleton() && item.is(Items.BOW)) {
-            if (MonsterRoundRuntime.casting(player) || role.burstRemaining > 0 || role.chargeTick >= 0
-                    || player.level().getServer().getTickCount() < role.nextBowTick) return false;
-            role.chargeTick = player.level().getServer().getTickCount(); role.bowHand = hand; role.volleyCued = false;
-            player.startUsingItem(hand); return true;
-        }
+        if (role.form.skeleton() && item.is(Items.BOW)) return MonsterBow.draw(player, role, hand);
         return MonsterNativeWeapons.startUse(player, hand);
     }
     private static boolean isEgg(ServerPlayer player, ItemStack item) { return MonsterCompanions.ownEgg(player, item); }
     public static boolean performingSkill(ServerPlayer player) {
         var role = ROLES.get(player.getUUID());
-        return role != null && (role.burstRemaining > 0 || role.chargeTick >= 0 || MonsterRoundRuntime.casting(player)
+        return role != null && (MonsterBow.busy(role) || MonsterRoundRuntime.casting(player)
                 || MonsterNativeWeapons.using(player));
     }
     /** The return shard or the retrack compass: using it starts, or repeats, a channel instead of breaking one. */
@@ -1065,136 +1060,20 @@ public final class MonsterRoles {
     public static void releaseUsingItem(ServerPlayer player) {
         var form = currentForm(player); if (form == null) return;
         if (form == MonsterForm.CREEPER) MonsterCreeper.release(player);
-        else if (form.skeleton()) releaseBow(player);
+        else if (form.skeleton()) MonsterBow.release(player);
         else MonsterNativeWeapons.release(player);
     }
-    public static void releaseBow(ServerPlayer player) {
-        var role = ROLES.get(player.getUUID()); if (role == null) return;
-        int started = role.chargeTick; role.chargeTick = -1;
-        boolean holding = player.getItemInHand(role.bowHand).is(Items.BOW);
-        player.stopUsingItem();
-        if (!MonsterRoundRuntime.canAct(player) || !role.form.skeleton() || !holding || started < 0 || role.burstRemaining > 0
-                || player.level().getServer().getTickCount() - started < role.value("skeleton.bowChargeTicks")) return;
-        // Sneak is read at release: crouching mid-draw still looses the volley; a cooling volley or a
-        // picked-up world bow falls back to one arrow.
-        if (player.isShiftKeyDown()) {
-            if (!volleyBow(player, player.getItemInHand(role.bowHand))) {
-                volleyHint(player, "只有" + MonsterBowDisplay.bowName(role.form) + "能三连射");
-            } else {
-                if (burst(player, role.bowHand)) return;
-                long remaining = burstCooldownRemaining(player);
-                if (remaining > 0) volleyHint(player, "三连射冷却中 · " + dev.rushorrot.notice.Notices.key((remaining + 999) / 1000) + " 秒");
-            }
-        }
-        shoot(player, role, player.getItemInHand(role.bowHand));
+    /** The role a player's bow shoots from, or null when the player is no monster. */
+    static MonsterBow.Body bowBody(ServerPlayer player) { return ROLES.get(player.getUUID()); }
+    /** Marks {@code arrow} as loosed by this body, for retaliation and death narration ({@link #nativeArrowShooter}). */
+    static void tagShot(AbstractArrow arrow, ServerPlayer player, MonsterBow.Body body) {
+        arrow.entityTags().add(SHOT_OWNER + player.getUUID()); arrow.entityTags().add(SHOT_BINDING + body.binding());
+        arrow.entityTags().add(SHOT_FORM + body.form().id());
     }
-    /** Remaining volley cooldown from the round record, the celebration memory or standalone tooling. */
-    static long burstCooldownRemaining(ServerPlayer player) {
-        var formal = MonsterRoundRuntime.skillRemaining(player, MonsterSkill.SKELETON_BURST);
-        if (formal.isPresent()) return formal.getAsLong();
-        Long ready = BURST_READY.get(player.getUUID());
-        return ready == null ? 0 : Math.max(0, (ready - System.nanoTime() + 999_999) / 1_000_000);
-    }
-    /** The native body keeps its bow raised from release until the volley's last arrow. */
-    public static boolean volleying(ServerPlayer player) {
-        var role = ROLES.get(player.getUUID());
-        return role != null && role.form.skeleton() && (role.burstRemaining > 0 || MonsterRoundRuntime.casting(player));
-    }
-    private static void volleyHint(ServerPlayer player, String text) {
-        dev.rushorrot.lobby.LobbyInteractions.get(player.level().getServer()).ifPresent(router -> router.hints(player)
-                .offer("volley", dev.rushorrot.core.lobby.LobbyHints.Priority.PROGRESS, text, System.nanoTime() / 1_000_000 + 1500));
-    }
-    /**
-     * The volley belongs to the sortie's own bow (born or bought). A bow picked up in the world shoots
-     * single arrows, as it would for a native skeleton, and keeps its own name.
-     */
-    public static boolean volleyBow(ServerPlayer player, ItemStack stack) {
-        return stack.is(Items.BOW) && MonsterItems.owned(player, stack);
-    }
-    /** Looses the volley from whichever hand holds the sortie bow, main hand first. */
-    public static boolean burst(ServerPlayer player) {
-        if (volleyBow(player, player.getMainHandItem())) return burst(player, InteractionHand.MAIN_HAND);
-        return volleyBow(player, player.getOffhandItem()) && burst(player, InteractionHand.OFF_HAND);
-    }
-    private static boolean burst(ServerPlayer player, InteractionHand hand) {
-        var role = ROLES.get(player.getUUID());
-        if (role == null || !MonsterRoundRuntime.canAct(player) || !player.isAlive() || !role.form.skeleton()
-                || !volleyBow(player, player.getItemInHand(hand)) || role.burstRemaining > 0) return false;
-        dev.rushorrot.lobby.LobbyRuntime.interruptChannel(player, "施放技能");
-        var formal = MonsterRoundRuntime.cast(player, MonsterSkill.SKELETON_BURST, () -> {
-            if (ROLES.get(player.getUUID()) != role || !volleyBow(player, player.getItemInHand(hand))) return false;
-            startBurst(player, role, hand); return true;
-        });
-        if (formal.isPresent()) return formal.orElseThrow();
-        long now = System.nanoTime();
-        if (now < BURST_READY.getOrDefault(player.getUUID(), 0L)) return false;
-        BURST_READY.put(player.getUUID(), now + volleyCooldownMillis(player, role) * 1_000_000L);
-        startBurst(player, role, hand); return true;
-    }
-    /** The volley's rest for this sortie's tier (docs/plan/悬赏分档与追猎强度.md §5.3). */
-    static long volleyCooldownMillis(ServerPlayer player, Role role) {
-        // The same tier the engine reserves the cooldown with, so the bow's display never disagrees with the round.
-        return MonsterSkill.SKELETON_BURST.cooldownMillis(role.rules, MonsterRoundRuntime.committedTier(player));
-    }
-    private static void startBurst(ServerPlayer player, Role role, InteractionHand hand) {
-        player.stopUsingItem(); role.chargeTick = -1; role.bowHand = hand;
-        shoot(player, role, player.getItemInHand(hand));
-        role.burstRemaining = (int) role.value("skeleton.burstCount") - 1;
-        role.nextBurstAt = System.nanoTime() + role.millis("skeleton.burstIntervalMillis") * 1_000_000L;
-    }
-    public static ItemStack selectedArrow(ServerPlayer player) {
-        if (shootable(player, player.getOffhandItem())) return player.getOffhandItem();
-        for (int i = 0; i < 36; i++) if (shootable(player, player.getInventory().getItem(i))) return player.getInventory().getItem(i);
-        return new ItemStack(Items.ARROW);
-    }
-    /**
-     * Arrows the body would loose: a bought tipped arrow whose potion the form's own arrows already carry adds
-     * nothing, so a stray keeps its slowness arrows and a bogged its poison arrows in the backpack, unspent.
-     */
-    private static boolean shootable(ServerPlayer player, ItemStack stack) {
-        if (!stack.is(ItemTags.ARROWS)) return false;
-        var form = currentForm(player);
-        var own = form == null ? null : form.arrowEffect();
-        if (own == null || !MonsterItems.matches(player, stack, SHOP_ARROW)) return true;
-        var potion = stack.getOrDefault(DataComponents.POTION_CONTENTS, PotionContents.EMPTY).potion();
-        return potion.isEmpty() || potion.get().value().getEffects().stream().noneMatch(effect -> effect.is(own.effect()));
-    }
-    /**
-     * Caps the form's own effect on {@code arrow} (§3): a player's stray or parched would otherwise slow or weaken
-     * for vanilla's thirty seconds. The potion of a bought tipped arrow is its own and is left as it is.
-     */
-    private static void capOwnEffect(AbstractArrow arrow, MonsterForm.ArrowEffect own) {
-        var stack = arrow.getPickupItemStackOrigin();
-        var contents = stack.get(DataComponents.POTION_CONTENTS);
-        if (contents == null) return;
-        var effects = contents.customEffects().stream().map(effect -> effect.is(own.effect()) && effect.getDuration() > own.maxTicks()
-                ? new MobEffectInstance(own.effect(), own.maxTicks(), effect.getAmplifier(), effect.isAmbient(), effect.isVisible(), effect.showIcon())
-                : effect).toList();
-        stack.set(DataComponents.POTION_CONTENTS, new PotionContents(contents.potion(), contents.customColor(), effects, contents.customName()));
-    }
-    /** Purpose of the tipped arrows bought from the witch: real ammunition, unlike the endless plain arrow. */
-    static final String SHOP_ARROW = "shop_arrow";
-    private static void shoot(ServerPlayer player, Role role, ItemStack weapon) {
-        if (weapon.isEmpty()) return;
-        syncNativeContext(player, role);
-        var ammunition = selectedArrow(player);
-        var skeleton = (MonsterSkeletonAccessor) role.model;
-        AbstractArrow arrow = skeleton.ror$getArrow(ammunition, 1, weapon);
-        if (role.form.arrowEffect() != null) capOwnEffect(arrow, role.form.arrowEffect());
-        // Bought tipped arrows are real ammunition; any other arrow stays an unlimited native template.
-        if (MonsterItems.matches(player, ammunition, SHOP_ARROW)) ammunition.shrink(1);
-        arrow.setOwner(player); MonsterCombatRuntime.stampSource(arrow, player);
-        arrow.entityTags().add(SHOT_OWNER + player.getUUID()); arrow.entityTags().add(SHOT_BINDING + role.binding);
-        arrow.entityTags().add(SHOT_FORM + role.form.id());
-        arrow.pickup = AbstractArrow.Pickup.DISALLOWED; arrow.setCritArrow(false);
-        Vec3 aim = player.getLookAngle();
-        Projectile.spawnProjectileUsingShoot(arrow, player.level(), weapon, aim.x, aim.y, aim.z, 1.6f, 14 - player.level().getDifficulty().getId() * 4);
-        // The native model's own rest between shots (AbstractSkeleton.reassessWeaponGoal): bogged and parched are slower.
-        role.nextBowTick = player.level().getServer().getTickCount() + (player.level().getDifficulty() == net.minecraft.world.Difficulty.HARD
-                ? skeleton.ror$getHardAttackInterval() : skeleton.ror$getAttackInterval());
-        role.arrowsFired++;
-        player.level().playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.SKELETON_SHOOT, SoundSource.HOSTILE, 1, 1);
-    }
+    /** Whether {@code entity} is an arrow a monster player's bow loosed ({@link #tagShot}). */
+    static boolean bowShot(Entity entity) { return entity instanceof AbstractArrow && taggedOwner(entity, SHOT_OWNER) != null; }
+    /** The monster player whose bow loosed {@code entity}, or null when no monster's bow did ({@link #tagShot}). */
+    static UUID shotOwner(Entity entity) { return entity instanceof AbstractArrow ? taggedOwner(entity, SHOT_OWNER) : null; }
     /** Retained as a rejected historical prototype entry point, never a second egg supply. */
     @Deprecated public static boolean summon(ServerPlayer player) { return false; }
     public static boolean ignite(ServerPlayer player) { return MonsterCreeper.use(player, InteractionHand.MAIN_HAND); }
@@ -1325,6 +1204,7 @@ public final class MonsterRoles {
     public static void repairLoadout(ServerPlayer player) {
         var role = ROLES.get(player.getUUID()); if (role == null || role.model == null) return;
         MonsterInventory.repairArmor(player);
+        endlessArrow(player, role);
         boolean changed = role.gear.mirror(player, role.model, role.form == MonsterForm.CREEPER);
         ((MonsterLivingAccessor) player).ror$detectEquipmentUpdates();
         var speed = player.getAttribute(Attributes.ATTACK_SPEED);
@@ -1362,7 +1242,7 @@ public final class MonsterRoles {
     private static void requireThread(ServerPlayer player) {
         if (!player.level().getServer().isSameThread()) throw new IllegalStateException("Monster roles require server thread");
     }
-    private static final class Role {
+    private static final class Role implements MonsterBow.Body {
         final MonsterEquipment gear = new MonsterEquipment();
         MonsterForm form;
         String binding = "";
@@ -1377,10 +1257,10 @@ public final class MonsterRoles {
         final float health, saturation;
         float disconnectedHealth = Float.NaN;
         final RulesConfig rules;
-        long nextBurstAt, lastBodyTick = Long.MIN_VALUE;
-        int nextMeleeTick, nextBowTick, chargeTick = -1, burstRemaining, arrowsFired, nextAmbientTick, exposure, conversion = -1, disconnectedSlot;
-        InteractionHand bowHand = InteractionHand.MAIN_HAND;
-        boolean settled, volleyCued, volleyPose;
+        final MonsterBow.State bow = new MonsterBow.State();
+        long lastBodyTick = Long.MIN_VALUE;
+        int nextMeleeTick, nextAmbientTick, exposure, conversion = -1, disconnectedSlot;
+        boolean settled;
         Role(ServerPlayer player) {
             rules = MonsterRoundRuntime.rules(player).orElse(DEFAULT_RULES);
             inventory = copyInventory(player);
@@ -1390,7 +1270,12 @@ public final class MonsterRoles {
             selectedSlot = player.getInventory().getSelectedSlot(); food = player.getFoodData().getFoodLevel();
             health = player.getHealth(); saturation = player.getFoodData().getSaturationLevel();
         }
-        double value(String key) { return rules.combatValues().getOrDefault(key, DEFAULT_RULES.combatValues().get(key)); }
+        @Override public MonsterForm form() { return form; }
+        @Override public Mob model() { return model; }
+        @Override public RulesConfig rules() { return rules; }
+        @Override public String binding() { return binding; }
+        @Override public MonsterBow.State bow() { return bow; }
+        @Override public double value(String key) { return rules.combatValues().getOrDefault(key, DEFAULT_RULES.combatValues().get(key)); }
         long millis(String key) { return (long) value(key); }
     }
 }

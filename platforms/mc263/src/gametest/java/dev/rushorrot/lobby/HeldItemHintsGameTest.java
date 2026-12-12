@@ -5,6 +5,7 @@ import dev.rushorrot.core.lobby.LobbyHints;
 import dev.rushorrot.gametest.TestArenas;
 import dev.rushorrot.gametest.TestClient;
 import dev.rushorrot.gametest.TestTeardown;
+import dev.rushorrot.monster.MonsterBow;
 import dev.rushorrot.monster.MonsterRoles;
 import dev.rushorrot.notice.Notices;
 import java.util.Optional;
@@ -66,10 +67,9 @@ public final class HeldItemHintsGameTest {
         TestTeardown.atEnd(test, f::close);
         test.startSequence().thenExecute(() -> MonsterRoles.select(f.player, "skeleton"))
                 .thenIdle(2).thenExecute(() -> {
-                    test.assertValueEqual(f.tick(), Optional.of("潜行时拉满弓松手，触发三连射"), "A ready bow tells how to loose the volley");
-                    test.assertTrue(MonsterRoles.burst(f.player), "The volley starts");
-                }).thenIdle(2).thenExecute(() -> {
-                    test.assertValueEqual(f.tick(), Optional.of("三连射冷却中"), "The changed state shows again while held");
+                    // Outside a formal sortie the bow has no upgrades, so no quiver to explain (docs/plan/骷髅专武.md §5).
+                    test.assertTrue(MonsterBow.sortieBow(f.player, f.player.getMainHandItem()), "The skeleton holds its own bow");
+                    test.assertValueEqual(f.tick(), Optional.<String>empty(), "A bow without the quiver says nothing in hand");
 
                     f.select(6);
                     var compass = f.player.getMainHandItem();
@@ -96,7 +96,7 @@ public final class HeldItemHintsGameTest {
 
         Fixture(GameTestHelper test) {
             level = test.getLevel();
-            // A 5 × 5 floor for one player. The skeleton volley's arrows, loosed level at full power from the eye, sink
+            // A 5 × 5 floor for one player. A skeleton's arrows, loosed level at full power from the eye, sink
             // below the floor's height within about 21 blocks; 24 blocks of clearance keep any other arena's players
             // out of their path.
             var arena = TestArenas.claim(test, TestArenas.Arena.Spec.square(2).clearance(24));

@@ -111,13 +111,22 @@ class RevivalStoreTest {
                             attacker.lifeSequence(), attacker.monsterDeploymentSequence(), MonsterRole.SKELETON));
                     attacker = fixture.player(monster);
                 }
+                if (!skillDeadlines.containsKey(monster)) {
+                    // The quiver is earned at the witch: assault bought to its top level, on coins granted for it.
+                    fixture.commit(fixture.engine.proposeAdminCoins(UUID.randomUUID(), fixture.round(), monster,
+                            attacker.lifeSequence(), attacker.wallet().coins(), 176));
+                    for (int level = 1; level < BowArm.MAX_LEVEL; level++)
+                        fixture.commit(fixture.engine.proposeShopPurchase(UUID.randomUUID(), fixture.round(), monster,
+                                attacker.lifeSequence(), attacker.monsterDeploymentSequence(), ShopOffer.ARMS_ASSAULT,
+                                fixture.player(monster).wallet().nextPrice(rules, ShopOffer.ARMS_ASSAULT)));
+                }
                 fixture.commit(fixture.engine.proposeMonsterDeploy(UUID.randomUUID(), fixture.round(), monster,
                         attacker.lifeSequence(), attacker.monsterDeploymentSequence()));
                 attacker = fixture.player(monster);
                 if (!skillDeadlines.containsKey(monster)) {
                     fixture.commit(fixture.engine.proposeMonsterSkill(UUID.randomUUID(), fixture.round(), monster,
-                            attacker.lifeSequence(), attacker.monsterDeploymentSequence(), MonsterSkill.SKELETON_BURST, 1_000));
-                    skillDeadlines.put(monster, fixture.player(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
+                            attacker.lifeSequence(), attacker.monsterDeploymentSequence(), MonsterSkill.SKELETON_QUIVER, 1_000));
+                    skillDeadlines.put(monster, fixture.player(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
                 }
                 fixture.clock.millis(1_000);
                 fixture.commit(fixture.engine.proposeCheckpoint(UUID.randomUUID(), false));
@@ -160,7 +169,7 @@ class RevivalStoreTest {
                 assertEquals(oldLife + 1, revived.lifeSequence());
                 assertFalse(revived.online(), "Native admission must finish before human time runs");
                 assertFalse(revived.revivalEntitled());
-                assertEquals(skillDeadlines.get(monster), revived.monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_BURST));
+                assertEquals(skillDeadlines.get(monster), revived.monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
                 final UUID consumedBy = monster;
                 assertThrows(IllegalStateException.class, () -> fixture.engine.proposeRevival(UUID.randomUUID(),
                         fixture.round(), consumedBy, oldLife, oldDeployment));

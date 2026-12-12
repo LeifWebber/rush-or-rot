@@ -232,6 +232,9 @@ def gameTestSuites = [
                         faults: ['adapter', 'storage']],
     // Paid creeper booths and tickets (docs/plan/苦力怕付费解锁.md) on a real hardcore round.
     creeperUnlock    : [competition: true, mode: 'hardcore', filter: 'creeper_unlock_game_test*', storage: 'creeper-unlock'],
+    // Skeleton bow upgrades (docs/plan/骷髅专武.md) on a real hardcore sortie: the bow reads the live round's wallet and
+    // tier, and acts only on the round's own worlds, so it needs the production runtime and a round of its own.
+    skeletonArms     : [competition: true, mode: 'hardcore', filter: 'skeleton_arms_game_test*', storage: 'skeleton-arms'],
     // Round 4: the full player flow.
     fullFlow         : [competition: true, mode: 'hardcore', filter: 'full_flow_game_test*', storage: 'lobby-full-flow',
                         faults: ['none', 'revival']],

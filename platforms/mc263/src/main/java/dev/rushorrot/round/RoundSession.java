@@ -127,9 +127,19 @@ public final class RoundSession implements AutoCloseable {
     // The bounty weight is fixed when the hit lands, so a killing blow keeps the stars its victim died with.
     // Hits are kept in order: the per-human cap counts the earliest damage first, so only consecutive hits on the
     // same victim at the same weight are summed; a hit at another weight opens a new run.
-    private record DamageKey(UUID round, UUID owner, int life, int sortie, UUID victim, int bountyPermille, long run) {}
+    private record DamageKey(UUID round, UUID owner, int life, int sortie, UUID victim, int bountyPermille, long run) {
+        RoundEngine.DamageCoins coins(DamageTally tally) {
+            return new RoundEngine.DamageCoins(owner, life, sortie, victim, bountyPermille, tally.milli(), tally.gatherHits());
+        }
+    }
     private record DamageRun(UUID round, UUID owner, int life, int sortie, UUID victim) {}
-    private final Map<DamageKey, Long> damageCoins = new LinkedHashMap<>();
+    /** A run's summed milli-health and the hits among them the skeleton's gathering may count. */
+    private record DamageTally(long milli, int gatherHits) {
+        DamageTally plus(DamageTally other) {
+            return new DamageTally(Math.addExact(milli, other.milli), Math.addExact(gatherHits, other.gatherHits));
+        }
+    }
+    private final Map<DamageKey, DamageTally> damageCoins = new LinkedHashMap<>();
     private final Map<DamageRun, DamageKey> openRuns = new java.util.HashMap<>();
     private long nextRun;
     // Flushed credit still waiting in the event queue; applying its event moves it into the pending transition.
@@ -461,6 +471,15 @@ public final class RoundSession implements AutoCloseable {
 
     /** Milli-health a deployed monster's attack brought on a human of this round, before armour (§6.1). */
     public void recordMonsterDamage(UUID roundId, UUID owner, int life, int sortie, UUID victim, long damageMilli) {
+        recordMonsterDamage(roundId, owner, life, sortie, victim, damageMilli, false);
+    }
+
+    /**
+     * As {@link #recordMonsterDamage(UUID, UUID, int, int, UUID, long)}; {@code gatherHit} when the hit was an arrow
+     * from the monster's own bow, one hit the skeleton's gathering may count (docs/plan/骷髅专武.md §5.2). Whether the
+     * monster has gathering is the wallet's to decide.
+     */
+    public void recordMonsterDamage(UUID roundId, UUID owner, int life, int sortie, UUID victim, long damageMilli, boolean gatherHit) {
         if (damageMilli <= 0 || engine == null || stopping || state != State.OPEN || competitionLocked()
                 || !engine.committed().roundId().equals(roundId)) return;
         var view = engine.view();
@@ -471,7 +490,7 @@ public final class RoundSession implements AutoCloseable {
         var key = open != null && open.bountyPermille() == weight ? open
                 : new DamageKey(roundId, owner, life, sortie, victim, weight, nextRun++);
         openRuns.put(run, key);
-        damageCoins.merge(key, damageMilli, Math::addExact);
+        damageCoins.merge(key, new DamageTally(damageMilli, gatherHit ? 1 : 0), DamageTally::plus);
     }
 
     private void flushDamageCoins(boolean force) {
@@ -488,8 +507,8 @@ public final class RoundSession implements AutoCloseable {
         if (damageCoins.isEmpty()) return;
         lastDamageFlushNanos = Math.max(lastDamageFlushNanos, time);
         var byRound = new LinkedHashMap<UUID, List<RoundEngine.DamageCoins>>();
-        damageCoins.forEach((key, milli) -> byRound.computeIfAbsent(key.round(), ignored -> new java.util.ArrayList<>())
-                .add(new RoundEngine.DamageCoins(key.owner(), key.life(), key.sortie(), key.victim(), key.bountyPermille(), milli)));
+        damageCoins.forEach((key, tally) -> byRound.computeIfAbsent(key.round(), ignored -> new java.util.ArrayList<>())
+                .add(key.coins(tally)));
         damageCoins.clear(); openRuns.clear();
         byRound.forEach((round, entries) -> {
             var queued = new RoundEngine.QueuedDamageCoins(time, round, entries);
@@ -518,9 +537,8 @@ public final class RoundSession implements AutoCloseable {
             if (!own.isEmpty()) queued.add(new RoundEngine.QueuedDamageCoins(batch.time(), batch.roundId(), own));
         }
         var buffered = new java.util.ArrayList<RoundEngine.DamageCoins>();
-        damageCoins.forEach((key, milli) -> {
-            if (key.round().equals(roundId) && key.owner().equals(playerId)) buffered.add(
-                    new RoundEngine.DamageCoins(key.owner(), key.life(), key.sortie(), key.victim(), key.bountyPermille(), milli));
+        damageCoins.forEach((key, tally) -> {
+            if (key.round().equals(roundId) && key.owner().equals(playerId)) buffered.add(key.coins(tally));
         });
         // A death batch flushes the buffer on the current clock; a recall or death already pending
         // still settles the same sortie's credit.

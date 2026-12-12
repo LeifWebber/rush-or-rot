@@ -5,6 +5,7 @@ import dev.rushorrot.lobby.CampHonourDisplay;
 import dev.rushorrot.lobby.LobbyInteractions;
 import dev.rushorrot.lobby.PacketBooth;
 import dev.rushorrot.monster.MonsterBowDisplay;
+import dev.rushorrot.monster.MonsterBowGauge;
 import dev.rushorrot.record.TabListRuntime;
 import dev.rushorrot.revival.TotemDrops;
 import dev.rushorrot.revival.TotemTab;
@@ -17,7 +18,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 /**
  * What one player's client is shown of the shared world, packet by packet: monster disguises, the owner's own bow
- * presentation and the camp's honours. Every packet a game connection sends passes here
+ * presentation (its dressing and the experience bar it borrows) and the camp's honours. Every packet a game connection sends passes here
  * ({@code DisguiseConnectionMixin}), and so does every packet recorded into that player's server-side replay
  * ({@code dev.rushorrot.replay.ReplayCompat}), so footage shows what the player saw, also where the recorder builds
  * packets of its own (snapshots) that never reach the connection.
@@ -34,7 +35,7 @@ public final class ObserverView {
     public static Packet<?> rewrite(ServerPlayer observer, Packet<?> packet) {
         // Observer appearance first, then the owner's private bow presentation, then the camp's honours (which leave a
         // disguised body's packets alone: a disguise is never outlined).
-        var disguised = MonsterBowDisplay.rewrite(observer, MonsterDisguise.rewrite(observer, packet));
+        var disguised = MonsterBowGauge.rewrite(observer, MonsterBowDisplay.rewrite(observer, MonsterDisguise.rewrite(observer, packet)));
         return CampHonourDisplay.rewrite(observer, disguised);
     }
 
