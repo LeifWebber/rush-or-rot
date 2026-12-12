@@ -208,37 +208,6 @@ class HuntLockTest {
         assertTrue(p.revive().huntLocks().isEmpty());
     }
 
-    @Test void pendingRulesStillOnAnEarlierDefaultFollowTheRetunedOne() {
-        var values = new java.util.TreeMap<>(RULES.combatValues());
-        values.put("monster.deployCooldownMillis", 30_000.0);
-        values.put("monster.returnChannelMillis", 5_000.0);
-        values.remove("monster.retrackChannelMillis");
-        values.remove(RulesConfig.DEFAULTS_REVISION_KEY); // stored before defaults carried a revision
-        var stored = new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        assertEquals(30_000L, RoundEngine.deployCooldownNanos(stored) / 1_000_000, "A started round keeps its rules");
-        assertEquals(5_000L, RoundEngine.retrackChannelMillis(stored), "Without its own setting the compass shares the return's");
-        var pending = stored.forNewRound();
-        assertEquals(45_000.0, pending.combatValues().get("monster.deployCooldownMillis"));
-        assertEquals(4_000.0, pending.combatValues().get("monster.returnChannelMillis"));
-        assertEquals(5_000.0, pending.combatValues().get("monster.retrackChannelMillis"));
-        assertNull(pending.combatValues().get("coin.killedByHuman"), "Stars decide what a slain monster earns now");
-        assertEquals(30.0, pending.combatValues().get("coin.killedByHuman.star5"));
-        // Once migrated, the revision is stored: an operator may choose the earlier default again and keep it.
-        var chosen = new java.util.TreeMap<>(pending.combatValues());
-        chosen.put("monster.deployCooldownMillis", 30_000.0);
-        chosen.put("coin.killedByHuman.star1", 5.0);
-        var operator = new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), chosen, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        var reopened = RulesConfig.decode(operator.forNewRound().encode()).forNewRound().forNewRound();
-        assertEquals(30_000.0, reopened.combatValues().get("monster.deployCooldownMillis"), "A chosen earlier default survives restarts");
-        assertEquals(5.0, reopened.combatValues().get("coin.killedByHuman.star1"));
-        values.put("monster.deployCooldownMillis", 60_000.0);
-        var tuned = new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        assertEquals(60_000.0, tuned.forNewRound().combatValues().get("monster.deployCooldownMillis"), "An operator's own value is kept");
-    }
-
     private RoundDeath death(Optional<CombatOrigin> credit) {
         return new RoundDeath(monster, 1, 3, Optional.empty(), credit, credit.isPresent());
     }

@@ -39,12 +39,11 @@ public final class ArrivalText {
     public static Title pickedUp() { return new Title("夺得图腾", "你获得了复生机会", true); }
 
     /**
-     * A human's death. {@code killer} is only read for {@link Death#HUMAN}. A totem's holder cannot set out in a round
-     * with monster coins, so it is sent to the altar there, worded for how the camp's altar is made ({@code stay});
-     * without coins everybody is told to hunt.
+     * A human's death. {@code killer} is only read for {@link Death#HUMAN}. A totem's holder cannot set out, so it is
+     * sent to the altar, worded for how the camp's altar is made ({@code stay}); everybody else is told to hunt.
      */
-    public static Title death(Death death, boolean kept, String killer, boolean totem, boolean coins, Stay stay, int altarSeconds) {
-        boolean altar = totem && coins;
+    public static Title death(Death death, boolean kept, String killer, boolean totem, Stay stay, int altarSeconds) {
+        boolean altar = totem;
         String next = altar ? altar(stay, altarSeconds)
                 : death == Death.OTHER ? "化身怪物开始猎杀吧！" : "化身怪物复仇吧！";
         return switch (death) {
@@ -58,11 +57,11 @@ public final class ArrivalText {
     public static String altar(Stay stay, int seconds) { return stay.onto("祭坛", key(seconds) + " 秒") + "，重返人间"; }
 
     /** A monster's defeat without a kill; {@code wary} names the humans it may not hunt for a while. */
-    public static String defeated(List<String> wary, boolean paidCreeper) {
+    public static String defeated(List<String> wary, boolean creeper) {
         return wary.isEmpty()
-                ? "你在出击中倒下，回到了庭院 · " + (paidCreeper ? "苦力怕需重新解锁" : "可以马上再出击")
+                ? "你在出击中倒下，回到了庭院 · " + (creeper ? "苦力怕需重新解锁" : "可以马上再出击")
                 : "你在出击中倒下 · " + String.join("、", wary) + " 暂时会提防你"
-                        + (paidCreeper ? " · 苦力怕需重新解锁" : "，可以先去追猎别人");
+                        + (creeper ? " · 苦力怕需重新解锁" : "，可以先去追猎别人");
     }
 
     /** Totems a monster was handed outright. */

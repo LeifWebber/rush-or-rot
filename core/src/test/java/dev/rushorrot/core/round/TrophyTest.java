@@ -19,7 +19,6 @@ import org.junit.jupiter.api.Test;
 /** The heads of hunted humans (docs/plan/猎杀成功与阵亡播报.md 2.2 and 2.4). */
 class TrophyTest {
     private static final RulesConfig RULES = RulesConfig.defaults();
-    private static final RulesConfig COINLESS = RulesConfig.decode(RULES.encode().replaceAll("(?m)^combat\\.coin\\..*\n", ""));
     private static final UUID MONSTER = new UUID(1, 1), RIVAL = new UUID(1, 2);
     private static final UUID ALICE = new UUID(2, 1), BOB = new UUID(2, 2), CAROL = new UUID(2, 3);
     private final UUID round = UUID.randomUUID();
@@ -314,27 +313,25 @@ class TrophyTest {
         assertEquals(mine, held(engine, MONSTER));
     }
 
-    @Test void campMonstersHandHeadsOnEvenWithARevivalOrWithoutCoins() {
-        for (var rules : List.of(RULES, COINLESS)) {
-            assertEquals(rules == RULES, MonsterCoins.enabled(rules));
-            var kept = head(ALICE);
-            var given = head(BOB);
-            var engine = fixture(rules, human(CAROL), holding(camp(MONSTER, 1), kept, given), camp(RIVAL, 1));
-            var drop = engine.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 3, given.id());
-            assertEquals("TROPHY_DROP", drop.eventType());
-            apply(engine, drop);
-            assertEquals(List.of(kept), held(engine, MONSTER));
-            var pickup = engine.proposeTrophyPickup(UUID.randomUUID(), round, RIVAL, 1, 3, given);
-            assertEquals("TROPHY_PICKUP", pickup.eventType());
-            apply(engine, pickup);
-            assertEquals(List.of(given), held(engine, RIVAL));
-            assertEquals(1, player(engine, RIVAL).revivalCharges());
-            // The thrower may take its own head back, and dropping the last one leaves nothing behind.
-            apply(engine, engine.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 3, kept.id()));
-            assertEquals(Trophies.NONE, player(engine, MONSTER).trophies());
-            apply(engine, engine.proposeTrophyPickup(UUID.randomUUID(), round, MONSTER, 1, 3, kept));
-            assertEquals(List.of(kept), held(engine, MONSTER));
-        }
+    @Test void campMonstersHandHeadsOnEvenWithARevival() {
+        var rules = RULES;
+        var kept = head(ALICE);
+        var given = head(BOB);
+        var engine = fixture(rules, human(CAROL), holding(camp(MONSTER, 1), kept, given), camp(RIVAL, 1));
+        var drop = engine.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 3, given.id());
+        assertEquals("TROPHY_DROP", drop.eventType());
+        apply(engine, drop);
+        assertEquals(List.of(kept), held(engine, MONSTER));
+        var pickup = engine.proposeTrophyPickup(UUID.randomUUID(), round, RIVAL, 1, 3, given);
+        assertEquals("TROPHY_PICKUP", pickup.eventType());
+        apply(engine, pickup);
+        assertEquals(List.of(given), held(engine, RIVAL));
+        assertEquals(1, player(engine, RIVAL).revivalCharges());
+        // The thrower may take its own head back, and dropping the last one leaves nothing behind.
+        apply(engine, engine.proposeTrophyDrop(UUID.randomUUID(), round, MONSTER, 1, 3, kept.id()));
+        assertEquals(Trophies.NONE, player(engine, MONSTER).trophies());
+        apply(engine, engine.proposeTrophyPickup(UUID.randomUUID(), round, MONSTER, 1, 3, kept));
+        assertEquals(List.of(kept), held(engine, MONSTER));
     }
 
     @Test void transfersRefuseForeignRepeatedAndStaleRequests() {

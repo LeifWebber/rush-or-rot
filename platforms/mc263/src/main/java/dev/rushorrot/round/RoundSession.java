@@ -520,7 +520,7 @@ public final class RoundSession implements AutoCloseable {
         // still settles the same sortie's credit.
         var projected = engine.projectDamageCoins(queued, roundId, buffered, clock.nanoTime());
         var owner = projected.participants().get(playerId);
-        if (!dev.rushorrot.core.round.MonsterWorth.enabled(projected.rules()) || owner == null
+        if (owner == null
                 || owner.lifeSequence() != body.lifeSequence()
                 || owner.monsterDeploymentSequence() != body.monsterDeploymentSequence()) return java.util.OptionalInt.empty();
         return java.util.OptionalInt.of(dev.rushorrot.core.round.MonsterWorth.milliLevels(projected.rules(), owner.wallet()));
@@ -1568,7 +1568,7 @@ public final class RoundSession implements AutoCloseable {
 
     private static boolean chargeable(RoundSnapshot round, UUID roundId, UUID playerId, int life, int sortie) {
         var player = round.participants().get(playerId);
-        return round.roundId().equals(roundId) && dev.rushorrot.core.round.MonsterCoins.creeperPaid(round.rules())
+        return round.roundId().equals(roundId)
                 && (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE)
                 && player != null && player.role() == ParticipantRole.MONSTER_DEPLOYED && player.online()
                 && player.monsterRole() == MonsterRole.CREEPER
@@ -1725,7 +1725,7 @@ public final class RoundSession implements AutoCloseable {
 
     private static boolean counts(RoundSnapshot round, UUID playerId, int lifeSequence, String advancement) {
         var player = round.participants().get(playerId);
-        return Bounty.enabled(round.rules()) && Bounty.MILESTONES.containsKey(advancement)
+        return Bounty.MILESTONES.containsKey(advancement)
                 && (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE)
                 && player != null && player.role() == ParticipantRole.HUMAN_ACTIVE && player.lifeSequence() == lifeSequence
                 && !player.threat().forLife(lifeSequence).milestones().contains(advancement);

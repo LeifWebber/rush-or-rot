@@ -1,6 +1,5 @@
 package dev.rushorrot.gametest;
 
-import dev.rushorrot.core.round.MonsterCoins;
 import dev.rushorrot.core.round.MonsterRole;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.Refusal;
@@ -206,7 +205,7 @@ final class WitchTotemFixtures {
                         var wallet = p.wallet();
                         if (p.totemSpending() >= TotemTrade.SPENT_THRESHOLD) return;
                         var offer = Arrays.stream(ShopOffer.values())
-                                .filter(o -> o.sellableTo(p.monsterRole()) && MonsterCoins.offered(rules, o) && !wallet.soldOut(rules, o)
+                                .filter(o -> o.sellableTo(p.monsterRole()) && !wallet.soldOut(rules, o)
                                         && !refused.contains(o) && wallet.nextPrice(rules, o) <= wallet.coins())
                                 .max(Comparator.comparingInt(o -> wallet.nextPrice(rules, o)))
                                 .orElseThrow(() -> new IllegalStateException(who + " has nothing left to buy at " + p.totemSpending() + " spent"));

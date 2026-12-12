@@ -276,7 +276,6 @@ public final class TotemSaveGameTest {
             test.assertValueEqual(h.committed(c.get("G").id()).revivalCharges(), 1, "Vanilla's totem spent no charge of G");
             var hunter = h.committed(monster);
             test.assertValueEqual(hunter.revivalCharges(), 1, "Forcing A's totem counts as the monster's kill");
-            test.assertTrue(MonsterCoins.enabled(h.rules), "The fixture round is a coin round");
             test.assertValueEqual(hunter.role(), ParticipantRole.MONSTER_LOBBY, "A coin round recalls the hunter to the altar, as after a kill");
             for (var tag : List.of("A", "B", "H", "G", "I", "K"))
                 test.assertValueEqual(h.committed(c.get(tag).id()).role(), ParticipantRole.HUMAN_ACTIVE, "Still the same human: " + tag);

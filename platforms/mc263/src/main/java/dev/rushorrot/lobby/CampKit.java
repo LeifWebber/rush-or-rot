@@ -364,7 +364,6 @@ public final class CampKit {
     /** The coins and everything bought with them; nothing in a round without them. */
     private static List<Want> desired(ServerPlayer player, dev.rushorrot.core.config.RulesConfig rules, Participant p) {
         var wants = new ArrayList<Want>();
-        if (!MonsterCoins.enabled(rules)) return wants;
         var wallet = p.wallet();
         int available = Math.max(0, wallet.coins() - CampTransfers.pending(player));
         int bags = MonsterCoins.bags(available), loose = available - bags * MonsterCoins.COINS_PER_BAG;

@@ -128,10 +128,10 @@ public final class HuntRetracks {
         });
     }
 
-    /** The compass's rest after a landing, from the round's rules. */
+    /** The compass's rest after a landing, from the round's rules (the default rules outside a round). */
     public static int cooldownTicks(MinecraftServer server) {
-        long millis = RoundRuntime.snapshot(server).map(round -> RoundEngine.retrackCooldownMillis(round.rules()))
-                .orElse(RoundEngine.RETRACK_COOLDOWN_MILLIS);
+        long millis = RoundEngine.retrackCooldownMillis(RoundRuntime.snapshot(server).map(round -> round.rules())
+                .orElseGet(dev.rushorrot.core.config.RulesConfig::defaults));
         return (int) Math.max(1, Math.min(Integer.MAX_VALUE, millis / 50));
     }
 

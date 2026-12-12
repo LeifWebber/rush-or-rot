@@ -85,25 +85,14 @@ class TotemAttendanceTest {
         assertFalse(near(round(human()), UUID.randomUUID(), new Stand(OVERWORLD, 100.5, 200.5)), "Not a participant");
     }
 
-    @Test void oneNearPlayerIsEnoughAndRoundsWithoutCoinsReportNobody() {
+    @Test void oneNearPlayerIsEnough() {
         var far = participant(UUID.randomUUID(), ParticipantRole.HUMAN_ACTIVE, true, 1);
         var stands = Map.of(far.id(), new Stand(OVERWORLD, 1000, 1000), PLAYER, new Stand(OVERWORLD, 101, 201));
         assertEquals(Set.of(TOKEN), TotemAttendance.attended(round(far, human()), stands));
-        var values = new HashMap<>(RulesConfig.defaults().combatValues());
-        values.keySet().removeIf(key -> key.startsWith(dev.rushorrot.core.round.MonsterCoins.STARTER));
-        var d = RulesConfig.defaults();
-        var noCoins = new RulesConfig(d.minecraftVersion(), d.difficulty(), d.generationRule(), values,
-                d.startCountdownMillis(), d.successCelebrationMillis(), d.failureDisplayMillis());
-        assertTrue(TotemAttendance.attended(round(noCoins, human()), stands).isEmpty(),
-                "Totems never return without coins: nothing to report");
     }
 
     @Test void theRadiusComesFromTheRules() {
-        var values = new HashMap<>(RulesConfig.defaults().combatValues());
-        values.put(TotemExpiry.RADIUS_KEY, 8.0);
-        var d = RulesConfig.defaults();
-        var rules = new RulesConfig(d.minecraftVersion(), d.difficulty(), d.generationRule(), values,
-                d.startCountdownMillis(), d.successCelebrationMillis(), d.failureDisplayMillis());
+        var rules = RulesConfig.defaults().with(TotemExpiry.RADIUS_KEY, 8.0);
         assertTrue(near(round(rules, human()), PLAYER, new Stand(OVERWORLD, 108.5, 200.5)));
         assertFalse(near(round(rules, human()), PLAYER, new Stand(OVERWORLD, 109, 200.5)));
     }

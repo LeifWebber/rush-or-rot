@@ -44,7 +44,7 @@ class RuleBookTextTest {
         assertFalse(hardcore.stream().anyMatch(page -> page.contains("击杀一名人类获得")), "The old kill reward is gone");
     }
 
-    @Test void theTotemWhereaboutsPageNamesTheMarkersTheBlessingAndTheReturnOnlyWithCoins() {
+    @Test void theTotemWhereaboutsPageNamesTheMarkersTheBlessingAndTheReturn() {
         var hardcore = pages();
         var page = page(hardcore, "图腾去向与幸运");
         assertTrue(page.contains("定位栏上的金色蝴蝶结是地上的图腾，其他蝴蝶结是带着图腾的人类。"), page);
@@ -53,21 +53,8 @@ class RuleBookTextTest {
         assertEquals(hardcore.indexOf(page(hardcore, "复生")) + 1, hardcore.indexOf(page), "Right after the revival page");
         assertTrue(page(hardcore, "救场").contains("有图腾的怪物可以复生（女巫有货时也能找她换），出击中的怪物可以去捡地上的图腾，也可以从集结区加入。"));
 
-        var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
-        values.put("totem.expireMillis", 30_000.0);
-        var rules = RulesConfig.defaults();
-        rules = new RulesConfig(rules.minecraftVersion(), rules.difficulty(), rules.generationRule(),
-                values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        var rules = RulesConfig.defaults().with("totem.expireMillis", 30_000.0);
         assertTrue(page(pages(rules), "图腾去向与幸运").contains("地上的图腾 30 秒没人捡就回到营地"));
-
-        values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
-        values.keySet().removeIf(key -> key.startsWith(dev.rushorrot.core.round.MonsterCoins.STARTER));
-        var noCoins = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
-        assertFalse(dev.rushorrot.core.round.MonsterCoins.enabled(noCoins));
-        var withoutCoins = page(pages(noCoins), "图腾去向与幸运");
-        assertFalse(withoutCoins.contains("营地") || withoutCoins.contains("女巫"), withoutCoins);
-        assertFalse(page(pages(noCoins), "救场").contains("女巫"));
     }
 
     @Test void diggingPageReadsTheRoundsCap() {
@@ -81,11 +68,7 @@ class RuleBookTextTest {
         assertTrue(page(hardcore, "破壁出击").contains("墙后、屋顶上，或者藏进旁边的石头里，挖开一格就到人类身边"));
         assertTrue(page(hardcore, "角色").contains("困难难度下能敲开木门") && !page(hardcore, "角色").contains("空手敲开"),
                 page(hardcore, "角色"));
-        var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
-        values.put("monster.digMillis", 3_000.0);
-        var rules = RulesConfig.defaults();
-        rules = new RulesConfig(rules.minecraftVersion(), rules.difficulty(), rules.generationRule(),
-                values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
+        var rules = RulesConfig.defaults().with("monster.digMillis", 3_000.0);
         assertTrue(page(pages(rules), "挖掘").contains("最长 3 秒"));
     }
 
@@ -127,7 +110,7 @@ class RuleBookTextTest {
         assertTrue(compass.contains("边走边引导 5 秒") && compass.contains("冷却 10 秒"), compass);
     }
 
-    @Test void paidCreepersGetTheirOwnPageWithTheRoundsPrice() {
+    @Test void creepersGetTheirOwnUnlockPageWithTheRoundsPrice() {
         var encoded = RulesConfig.defaults().encode();
         var custom = RulesConfig.decode(encoded.replace("combat.coin.creeperUnlock=30.0", "combat.coin.creeperUnlock=" + Integer.MAX_VALUE));
         var paidPage = page(pages(custom), "苦力怕解锁");
@@ -135,23 +118,13 @@ class RuleBookTextTest {
         assertTrue(paidPage.contains("只追三星以上的人类"));
         assertTrue(wrappedLines(paidPage) <= 14);
         assertTrue(page(pages(custom), "角色").endsWith("\n\n苦力怕按住引爆器（打火石）引爆，也能用它点燃原版苦力怕。"));
-
-        var legacy = RulesConfig.decode(encoded.replace("combat.coin.creeperUnlock=30.0\n", ""));
-        assertTrue(pages(legacy).stream().noneMatch(text -> text.startsWith("苦力怕解锁")));
     }
 
-    @Test void theWorthPageNamesInvestmentAndSpoilsOnlyWhenTheRoundHasThem() {
+    @Test void theWorthPageNamesInvestmentAndSpoils() {
         var worth = page(pages(RulesConfig.defaults()), "身价");
         assertEquals("身价\n\n出击时的经验等级就是身价：从 10 级起，出击带上的怪物币开销和伤害人类都会让它上涨，最高 30 级。\n\n"
                 + "被玩家击杀时掉出经验和铁锭；满 15 级再掉一本附魔书。", worth);
         assertTrue(wrappedLines(worth) <= 14, wrappedLines(worth) + " lines: " + worth);
-
-        var encoded = RulesConfig.defaults().encode();
-        for (var key : List.of("coinsPerLevel", "permanentPermille", "levelsPerIron"))
-            encoded = encoded.replaceAll("combat\\.worth\\." + key + "=[^\n]*\n", "");
-        var legacy = page(pages(RulesConfig.decode(encoded)), "身价");
-        assertEquals("身价\n\n出击时的经验等级就是身价：从 10 级起，伤害人类会上涨，最高 30 级。\n\n被玩家击杀时掉出经验，满 15 级再掉一本附魔书。", legacy);
-        assertTrue(wrappedLines(legacy) <= 14);
     }
 
     @Test void everyPageFitsTheFourteenLinesABookShows() {

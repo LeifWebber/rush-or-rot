@@ -1,7 +1,6 @@
 package dev.rushorrot.lobby;
 
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
-import dev.rushorrot.core.round.MonsterCoins;
 import dev.rushorrot.core.round.MonsterRole;
 import dev.rushorrot.core.round.ShopOffer;
 import dev.rushorrot.monster.MonsterGacha;
@@ -69,7 +68,7 @@ public final class MonsterVaults {
         var server = player.level().getServer();
         var r = access.committed().orElse(null);
         var p = r == null ? null : r.participants().get(player.getUUID());
-        if (p == null || !MonsterCoins.enabled(r.rules()) || !access.eligible(player)) {
+        if (p == null || !access.eligible(player)) {
             dev.rushorrot.notice.Notices.hint(player, "宝库只对营地里待命的怪物开放"); fail(player, pos); return;
         }
         if (LobbyRuntime.revivalFirst(player, r, p)) { fail(player, pos); return; }
@@ -119,7 +118,7 @@ public final class MonsterVaults {
         for (var player : server.getPlayerList().getPlayers()) {
             if (openings.containsKey(player.getUUID())) continue;
             var p = r == null ? null : r.participants().get(player.getUUID());
-            boolean eligible = p != null && MonsterCoins.enabled(r.rules()) && LobbyWorld.isLobby(player.level())
+            boolean eligible = p != null && LobbyWorld.isLobby(player.level())
                     && access.eligible(player) && p.wallet().roleChosen() && p.monsterRole() != MonsterRole.CREEPER;
             var states = shown.computeIfAbsent(player.getUUID(), ignored -> new HashMap<>());
             for (var key : List.of(ShopOffer.TRIAL_KEY, ShopOffer.OMINOUS_KEY)) for (var trigger : plan.triggers(FUNCTIONS.get(key))) {

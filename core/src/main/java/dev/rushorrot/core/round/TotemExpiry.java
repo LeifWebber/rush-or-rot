@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * When a registered loose totem nobody takes returns to the witch (issue #110): in a coin round, every source alike.
+ * When a registered loose totem nobody takes returns to the witch (issue #110), every source alike.
  * All times are challenge time, which stands still during a rescue, a pause or while no human is online; that is
  * accepted. With {@code age} the challenge time since the drop:
  * <ul>
@@ -15,7 +15,6 @@ import java.util.Objects;
  *       remembers when; once nobody is, it returns at once if nobody ever was since it expired, otherwise after
  *       {@link #QUIET_NANOS} without anyone.</li>
  * </ul>
- * Rounds whose rules predate these keys read the defaults. Without coins a registered totem never expires.
  */
 public final class TotemExpiry {
     /** Challenge milliseconds a loose totem lies before it may return to the witch. */
@@ -39,20 +38,17 @@ public final class TotemExpiry {
 
     private TotemExpiry() {}
 
-    /** Whether loose totems of this round ever return to the witch: only where the witch trades for coins. */
-    public static boolean enabled(RulesConfig rules) { return MonsterCoins.enabled(rules); }
-
     public static long expireNanos(RulesConfig rules) {
-        return millisToNanos(rules.combatValues().getOrDefault(EXPIRE_KEY, (double) DEFAULT_EXPIRE_MILLIS));
+        return millisToNanos(rules.value(EXPIRE_KEY));
     }
 
     public static long extendMaxNanos(RulesConfig rules) {
-        return millisToNanos(rules.combatValues().getOrDefault(EXTEND_MAX_KEY, (double) DEFAULT_EXTEND_MAX_MILLIS));
+        return millisToNanos(rules.value(EXTEND_MAX_KEY));
     }
 
     /** The platform's radius, in blocks, for reporting a player near a loose totem. */
     public static int attendRadius(RulesConfig rules) {
-        return (int) Math.min(Integer.MAX_VALUE, Math.round(rules.combatValues().getOrDefault(RADIUS_KEY, (double) DEFAULT_RADIUS)));
+        return rules.intValue(RADIUS_KEY);
     }
 
     /** What one tick does to a registered totem. */
@@ -67,7 +63,7 @@ public final class TotemExpiry {
 
     /**
      * The verdict for {@code totem} at challenge time {@code now}, given whether the platform reported someone near it
-     * on this tick. Pure; whether the round expires totems at all is the caller's ({@link #enabled}).
+     * on this tick. Pure.
      */
     public static Verdict judge(RulesConfig rules, LooseTotem totem, long now, boolean attended) {
         Objects.requireNonNull(rules); Objects.requireNonNull(totem);

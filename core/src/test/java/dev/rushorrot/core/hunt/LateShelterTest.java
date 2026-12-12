@@ -35,7 +35,7 @@ class LateShelterTest {
         assertFalse(LateShelter.sheltered(hardcore, null));
     }
 
-    @Test void theDurationIsARuleAndOlderRulesWithoutTheKeyKeepTheDefault() {
+    @Test void theDurationIsARule() {
         var values = new TreeMap<>(hardcore.combatValues());
         values.put(LateShelter.KEY, 90_000.0);
         var custom = new RulesConfig(hardcore.minecraftVersion(), hardcore.difficulty(),
@@ -46,10 +46,7 @@ class LateShelterTest {
         var brief = new RulesConfig(hardcore.minecraftVersion(), hardcore.difficulty(),
                 hardcore.generationRule(), values, hardcore.startCountdownMillis(), hardcore.successCelebrationMillis(), hardcore.failureDisplayMillis());
         assertEquals("45 秒", LateShelter.duration(brief));
-        values.remove(LateShelter.KEY);
-        var older = new RulesConfig(hardcore.minecraftVersion(), hardcore.difficulty(),
-                hardcore.generationRule(), values, hardcore.startCountdownMillis(), hardcore.successCelebrationMillis(), hardcore.failureDisplayMillis());
-        assertEquals(5 * MINUTE, LateShelter.durationNanos(older));
+        assertEquals(5 * MINUTE, LateShelter.durationNanos(hardcore));
     }
 
     @Test void clockRoundsUpToTheNextSecond() {

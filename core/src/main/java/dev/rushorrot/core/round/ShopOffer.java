@@ -4,8 +4,8 @@ import java.util.EnumSet;
 import java.util.Set;
 
 /**
- * Witch merchant offers. Prices and limits come from the round's immutable rules; a round that
- * predates an offer simply does not stock it. Declaration order is the witch's sortie shelf order, and the camp
+ * Witch merchant offers. Prices and limits come from the round's immutable rules, which price every offer.
+ * Declaration order is the witch's sortie shelf order, and the camp
  * backpack's: the native trading screen shows seven offers before it scrolls. The revival shelf runs by base price
  * instead, declaration order breaking ties ({@link MonsterCoins#revivalShelf}). Stored rounds name offers by id, never by ordinal.
  */
@@ -90,6 +90,13 @@ public enum ShopOffer {
         return key() || this == INSTANT_HEALTH || this == BREAD || this == COAL || this == ARROWS || this == LONGER_BLESSING;
     }
     /**
+     * The doubling ladder stops at the rules' {@link #capKey cap}: the soulcatcher's tiers and the bow upgrades, whose
+     * plain doubling would pass a trade's ceiling. Every other doubling offer climbs to its limit.
+     */
+    public boolean capped() {
+        return this == SOULCATCHER_TIER || this == ARMS_ASSAULT || this == ARMS_STEADY || this == ARMS_HEAVY;
+    }
+    /**
      * The offers whose purchases climb one price ladder together, this one included and in declaration order: the next
      * purchase of any of them is priced by how many of all of them were bought ({@link MonsterWallet#ladderBought}).
      * Only the skeleton's three bow upgrades share one; every other offer climbs its own. The rules give each member of
@@ -125,7 +132,7 @@ public enum ShopOffer {
     }
     public String priceKey() { return "coin.price." + id; }
     public String limitKey() { return "coin.limit." + id; }
-    /** Optional: the doubling ladder stops climbing at this price; rounds without it double all the way. */
+    /** Only for a {@linkplain #capped capped} offer: the doubling ladder stops climbing at this price. */
     public String capKey() { return "coin.cap." + id; }
 
     public static ShopOffer fromId(String id) {

@@ -75,13 +75,7 @@ class TotemReturnSessionTest {
         var player = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
                 MonsterRole.ZOMBIE, MonsterDimension.OVERWORLD, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
         var players = new LinkedHashMap<UUID, Participant>(Map.of(hunter, monster, human, player));
-        var base = RulesConfig.decode(RulesConfig.defaults().encode()
-                .replaceAll("(?m)^combat\\.coin\\.creeperUnlock=.*\n", ""));
-        var values = new HashMap<>(base.combatValues());
-        values.put(TotemExpiry.EXPIRE_KEY, 1_000.0);
-        var rules = new RulesConfig(base.minecraftVersion(), base.difficulty(),
-                base.generationRule(), values, base.startCountdownMillis(), base.successCelebrationMillis(), base.failureDisplayMillis());
-        assertTrue(TotemExpiry.enabled(rules), "A coin round");
+        var rules = RulesConfig.defaults().with(TotemExpiry.EXPIRE_KEY, 1_000.0);
         var totems = new LinkedHashMap<UUID, LooseTotem>();
         for (var token : List.of(kept, lost))
             totems.put(token, new LooseTotem(hunter, 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), 0, PLACE));

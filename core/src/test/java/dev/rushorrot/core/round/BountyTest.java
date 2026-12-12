@@ -105,16 +105,6 @@ class BountyTest {
         assertThrows(IllegalArgumentException.class, () -> Bounty.starText(0));
     }
 
-    @Test void roundsWithoutBountyKeysKeepThePlainRate() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.startsWith("bounty."));
-        var legacy = new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        assertFalse(Bounty.enabled(legacy));
-        assertEquals(1000, Bounty.permille(legacy, 5));
-        assertTrue(Bounty.standings(legacy, players(human(strong, true, milestones(1, "minecraft:story/enter_the_end")))).isEmpty());
-    }
-
     @Test void bountyConfigurationMustBeCompleteAndOrdered() {
         var values = new TreeMap<>(RULES.combatValues());
         values.put("bounty.star3Threat", 8.0);
@@ -124,35 +114,6 @@ class BountyTest {
         partial.remove("bounty.star4Threat");
         assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), partial,
                 RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()));
-    }
-
-    @Test void roundsSavedWithRelativeBountiesStillDecodeAndReadTheDefaultThresholds() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.endsWith("Threat"));
-        values.put("bounty.floor", 10.0); values.put("bounty.huntedPoints", 1.0); values.put("bounty.killPoints", 3.0);
-        values.put("bounty.star2Ratio", 0.2); values.put("bounty.star3Ratio", 0.45); values.put("bounty.star4Ratio", 0.7);
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 3.0);
-        var saved = new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        assertTrue(Bounty.enabled(saved));
-        assertEquals(5, Bounty.stars(saved, 43));
-        var migrated = saved.withEconomyDefaults();
-        assertTrue(migrated.combatValues().keySet().stream().noneMatch(key -> key.endsWith("Ratio") || key.equals("bounty.floor")
-                || key.equals("bounty.huntedPoints")));
-        assertEquals(2.0, migrated.combatValues().get("bounty.killPoints"), "The old default of 3 moves to 2");
-        assertEquals(43.0, migrated.combatValues().get("bounty.star5Threat"));
-    }
-
-    @Test void pendingRulesDropRetiredCoinBountyKeys() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.startsWith("bounty."));
-        values.put("coin.bounty.netherBonus", 0.5);
-        values.put("coin.survival.tier1Minutes", 10.0);
-        var stored = new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
-                RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-        var upgraded = stored.withEconomyDefaults();
-        assertTrue(upgraded.combatValues().keySet().stream().noneMatch(key -> key.startsWith("coin.bounty.") || key.startsWith("coin.survival.")));
-        assertTrue(Bounty.enabled(upgraded));
     }
 
     @Test void huntingFromTheCampScoresNothing() {

@@ -212,8 +212,7 @@ public final class HuntBossBars {
             var targetPlayer = server.getPlayerList().getPlayer(sortie.target());
             var state = HuntBars.targetState(target, sortie.targetLife(), targetPlayer != null && targetPlayer.level() == monster.level());
             if (!view.view.visible(state, now)) { view.bar.setVisible(false); return; }
-            int stars = dev.rushorrot.core.round.Bounty.enabled(round.rules())
-                    ? dev.rushorrot.core.round.Bounty.standing(round.rules(), round.participants(), sortie.target()).stars() : 0;
+            int stars = dev.rushorrot.core.round.Bounty.standing(round.rules(), round.participants(), sortie.target()).stars();
             view.bar.setName(Component.literal(HuntBars.targetTitle(state, target.name(), stars)));
             view.bar.setColor(state == HuntBars.TargetState.OFFLINE ? BossEvent.BossBarColor.WHITE : BossEvent.BossBarColor.RED);
             if (state == HuntBars.TargetState.KILLED) view.bar.setProgress(0);

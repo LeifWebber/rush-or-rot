@@ -2,18 +2,13 @@ package dev.rushorrot.core.config;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 class RulesConfigTest {
-    @TempDir Path directory;
-
     @Test void defaultsFollowCurrentNativeRoleDecisionAndPhaseDurations() {
         RulesConfig rules = RulesConfig.defaults();
         assertEquals(Difficulty.HARD, rules.difficulty());
@@ -22,50 +17,66 @@ class RulesConfigTest {
         assertEquals(15_000, rules.startCountdownMillis());
         assertEquals(90_000, rules.successCelebrationMillis());
         assertEquals(15_000, rules.failureDisplayMillis());
-        assertEquals(20, rules.combatValues().get("zombie.maxHealth"));
-        assertEquals(20, rules.combatValues().get("skeleton.maxHealth"));
-        assertEquals(30, rules.combatValues().get("creeper.fuseTicks"));
-        assertNull(rules.combatValues().get("skeleton.burstCooldownMillis"), "The quiver rests by its sortie's tier");
-        assertNull(rules.combatValues().get("skeleton.burstCount"), "The triple volley is retired");
-        assertNull(rules.combatValues().get("skeleton.burstIntervalMillis"), "The triple volley is retired");
+        assertEquals(20, rules.value("zombie.maxHealth"));
+        assertEquals(20, rules.value("skeleton.maxHealth"));
+        assertEquals(30, rules.intValue("creeper.fuseTicks"));
+        assertEquals(180_000, rules.longValue("round.reconnectMillis"));
+        assertFalse(rules.combatValues().containsKey("skeleton.burstCooldownMillis"), "The quiver rests by its sortie's tier");
+        assertFalse(rules.combatValues().containsKey("defaults.revision"), "Rules carry no migration revision");
     }
 
-    @Test void retiredVolleyRuleKeysStillDecodeAndRoundTripButPendingRulesDropThem() {
-        var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
-        values.put("skeleton.burstCount", 3.0);
-        values.put("skeleton.burstIntervalMillis", 600.0);
-        var saved = withCombat(values);
-        // The triple volley's keys are retired: still read from a saved round, dropped from pending rules.
-        assertEquals(3, saved.combatValues().get("skeleton.burstCount"));
-        assertEquals(600, saved.combatValues().get("skeleton.burstIntervalMillis"));
-        var pending = saved.forNewRound();
-        assertNull(pending.combatValues().get("skeleton.burstCount"));
-        assertNull(pending.combatValues().get("skeleton.burstIntervalMillis"));
-        assertEquals(saved, RulesConfig.decode(saved.encode()));
-        assertEquals(saved.fingerprint(), RulesConfig.decode(saved.encode()).fingerprint());
+    @Test void valueRefusesAKeyTheRulesDoNotHave() {
+        var rules = RulesConfig.defaults();
+        var missing = assertThrows(IllegalArgumentException.class, () -> rules.value("coin.starter"));
+        assertTrue(missing.getMessage().contains("coin.starter"), missing.getMessage());
     }
 
-    @Test void roundsRetainIndependentImmutableSnapshotsWhenPendingConfigChanges() {
-        RulesConfig original = RulesConfig.defaults();
-        var pending = new RulesConfigFile(original);
-        RulesConfig active = pending.snapshotForNextRound();
+    @Test void withReplacesExistingValuesOnlyAndKeepsTheKeySet() {
+        var rules = RulesConfig.defaults();
+        var tuned = rules.with("zombie.maxHealth", 30.0);
+        assertEquals(30, tuned.value("zombie.maxHealth"));
+        assertEquals(20, rules.value("zombie.maxHealth"), "The original is untouched");
+        assertEquals(rules.combatValues().keySet(), tuned.combatValues().keySet());
+        var both = rules.with(Map.of("zombie.maxHealth", 30.0, "zombie.armor", 4.0));
+        assertEquals(4, both.value("zombie.armor"));
+        assertThrows(IllegalArgumentException.class, () -> rules.with("zombie.unknown", 1.0));
+        assertThrows(IllegalArgumentException.class, () -> rules.with("zombie.maxHealth", 0.0), "Overrides are validated");
+    }
+
+    @Test void aMissingOrExtraKeyIsRefusedWhenBuiltAndWhenDecoded() {
+        var defaults = RulesConfig.defaults();
+        var missing = new TreeMap<>(defaults.combatValues());
+        missing.remove("zombie.armor");
+        var lacking = assertThrows(IllegalArgumentException.class, () -> withCombat(missing));
+        assertTrue(lacking.getMessage().contains("zombie.armor"), lacking.getMessage());
+        var extra = new TreeMap<>(defaults.combatValues());
+        extra.put("zombie.extra", 1.0);
+        var surplus = assertThrows(IllegalArgumentException.class, () -> withCombat(extra));
+        assertTrue(surplus.getMessage().contains("zombie.extra"), surplus.getMessage());
+
+        String encoded = defaults.encode();
+        assertEquals(defaults, RulesConfig.decode(encoded));
+        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(encoded.replace("combat.zombie.armor=2.0\n", "")));
+        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(encoded + "combat.zombie.extra=1.0\n"));
+        assertThrows(IllegalArgumentException.class, () -> RulesConfig.decode(encoded + "combat.defaults.revision=20.0\n"));
+    }
+
+    @Test void roundsRetainIndependentImmutableSnapshots() {
+        RulesConfig active = RulesConfig.defaults();
         String originalFingerprint = active.fingerprint();
-        pending.setPending(original.withDifficulty(Difficulty.NORMAL));
+        RulesConfig next = active.withDifficulty(Difficulty.NORMAL);
         assertEquals(Difficulty.HARD, active.difficulty());
         assertEquals(originalFingerprint, active.fingerprint());
-        assertEquals(Difficulty.NORMAL, pending.snapshotForNextRound().difficulty());
-        assertNotEquals(active.fingerprint(), pending.snapshotForNextRound().fingerprint());
+        assertEquals(Difficulty.NORMAL, next.difficulty());
+        assertNotEquals(active.fingerprint(), next.fingerprint());
         assertThrows(UnsupportedOperationException.class, () -> active.combatValues().put("zombie.maxHealth", 1.0));
     }
 
     @Test void callerMapAndInsertionOrderCannotChangeSnapshotOrFingerprint() {
-        var numbers = new LinkedHashMap<String, Double>();
-        numbers.put("zombie.maxHealth", 20.0);
-        numbers.put("zombie.armor", 2.0);
+        var numbers = new LinkedHashMap<String, Double>(RulesConfig.defaults().combatValues());
         RulesConfig first = withCombat(numbers);
         var reverse = new LinkedHashMap<String, Double>();
-        reverse.put("zombie.armor", 2.0);
-        reverse.put("zombie.maxHealth", 20.0);
+        new java.util.ArrayList<>(numbers.keySet()).reversed().forEach(key -> reverse.put(key, numbers.get(key)));
         RulesConfig second = withCombat(reverse);
         numbers.put("zombie.maxHealth", 99.0);
         assertEquals(20.0, first.combatValues().get("zombie.maxHealth"));
@@ -95,13 +106,10 @@ class RulesConfigTest {
 
     @Test void everyLeaderboardRelevantFieldChangesFingerprint() {
         RulesConfig defaults = RulesConfig.defaults();
-        var combat = new HashMap<>(defaults.combatValues());
-        combat.put("zombie.maxHealth", 21.0);
         RulesConfig[] alternatives = {
-                rules("26.2", "normal", defaults.combatValues(), 30_000, 600_000, 30_000),
                 defaults.withDifficulty(Difficulty.NORMAL),
                 rules("26.3", "custom", defaults.combatValues(), 30_000, 600_000, 30_000),
-                withCombat(combat),
+                defaults.with("zombie.maxHealth", 21.0),
                 rules("26.3", "normal", defaults.combatValues(), 31_000, 600_000, 30_000),
                 rules("26.3", "normal", defaults.combatValues(), 30_000, 601_000, 30_000),
                 rules("26.3", "normal", defaults.combatValues(), 30_000, 600_000, 31_000)
@@ -110,143 +118,59 @@ class RulesConfigTest {
     }
 
     @Test void unsupportedVersionCannotSilentlyUseCurrentRules() {
-        for (String version : new String[] {"", " ", "1.21.1", "26.1", "26.3.1", " 26.3"}) {
-            assertThrows(IllegalArgumentException.class, () -> rules(version, "normal", Map.of("health", 20.0), 30_000, 600_000, 30_000));
+        var combat = RulesConfig.defaults().combatValues();
+        for (String version : new String[] {"", " ", "1.21.1", "26.1", "26.1.2", "26.2", "26.3.1", " 26.3"}) {
+            assertThrows(IllegalArgumentException.class, () -> rules(version, "normal", combat, 30_000, 600_000, 30_000));
         }
-        for (String version : new String[] {"26.1.2", "26.2", "26.3"}) {
-            assertDoesNotThrow(() -> rules(version, "normal", Map.of("health", 20.0), 30_000, 600_000, 30_000));
-        }
+        assertDoesNotThrow(() -> rules("26.3", "normal", combat, 30_000, 600_000, 30_000));
     }
 
     @Test void invalidCombatAndTimersAreRejectedBeforeApplication() {
+        var defaults = RulesConfig.defaults();
         for (double invalid : new double[] {Double.NaN, Double.POSITIVE_INFINITY, -1}) {
-            assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("zombie.maxHealth", invalid)));
+            assertThrows(IllegalArgumentException.class, () -> defaults.with("zombie.maxHealth", invalid));
         }
-        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("zombie.maxHealth", 0.0)));
-        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("health", 0.0)));
-        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("creeper.fuseTicks", 1.5)));
-        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("monster.deployCooldownMillis", 0.0)));
-        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of("bad\nkey", 20.0)));
+        assertThrows(IllegalArgumentException.class, () -> defaults.with("zombie.maxHealth", 0.0));
+        assertThrows(IllegalArgumentException.class, () -> defaults.with("creeper.fuseTicks", 1.5));
+        assertThrows(IllegalArgumentException.class, () -> defaults.with("monster.deployCooldownMillis", 0.0));
+        var nullValue = new HashMap<>(defaults.combatValues());
+        nullValue.put("zombie.maxHealth", null);
+        assertThrows(IllegalArgumentException.class, () -> withCombat(nullValue));
         assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of()));
+        var combat = defaults.combatValues();
         for (long invalid : new long[] {-1, 0, Long.MAX_VALUE}) {
-            assertThrows(IllegalArgumentException.class, () -> rules("26.3", "normal", Map.of("health", 20.0), invalid, 600_000, 30_000));
-            assertThrows(IllegalArgumentException.class, () -> rules("26.3", "normal", Map.of("health", 20.0), 30_000, invalid, 30_000));
-            assertThrows(IllegalArgumentException.class, () -> rules("26.3", "normal", Map.of("health", 20.0), 30_000, 600_000, invalid));
+            assertThrows(IllegalArgumentException.class, () -> rules("26.3", "normal", combat, invalid, 600_000, 30_000));
+            assertThrows(IllegalArgumentException.class, () -> rules("26.3", "normal", combat, 30_000, invalid, 30_000));
+            assertThrows(IllegalArgumentException.class, () -> rules("26.3", "normal", combat, 30_000, 600_000, invalid));
         }
-        assertThrows(IllegalArgumentException.class, () -> rules("26.3", " ", Map.of("health", 20.0), 30_000, 600_000, 30_000));
-        assertThrows(IllegalArgumentException.class, () -> rules("26.3", "bad\uD800", Map.of("health", 20.0), 30_000, 600_000, 30_000));
+        assertThrows(IllegalArgumentException.class, () -> rules("26.3", " ", combat, 30_000, 600_000, 30_000));
+        assertThrows(IllegalArgumentException.class, () -> rules("26.3", "bad\uD800", combat, 30_000, 600_000, 30_000));
     }
 
-    @Test void looseTotemExpiryDefaultsArriveWithTheEconomyAndStayWithinTheBounds() {
+    @Test void looseTotemExpiryDefaultsStayWithinTheBounds() {
         var rules = RulesConfig.defaults();
-        assertEquals(900_000, rules.combatValues().get(dev.rushorrot.core.round.TotemExpiry.EXPIRE_KEY));
-        assertEquals(128, rules.combatValues().get(dev.rushorrot.core.round.TotemExpiry.RADIUS_KEY));
-        assertEquals(300_000, rules.combatValues().get(dev.rushorrot.core.round.TotemExpiry.EXTEND_MAX_KEY));
+        assertEquals(900_000, rules.value(dev.rushorrot.core.round.TotemExpiry.EXPIRE_KEY));
+        assertEquals(128, rules.value(dev.rushorrot.core.round.TotemExpiry.RADIUS_KEY));
+        assertEquals(300_000, rules.value(dev.rushorrot.core.round.TotemExpiry.EXTEND_MAX_KEY));
         assertEquals(900_000_000_000L, dev.rushorrot.core.round.TotemExpiry.expireNanos(rules));
         assertEquals(128, dev.rushorrot.core.round.TotemExpiry.attendRadius(rules));
         assertEquals(300_000_000_000L, dev.rushorrot.core.round.TotemExpiry.extendMaxNanos(rules));
-        assertTrue(rules.combatValues().size() <= 256, "Every default still fits the rules' bound: " + rules.combatValues().size());
-        assertSame(rules, rules.withEconomyDefaults(), "Current rules already carry them");
-        // Pending rules stored before the keys gain them once, keeping an operator's value.
-        var values = new java.util.TreeMap<>(rules.combatValues());
-        values.remove(dev.rushorrot.core.round.TotemExpiry.EXPIRE_KEY);
-        values.remove(dev.rushorrot.core.round.TotemExpiry.RADIUS_KEY);
-        values.put(dev.rushorrot.core.round.TotemExpiry.EXTEND_MAX_KEY, 60_000.0);
-        var stored = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
-        var upgraded = stored.withEconomyDefaults();
-        assertEquals(900_000, upgraded.combatValues().get(dev.rushorrot.core.round.TotemExpiry.EXPIRE_KEY));
-        assertEquals(128, upgraded.combatValues().get(dev.rushorrot.core.round.TotemExpiry.RADIUS_KEY));
-        assertEquals(60_000, upgraded.combatValues().get(dev.rushorrot.core.round.TotemExpiry.EXTEND_MAX_KEY));
-        // A round stored before the keys reads the defaults.
-        assertEquals(128, dev.rushorrot.core.round.TotemExpiry.attendRadius(stored));
-        assertEquals(900_000_000_000L, dev.rushorrot.core.round.TotemExpiry.expireNanos(stored));
         for (double invalid : new double[] {0, -1, 1.5, 30_000_001}) {
-            assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.rushorrot.core.round.TotemExpiry.RADIUS_KEY, invalid)));
+            assertThrows(IllegalArgumentException.class, () -> rules.with(dev.rushorrot.core.round.TotemExpiry.RADIUS_KEY, invalid));
         }
-        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.rushorrot.core.round.TotemExpiry.EXPIRE_KEY, 0.0)));
-        assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.rushorrot.core.round.TotemExpiry.EXTEND_MAX_KEY, 1.5)));
+        assertThrows(IllegalArgumentException.class, () -> rules.with(dev.rushorrot.core.round.TotemExpiry.EXPIRE_KEY, 0.0));
+        assertThrows(IllegalArgumentException.class, () -> rules.with(dev.rushorrot.core.round.TotemExpiry.EXTEND_MAX_KEY, 1.5));
     }
 
-    @Test void endPortalRevealDelayArrivesWithTheDefaultsAndMustBeAPositiveWholeMillisecondCount() {
+    @Test void endPortalRevealDelayMustBeAPositiveWholeMillisecondCount() {
         var rules = RulesConfig.defaults();
-        assertEquals(60_000, rules.combatValues().get(dev.rushorrot.core.round.EndPortalReveal.KEY));
+        assertEquals(60_000, rules.value(dev.rushorrot.core.round.EndPortalReveal.KEY));
         assertEquals(60_000_000_000L, dev.rushorrot.core.round.EndPortalReveal.delayNanos(rules));
-        assertSame(rules, rules.withEconomyDefaults(), "Current rules already carry it");
-        // Pending rules stored before the key gain it once; a round stored before it reads the default.
-        var values = new java.util.TreeMap<>(rules.combatValues());
-        values.remove(dev.rushorrot.core.round.EndPortalReveal.KEY);
-        var stored = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
-        assertEquals(60_000_000_000L, dev.rushorrot.core.round.EndPortalReveal.delayNanos(stored));
-        assertEquals(60_000, stored.withEconomyDefaults().combatValues().get(dev.rushorrot.core.round.EndPortalReveal.KEY));
-        values.put(dev.rushorrot.core.round.EndPortalReveal.KEY, 30_000.0);
-        var tuned = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), rules.failureDisplayMillis());
-        assertEquals(30_000, tuned.withEconomyDefaults().combatValues().get(dev.rushorrot.core.round.EndPortalReveal.KEY),
-                "An operator's value is kept");
+        assertEquals(30_000_000_000L, dev.rushorrot.core.round.EndPortalReveal.delayNanos(
+                rules.with(dev.rushorrot.core.round.EndPortalReveal.KEY, 30_000.0)));
         for (double invalid : new double[] {0, 1.5}) {
-            assertThrows(IllegalArgumentException.class, () -> withCombat(Map.of(dev.rushorrot.core.round.EndPortalReveal.KEY, invalid)));
+            assertThrows(IllegalArgumentException.class, () -> rules.with(dev.rushorrot.core.round.EndPortalReveal.KEY, invalid));
         }
-    }
-
-    @Test void revisionThirteenShortensAStartCountdownStillOnTheOldDefaultToFifteenSeconds() {
-        var rules = RulesConfig.defaults();
-        var values = new java.util.TreeMap<>(rules.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 12.0);
-        var stored = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), values, 30_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
-        var next = stored.forNewRound();
-        assertEquals(15_000, next.startCountdownMillis());
-        assertEquals(rules.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY), next.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
-        assertEquals(15_000, RulesConfig.decode(next.encode()).forNewRound().startCountdownMillis(), "Migrated once, then stored");
-
-        // An operator's own countdown is kept, before and after the revision.
-        var operator = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), values, 45_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
-        assertEquals(45_000, operator.forNewRound().startCountdownMillis());
-        var current = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), rules.combatValues(), 30_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
-        assertEquals(30_000, current.forNewRound().startCountdownMillis(), "Thirty seconds set after the revision is the operator's");
-
-        // Rules stored before revisions were recorded replay this step too.
-        values.remove(RulesConfig.DEFAULTS_REVISION_KEY);
-        var legacy = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), values, 30_000, rules.successCelebrationMillis(), rules.failureDisplayMillis());
-        assertEquals(15_000, legacy.forNewRound().startCountdownMillis());
-    }
-
-    @Test void revisionSixteenShortensAFailureScreenStillOnTheOldDefaultToFifteenSeconds() {
-        var rules = RulesConfig.defaults();
-        var values = new java.util.TreeMap<>(rules.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 15.0);
-        var stored = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), 30_000);
-        var next = stored.forNewRound();
-        assertEquals(15_000, next.failureDisplayMillis());
-        assertEquals(15_000, RulesConfig.decode(next.encode()).forNewRound().failureDisplayMillis(), "Migrated once, then stored");
-
-        // An operator's own duration is kept, before and after the revision.
-        var operator = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), values, rules.startCountdownMillis(), rules.successCelebrationMillis(), 45_000);
-        assertEquals(45_000, operator.forNewRound().failureDisplayMillis());
-        var current = new RulesConfig(rules.minecraftVersion(), rules.difficulty(),
-                rules.generationRule(), rules.combatValues(), rules.startCountdownMillis(), rules.successCelebrationMillis(), 30_000);
-        assertEquals(30_000, current.forNewRound().failureDisplayMillis(), "Thirty seconds set after the revision is the operator's");
-    }
-
-    @Test void fileReloadOnlyAppliesValidatedNextRoundRules() throws IOException {
-        RulesConfig active = RulesConfig.defaults();
-        var pending = new RulesConfigFile(active);
-        Path file = directory.resolve("rules.properties");
-        Files.writeString(file, active.withDifficulty(Difficulty.NORMAL).encode());
-        pending.reload(file);
-        assertEquals(Difficulty.NORMAL, pending.snapshotForNextRound().difficulty());
-        assertEquals(Difficulty.HARD, active.difficulty());
-        String validFingerprint = pending.snapshotForNextRound().fingerprint();
-        Files.writeString(file, active.encode().replace("failureDisplayMillis=15000", "failureDisplayMillis=NaN"));
-        assertThrows(IOException.class, () -> pending.reload(file));
-        assertEquals(validFingerprint, pending.snapshotForNextRound().fingerprint());
     }
 
     private static RulesConfig withCombat(Map<String, Double> combat) {

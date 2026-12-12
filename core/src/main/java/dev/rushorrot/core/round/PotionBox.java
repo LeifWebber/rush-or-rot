@@ -48,33 +48,22 @@ public enum PotionBox {
         }
     }
 
-    /** Rounds saved before the boxes existed carry none of their values; the witch never stocks one then. */
-    public static boolean configured(RulesConfig rules) {
-        for (var box : values()) {
-            for (var key : List.of(box.levelTwoKey(), box.minSecondsKey(), box.maxSecondsKey())) {
-                if (!rules.combatValues().containsKey(key)) return false;
-            }
-        }
-        return rules.combatValues().containsKey(NEGATIVE_PERMILLE) && rules.combatValues().containsKey(NEGATIVE_MIN_SECONDS)
-                && rules.combatValues().containsKey(NEGATIVE_MAX_SECONDS);
-    }
-
     /** Best first: epic, rare, then the common draw or the negative that replaced it. */
     public List<Dose> draw(RulesConfig rules, MonsterRole role, RandomGenerator random) {
         Objects.requireNonNull(role); Objects.requireNonNull(random);
         var doses = new ArrayList<Dose>();
         for (int i = pools.size() - 1; i >= 0; i--) {
             var grade = pools.get(i);
-            if (grade == PotionBrew.Grade.COMMON && random.nextInt(1000) < MonsterCoins.amount(rules, NEGATIVE_PERMILLE)) {
+            if (grade == PotionBrew.Grade.COMMON && random.nextInt(1000) < rules.intValue(NEGATIVE_PERMILLE)) {
                 var brew = pick(PotionBrew.Grade.NEGATIVE, role, random);
                 doses.add(new Dose(brew, PotionBrew.Grade.NEGATIVE, 0, seconds(brew, random,
-                        MonsterCoins.amount(rules, NEGATIVE_MIN_SECONDS), MonsterCoins.amount(rules, NEGATIVE_MAX_SECONDS))));
+                        rules.intValue(NEGATIVE_MIN_SECONDS), rules.intValue(NEGATIVE_MAX_SECONDS))));
                 continue;
             }
             var brew = pick(grade, role, random);
-            int level = brew.leveled() && random.nextInt(1000) < MonsterCoins.amount(rules, levelTwoKey()) ? 1 : 0;
+            int level = brew.leveled() && random.nextInt(1000) < rules.intValue(levelTwoKey()) ? 1 : 0;
             doses.add(new Dose(brew, grade, level, seconds(brew, random,
-                    MonsterCoins.amount(rules, minSecondsKey()), MonsterCoins.amount(rules, maxSecondsKey()))));
+                    rules.intValue(minSecondsKey()), rules.intValue(maxSecondsKey()))));
         }
         return List.copyOf(doses);
     }

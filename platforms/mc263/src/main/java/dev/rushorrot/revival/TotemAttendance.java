@@ -34,7 +34,7 @@ public final class TotemAttendance {
      * projects at the tick, which may already be past the committed snapshot's. Empty where totems never return.
      */
     public static Set<UUID> attended(RoundSnapshot round, Map<UUID, Stand> stands) {
-        if (round.looseTotems().isEmpty() || !TotemExpiry.enabled(round.rules())) return Set.of();
+        if (round.looseTotems().isEmpty()) return Set.of();
         long radius = TotemExpiry.attendRadius(round.rules());
         double reach = (double) radius * radius;
         var near = new HashSet<UUID>();

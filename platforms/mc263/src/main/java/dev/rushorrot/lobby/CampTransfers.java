@@ -132,7 +132,6 @@ public final class CampTransfers {
     }
 
     private void dropCoins(ServerPlayer player, RoundSnapshot r, Participant p, int count, boolean bagged) {
-        if (!MonsterCoins.enabled(r.rules())) { refuse(player, NOT_NOW); return; }
         int n = Math.min(count, p.wallet().coins() - pending(player));
         if (n <= 0) { refresh(player); return; }
         var coins = new Coins(n, bagged);

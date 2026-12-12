@@ -215,7 +215,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
     /** Whether the coins still buy a revival supply the witch stocks this round and has not sold out. */
     public boolean affordsRevivalSupply(RulesConfig rules) {
         for (var offer : ShopOffer.values())
-            if (offer.revival() && MonsterCoins.offered(rules, offer) && !soldOut(rules, offer) && nextPrice(rules, offer) <= coins) return true;
+            if (offer.revival() && !soldOut(rules, offer) && nextPrice(rules, offer) <= coins) return true;
         return false;
     }
 
@@ -285,12 +285,12 @@ public record MonsterWallet(int coins, boolean roleChosen,
      * Pays to charge an unlocked creeper ticket. Bought while a creeper sortie is paused, the charge rides the parked
      * body's resumption, which counts no {@linkplain #onceInvestment once-per-sortie investment}: it is counted now.
      */
-    public MonsterWallet chargeCreeper(RulesConfig rules, int price) {
+    public MonsterWallet chargeCreeper(int price) {
         if (!creeperTicket.unlocked()) throw new IllegalStateException("请先解锁苦力怕。");
         if (creeperTicket.charged()) throw new IllegalStateException("苦力怕已经带电。");
         if (price < 0) throw new IllegalArgumentException("苦力怕带电价格不能为负数。");
         if (coins < price) throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
-        long investment = hasParkedBody() && MonsterWorth.spoilsEnabled(rules)
+        long investment = hasParkedBody()
                 ? Math.addExact(sortieInvestment, Math.multiplyExact(price, 1000L)) : sortieInvestment;
         return withTicket(coins - price, CreeperTicket.CHARGED, investment).spent(price);
     }
@@ -328,7 +328,6 @@ public record MonsterWallet(int coins, boolean roleChosen,
         // Revival supplies serve the human life to come, whichever monster bought them.
         if (!offer.revival() && !roleChosen) throw new IllegalStateException("请先在展位选择本次要化身的怪物。");
         if (!offer.revival() && !offer.sellableTo(role)) throw new IllegalStateException("女巫不向当前角色出售" + offer.title() + "。");
-        if (!MonsterCoins.offered(rules, offer)) throw new IllegalStateException("女巫本轮不出售" + offer.title() + "。");
         if (soldOut(rules, offer)) throw new IllegalStateException(offer.title() + (offer.permanent() ? "已升到顶。" : offer.revival() ? "已经买满。" : "本次出场已售罄。"));
         int price = nextPrice(rules, offer);
         if (price != expectedPrice) throw new IllegalStateException("价格已变化，请重新选择交易。");
@@ -499,7 +498,6 @@ public record MonsterWallet(int coins, boolean roleChosen,
         boolean fresh = !hasParkedBody();
         var deployed = wallet.with(wallet.coins, roleChosen, wallet.bought, kept, carried, keptGear, carriedGear,
                 nextGearSerial, fresh ? Map.of() : sortieDamage).withGather(fresh ? Map.of() : sortieGather);
-        if (!MonsterWorth.spoilsEnabled(rules)) return deployed.withInvestment(0);
         long investment = Math.addExact(fresh ? 0 : sortieInvestment, deployed.frozenInvestment(rules));
         if (fresh) investment = Math.addExact(investment, deployed.onceInvestment(rules, role));
         return deployed.withInvestment(investment);
@@ -527,15 +525,15 @@ public record MonsterWallet(int coins, boolean roleChosen,
      */
     private long onceInvestment(RulesConfig rules, MonsterRole role) {
         long milli = 0;
-        if (role == MonsterRole.CREEPER && creeperTicket.unlocked() && MonsterCoins.creeperPaid(rules)) {
+        if (role == MonsterRole.CREEPER && creeperTicket.unlocked()) {
             milli = Math.multiplyExact(MonsterCoins.creeperUnlockPrice(rules), 1000L);
             // A charge from lightning counts at the booth's price too, on purpose: worth reflects the threat a charged
             // creeper is, not what its owner happened to pay for the charge.
-            if (creeperTicket.charged() && MonsterCoins.creeperChargeable(rules)) {
+            if (creeperTicket.charged()) {
                 milli = Math.addExact(milli, Math.multiplyExact(MonsterCoins.creeperChargePrice(rules), 1000L));
             }
         }
-        int permille = MonsterWorth.amount(rules, MonsterWorth.PERMANENT_PERMILLE);
+        int permille = rules.intValue(MonsterWorth.PERMANENT_PERMILLE);
         for (var offer : ShopOffer.values()) {
             // A shared ladder is counted once, by its first member: N purchases on it cost its first N steps.
             if (!offer.permanent() || !offer.sellableTo(role) || offer != offer.ladder().getFirst()) continue;
@@ -554,7 +552,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
     public MonsterWallet cancelDeploy(RulesConfig rules) {
         // What the resumption froze is recomputed from the current rules, never recorded: it must not take back more
         // than the recorded investment, so clamp to 0.
-        long investment = !hasParkedBody() || !MonsterWorth.spoilsEnabled(rules) ? 0
+        long investment = !hasParkedBody() ? 0
                 : Math.max(0, sortieInvestment - frozenInvestment(rules));
         var restored = new EnumMap<ShopOffer, Integer>(ShopOffer.class); restored.putAll(order);
         active.forEach((offer, count) -> restored.merge(offer, count, Integer::sum));

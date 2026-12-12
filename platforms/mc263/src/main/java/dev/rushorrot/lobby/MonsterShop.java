@@ -97,7 +97,7 @@ public final class MonsterShop {
      */
     private static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role, int owned,
                                    dev.rushorrot.core.round.MonsterWallet wallet) {
-        int arrows = MonsterCoins.amount(rules, MonsterCoins.ARROWS_PER_BUNDLE);
+        int arrows = rules.intValue(MonsterCoins.ARROWS_PER_BUNDLE);
         var stack = offer.potion() ? dev.rushorrot.monster.MonsterPotions.bottle(offer, rules, role) : switch (offer) {
             case ADULT_EGG, BABY_EGG -> campEgg();
             case MONSTER_BOX -> {
@@ -213,9 +213,9 @@ public final class MonsterShop {
         return switch (skill) { case QUIVER -> "备箭"; case GATHER -> "采集"; case BREATH -> "屏息"; };
     }
 
-    /** The rules' full draw of a skeleton's bow; 20 ticks, a native bow's, where the round predates it. */
+    /** The rules' full draw of a skeleton's bow. */
     private static int ruleDrawTicks(dev.rushorrot.core.config.RulesConfig rules) {
-        return (int) Math.round(rules.combatValues().getOrDefault("skeleton.bowChargeTicks", 20.0));
+        return rules.intValue("skeleton.bowChargeTicks");
     }
 
     private static String percent(double share) { return Math.round(share * 100) + "%"; }
@@ -322,9 +322,9 @@ public final class MonsterShop {
         return false;
     }
 
-    /** Whether the witch deals with {@code player} at all: a camp monster of a coin round ({@link #trading}, silently). */
+    /** Whether the witch deals with {@code player} at all: a camp monster ({@link #trading}, silently). */
     private static boolean mayTrade(ServerPlayer player, CampAccess access, dev.rushorrot.core.round.RoundSnapshot r, Participant p) {
-        return p != null && MonsterCoins.enabled(r.rules()) && access.eligible(player);
+        return p != null && access.eligible(player);
     }
 
     /** One durable trade request on behalf of the screen's buyer. */
@@ -401,7 +401,7 @@ public final class MonsterShop {
             totem = null;
             xp = revival ? 0 : buyer.totemSpending();
             var stocked = revival ? MonsterCoins.revivalShelf(rules) : java.util.Arrays.stream(ShopOffer.values())
-                    .filter(offer -> !offer.revival() && offer.sellableTo(role) && MonsterCoins.offered(rules, offer)).toList();
+                    .filter(offer -> !offer.revival() && offer.sellableTo(role)).toList();
             for (var offer : stocked) {
                 int bought = buyer.wallet().bought(offer), limit = MonsterCoins.limit(rules, offer);
                 int base = MonsterCoins.price(rules, offer, 0);

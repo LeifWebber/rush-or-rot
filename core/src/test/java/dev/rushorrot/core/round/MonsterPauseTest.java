@@ -55,14 +55,11 @@ class MonsterPauseTest {
     }
 
     @Test void choosingAnotherRoleAbandonsThePause() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.remove(MonsterCoins.CREEPER_UNLOCK);
-        var legacyRules = rules(values);
-        var engine = engine(legacyRules, MonsterWallet.EMPTY.chooseRole(legacyRules, MonsterRole.ZOMBIE));
+        var engine = engine(RULES, MonsterWallet.EMPTY.chooseRole(RULES, MonsterRole.ZOMBIE));
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, BODY));
         accept(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, monster, 1, 3, MonsterRole.ZOMBIE));
         assertTrue(engine.view().participants().get(monster).wallet().hasParkedBody(), "The same role keeps its pause");
-        accept(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, monster, 1, 3, MonsterRole.CREEPER));
+        accept(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, monster, 1, 3, MonsterRole.SKELETON));
         assertFalse(engine.view().participants().get(monster).wallet().hasParkedBody());
     }
 
@@ -90,23 +87,15 @@ class MonsterPauseTest {
         assertEquals(4_000_000_000L, returned.monsterCooldownNanos());
         assertEquals(12_000_000_000L, RoundEngine.deployCooldownNanos(rules));
 
-        values.remove("monster.returnCooldownMillis");
-        assertEquals(12_000_000_000L, RoundEngine.returnCooldownNanos(rules(values)), "Older rounds keep one cooldown");
         assertEquals(10_000L, RoundEngine.retrackCooldownMillis(RULES), "New rounds rest the compass ten seconds");
         values.put("monster.retrackCooldownMillis", 7_000.0);
         assertEquals(7_000L, RoundEngine.retrackCooldownMillis(rules(values)));
-        values.remove("monster.retrackCooldownMillis");
-        assertEquals(10_000L, RoundEngine.retrackCooldownMillis(rules(values)), "Older rounds keep the default rest");
         assertEquals(7_500L, RoundEngine.digMillis(RULES), "New rounds cap natural ground at bare-handed stone");
         values.put("monster.digMillis", 3_000.0);
         assertEquals(3_000L, RoundEngine.digMillis(rules(values)));
-        values.remove("monster.digMillis");
-        assertEquals(7_500L, RoundEngine.digMillis(rules(values)), "Older rounds keep the default cap");
         assertEquals(30_000L, RoundEngine.digMaxMillis(RULES), "New rounds stop at thirty seconds of bare-handed work");
         values.put("monster.digMaxMillis", 12_000.0);
         assertEquals(12_000L, RoundEngine.digMaxMillis(rules(values)));
-        values.remove("monster.digMaxMillis");
-        assertEquals(30_000L, RoundEngine.digMaxMillis(rules(values)), "Older rounds keep the default limit");
         assertThrows(IllegalArgumentException.class, () -> {
             var invalid = new TreeMap<>(RULES.combatValues());
             invalid.put("monster.deployCooldownMillis", 0.0);

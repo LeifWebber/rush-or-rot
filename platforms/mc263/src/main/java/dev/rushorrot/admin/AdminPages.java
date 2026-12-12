@@ -5,7 +5,6 @@ import dev.rushorrot.core.book.SafeBookText;
 import dev.rushorrot.core.hunt.LateShelter;
 import dev.rushorrot.core.record.AdminAudit;
 import dev.rushorrot.core.round.Bounty;
-import dev.rushorrot.core.round.MonsterCoins;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.RoundPhase;
@@ -318,12 +317,11 @@ public final class AdminPages {
         UUID id = p.id();
         var live = view.participants().getOrDefault(id, p);
         boolean racing = round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE;
-        boolean coins = MonsterCoins.enabled(round.rules());
         var lines = new ArrayList<String>();
         lines.add(p.name() + " · " + role(p) + (online ? "" : " · 离线") + (p.lifeSequence() > 0 ? " · 第 " + p.lifeSequence() + " 条命" : ""));
         lines.add("复生图腾 " + live.revivalCharges() + " 个");
         if (p.role().isMonster()) {
-            if (coins) lines.add("怪物币 " + live.wallet().coins() + " 枚");
+            lines.add("怪物币 " + live.wallet().coins() + " 枚");
             lines.add("出击冷却 " + Notices.secondsCeil(live.monsterCooldownNanos()) + " 秒 · 击败锁定 " + live.huntLocks().size() + " 个");
         }
         var bounty = bounty(view, id);
@@ -342,7 +340,7 @@ public final class AdminPages {
                 buttons.add(button("清空图腾", "do/totem-clear" + at));
             }
         }
-        if (racing && coins && p.role().isMonster()) {
+        if (racing && p.role().isMonster()) {
             buttons.add(button("发怪物币", "do/coins-give" + at));
             if (live.wallet().coins() > 0) {
                 buttons.add(button("扣怪物币", "do/coins-take" + at));

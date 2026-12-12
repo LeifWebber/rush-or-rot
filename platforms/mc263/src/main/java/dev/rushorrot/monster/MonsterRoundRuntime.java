@@ -31,12 +31,12 @@ public final class MonsterRoundRuntime {
         return b == null ? Optional.empty() : b.session.snapshot()
                 .filter(r -> r.participants().containsKey(player.getUUID())).map(RoundSnapshot::rules);
     }
-    /** The committed kit of this deployment; empty outside a formal sortie or a coin round. */
+    /** The committed kit of this deployment; empty outside a formal sortie. */
     public static dev.rushorrot.core.round.MonsterWallet sortieKit(ServerPlayer player) {
         var b = BINDINGS.get(player.level().getServer());
         var r = b == null ? null : b.session.snapshot().orElse(null);
         var p = r == null ? null : r.participants().get(player.getUUID());
-        return p == null || p.role() != ParticipantRole.MONSTER_DEPLOYED || !dev.rushorrot.core.round.MonsterCoins.enabled(r.rules())
+        return p == null || p.role() != ParticipantRole.MONSTER_DEPLOYED
                 ? dev.rushorrot.core.round.MonsterWallet.EMPTY : p.wallet();
     }
     /**
@@ -46,7 +46,7 @@ public final class MonsterRoundRuntime {
     public static int sortieTier(ServerPlayer player) { return dev.rushorrot.core.round.HuntPressure.tier(committedTier(player)); }
 
     /**
-     * The committed tier as the round stores it: 0 for an outing with no personal hunt, as in rounds saved before tiers.
+     * The committed tier as the round stores it: 0 for an outing with no personal hunt.
      * Skill cooldowns read this one, exactly as the engine's reservation does.
      */
     public static int committedTier(ServerPlayer player) {

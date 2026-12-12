@@ -41,7 +41,6 @@ class BowArmsWalletTest {
         for (var arm : BowArm.values()) {
             assertEquals(Set.of(SKELETON), arm.offer().roles());
             assertTrue(arm.offer().permanent());
-            assertTrue(MonsterCoins.offered(RULES, arm.offer()));
             assertEquals(4, MonsterCoins.limit(RULES, arm.offer()));
         }
         var zombie = MonsterWallet.EMPTY.credit(100).chooseRole(RULES, MonsterRole.ZOMBIE);
@@ -207,14 +206,11 @@ class BowArmsWalletTest {
         cap.put("coin.cap.armsHeavy", 32.0);
         assertThrows(IllegalArgumentException.class, () -> rules(cap));
         var uncapped = new TreeMap<>(RULES.combatValues());
-        uncapped.remove("coin.cap.armsAssault");
-        assertThrows(IllegalArgumentException.class, () -> rules(uncapped));
+        uncapped.put("coin.cap.armsAssault", 128.0);
+        assertThrows(IllegalArgumentException.class, () -> rules(uncapped), "a ladder shares one cap");
         var partial = new TreeMap<>(RULES.combatValues());
         partial.remove("coin.price.armsHeavy"); partial.remove("coin.limit.armsHeavy"); partial.remove("coin.cap.armsHeavy");
         assertThrows(IllegalArgumentException.class, () -> rules(partial), "a ladder is stocked whole or not at all");
-        var none = new TreeMap<>(RULES.combatValues());
-        for (var arm : BowArm.values()) { none.remove(arm.offer().priceKey()); none.remove(arm.offer().limitKey()); none.remove(arm.offer().capKey()); }
-        assertFalse(MonsterCoins.offered(rules(none), ShopOffer.ARMS_ASSAULT), "a round without them does not stock them");
         var allCheaper = new TreeMap<>(RULES.combatValues());
         for (var arm : BowArm.values()) allCheaper.put(arm.offer().priceKey(), 8.0);
         assertDoesNotThrow(() -> rules(allCheaper));
@@ -222,18 +218,10 @@ class BowArmsWalletTest {
 
     @Test void aSharedLadderMustFitTheTradeOverAllItsPurchases() {
         var uncapped = new TreeMap<>(RULES.combatValues());
-        for (var arm : BowArm.values()) uncapped.remove(arm.offer().capKey());
+        for (var arm : BowArm.values()) uncapped.put(arm.offer().capKey(), 1000.0);
         assertThrows(IllegalArgumentException.class, () -> rules(uncapped), "12 doublings of 16 pass the 128-coin ceiling");
         var limits = new TreeMap<>(RULES.combatValues());
         limits.put("coin.limit.armsAssault", 5.0);
         assertThrows(IllegalArgumentException.class, () -> rules(limits), "a fifth level would be paid for and change nothing");
-    }
-
-    @Test void storedPendingRulesGainTheNewKeys() {
-        var stored = new TreeMap<>(RULES.combatValues());
-        for (var arm : BowArm.values()) { stored.remove(arm.offer().priceKey()); stored.remove(arm.offer().limitKey()); stored.remove(arm.offer().capKey()); }
-        stored.remove(MonsterCoins.GATHER_CAP);
-        var migrated = rules(stored).withEconomyDefaults();
-        assertEquals(RULES.combatValues(), migrated.combatValues());
     }
 }

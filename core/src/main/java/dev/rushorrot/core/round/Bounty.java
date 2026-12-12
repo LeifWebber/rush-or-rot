@@ -27,9 +27,6 @@ public final class Bounty {
     public static final int MAX_STARS = 5;
     /** The top bounty needs at least this many stars: a leader of humans still in the stone age is no prize. */
     public static final int LEADER_MIN_STARS = 3;
-    /** Thresholds for rounds saved before absolute stars: they read with the current defaults. */
-    private static final Map<String, Integer> DEFAULT_THRESHOLDS = Map.of(STAR2_THREAT, 8, STAR3_THREAT, 17,
-            STAR4_THREAT, 30, STAR5_THREAT, 43);
 
     /**
      * Native advancements that mark real speedrun progress, weighted by how far along the run they put a
@@ -61,16 +58,11 @@ public final class Bounty {
 
     private Bounty() {}
 
-    /** Rounds saved before relative bounties keep paying every hit at the plain rate. */
-    public static boolean enabled(RulesConfig rules) {
-        return MonsterCoins.enabled(rules) && rules.combatValues().containsKey(STAR5_MULTIPLIER);
-    }
-
     /** The current life's threat; zero for anyone who is not an active human. */
     public static int threat(RulesConfig rules, Participant player) {
-        if (!enabled(rules) || player.role() != ParticipantRole.HUMAN_ACTIVE) return 0;
+        if (player.role() != ParticipantRole.HUMAN_ACTIVE) return 0;
         var life = player.threat().forLife(player.lifeSequence());
-        long points = (long) life.monsterKills() * amount(rules, KILL_POINTS) + life.humanKillPoints();
+        long points = (long) life.monsterKills() * rules.intValue(KILL_POINTS) + life.humanKillPoints();
         for (String milestone : life.milestones()) points += MILESTONES.get(milestone);
         return (int) Math.min(Integer.MAX_VALUE, points);
     }
@@ -83,7 +75,6 @@ public final class Bounty {
      */
     public static Map<UUID, Standing> standings(RulesConfig rules, Map<UUID, Participant> participants) {
         var standings = new LinkedHashMap<UUID, Standing>();
-        if (!enabled(rules)) return standings;
         for (var p : participants.values()) {
             if (p.role() != ParticipantRole.HUMAN_ACTIVE) continue;
             int threat = threat(rules, p);
@@ -106,33 +97,28 @@ public final class Bounty {
 
     /** A participant's stars: its life's lock, or what its threat reaches. One star for anyone not an active human. */
     public static int stars(RulesConfig rules, Participant player) {
-        if (!enabled(rules) || player.role() != ParticipantRole.HUMAN_ACTIVE) return 1;
+        if (player.role() != ParticipantRole.HUMAN_ACTIVE) return 1;
         var life = player.threat().forLife(player.lifeSequence());
         return life.locked() ? life.lockedStars() : stars(rules, threat(rules, player));
     }
 
     /** Stars for a threat value. */
     public static int stars(RulesConfig rules, long threat) {
-        if (threat >= threshold(rules, STAR5_THREAT)) return 5;
-        if (threat >= threshold(rules, STAR4_THREAT)) return 4;
-        if (threat >= threshold(rules, STAR3_THREAT)) return 3;
-        if (threat >= threshold(rules, STAR2_THREAT)) return 2;
+        if (threat >= rules.intValue(STAR5_THREAT)) return 5;
+        if (threat >= rules.intValue(STAR4_THREAT)) return 4;
+        if (threat >= rules.intValue(STAR3_THREAT)) return 3;
+        if (threat >= rules.intValue(STAR2_THREAT)) return 2;
         return 1;
-    }
-
-    private static int threshold(RulesConfig rules, String key) {
-        Double value = rules.combatValues().get(key);
-        return value == null ? DEFAULT_THRESHOLDS.get(key) : (int) Math.round(value);
     }
 
     /** Damage weight in permille for a star count; one star pays the plain rate. */
     public static int permille(RulesConfig rules, int stars) {
         if (stars < 1 || stars > MAX_STARS) throw new IllegalArgumentException("Invalid bounty stars");
-        if (!enabled(rules) || stars == 1) return 1000;
+        if (stars == 1) return 1000;
         String key = switch (stars) {
             case 2 -> STAR2_MULTIPLIER; case 3 -> STAR3_MULTIPLIER; case 4 -> STAR4_MULTIPLIER; default -> STAR5_MULTIPLIER;
         };
-        return (int) Math.round(value(rules, key) * 1000);
+        return (int) Math.round(rules.value(key) * 1000);
     }
 
     /** The highest weight any hit may carry in this round. */
@@ -142,13 +128,5 @@ public final class Bounty {
     public static String starText(int stars) {
         if (stars < 1 || stars > MAX_STARS) throw new IllegalArgumentException("Invalid bounty stars");
         return "★".repeat(stars) + "☆".repeat(MAX_STARS - stars);
-    }
-
-    private static int amount(RulesConfig rules, String key) { return (int) Math.round(value(rules, key)); }
-
-    private static double value(RulesConfig rules, String key) {
-        Double value = rules.combatValues().get(key);
-        if (value == null) throw new IllegalStateException("本轮规则缺少悬赏参数：" + key);
-        return value;
     }
 }

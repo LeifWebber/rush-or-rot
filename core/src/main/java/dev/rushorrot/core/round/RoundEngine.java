@@ -24,54 +24,40 @@ import java.util.UUID;
  */
 public final class RoundEngine {
     public static final long MAX_SUCCESS_CELEBRATION_MILLIS = 180_000;
-    public static final long MONSTER_COOLDOWN_NANOS = 30_000_000_000L;
-    public static final long RETRACK_COOLDOWN_MILLIS = 10_000;
-    public static final long RETURN_CHANNEL_MILLIS = 4_000;
-    /** Bare-handed stone: hardness 1.5 x 100 ticks without the correct tool. */
-    public static final long DIG_MILLIS = 7_500;
-    /** Bare-handed work slower than this is too hard to dig. Obsidian is far past it. */
-    public static final long DIG_MAX_MILLIS = 30_000;
 
     /** Wait before hunting after a disconnect, a recall or a first monster life; also how long a defeat locks a human. */
     public static long deployCooldownNanos(RulesConfig rules) {
-        Double millis = rules.combatValues().get("monster.deployCooldownMillis");
-        return millis == null ? MONSTER_COOLDOWN_NANOS : Math.multiplyExact(Math.round(millis), 1_000_000L);
+        return Math.multiplyExact(rules.longValue("monster.deployCooldownMillis"), 1_000_000L);
     }
 
-    /** Wait after a deliberate return; rounds stored before paused sorties keep the deploy cooldown. */
+    /** Wait after a deliberate return. */
     public static long returnCooldownNanos(RulesConfig rules) {
-        Double millis = rules.combatValues().get("monster.returnCooldownMillis");
-        return millis == null ? deployCooldownNanos(rules) : Math.multiplyExact(Math.round(millis), 1_000_000L);
+        return Math.multiplyExact(rules.longValue("monster.returnCooldownMillis"), 1_000_000L);
     }
 
-    /** The tracking compass's rest after a landing; rounds stored before the setting keep its default. */
+    /** The tracking compass's rest after a landing. */
     public static long retrackCooldownMillis(RulesConfig rules) {
-        Double millis = rules.combatValues().get("monster.retrackCooldownMillis");
-        return millis == null ? RETRACK_COOLDOWN_MILLIS : Math.round(millis);
+        return rules.longValue("monster.retrackCooldownMillis");
     }
 
     /** The deliberate return's channel; walking does not break it. */
     public static long returnChannelMillis(RulesConfig rules) {
-        Double millis = rules.combatValues().get("monster.returnChannelMillis");
-        return millis == null ? RETURN_CHANNEL_MILLIS : Math.round(millis);
+        return rules.longValue("monster.returnChannelMillis");
     }
 
-    /** The tracking compass's channel; rounds stored before the setting share the return's. */
+    /** The tracking compass's channel. */
     public static long retrackChannelMillis(RulesConfig rules) {
-        Double millis = rules.combatValues().get("monster.retrackChannelMillis");
-        return millis == null ? returnChannelMillis(rules) : Math.round(millis);
+        return rules.longValue("monster.retrackChannelMillis");
     }
 
-    /** The longest a monster takes to dig natural ground; rounds stored before the setting keep its default. */
+    /** The longest a monster takes to dig natural ground. */
     public static long digMillis(RulesConfig rules) {
-        Double millis = rules.combatValues().get("monster.digMillis");
-        return millis == null ? DIG_MILLIS : Math.round(millis);
+        return rules.longValue("monster.digMillis");
     }
 
-    /** Bare-handed work slower than this cannot be dug; rounds stored before the setting keep its default. */
+    /** Bare-handed work slower than this cannot be dug. */
     public static long digMaxMillis(RulesConfig rules) {
-        Double millis = rules.combatValues().get("monster.digMaxMillis");
-        return millis == null ? DIG_MAX_MILLIS : Math.round(millis);
+        return rules.longValue("monster.digMaxMillis");
     }
 
     /** Live server milliseconds, shared by every completion path and its player-facing duration. */
@@ -365,15 +351,13 @@ public final class RoundEngine {
             lockedBy(before, players, victims, death).ifPresent(human -> players.put(death.playerId(),
                     players.get(death.playerId()).withHuntLock(human, HuntPressure.lockNanos(lockStars(before, standings, human, death)))));
         }
-        if (Bounty.enabled(before.rules())) {
-            for (RoundDeath death : deaths) {
-                humanKiller(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
-                        killer.withThreat(killer.threat().killedMonster(killer.lifeSequence()))));
-                // A human felled by another scores the victim's stars before this batch ended its life.
-                humanSlayer(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
-                        killer.withThreat(killer.threat().killedHuman(killer.lifeSequence(),
-                                standings.getOrDefault(death.playerId(), Bounty.Standing.NONE).stars()))));
-            }
+        for (RoundDeath death : deaths) {
+            humanKiller(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
+                    killer.withThreat(killer.threat().killedMonster(killer.lifeSequence()))));
+            // A human felled by another scores the victim's stars before this batch ended its life.
+            humanSlayer(before, players, victims, death).ifPresent(killer -> players.put(killer.id(),
+                    killer.withThreat(killer.threat().killedHuman(killer.lifeSequence(),
+                            standings.getOrDefault(death.playerId(), Bounty.Standing.NONE).stars()))));
         }
         if (completion != null) {
             return proposal(eventId, "DEATH_BATCH", before, RoundPhase.SETTLING,
@@ -550,19 +534,18 @@ public final class RoundEngine {
         RoundSnapshot before = capture();
         var player = requireMonster(before, roundId, playerId, life, sortie, ParticipantRole.MONSTER_LOBBY);
         requireNoRevival(before.rules(), player);
-        if (!MonsterCoins.creeperChargeable(before.rules())) throw new IllegalStateException("本轮不能给苦力怕带电。");
         if (player.monsterRole() != MonsterRole.CREEPER) throw new IllegalStateException("请先选择苦力怕。");
         int price = MonsterCoins.creeperChargePrice(before.rules());
         if (price != expectedPrice) throw new IllegalStateException("价格已变化，请重新右键苦力怕展位。");
         return monsterProposal(eventId, "CREEPER_CHARGE", before,
-                player.withWallet(player.wallet().chargeCreeper(before.rules(), price)));
+                player.withWallet(player.wallet().chargeCreeper(price)));
     }
 
     /** Lightning struck a deployed paid creeper: its ticket is charged for free, as a native creeper's would be. */
     public RoundTransition proposeCreeperStruck(UUID eventId, UUID roundId, UUID playerId, int life, int sortie) {
         RoundSnapshot before = capture();
         var player = requireMonster(before, roundId, playerId, life, sortie, ParticipantRole.MONSTER_DEPLOYED);
-        if (!MonsterCoins.creeperPaid(before.rules()) || player.monsterRole() != MonsterRole.CREEPER
+        if (player.monsterRole() != MonsterRole.CREEPER
                 || player.wallet().creeperTicket() != CreeperTicket.PLAIN)
             throw new IllegalStateException("只有出击中、尚未带电的付费苦力怕会被雷劈带电。");
         return monsterProposal(eventId, "CREEPER_STRUCK", before, player.withWallet(player.wallet().struckByLightning()));
@@ -576,7 +559,7 @@ public final class RoundEngine {
         Participant hunter = before.participants().get(request.hunter());
         int stars = Bounty.standing(before.rules(), before.participants(), request.target()).stars();
         requireCreeperTicket(before.rules(), hunter);
-        if (MonsterCoins.creeperPaid(before.rules()) && hunter.monsterRole() == MonsterRole.CREEPER
+        if (hunter.monsterRole() == MonsterRole.CREEPER
                 && stars < HuntPressure.CREEPER_MIN_STARS)
             throw new Refusal.Exception(Refusal.CREEPER_LOW_STARS, "苦力怕只追三星以上的人类。");
         if (hunter.huntLockNanos(request.target()) > 0)
@@ -617,8 +600,7 @@ public final class RoundEngine {
         requireCreeperTicket(before.rules(), player);
         if (player.monsterCooldownNanos() != 0) throw new IllegalStateException("Monster deployment cooldown has not elapsed");
         var deployed = player.deployMonster();
-        if (MonsterCoins.enabled(before.rules()))
-            deployed = deployed.withWallet(player.wallet().deploy(before.rules(), player.monsterRole()));
+        deployed = deployed.withWallet(player.wallet().deploy(before.rules(), player.monsterRole()));
         return deployed;
     }
 
@@ -633,7 +615,7 @@ public final class RoundEngine {
         if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale milestone round");
         Participant player = requirePlayer(before, playerId);
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
-        if (Bounty.enabled(before.rules()) && player.role() == ParticipantRole.HUMAN_ACTIVE
+        if (player.role() == ParticipantRole.HUMAN_ACTIVE
                 && player.lifeSequence() == expectedLifeSequence) {
             players.put(playerId, player.withThreat(player.threat().reached(expectedLifeSequence, advancement)));
         }
@@ -699,7 +681,7 @@ public final class RoundEngine {
         var preceding = skillReservations.get(key);
         long readyAt;
         try {
-            readyAt = Math.addExact(nowEpochMillis, skill.cooldownMillis(before.rules(), player.sortie().tier()));
+            readyAt = Math.addExact(nowEpochMillis, skill.cooldownMillis(player.sortie().tier()));
             if (preceding != null) readyAt = Math.max(readyAt, Math.addExact(preceding.consumedReadyAt(), 1));
         } catch (ArithmeticException overflow) {
             throw new IllegalArgumentException("Skill cooldown deadline overflow", overflow);
@@ -814,13 +796,10 @@ public final class RoundEngine {
      */
     public static Map<UUID, Participant> creditDamageCoins(RoundSnapshot before, UUID roundId, List<DamageCoins> entries) {
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
-        boolean open = before.roundId().equals(roundId) && MonsterCoins.enabled(before.rules())
-                && (before.phase() == RoundPhase.RUNNING || before.phase() == RoundPhase.RESCUE);
+        boolean open = before.roundId().equals(roundId) && (before.phase() == RoundPhase.RUNNING || before.phase() == RoundPhase.RESCUE);
         if (!open) return players;
-        long cap = Math.multiplyExact((long) MonsterCoins.amount(before.rules(), MonsterCoins.DAMAGE_CAP), 1000L);
-        // Rounds saved before the skeleton's gathering skill gather nothing.
-        Double gatherCap = before.rules().combatValues().get(MonsterCoins.GATHER_CAP);
-        long gatherCapMilli = gatherCap == null ? 0 : Math.multiplyExact(Math.round(gatherCap), 1000L);
+        long cap = Math.multiplyExact((long) before.rules().intValue(MonsterCoins.DAMAGE_CAP), 1000L);
+        long gatherCapMilli = Math.multiplyExact((long) before.rules().intValue(MonsterCoins.GATHER_CAP), 1000L);
         for (DamageCoins entry : List.copyOf(entries)) {
             Participant owner = players.get(entry.owner());
             Participant victim = before.participants().get(entry.victim());
@@ -831,7 +810,7 @@ public final class RoundEngine {
                     || owner.lifeSequence() != entry.ownerLife() || owner.monsterDeploymentSequence() != entry.sortie()
                     || !victim.role().isActiveHuman() && victim.role() != ParticipantRole.MONSTER_LOBBY) continue;
             // The weight was fixed where the hit landed: a killing blow keeps the stars its victim died with.
-            int bounty = Bounty.enabled(before.rules()) ? Math.min(entry.bountyPermille(), Bounty.maxPermille(before.rules())) : 1000;
+            int bounty = Math.min(entry.bountyPermille(), Bounty.maxPermille(before.rules()));
             players.put(owner.id(), owner.withWallet(owner.wallet().creditDamage(entry.victim(), entry.damageMilli(), bounty, cap)
                     .creditGather(entry.victim(), entry.gatherHits(), bounty, gatherCapMilli)));
         }
@@ -893,7 +872,6 @@ public final class RoundEngine {
     public RoundTransition proposeShopPurchase(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence, ShopOffer offer, int expectedPrice) {
         RoundSnapshot before = capture();
-        if (!MonsterCoins.enabled(before.rules())) throw new IllegalStateException("本轮没有开放怪物币商店。");
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
         requireOpenRescue(before);
@@ -917,7 +895,6 @@ public final class RoundEngine {
     public RoundTransition proposeTotemTrade(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence) {
         RoundSnapshot before = capture();
-        if (!MonsterCoins.enabled(before.rules())) throw new IllegalStateException("本轮没有开放怪物币商店。");
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
         requireOpenRescue(before);
@@ -979,7 +956,6 @@ public final class RoundEngine {
 
     private static Participant requireCoinHolder(RoundSnapshot before, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence) {
-        if (!MonsterCoins.enabled(before.rules())) throw new IllegalStateException("本轮没有开放怪物币商店。");
         // A gift is not a purchase: a monster holding a revival may still hand its coins on before the altar.
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
@@ -1049,7 +1025,6 @@ public final class RoundEngine {
 
     private static Participant requireCampMonster(RoundSnapshot before, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence) {
-        if (!MonsterCoins.enabled(before.rules())) throw new IllegalStateException("本轮没有开放怪物币商店。");
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
         requireOpenRescue(before);
@@ -1060,19 +1035,19 @@ public final class RoundEngine {
     /** Diagnostic text of {@link Refusal#REVIVAL_FIRST}; player wording lives in the platform layer. */
     public static final String REVIVAL_FIRST = "你持有复生次数，请先到营地的复生祭坛待满 4 秒复生。";
 
-    /** In a coin round, a monster holding a revival returns to the race instead of hunting on. */
+    /** A monster holding a revival returns to the race instead of hunting on. */
     private static void requireNoRevival(RulesConfig rules, Participant player) {
-        if (MonsterCoins.enabled(rules) && player.revivalEntitled()) throw new Refusal.Exception(Refusal.REVIVAL_FIRST, REVIVAL_FIRST);
+        if (player.revivalEntitled()) throw new Refusal.Exception(Refusal.REVIVAL_FIRST, REVIVAL_FIRST);
     }
 
     private static Participant revivalFirst(RulesConfig rules, Participant player) {
-        return MonsterCoins.enabled(rules) && player.revivalEntitled() && player.role() == ParticipantRole.MONSTER_DEPLOYED
+        return player.revivalEntitled() && player.role() == ParticipantRole.MONSTER_DEPLOYED
                 ? endSortie(rules, player, deployCooldownNanos(rules)) : player;
     }
 
     /** {@code stars}: what the human died with, read before its death is applied (docs/plan/阵亡启动资金.md). */
     private static MonsterWallet becameMonster(RulesConfig rules, MonsterWallet wallet, int stars) {
-        return MonsterCoins.enabled(rules) ? wallet.becameMonster(MonsterCoins.starter(rules, stars)) : wallet;
+        return wallet.becameMonster(MonsterCoins.starter(rules, stars));
     }
 
     /** Choosing another role gives up a paused sortie: its parked body could not become the new one. */
@@ -1095,7 +1070,7 @@ public final class RoundEngine {
         if (player.role() != ParticipantRole.MONSTER_DEPLOYED) return lobby;
         // A sortie not used up (a disconnect) keeps the paid creeper ticket, its charge included.
         var wallet = player.wallet().endSortie();
-        if (spendTicket && MonsterCoins.creeperPaid(rules) && player.monsterRole() == MonsterRole.CREEPER) wallet = wallet.useCreeperTicket();
+        if (spendTicket && player.monsterRole() == MonsterRole.CREEPER) wallet = wallet.useCreeperTicket();
         return lobby.withWallet(wallet);
     }
 
@@ -1106,7 +1081,7 @@ public final class RoundEngine {
 
     private static Participant unlockCreeper(RoundSnapshot before, Participant player, MonsterRole role) {
         var rules = before.rules();
-        if (!MonsterCoins.creeperPaid(rules) || role != MonsterRole.CREEPER || player.wallet().creeperTicket().unlocked()) return player;
+        if (role != MonsterRole.CREEPER || player.wallet().creeperTicket().unlocked()) return player;
         boolean hasQuarry = Bounty.standings(rules, before.participants()).entrySet().stream().anyMatch(entry ->
                 entry.getValue().stars() >= HuntPressure.CREEPER_MIN_STARS && before.participants().get(entry.getKey()).online());
         if (!hasQuarry) throw new Refusal.Exception(Refusal.CREEPER_NO_QUARRY, "场上还没有三星以上的人类，苦力怕暂时无人可追。");
@@ -1114,16 +1089,16 @@ public final class RoundEngine {
     }
 
     private static void requireCreeperTicket(RulesConfig rules, Participant hunter) {
-        if (MonsterCoins.creeperPaid(rules) && hunter.monsterRole() == MonsterRole.CREEPER && !hunter.wallet().creeperTicket().unlocked())
+        if (hunter.monsterRole() == MonsterRole.CREEPER && !hunter.wallet().creeperTicket().unlocked())
             throw new Refusal.Exception(Refusal.CREEPER_LOCKED, "请先在展位解锁苦力怕出击资格。");
     }
 
     private static Participant chooseRole(RulesConfig rules, Participant player) {
-        return MonsterCoins.enabled(rules) ? player.withWallet(player.wallet().chooseRole(rules, player.monsterRole())) : player;
+        return player.withWallet(player.wallet().chooseRole(rules, player.monsterRole()));
     }
 
     private static Participant creditCoins(RulesConfig rules, Participant player, int coins) {
-        return MonsterCoins.enabled(rules) && coins > 0 ? player.withWallet(player.wallet().credit(coins)) : player;
+        return coins > 0 ? player.withWallet(player.wallet().credit(coins)) : player;
     }
 
     /**
@@ -1304,7 +1279,6 @@ public final class RoundEngine {
             int expectedLifeSequence, int expectedCoins, int delta) {
         RoundSnapshot before = capture();
         requireAdminLive(before, roundId);
-        if (!MonsterCoins.enabled(before.rules())) throw new IllegalStateException("本轮没有怪物币。");
         if (delta == 0) throw new IllegalArgumentException("数量必须为正整数。");
         Participant player = requirePlayer(before, playerId);
         if (!player.role().isMonster()) throw new IllegalStateException("只有怪物持有怪物币。");
@@ -1379,7 +1353,6 @@ public final class RoundEngine {
     public RoundTransition proposeAdminBountyLock(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence, int stars) {
         RoundSnapshot before = capture();
         requireAdminLive(before, roundId);
-        if (!Bounty.enabled(before.rules())) throw new IllegalStateException("本轮没有悬赏星级。");
         if (stars != HumanThreat.UNLOCKED && (stars < 1 || stars > Bounty.MAX_STARS)) {
             throw new IllegalArgumentException("悬赏星级只能是 1 到 " + Bounty.MAX_STARS + " 星。");
         }
@@ -1519,7 +1492,7 @@ public final class RoundEngine {
         long remaining = before.remainingPhaseNanos();
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
-        int returned = phase == RoundPhase.RUNNING && TotemExpiry.enabled(before.rules())
+        int returned = phase == RoundPhase.RUNNING
                 ? expireLooseTotems(before, looseTotems, attendedTotems) : 0;
         if (phase == RoundPhase.COUNTDOWN) {
             if (eligible != null) players.replaceAll((id, p) -> p.ready() && p.online() && !eligible.contains(id) ? p.withReady(false) : p);
@@ -1553,7 +1526,7 @@ public final class RoundEngine {
     }
 
     /**
-     * Applies {@link TotemExpiry#judge} to every registered totem of a running coin round: an attended expired one
+     * Applies {@link TotemExpiry#judge} to every registered totem of a running round: an attended expired one
      * remembers this challenge time, a returning one leaves {@code looseTotems}. Returns how many returned.
      */
     private static int expireLooseTotems(RoundSnapshot before, Map<UUID, LooseTotem> looseTotems,
@@ -1790,12 +1763,12 @@ public final class RoundEngine {
 
     /** How long a rescue waits for a revival or a mid-round join after the last human died. */
     public static long rescueMillis(RulesConfig rules) {
-        return rules.combatValues().getOrDefault("round.rescueMillis", 90_000.0).longValue();
+        return rules.longValue("round.rescueMillis");
     }
 
-    /** How long a round waits for its absent humans; rounds stored before this value use the default. */
+    /** How long a round waits for its absent humans. */
     public static long reconnectMillis(RulesConfig rules) {
-        return rules.combatValues().getOrDefault("round.reconnectMillis", 180_000.0).longValue();
+        return rules.longValue("round.reconnectMillis");
     }
 
     private static long rescueNanos(RulesConfig rules) { return millisToNanos(rescueMillis(rules)); }

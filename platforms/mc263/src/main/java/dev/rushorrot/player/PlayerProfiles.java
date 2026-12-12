@@ -1184,7 +1184,7 @@ public final class PlayerProfiles implements AutoCloseable {
             giveBackHistoryBooks(player, books);
             resetHumanAttributes(player);
             // Revoked before the resume snapshot is captured, or a reconnect would restore the previous life's progress.
-            if (dev.rushorrot.core.round.Bounty.enabled(round.rules())) revokeLifeProgress(player);
+            revokeLifeProgress(player);
             player.setAbsorptionAmount(0);
             ((PlayerProfileResetAccessor) player).ror$setFoodData(new FoodData());
             player.getAbilities().apply(new Abilities().pack());

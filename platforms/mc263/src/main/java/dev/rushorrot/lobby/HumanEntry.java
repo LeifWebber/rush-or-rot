@@ -384,7 +384,7 @@ public final class HumanEntry {
         intent.dwell++;
         var rules = session.snapshot().map(RoundSnapshot::rules).orElse(null);
         intent.joinBar.setName(dev.rushorrot.notice.Notices.bar("中途加入 · 世界已运转 " + dev.rushorrot.notice.Notices.key(worldDays())
-                + (rules != null && dev.rushorrot.core.hunt.LateShelter.enabled(rules)
+                + (rules != null
                 ? " · 落地后 " + dev.rushorrot.notice.Notices.key(dev.rushorrot.core.hunt.LateShelter.duration(rules)) + "不被追猎" : "")));
         intent.joinBar.setProgress(Math.max(0, 1 - (float)intent.dwell / MIDROUND_DWELL_TICKS));
         if (intent.dwell % 4 == 0) player.level().sendParticles(net.minecraft.core.particles.ParticleTypes.PORTAL,

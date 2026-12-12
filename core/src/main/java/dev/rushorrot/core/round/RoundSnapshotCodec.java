@@ -18,7 +18,11 @@ import java.util.UUID;
  */
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
-    /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
+    /**
+     * The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. The
+     * rules' key set is part of this format: adding or removing a rule key bumps it (and SqliteRoundStore.SCHEMA_VERSION),
+     * as RulesConfigKeysTest enforces.
+     */
     static final int SCHEMA = 33;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;

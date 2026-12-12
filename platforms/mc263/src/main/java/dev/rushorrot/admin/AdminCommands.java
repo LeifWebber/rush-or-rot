@@ -15,7 +15,6 @@ import dev.rushorrot.core.hunt.LateShelter;
 import dev.rushorrot.core.record.*;
 import dev.rushorrot.core.round.Bounty;
 import dev.rushorrot.core.round.HumanThreat;
-import dev.rushorrot.core.round.MonsterCoins;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.Refusal;
@@ -336,7 +335,6 @@ public final class AdminCommands {
         Predicate<Participant> eligible = totem
                 ? p -> (p.role().isMonster() || p.role().isActiveHuman()) && p.lifeSequence() > 0 && p.joinedAtChallengeNanos() >= 0
                 : p -> p.role().isMonster();
-        if (!totem && !MonsterCoins.enabled(round.rules())) return failure(source, "本轮没有怪物币。", after);
         var targets = resolve(source, round, input, eligible,
                 totem ? "只能调整本轮已参赛的人类或怪物的复生图腾。" : "只有怪物持有怪物币。", after);
         if (targets == null) return 0;
@@ -441,7 +439,6 @@ public final class AdminCommands {
     public int bounty(CommandSourceStack source, String input, int stars, String reason, Runnable after) {
         var round = liveSession(source, after);
         if (round == null || !checked(source, reason, after)) return 0;
-        if (!Bounty.enabled(round.rules())) return failure(source, "本轮没有悬赏星级。", after);
         boolean unlock = stars == HumanThreat.UNLOCKED;
         var targets = resolve(source, round, input,
                 p -> p.role().isActiveHuman() && (!unlock || p.threat().forLife(p.lifeSequence()).locked()),

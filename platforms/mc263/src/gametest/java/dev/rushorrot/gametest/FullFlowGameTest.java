@@ -175,10 +175,8 @@ public final class FullFlowGameTest {
         seq.thenExecute(()->{
                     test.assertTrue(f.monster.participant().monsterCooldownNanos()>0,"Return starts sortie cooldown");
                     f.monster.player=f.monster.current();
-                    if(dev.rushorrot.core.round.MonsterCoins.enabled(f.round().rules())){
-                        var plan=LobbyPlanFixtures.plan(f.server);
-                        test.assertTrue(LobbyPlanFixtures.atLanding(plan,Landing.ALTAR,f.monster.player.position()),"A revival-earning kill summons the hunter exactly onto an altar landing: "+f.monster.player.position());
-                    }
+                    var plan=LobbyPlanFixtures.plan(f.server);
+                    test.assertTrue(LobbyPlanFixtures.atLanding(plan,Landing.ALTAR,f.monster.player.position()),"A revival-earning kill summons the hunter exactly onto an altar landing: "+f.monster.player.position());
                     test.assertFalse(dev.rushorrot.lobby.RevivalAltar.channeling(f.monster.player),"Arriving at the steps starts no rite");
                     state.altar(f.monster.player);
                 })

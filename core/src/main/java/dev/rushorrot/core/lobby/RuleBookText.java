@@ -29,7 +29,7 @@ public final class RuleBookText {
         pages.add("怪猎速通\n\n人类击败末影龙即通关，对末影龙打出最后一击的人类是胜者。\n\n有人类进入末地后，其使用的末地传送门在 "
                 + dev.rushorrot.core.round.EndPortalReveal.delaySeconds(rules) + " 秒后公布给主世界的人类。");
         pages.add("开局与加入\n\n开局前走进集结区即准备，走出即取消。\n\n挑战开始后，" + assembly.within("集结区", "4 秒") + "可以空手中途加入，落在远离出生点的荒野。"
-                + (LateShelter.enabled(rules) ? "落地后 " + LateShelter.duration(rules) + "内怪物无法追猎你，离线不计时。" : ""));
+                + "落地后 " + LateShelter.duration(rules) + "内怪物无法追猎你，离线不计时。");
         pages.add("离线与救场\n\n人类离线时保留资格"
                 + "，但被玩家打中后 " + dev.rushorrot.core.round.CombatDeparture.windowSeconds() + " 秒内断线算作阵亡"
                 + "。所有人类都离线时等待 " + seconds(RoundEngine.reconnectMillis(rules))
@@ -57,52 +57,44 @@ public final class RuleBookText {
                 + "坐骑只属于这次出击，潜行下马，右键再骑上。僵尸自带的刷怪蛋减半，换成僵尸骑兵蛋；女巫处买的不变。");
         pages.add("溺尸骑兵\n\n人类在海上全速开船，或骑着坐骑快速游动时，僵尸化身溺尸骑兵，骑着僵尸鹦鹉螺从航线前方的水下出击。\n\n"
                 + "鹦鹉螺游得比船稍慢，长按跳跃键蓄力冲刺才追得上。坐骑和刷怪蛋的规则同骑兵，自带的蛋换成溺尸骑兵蛋。");
-        if (MonsterCoins.creeperPaid(rules)) pages.add("苦力怕解锁\n\n苦力怕每次出击要先右键展位里关在笼中的苦力怕，付 "
+        pages.add("苦力怕解锁\n\n苦力怕每次出击要先右键展位里关在笼中的苦力怕，付 "
                 + MonsterCoins.creeperUnlockPrice(rules) + " 怪物币解锁。它只追三星以上的人类。\n\n"
                 + "返回营地不用重新付；自爆或倒下后要重新解锁。");
         pages.add("挖掘\n\n僵尸和骷髅按住左键挖掘，一次挖开 1×2，跟人类空手挖一样快，拿着什么都一样；石头、泥土、下界岩这类天然方块最长 "
                 + decimalSeconds(RoundEngine.digMillis(rules)) + " 秒。不掉落。门、装着东西的方块、矿石和黑曜石这类太硬的方块挖不动。苦力怕挖不动，但爆炸能炸开方块。");
         pages.add("破壁出击\n\n找不到能走到人类身边的落点时，怪物会出现在墙后、屋顶上，或者藏进旁边的石头里，挖开一格就到人类身边。");
-        if (MonsterCoins.enabled(rules)) pages.add("怪物币\n\n伤害人类、被人类击杀都能获得怪物币；击杀人类，或逼他用掉图腾，还有一笔赏金，星级越高越多。\n\n"
+        pages.add("怪物币\n\n伤害人类、被人类击杀都能获得怪物币；击杀人类，或逼他用掉图腾，还有一笔赏金，星级越高越多。\n\n"
                 + "怪物币可以在女巫处购买出击增强。药水出击时自己喝，药水盲盒喝下才揭晓；亡灵喝伤害药水会回血。"
                 + "试炼钥匙可以在宝库开出一次性装备。拿到复生图腾后，女巫改卖复生补给。");
-        if (dev.rushorrot.core.round.Bounty.enabled(rules)) pages.add("悬赏\n\n速通推进得越远，悬赏星级越高；击杀怪物玩家加一点，击杀其他人类按对方星级加分；每条命重新计算。\n"
+        pages.add("悬赏\n\n速通推进得越远，悬赏星级越高；击杀怪物玩家加一点，击杀其他人类按对方星级加分；每条命重新计算。\n"
                 + "星级越高，能同时追他的怪物越多，怪物出击带得越好、备箭冷却越短，打他也越赚：★★★★★ 是 ★☆☆☆☆ 的 " + multiplier(rules)
                 + " 倍；阵亡时，女巫给的启动资金也越多。头戴不祥旗帜的是头号悬赏。");
-        if (MonsterWorth.spoilsEnabled(rules)) pages.add("身价\n\n出击时的经验等级就是身价：从 " + (long) value(rules, MonsterWorth.BASE_LEVEL, 10)
-                + " 级起，出击带上的怪物币开销和伤害人类都会让它上涨，最高 " + (long) value(rules, MonsterWorth.MAX_LEVEL, 30) + " 级。\n\n"
-                + "被玩家击杀时掉出经验和铁锭；满 " + (long) value(rules, MonsterWorth.BOOK_MIN_LEVEL, 15)
+        pages.add("身价\n\n出击时的经验等级就是身价：从 " + rules.intValue(MonsterWorth.BASE_LEVEL)
+                + " 级起，出击带上的怪物币开销和伤害人类都会让它上涨，最高 " + rules.intValue(MonsterWorth.MAX_LEVEL) + " 级。\n\n"
+                + "被玩家击杀时掉出经验和铁锭；满 " + rules.intValue(MonsterWorth.BOOK_MIN_LEVEL)
                 + " 级再掉一本附魔书。");
-        else if (MonsterWorth.enabled(rules)) pages.add("身价\n\n出击时的经验等级就是身价：从 " + (long) value(rules, MonsterWorth.BASE_LEVEL, 10)
-                + " 级起，伤害人类会上涨，最高 " + (long) value(rules, MonsterWorth.MAX_LEVEL, 30) + " 级。\n\n被玩家击杀时掉出经验，满 "
-                + (long) value(rules, MonsterWorth.BOOK_MIN_LEVEL, 15) + " 级再掉一本附魔书。");
         pages.add("复生图腾\n\n人类每阵亡一次、每用掉一个图腾，都会放出 1 个：怪物击杀或逼出的直接归怪物，其余掉在原地，"
                 + "人类和出击中的怪物都能捡，但放出它的那条命捡不回来。\n\n"
                 + "没有被人击杀或逼出时，掉落会公布坐标。图腾不能丢弃，阵亡时自己的图腾不会掉落。");
         pages.add("复生\n\n把复生图腾拿在手上阵亡时原地复生，消耗 1 个。\n\n"
                 + "没拿在手上就阵亡，可" + altar.within("营地祭坛", "4 秒") + "复生，"
-                + (MonsterCoins.enabled(rules) ? "可先用怪物币在女巫处买复生补给。" : "空手出发。")
+                + "可先用怪物币在女巫处买复生补给。"
                 + "落地获得图腾之力庇护：生命恢复 II、伤害吸收 IV、抗火，持续 "
                 + seconds(dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS) + " 秒。");
-        // Issue #110: the markers and the blessing in every round; the return to the witch only with coins.
         pages.add("图腾去向与幸运\n\n定位栏上的金色蝴蝶结是地上的图腾，其他蝴蝶结是带着图腾的人类。\n\n"
                 + "人类带着图腾时获得幸运，击杀掉落如同抢夺。"
-                + (dev.rushorrot.core.round.TotemExpiry.enabled(rules) ? "\n\n地上的图腾 " + minutesOrSeconds(
+                + "\n\n地上的图腾 " + minutesOrSeconds(
                 dev.rushorrot.core.round.TotemExpiry.expireNanos(rules)) + "没人捡就回到营地，附近有人时多等一会儿。累计消费满 "
-                + dev.rushorrot.core.round.TotemTrade.SPENT_THRESHOLD + " 币的怪物可以找女巫换。" : ""));
+                + dev.rushorrot.core.round.TotemTrade.SPENT_THRESHOLD + " 币的怪物可以找女巫换。");
         pages.add("受害者头颅\n\n怪物猎杀人类会得到他的头颅，刻着他的死因，复生时自动带走。在营地丢出，可以送给其他怪物。\n\n"
                 + "人类戴上玩家头颅，别人的定位栏上就看不到他。");
         pages.add("救场\n\n所有人类阵亡后进入 " + seconds(RoundEngine.rescueMillis(rules))
                 + " 秒救场：有图腾的怪物可以复生"
-                + (MonsterCoins.enabled(rules) ? "（女巫有货时也能找她换）" : "")
+                + "（女巫有货时也能找她换）"
                 + "，出击中的怪物可以去捡地上的图腾，也可以从集结区加入。");
         pages.add("结局\n\n通关后所有人到末地为胜者庆祝，最长 " + seconds(RoundEngine.successCelebrationMillis(rules))
                 + " 秒，胜者跳进末地传送门即结束。\n\n历届战绩在战绩台查看。");
         return List.copyOf(pages);
-    }
-
-    private static double value(RulesConfig rules, String key, double fallback) {
-        return rules.combatValues().getOrDefault(key, fallback);
     }
 
     private static long seconds(double millis) { return Math.max(1, (long) Math.ceil(millis / 1000)); }

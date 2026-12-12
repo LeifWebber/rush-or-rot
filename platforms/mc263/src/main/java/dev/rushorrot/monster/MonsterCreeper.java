@@ -287,8 +287,7 @@ public final class MonsterCreeper {
     }
 
     private static double value(ServerPlayer player, String key) {
-        return MonsterRoundRuntime.rules(player).orElse(DEFAULTS).combatValues()
-                .getOrDefault(key, DEFAULTS.combatValues().get(key));
+        return MonsterRoundRuntime.rules(player).orElse(DEFAULTS).value(key);
     }
 
     private static void explode(ServerPlayer player, State state) {

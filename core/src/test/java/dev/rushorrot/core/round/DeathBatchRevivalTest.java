@@ -16,9 +16,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class DeathBatchRevivalTest {
-    // Keep the creeper fixture focused on death attribution and revival.
-    private static final RulesConfig RULES = RulesConfig.decode(RulesConfig.defaults().encode()
-            .replaceAll("(?m)^combat\\.coin\\.creeperUnlock=.*\n", ""));
+    private static final RulesConfig RULES = RulesConfig.defaults();
     private final UUID round = UUID.randomUUID();
     private final UUID human = UUID.randomUUID();
     private final UUID other = UUID.randomUUID();
@@ -39,7 +37,7 @@ class DeathBatchRevivalTest {
     }
     private Participant monster(boolean online, boolean entitled) {
         return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, online, false,
-                70, 20, 1, entitled, MonsterRole.CREEPER, MonsterDimension.NETHER,
+                70, 20, 1, entitled, MonsterRole.ZOMBIE, MonsterDimension.NETHER,
                 0, 3, Map.of(MonsterSkill.SKELETON_QUIVER, 80_000L));
     }
     private RoundEngine fixture(Participant... participants) {

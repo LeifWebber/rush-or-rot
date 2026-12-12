@@ -59,7 +59,7 @@ public final class CreeperUnlockGameTest {
                 .thenExecute(f::installClock);
         for (var peer : peers) peer.login(sequence);
         sequence.thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.WAITING && !f.session.mutationPending(), "Camp ready"))
-                .thenExecute(() -> test.assertTrue(MonsterCoins.creeperPaid(f.round().rules()), "Fresh hardcore rules charge for creepers"));
+                .thenExecute(() -> test.assertTrue(MonsterCoins.creeperUnlockPrice(f.round().rules()) > 0, "Fresh hardcore rules charge for creepers"));
         for (var peer : peers) {
             sequence.thenExecute(() -> SpatialInputFixtures.enterAssembly(peer.player))
                     .thenWaitUntil(() -> f.await(peer.participant() != null && !f.session.mutationPending(), "Joined " + peer.profile.name()));

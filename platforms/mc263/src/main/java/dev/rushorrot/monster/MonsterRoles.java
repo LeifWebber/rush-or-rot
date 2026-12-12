@@ -253,7 +253,7 @@ public final class MonsterRoles {
             int adult = dev.rushorrot.core.round.HuntPressure.starterAdultEggs(tier) + kit.carried(dev.rushorrot.core.round.ShopOffer.ADULT_EGG);
             if (baby > 0) player.getInventory().setItem(1, MonsterCompanions.egg(player, true, role.form).copyWithCount(baby));
             if (adult > 0) player.getInventory().setItem(2, MonsterCompanions.egg(player, false, role.form).copyWithCount(adult));
-            if (MonsterSoulcatcher.enabled(player)) player.getInventory().setItem(3, MonsterSoulcatcher.bag(player));
+            player.getInventory().setItem(3, MonsterSoulcatcher.bag(player));
         } else if (form == MonsterForm.CREEPER) player.getInventory().setItem(0, MonsterCreeper.createIgniter(player));
         // A skeleton's skills live on its own sortie bow; MonsterBowDisplay explains them on that bow itself.
         player.getInventory().setItem(7, returnShard(player, role));
@@ -451,7 +451,7 @@ public final class MonsterRoles {
                 inventory.setItem(i, MonsterSoulcatcher.refresh(player, inventory.getItem(i))); return;
             }
         }
-        if (MonsterSoulcatcher.enabled(player)) inventory.add(MonsterSoulcatcher.bag(player));
+        inventory.add(MonsterSoulcatcher.bag(player));
     }
 
     /** A zombie hatched from the role's own egg folds back into that egg; it never takes a soulcatcher place. */
@@ -499,8 +499,7 @@ public final class MonsterRoles {
                                        List<ItemStack> spares) {
         for (var spare : spares) MonsterVaultGear.stow(player, spare);
         var rules = MonsterRoundRuntime.rules(player).orElse(DEFAULT_RULES);
-        if (!dev.rushorrot.core.round.MonsterCoins.enabled(rules)) return;
-        int arrows = dev.rushorrot.core.round.MonsterCoins.amount(rules, dev.rushorrot.core.round.MonsterCoins.ARROWS_PER_BUNDLE);
+        int arrows = rules.intValue(dev.rushorrot.core.round.MonsterCoins.ARROWS_PER_BUNDLE);
         for (var entry : java.util.Map.of(dev.rushorrot.core.round.ShopOffer.SLOWNESS_ARROWS, net.minecraft.world.item.alchemy.Potions.SLOWNESS,
                 dev.rushorrot.core.round.ShopOffer.POISON_ARROWS, net.minecraft.world.item.alchemy.Potions.POISON).entrySet()) {
             int count = kit.carried(entry.getKey()) * arrows;
@@ -1273,7 +1272,7 @@ public final class MonsterRoles {
         @Override public RulesConfig rules() { return rules; }
         @Override public String binding() { return binding; }
         @Override public MonsterBow.State bow() { return bow; }
-        @Override public double value(String key) { return rules.combatValues().getOrDefault(key, DEFAULT_RULES.combatValues().get(key)); }
+        @Override public double value(String key) { return rules.value(key); }
         long millis(String key) { return (long) value(key); }
     }
 }

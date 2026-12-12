@@ -13,7 +13,7 @@ public enum CampErrand {
     ASSEMBLY("集结区"),
     /** A camp monster to the courtyard's wall of quarries. */
     HUNT("怪物庭院"),
-    /** A totem holder of a round with monster coins, which may only set out again through the altar. */
+    /** A totem holder, which may only set out again through the altar. */
     ALTAR("复生祭坛");
 
     /** What the assembly offers the player right now, as the assembly itself judges. */
@@ -31,13 +31,12 @@ public enum CampErrand {
      *
      * @param role      the player's role in the round, or null for someone who is no participant
      * @param totem     the player holds a revival totem
-     * @param coins     the round has monster coins
      * @param departing a sortie this camp monster started is looking for its landing or being committed
      * @param assembly  what the assembly offers the player
      * @param countdown the start countdown is running
      * @param found     the player has come near this camp's assembly since the server started
      */
-    public record Situation(ParticipantRole role, boolean totem, boolean coins, boolean departing, Assembly assembly,
+    public record Situation(ParticipantRole role, boolean totem, boolean departing, Assembly assembly,
                             boolean countdown, boolean found) {
         public Situation { Objects.requireNonNull(assembly); }
     }
@@ -56,7 +55,7 @@ public enum CampErrand {
     public static Optional<CampErrand> of(Situation s) {
         if (s.role() == ParticipantRole.MONSTER_LOBBY) {
             if (s.departing()) return Optional.empty();
-            return Optional.of(s.totem() && s.coins() ? ALTAR : HUNT);
+            return Optional.of(s.totem() ? ALTAR : HUNT);
         }
         return switch (s.assembly()) {
             case CLOSED -> Optional.empty();

@@ -10,26 +10,24 @@ import org.junit.jupiter.api.Test;
 
 /** docs/plan/营地去处引导.md 1–2 and 4.3. */
 class CampErrandTest {
-    private static Optional<CampErrand> monster(boolean totem, boolean coins, boolean departing) {
-        return CampErrand.of(new Situation(ParticipantRole.MONSTER_LOBBY, totem, coins, departing, Assembly.CLOSED, false, true));
+    private static Optional<CampErrand> monster(boolean totem, boolean departing) {
+        return CampErrand.of(new Situation(ParticipantRole.MONSTER_LOBBY, totem, departing, Assembly.CLOSED, false, true));
     }
     private static Optional<CampErrand> human(ParticipantRole role, Assembly assembly, boolean countdown, boolean found) {
-        return CampErrand.of(new Situation(role, false, true, false, assembly, countdown, found));
+        return CampErrand.of(new Situation(role, false, false, assembly, countdown, found));
     }
 
     @Test void aCampMonsterGoesHunting() {
-        assertEquals(Optional.of(CampErrand.HUNT), monster(false, true, false));
-        assertEquals(Optional.of(CampErrand.HUNT), monster(false, false, false));
+        assertEquals(Optional.of(CampErrand.HUNT), monster(false, false));
     }
 
-    @Test void aTotemHolderGoesToTheAltarOnlyWhereCoinsKeepItFromHunting() {
-        assertEquals(Optional.of(CampErrand.ALTAR), monster(true, true, false));
-        assertEquals(Optional.of(CampErrand.HUNT), monster(true, false, false), "Without coins a holder may still set out");
+    @Test void aTotemHolderGoesToTheAltar() {
+        assertEquals(Optional.of(CampErrand.ALTAR), monster(true, false));
     }
 
     @Test void aDepartingMonsterHasNowhereToGo() {
-        assertEquals(Optional.empty(), monster(false, true, true));
-        assertEquals(Optional.empty(), monster(true, true, true));
+        assertEquals(Optional.empty(), monster(false, true));
+        assertEquals(Optional.empty(), monster(true, true));
     }
 
     @Test void theCountdownCallsEveryoneWhoMayPrepare() {

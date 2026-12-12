@@ -51,18 +51,6 @@ class MonsterWorthTest {
         assertEquals(30_000, MonsterWorth.milliLevels(RULES, invested(Long.MAX_VALUE / 2)));
     }
 
-    @Test void roundsSavedBeforeSpoilsCountNoInvestment() {
-        assertTrue(MonsterWorth.spoilsEnabled(RULES));
-        var legacy = withoutSpoils();
-        assertTrue(MonsterWorth.enabled(legacy));
-        assertFalse(MonsterWorth.spoilsEnabled(legacy));
-        assertEquals(10_000, MonsterWorth.milliLevels(legacy, invested(25_000)));
-        var spoils = MonsterSpoils.of(legacy, 30_000);
-        assertEquals(0, spoils.ironIngots());
-        assertEquals(300, spoils.experience());
-        assertEquals(30, spoils.bookLevel());
-    }
-
     @Test void spoilsRulesComeAllOrNoneAndInRange() {
         for (var key : List.of(MonsterWorth.COINS_PER_LEVEL, MonsterWorth.PERMANENT_PERMILLE, MonsterWorth.LEVELS_PER_IRON)) {
             var partial = new TreeMap<>(RULES.combatValues());
@@ -84,38 +72,6 @@ class MonsterWorthTest {
         assertThrows(IllegalArgumentException.class, () -> rules(orphan));
     }
 
-    @Test void pendingRulesGainTheSpoilsDefaults() {
-        var restored = withoutSpoils().withEconomyDefaults();
-        assertEquals(5.0, restored.combatValues().get(MonsterWorth.COINS_PER_LEVEL));
-        assertEquals(100.0, restored.combatValues().get(MonsterWorth.PERMANENT_PERMILLE));
-        assertEquals(6.0, restored.combatValues().get(MonsterWorth.LEVELS_PER_IRON));
-        assertTrue(MonsterWorth.spoilsEnabled(restored));
-        assertSame(RULES, RULES.withEconomyDefaults());
-    }
-
-    @Test void revisionSeventeenMovesIronFromSevenToSixLevelsUnlessAnOperatorChoseIt() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.put(RulesConfig.DEFAULTS_REVISION_KEY, 16.0);
-        values.put(MonsterWorth.LEVELS_PER_IRON, 7.0);
-        var migrated = rules(values).withEconomyDefaults();
-        assertEquals(6.0, migrated.combatValues().get(MonsterWorth.LEVELS_PER_IRON));
-        assertEquals(RULES.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY),
-                migrated.combatValues().get(RulesConfig.DEFAULTS_REVISION_KEY));
-
-        values.put(MonsterWorth.LEVELS_PER_IRON, 8.0);
-        assertEquals(8.0, rules(values).withEconomyDefaults().combatValues().get(MonsterWorth.LEVELS_PER_IRON));
-        // Seven set after the revision is the operator's own.
-        var current = new TreeMap<>(RULES.combatValues());
-        current.put(MonsterWorth.LEVELS_PER_IRON, 7.0);
-        assertEquals(7.0, rules(current).withEconomyDefaults().combatValues().get(MonsterWorth.LEVELS_PER_IRON));
-    }
-
-    static RulesConfig withoutSpoils() {
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeAll(List.of(MonsterWorth.COINS_PER_LEVEL, MonsterWorth.PERMANENT_PERMILLE, MonsterWorth.LEVELS_PER_IRON));
-        return rules(values);
-    }
-
     private static MonsterWallet invested(long milliCoins) {
         return new MonsterWallet(0, false, Map.of(), Map.of(), Map.of(), List.of(), List.of(), 0, Map.of(), "", 0,
                 CreeperTicket.NONE, milliCoins, 0);
@@ -130,15 +86,6 @@ class MonsterWorthTest {
         var committed = engine.committed().participants().get(monster);
         assertEquals(committed.wallet(), projected.wallet());
         assertEquals(16_000, MonsterWorth.milliLevels(RULES, committed.wallet()));
-    }
-
-    @Test void roundsWithoutWorthRulesKeepWorthDisabled() {
-        assertTrue(MonsterWorth.enabled(RULES));
-        var values = new TreeMap<>(RULES.combatValues());
-        values.keySet().removeIf(key -> key.startsWith("worth."));
-        var legacy = rules(values);
-        assertFalse(MonsterWorth.enabled(legacy));
-        assertTrue(MonsterWorth.enabled(legacy.forNewRound()));
     }
 
     @Test void worthRulesMustBeCompleteWholeAndOrdered() {

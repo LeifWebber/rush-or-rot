@@ -1,6 +1,5 @@
 package dev.rushorrot.lobby;
 
-import dev.rushorrot.core.round.MonsterCoins;
 import dev.rushorrot.core.round.MonsterWallet;
 import dev.rushorrot.core.round.MonsterWallet.GearMove;
 import dev.rushorrot.core.round.MonsterWallet.GearPiece;
@@ -68,9 +67,9 @@ public final class MonsterLocker {
     static void configure(MinecraftServer server, CampAccess access) { INSTANCES.put(server, new MonsterLocker(access)); }
     static void unconfigure(MinecraftServer server) { INSTANCES.remove(server); }
 
-    /** Who may use the locker: a camp monster of a coin round that has chosen a role, any of the three. */
+    /** Who may use the locker: a camp monster that has chosen a role, any of the three. */
     private static boolean may(CampAccess access, ServerPlayer player, RoundSnapshot r, Participant p) {
-        return p != null && MonsterCoins.enabled(r.rules()) && access.eligible(player) && p.wallet().roleChosen();
+        return p != null && access.eligible(player) && p.wallet().roleChosen();
     }
 
     /** A main-hand right click on the locker at {@code pos}, already validated by the lobby router. */

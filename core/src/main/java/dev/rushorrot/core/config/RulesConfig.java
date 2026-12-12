@@ -3,8 +3,6 @@ package dev.rushorrot.core.config;
 import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
@@ -14,15 +12,13 @@ import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
- * Immutable, versioned rules for one round. Changing the pending configuration
- * never changes a snapshot already attached to a round. The adapter must use
- * the matching Minecraft version for native combat and generation semantics.
- * The constructor validates the declared version; it does not resolve native
- * combat numbers or certify an installed adapter. Callers changing a version
- * must supply that version's verified numeric snapshot rather than reusing
- * the 26.3 numbers from defaults().
+ * Immutable rules for one round. A new round takes {@link #defaults()} at the server's difficulty; a saved round
+ * reads back its own. Every round carries exactly the default key set: a missing or extra key is refused, so no reader
+ * needs a fallback and no feature depends on whether a key is present. The adapter must use the matching Minecraft
+ * version for native combat and generation semantics.
  */
 public record RulesConfig(
         String minecraftVersion,
@@ -32,7 +28,7 @@ public record RulesConfig(
         long startCountdownMillis,
         long successCelebrationMillis,
         long failureDisplayMillis) {
-    private static final Set<String> SUPPORTED_VERSIONS = Set.of("26.1.2", "26.2", "26.3");
+    private static final Set<String> SUPPORTED_VERSIONS = Set.of("26.3");
     private static final Set<String> FIXED_KEYS = Set.of("minecraftVersion",
             "difficulty", "generationRule", "startCountdownMillis",
             "successCelebrationMillis", "failureDisplayMillis");
@@ -47,104 +43,76 @@ public record RulesConfig(
         generationRule = requireText(generationRule, "generationRule");
         if (generationRule.length() > 4096) throw new IllegalArgumentException("生成规则描述过长");
         Objects.requireNonNull(combatValues, "combatValues");
-        if (combatValues.isEmpty() || combatValues.size() > 256) {
-            throw new IllegalArgumentException("战斗参数必须有 1 至 256 项");
-        }
         var copy = new TreeMap<String, Double>();
         combatValues.forEach((key, value) -> {
-            if (key == null || !key.matches("[a-zA-Z][a-zA-Z0-9_.-]{0,127}")) {
-                throw new IllegalArgumentException("非法战斗参数名: " + key);
-            }
+            if (key == null) throw new IllegalArgumentException("战斗参数名不能为空");
             if (value == null || !Double.isFinite(value) || value < 0) {
                 throw new IllegalArgumentException("战斗参数必须是有限非负数: " + key);
             }
-            validateCombatValue(key, value);
             // Numerically equal rules must share one fingerprint.
             copy.put(key, value == 0 ? 0.0 : value);
         });
-        for (var box : java.util.List.of("negative", "common", "rare", "epic")) {
-            Double min = copy.get("coin.potionBox." + box + "MinSeconds"), max = copy.get("coin.potionBox." + box + "MaxSeconds");
-            if (min != null && max != null && min > max) throw new IllegalArgumentException("盲盒最短时长不能大于最长时长: " + box);
+        var missing = new TreeSet<>(DEFAULT_COMBAT_VALUES.keySet());
+        missing.removeAll(copy.keySet());
+        var extra = new TreeSet<>(copy.keySet());
+        extra.removeAll(DEFAULT_COMBAT_VALUES.keySet());
+        if (!missing.isEmpty() || !extra.isEmpty()) {
+            throw new IllegalArgumentException("规则键必须与默认规则完全一致；缺少: " + missing + "，多出: " + extra);
         }
-        // A shared price ladder climbs as one: its members are all stocked or none, at one base price and one cap.
+        copy.forEach(RulesConfig::validateCombatValue);
+        for (var box : java.util.List.of("negative", "common", "rare", "epic")) {
+            if (copy.get("coin.potionBox." + box + "MinSeconds") > copy.get("coin.potionBox." + box + "MaxSeconds")) {
+                throw new IllegalArgumentException("盲盒最短时长不能大于最长时长: " + box);
+            }
+        }
+        // A shared price ladder climbs as one: its members share one base price and one cap.
         for (var offer : dev.rushorrot.core.round.ShopOffer.values()) {
             var ladder = offer.ladder();
             if (ladder.size() < 2 || offer != ladder.getFirst()) continue;
             for (var member : ladder) {
-                if (copy.containsKey(member.priceKey()) != copy.containsKey(offer.priceKey())
-                        || !Objects.equals(copy.get(member.priceKey()), copy.get(offer.priceKey()))
+                if (!Objects.equals(copy.get(member.priceKey()), copy.get(offer.priceKey()))
                         || !Objects.equals(copy.get(member.capKey()), copy.get(offer.capKey()))) {
-                    throw new IllegalArgumentException("共用价格阶梯的商品必须一起配置，底价和封顶价一致: " + member.priceKey());
+                    throw new IllegalArgumentException("共用价格阶梯的商品底价和封顶价必须一致: " + member.priceKey());
                 }
             }
         }
-        copy.forEach((key, value) -> {
-            if (!key.startsWith("coin.price.")) return;
-            String limitKey = "coin.limit." + key.substring("coin.price.".length());
-            Double limit = copy.get(limitKey);
-            // The highest price must still fit the trade's two payment slots, one native emerald stack each.
-            boolean flat = offerLimitedBy(limitKey).filter(dev.rushorrot.core.round.ShopOffer::flatPrice).isPresent();
-            Double cap = copy.get("coin.cap." + key.substring("coin.price.".length()));
+        for (var offer : dev.rushorrot.core.round.ShopOffer.values()) {
+            if (offer.capped() != copy.containsKey(offer.capKey())) {
+                throw new IllegalArgumentException("封顶价只给声明了封顶的商品: " + offer.capKey());
+            }
+            double price = copy.get(offer.priceKey());
+            if (offer.capped() && (offer.flatPrice() || copy.get(offer.capKey()) < price)) {
+                throw new IllegalArgumentException("封顶价只用于会翻倍的商品，且不能低于底价: " + offer.capKey());
+            }
+            // The highest price must still fit the trade's two payment slots, one native emerald stack each; a shared
+            // ladder climbs through every member's purchases.
+            double limit = offer.ladder().stream().mapToDouble(member -> copy.get(member.limitKey())).sum();
+            double top = price * (offer.flatPrice() ? 1 : Math.pow(2, limit - 1));
+            if (offer.capped()) top = Math.min(top, copy.get(offer.capKey()));
             int max = dev.rushorrot.core.round.MonsterCoins.MAX_PRICE;
-            // A shared ladder climbs through every member's purchases.
-            if (limit != null) limit = offerLimitedBy(limitKey).map(offer -> offer.ladder().stream()
-                    .mapToDouble(member -> copy.getOrDefault(member.limitKey(), 0.0)).sum()).orElse(limit);
-            double top = limit == null ? 0 : value * (flat ? 1 : Math.pow(2, limit - 1));
-            if (cap != null) top = Math.min(top, cap);
-            if (limit == null || top > max) {
-                throw new IllegalArgumentException("怪物币最高价不能超过 " + max + "，且需配置购买上限: " + key);
-            }
-        });
-        copy.forEach((key, value) -> {
-            if (!key.startsWith("coin.cap.")) return;
-            String id = key.substring("coin.cap.".length());
-            Double price = copy.get("coin.price." + id);
-            boolean flat = offerLimitedBy("coin.limit." + id).filter(dev.rushorrot.core.round.ShopOffer::flatPrice).isPresent();
-            if (price == null || flat || value < price) {
-                throw new IllegalArgumentException("封顶价只用于会翻倍的商品，且不能低于底价: " + key);
-            }
-        });
-        var starters = java.util.stream.IntStream.rangeClosed(1, 5).mapToObj(star -> "coin.starter.star" + star).toList();
-        long startersPresent = starters.stream().filter(copy::containsKey).count();
-        if (startersPresent != 0 && startersPresent != starters.size()) throw new IllegalArgumentException("启动资金必须按五个星级完整配置: " + starters);
-        for (int i = 1; startersPresent != 0 && i < starters.size(); i++) {
-            if (copy.get(starters.get(i - 1)) > copy.get(starters.get(i))) throw new IllegalArgumentException("启动资金必须逐级不减");
+            if (top > max) throw new IllegalArgumentException("怪物币最高价不能超过 " + max + ": " + offer.priceKey());
         }
-        if (copy.keySet().stream().anyMatch(key -> key.startsWith("worth."))) {
-            if (!copy.keySet().containsAll(WORTH_DEFAULTS.keySet())) {
-                throw new IllegalArgumentException("身价参数必须完整配置: " + WORTH_DEFAULTS.keySet());
-            }
-            if (copy.get("worth.baseLevel") > copy.get("worth.maxLevel")) {
-                throw new IllegalArgumentException("身价基础等级不能超过身价上限");
-            }
-            // Rounds saved before kill spoils carry none of these keys and keep their old rewards.
-            long spoils = SPOILS_DEFAULTS.keySet().stream().filter(copy::containsKey).count();
-            if (spoils != 0 && spoils != SPOILS_DEFAULTS.size()) {
-                throw new IllegalArgumentException("击杀奖励参数必须完整配置: " + SPOILS_DEFAULTS.keySet());
-            }
-            if (spoils != 0 && (copy.get("worth.coinsPerLevel") < 1 || copy.get("worth.levelsPerIron") < 1
-                    || copy.get("worth.permanentPermille") > 1000)) {
-                throw new IllegalArgumentException("身价投入折算需至少 1 币一级、至少 1 级一个铁锭，永久升级按不超过千分之一千计入");
+        for (int star = 2; star <= 5; star++) {
+            if (copy.get("coin.starter.star" + (star - 1)) > copy.get("coin.starter.star" + star)) {
+                throw new IllegalArgumentException("启动资金必须逐级不减");
             }
         }
-        if (copy.keySet().stream().anyMatch(key -> key.startsWith("bounty.") && !retiredKey(key))) {
-            if (!copy.keySet().containsAll(BOUNTY_CORE_KEYS)) {
-                throw new IllegalArgumentException("悬赏参数必须完整配置: " + BOUNTY_CORE_KEYS);
-            }
-            var thresholds = java.util.List.of("bounty.star2Threat", "bounty.star3Threat", "bounty.star4Threat", "bounty.star5Threat");
-            long present = thresholds.stream().filter(copy::containsKey).count();
-            // Rounds saved before absolute stars carry none and read the current defaults.
-            if (present != 0 && present != thresholds.size()) throw new IllegalArgumentException("悬赏星级阈值必须完整配置: " + thresholds);
-            if (present != 0 && !(copy.get("bounty.star2Threat") < copy.get("bounty.star3Threat")
-                    && copy.get("bounty.star3Threat") < copy.get("bounty.star4Threat")
-                    && copy.get("bounty.star4Threat") < copy.get("bounty.star5Threat"))) {
-                throw new IllegalArgumentException("悬赏星级阈值必须逐级递增");
-            }
-            if (!(copy.get("bounty.star2Multiplier") <= copy.get("bounty.star3Multiplier")
-                    && copy.get("bounty.star3Multiplier") <= copy.get("bounty.star4Multiplier")
-                    && copy.get("bounty.star4Multiplier") <= copy.get("bounty.star5Multiplier"))) {
-                throw new IllegalArgumentException("悬赏倍率必须逐级不减");
-            }
+        if (copy.get("worth.baseLevel") > copy.get("worth.maxLevel")) {
+            throw new IllegalArgumentException("身价基础等级不能超过身价上限");
+        }
+        if (copy.get("worth.coinsPerLevel") < 1 || copy.get("worth.levelsPerIron") < 1
+                || copy.get("worth.permanentPermille") > 1000) {
+            throw new IllegalArgumentException("身价投入折算需至少 1 币一级、至少 1 级一个铁锭，永久升级按不超过千分之一千计入");
+        }
+        if (!(copy.get("bounty.star2Threat") < copy.get("bounty.star3Threat")
+                && copy.get("bounty.star3Threat") < copy.get("bounty.star4Threat")
+                && copy.get("bounty.star4Threat") < copy.get("bounty.star5Threat"))) {
+            throw new IllegalArgumentException("悬赏星级阈值必须逐级递增");
+        }
+        if (!(copy.get("bounty.star2Multiplier") <= copy.get("bounty.star3Multiplier")
+                && copy.get("bounty.star3Multiplier") <= copy.get("bounty.star4Multiplier")
+                && copy.get("bounty.star4Multiplier") <= copy.get("bounty.star5Multiplier"))) {
+            throw new IllegalArgumentException("悬赏倍率必须逐级不减");
         }
         combatValues = Collections.unmodifiableSortedMap(copy);
         requireDuration(startCountdownMillis, "startCountdownMillis");
@@ -152,29 +120,31 @@ public record RulesConfig(
         requireDuration(failureDisplayMillis, "failureDisplayMillis");
     }
 
-    /** New rounds use the current native roles. */
+    /** The rules every new round starts from, before the server's difficulty is applied. */
     public static RulesConfig defaults() {
-        return new RulesConfig("26.3", Difficulty.HARD,
-                "normal", Map.ofEntries(
-                Map.entry("zombie.maxHealth", 20.0),
-                Map.entry("zombie.movementAttribute", 0.23),
-                Map.entry("zombie.armor", 2.0),
-                Map.entry("zombie.baseMeleeDamage", 3.0),
-                Map.entry("zombie.meleeIntervalTicks", 20.0),
-                Map.entry("skeleton.maxHealth", 20.0),
-                Map.entry("skeleton.movementAttribute", 0.25),
-                Map.entry("skeleton.armor", 0.0),
-                Map.entry("skeleton.bowChargeTicks", 20.0),
-                Map.entry("creeper.maxHealth", 20.0),
-                Map.entry("creeper.movementAttribute", 0.25),
-                Map.entry("creeper.armor", 0.0),
-                Map.entry("creeper.fuseTicks", 30.0),
-                Map.entry("creeper.explosionStrength", 3.0),
-                Map.entry("monster.deployCooldownMillis", 45_000.0),
-                Map.entry("monster.returnChannelMillis", 4_000.0),
-                Map.entry("round.rescueMillis", 90_000.0)),
-                START_COUNTDOWN_MILLIS, 90_000, FAILURE_DISPLAY_MILLIS).withEconomyDefaults();
+        return new RulesConfig("26.3", Difficulty.HARD, "normal", DEFAULT_COMBAT_VALUES,
+                START_COUNTDOWN_MILLIS, 90_000, FAILURE_DISPLAY_MILLIS);
     }
+
+    /** Native role attributes and the round's own timers. */
+    private static final Map<String, Double> BASE_DEFAULTS = Map.ofEntries(
+            Map.entry("zombie.maxHealth", 20.0),
+            Map.entry("zombie.movementAttribute", 0.23),
+            Map.entry("zombie.armor", 2.0),
+            Map.entry("zombie.baseMeleeDamage", 3.0),
+            Map.entry("zombie.meleeIntervalTicks", 20.0),
+            Map.entry("skeleton.maxHealth", 20.0),
+            Map.entry("skeleton.movementAttribute", 0.25),
+            Map.entry("skeleton.armor", 0.0),
+            Map.entry("skeleton.bowChargeTicks", 20.0),
+            Map.entry("creeper.maxHealth", 20.0),
+            Map.entry("creeper.movementAttribute", 0.25),
+            Map.entry("creeper.armor", 0.0),
+            Map.entry("creeper.fuseTicks", 30.0),
+            Map.entry("creeper.explosionStrength", 3.0),
+            Map.entry("monster.deployCooldownMillis", 45_000.0),
+            Map.entry("monster.returnChannelMillis", 4_000.0),
+            Map.entry("round.rescueMillis", 90_000.0));
 
     /** Longer blessings that still lengthen the altar's blessing before it reaches its five-minute cap. */
     private static final int LONGER_BLESSING_STEPS = (int) Math.ceil(
@@ -279,26 +249,6 @@ public record RulesConfig(
             Map.entry("bounty.star3Multiplier", 1.5),
             Map.entry("bounty.star4Multiplier", 2.0),
             Map.entry("bounty.star5Multiplier", 2.5));
-    /** Keys every round with bounties carries, before and after absolute stars. */
-    private static final Set<String> BOUNTY_CORE_KEYS = Set.of("bounty.killPoints", "bounty.star2Multiplier",
-            "bounty.star3Multiplier", "bounty.star4Multiplier", "bounty.star5Multiplier");
-
-    /**
-     * Retired keys: rounds saved with them still decode, pending rules drop them. Coin bounty and survival keys
-     * predate relative bounties; the floor, ratios and hunted points predate absolute stars; the flat coins for a
-     * slain monster, the flat starting fund and the single volley cooldown predate stars deciding them; the triple
-     * volley's arrow count and interval went with the volley (docs/plan/骷髅专武.md §5.1).
-     */
-    private static boolean retiredKey(String key) {
-        return key.startsWith("coin.bounty.") || key.startsWith("coin.survival.") || key.equals("bounty.floor")
-                || key.startsWith("bounty.") && key.endsWith("Ratio") || key.equals("bounty.huntedPoints")
-                || key.equals("coin.killedByHuman") || key.equals("coin.starter") || key.equals("skeleton.burstCooldownMillis")
-                || key.equals("skeleton.burstCount") || key.equals("skeleton.burstIntervalMillis")
-                || key.equals("coin.price.regeneration") || key.equals("coin.limit.regeneration")
-                || key.equals("coin.potion.regenerationSeconds")
-                // The witch's charged sortie became the creeper booth's charge (coin.creeperCharge).
-                || key.equals("coin.price.charged") || key.equals("coin.limit.charged");
-    }
 
     /** Worth runs from level 10 to 30, one level per damage point; a slain body sprays 10 experience per level and leaves a book from level 15. */
     private static final Map<String, Double> WORTH_DEFAULTS = Map.ofEntries(
@@ -310,8 +260,7 @@ public record RulesConfig(
 
     /**
      * Kill spoils (issue #106): every 5 coins a sortie carries adds a level, round-long upgrades count a tenth of what
-     * they cost, and a slain body drops an iron ingot per 6 levels (2026-12-11: was 7). Kept apart from {@link #WORTH_DEFAULTS} so rounds
-     * saved before spoils, which have worth but none of these keys, still validate.
+     * they cost, and a slain body drops an iron ingot per 6 levels (2026-12-11: was 7).
      */
     private static final Map<String, Double> SPOILS_DEFAULTS = Map.of(
             "worth.coinsPerLevel", 5.0,
@@ -343,173 +292,61 @@ public record RulesConfig(
      */
     private static final Map<String, Double> END_PORTAL_DEFAULTS = dev.rushorrot.core.round.EndPortalReveal.DEFAULTS;
 
-    /**
-     * Revision of the defaults that stored pending rules have been migrated to; rules stored before revisions were
-     * recorded read as revision 1. A migration runs once, when pending rules are first read under a newer revision:
-     * after that the revision is stored with them, so an operator may set any value again, an earlier default included.
-     */
-    public static final String DEFAULTS_REVISION_KEY = "defaults.revision";
-
-    /**
-     * Each revision's retuned defaults, from revision 2 on: a value still on the previous default moves to the new
-     * one. Rules stored at an older revision replay every later step in order, each step at most once.
-     */
-    private static final java.util.List<Map<String, Map.Entry<Double, Double>>> RETUNED_DEFAULTS = java.util.List.of(
-            // Revision 2 (docs/plan/击败锁定与怪物平衡.md).
-            Map.of("monster.deployCooldownMillis", Map.entry(30_000.0, 45_000.0),
-                    "monster.returnChannelMillis", Map.entry(5_000.0, 4_000.0),
-                    "coin.killedByHuman", Map.entry(5.0, 8.0)),
-            // Revision 3: one random piece of gear priced against a spawn egg, not above it.
-            Map.of("coin.price.trialKey", Map.entry(15.0, 5.0),
-                    "coin.price.ominousKey", Map.entry(40.0, 12.0)),
-            // Revision 4 (docs/plan/悬赏分档与追猎强度.md): kills score well below milestones; a tighter volley.
-            Map.of("bounty.killPoints", Map.entry(3.0, 2.0),
-                    "skeleton.burstIntervalMillis", Map.entry(300.0, 200.0)),
-            // Revision 5 (issue #88): vault keys are cheaper, flat-priced and bought as often as the camp holds gear.
-            Map.of("coin.price.trialKey", Map.entry(5.0, 3.0), "coin.limit.trialKey", Map.entry(2.0, 16.0),
-                    "coin.price.ominousKey", Map.entry(12.0, 8.0), "coin.limit.ominousKey", Map.entry(1.0, 16.0)),
-            // Revision 6 (docs/plan/怪物盲盒.md): the monster box arrives; eggs and soulcatcher tiers cost a little more.
-            Map.of("coin.price.adultEgg", Map.entry(6.0, 8.0),
-                    "coin.price.babyEgg", Map.entry(16.0, 20.0),
-                    "coin.price.soulcatcherTier", Map.entry(30.0, 32.0)),
-            // Revision 7 (docs/plan/女巫药水与药水盲盒.md): fire resistance becomes a cheap staple.
-            Map.of("coin.price.fireResistance", Map.entry(6.0, 5.0)),
-            // Revision 8 (docs/plan/复生补给与女巫说明.md): a cheaper bell and bread, a slightly dearer bonus chest.
-            Map.of("coin.price.bonusChest", Map.entry(30.0, 35.0),
-                    "coin.price.bell", Map.entry(45.0, 15.0),
-                    "coin.price.bread", Map.entry(30.0, 20.0)),
-            // Revision 9 (docs/plan/女巫药水与药水盲盒.md 第 9 节): buffs last longer. A blind box's range moves only when both
-            // of its ends still sit on the old defaults (see migrateStep), so an operator's edit never leaves min above max.
-            Map.ofEntries(Map.entry("coin.potion.swiftnessSeconds", Map.entry(180.0, 300.0)),
-                    Map.entry("coin.potion.fireResistanceSeconds", Map.entry(180.0, 300.0)),
-                    Map.entry("coin.potion.absorptionSeconds", Map.entry(120.0, 300.0)),
-                    Map.entry("coin.potion.resistanceSeconds", Map.entry(90.0, 180.0)),
-                    Map.entry("coin.potionBox.commonMinSeconds", Map.entry(45.0, 90.0)),
-                    Map.entry("coin.potionBox.commonMaxSeconds", Map.entry(90.0, 180.0)),
-                    Map.entry("coin.potionBox.rareMinSeconds", Map.entry(60.0, 120.0)),
-                    Map.entry("coin.potionBox.rareMaxSeconds", Map.entry(120.0, 240.0)),
-                    Map.entry("coin.potionBox.epicMinSeconds", Map.entry(90.0, 180.0)),
-                    Map.entry("coin.potionBox.epicMaxSeconds", Map.entry(180.0, 300.0))),
-            // Revision 10 (docs/plan/女巫药水与药水盲盒.md): cheaper blind boxes, priced below the fixed bottles they gamble on.
-            Map.of("coin.price.commonPotionBox", Map.entry(8.0, 5.0),
-                    "coin.price.rarePotionBox", Map.entry(18.0, 12.0),
-                    "coin.price.epicPotionBox", Map.entry(35.0, 25.0)),
-            // Revision 11: the creeper's charge moved from the witch to its booth, and the plain unlock got cheaper.
-            Map.of("coin.creeperUnlock", Map.entry(40.0, 35.0)),
-            // Revision 12 (docs/plan/苦力怕付费解锁.md 第 1 节): the plain unlock got cheaper again.
-            Map.of("coin.creeperUnlock", Map.entry(35.0, 30.0)),
-            // Revision 13 (docs/plan/集结区统一入场.md 第 1 节): the start countdown is a fixed field, not a combat value,
-            // so this step is empty and withEconomyDefaults moves it; see START_COUNTDOWN_REVISION.
-            Map.of(),
-            // Revision 14 (2026-12-03): a rescue lasts long enough to cross a large camp, or to reach a totem on the ground.
-            Map.of("round.rescueMillis", Map.entry(60_000.0, 90_000.0)),
-            // Revision 15 (2026-12-04, docs/plan/悬赏分档与追猎强度.md 第 6.3 节): a slain monster earns about half as much again.
-            Map.of("coin.killedByHuman.star1", Map.entry(8.0, 12.0),
-                    "coin.killedByHuman.star2", Map.entry(10.0, 15.0),
-                    "coin.killedByHuman.star3", Map.entry(13.0, 20.0),
-                    "coin.killedByHuman.star4", Map.entry(16.0, 24.0),
-                    "coin.killedByHuman.star5", Map.entry(20.0, 30.0)),
-            // Revision 16 (2026-12-07): the failure screen is a fixed field, not a combat value, so this step is empty and
-            // withEconomyDefaults moves it; see FAILURE_DISPLAY_REVISION.
-            Map.of(),
-            // Revision 17 (2026-12-11): a slain monster drops an iron ingot per 6 levels of worth, not 7.
-            Map.of("worth.levelsPerIron", Map.entry(7.0, 6.0)),
-            // Revision 18 (docs/plan/寄存柜.md 第 3 节): the camp keeps gear in the locker, no longer up to 16 pieces, so
-            // keys are bought up to a stack.
-            Map.of("coin.limit.trialKey", Map.entry(16.0, (double) MAX_KEY_LIMIT),
-                    "coin.limit.ominousKey", Map.entry(16.0, (double) MAX_KEY_LIMIT)),
-            // Revision 19 (2026-12-11, docs/plan/悬赏分档与追猎强度.md 第 6.2 节): head bounties were far too rich at high
-            // stars; one star now pays a little too (coin.headBounty.star1 arrives as a new default).
-            Map.of("coin.headBounty.star2", Map.entry(40.0, 32.0),
-                    "coin.headBounty.star3", Map.entry(80.0, 64.0),
-                    "coin.headBounty.star4", Map.entry(150.0, 96.0),
-                    "coin.headBounty.star5", Map.entry(250.0, 128.0)));
-    private static final int DEFAULTS_REVISION = 1 + RETUNED_DEFAULTS.size();
-
     /** How long the assembly circle counts down once someone is ready (2026-12-01: 30 seconds became 15). */
     private static final long START_COUNTDOWN_MILLIS = 15_000;
-    /** The revision that shortened the start countdown; stored rules below it still on the old default move to the new. */
-    private static final int START_COUNTDOWN_REVISION = 13;
-    private static final long OLD_START_COUNTDOWN_MILLIS = 30_000;
 
     /** How long a failed round shows "挑战失败，等待下一局" before the next one opens (2026-12-07: 30 seconds became 15). */
     private static final long FAILURE_DISPLAY_MILLIS = 15_000;
-    /** The revision that shortened the failure screen; stored rules below it still on the old default move to the new. */
-    private static final int FAILURE_DISPLAY_REVISION = 16;
-    private static final long OLD_FAILURE_DISPLAY_MILLIS = 30_000;
-
-    private int defaultsRevision() {
-        return combatValues.getOrDefault(DEFAULTS_REVISION_KEY, 1.0).intValue();
-    }
 
     /**
-     * Adds missing coin, worth, sortie, totem and End portal values to stored pending rules and migrates them to the current
-     * {@link #DEFAULTS_REVISION} once; values an operator already set are otherwise kept.
+     * Every rule value a round carries, and the only key set a round may carry: the groups above merged. The key set
+     * is part of the saved format (see RulesConfigKeysTest).
      */
-    public RulesConfig withEconomyDefaults() {
-        boolean current = defaultsRevision() >= DEFAULTS_REVISION;
-        if (current && COIN_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
-                && WORTH_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
-                && SPOILS_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
-                && SORTIE_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
-                && TOTEM_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
-                && END_PORTAL_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
-                && BOUNTY_DEFAULTS.keySet().stream().allMatch(combatValues::containsKey)
-                && combatValues.keySet().stream().noneMatch(RulesConfig::retiredKey)) return this;
-        var values = new TreeMap<>(combatValues);
-        values.keySet().removeIf(RulesConfig::retiredKey);
-        long countdown = startCountdownMillis;
-        long failureDisplay = failureDisplayMillis;
-        if (!current) {
-            if (defaultsRevision() < START_COUNTDOWN_REVISION && countdown == OLD_START_COUNTDOWN_MILLIS) {
-                countdown = START_COUNTDOWN_MILLIS;
-            }
-            if (defaultsRevision() < FAILURE_DISPLAY_REVISION && failureDisplay == OLD_FAILURE_DISPLAY_MILLIS) {
-                failureDisplay = FAILURE_DISPLAY_MILLIS;
-            }
-            for (int revision = Math.max(defaultsRevision(), 1) + 1; revision <= DEFAULTS_REVISION; revision++) {
-                migrateStep(values, RETUNED_DEFAULTS.get(revision - 2));
-            }
-            values.put(DEFAULTS_REVISION_KEY, (double) DEFAULTS_REVISION);
+    private static final Map<String, Double> DEFAULT_COMBAT_VALUES = merged(BASE_DEFAULTS, COIN_DEFAULTS,
+            BOUNTY_DEFAULTS, WORTH_DEFAULTS, SPOILS_DEFAULTS, SORTIE_DEFAULTS, TOTEM_DEFAULTS, END_PORTAL_DEFAULTS);
+
+    @SafeVarargs
+    private static Map<String, Double> merged(Map<String, Double>... groups) {
+        var all = new TreeMap<String, Double>();
+        for (var group : groups) {
+            group.forEach((key, value) -> {
+                if (all.put(key, value) != null) throw new IllegalStateException("默认规则键重复: " + key);
+            });
         }
-        BOUNTY_DEFAULTS.forEach(values::putIfAbsent);
-        COIN_DEFAULTS.forEach(values::putIfAbsent);
-        WORTH_DEFAULTS.forEach(values::putIfAbsent);
-        SPOILS_DEFAULTS.forEach(values::putIfAbsent);
-        SORTIE_DEFAULTS.forEach(values::putIfAbsent);
-        TOTEM_DEFAULTS.forEach(values::putIfAbsent);
-        END_PORTAL_DEFAULTS.forEach(values::putIfAbsent);
-        return new RulesConfig(minecraftVersion, difficulty, generationRule, values,
-                countdown, successCelebrationMillis, failureDisplay);
+        return Collections.unmodifiableSortedMap(all);
     }
 
-    /**
-     * Applies one revision's retuned defaults. A blind box's {@code ...MinSeconds}/{@code ...MaxSeconds} pair moves
-     * together or not at all: moving only one end to a new default could leave the minimum above the maximum an
-     * operator set, and such rules refuse to load.
-     */
-    private static void migrateStep(TreeMap<String, Double> values, Map<String, Map.Entry<Double, Double>> step) {
-        var before = Map.copyOf(values);
-        step.forEach((key, change) -> {
-            String partner = rangePartner(key);
-            if (partner != null) {
-                var partnerChange = step.get(partner);
-                if (partnerChange != null && !partnerChange.getKey().equals(before.get(partner))) return;
-            }
-            values.replace(key, change.getKey(), change.getValue());
+    /** A rule value; every key of the default rules is present in every round's rules. */
+    public double value(String key) {
+        Double value = combatValues.get(key);
+        if (value == null) throw new IllegalArgumentException("规则中没有这个键: " + key);
+        return value;
+    }
+
+    /** {@link #value} rounded to an int, for counts, coins and levels. */
+    public int intValue(String key) {
+        return (int) Math.min(Integer.MAX_VALUE, Math.round(value(key)));
+    }
+
+    /** {@link #value} rounded to a long, for milliseconds. */
+    public long longValue(String key) {
+        return Math.round(value(key));
+    }
+
+    /** These rules with one value replaced; the key must already exist. */
+    public RulesConfig with(String key, double value) {
+        return with(Map.of(key, value));
+    }
+
+    /** These rules with some values replaced; every key must already exist, so the key set never changes. */
+    public RulesConfig with(Map<String, Double> overrides) {
+        var values = new TreeMap<>(combatValues);
+        overrides.forEach((key, value) -> {
+            if (!values.containsKey(key)) throw new IllegalArgumentException("规则中没有这个键: " + key);
+            values.put(key, value);
         });
-    }
-
-    private static String rangePartner(String key) {
-        if (!key.startsWith("coin.potionBox.")) return null;
-        if (key.endsWith("MinSeconds")) return key.substring(0, key.length() - "MinSeconds".length()) + "MaxSeconds";
-        if (key.endsWith("MaxSeconds")) return key.substring(0, key.length() - "MaxSeconds".length()) + "MinSeconds";
-        return null;
-    }
-
-    /** Only for pending/new rounds. Never apply this to an existing round snapshot. */
-    public RulesConfig forNewRound() {
-        return withEconomyDefaults();
+        return new RulesConfig(minecraftVersion, difficulty, generationRule, values,
+                startCountdownMillis, successCelebrationMillis, failureDisplayMillis);
     }
 
     public RulesConfig withDifficulty(Difficulty nextDifficulty) {
@@ -565,16 +402,6 @@ public record RulesConfig(
                     Long.parseLong(values.getProperty("failureDisplayMillis")));
         } catch (NumberFormatException badNumber) {
             throw new IllegalArgumentException("规则配置数值格式错误", badNumber);
-        }
-    }
-
-    public static RulesConfig read(Path path) throws IOException {
-        Objects.requireNonNull(path, "path");
-        if (Files.size(path) > MAX_CONFIG_LENGTH) throw new IOException("规则配置文件过大: " + path);
-        try {
-            return decode(Files.readString(path, StandardCharsets.UTF_8));
-        } catch (IllegalArgumentException invalid) {
-            throw new IOException("非法规则配置，未应用: " + path, invalid);
         }
     }
 
@@ -634,19 +461,16 @@ public record RulesConfig(
                 throw new IllegalArgumentException("次数或时间必须是可用的正整数: " + key);
             }
         }
-        if (key.startsWith("coin.") && !retiredKey(key)
+        if (key.startsWith("coin.")
                 && (value != Math.rint(value) || value > Integer.MAX_VALUE)) {
             throw new IllegalArgumentException("怪物币参数必须是整数: " + key);
         }
         if (key.startsWith("worth.") && (value != Math.rint(value) || value > 1_000_000)) {
             throw new IllegalArgumentException("身价参数必须是不超过 1000000 的整数: " + key);
         }
-        if ((key.endsWith("Points") || key.endsWith("Threat") || key.equals("bounty.floor")) && key.startsWith("bounty.")
+        if ((key.endsWith("Points") || key.endsWith("Threat")) && key.startsWith("bounty.")
                 && (value != Math.rint(value) || value > 1_000_000)) {
             throw new IllegalArgumentException("悬赏分值必须是不超过 1000000 的正整数: " + key);
-        }
-        if (key.startsWith("bounty.") && key.endsWith("Ratio") && value >= 1) {
-            throw new IllegalArgumentException("悬赏星级比例必须在 0 与 1 之间: " + key);
         }
         if (key.startsWith("bounty.") && key.endsWith("Multiplier") && (value < 1 || value > 100)) {
             throw new IllegalArgumentException("悬赏倍率必须在 1 与 100 之间: " + key);

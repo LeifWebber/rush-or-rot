@@ -109,7 +109,7 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
     /** The revival totems the witch holds for her totem trade ({@link RoundCommons#witchTotemStock}). */
     public int witchTotemStock() { return commons.witchTotemStock(); }
 
-    /** The registered loose totem behind {@code token}; in a coin round an expired one returns to the witch. */
+    /** The registered loose totem behind {@code token}; an expired one returns to the witch. */
     public java.util.Optional<LooseTotem> looseTotem(UUID token) {
         return java.util.Optional.ofNullable(looseTotems().get(token));
     }

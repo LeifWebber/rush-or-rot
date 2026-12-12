@@ -325,29 +325,6 @@ class LooseTotemTest {
 
     // ---- Bound (守恒 1.3) ----
 
-    @Test void withoutCoinsARegisteredDropNeverExpiresWithinTheRound() {
-        var token = UUID.randomUUID();
-        var values = new java.util.TreeMap<>(RulesConfig.defaults().combatValues());
-        values.keySet().removeIf(key -> key.startsWith("coin."));
-        var base = RulesConfig.defaults();
-        var noCoins = new RulesConfig(base.minecraftVersion(), base.difficulty(),
-                base.generationRule(), values, base.startCountdownMillis(), base.successCelebrationMillis(), base.failureDisplayMillis());
-        assertFalse(MonsterCoins.enabled(noCoins));
-        var players = new LinkedHashMap<UUID, Participant>();
-        for (var p : List.of(human(killer), human(victim), human(bystander))) players.put(p.id(), p);
-        var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 123, 0, noCoins, RoundPhase.RUNNING,
-                PauseReason.SERVER_STOPPED, 100, 0, players, true, false, null, Map.of(token, byHuman(100))), clock);
-        for (var p : players.values()) apply(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));
-        clock.seconds(3 * 3_600);
-        var tick = TestTicks.tick(engine);
-        assertEquals("TICK", tick.eventType());
-        apply(engine, tick);
-        assertTrue(engine.view().looseTotem(token).isPresent(), "Still lying there hours later");
-        assertEquals(0, engine.view().witchTotemStock());
-        apply(engine, pickup(engine, token, bystander));
-        assertEquals(1, player(engine, bystander).revivalCharges());
-    }
-
     @Test void theBoundEvictsTheEarliestDropsLowestTokenFirstAndNeverFails() {
         var totems = new LinkedHashMap<UUID, LooseTotem>();
         for (int i = 0; i < LooseTotem.MAX_REGISTERED; i++) {

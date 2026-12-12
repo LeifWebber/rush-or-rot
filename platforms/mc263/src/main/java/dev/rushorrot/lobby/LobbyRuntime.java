@@ -355,13 +355,13 @@ public final class LobbyRuntime {
     static LobbyRoleModels.CreeperBooth creeperBooth(ServerPlayer viewer) {
         var b = BINDINGS.get(viewer.level().getServer());
         var round = b == null ? null : b.session.snapshot().orElse(null);
-        if (round == null || !MonsterCoins.creeperPaid(round.rules())) return LobbyRoleModels.CreeperBooth.NATIVE;
+        if (round == null) return LobbyRoleModels.CreeperBooth.NATIVE;
         var p = round.participants().get(viewer.getUUID());
         if (p == null || p.role().isExcluded()) return LobbyRoleModels.CreeperBooth.NATIVE;
         return switch (p.wallet().creeperTicket()) {
             case NONE -> new LobbyRoleModels.CreeperBooth(LobbyRoleModels.CreeperState.LOCKED, MonsterCoins.creeperUnlockPrice(round.rules()));
             case PLAIN -> new LobbyRoleModels.CreeperBooth(LobbyRoleModels.CreeperState.UNLOCKED,
-                    MonsterCoins.creeperChargeable(round.rules()) ? MonsterCoins.creeperChargePrice(round.rules()) : 0);
+                    MonsterCoins.creeperChargePrice(round.rules()));
             case CHARGED -> new LobbyRoleModels.CreeperBooth(LobbyRoleModels.CreeperState.CHARGED, 0);
         };
     }
@@ -380,7 +380,7 @@ public final class LobbyRuntime {
      * human is below three stars. Empty when the paid-creeper rules allow the hunt; core checks the same at commit.
      */
     private static Optional<String> creeperRefusal(RoundSnapshot round, Participant p, UUID target) {
-        if (!paidCreeper(round.rules(), p)) return Optional.empty();
+        if (p.monsterRole() != MonsterRole.CREEPER) return Optional.empty();
         if (!p.wallet().creeperTicket().unlocked())
             return Optional.of("苦力怕的出击资格已用掉 · 回苦力怕展位付 " + MonsterCoins.creeperUnlockPrice(round.rules()) + " 怪物币解锁");
         var quarry = round.participants().get(target);
@@ -395,9 +395,6 @@ public final class LobbyRuntime {
         var round = b == null ? null : b.session.snapshot().orElse(null);
         var p = round == null ? null : round.participants().get(hunter.getUUID());
         return p == null || p.role() != ParticipantRole.MONSTER_LOBBY ? Optional.empty() : creeperRefusal(round, p, target);
-    }
-    static boolean paidCreeper(RulesConfig rules, Participant p) {
-        return p.monsterRole() == MonsterRole.CREEPER && MonsterCoins.creeperPaid(rules);
     }
     private static boolean personalOpen(Binding b, RoundSnapshot r) {
         return (r.phase() == RoundPhase.RUNNING || r.phase() == RoundPhase.RESCUE)
@@ -968,10 +965,10 @@ public final class LobbyRuntime {
             b.channels.remove(p.id()); b.retracks.remove(p.id());
             MonsterRoles.clear(player);
             b.profiles.returnMonsterToLobby(player, after);
-            // A kill that earned a revival in a coin round is summoned to the altar's steps, facing the beam.
+            // A kill that earned a revival is summoned to the altar's steps, facing the beam.
             // A dead body was replaced by its native respawn, so look the player up again.
             var summoned = server.getPlayerList().getPlayer(p.id());
-            if (dev.rushorrot.core.round.MonsterCoins.enabled(after.rules()) && p.revivalCharges() > old.revivalCharges()
+            if (p.revivalCharges() > old.revivalCharges()
                     && summoned != null && dev.rushorrot.world.LobbyWorld.isLobby(summoned.level())
                     && dev.rushorrot.world.LobbyWorld.open(server).safeLanding(Landing.ALTAR))
                 b.profiles.placeInLobby(summoned, Landing.ALTAR);
@@ -979,7 +976,7 @@ public final class LobbyRuntime {
     }
     /** A camp monster holding a revival is pointed to the altar instead of hunting, choosing or shopping. */
     public static boolean revivalFirst(ServerPlayer player, RoundSnapshot round, dev.rushorrot.core.round.Participant p) {
-        if (!dev.rushorrot.core.round.MonsterCoins.enabled(round.rules()) || !p.revivalEntitled()) return false;
+        if (!p.revivalEntitled()) return false;
         Notices.refuse(player, Replies.REVIVAL_FIRST);
         sound(player, false);
         return true;
@@ -1119,11 +1116,11 @@ public final class LobbyRuntime {
         }
         if (role != null && revivalFirst(player, r, p)) return;
         if (role == null) return;
-        boolean unlocking = role == MonsterRole.CREEPER && MonsterCoins.creeperPaid(r.rules()) && !p.wallet().creeperTicket().unlocked();
+        boolean unlocking = role == MonsterRole.CREEPER && !p.wallet().creeperTicket().unlocked();
         // A second payment at the booth calls lightning down on a creeper already let out (§7); any other role's
         // click on it only picks the creeper again.
         boolean charging = role == MonsterRole.CREEPER && !unlocking && p.monsterRole() == MonsterRole.CREEPER
-                && MonsterCoins.creeperChargeable(r.rules()) && p.wallet().creeperTicket() == dev.rushorrot.core.round.CreeperTicket.PLAIN;
+                && p.wallet().creeperTicket() == dev.rushorrot.core.round.CreeperTicket.PLAIN;
         int price = unlocking ? MonsterCoins.creeperUnlockPrice(r.rules()) : charging ? MonsterCoins.creeperChargePrice(r.rules()) : 0;
         if (charging) {
             if (p.wallet().coins() < price) {
@@ -1291,7 +1288,7 @@ public final class LobbyRuntime {
             if (identity != null && identity.role() == ParticipantRole.MONSTER_LOBBY) {
                 boolean cooling = identity.monsterCooldownNanos() > 0;
                 if (Boolean.TRUE.equals(b.cooling.put(identity.id(), cooling)) && !cooling) {
-                    if (paidCreeper(r.rules(), identity) && !identity.wallet().creeperTicket().unlocked())
+                    if (identity.monsterRole() == MonsterRole.CREEPER && !identity.wallet().creeperTicket().unlocked())
                         Notices.hint(observer, "出击冷却结束 · 苦力怕要先回展位解锁");
                     else { Notices.hint(observer, "可以再次出击了"); sound(observer, true); }
                 }
@@ -1352,8 +1349,8 @@ public final class LobbyRuntime {
                         hints.offer("hunt", dev.rushorrot.core.lobby.LobbyHints.Priority.PROGRESS, state, now + 300);
                     } else if (attempt != null || b.committing.contains(p.id()) || b.resumptions.containsKey(p.id()))
                         hints.offer("hunt", dev.rushorrot.core.lobby.LobbyHints.Priority.PROGRESS, "正在出击……", now + 300);
-                    else if (!dev.rushorrot.core.round.MonsterCoins.enabled(r.rules()) || !p.revivalEntitled()) {
-                        boolean creeper = paidCreeper(r.rules(), p);
+                    else if (!p.revivalEntitled()) {
+                        boolean creeper = p.monsterRole() == MonsterRole.CREEPER;
                         var available = targets.stream().filter(target -> target.state() == LobbyProjections.State.AVAILABLE)
                                 .map(target -> target.originalProfile().id())
                                 .filter(id -> !creeper || !belowCreeperStars(standings, id)).toList();
@@ -1384,8 +1381,8 @@ public final class LobbyRuntime {
                         });
                         dev.rushorrot.monster.MonsterParking.describe(p.wallet().parked()).ifPresent(parked -> hints.offer("parked",
                                 dev.rushorrot.core.lobby.LobbyHints.Priority.FACILITY, "暂存的出击：" + Notices.key(parked)
-                                        + (dev.rushorrot.core.round.MonsterWorth.enabled(r.rules()) ? " · 身价 "
-                                        + Notices.key(dev.rushorrot.core.round.MonsterWorth.level(dev.rushorrot.core.round.MonsterWorth.milliLevels(r.rules(), p.wallet()))) + " 级" : ""),
+                                        + " · 身价 "
+                                        + Notices.key(dev.rushorrot.core.round.MonsterWorth.level(dev.rushorrot.core.round.MonsterWorth.milliLevels(r.rules(), p.wallet()))) + " 级",
                                 now + 300));
                     }
                 }
@@ -1483,7 +1480,7 @@ public final class LobbyRuntime {
     private static Map<UUID, LobbyProjections.Look> seenBy(Participant monster, Map<UUID, LobbyProjections.Look> looks,
                                                            Map<UUID, Integer> hunters, RulesConfig rules, Map<UUID, Bounty.Standing> standings) {
         if (monster == null || monster.role() != ParticipantRole.MONSTER_LOBBY) return looks;
-        boolean creeper = paidCreeper(rules, monster);
+        boolean creeper = monster.monsterRole() == MonsterRole.CREEPER;
         var seen = new HashMap<UUID, LobbyProjections.Look>();
         looks.forEach((id, look) -> {
             if (creeper && belowCreeperStars(standings, id)) {

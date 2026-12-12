@@ -658,8 +658,8 @@ public final class LobbyRuntimeGameTest {
                     var current = session.get();
                     var round = current.snapshot().orElseThrow();
                     var hunter = round.participants().get(hunterId);
-                    if (!MonsterCoins.creeperPaid(round.rules()) || hunter.role() != ParticipantRole.MONSTER_LOBBY)
-                        throw new IllegalStateException("Creeper funding requires a paid round and a camp monster");
+                    if (hunter.role() != ParticipantRole.MONSTER_LOBBY)
+                        throw new IllegalStateException("Creeper funding requires a camp monster");
                     current.requestMonsterCoinPickup(round.roundId(), hunterId, hunter.lifeSequence(), hunter.monsterDeploymentSequence(),
                             MonsterCoins.creeperUnlockPrice(round.rules()), credit::set);
                 })

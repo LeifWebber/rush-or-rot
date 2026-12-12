@@ -12,18 +12,12 @@ import dev.rushorrot.core.round.ParticipantRole;
  */
 public final class LateShelter {
     public static final String KEY = "entry.lateShelterMillis";
-    public static final long DEFAULT_MILLIS = 300_000;
     public static final String NAME = "初入荒野";
 
     private LateShelter() {}
 
-    /** Only the courtyard's personal hunt lets a monster choose its target. */
-    public static boolean enabled(RulesConfig rules) {
-        return true;
-    }
-
     public static long durationNanos(RulesConfig rules) {
-        return Math.multiplyExact(rules.combatValues().getOrDefault(KEY, (double) DEFAULT_MILLIS).longValue(), 1_000_000L);
+        return Math.multiplyExact(rules.longValue(KEY), 1_000_000L);
     }
 
     /**
@@ -37,7 +31,7 @@ public final class LateShelter {
 
     /** Human time this life still has to spend before it can be hunted; zero when it is not sheltered at all. */
     public static long remainingNanos(RulesConfig rules, Participant participant) {
-        if (participant == null || !enabled(rules) || participant.role() != ParticipantRole.HUMAN_ACTIVE
+        if (participant == null || participant.role() != ParticipantRole.HUMAN_ACTIVE
                 || !participant.lateEntrant() || participant.lifeSequence() != 1
                 || participant.shelterWaived()) return 0;
         return Math.max(0, durationNanos(rules) - participant.lifeHumanNanos());

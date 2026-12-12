@@ -29,7 +29,7 @@ class MonsterSessionTest {
         Path path = seed();
         try (var session = open(path)) {
             var answer = new AtomicReference<RoundSession.Reply>();
-            session.requestMonsterRole(round, player, 3, 4, MonsterRole.CREEPER, answer::set);
+            session.requestMonsterRole(round, player, 3, 4, MonsterRole.SKELETON, answer::set);
             assertNull(answer.get());
             assertEquals(MonsterRole.ZOMBIE, session.snapshot().orElseThrow().participants().get(player).monsterRole());
             pump(() -> answer.get() != null);
@@ -48,9 +48,9 @@ class MonsterSessionTest {
             pump(() -> !session.mutationPending());
             assertEquals(ParticipantRole.MONSTER_DEPLOYED, session.snapshot().orElseThrow().participants().get(player).role());
             assertEquals(6, session.snapshot().orElseThrow().participants().get(player).monsterDeploymentSequence());
-            request(reply -> session.requestMonsterReturn(round, player, 3, 6, "{\"form\":\"CREEPER\"}", reply));
+            request(reply -> session.requestMonsterReturn(round, player, 3, 6, "{\"form\":\"SKELETON\"}", reply));
             var saved = session.snapshot().orElseThrow().participants().get(player);
-            assertEquals(MonsterRole.CREEPER, saved.monsterRole());
+            assertEquals(MonsterRole.SKELETON, saved.monsterRole());
             assertEquals(MonsterDimension.OVERWORLD, saved.monsterDimension());
             assertFalse(saved.revivalEntitled());
         }
@@ -59,7 +59,7 @@ class MonsterSessionTest {
             assertTrue(saved.cleanShutdown());
             assertEquals(6, saved.participants().get(player).monsterDeploymentSequence());
             assertEquals(0, saved.participants().get(player).monsterCooldownNanos(), "A deliberate return needs no deploy wait");
-            assertEquals("{\"form\":\"CREEPER\"}", saved.participants().get(player).wallet().parked(), "The paused body is durable in SQLite");
+            assertEquals("{\"form\":\"SKELETON\"}", saved.participants().get(player).wallet().parked(), "The paused body is durable in SQLite");
         }
     }
 
@@ -181,8 +181,7 @@ class MonsterSessionTest {
         var players = new java.util.LinkedHashMap<UUID, Participant>();
         players.put(player, participant);
         for (var other : others) players.put(other.id(), other);
-        var rules = RulesConfig.decode(RulesConfig.defaults().encode()
-                .replaceAll("(?m)^combat\\.coin\\.creeperUnlock=.*\n", ""));
+        var rules = RulesConfig.defaults();
         var snapshot = new RoundSnapshot(round, 1, 123, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, players, true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {

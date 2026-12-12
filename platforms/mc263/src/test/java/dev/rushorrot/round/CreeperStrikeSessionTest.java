@@ -105,7 +105,6 @@ class CreeperStrikeSessionTest {
     Path seed() throws Exception {
         Path path = temp.toRealPath().resolve("strike-" + UUID.randomUUID() + ".sqlite");
         var rules = RulesConfig.defaults();
-        assertTrue(MonsterCoins.creeperPaid(rules), "The default rules sell the creeper ticket");
         var wallet = MonsterWallet.EMPTY.credit(50).unlockCreeper(MonsterCoins.creeperUnlockPrice(rules));
         // In the camp with a plain ticket; open() sends it out on sortie 1.
         var player = new Participant(creeper, "Creeper", ParticipantRole.MONSTER_LOBBY, false, false, 100, 0, 1, 0,

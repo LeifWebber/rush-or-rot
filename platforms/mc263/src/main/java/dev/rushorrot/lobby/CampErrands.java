@@ -5,7 +5,6 @@ import dev.rushorrot.core.lobby.LobbyHints;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.LobbyPlan;
 import dev.rushorrot.core.lobby.plan.Point;
-import dev.rushorrot.core.round.MonsterCoins;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.RoundPhase;
 import dev.rushorrot.core.round.RoundSnapshot;
@@ -157,7 +156,7 @@ public final class CampErrands {
         boolean departing = LobbyRuntime.huntTarget(player).isPresent() || LobbyRuntime.submitting(player);
         boolean found = Integer.valueOf(lobby.planGeneration()).equals(this.found.get(player.getUUID()));
         return CampErrand.of(new CampErrand.Situation(p == null ? null : p.role(), p != null && p.revivalEntitled(),
-                MonsterCoins.enabled(round.rules()), departing, assembly, round.phase() == RoundPhase.COUNTDOWN, found));
+                departing, assembly, round.phase() == RoundPhase.COUNTDOWN, found));
     }
 
     /** Nowhere to go: the marker comes off the bar and the line off the action bar. */

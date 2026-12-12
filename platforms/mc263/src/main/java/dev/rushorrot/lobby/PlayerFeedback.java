@@ -110,8 +110,7 @@ public final class PlayerFeedback {
                 if (now - FROZEN_SINCE.computeIfAbsent(player, ignored -> now) >= FROZEN_HINT_DELAY_MILLIS)
                     hints.offer("profile", LobbyHints.Priority.RECOVERY, "正在整理行囊，稍等片刻……", now + 300);
             } else FROZEN_SINCE.remove(player);
-            boolean holdsTotem = p != null && p.role() == ParticipantRole.MONSTER_LOBBY && p.revivalEntitled()
-                    && dev.rushorrot.core.round.MonsterCoins.enabled(r.rules());
+            boolean holdsTotem = p != null && p.role() == ParticipantRole.MONSTER_LOBBY && p.revivalEntitled();
             CampErrands.update(player, p, r, suspended, hints, now);
             dev.rushorrot.world.FarLandings.arrived(player).ifPresent(text -> hints.offer("landing", LobbyHints.Priority.TARGET, text, now + 6000));
             // Absent humans are waited for as a rescue, which speaks through its stage bar; see RoundEngine.live.

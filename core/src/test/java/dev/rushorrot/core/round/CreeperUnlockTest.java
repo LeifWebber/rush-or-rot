@@ -140,15 +140,15 @@ class CreeperUnlockTest {
 
     @Test void chargingNeedsAnUnlockedTicketWhichItUpgradesOnceForCoins() {
         var none = MonsterWallet.EMPTY.credit(100);
-        assertEquals("请先解锁苦力怕。", assertThrows(IllegalStateException.class, () -> none.chargeCreeper(RULES, 40)).getMessage());
+        assertEquals("请先解锁苦力怕。", assertThrows(IllegalStateException.class, () -> none.chargeCreeper(40)).getMessage());
         var poor = MonsterWallet.EMPTY.credit(74).unlockCreeper(35);
-        var refusal = assertThrows(Refusal.Exception.class, () -> poor.chargeCreeper(RULES, 40));
+        var refusal = assertThrows(Refusal.Exception.class, () -> poor.chargeCreeper(40));
         assertEquals(Refusal.NOT_ENOUGH_COINS, refusal.refusal());
         assertTrue(refusal.getMessage().contains("需要 40，现有 39"));
-        var charged = MonsterWallet.EMPTY.credit(100).unlockCreeper(35).chargeCreeper(RULES, 40);
+        var charged = MonsterWallet.EMPTY.credit(100).unlockCreeper(35).chargeCreeper(40);
         assertEquals(CreeperTicket.CHARGED, charged.creeperTicket());
         assertEquals(25, charged.coins());
-        assertEquals("苦力怕已经带电。", assertThrows(IllegalStateException.class, () -> charged.chargeCreeper(RULES, 40)).getMessage());
+        assertEquals("苦力怕已经带电。", assertThrows(IllegalStateException.class, () -> charged.chargeCreeper(40)).getMessage());
         assertEquals(0, charged.sortieInvestment(), "a charge bought in the camp counts when the creeper sets out");
         assertTrue(charged.creeperTicket().unlocked());
         assertTrue(charged.creeperTicket().charged());
@@ -191,16 +191,6 @@ class CreeperUnlockTest {
         accept(engine, engine.proposeMonsterDeath(UUID.randomUUID(), round, hunter, 1, 1));
         assertEquals(MonsterRole.CREEPER, hunter(engine).monsterRole());
         assertEquals("请先解锁苦力怕。", assertThrows(IllegalStateException.class, () -> charge(engine, 40)).getMessage());
-    }
-
-    @Test void roundsWithoutABoothChargeCannotChargeACreeper() {
-        var old = RulesConfig.decode(RULES.encode().replace("combat.coin.creeperCharge=40.0\n", ""));
-        assertTrue(MonsterCoins.creeperPaid(old));
-        assertFalse(MonsterCoins.creeperChargeable(old));
-        assertTrue(MonsterCoins.creeperChargeable(RULES));
-        var engine = engine(old, camp(100), true);
-        select(engine, MonsterRole.CREEPER);
-        assertThrows(IllegalStateException.class, () -> charge(engine, 40));
     }
 
     @Test void aChargedTicketSurvivesEveryEndingThatKeepsTheTicket() {
@@ -318,21 +308,6 @@ class CreeperUnlockTest {
         assertEquals(ParticipantRole.MONSTER_LOBBY, hunter(engine).role());
         assertFalse(hunter(engine).wallet().creeperTicket().unlocked());
         assertEquals(6, hunter(engine).wallet().coins());
-    }
-
-    @Test void oldRulesAndRulesWithoutBountiesKeepCreepersFreeAndUnrestricted() {
-        var old = RulesConfig.decode(RULES.encode().replace("combat.coin.creeperUnlock=30.0\n", ""));
-        var noBounties = RulesConfig.decode(RULES.encode().replaceAll("(?m)^combat\\.bounty\\..*\n", ""));
-        assertFalse(old.combatValues().containsKey(MonsterCoins.CREEPER_UNLOCK));
-        for (var rules : List.of(old, noBounties)) {
-            assertFalse(MonsterCoins.creeperPaid(rules));
-            var engine = engine(rules, camp(0), false);
-            select(engine, MonsterRole.CREEPER);
-            assertEquals(0, hunter(engine).wallet().coins());
-            assertFalse(hunter(engine).wallet().creeperTicket().unlocked());
-            hunt(engine, oneStar);
-            assertEquals(Sortie.onto(oneStar, 1).landed(), hunter(engine).sortie());
-        }
     }
 
     private RoundEngine deployed() {

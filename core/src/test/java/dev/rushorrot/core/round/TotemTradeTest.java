@@ -81,7 +81,7 @@ class TotemTradeTest {
     @Test void theCreeperBoothCountsWhileGiftsIncomeAndAdministratorsDoNot() {
         var wallet = MonsterWallet.EMPTY.credit(100).chooseRole(RULES, MonsterRole.CREEPER).unlockCreeper(35);
         assertEquals(35, wallet.netSpent());
-        wallet = wallet.chargeCreeper(RULES, 40);
+        wallet = wallet.chargeCreeper(40);
         assertEquals(75, wallet.netSpent());
         assertEquals(75, wallet.spendCoins(10).netSpent(), "Dropped or taken coins are not spending");
         assertEquals(75, wallet.credit(50).netSpent(), "Income is not spending");

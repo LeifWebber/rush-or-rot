@@ -86,7 +86,7 @@ public final class MonsterPotions {
         return switch (box) { case COMMON -> COMMON_COLOR; case RARE -> RARE_COLOR; case EPIC -> EPIC_COLOR; };
     }
 
-    private static int seconds(RulesConfig rules, String key) { return MonsterCoins.amount(rules, key); }
+    private static int seconds(RulesConfig rules, String key) { return rules.intValue(key); }
 
     private static ItemStack custom(Holder<MobEffect> effect, int amplifier, int seconds) {
         var stack = new ItemStack(Items.POTION);
@@ -98,7 +98,7 @@ public final class MonsterPotions {
     /** The sortie's bottles, one per purchase: potions never stack. */
     static void give(ServerPlayer player, dev.rushorrot.core.round.MonsterWallet kit, RulesConfig rules, MonsterRole role) {
         for (var offer : ShopOffer.values()) {
-            if (!offer.potion() || !MonsterCoins.offered(rules, offer)) continue;
+            if (!offer.potion()) continue;
             for (int i = 0; i < kit.carried(offer); i++) player.getInventory().add(sortieBottle(player, offer, rules, role));
         }
     }
@@ -139,7 +139,7 @@ public final class MonsterPotions {
         catch (IllegalArgumentException unknown) { return; }
         var form = MonsterRoles.currentForm(player);
         var rules = MonsterRoundRuntime.rules(player).orElseGet(RulesConfig::defaults);
-        if (form == null || !PotionBox.configured(rules)) return;
+        if (form == null) return;
         var random = player.getRandom();
         var doses = box.draw(rules, form.role, new RandomGenerator() {
             @Override public long nextLong() { return random.nextLong(); }

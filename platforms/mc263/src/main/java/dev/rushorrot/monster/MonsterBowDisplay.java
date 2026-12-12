@@ -85,9 +85,9 @@ public final class MonsterBowDisplay {
      * The bow's whole description (docs/plan/骷髅专武.md §5, §8): a line for each skill it has, the quiver's readiness,
      * the sneaking skill a later level 5 did not bring, then the upgrades ({@link #armsLines}).
      */
-    static List<String> lore(BowArms arms, BowProfile profile, int tier, boolean armsForSale, boolean quiverReady) {
+    static List<String> lore(BowArms arms, BowProfile profile, int tier, boolean quiverReady) {
         var lines = new ArrayList<>(skillLines(profile, quiverReady));
-        lines.addAll(armsLines(arms, profile, tier, armsForSale));
+        lines.addAll(armsLines(arms, profile, tier));
         return List.copyOf(lines);
     }
 
@@ -113,8 +113,8 @@ public final class MonsterBowDisplay {
      * tier brings, and the numbers {@code profile} actually shoots with. The longest charge reads as the experience bar
      * counts it, the full draw included ({@link BowProfile#chargeMillis}).
      */
-    static List<String> armsLines(BowArms arms, BowProfile profile, int tier, boolean armsForSale) {
-        if (!arms.upgraded()) return armsForSale ? List.of(UPGRADE_HINT) : List.of();
+    static List<String> armsLines(BowArms arms, BowProfile profile, int tier) {
+        if (!arms.upgraded()) return List.of(UPGRADE_HINT);
         var lines = new ArrayList<String>();
         lines.add("冲锋 **" + arms.assault() + "** 级 · 沉稳 **" + arms.steady() + "** 级 · 重弓 **" + arms.heavy() + "** 级");
         lines.add("本次追 **★" + HuntPressure.tier(tier) + "**，专武发挥 **" + Math.round(HuntPressure.armsShare(tier) * 100) + "%**");
@@ -142,10 +142,10 @@ public final class MonsterBowDisplay {
      * nothing but its name. Resends the owner's bows only when the visible name, readiness, bar pixel or description
      * changes, and chimes privately when the quiver comes ready.
      */
-    static void update(ServerPlayer player, MonsterForm form, BowArms arms, BowProfile profile, int tier, boolean armsForSale,
+    static void update(ServerPlayer player, MonsterForm form, BowArms arms, BowProfile profile, int tier,
                        long remainingMillis, long cooldownMillis) {
         boolean quiver = profile != null && profile.has(BowSkill.QUIVER);
-        var lore = profile == null ? List.<String>of() : lore(arms, profile, tier, armsForSale, ready(remainingMillis, cooldownMillis));
+        var lore = profile == null ? List.<String>of() : lore(arms, profile, tier, ready(remainingMillis, cooldownMillis));
         var next = new Dressing(MonsterRoles.binding(player), look(form, quiver, remainingMillis, cooldownMillis, lore));
         var previous = DRESSINGS.put(player.getUUID(), next);
         if (next.equals(previous)) return;
