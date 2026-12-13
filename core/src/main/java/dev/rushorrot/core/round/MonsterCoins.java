@@ -23,7 +23,7 @@ public final class MonsterCoins {
     public static final String ABSORPTION_SECONDS = "coin.potion.absorptionSeconds";
     public static final String RESISTANCE_SECONDS = "coin.potion.resistanceSeconds";
     public static final String POISON_SECONDS = "coin.potion.poisonSeconds";
-    /** One trade slot holds one native emerald stack; a price above it spills into the second payment slot. */
+    /** One trade payment slot holds one native stack (64) of coins; a price above it spills into the second payment slot. */
     public static final int STACK_PRICE = 64;
     /** The highest price a trade can ask: one native stack in each of its two payment slots. */
     public static final int MAX_PRICE = 2 * STACK_PRICE;

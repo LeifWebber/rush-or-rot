@@ -239,6 +239,8 @@ public final class IdentityRuntimeGameTest {
                     "Native respawn and reconnect cannot duplicate the dropped human inventory (" + stage + "): " + inventory(player));
             var ender = player.getEnderChestInventory().getItem(0);
             test.assertTrue(ender.is(Items.EMERALD) && !CampKit.isCoin(ender), "The ender storage keeps the human's plain emeralds, not coins");
+            test.assertFalse(CampKit.isCoin(new ItemStack(Items.AMETHYST_SHARD, 6)) || CampKit.isCoinBag(new ItemStack(Items.AMETHYST_SHARD, 6)),
+                    "Plain amethyst shards are not coins");
             test.assertValueEqual(ender.getCount(), 6, "This round's ender storage survives death and native reconnect");
             var advancement = server.getAdvancements().get(Identifier.parse("minecraft:story/mine_stone"));
             test.assertTrue(player.getAdvancements().getOrStartProgress(advancement).isDone(), "This round's native completed advancement survives");

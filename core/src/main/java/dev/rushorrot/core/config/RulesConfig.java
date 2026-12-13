@@ -76,7 +76,7 @@ public record RulesConfig(
             if (offer.capped() && (offer.flatPrice() || copy.get(offer.capKey()) < price)) {
                 throw new IllegalArgumentException("封顶价只用于会翻倍的商品，且不能低于底价: " + offer.capKey());
             }
-            // The highest price must still fit the trade's two payment slots, one native emerald stack each; a shared
+            // The highest price must still fit the trade's two payment slots, one native stack of coins (64) each; a shared
             // ladder climbs through every member's purchases.
             double limit = offer.ladder().stream().mapToDouble(member -> copy.get(member.limitKey())).sum();
             double top = price * (offer.flatPrice() ? 1 : Math.pow(2, limit - 1));

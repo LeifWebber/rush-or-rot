@@ -24,7 +24,7 @@ import net.minecraft.sounds.SoundSource;
  *
  * <p>Text is written in a small markup so the core rule layer can produce hints without Minecraft types:
  * {@code **key**} is white, {@code [[name]]} is a bold white player name, {@code ·} is dark gray and everything else
- * is gray, and {@code {{…}}} wears the coin item's green (see {@link #COINS}). The one token {@link #END_PORTAL} wears the
+ * is gray, and {@code {{…}}} wears the coin item's light purple (see {@link #COINS}). The one token {@link #END_PORTAL} wears the
  * End's purple, in the two lines that tell of a revealed End portal on the locator bar; any other {@code <<} or
  * {@code >>} is plain text. A line that starts with {@link #WARNING}
  * is a warning ({@link #warn}): all of it bold gold but its {@code ·} separators, other markers dropped. The other colour the rules allow needs
@@ -40,7 +40,7 @@ public final class Notices {
     public static final Style KEY = Style.EMPTY.withColor(ChatFormatting.WHITE).withItalic(false);
     public static final Style NAME = KEY.withBold(true);
     private static final Style SEPARATOR = Style.EMPTY.withColor(ChatFormatting.DARK_GRAY).withItalic(false);
-    private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
+    private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.LIGHT_PURPLE).withItalic(false);
     /** The End's purple of the revealed End portals' bowtie ({@link dev.rushorrot.locator.MarkerColors#END_PURPLE}). */
     private static final Style END = Style.EMPTY.withColor(TextColor.fromRgb(dev.rushorrot.locator.MarkerColors.END_PURPLE))
             .withItalic(false);

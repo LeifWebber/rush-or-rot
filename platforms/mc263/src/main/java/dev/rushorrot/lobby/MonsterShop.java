@@ -436,7 +436,7 @@ public final class MonsterShop {
         }
 
         private static ItemCost coins(int count) {
-            return new ItemCost(Items.EMERALD, count).withComponents(builder -> builder
+            return new ItemCost(Items.AMETHYST_SHARD, count).withComponents(builder -> builder
                     .expect(DataComponents.CUSTOM_DATA, CampKit.coin(1).get(DataComponents.CUSTOM_DATA))
                     .expect(DataComponents.CUSTOM_NAME, CampKit.coinName()));
         }

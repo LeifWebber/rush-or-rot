@@ -16,7 +16,7 @@ class NoticesTest {
     private static final Style KEY = Style.EMPTY.withColor(ChatFormatting.WHITE).withItalic(false);
     private static final Style NAME = KEY.withBold(true);
     private static final Style SEPARATOR = Style.EMPTY.withColor(ChatFormatting.DARK_GRAY).withItalic(false);
-    private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
+    private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.LIGHT_PURPLE).withItalic(false);
     private static final TextColor GOLD = TextColor.fromLegacyFormat(ChatFormatting.GOLD);
 
     private static MutableComponent run(String text, Style style) { return Component.literal(text).setStyle(style); }

@@ -70,7 +70,7 @@ public final class CampKit {
 
     /** Identical components on every coin stack, so one trade cost predicate matches them all. */
     public static ItemStack coin(int count) {
-        var stack = new ItemStack(Items.EMERALD, count);
+        var stack = new ItemStack(Items.AMETHYST_SHARD, count);
         var data = new CompoundTag(); data.putBoolean(COIN, true);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
         stack.set(DataComponents.CUSTOM_NAME, coinName());
@@ -79,29 +79,29 @@ public final class CampKit {
     }
 
     public static Component coinName() {
-        return Component.literal("怪物币").withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GREEN));
+        return Component.literal("怪物币").withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.LIGHT_PURPLE));
     }
 
     /**
-     * {@code count} bags of {@link MonsterCoins#COINS_PER_BAG} coins each: a stackable emerald drawn as the native green
+     * {@code count} bags of {@link MonsterCoins#COINS_PER_BAG} coins each: a stackable amethyst shard drawn as the native purple
      * bundle, so it stacks to 64 and has none of a bundle's own behaviour. No trade cost matches it, so the witch is
      * always paid in loose coins.
      */
     public static ItemStack coinBag(int count) {
-        var stack = new ItemStack(Items.EMERALD, count);
+        var stack = new ItemStack(Items.AMETHYST_SHARD, count);
         var data = new CompoundTag(); data.putString(KEY, COIN_BAG); data.putString(USAGE, COIN_USAGE);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-        stack.set(DataComponents.CUSTOM_NAME, Component.literal("一袋怪物币").withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GREEN)));
-        stack.set(DataComponents.ITEM_MODEL, Items.DYED_BUNDLE.green().components().get(DataComponents.ITEM_MODEL));
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal("一袋怪物币").withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.LIGHT_PURPLE)));
+        stack.set(DataComponents.ITEM_MODEL, Items.DYED_BUNDLE.purple().components().get(DataComponents.ITEM_MODEL));
         stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         return stack;
     }
 
     public static boolean isCoin(ItemStack stack) {
-        return stack.is(Items.EMERALD) && stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().contains(COIN);
+        return stack.is(Items.AMETHYST_SHARD) && stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().contains(COIN);
     }
 
-    public static boolean isCoinBag(ItemStack stack) { return stack.is(Items.EMERALD) && COIN_BAG.equals(tag(stack)); }
+    public static boolean isCoinBag(ItemStack stack) { return stack.is(Items.AMETHYST_SHARD) && COIN_BAG.equals(tag(stack)); }
 
     /** How many coins a loose or bagged coin stack is worth; nothing for any other stack. */
     public static int coinValue(ItemStack stack) {
