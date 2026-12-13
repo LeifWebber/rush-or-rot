@@ -36,6 +36,11 @@ public final class AdminAlerts {
         fault.filter(f -> f.kind().needsOperator()).filter(f -> admin(player)).ifPresent(f -> player.sendSystemMessage(line(f)));
     }
 
+    /** A note from this start-up an operator should know but need not act on, told to each operator who joins. */
+    public static void startupNote(ServerPlayer player, String note) {
+        if (admin(player)) player.sendSystemMessage(Component.literal("[怪猎速通] " + note).withStyle(ChatFormatting.YELLOW));
+    }
+
     public static void stop(MinecraftServer server) { ANNOUNCED.remove(server); }
 
     static Component line(AdminFaults.Fault fault) {

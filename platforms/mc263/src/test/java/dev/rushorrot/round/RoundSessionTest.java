@@ -214,7 +214,7 @@ final class RoundSessionTest {
             clock.addAndGet(TimeUnit.SECONDS.toNanos(7));
             session.tick(); // Keep a durable checkpoint pending while the death arrives.
             clock.addAndGet(TimeUnit.SECONDS.toNanos(2));
-            session.captureDeath(session.snapshot().orElseThrow().roundId(), player, 1, 0, null, Optional.empty(), false);
+            session.terminal().captureDeath(session.snapshot().orElseThrow().roundId(), player, 1, 0, null, Optional.empty(), false);
             clock.addAndGet(TimeUnit.SECONDS.toNanos(100)); // Delayed IO callback must not extend the death time.
             pumpUntil(callbacks, () -> session.snapshot().orElseThrow().participants().get(player).role() == ParticipantRole.MONSTER_LOBBY);
             assertEquals(TimeUnit.SECONDS.toNanos(9), session.snapshot().orElseThrow().challengeNanos());
@@ -267,7 +267,7 @@ final class RoundSessionTest {
             pumpUntil(callbacks, () -> !session.mutationPending());
             clock.addAndGet(TimeUnit.SECONDS.toNanos(7));
             admitSurvivor(session, callbacks);
-            session.captureDeath(session.snapshot().orElseThrow().roundId(), player, 1, 0, null, Optional.empty(), false);
+            session.terminal().captureDeath(session.snapshot().orElseThrow().roundId(), player, 1, 0, null, Optional.empty(), false);
             pumpUntil(callbacks, () -> !session.mutationPending());
             assertEquals(ParticipantRole.MONSTER_LOBBY, session.snapshot().orElseThrow().participants().get(player).role());
             assertEquals(TimeUnit.SECONDS.toNanos(7), session.view().orElseThrow().challengeNanos());
@@ -569,7 +569,7 @@ final class RoundSessionTest {
             startRunningWithOneHuman(session, callbacks, clock, player);
             admitSurvivor(session, callbacks);
             clock.addAndGet(TimeUnit.SECONDS.toNanos(7));
-            session.captureDeath(session.snapshot().orElseThrow().roundId(), player, 1, 0, null, Optional.empty(), false);
+            session.terminal().captureDeath(session.snapshot().orElseThrow().roundId(), player, 1, 0, null, Optional.empty(), false);
             assertTrue(session.mutationPending(), "The death commit stays stalled while no callback is pumped");
             // A held death keeps the profile locked, so the adapter reports the same connection every tick.
             for (int tick = 0; tick < 600; tick++) session.onOnline(player, "Human", true);

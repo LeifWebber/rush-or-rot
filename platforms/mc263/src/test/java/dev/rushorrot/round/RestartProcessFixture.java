@@ -332,8 +332,8 @@ public final class RestartProcessFixture {
         var lethal = new CombatEvent(round, UUID.randomUUID(), UUID.randomUUID(), 1, dragon, Optional.of(origin),
                 CombatEvent.Attribution.HUMAN, "minecraft:player_attack", Optional.of(PLAYER), Optional.of(PLAYER),
                 1, true, clock.get());
-        session.captureDragonDeath(lethal, dragon, null);
-        session.finishDamageBatch(round, lethal.batchId());
+        session.terminal().captureDragonDeath(lethal, dragon, null);
+        session.terminal().finishDamageBatch(round, lethal.batchId());
         idle(session);
         check(snapshot(session).result() != null, "Actual terminal transaction produced result");
     }

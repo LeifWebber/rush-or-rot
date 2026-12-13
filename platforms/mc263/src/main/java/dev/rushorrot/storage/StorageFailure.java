@@ -1,5 +1,6 @@
 package dev.rushorrot.storage;
 
+import dev.rushorrot.persistence.IncompatibleStoreException;
 import java.sql.SQLException;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -11,6 +12,11 @@ public final class StorageFailure {
     public static String advice(Throwable failure) {
         var seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
         for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+            // Reached only when the start-up discard (IncompatibleCompetitionData) could not move the old data aside.
+            if (cause instanceof IncompatibleStoreException) {
+                return "这是存储格式版本不兼容，不是数据损坏。服务器启动时会把不兼容的比赛数据自动移到世界目录下的 rush_or_rot/discarded，"
+                        + "这次没有移成：请按控制台里“丢弃不兼容版本的比赛数据失败”一条的原因处理（例如世界目录没有写权限），然后重启服务器。";
+            }
             if (cause instanceof SQLException sql) {
                 // SQLite extended result codes retain the primary result in the low byte.
                 switch (sql.getErrorCode() & 0xff) {

@@ -57,6 +57,8 @@ import org.slf4j.LoggerFactory;
 public final class RoundRuntime {
     private static final Logger LOGGER = LoggerFactory.getLogger("ror-round");
     private static final Map<MinecraftServer, RoundSession> SESSIONS = new IdentityHashMap<>();
+    /** What this start-up's discard of incompatible competition data (issue #185) tells each operator who joins. */
+    private static final Map<MinecraftServer, String> DISCARD_NOTES = new IdentityHashMap<>();
     private static final Map<MinecraftServer, RoundWorldBundle> WORLDS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, PlayerProfiles> PROFILES = new IdentityHashMap<>();
     /** Human bodies whose death loot was just sealed for their next life; their death leaves no 遗落之地 behind. */
@@ -116,6 +118,20 @@ public final class RoundRuntime {
         dev.rushorrot.world.RoundWorldRouting.registerFormalOverworld(RoundRuntime::formalOverworld);
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             if (!RushOrRotProperties.competitionEnabled()) return;
+            // Before anything opens the round database, its profiles or checkpoints: a store of another schema would stop
+            // the competition, so it and everything naming its rounds move aside and the competition starts over.
+            try {
+                dev.rushorrot.storage.IncompatibleCompetitionData.discardIfIncompatible(server.getWorldPath(LevelResource.ROOT),
+                        java.time.Clock.systemDefaultZone()).ifPresent(discarded -> {
+                    LOGGER.warn("{}", discarded.notice());
+                    DISCARD_NOTES.put(server, discarded.notice());
+                });
+            } catch (dev.rushorrot.storage.IncompatibleCompetitionData.IncompleteDiscardException failure) {
+                LOGGER.error("丢弃不兼容版本的比赛数据失败：{}", failure.getMessage(), failure);
+            } catch (Exception failure) {
+                // The database could not be read at all: damage is the round session's to report; nothing moved.
+                LOGGER.error("无法读取比赛数据库的存储格式版本，没有丢弃任何数据", failure);
+            }
             var recovery = new dev.rushorrot.storage.FullCheckpoint(server.getWorldPath(LevelResource.ROOT)).restore();
             if (!recovery.message().isEmpty()) LOGGER.warn("{}", recovery.message());
             var lobby = LobbyWorld.open(server);
@@ -245,10 +261,10 @@ public final class RoundRuntime {
                     return session.competitionLocked() && !CelebrationRuntime.arena(level);
                 }
                 @Override public boolean mayDamage(net.minecraft.server.level.ServerLevel level, UUID batchId) {
-                    return !session.competitionLocked() || session.terminalBatchId().filter(id -> id.equals(batchId)).isPresent()
+                    return !session.competitionLocked() || session.terminal().terminalBatchId().filter(id -> id.equals(batchId)).isPresent()
                             || CelebrationRuntime.arena(level);
                 }
-                @Override public void batchClosed(UUID roundId, UUID batchId) { session.finishDamageBatch(roundId, batchId); }
+                @Override public void batchClosed(UUID roundId, UUID batchId) { session.terminal().finishDamageBatch(roundId, batchId); }
                 @Override public void playerDamaged(net.minecraft.server.level.ServerLevel level, ServerPlayer victim,
                         dev.rushorrot.core.combat.CombatOrigin origin, float incomingDamage, boolean ownBowArrow) {
                     var round = session.snapshot().orElse(null);
@@ -264,10 +280,10 @@ public final class RoundRuntime {
                 var dragon = verifiedFirstDragon(worlds, event);
                 if (dragon.isPresent()) {
                     // Looked at now, while the blow lands; the session keeps it only if the arbiter names this attacker.
-                    session.captureDragonDeath(event, dragon.orElseThrow(), dev.rushorrot.record.FinisherLooks.capture(server, event, blow));
+                    session.terminal().captureDragonDeath(event, dragon.orElseThrow(), dev.rushorrot.record.FinisherLooks.capture(server, event, blow));
                     return;
                 }
-                session.captureLethalEvidence(event);
+                session.terminal().captureLethalEvidence(event);
                 session.recordEvidence(new EvidenceWrite(event.roundId(), event.eventId(), "COMBAT", CombatEventCodec.encode(event)));
             });
             while (!bootstrapCallbacks.isEmpty()) bootstrapCallbacks.remove().run();
@@ -492,7 +508,7 @@ public final class RoundRuntime {
                         participant.lifeSequence(), killCredit, kept,
                         epitaph.filter(dev.rushorrot.death.DeathNarration.Epitaph::avenged).isPresent(), player.connection);
                 boolean reported = dev.rushorrot.lobby.CampArrivals.report(player.level().getServer(), report);
-                boolean captured = session.captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(),
+                boolean captured = session.terminal().captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(),
                         participant.monsterDeploymentSequence(), CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
                         false, drop, trophy);
                 if (reported && !captured) dev.rushorrot.lobby.CampArrivals.withdraw(player.level().getServer(), report);
@@ -511,7 +527,7 @@ public final class RoundRuntime {
                 if (profiles != null) profiles.holdDeath(player);
                 // Whatever the death batch makes of it, this sortie ended in a fall: its camp stand-in shatters.
                 dev.rushorrot.lobby.CampStandIns.fell(player);
-                session.captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(), participant.monsterDeploymentSequence(),
+                session.terminal().captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(), participant.monsterDeploymentSequence(),
                         CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
                         dev.rushorrot.monster.MonsterRoles.recentlyHurtByOtherPlayer(player), Optional.empty(), Optional.empty(), assailants);
             }
@@ -535,6 +551,7 @@ public final class RoundRuntime {
             }
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            DISCARD_NOTES.remove(server);
             var session = SESSIONS.get(server);
             if (session == null) return;
             dev.rushorrot.admin.AdminAlerts.stop(server);
@@ -618,6 +635,8 @@ public final class RoundRuntime {
         dev.rushorrot.admin.AdminPanel.install(ADMIN, SESSIONS::get);
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             if (SESSIONS.containsKey(server)) dev.rushorrot.admin.AdminAlerts.joined(handler.player, ADMIN.fault(server));
+            var discarded = DISCARD_NOTES.get(server);
+            if (discarded != null) dev.rushorrot.admin.AdminAlerts.startupNote(handler.player, discarded);
         });
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(ADMIN.attach(Commands.literal("ror"))));

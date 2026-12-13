@@ -31,10 +31,10 @@ class MonsterCoinTimingSessionTest {
             clock.set(seconds(5));
             session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 4_000);
             var lethal = dragonKill(seconds(7));
-            session.captureDragonDeath(lethal, dragon, null);
+            session.terminal().captureDragonDeath(lethal, dragon, null);
             // The batch closes later than the lethal hit; a flush on this later time used to run first.
             clock.set(seconds(9));
-            session.finishDamageBatch(round, lethal.batchId());
+            session.terminal().finishDamageBatch(round, lethal.batchId());
             pump(() -> session.state() == RoundSession.State.FAILED
                     || session.snapshot().orElseThrow().result() != null && !session.mutationPending());
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
@@ -50,9 +50,9 @@ class MonsterCoinTimingSessionTest {
         try (var session = open(seed())) {
             clock.set(seconds(7));
             var lethal = dragonKill(clock.get());
-            session.captureDragonDeath(lethal, dragon, null);
+            session.terminal().captureDragonDeath(lethal, dragon, null);
             clock.set(seconds(9));
-            session.finishDamageBatch(round, lethal.batchId());
+            session.terminal().finishDamageBatch(round, lethal.batchId());
             pump(() -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(human, session.snapshot().orElseThrow().result().winner());
@@ -65,15 +65,15 @@ class MonsterCoinTimingSessionTest {
         try (var session = open(path)) {
             clock.set(seconds(5));
             var first = UUID.randomUUID();
-            session.captureDeath(round, human, 1, 0, first, lethal(first, human, new CombatActor(monster, ParticipantRole.MONSTER_DEPLOYED, 1, 3)).origin(), false);
-            session.captureLethalEvidence(lethal(first, human, new CombatActor(monster, ParticipantRole.MONSTER_DEPLOYED, 1, 3)));
-            session.finishDamageBatch(round, first);
+            session.terminal().captureDeath(round, human, 1, 0, first, lethal(first, human, new CombatActor(monster, ParticipantRole.MONSTER_DEPLOYED, 1, 3)).origin(), false);
+            session.terminal().captureLethalEvidence(lethal(first, human, new CombatActor(monster, ParticipantRole.MONSTER_DEPLOYED, 1, 3)));
+            session.terminal().finishDamageBatch(round, first);
             assertTrue(session.mutationPending(), "The kill's batch is still being written");
             // Before that write completes, another human kills the still-deployed hunter in a separate batch.
             var second = UUID.randomUUID();
-            session.captureDeath(round, monster, 1, 3, second, Optional.empty(), true);
-            session.captureLethalEvidence(lethal(second, monster, new CombatActor(other, ParticipantRole.HUMAN_ACTIVE, 1, 0)));
-            session.finishDamageBatch(round, second);
+            session.terminal().captureDeath(round, monster, 1, 3, second, Optional.empty(), true);
+            session.terminal().captureLethalEvidence(lethal(second, monster, new CombatActor(other, ParticipantRole.HUMAN_ACTIVE, 1, 0)));
+            session.terminal().finishDamageBatch(round, second);
             clock.set(seconds(6));
             settle(session);
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
@@ -195,18 +195,18 @@ class MonsterCoinTimingSessionTest {
         Path path = seed();
         try (var session = open(path)) {
             var batch = UUID.randomUUID();
-            session.captureDeath(round, monster, 1, 3, batch, Optional.empty(), true);
+            session.terminal().captureDeath(round, monster, 1, 3, batch, Optional.empty(), true);
             // AFTER_DEATH is followed by the final environmental hit's evidence, with no player origin.
-            session.captureLethalEvidence(new CombatEvent(round, UUID.randomUUID(), batch, 1, monster,
+            session.terminal().captureLethalEvidence(new CombatEvent(round, UUID.randomUUID(), batch, 1, monster,
                     Optional.empty(), CombatEvent.Attribution.PENDING_VERIFICATION, "minecraft:fall",
                     Optional.empty(), Optional.empty(), 20, true, clock.get()));
-            session.captureDeath(round, monster, 1, 3, batch, Optional.empty(), false);
-            session.finishDamageBatch(round, batch);
+            session.terminal().captureDeath(round, monster, 1, 3, batch, Optional.empty(), false);
+            session.terminal().finishDamageBatch(round, batch);
             settle(session);
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(12, coins(session), "Later evidence must preserve the native memory captured at death");
-            session.captureDeath(round, monster, 1, 3, UUID.randomUUID(), Optional.empty(), true);
-            session.finishDamageBatch(round, batch);
+            session.terminal().captureDeath(round, monster, 1, 3, UUID.randomUUID(), Optional.empty(), true);
+            session.terminal().finishDamageBatch(round, batch);
             settle(session);
             assertEquals(12, coins(session), "Repeated callbacks cannot award the death twice");
         }
@@ -218,7 +218,7 @@ class MonsterCoinTimingSessionTest {
 
     @Test void recentPlayerDamageRewardsADeathWithoutACombatBatch() throws Exception {
         try (var session = open(seed())) {
-            session.captureDeath(round, monster, 1, 3, null, Optional.empty(), true);
+            session.terminal().captureDeath(round, monster, 1, 3, null, Optional.empty(), true);
             settle(session);
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(12, coins(session));
@@ -246,7 +246,7 @@ class MonsterCoinTimingSessionTest {
             assertEquals(7, coins(session));
             assertEquals(OptionalInt.of(17_000), session.monsterWorth(monster));
             assertTrue(session.monsterWorth(human).isEmpty(), "Only a deployed monster body has worth");
-            session.captureDeath(round, monster, 1, 3, null, Optional.empty(), true);
+            session.terminal().captureDeath(round, monster, 1, 3, null, Optional.empty(), true);
             settle(session);
             assertTrue(session.monsterWorth(monster).isEmpty(), "A body back in the camp has no worth");
         }
@@ -262,7 +262,7 @@ class MonsterCoinTimingSessionTest {
             session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 4_000);
             assertEquals(OptionalInt.of(20_000), session.monsterWorth(monster), "Four points at five stars weigh ten");
             // The human dies before the buffered hit is written; the blow keeps the stars it landed with.
-            session.captureDeath(round, human, 1, 0, null, Optional.empty(), false);
+            session.terminal().captureDeath(round, human, 1, 0, null, Optional.empty(), false);
             settle(session);
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(0, dev.rushorrot.core.round.Bounty.threat(session.snapshot().orElseThrow().rules(),
