@@ -89,8 +89,8 @@ class BowArmsTest {
         assertEquals(0.70, HuntPressure.armsShare(3));
         assertEquals(0.85, HuntPressure.armsShare(4));
         assertEquals(1.00, HuntPressure.armsShare(5));
-        assertThrows(IllegalArgumentException.class, () -> HuntPressure.armsShare(0), "a sortie's tier is never clamped");
-        assertThrows(IllegalArgumentException.class, () -> HuntPressure.armsShare(9));
+        assertEquals(0.40, HuntPressure.armsShare(0), "tiers clamp to the table");
+        assertEquals(1.00, HuntPressure.armsShare(9));
 
         assertEquals(10, at(5, 1, 1, 3).fullDrawTicks(), "assault 5 on three stars: 20 − 14 × 70% ≈ 10");
         assertEquals(4 * 0.7, at(5, 1, 1, 3).addedSpread(), 1e-9, "the assault spread is scaled too");

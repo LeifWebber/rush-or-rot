@@ -22,8 +22,7 @@ public enum MonsterSkill {
      * The cooldown one use reserves, counted from the use. A skeleton's quiver rests by its sortie's tier
      * (docs/plan/悬赏分档与追猎强度.md §5.3) once its window is over (docs/plan/骷髅专武.md §5.1): the window and the
      * rest are reserved together when the quiver opens, so the window's end needs no event of its own and a restart
-     * reads the same deadline; a window emptied early does not start the rest early. {@code sortieTier} is a sortie's
-     * tier, 1–5: every deployed monster has a quarry and so a tier.
+     * reads the same deadline; a window emptied early does not start the rest early. An outing with no tier reads one star.
      */
     public long cooldownMillis(int sortieTier) {
         return HuntPressure.quiverCooldownMillis(sortieTier) + QUIVER_WINDOW_MILLIS;

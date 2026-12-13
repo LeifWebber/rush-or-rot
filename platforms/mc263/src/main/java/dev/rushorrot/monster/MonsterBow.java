@@ -113,10 +113,9 @@ public final class MonsterBow {
         if (body.bow().chargeTick < 0) endOverdraw(player, body.bow());
         if (body.form().skeleton()) {
             var arms = arms(player);
-            // The tier the engine reserves the quiver's cooldown with, so the bow's display never disagrees with the round.
             int tier = MonsterRoundRuntime.sortieTier(player);
             MonsterBowDisplay.update(player, body.form(), arms, body.model() == null ? null : profile(player, body, arms, tier), tier,
-                    armsForSale(player), quiverCooldownRemaining(player), MonsterSkill.SKELETON_QUIVER.cooldownMillis(tier));
+                    armsForSale(player), quiverCooldownRemaining(player), quiverCooldownMillis(player, body));
         } else MonsterBowDisplay.clear(player);
         var bow = body.bow();
         boolean raised = raised(player);
@@ -302,6 +301,11 @@ public final class MonsterBow {
      */
     public static boolean sortieBow(ServerPlayer player, ItemStack stack) {
         return stack.is(Items.BOW) && MonsterItems.owned(player, stack);
+    }
+    /** The quiver's whole cooldown for this sortie's tier, its window included ({@link MonsterSkill#cooldownMillis}). */
+    private static long quiverCooldownMillis(ServerPlayer player, Body body) {
+        // The same tier the engine reserves the cooldown with, so the bow's display never disagrees with the round.
+        return MonsterSkill.SKELETON_QUIVER.cooldownMillis(MonsterRoundRuntime.committedTier(player));
     }
     /**
      * Asks the round to open the quiver of the bow in {@code hand} once the cooldown is reserved; a cooling quiver only

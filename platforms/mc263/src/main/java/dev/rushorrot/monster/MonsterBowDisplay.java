@@ -117,7 +117,7 @@ public final class MonsterBowDisplay {
         if (!arms.upgraded()) return armsForSale ? List.of(UPGRADE_HINT) : List.of();
         var lines = new ArrayList<String>();
         lines.add("冲锋 **" + arms.assault() + "** 级 · 沉稳 **" + arms.steady() + "** 级 · 重弓 **" + arms.heavy() + "** 级");
-        lines.add("本次追 **★" + tier + "**，专武发挥 **" + Math.round(HuntPressure.armsShare(tier) * 100) + "%**");
+        lines.add("本次追 **★" + HuntPressure.tier(tier) + "**，专武发挥 **" + Math.round(HuntPressure.armsShare(tier) * 100) + "%**");
         lines.add("拉满 **" + number(profile.fullDrawTicks() / 20.0) + "** 秒 · 射后间隔 **" + number(profile.restTicks() / 20.0)
                 + "** 秒 · 箭速 **" + number(profile.velocity()) + "** · 散布 **" + number(profile.spread()) + "**");
         if (arms.heavy() > 1) lines.add("最长蓄力 **" + number(profile.chargeMillis(profile.maxCharge()) / 1000.0) + "** 秒");
