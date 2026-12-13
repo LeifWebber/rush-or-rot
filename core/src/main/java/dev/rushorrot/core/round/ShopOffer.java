@@ -88,6 +88,11 @@ public enum ShopOffer {
     public boolean permanent() { return kind == Kind.PERMANENT; }
     /** Bought with a revival totem in hand and delivered to the revived human, never to a sortie. */
     public boolean revival() { return kind == Kind.REVIVAL; }
+    /**
+     * Whether the camp locker takes it ({@link MonsterWallet#moveGoods}): goods a sortie carries and vault keys, which
+     * wait in the camp until used. Round-long upgrades are never items and revival supplies belong to the life to come.
+     */
+    public boolean storable() { return kind == Kind.CARRIED || kind == Kind.KEY; }
     /** Revival supplies are the wandering trader's and cost emeralds; every other offer is the witch's and costs coins. */
     public Currency currency() { return revival() ? Currency.EMERALDS : Currency.COINS; }
     /** Revival supplies that take effect where the revived body lands rather than in its backpack. */

@@ -70,7 +70,7 @@ public final class FunctionGuide {
             case TRADER -> "怪物右键流浪商人，用绿宝石换复生图腾和复生补给";
             case VAULT -> "怪物手持试炼钥匙右键，开出一件装备";
             case OMINOUS_VAULT -> "怪物手持不祥试炼钥匙右键，开出一件装备";
-            case LOCKER -> "怪物把这次不想带的宝库装备存进去";
+            case LOCKER -> "怪物把这次不想带的宝库装备、出击物资和钥匙存进去";
             case ALTAR_PAD -> "带着复生图腾的怪物站上去几秒，重返人间";
             case LANDING_ALTAR -> "击杀换得复生图腾的怪物被召到这里";
             case ALTAR_LIGHT -> "挑战进行时换成黄玻璃，信标光柱亮起";

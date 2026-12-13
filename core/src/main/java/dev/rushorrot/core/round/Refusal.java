@@ -41,6 +41,8 @@ public enum Refusal {
     HUNT_FULL,
     /** An administrator paused the race; monsters wait in the camp until it resumes. */
     PAUSED,
+    /** Every vault key of the kind waits in the camp locker: only one taken out of it opens a vault. */
+    KEYS_STORED,
     /** The wandering trader's totem trade needs the emeralds held to reach {@link Emeralds#totemThreshold} first. */
     TOTEM_EMERALDS_SHORT,
     /** The wandering trader has no revival totem in stock to trade. */

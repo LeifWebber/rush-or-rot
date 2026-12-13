@@ -222,14 +222,15 @@ class RoundSnapshotCodecTest {
             copyText(in, out); // The monster role.
             copy(in, out, 8 + 4);
             copy(in, out, 4 + 1 + 4);
-            for (int map = 0; map < 3; map++) for (int n = copyInt(in, out); n > 0; n--) { copyText(in, out); copy(in, out, 4); }
+            // Bought, order, active and stored goods.
+            for (int map = 0; map < 4; map++) for (int n = copyInt(in, out); n > 0; n--) { copyText(in, out); copy(in, out, 4); }
             for (int list = 0; list < 2; list++) for (int n = copyInt(in, out); n > 0; n--) {
                 copy(in, out, 4); copyText(in, out); copy(in, out, 4); copyText(in, out); copy(in, out, 4);
                 gearState.rewrite(in, out);
             }
             for (int n = copyInt(in, out); n > 0; n--) copy(in, out, 16 + 8 + 8 + 4); // Damage credits.
             copyText(in, out); // The parked body.
-            copy(in, out, 1 + 8 + 4 + 4); // Ticket, investment, net spending, parked gear.
+            copy(in, out, 1 + 8 + 4 + 4); // Ticket, investment, emeralds, parked gear.
             for (int n = copyInt(in, out); n > 0; n--) copy(in, out, 16 + 8 + 8 + 4); // Gathered hits.
             copy(in, out, 8); // The life's human time.
             for (int part = 0; part < OPTIONAL_PARTS; part++) {
@@ -276,6 +277,20 @@ class RoundSnapshotCodecTest {
             out.write(++count[0] == 3 ? 0 : state); // 0 is the stored code of WORN.
         })));
         assertInstanceOf(java.io.IOException.class, error.getCause());
+    }
+
+    @Test void goodsInTheLockerRoundTripApartFromTheBackpack() {
+        var stored = Map.of(ShopOffer.ADULT_EGG, 2, ShopOffer.TRIAL_KEY, 3);
+        var wallet = new MonsterWallet(15, true, Map.of(ShopOffer.ADULT_EGG, 3, ShopOffer.TRIAL_KEY, 3),
+                Map.of(ShopOffer.ADULT_EGG, 1), Map.of(), List.of(piece(0, MonsterWallet.GearSlot.HEAD,
+                MonsterWallet.GearState.STORED)), List.of(), 1, Map.of(), "", 0, CreeperTicket.NONE, 0, 4, Map.of(), stored);
+        var snapshot = withTotems(Map.of(), wallet);
+        byte[] bytes = RoundSnapshotCodec.encode(snapshot);
+        assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
+        assertArrayEquals(bytes, rewriteWallets(bytes, KEEP), "The rewrite walks the stored goods too");
+        var decoded = RoundSnapshotCodec.decode(bytes).participants().get(VICTIM).wallet();
+        assertEquals(stored, decoded.stored());
+        assertEquals(1, decoded.ordered(ShopOffer.ADULT_EGG));
     }
 
     @Test void theGearAParkedBodySetOutWithRoundTrips() {

@@ -143,7 +143,7 @@ final class CampGearFixtures {
                 });
     }
 
-    private static final String ONLY_MONSTERS = "寄存柜只对营地里待命的怪物开放", ONLY_GEAR = "寄存柜只收宝库开出的装备";
+    private static final String ONLY_MONSTERS = "寄存柜只对营地里待命的怪物开放", ONLY_STORABLE = "寄存柜只收宝库装备、出击物资和钥匙";
     private static final int LOCKER_SLOTS = MonsterWallet.LOCKER_SLOTS;
 
     /**
@@ -173,7 +173,7 @@ final class CampGearFixtures {
      * The zombie camp monster {@code m}, wearing the iron helmet and carrying the golden one, buys two trial keys. With
      * the backpack full the vault refuses and keeps both keys. Two boots drawn from them go into the locker: one by a
      * shift click and a close in the same tick, still recorded; the other by a number key. A number key and clicks
-     * cannot put the egg order in. One pair comes out by clicks; the other is closed in on the cursor and lands in the
+     * cannot put the camp's emeralds in. One pair comes out by clicks; the other is closed in on the cursor and lands in the
      * backpack, not on the ground. Both go back in. Then, with sixteen pieces out of the locker, the vault refuses again.
      * Ends with the locker closed, both boots and the sixteen-piece batch stored.
      */
@@ -255,22 +255,23 @@ final class CampGearFixtures {
                     var menu = locker(f, player);
                     f.test.assertTrue(inLocker(menu, Items.IRON_BOOTS) >= 0 && inLocker(menu, Items.CHAINMAIL_BOOTS) >= 0
                             && find(player, Items.IRON_BOOTS) < 0 && find(player, Items.CHAINMAIL_BOOTS) < 0, "The locker shows the stored boots, the backpack does not");
-                    // The paid egg order is no vault gear: neither a number key, a shift click nor a click puts it in.
-                    toHotbar(player, kit(player, Items.ZOMBIE_SPAWN_EGG), 7);
-                    var eggs = player.getInventory().getItem(7).copy();
+                    // The camp's emeralds are neither vault gear, sortie goods nor keys: neither a number key, a shift click
+                    // nor a click puts them in.
+                    toHotbar(player, kit(player, Items.EMERALD), 7);
+                    var emeralds = player.getInventory().getItem(7).copy();
                     int empty = emptyLocker(menu);
                     swap(player, empty, 7);
-                    f.test.assertTrue(menu.lockerItem(empty).isEmpty() && ItemStack.matches(player.getInventory().getItem(7), eggs),
-                            "A number key cannot put the egg order in");
+                    f.test.assertTrue(menu.lockerItem(empty).isEmpty() && ItemStack.matches(player.getInventory().getItem(7), emeralds),
+                            "A number key cannot put the emeralds in");
                     click(player, lockerMenuSlot(7), ContainerInput.QUICK_MOVE);
-                    f.test.assertTrue(ItemStack.matches(player.getInventory().getItem(7), eggs) && inLocker(menu, Items.ZOMBIE_SPAWN_EGG) < 0,
-                            "A shift click leaves the egg order in the backpack");
+                    f.test.assertTrue(ItemStack.matches(player.getInventory().getItem(7), emeralds) && inLocker(menu, Items.EMERALD) < 0,
+                            "A shift click leaves the emeralds in the backpack");
                     click(player, lockerMenuSlot(7), ContainerInput.PICKUP);
                     click(player, empty, ContainerInput.PICKUP);
-                    f.test.assertTrue(menu.lockerItem(empty).isEmpty() && ItemStack.matches(menu.getCarried(), eggs), "A click cannot put the egg order in");
+                    f.test.assertTrue(menu.lockerItem(empty).isEmpty() && ItemStack.matches(menu.getCarried(), emeralds), "A click cannot put the emeralds in");
                     click(player, lockerMenuSlot(7), ContainerInput.PICKUP);
-                    f.test.assertTrue(ItemStack.matches(player.getInventory().getItem(7), eggs) && menu.getCarried().isEmpty(),
-                            "The egg order is back where it was, neither lost nor copied");
+                    f.test.assertTrue(ItemStack.matches(player.getInventory().getItem(7), emeralds) && menu.getCarried().isEmpty(),
+                            "The emeralds are back where they were, neither lost nor copied");
                     // Taken out by clicks: onto the cursor, then into a free backpack slot.
                     int free = freeBackpack(player);
                     click(player, inLocker(menu, Items.CHAINMAIL_BOOTS), ContainerInput.PICKUP);
@@ -284,7 +285,7 @@ final class CampGearFixtures {
                     var player = m.current();
                     player.connection.handleContainerClose(new ServerboundContainerClosePacket(player.containerMenu.containerId));
                     f.test.assertTrue(player.containerMenu == player.inventoryMenu, "The locker closes natively");
-                    f.test.assertValueEqual(notice(player), ONLY_GEAR, "Once closed, the locker says what it takes");
+                    f.test.assertValueEqual(notice(player), ONLY_STORABLE, "Once closed, the locker says what it takes");
                     clearNotice(player);
                     CampKit.tick(f.server);
                     f.test.assertTrue(find(player, Items.CHAINMAIL_BOOTS) >= 0 && find(player, Items.IRON_BOOTS) < 0,
@@ -381,6 +382,7 @@ final class CampGearFixtures {
         }
         for (var item : java.util.List.of(Items.IRON_BOOTS, Items.CHAINMAIL_BOOTS))
             f.test.assertValueEqual(state(f, m, item), MonsterWallet.GearState.STORED, "Still stored in the camp: " + item);
+        f.test.assertValueEqual(m.participant().wallet().stored(ShopOffer.TRIAL_KEY), f.storedKeys, "The stored keys stay in the camp");
     }
 
     /** Back in the camp after a death: the stored boots are still in the locker. */
@@ -392,6 +394,9 @@ final class CampGearFixtures {
         use(player, LobbyFunction.LOCKER);
         var menu = locker(f, player);
         f.test.assertTrue(inLocker(menu, Items.IRON_BOOTS) >= 0 && inLocker(menu, Items.CHAINMAIL_BOOTS) >= 0, "The locker still shows both boots");
+        f.test.assertValueEqual(m.participant().wallet().stored(ShopOffer.TRIAL_KEY), f.storedKeys, "The death did not take the stored keys");
+        int keys = inLocker(menu, Items.TRIAL_KEY);
+        f.test.assertTrue(keys >= 0 && menu.lockerItem(keys).getCount() == f.storedKeys, "The locker still shows the stored keys");
         player.connection.handleContainerClose(new ServerboundContainerClosePacket(menu.containerId));
         CampKit.tick(f.server);
         f.test.assertTrue(player.containerMenu == player.inventoryMenu, "The locker closes");
@@ -629,6 +634,104 @@ final class CampGearFixtures {
                 .thenExecute(() -> request.accept(done::set))
                 .thenWaitUntil(() -> f.await(done.get() != null && !f.session.mutationPending(), "Answered: " + what))
                 .thenExecute(() -> f.test.assertTrue(done.get().success(), what + ": " + done.get().message()));
+    }
+
+    /**
+     * After {@link #realItemsStayPutInLocker}: the bought adult egg and the unopened trial keys go into the locker by
+     * shift clicks and leave the backpack. A camp coin is turned down, neither lost nor copied. With every key in the
+     * locker the vault says where they are and draws nothing. The egg comes out again by clicks, so the first sortie
+     * carries it; the keys stay stored through the sortie and the death after it.
+     */
+    static void lockerGoodsInCamp(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
+        step(sequence, f, "Grant coins to turn down", reply -> f.session.admin().adminCoins(f.round().roundId(), m.profile.id(),
+                m.participant().lifeSequence(), m.participant().wallet().coins(), 5, "gametest", "寄存柜拒收", reply));
+        var keys = new java.util.concurrent.atomic.AtomicInteger();
+        sequence.thenExecute(() -> {
+            var player = m.current();
+            CampKit.tick(f.server);
+            var wallet = m.participant().wallet();
+            f.test.assertValueEqual(wallet.ordered(ShopOffer.ADULT_EGG), 1, "The bought egg waits in the backpack");
+            keys.set(wallet.ordered(ShopOffer.TRIAL_KEY));
+            f.test.assertTrue(keys.get() > 0 && wallet.stored(ShopOffer.TRIAL_KEY) == 0, "An unopened key waits in the backpack");
+            var eggLore = player.getInventory().getItem(kit(player, Items.ZOMBIE_SPAWN_EGG)).getOrDefault(
+                    net.minecraft.core.component.DataComponents.LORE, net.minecraft.world.item.component.ItemLore.EMPTY)
+                    .lines().stream().map(Component::getString).toList();
+            f.test.assertTrue(eggLore.contains("不想带的可以存进寄存柜"), "Sortie goods point to the locker: " + eggLore);
+            use(player, LobbyFunction.LOCKER);
+            var menu = locker(f, player);
+            click(player, lockerMenuSlot(kit(player, Items.ZOMBIE_SPAWN_EGG)), ContainerInput.QUICK_MOVE);
+            click(player, lockerMenuSlot(kit(player, Items.TRIAL_KEY)), ContainerInput.QUICK_MOVE);
+            f.test.assertTrue(inLocker(menu, Items.ZOMBIE_SPAWN_EGG) >= 0 && inLocker(menu, Items.TRIAL_KEY) >= 0
+                    && count(player, Items.ZOMBIE_SPAWN_EGG) == 0 && count(player, Items.TRIAL_KEY) == 0, "Shift clicks move the egg and the keys in");
+            CampKit.tick(f.server);
+        }).thenWaitUntil(() -> f.await(!f.session.mutationPending() && m.participant().wallet().stored(ShopOffer.ADULT_EGG) == 1
+                        && m.participant().wallet().stored(ShopOffer.TRIAL_KEY) == keys.get(), "The egg and the keys are stored"))
+                .thenExecute(() -> {
+                    var player = m.current();
+                    CampKit.tick(f.server);
+                    var wallet = m.participant().wallet();
+                    f.test.assertTrue(wallet.ordered(ShopOffer.ADULT_EGG) == 0 && wallet.ordered(ShopOffer.TRIAL_KEY) == 0,
+                            "Nothing of them is left in the backpack's record");
+                    f.test.assertValueEqual(wallet.bought(ShopOffer.ADULT_EGG), 1, "A stored egg still counts toward the egg's limit");
+                    var menu = locker(f, player);
+                    int keySlot = inLocker(menu, Items.TRIAL_KEY);
+                    f.test.assertTrue(keySlot >= 0 && menu.lockerItem(keySlot).getCount() == keys.get()
+                            && inLocker(menu, Items.ZOMBIE_SPAWN_EGG) >= 0, "The locker shows the stored egg and keys in one stack each");
+                    f.test.assertTrue(count(player, Items.ZOMBIE_SPAWN_EGG) == 0 && count(player, Items.TRIAL_KEY) == 0,
+                            "The backpack does not show what is stored");
+                    // A camp coin is no sortie goods: a click leaves it on the cursor, and it goes back where it was.
+                    int coins = m.participant().wallet().coins();
+                    int at = kit(player, Items.AMETHYST_SHARD);
+                    var coin = player.getInventory().getItem(at).copy();
+                    f.test.assertTrue(CampKit.isCoin(coin), "The granted coins are projected");
+                    int empty = emptyLocker(menu);
+                    click(player, lockerMenuSlot(at), ContainerInput.PICKUP);
+                    click(player, empty, ContainerInput.PICKUP);
+                    f.test.assertTrue(menu.lockerItem(empty).isEmpty() && ItemStack.matches(menu.getCarried(), coin), "A click cannot put a coin in");
+                    click(player, lockerMenuSlot(at), ContainerInput.PICKUP);
+                    click(player, lockerMenuSlot(at), ContainerInput.QUICK_MOVE);
+                    f.test.assertTrue(ItemStack.matches(player.getInventory().getItem(at), coin) && menu.getCarried().isEmpty()
+                            && inLocker(menu, Items.AMETHYST_SHARD) < 0, "Nor does a shift click; the coins are back where they were");
+                    player.connection.handleContainerClose(new ServerboundContainerClosePacket(menu.containerId));
+                    f.test.assertValueEqual(notice(player), ONLY_STORABLE, "Once closed, the locker says what it takes");
+                    clearNotice(player);
+                    CampKit.tick(f.server);
+                    f.test.assertValueEqual(m.participant().wallet().coins(), coins, "The coins turned down are neither spent nor copied");
+                    f.test.assertValueEqual(count(player, Items.AMETHYST_SHARD), coin.getCount(), "The backpack shows the coins exactly once");
+                    f.test.assertTrue(player.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                            player.getBoundingBox().inflate(8), item -> item.getItem().is(Items.AMETHYST_SHARD)).isEmpty(), "No coin falls to the ground");
+                    // Every key in the locker: the vault draws nothing and says where they are.
+                    int gear = m.participant().wallet().gear().size();
+                    use(player, LobbyFunction.VAULT);
+                    f.test.assertFalse(f.session.mutationPending(), "A key in the locker opens no vault");
+                    f.test.assertValueEqual(m.participant().wallet().gear().size(), gear, "Nothing is drawn");
+                    f.test.assertValueEqual(m.participant().wallet().stored(ShopOffer.TRIAL_KEY), keys.get(), "The stored keys are not spent");
+                    f.test.assertTrue(notice(player).contains("钥匙在寄存柜里"), "The vault says the keys are in the locker: " + notice(player));
+                    clearNotice(player);
+                    // The egg comes out by clicks, onto the cursor and into a free backpack slot.
+                    use(player, LobbyFunction.LOCKER);
+                    var reopened = locker(f, player);
+                    int free = freeBackpack(player);
+                    click(player, inLocker(reopened, Items.ZOMBIE_SPAWN_EGG), ContainerInput.PICKUP);
+                    click(player, lockerMenuSlot(free), ContainerInput.PICKUP);
+                    f.test.assertTrue(player.getInventory().getItem(free).is(Items.ZOMBIE_SPAWN_EGG) && inLocker(reopened, Items.ZOMBIE_SPAWN_EGG) < 0,
+                            "Clicks take the egg out");
+                    CampKit.tick(f.server);
+                })
+                .thenWaitUntil(() -> f.await(!f.session.mutationPending() && m.participant().wallet().ordered(ShopOffer.ADULT_EGG) == 1,
+                        "Taking the egg out is committed"))
+                .thenExecute(() -> {
+                    var player = m.current();
+                    player.connection.handleContainerClose(new ServerboundContainerClosePacket(player.containerMenu.containerId));
+                    CampKit.tick(f.server);
+                    var wallet = m.participant().wallet();
+                    f.test.assertTrue(wallet.stored(ShopOffer.ADULT_EGG) == 0 && wallet.stored(ShopOffer.TRIAL_KEY) == keys.get(),
+                            "Only the keys stay stored");
+                    f.test.assertValueEqual(count(player, Items.ZOMBIE_SPAWN_EGG), 1, "The backpack shows the egg taken out exactly once");
+                    f.test.assertValueEqual(count(player, Items.TRIAL_KEY), 0, "The stored keys stay out of the backpack");
+                    f.storedKeys = keys.get();
+                    clearNotice(player);
+                });
     }
 
     /**

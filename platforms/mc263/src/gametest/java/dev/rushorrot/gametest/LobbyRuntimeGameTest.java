@@ -142,6 +142,7 @@ public final class LobbyRuntimeGameTest {
         CampGearFixtures.wearOlderHelmetInCamp(sequence, f, f.monster);
         CampGearFixtures.lockerInCamp(sequence, f, f.monster);
         CampGearFixtures.realItemsStayPutInLocker(sequence, f, f.monster);
+        CampGearFixtures.lockerGoodsInCamp(sequence, f, f.monster);
         sequence.thenExecute(() -> {
                     f.monster.hunt(f.target.profile.id());
                     f.test.assertValueEqual(f.monster.participant().role(), ParticipantRole.MONSTER_LOBBY, "Early deploy cannot bypass the first deploy wait");
@@ -728,6 +729,8 @@ public final class LobbyRuntimeGameTest {
         ServerPlayer voluntaryReturnBody;
         /** The adult eggs the first sortie brought of its own, by its quarry's stars at that landing. */
         int landedStarterEggs;
+        /** The trial keys left in the camp locker before the first sortie (CampGearFixtures#lockerGoodsInCamp). */
+        int storedKeys;
         AABB humanDrops;
         final ArrayList<ItemEntity> humanDropEntities = new ArrayList<>();
         int lootUnavailableSince = -1;

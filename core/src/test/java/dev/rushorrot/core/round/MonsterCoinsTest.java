@@ -217,13 +217,13 @@ class MonsterCoinsTest {
         assertEquals(1, opened.ordered(ShopOffer.OMINOUS_KEY), "a key left over opens a vault on the next visit");
     }
 
-    @Test void endingASortieCountsOnlyTheKeysStillUnopenedTowardTheLimit() {
+    @Test void theKeyLimitCountsOnlyUnopenedKeys() {
         var wallet = chosen(500);
         for (int i = 0; i < 10; i++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
         for (int i = 0; i < 9; i++)
             wallet = wallet.openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.MAINHAND, Set.of(MonsterRole.ZOMBIE), "sword" + i)
                     .storeGear(i);
-        assertEquals(10, wallet.bought(ShopOffer.TRIAL_KEY), "keys opened within the window still count until it ends");
+        assertEquals(1, wallet.bought(ShopOffer.TRIAL_KEY), "an opened key is used up at once");
         var ended = wallet.deploy(RULES, MonsterRole.ZOMBIE).endSortie();
         assertEquals(1, ended.bought(ShopOffer.TRIAL_KEY));
         assertEquals(1, ended.ordered(ShopOffer.TRIAL_KEY));

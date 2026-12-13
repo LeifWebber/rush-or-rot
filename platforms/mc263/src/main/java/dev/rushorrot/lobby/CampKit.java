@@ -45,6 +45,8 @@ public final class CampKit {
     private static final int MIN_EMERALD_STACKS = 2;
     private static final String EMERALD_USAGE = "在营地右键流浪商人，换复生图腾和复生补给";
     private static final String USAGE = "ror_camp_kit_usage";
+    /** Key prefix of a paid order's projection, followed by its offer's id: the same in the backpack and the locker. */
+    private static final String ORDER = "order:";
     /** Key prefix of a vault piece's projection, followed by its wallet serial. */
     private static final String GEAR = "gear:";
     /** Key prefix of a head: followed by its id in a projection, by its transfer token on the ground. */
@@ -163,7 +165,7 @@ public final class CampKit {
     /** The projected key a player must hold to open a vault of this tier. */
     public static boolean holdsKey(ServerPlayer player, ShopOffer key) {
         var held = player.getMainHandItem();
-        return is(held) && ("order:" + key.id()).equals(tag(held));
+        return is(held) && goodsKey(key).equals(tag(held));
     }
 
     private static String tag(ItemStack stack) {
@@ -213,7 +215,7 @@ public final class CampKit {
             var wants = shown ? desired(player, r.rules(), p) : List.<Want>of();
             if (!shown || !wear(access, player, r, p, wants)) {
                 converge(player, wants, shown ? trophies(player, p) : List.of());
-                if (shown) MonsterLocker.converge(player, p);
+                if (shown) MonsterLocker.converge(player, r.rules(), p);
             }
         }
     }
@@ -342,7 +344,7 @@ public final class CampKit {
 
     private static void resync(ServerPlayer player, dev.rushorrot.core.round.RoundSnapshot r, Participant p) {
         converge(player, desired(player, r.rules(), p), trophies(player, p));
-        MonsterLocker.converge(player, p);
+        MonsterLocker.converge(player, r.rules(), p);
     }
 
     /** A projected vault piece, in the backpack, on the body or in the locker. */
@@ -364,13 +366,64 @@ public final class CampKit {
     }
 
     /**
-     * The locker's side of the projection: each stored piece by its key, newest first, described exactly as it is in
-     * the backpack.
+     * The locker's side of the projection: each stored piece by its key, newest first, then each kind of stored goods
+     * in one stack, all described exactly as they are in the backpack.
      */
-    static Map<String, ItemStack> stored(ServerPlayer player, Participant p) {
+    static Map<String, ItemStack> stored(ServerPlayer player, dev.rushorrot.core.config.RulesConfig rules, Participant p) {
         var stored = new LinkedHashMap<String, ItemStack>();
         for (var want : gear(player, p, true)) stored.put(want.key, want.stack);
+        for (var entry : p.wallet().stored().entrySet()) {
+            stored.put(goodsKey(entry.getKey()), goods(entry.getKey(), entry.getValue(), rules, p.monsterRole()));
+        }
         return stored;
+    }
+
+    /** The projection key of a kind of goods, the same in the backpack and the locker. */
+    static String goodsKey(ShopOffer offer) { return ORDER + offer.id(); }
+
+    /** The goods the locker takes ({@link ShopOffer#storable}) a projected stack shows; empty for anything else. */
+    static Optional<ShopOffer> lockerGoods(ItemStack stack) {
+        if (!is(stack)) return Optional.empty();
+        String key = tag(stack);
+        if (!key.startsWith(ORDER)) return Optional.empty();
+        try {
+            var offer = ShopOffer.fromId(key.substring(ORDER.length()));
+            return offer.storable() ? Optional.of(offer) : Optional.empty();
+        } catch (IllegalArgumentException unknown) {
+            return Optional.empty();
+        }
+    }
+
+    /** The projection key of what the locker takes ({@link #lockerTakes}), the same wherever it is shown; empty for anything else. */
+    static String lockerKey(ItemStack stack) { return lockerTakes(stack) ? tag(stack) : ""; }
+
+    /** What the locker's slots take: projected vault pieces, sortie goods and keys. */
+    static boolean lockerTakes(ItemStack stack) { return isGear(stack) || lockerGoods(stack).isPresent(); }
+
+    /** How {@code offer} shows as native items for {@code role}, the same wherever it is. */
+    static LockerStacks stacks(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role) {
+        var stack = MonsterShop.goods(offer, rules, role);
+        return new LockerStacks(stack.getCount(), stack.getMaxStackSize());
+    }
+
+    /**
+     * {@code count} of the sortie goods or keys {@code offer}, as the backpack and the locker both show them: the text
+     * never depends on where they are, so stacks of one kind merge natively wherever the player puts them. A stack that
+     * shows fewer items than it stands for ({@link LockerStacks#whole}) tells how many in its description.
+     */
+    private static ItemStack goods(ShopOffer offer, int count, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role) {
+        var stack = MonsterShop.goods(offer, rules, role);
+        var shown = new LockerStacks(stack.getCount(), stack.getMaxStackSize());
+        stack.setCount(shown.items(count));
+        String key = goodsKey(offer);
+        if (offer.key()) {
+            return tagged(stack, key, sellable(offer.roles(), role) ? "手持右键庭院的宝库，开出一件装备"
+                    : "以 " + Notices.key(roles(offer.roles())) + " 出击时才能开宝库", List.of());
+        }
+        String held = shown.whole(count) ? "已购 ×" + Notices.key(count) + " · " : "";
+        return tagged(stack, key, sellable(offer.roles(), role) ? "下次出击时自动带上"
+                        : "以 " + Notices.key(roles(offer.roles())) + " 出击时才会带上",
+                List.of(held + "出击结束时用剩的作废，返回营地则随身暂存", "不想带的可以存进寄存柜"));
     }
 
     /**
@@ -397,21 +450,19 @@ public final class CampKit {
         if (loose > 0) wants.add(new Want("coin", ItemText.lore(coin(loose), COIN_USAGE, total, gift, "本轮结束时清空")));
         if (bags > 0) wants.add(new Want(COIN_BAG, ItemText.lore(coinBag(bags), COIN_USAGE,
                 "每袋 " + Notices.key(MonsterCoins.COINS_PER_BAG) + " 枚 · " + total, "付款时自动从散币里扣", gift, "本轮结束时清空")));
+        // What waits in the locker is shown there instead ({@link #stored}).
         for (var entry : wallet.order().entrySet()) {
             var offer = entry.getKey();
-            var stack = MonsterShop.goods(offer, rules, p.monsterRole());
-            stack.setCount(Math.min(stack.getMaxStackSize(), stack.getCount() * entry.getValue()));
-            String key = "order:" + offer.id();
+            String key = ORDER + offer.id();
             if (offer.revival()) {
+                var stack = MonsterShop.goods(offer, rules, p.monsterRole());
+                stack.setCount(Math.min(stack.getMaxStackSize(), stack.getCount() * entry.getValue()));
                 wants.add(new Want(key, tagged(stack, key, offer.landing() ? "落地时生效"
                         : offer == dev.rushorrot.core.round.ShopOffer.SHIELD ? "复生时放进副手" : "复生时放进背包",
                         List.of("已购 ×" + Notices.key(entry.getValue()) + " · 复生后可用"))));
                 continue;
             }
-            wants.add(new Want(key, offer.key() ? tagged(stack, key, "手持右键庭院的宝库，开出一件装备", List.of())
-                    : tagged(stack, key, sellable(offer.roles(), p.monsterRole()) ? "下次出击时自动带上"
-                            : "以 " + Notices.key(roles(offer.roles())) + " 出击时才会带上",
-                            List.of("已购 ×" + Notices.key(entry.getValue()) + " · 出击结束时用剩的作废，返回营地则随身暂存"))));
+            wants.add(new Want(key, goods(offer, entry.getValue(), rules, p.monsterRole())));
         }
         // Each slot shows the piece the monster put on, if any; the rest wait in the backpack, the stored ones in the locker.
         wants.addAll(gear(player, p, false));
@@ -470,12 +521,12 @@ public final class CampKit {
         var inventory = player.getInventory();
         var craft = player.inventoryMenu.getCraftSlots();
         var present = new HashMap<String, Integer>();
-        var coinTemplates = new HashMap<String, ItemStack>();
-        for (var want : wants) if (want.key.equals("coin") || want.key.equals(COIN_BAG) || want.key.equals(EMERALDS)) coinTemplates.put(want.key, want.stack);
+        var templates = new HashMap<String, ItemStack>();
+        for (var want : wants) if (described(want.key)) templates.put(want.key, want.stack);
         boolean extra = false;
-        for (int i = 0; i < inventory.getContainerSize(); i++) extra |= count(present, inventory.getItem(i), coinTemplates);
-        for (int i = 0; i < craft.getContainerSize(); i++) extra |= count(present, craft.getItem(i), coinTemplates);
-        extra |= count(present, player.containerMenu.getCarried(), coinTemplates);
+        for (int i = 0; i < inventory.getContainerSize(); i++) extra |= count(present, inventory.getItem(i), templates);
+        for (int i = 0; i < craft.getContainerSize(); i++) extra |= count(present, craft.getItem(i), templates);
+        extra |= count(present, player.containerMenu.getCarried(), templates);
         var expected = new HashMap<String, Integer>();
         boolean matches = !extra;
         for (var want : wants) {
@@ -504,15 +555,22 @@ public final class CampKit {
         player.inventoryMenu.broadcastChanges();
     }
 
+    /**
+     * Whether a projection's description tells something its count does not, so a stack of the right count may still be
+     * out of date: every coin or emerald stack names the whole balance, a bottle shown once tells how many it stands
+     * for, and goods brought from the locker or a key described for another role must read as the record does now.
+     */
+    private static boolean described(String key) {
+        return key.equals("coin") || key.equals(COIN_BAG) || key.equals(EMERALDS) || key.startsWith(ORDER);
+    }
+
     /** Returns true for a projected stack that no longer belongs to the current projection format. */
-    private static boolean count(Map<String, Integer> present, ItemStack stack, Map<String, ItemStack> coinTemplates) {
+    private static boolean count(Map<String, Integer> present, ItemStack stack, Map<String, ItemStack> templates) {
         if (!isKit(stack)) return false;
         String key = isCoin(stack) ? "coin" : isEmerald(stack) ? EMERALDS : tag(stack);
         if (key.isEmpty()) return true;
         present.merge(key, stack.getCount(), Integer::sum);
-        // Every coin or emerald stack names the true balance, which may change while one of the counts stays the same.
-        boolean coins = isCoin(stack) || isCoinBag(stack) || isEmerald(stack);
-        return coins && !ItemStack.isSameItemSameComponents(stack, coinTemplates.getOrDefault(key, ItemStack.EMPTY));
+        return described(key) && !ItemStack.isSameItemSameComponents(stack, templates.getOrDefault(key, ItemStack.EMPTY));
     }
 
     private static boolean isKit(ItemStack stack) { return is(stack) && !isTrophy(stack); }

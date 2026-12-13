@@ -986,6 +986,20 @@ public final class RoundEngine {
         return monsterProposal(eventId, move.event(), before, player.withWallet(player.wallet().moveGear(serial, move)));
     }
 
+    /**
+     * A camp monster put {@code count} of {@code offer} in the locker or took them out (see
+     * {@link MonsterWallet.GoodsMove}): what waits in the locker stays behind on sorties. As with gear, any chosen
+     * monster may sort its goods, whichever role carries them.
+     */
+    public RoundTransition proposeGoodsMove(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
+            int expectedDeploymentSequence, ShopOffer offer, int count, MonsterWallet.GoodsMove move) {
+        Objects.requireNonNull(offer); Objects.requireNonNull(move);
+        RoundSnapshot before = capture();
+        Participant player = requireCampMonster(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence);
+        return monsterProposal(eventId, move.event(), before,
+                player.withWallet(player.wallet().moveGoods(offer, count, move)));
+    }
+
     private static Participant requireCampMonster(RoundSnapshot before, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence) {
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,

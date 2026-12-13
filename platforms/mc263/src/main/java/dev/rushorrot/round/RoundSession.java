@@ -1138,6 +1138,16 @@ public final class RoundSession implements AutoCloseable {
                 lifeSequence, deploymentSequence, key, slot, roles, item), reply, "宝库已开启。");
     }
 
+    public void requestGoodsMove(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
+            dev.rushorrot.core.round.ShopOffer offer, int count, dev.rushorrot.core.round.MonsterWallet.GoodsMove move,
+            Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeGoodsMove(UUID.randomUUID(), roundId, playerId,
+                lifeSequence, deploymentSequence, offer, count, move), reply, switch (move) {
+                    case STORE -> "已存入寄存柜。";
+                    case RETRIEVE -> "已从寄存柜取出。";
+                });
+    }
+
     public void requestGearMove(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, int serial,
             dev.rushorrot.core.round.MonsterWallet.GearMove move, Consumer<Reply> reply) {
         requestAction(() -> engine.proposeGearMove(UUID.randomUUID(), roundId, playerId,

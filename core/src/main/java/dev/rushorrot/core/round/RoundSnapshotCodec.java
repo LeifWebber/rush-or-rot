@@ -34,7 +34,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 38;
+    static final int SCHEMA = 39;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -497,7 +497,7 @@ public final class RoundSnapshotCodec {
     private static void writeWallet(DataOutputStream out, MonsterWallet wallet) throws IOException {
         out.writeInt(wallet.coins()); out.writeBoolean(wallet.roleChosen());
         out.writeInt(wallet.nextGearSerial());
-        for (var counts : java.util.List.of(wallet.bought(), wallet.order(), wallet.active())) {
+        for (var counts : java.util.List.of(wallet.bought(), wallet.order(), wallet.active(), wallet.stored())) {
             out.writeInt(counts.size());
             for (var offer : ShopOffer.values()) {
                 Integer count = counts.get(offer);
@@ -565,7 +565,7 @@ public final class RoundSnapshotCodec {
         boolean chosen = in.readBoolean();
         int serial = in.readInt();
         var counts = new java.util.ArrayList<java.util.Map<ShopOffer, Integer>>();
-        for (int map = 0; map < 3; map++) {
+        for (int map = 0; map < 4; map++) {
             int size = in.readInt();
             if (size < 0 || size > ShopOffer.values().length) throw new IOException("Invalid offer count");
             var values = new java.util.EnumMap<ShopOffer, Integer>(ShopOffer.class);
@@ -604,7 +604,7 @@ public final class RoundSnapshotCodec {
         int parkedGear = in.readInt();
         var gathered = readCredits(in);
         return new MonsterWallet(coins, chosen, counts.get(0), counts.get(1), counts.get(2),
-                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, emeralds, gathered);
+                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, emeralds, gathered, counts.get(3));
     }
 
     /** A creeper ticket's stable stored code, independent of the enum's declaration order. */
