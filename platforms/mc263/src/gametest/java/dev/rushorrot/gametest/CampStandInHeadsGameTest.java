@@ -76,6 +76,9 @@ public final class CampStandInHeadsGameTest {
                         && !PlayerProfiles.isLocked(f.b.current()), "The round runs"))
                 .thenExecute(() -> test.assertTrue((f.participant(f.c) == null || f.participant(f.c).role() != ParticipantRole.MONSTER_LOBBY)
                         && LobbyWorld.isLobby(f.c.current().level()), "C stays in camp without joining"))
+                // The round running does not yet put A's body where it can die: it must stand in the challenge world,
+                // past the dimension change and the client's load report (ServerPlayer.isInvulnerableTo), outside camp.
+                .thenWaitUntil(() -> f.await(f.idle() && f.killable(f.a), "A stands in the challenge world, open to harm"))
                 .thenExecute(() -> f.kill(f.a))
                 .thenWaitUntil(() -> f.await(f.inCamp(f.a), "A falls and enters the monster camp"))
                 // (a) The default role's head, in C's eyes only.
@@ -155,9 +158,17 @@ public final class CampStandInHeadsGameTest {
         boolean idle() { return !session.mutationPending(); }
         Participant participant(Peer peer) { return round().participants().get(peer.profile.id()); }
         boolean ready(Peer peer) { var p = participant(peer); return p != null && p.ready(); }
+        /** Whether a lethal hit on {@code peer}'s body would land: a live round body, settled in its world. */
+        boolean killable(Peer peer) {
+            var player = peer.current();
+            return PlayerProfiles.verifiedRoundBody(player) && !player.isChangingDimension() && player.connection.hasClientLoaded()
+                    && !dev.rushorrot.protection.ProtectionRuntime.protectedEntity(player);
+        }
         void kill(Peer peer) {
             var player = peer.current();
-            test.assertTrue(player.hurtServer((ServerLevel) player.level(), player.damageSources().genericKill(), Float.MAX_VALUE), "Native lethal damage accepted");
+            test.assertTrue(player.hurtServer((ServerLevel) player.level(), player.damageSources().genericKill(), Float.MAX_VALUE),
+                    "Native lethal damage accepted: level=" + player.level().dimension() + ", changingDimension=" + player.isChangingDimension()
+                    + ", clientLoaded=" + player.connection.hasClientLoaded() + ", roundBody=" + PlayerProfiles.verifiedRoundBody(player));
         }
         /** A monster of the round whose camp body may move. */
         boolean inCamp(Peer peer) {
