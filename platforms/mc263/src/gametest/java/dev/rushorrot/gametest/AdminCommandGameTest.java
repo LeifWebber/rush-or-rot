@@ -14,6 +14,7 @@ import dev.rushorrot.round.RoundSession;
 import dev.rushorrot.admin.AdminCommands;
 import dev.rushorrot.persistence.SnapshotWrite;
 import dev.rushorrot.persistence.SqliteRoundStore;
+import dev.rushorrot.record.HistoryCommands;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -140,6 +141,16 @@ public final class AdminCommandGameTest {
             var source = server.createCommandSourceStack().withSource(output);
             var reader = permission(source, 2); var admin = permission(source, 3); var owner = permission(source, 4);
             var original = query(test, callbacks, session.history(historyId)).orElseThrow();
+            // The round's details name the mod version that settled it: the fixture's store was opened as version "test".
+            var history = new CommandDispatcher<CommandSourceStack>();
+            history.register(HistoryCommands.attach(Commands.literal("ror"), ignored -> session, (ignored, round) -> {}));
+            int beforeDetail = output.messages.size();
+            execute(history, reader, "ror history " + original.sequence());
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeDetail
+                    && output.messages.stream().anyMatch(text -> text.startsWith("书版 ")));
+            test.assertTrue(output.messages.subList(beforeDetail, output.messages.size()).stream()
+                    .anyMatch(text -> text.startsWith("难度 ") && text.endsWith(" · 怪猎速通 test")),
+                    "/ror history <round> shows the settling mod version: " + output.messages);
             long oldEdition = original.edition(); UUID historicalPlayer = original.result().winner();
             test.assertFalse(original.trustedWinner(), "The fixture's winner has no first-dragon evidence");
             parses(test, dispatcher, admin, "ror admin correct " + historyId + " 5000 none 越权", false);

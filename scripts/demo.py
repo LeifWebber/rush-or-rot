@@ -199,7 +199,6 @@ def launch_command(run):
     if 'eula=true' not in [line.strip() for line in (run / 'eula.txt').read_text().splitlines()]:
         raise RuntimeError(f'请阅读 EULA 并在 {run / "eula.txt"} 中自行确认。')
     return [java(), '-Xms512M', '-Xmx2G', '--enable-native-access=ALL-UNNAMED',
-            '-Dror.competition.enabled=true',
             '-jar', 'fabric-server.jar', 'nogui']
 
 
