@@ -237,7 +237,7 @@ public final class LobbyRuntime {
         });
         CampTransfers.configure(server, camp);
         CampKit.configure(server, camp);
-        MonsterShop.configure(server, camp);
+        CampTrades.configure(server, camp);
         MonsterVaults.configure(server, camp);
         MonsterLocker.configure(server, camp);
         MonsterCombatRuntime.configure(server, new MonsterCombatRuntime.Access() {
@@ -251,7 +251,7 @@ public final class LobbyRuntime {
         dev.rushorrot.revival.TotemDrops.unconfigure(server); dev.rushorrot.revival.TotemSave.unconfigure(server);
         dev.rushorrot.revival.TotemTab.unconfigure(server); dev.rushorrot.locator.TotemWaypoints.unconfigure(server);
         CampArrivals.unconfigure(server); CampTransfers.unconfigure(server);
-        CampKit.unconfigure(server); MonsterShop.unconfigure(server); MonsterVaults.unconfigure(server); MonsterLocker.unconfigure(server);
+        CampKit.unconfigure(server); CampTrades.unconfigure(server); MonsterVaults.unconfigure(server); MonsterLocker.unconfigure(server);
         MonsterRoundRuntime.unconfigure(server); MonsterCombatRuntime.unconfigure(server);
     }
     public static void prepareStop(MinecraftServer server) {
@@ -1154,7 +1154,10 @@ public final class LobbyRuntime {
                 if (!current(player, b)) return;
                 var after = b.session.snapshot().filter(round -> round.roundId().equals(r.roundId()))
                         .map(round -> round.participants().get(p.id())).orElse(p);
-                if (reply.success()) Notices.hint(player, "苦力怕已带电 · 爆炸威力翻倍");
+                if (reply.success()) {
+                    Notices.hint(player, "苦力怕已带电 · 爆炸威力翻倍");
+                    Notices.hintNext(player, MonsterShop.gifted(price));
+                }
                 else Replies.refuse(player, reply, "现在不能引雷", chargePrice(price, after));
             });
             return;
@@ -1196,10 +1199,11 @@ public final class LobbyRuntime {
             var after = b.session.snapshot().filter(round -> round.roundId().equals(r.roundId()))
                     .map(round -> round.participants().get(p.id())).orElse(p);
             if (reply.success()) {
-                if (unlocking && after.wallet().sortieUnlocked(role))
+                if (unlocking && after.wallet().sortieUnlocked(role)) {
                     Notices.hint(player, kindName(role) + "已解锁 · 右键" + (role.minQuarryStars() > 0
                             ? Replies.stars(role.minQuarryStars()) + "以上的人类出击" : "目标模型追猎"));
-                else sound(player, true);
+                    if (price > 0) Notices.hintNext(player, MonsterShop.gifted(price));
+                } else sound(player, true);
             } else if (unlocking) Replies.refuse(player, reply, "现在不能选择角色", creeperPrice(price, after));
             else Replies.refuse(player, reply, "现在不能选择角色");
         });

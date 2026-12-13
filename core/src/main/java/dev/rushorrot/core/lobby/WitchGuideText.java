@@ -1,6 +1,5 @@
 package dev.rushorrot.core.lobby;
 
-import dev.rushorrot.core.round.TotemTrade;
 import java.util.List;
 import java.util.Optional;
 
@@ -14,11 +13,14 @@ import java.util.Optional;
 public final class WitchGuideText {
     public static final String TITLE = "女巫的碎碎念";
 
-    /** How the platform renders a run of words. */
-    public enum Look { PLAIN, BOLD, KEY, ASIDE }
+    /**
+     * How the platform renders a run of words. {@code GILDED} is bold gold, the look a bold {@code 复生图腾} takes on since
+     * the totem's name is always gold.
+     */
+    public enum Look { PLAIN, BOLD, GILDED, KEY, ASIDE }
 
     /** The item drawn beside a paragraph. */
-    public enum Icon { TOTEM, MONSTER_COIN }
+    public enum Icon { TOTEM, MONSTER_COIN, EMERALD }
 
     /** A creature whose head is drawn inline; the lower-case name is its pinned skin's key. */
     public enum Head { ZOMBIE, SKELETON, CREEPER, PIGLIN }
@@ -50,6 +52,7 @@ public final class WitchGuideText {
 
     private static Words plain(String text) { return new Words(text, Look.PLAIN); }
     private static Words bold(String text) { return new Words(text, Look.BOLD); }
+    private static Words gilded(String text) { return new Words(text, Look.GILDED); }
     private static Words key(String text) { return new Words(text, Look.KEY); }
     private static Words aside(String text) { return new Words(text, Look.ASIDE); }
     private static Face face(Head head) { return new Face(head); }
@@ -85,10 +88,10 @@ public final class WitchGuideText {
                             line(plain("（只有"), face(Head.PIGLIN), plain("这些东西才对金子感兴趣吧...")),
                             line(key("而怪物币可以通过对人类造成伤害，或者被人类杀死获得。")), line(plain("追猎被我悬赏的人，能获得更多怪物币！"))),
                     RULE,
-                    beside(Icon.TOTEM,
+                    beside(Icon.EMERALD,
                             line(plain("其次，")),
-                            line(plain("在我这里累计消费满 " + TotemTrade.SPENT_THRESHOLD + " 币，等我手上有货时")),
+                            line(plain("在我这里买东西，我会"), gilded("回给你一些绿宝石当赠礼"), plain("~")),
                             // The platform draws the totem's name in gold wherever it stands, so bold makes it gold and bold.
-                            line(plain("就能换走"), bold("复生图腾"), plain("！")))), Optional.empty()),
+                            line(plain("绿宝石拿去找流浪商人，能换"), bold("复生图腾"), plain("和复生后的补给！")))), Optional.empty()),
             new Page(List.of(says("购物愉快 o.O")), Optional.empty()));
 }

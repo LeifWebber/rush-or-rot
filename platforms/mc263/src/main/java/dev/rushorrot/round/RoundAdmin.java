@@ -124,6 +124,15 @@ public final class RoundAdmin {
                         + " 枚；本轮成绩标记待核验。", "COINS_ADJUST", r -> RoundSession.adminValue(r) + participantValue(r, playerId));
     }
 
+    /** Gives ({@code delta > 0}) or takes back a monster's camp emeralds (docs/plan/流浪商人与绿宝石.md). */
+    public void adminEmeralds(UUID roundId, UUID playerId, int lifeSequence, int expectedEmeralds,
+            int delta, String actor, String reason, Consumer<Reply> reply) {
+        line.transition(actor, reason, false,
+                engine -> engine.proposeAdminEmeralds(UUID.randomUUID(), roundId, playerId, lifeSequence, expectedEmeralds, delta),
+                reply, (delta > 0 ? "已发放 " + delta : "已收回 " + -delta) + " 颗绿宝石，现有 " + ((long) expectedEmeralds + delta)
+                        + " 颗；本轮成绩标记待核验。", "EMERALDS_ADJUST", r -> RoundSession.adminValue(r) + participantValue(r, playerId));
+    }
+
     public void adminDeployCooldown(UUID roundId, UUID playerId, int lifeSequence, long cooldownNanos,
             String actor, String reason, Consumer<Reply> reply) {
         line.transition(actor, reason, false,
@@ -174,7 +183,7 @@ public final class RoundAdmin {
         var p = round.participants().get(playerId);
         if (p == null) return ",player=" + playerId;
         return ",player=" + playerId + ",role=" + p.role() + ",life=" + p.lifeSequence() + ",revivalCharges=" + p.revivalCharges()
-                + ",coins=" + p.wallet().coins() + ",deployCooldownNanos=" + p.monsterCooldownNanos()
+                + ",coins=" + p.wallet().coins() + ",emeralds=" + p.wallet().emeralds() + ",deployCooldownNanos=" + p.monsterCooldownNanos()
                 + ",huntLocks=" + p.huntLocks().size() + ",shelterWaived=" + p.shelterWaived()
                 + ",bountyStars=" + Bounty.stars(round.rules(), p) + ",bountyLock=" + p.threat().forLife(p.lifeSequence()).lockedStars();
     }

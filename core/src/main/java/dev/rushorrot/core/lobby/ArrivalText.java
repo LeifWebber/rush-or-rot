@@ -69,21 +69,25 @@ public final class ArrivalText {
 
     /**
      * Why monster coins came in with the committed {@code event}; empty for a hit, whose reason is obvious. A dead
-     * human's payout is not called a monster's ("阵亡不等于变成怪物"). {@code hunted}: the same commit paid a totem.
+     * human's payout is not called a monster's ("阵亡不等于变成怪物"). A human's head pays no coins: its totem is the
+     * reward.
      */
-    public static Optional<String> coinReason(String event, boolean human, boolean hunted) {
+    public static Optional<String> coinReason(String event, boolean human) {
         return Optional.ofNullable(switch (event) {
             case "MONSTER_DAMAGE_COINS" -> null;
-            case "DEATH_BATCH" -> human ? "启动资金" : hunted ? "猎杀奖励" : "阵亡奖励";
-            case "TOTEM_SAVE" -> "逼出图腾奖励";
+            case "DEATH_BATCH" -> human ? "启动资金" : "阵亡奖励";
             case "ADMIN_COINS" -> "管理员发放";
             default -> "奖励";
         });
     }
 
-    /** The witch hands a dead human its starting fund, by the stars it died with (docs/plan/阵亡启动资金.md). */
-    public static String startupFund(int stars, int coins) {
-        return "女巫：你生前悬赏 " + Bounty.starText(stars) + "，这 " + key(coins) + " 枚怪物币拿去，就当启动资金吧～";
+    /**
+     * The witch hands a dead human its starting fund and sends it to the wandering trader with its emeralds, both by the
+     * stars it died with (docs/plan/阵亡启动资金.md, docs/plan/流浪商人与绿宝石.md 3).
+     */
+    public static String startupFund(int stars, int coins, int emeralds) {
+        return "女巫：你生前悬赏 " + Bounty.starText(stars) + "，这 " + key(coins) + " 枚怪物币拿去当启动资金～ 另外那 "
+                + key(emeralds) + " 颗绿宝石是人类的钱，我不稀罕，留着找流浪商人吧。";
     }
 
     private static String key(int number) { return "**" + number + "**"; }

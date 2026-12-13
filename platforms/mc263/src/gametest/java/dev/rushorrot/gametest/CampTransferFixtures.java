@@ -12,6 +12,7 @@ import net.minecraft.network.HashedStack;
 import net.minecraft.network.protocol.game.*;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -111,7 +112,38 @@ final class CampTransferFixtures {
                     f.test.assertTrue(donor.client.packets().subList(packets, donor.client.packets().size()).stream()
                             .anyMatch(ClientboundContainerSetContentPacket.class::isInstance), "Rejected ordinary Q also corrects client prediction");
                     player.getInventory().setItem(8, ItemStack.EMPTY);
-                });
+                })
+                .thenWaitUntil(() -> f.await(!f.session.mutationPending() && receiver.participant().wallet().emeralds() > 0
+                        && held(receiver.current(), CampKit::isEmerald) == receiver.participant().wallet().emeralds(),
+                        "The slain human's starting emeralds are projected in its camp inventory"))
+                .thenExecute(() -> {
+                    // Emeralds are neither dropped nor handed over: Q, Ctrl+Q, inventory Q and a drag out of the screen all bounce.
+                    var player = receiver.current();
+                    balances[1] = receiver.participant().wallet().emeralds();
+                    throwKey(player, CampKit::isEmerald, false);
+                    throwKey(player, CampKit::isEmerald, true);
+                    throwInventory(player, CampKit::isEmerald, true);
+                    var menu = player.inventoryMenu;
+                    for (short slot = 0; slot < menu.slots.size(); slot++) if (CampKit.isEmerald(menu.getSlot(slot).getItem())) {
+                        player.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(), slot,
+                                (byte) 0, ContainerInput.PICKUP, new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
+                        player.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(),
+                                (short) AbstractContainerMenu.SLOT_CLICKED_OUTSIDE, (byte) 0, ContainerInput.PICKUP,
+                                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
+                        break;
+                    }
+                    // The refused drag leaves the stack on the cursor; closing the inventory puts it back, as a player would.
+                    player.connection.handleContainerClose(new ServerboundContainerClosePacket(menu.containerId));
+                    f.test.assertTrue(!f.session.mutationPending() && floor(player, CampKit::isEmerald) == null
+                            && floor(player, stack -> stack.is(Items.EMERALD)) == null,
+                            "No throw path puts a camp emerald on the ground");
+                    f.test.assertFalse(dev.rushorrot.lobby.CampTransfers.is(CampKit.emerald(64)), "Emeralds are no camp currency to hand over");
+                    CampKit.tick(f.server);
+                })
+                .thenWaitUntil(() -> f.await(receiver.participant().wallet().emeralds() == balances[1]
+                        && held(receiver.current(), CampKit::isEmerald) == balances[1]
+                        && receiver.current().containerMenu.getCarried().isEmpty(),
+                        "The emerald balance and its projection are untouched by every refused throw"));
     }
 
     private static int held(ServerPlayer player, Predicate<ItemStack> match) {

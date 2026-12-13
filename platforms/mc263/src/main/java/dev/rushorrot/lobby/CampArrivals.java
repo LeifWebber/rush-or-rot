@@ -65,7 +65,7 @@ public final class CampArrivals {
         final List<String> victims = new ArrayList<>();
         /** Server ticks this entry has played; 0 while it waits to start. */
         int tick;
-        int totems, coins;
+        int totems, coins, emeralds;
         String coinReason = "";
         /** A dead human's stars, when the witch hands it the starting fund herself; 0 for the plain coin line. */
         int fundStars;
@@ -146,14 +146,17 @@ public final class CampArrivals {
             if (player == null) continue;
             int coins = p.wallet().coins() - old.wallet().coins();
             int totems = p.revivalCharges() - old.revivalCharges();
-            String reason = ArrivalText.coinReason(event, old.role().isActiveHuman(), totems > 0).orElse("");
+            String reason = ArrivalText.coinReason(event, old.role().isActiveHuman()).orElse("");
             var arrival = open
                     ? arrival(player, before, after, old, p, event, fell, wary) : null;
             if (arrival != null) {
                 arrival.coins = Math.max(0, coins); arrival.coinReason = reason;
-                // The fund follows the stars the human died with, read as the engine read them (docs/plan/阵亡启动资金.md).
-                if (arrival.kind == Kind.DEATH)
+                // The fund and the emeralds follow the stars the human died with, read as the engine read them from the
+                // same snapshot before the death (docs/plan/阵亡启动资金.md); the emeralds are what that wallet gained.
+                if (arrival.kind == Kind.DEATH) {
                     arrival.fundStars = Bounty.standing(before.rules(), before.participants(), p.id()).stars();
+                    arrival.emeralds = Math.max(0, p.wallet().emeralds() - old.wallet().emeralds());
+                }
                 enqueue(p.id(), arrival);
                 continue;
             }
@@ -324,7 +327,7 @@ public final class CampArrivals {
     private void play(ServerPlayer player, Participant p, Arrival arrival) {
         if (arrival.tick == 0) {
             if (arrival.coins > 0 && arrival.fundStars > 0) {
-                Notices.personal(player, ArrivalText.startupFund(arrival.fundStars, arrival.coins));
+                Notices.personal(player, ArrivalText.startupFund(arrival.fundStars, arrival.coins, arrival.emeralds));
                 coinChime(player);
             } else if (arrival.coins > 0) tellCoins(player, arrival.coins, p.wallet().coins(), arrival.coinReason);
             switch (arrival.kind) {

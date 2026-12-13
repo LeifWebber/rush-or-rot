@@ -55,9 +55,9 @@ public final class CampArrivalsGameTest {
             f.load(f.monster);
             f.ticks(1);
             test.assertValueEqual(f.sounds(f.monster, SoundEvents.UI_TOAST_CHALLENGE_COMPLETE), 1L, "The sound plays with the first tick");
-            test.assertTrue(f.round().participants().get(f.monster.id()).wallet().coins() > before, "The head's bounty was paid");
-            test.assertTrue(f.bar(f.monster).contains("怪物币（猎杀奖励）"), "The coins name the hunt: " + f.bar(f.monster));
-            test.assertValueEqual(f.sounds(f.monster, SoundEvents.EXPERIENCE_ORB_PICKUP), 1L, "The coins chime once, not before the load");
+            test.assertValueEqual(f.round().participants().get(f.monster.id()).wallet().coins(), before, "A kill pays no head bounty");
+            test.assertFalse(f.bar(f.monster).contains("怪物币"), "No coin line for the hunt: " + f.bar(f.monster));
+            test.assertValueEqual(f.sounds(f.monster, SoundEvents.EXPERIENCE_ORB_PICKUP), 0L, "No coin chime");
             f.ticks(29);
             test.assertTrue(f.titles(f.monster).isEmpty(), "The head has the screen for thirty ticks");
             f.ticks(1);
@@ -170,7 +170,7 @@ public final class CampArrivalsGameTest {
             f.ticks(1);
             f.titled(f.monster, "夺得图腾", "你夺得了 " + f.alice.name() + " 的复生图腾");
             test.assertValueEqual(f.sounds(f.monster, SoundEvents.PLAYER_LEVELUP), 1L, "A seized totem sounds like a level");
-            test.assertTrue(f.bar(f.monster).contains("怪物币（逼出图腾奖励）"), "The coins name the totem forced out: " + f.bar(f.monster));
+            test.assertFalse(f.bar(f.monster).contains("怪物币"), "A totem forced out pays no coins: " + f.bar(f.monster));
         });
     }
 
@@ -187,8 +187,10 @@ public final class CampArrivalsGameTest {
             test.assertValueEqual(f.sounds(f.alice, SoundEvents.SOUL_ESCAPE.value()), 1L, "A soul escapes, heard by itself alone");
             test.assertValueEqual(f.sounds(f.carol, SoundEvents.SOUL_ESCAPE.value()), 0L, "Nobody else hears it");
             // Alice died a two-star human: the witch hands her the two-star fund in chat, in place of the coin line.
-            test.assertValueEqual(f.funds(f.alice), List.of("女巫：你生前悬赏 ★★☆☆☆，这 10 枚怪物币拿去，就当启动资金吧～"), "The witch's fund");
+            test.assertValueEqual(f.funds(f.alice), List.of("女巫：你生前悬赏 ★★☆☆☆，这 10 枚怪物币拿去当启动资金～ 另外那 32 颗绿宝石是人类的钱，我不稀罕，留着找流浪商人吧。"),
+                    "The witch's fund, and the emeralds from the same stars");
             test.assertValueEqual(f.round().participants().get(f.alice.id()).wallet().coins(), 10, "Paid by the stars she died with");
+            test.assertValueEqual(f.round().participants().get(f.alice.id()).wallet().emeralds(), 32, "Emeralds by the same stars");
             test.assertValueEqual(f.sounds(f.alice, SoundEvents.EXPERIENCE_ORB_PICKUP), 1L, "The coins chime once");
             test.assertFalse(f.bar(f.alice).contains("怪物币"), "Not told twice: " + f.bar(f.alice));
             test.assertTrue(f.chat(f.carol).stream().noneMatch(line -> line.contains("启动资金")), "Nobody else reads it: " + f.chat(f.carol));
@@ -197,7 +199,8 @@ public final class CampArrivalsGameTest {
             f.commit(f.death(f.bob, f.hit(f.carol, ParticipantRole.HUMAN_ACTIVE, 0)));
             f.ticks(1);
             f.titled(f.bob, "你被击杀了", f.carol.name() + " 击败了你 · 化身怪物复仇吧！");
-            test.assertValueEqual(f.funds(f.bob), List.of("女巫：你生前悬赏 ★☆☆☆☆，这 6 枚怪物币拿去，就当启动资金吧～"), "A one-star fund");
+            test.assertValueEqual(f.funds(f.bob), List.of("女巫：你生前悬赏 ★☆☆☆☆，这 6 枚怪物币拿去当启动资金～ 另外那 16 颗绿宝石是人类的钱，我不稀罕，留着找流浪商人吧。"),
+                    "A one-star fund");
 
             f.arrivals.take(f.report(f.dave, null, false, false));
             f.commit(f.death(f.dave, null));

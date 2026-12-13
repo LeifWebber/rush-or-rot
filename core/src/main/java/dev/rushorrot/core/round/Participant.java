@@ -203,19 +203,10 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
 
     public boolean revivalEntitled() { return revivalCharges > 0; }
 
-    /**
-     * Progress toward the witch's totem trade ({@link TotemTrade}): this round's net spending at the witch and the
-     * creeper booth since the player last bought a totem from her, across monster lives. A revival keeps it and only
-     * that trade starts it over; a totem won any other way leaves it as it is.
-     */
-    public int totemSpending() {
-        return (int) Math.min(Integer.MAX_VALUE, (long) witch.spent() + wallet.netSpent());
-    }
-
-    /** One revival totem bought from the witch: one coin, one charge, and the progress that opened the trade used up. */
+    /** One revival totem bought from the wandering trader: one emerald for one charge. */
     Participant tradeTotem() {
         var paid = wallet.tradeTotem();
-        return addRevivalCharges(1).copy(c -> { c.wallet = paid; c.witch = witch.withSpent(0); });
+        return addRevivalCharges(1).copy(c -> c.wallet = paid);
     }
 
     /**
@@ -383,13 +374,12 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         // Revival supplies are the one purchase that outlives the monster: they go with the life the altar starts.
         var supplies = new java.util.EnumMap<ShopOffer, Integer>(ShopOffer.class);
         wallet.order().forEach((offer, count) -> { if (offer.revival()) supplies.put(offer, count); });
-        // The witch remembers what this monster spent: the wallet goes, the progress toward her totem trade stays.
-        var record = (supplies.isEmpty() ? witch : witch.supplied(life, supplies)).withSpent(totemSpending());
+        var record = supplies.isEmpty() ? witch : witch.supplied(life, supplies);
         return copy(c -> {
             c.role = ParticipantRole.HUMAN_ACTIVE; c.online = false; c.ready = false;
             c.lifeSequence = life; c.revivalCharges = revivalCharges - 1;
-            // A revived human starts a new life with no survival time; coins, other paid goods and hunt locks never
-            // outlive the monster.
+            // A revived human starts a new life with no survival time; coins, emeralds, other paid goods and hunt locks
+            // never outlive the monster.
             c.monsterCooldownNanos = 0; c.wallet = MonsterWallet.EMPTY; c.lifeHumanNanos = 0;
             c.entering = online; c.huntLocks = Map.of(); c.witch = record;
             c.sortie = Sortie.NONE; c.shelterWaived = false; c.trophies = trophies.revived(life);

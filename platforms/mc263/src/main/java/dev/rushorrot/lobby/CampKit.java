@@ -28,13 +28,22 @@ import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
 
 /**
- * A camp monster's coins, paid orders, unopened keys, vault gear and victims' heads, projected from the committed
- * wallet and trophies. None of these stacks is a real possession: they converge to the snapshot every tick, and
+ * A camp monster's coins, emeralds, paid orders, unopened keys, vault gear and victims' heads, projected from the
+ * committed wallet and trophies. None of these stacks is a real possession: they converge to the snapshot every tick, and
  * purchases, vault openings and deployments read the wallet rather than the inventory.
  */
 public final class CampKit {
     private static final String KEY = "ror_camp_kit";
     private static final String COIN = "ror_monster_coin";
+    /** Marks the camp's emeralds apart from any native emerald: the only mark the wandering trader's price checks. */
+    private static final String EMERALD = "ror_camp_emerald";
+    /** The projection key of the emeralds, every stack of them. */
+    private static final String EMERALDS = "emerald";
+    /** Native stacks of emeralds shown at most; the description tells the whole balance. */
+    static final int MAX_EMERALD_STACKS = 8;
+    /** Emerald stacks shown even in a crowded backpack: enough to pay any one trade. */
+    private static final int MIN_EMERALD_STACKS = 2;
+    private static final String EMERALD_USAGE = "在营地右键流浪商人，换复生图腾和复生补给";
     private static final String USAGE = "ror_camp_kit_usage";
     /** Key prefix of a vault piece's projection, followed by its wallet serial. */
     private static final String GEAR = "gear:";
@@ -78,6 +87,22 @@ public final class CampKit {
         return stack;
     }
 
+    /**
+     * {@code count} camp emeralds: a native emerald under its own name, set apart only by its mark, so one trade cost
+     * predicate matches every stack of them and nothing from outside the camp.
+     */
+    public static ItemStack emerald(int count) {
+        var stack = new ItemStack(Items.EMERALD, count);
+        var data = new CompoundTag(); data.putBoolean(EMERALD, true);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+        return stack;
+    }
+
+    /** A camp emerald; a native emerald without the camp's mark is none. */
+    public static boolean isEmerald(ItemStack stack) {
+        return stack.is(Items.EMERALD) && stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().contains(EMERALD);
+    }
+
     public static Component coinName() {
         return Component.literal("怪物币").withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.LIGHT_PURPLE));
     }
@@ -109,7 +134,7 @@ public final class CampKit {
     }
 
     public static boolean is(ItemStack stack) {
-        return !stack.isEmpty() && (isCoin(stack)
+        return !stack.isEmpty() && (isCoin(stack) || isEmerald(stack)
                 || stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().contains(KEY));
     }
 
@@ -162,9 +187,10 @@ public final class CampKit {
         return stack;
     }
 
-    /** What a coin, a bag of them, a paid order, a piece of vault gear or a head is for, on the action bar while held. */
+    /** What a coin, a bag of them, an emerald, a paid order, a piece of vault gear or a head is for, on the action bar while held. */
     public static Optional<String> heldHint(ServerPlayer player, ItemStack stack) {
         if (isCoin(stack)) return Optional.of(COIN_USAGE);
+        if (isEmerald(stack)) return Optional.of(EMERALD_USAGE);
         if (!is(stack)) return Optional.empty();
         var usage = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getStringOr(USAGE, "");
         return usage.isEmpty() ? Optional.empty() : Optional.of(usage);
@@ -175,8 +201,8 @@ public final class CampKit {
         if (access == null) return;
         var r = access.committed().orElse(null);
         for (var player : server.getPlayerList().getPlayers()) {
-            // Isolated camp bodies may skip native menu validation; the witch's menu and the locker are enforced here.
-            if (player.containerMenu instanceof MonsterShop.ShopMenu shop) { if (!shop.stillValid(player)) player.closeContainer(); continue; }
+            // Isolated camp bodies may skip native menu validation; the merchants' menus and the locker are enforced here.
+            if (CampTrades.isOpen(player)) { if (!player.containerMenu.stillValid(player)) player.closeContainer(); continue; }
             if (player.containerMenu instanceof MonsterLocker.Menu locker && !locker.stillValid(player)) player.closeContainer();
             if (HELD.contains(player.getUUID())) continue;
             var p = r == null ? null : r.participants().get(player.getUUID());
@@ -389,7 +415,24 @@ public final class CampKit {
         }
         // Each slot shows the piece the monster put on, if any; the rest wait in the backpack, the stored ones in the locker.
         wants.addAll(gear(player, p, false));
+        // Right after the coins, so a crowded backpack still shows enough to pay the trader.
+        int coinStacks = (loose > 0 ? 1 : 0) + (bags > 0 ? 1 : 0);
+        if (wallet.emeralds() > 0) wants.add(coinStacks, new Want(EMERALDS, emeralds(wallet.emeralds(), wants)));
         return wants;
+    }
+
+    /**
+     * The emeralds as native stacks of 64, at most {@link #MAX_EMERALD_STACKS} of them and fewer where the rest of the
+     * kit leaves no room, but never fewer than {@link #MIN_EMERALD_STACKS}; every stack tells the whole balance.
+     */
+    private static ItemStack emeralds(int balance, List<Want> others) {
+        int stack = Items.EMERALD.getDefaultMaxStackSize();
+        int taken = RESERVED_SLOTS;
+        for (var want : others) if (want.slot == null) taken += (want.stack.getCount() + want.stack.getMaxStackSize() - 1) / want.stack.getMaxStackSize();
+        int room = Math.max(MIN_EMERALD_STACKS, Math.min(MAX_EMERALD_STACKS, Inventory.INVENTORY_SIZE - taken));
+        int shown = (int) Math.min(balance, (long) room * stack);
+        return ItemText.lore(emerald(shown), EMERALD_USAGE, "共 " + Notices.key(balance) + " 颗",
+                "不能丢弃或转赠 · 复生时清空 · 带不进挑战世界");
     }
 
     /** The vault pieces of the camp, the stored ones or the rest. */
@@ -428,7 +471,7 @@ public final class CampKit {
         var craft = player.inventoryMenu.getCraftSlots();
         var present = new HashMap<String, Integer>();
         var coinTemplates = new HashMap<String, ItemStack>();
-        for (var want : wants) if (want.key.equals("coin") || want.key.equals(COIN_BAG)) coinTemplates.put(want.key, want.stack);
+        for (var want : wants) if (want.key.equals("coin") || want.key.equals(COIN_BAG) || want.key.equals(EMERALDS)) coinTemplates.put(want.key, want.stack);
         boolean extra = false;
         for (int i = 0; i < inventory.getContainerSize(); i++) extra |= count(present, inventory.getItem(i), coinTemplates);
         for (int i = 0; i < craft.getContainerSize(); i++) extra |= count(present, craft.getItem(i), coinTemplates);
@@ -464,11 +507,11 @@ public final class CampKit {
     /** Returns true for a projected stack that no longer belongs to the current projection format. */
     private static boolean count(Map<String, Integer> present, ItemStack stack, Map<String, ItemStack> coinTemplates) {
         if (!isKit(stack)) return false;
-        String key = isCoin(stack) ? "coin" : tag(stack);
+        String key = isCoin(stack) ? "coin" : isEmerald(stack) ? EMERALDS : tag(stack);
         if (key.isEmpty()) return true;
         present.merge(key, stack.getCount(), Integer::sum);
-        // Every coin stack names the true balance, which a transfer may change while one of the counts stays the same.
-        boolean coins = isCoin(stack) || isCoinBag(stack);
+        // Every coin or emerald stack names the true balance, which may change while one of the counts stays the same.
+        boolean coins = isCoin(stack) || isCoinBag(stack) || isEmerald(stack);
         return coins && !ItemStack.isSameItemSameComponents(stack, coinTemplates.getOrDefault(key, ItemStack.EMPTY));
     }
 

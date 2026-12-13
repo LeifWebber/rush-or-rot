@@ -234,7 +234,7 @@ public final class RevivalAltar {
             if (dev.rushorrot.revival.RevivalSupplies.count(life, dev.rushorrot.core.round.ShopOffer.BONUS_CHEST) > 0 && chested.add(key)) {
                 // Next, not now: a warning about items spilled at the landing (which vanish) goes first.
                 dev.rushorrot.notice.Notices.hintNext(player, dev.rushorrot.revival.RevivalSupplies.bonusChest(player)
-                        ? "在女巫那买的奖励箱在你附近，别忘了领取哦~" : "奖励箱放不下，东西直接进了背包");
+                        ? "在流浪商人那买的奖励箱在你附近，别忘了领取哦~" : "奖励箱放不下，东西直接进了背包");
             }
             // Asked once until answered (it may wait behind other writes); a refusal retries next tick. The chest is already down.
             session.requestRevivalSupplyLanded(round.roundId(), life.id(), life.lifeSequence(), reply -> delivering.remove(key));
@@ -255,14 +255,14 @@ public final class RevivalAltar {
             // Until the revival commits, the supplies are still the monster's paid orders.
             var wallet = monster == null ? dev.rushorrot.core.round.MonsterWallet.EMPTY : monster.wallet();
             boolean supplied = wallet.revivalSupplied();
-            String text = "复生仪式 · " + (supplied ? "带着女巫的补给" : "空手降落在远方荒野") + " · "
+            String text = "复生仪式 · " + (supplied ? "带着流浪商人的补给" : "空手降落在远方荒野") + " · "
                     + blessingText(wallet.ordered(dev.rushorrot.core.round.ShopOffer.LONGER_BLESSING));
             rite.bar = new ServerBossEvent(UUID.randomUUID(), Component.literal(text),
                     BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.PROGRESS);
             dev.rushorrot.notice.StatusBars.show(player, dev.rushorrot.notice.StatusBars.Slot.PERSONAL, rite.bar);
             play(player, SoundEvents.BEACON_POWER_SELECT, .8f, 1f);
             if (!supplied && wallet.affordsRevivalSupply(round.rules()))
-                witchCalls(player, wallet.coins(), seat);
+                traderCalls(player, wallet.emeralds(), seat);
         }
         rite.dwell++;
         rite.bar.setProgress(Math.max(0, 1 - (float) rite.dwell / DWELL_TICKS));
@@ -284,23 +284,17 @@ public final class RevivalAltar {
     }
 
     /**
-     * Every time a monster with coins to spare and no revival supply bought starts the rite, the witch calls it back
-     * (docs/plan/复生补给与女巫说明.md 2.6). The rite runs on regardless: stepping off is how the player answers her.
-     * Only this player hears her, from where she stands, so the sound points the way. {@code seat}: the altar seat the
-     * player occupies, or null on a pad.
+     * Every time a monster with emeralds to spare and no revival supply bought starts the rite, the wandering trader
+     * calls it back (docs/plan/流浪商人与绿宝石.md). The rite runs on regardless: stepping off is how the player answers
+     * him. Only this player hears him, from where he stands, so the sound points the way. {@code seat}: the altar seat
+     * the player occupies, or null on a pad.
      */
-    private static void witchCalls(ServerPlayer player, int coins, Seat seat) {
+    private static void traderCalls(ServerPlayer player, int emeralds, Seat seat) {
         var away = seat == null ? "走下祭坛" : seat instanceof Seat.Bed ? "下床" : "起身";
         // A notice outranks the rite's own line and replaces an older one, such as the coins just earned.
-        dev.rushorrot.notice.Notices.hint(player,
-                "女巫：剩下的 " + dev.rushorrot.notice.Notices.key(coins) + " 枚怪物币，复生后可就清空啦～ " + away + "来我这买点补给？");
-        MonsterShop.nearestMerchant(player).ifPresent(witch -> {
-            // A positioned sound carries max(volume, 1) × 16 blocks; at half that range she is still clearly heard.
-            float volume = (float) Math.max(1, Math.sqrt(player.position().distanceToSqr(witch)) / 8);
-            player.connection.send(new net.minecraft.network.protocol.game.ClientboundSoundPacket(
-                    net.minecraft.core.Holder.direct(SoundEvents.WITCH_AMBIENT), SoundSource.NEUTRAL,
-                    witch.x, witch.y + 1.6, witch.z, volume, 1f, player.getRandom().nextLong()));
-        });
+        dev.rushorrot.notice.Notices.hint(player, "流浪商人：剩下的 " + dev.rushorrot.notice.Notices.key(emeralds) + " 颗"
+                + dev.rushorrot.notice.Notices.EMERALDS + "，复生后可就带不走了～ " + away + "来我这买点补给？");
+        TraderShop.call(player, SoundEvents.WANDERING_TRADER_AMBIENT);
     }
 
     /** The revived body has loaded into the formal world: the client plays its own totem animation. */
@@ -308,7 +302,7 @@ public final class RevivalAltar {
         player.level().broadcastEntityEvent(player, (byte) 35);
         bless(player, round, life);
         var server = player.level().getServer();
-        dev.rushorrot.notice.Notices.title(player, "重获新生", (dev.rushorrot.revival.RevivalSupplies.any(life) ? "带着女巫的补给" : "空装") + " · "
+        dev.rushorrot.notice.Notices.title(player, "重获新生", (dev.rushorrot.revival.RevivalSupplies.any(life) ? "带着流浪商人的补给" : "空装") + " · "
                 + blessingText(dev.rushorrot.revival.RevivalSupplies.count(life, dev.rushorrot.core.round.ShopOffer.LONGER_BLESSING)));
         dev.rushorrot.notice.Notices.broadcast(server, dev.rushorrot.notice.Notices.name(player.getScoreboardName())
                 + " 在祭坛重获新生，以人类身份重返挑战");

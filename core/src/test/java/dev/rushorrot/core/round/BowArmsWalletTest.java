@@ -73,7 +73,7 @@ class BowArmsWalletTest {
         assertEquals(2000 - 432, wallet.coins());
         wallet = buy(wallet, times(ShopOffer.ARMS_HEAVY, 4));
         assertEquals(2000 - 688, wallet.coins());
-        assertEquals(688, wallet.netSpent());
+        assertEquals(688, wallet.emeralds(), "the witch gives an emerald back for every coin spent");
         assertEquals(new BowArms(5, 5, 5), wallet.bowArms());
     }
 

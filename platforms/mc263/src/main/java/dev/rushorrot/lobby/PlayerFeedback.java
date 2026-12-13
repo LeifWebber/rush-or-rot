@@ -79,13 +79,13 @@ public final class PlayerFeedback {
 
     /**
      * What a rescue asks of its players, by what keeps it open (RoundEngine.lastHumanGone): a held totem first, then the
-     * witch's stock, then a totem on the ground only a monster already out there can fetch.
+     * wandering trader's stock, then a totem on the ground only a monster already out there can fetch.
      */
     private static String rescueText(RoundSnapshot round) {
         var players = round.participants().values();
         if (players.stream().anyMatch(p -> p.role().isMonster() && p.revivalEntitled())) return "救场 · 祭坛复生或集结区加入";
-        if (dev.rushorrot.core.round.TotemTrade.rescueInStock(round.rules(), round.witchTotemStock(), players)) {
-            return "救场 · 找女巫换图腾到祭坛复生，或集结区加入";
+        if (dev.rushorrot.core.round.TotemTrade.rescueInStock(round.rules(), round.traderTotemStock(), players)) {
+            return "救场 · 找流浪商人换图腾到祭坛复生，或集结区加入";
         }
         return dev.rushorrot.core.round.LooseTotem.rescueInReach(round.looseTotems(), players)
                 ? "救场 · 出击中的怪物捡起地上的复生图腾复生，或集结区加入" : "救场 · 祭坛复生或集结区加入";

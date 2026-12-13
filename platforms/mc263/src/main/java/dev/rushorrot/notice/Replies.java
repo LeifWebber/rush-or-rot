@@ -51,13 +51,14 @@ public final class Replies {
             case LEFT_ASSEMBLY -> "你离开了集结区，准备已取消";
             case REVIVAL_FIRST -> REVIVAL_FIRST;
             case NOT_ENOUGH_COINS -> notEnoughCoins;
+            case NOT_ENOUGH_EMERALDS -> Notices.EMERALDS + "不够";
             case NO_ARROWS -> "备箭用完了";
             case HUNT_LOCKED -> "你刚在追猎这名人类时倒下，暂时不能再追他";
             case HUNT_FULL -> "追猎这名人类的怪物已满";
             case PAUSED -> "比赛已暂停，暂时不能出击";
-            // The coins still to spend are on the trade's own description; the engine's message only reaches the log.
-            case TOTEM_SPENT_SHORT -> "在女巫这里累计消费满 " + dev.rushorrot.core.round.TotemTrade.SPENT_THRESHOLD + " 币，她才肯换出复生图腾";
-            case TOTEM_OUT_OF_STOCK -> "女巫手上没有复生图腾了";
+            // The emeralds still missing are on the trade's own description; the engine's message only reaches the log.
+            case TOTEM_EMERALDS_SHORT -> "身上的" + Notices.EMERALDS + "还不够，流浪商人不肯换出复生图腾";
+            case TOTEM_OUT_OF_STOCK -> "流浪商人手上没有复生图腾了";
             case CREEPER_LOCKED -> "苦力怕的出击资格已用掉 · 回展位付费解锁";
             case CREEPER_NO_QUARRY -> noQuarry(CreeperTicket.ROLE);
             case CREEPER_LOW_STARS -> lowStars(CreeperTicket.ROLE);

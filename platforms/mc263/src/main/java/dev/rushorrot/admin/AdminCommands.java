@@ -52,7 +52,14 @@ public final class AdminCommands {
     /** How many times a batch step waits for the previous step's commit before giving up. */
     private static final int BATCH_RETRIES = 200;
 
-    public enum Item { TOTEM, COINS }
+    public enum Item {
+        TOTEM("totem", "复生图腾", " 个复生图腾"), COINS("coins", "怪物币", " 枚怪物币"), EMERALDS("emeralds", "绿宝石", " 颗绿宝石");
+
+        /** The command's literal, the noun and the counted phrase its replies use. */
+        final String literal, noun, counted;
+
+        Item(String literal, String noun, String counted) { this.literal = literal; this.noun = noun; this.counted = counted; }
+    }
 
     private final Function<MinecraftServer, RoundSession> sessions;
     private final Function<MinecraftServer, Optional<String>> worldFailure;
@@ -157,12 +164,15 @@ public final class AdminCommands {
                             IntegerArgumentType.getInteger(c, "page")))))));
     }
 
-    /** {@code give|take <target> totem|coins <n> [reason]}, plus {@code take <target> totem|coins all [reason]}. */
+    /**
+     * {@code give|take <target> totem|coins|emeralds <n> [reason]}, plus {@code take <target> totem|coins|emeralds all
+     * [reason]}.
+     */
     private LiteralArgumentBuilder<CommandSourceStack> adjustment(String name, int sign) {
         var target = Commands.argument("target", StringArgumentType.word())
                 .suggests(targets(p -> p.role().isMonster() || p.role().isActiveHuman()));
         for (var item : Item.values()) {
-            var kind = Commands.literal(item == Item.TOTEM ? "totem" : "coins")
+            var kind = Commands.literal(item.literal)
                 .then(reasoned(Commands.argument("count", IntegerArgumentType.integer(1, 1_000_000)),
                     (c, r) -> adjust(c.getSource(), StringArgumentType.getString(c, "target"), item,
                         sign * IntegerArgumentType.getInteger(c, "count"), r, null)));
@@ -314,13 +324,13 @@ public final class AdminCommands {
 
     // ---- Per-participant adjustments -----------------------------------------------------------------------------
 
-    /** Gives ({@code delta > 0}) or takes back revival totems or monster coins. */
+    /** Gives ({@code delta > 0}) or takes back revival totems, monster coins or a monster's camp emeralds. */
     public int adjust(CommandSourceStack source, String input, Item item, int delta, String reason, Runnable after) {
         return adjust(source, input, item, delta, false, reason, after);
     }
 
     /**
-     * Takes back every revival totem or monster coin each target holds, read at its own commit so a balance that moved
+     * Takes back every revival totem, monster coin or emerald each target holds, read at its own commit so a balance that moved
      * since the command was typed is still emptied exactly. A group skips whoever holds none by then.
      */
     public int takeAll(CommandSourceStack source, String input, Item item, String reason, Runnable after) {
@@ -336,17 +346,21 @@ public final class AdminCommands {
                 ? p -> (p.role().isMonster() || p.role().isActiveHuman()) && p.lifeSequence() > 0 && p.joinedAtChallengeNanos() >= 0
                 : p -> p.role().isMonster();
         var targets = resolve(source, round, input, eligible,
-                totem ? "只能调整本轮已参赛的人类或怪物的复生图腾。" : "只有怪物持有怪物币。", after);
+                totem ? "只能调整本轮已参赛的人类或怪物的复生图腾。" : "只有怪物持有" + item.noun + "。", after);
         if (targets == null) return 0;
-        String noun = totem ? "复生图腾" : "怪物币";
-        ToIntFunction<Participant> held = totem ? Participant::revivalCharges : p -> p.wallet().coins();
+        String noun = item.noun;
+        ToIntFunction<Participant> held = switch (item) {
+            case TOTEM -> Participant::revivalCharges;
+            case COINS -> p -> p.wallet().coins();
+            case EMERALDS -> p -> p.wallet().emeralds();
+        };
         boolean group = groupName(input) != null;
         // Only refuses up front; each member's balance is read again at its own step.
         if (all && targets.stream().noneMatch(p -> held.applyAsInt(p) > 0)) return failure(source, group
                 ? "分组里没有人持有" + noun + "。" : targets.getFirst().name() + " 身上没有" + noun + "。", after);
         var session = session(source);
         String actor = actor(source).identity();
-        String what = totem ? " 个复生图腾" : " 枚怪物币";
+        String what = item.counted;
         var taken = new HashMap<UUID, Integer>();
         batch(source, input, targets, (p, done) -> {
             var now = session.snapshot().map(r -> r.participants().get(p.id())).orElse(p);
@@ -355,16 +369,22 @@ public final class AdminCommands {
             if (change == 0 && group) { say(source, p.name() + "：身上已经没有" + noun + "，已跳过。"); done.accept(null); return; }
             if (change == 0) { done.accept(new RoundSession.Reply(false, "身上已经没有" + noun + "。")); return; }
             taken.put(p.id(), -change);
-            if (totem) session.admin().adminRevival(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
-            else session.admin().adminCoins(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
+            switch (item) {
+                case TOTEM -> session.admin().adminRevival(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
+                case COINS -> session.admin().adminCoins(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
+                case EMERALDS -> session.admin().adminEmeralds(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
+            }
         }, p -> {
             int n = taken.getOrDefault(p.id(), 0);
-            if (n > 0) {
-                var left = session.snapshot().map(r -> r.participants().get(p.id())).orElse(p);
-                tell(source.getServer(), p, totem
-                        ? "管理员收回了 " + Notices.key(n) + " 个复生图腾 · 还剩 " + Notices.key(left.revivalCharges()) + " 个"
-                        : Notices.key("-" + n) + " " + Notices.COINS + "（管理员收回） · 共 " + Notices.key(left.wallet().coins()));
-            }
+            var left = session.snapshot().map(r -> r.participants().get(p.id())).orElse(p);
+            // A grant of coins or totems is announced by the camp itself; nothing else announces emeralds given.
+            if (n > 0) tell(source.getServer(), p, switch (item) {
+                case TOTEM -> "管理员收回了 " + Notices.key(n) + " 个复生图腾 · 还剩 " + Notices.key(left.revivalCharges()) + " 个";
+                case COINS -> Notices.key("-" + n) + " " + Notices.COINS + "（管理员收回） · 共 " + Notices.key(left.wallet().coins());
+                case EMERALDS -> Notices.key("-" + n) + " " + Notices.EMERALDS + "（管理员收回） · 共 " + Notices.key(left.wallet().emeralds());
+            });
+            else if (n < 0 && item == Item.EMERALDS) tell(source.getServer(), p,
+                    Notices.key("+" + -n) + " " + Notices.EMERALDS + "（管理员发放） · 共 " + Notices.key(left.wallet().emeralds()));
         }, who -> all ? "管理员收回了 " + who + " 的全部" + noun
                 : "管理员" + (delta > 0 ? "给 " : "收回了 ") + who + (delta > 0 ? " 发放了 " : " 的 ") + Notices.key(Math.abs(delta)) + what,
                 after);

@@ -594,15 +594,16 @@ public final class TotemDropGameTest {
             test.assertTrue(s.registry.get(token).attendedAtChallengeNanos().isPresent() && !refs.returning.isRemoved(),
                     "It remembers someone was near and stays");
 
-            // The human walks away; after the quiet period it returns to the witch.
+            // The human walks away; after the quiet period it returns to the wandering trader.
             human.move(f.base.offset(10, 0, -8));
             s.challenge += TotemExpiry.QUIET_NANOS;
             test.assertValueEqual(s.tick(), RoundEngine.TOTEM_RETURN, "Nobody near for the quiet period: it returns");
-            test.assertTrue(!s.registry.containsKey(token) && s.stock == 1, "It left the registry for the witch's stock");
+            test.assertTrue(!s.registry.containsKey(token) && s.stock == 1, "It left the registry for the trader's stock");
             test.assertTrue(refs.returning.isRemoved() && f.drops(token).isEmpty(), "Its entity goes at once");
             String faded = Notices.format(TotemDrops.faded(victim.name())).getString();
-            String stocked = Notices.format(TotemDrops.stockedLine(1)).getString();
-            test.assertTrue(stocked.contains("250"), "The threshold is the trade's: " + stocked);
+            int threshold = dev.rushorrot.core.round.Emeralds.totemThreshold(s.snapshot().rules());
+            String stocked = Notices.format(TotemDrops.stockedLine(1, threshold)).getString();
+            test.assertTrue(stocked.contains("流浪商人") && stocked.contains(String.valueOf(threshold)), "The threshold is the trade's: " + stocked);
             for (var c : List.of(human, killer, second)) test.assertValueEqual(c.chat(), List.of(faded), "Humans hear the power fade: " + c.name());
             for (var c : List.of(camp, deployed, victim)) test.assertValueEqual(c.chat(), List.of(stocked), "Monsters hear of the stock: " + c.name());
             for (var c : List.of(withdrawn, outsider)) test.assertValueEqual(c.chat().size(), 0, "Not told: " + c.name());

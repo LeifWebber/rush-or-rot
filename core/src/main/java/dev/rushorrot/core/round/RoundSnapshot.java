@@ -30,13 +30,13 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
                          RoundPhase phase, PauseReason pauseReason, long challengeNanos,
                          long remainingPhaseNanos, Map<UUID, Participant> participants,
                          boolean cleanShutdown, boolean timingUncertain, RoundResult result,
-                         Map<UUID, LooseTotem> looseTotems, boolean adminPaused, int witchTotemStock) {
+                         Map<UUID, LooseTotem> looseTotems, boolean adminPaused, int traderTotemStock) {
         this(roundId, sequence, seed, version, rules, phase, pauseReason, challengeNanos, remainingPhaseNanos,
-                participants, cleanShutdown, timingUncertain, result, new RoundCommons(looseTotems, witchTotemStock),
+                participants, cleanShutdown, timingUncertain, result, new RoundCommons(looseTotems, traderTotemStock),
                 adminPaused, List.of());
     }
 
-    /** A snapshot an administrator has not paused, whose witch holds no revival totem. */
+    /** A snapshot an administrator has not paused, whose wandering trader holds no revival totem. */
     public RoundSnapshot(UUID roundId, long sequence, long seed, long version, RulesConfig rules,
                          RoundPhase phase, PauseReason pauseReason, long challengeNanos,
                          long remainingPhaseNanos, Map<UUID, Participant> participants,
@@ -110,10 +110,10 @@ public record RoundSnapshot(UUID roundId, long sequence, long seed, long version
     /** The revival totems lying in the world, by token ({@link RoundCommons#looseTotems}). */
     public Map<UUID, LooseTotem> looseTotems() { return commons.looseTotems(); }
 
-    /** The revival totems the witch holds for her totem trade ({@link RoundCommons#witchTotemStock}). */
-    public int witchTotemStock() { return commons.witchTotemStock(); }
+    /** The revival totems the wandering trader holds for his totem trade ({@link RoundCommons#traderTotemStock}). */
+    public int traderTotemStock() { return commons.traderTotemStock(); }
 
-    /** The registered loose totem behind {@code token}; an expired one returns to the witch. */
+    /** The registered loose totem behind {@code token}; an expired one returns to the wandering trader. */
     public java.util.Optional<LooseTotem> looseTotem(UUID token) {
         return java.util.Optional.ofNullable(looseTotems().get(token));
     }

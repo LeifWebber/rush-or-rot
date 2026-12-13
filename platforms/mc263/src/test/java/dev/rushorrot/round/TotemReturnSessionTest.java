@@ -38,7 +38,7 @@ class TotemReturnSessionTest {
             assertEquals(Set.of(kept, lost), returned.before().looseTotems().keySet(), "Both were registered before the tick");
             assertEquals(Set.of(kept), returned.after().looseTotems().keySet(), "Only the attended one stays");
             assertTrue(returned.after().looseTotems().get(kept).attendedAtChallengeNanos().isPresent(), "It remembers someone was near");
-            assertEquals(1, returned.after().witchTotemStock());
+            assertEquals(1, returned.after().traderTotemStock());
             assertEquals(Set.of(lost), dev.rushorrot.revival.TotemDrops.returned(returned.type(), returned.before(), returned.after()).keySet(),
                     "The platform reads the returned totem from the commit");
             assertTrue(dev.rushorrot.revival.TotemDrops.returned("TICK", returned.before(), returned.after()).isEmpty(),
@@ -53,7 +53,7 @@ class TotemReturnSessionTest {
         try (var session = open(seed())) {
             var returned = tickUntilReturn(session);
             assertTrue(returned.after().looseTotems().isEmpty());
-            assertEquals(2, returned.after().witchTotemStock());
+            assertEquals(2, returned.after().traderTotemStock());
         }
     }
 

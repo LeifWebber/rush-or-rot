@@ -10,7 +10,6 @@ public final class MonsterCoins {
     /** Paid at the creeper booth to charge an unlocked ticket ({@link CreeperTicket#CHARGED}). */
     public static final String CREEPER_CHARGE = "coin.creeperCharge";
     public static final String KILLED_BY_HUMAN_PREFIX = "coin.killedByHuman.star";
-    public static final String HEAD_BOUNTY_PREFIX = "coin.headBounty.star";
     public static final String DAMAGE_CAP = "coin.damageCapPerHuman";
     /**
      * Hits on one human per sortie that the skeleton's gathering skill ({@link BowSkill#GATHER}) counts, kept apart from
@@ -23,7 +22,10 @@ public final class MonsterCoins {
     public static final String ABSORPTION_SECONDS = "coin.potion.absorptionSeconds";
     public static final String RESISTANCE_SECONDS = "coin.potion.resistanceSeconds";
     public static final String POISON_SECONDS = "coin.potion.poisonSeconds";
-    /** One trade payment slot holds one native stack (64) of coins; a price above it spills into the second payment slot. */
+    /**
+     * One trade payment slot holds one native stack (64) of coins or emeralds; a price above it spills into the second
+     * payment slot.
+     */
     public static final int STACK_PRICE = 64;
     /** The highest price a trade can ask: one native stack in each of its two payment slots. */
     public static final int MAX_PRICE = 2 * STACK_PRICE;
@@ -54,11 +56,6 @@ public final class MonsterCoins {
         return rules.intValue(KILLED_BY_HUMAN_PREFIX + HuntPressure.tier(killerStars));
     }
 
-    /** Coins for killing, or forcing the totem of, a human of {@code stars}. */
-    public static int headBounty(RulesConfig rules, int stars) {
-        return rules.intValue(HEAD_BOUNTY_PREFIX + HuntPressure.tier(stars));
-    }
-
     /** Base number of creatures a zombie's soulcatcher holds. */
     public static final String SOULCATCHER_CAPACITY = "soulcatcher.capacity";
 
@@ -68,15 +65,6 @@ public final class MonsterCoins {
      */
     public static int soulcatcherCapacity(RulesConfig rules, int enlarged) {
         return Math.max(1, Math.min(99, rules.intValue(SOULCATCHER_CAPACITY) + enlarged));
-    }
-
-    /**
-     * The revival supplies {@code rules} stock, cheapest base price first; equal prices keep declaration order. Sorted
-     * from the round's own prices, so an operator's retuned price moves the offer along the shelf.
-     */
-    public static java.util.List<ShopOffer> revivalShelf(RulesConfig rules) {
-        return java.util.Arrays.stream(ShopOffer.values()).filter(ShopOffer::revival)
-                .sorted(java.util.Comparator.comparingInt(offer -> price(rules, offer, 0))).toList();
     }
 
     public static int limit(RulesConfig rules, ShopOffer offer) { return rules.intValue(offer.limitKey()); }

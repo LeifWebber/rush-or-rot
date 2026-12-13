@@ -83,6 +83,15 @@ class NoticesTest {
         assertEquals(run("末地传送门", KEY), Notices.bar(Notices.END_PORTAL));
     }
 
+    @Test void theMarkedEmeraldsAreGreenAndOnlyWhereMarked() {
+        var green = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
+        assertEquals(joined(run("+", BODY), run("3", KEY), run(" ", BODY), run("绿宝石", green), run("（管理员发放）", BODY)),
+                Notices.format("+" + Notices.key(3) + " " + Notices.EMERALDS + "（管理员发放）"));
+        assertEquals(joined(run("一颗绿宝石", BODY)), Notices.format("一颗绿宝石"));
+        assertEquals("剩下的 3 颗绿宝石", Notices.plain("剩下的 *3* 颗" + Notices.EMERALDS));
+        assertFalse(Notices.plain("<<<<绿宝石>>>>").contains(Notices.EMERALDS), "No token survives plain");
+    }
+
     @Test void anyOtherDoubleAngleTextStaysAsItIs() {
         assertEquals(joined(run("草稿 <<示例>> 已保存", BODY)), Notices.format("草稿 <<示例>> 已保存"));
         assertEquals("<<示例>>", Notices.plain("<<示例>>"));

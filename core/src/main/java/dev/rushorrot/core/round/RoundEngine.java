@@ -372,9 +372,7 @@ public final class RoundEngine {
             TotemDrop.Release release, UUID victim, int life, Optional<TotemDropSpot> drop, Optional<Trophy> trophy) {
         switch (release) {
             case TotemDrop.Release.ToMonster monster -> {
-                // A human's head is worth its stars, paid before the kill sends the monster home to revive.
-                int stars = Bounty.standing(before.rules(), before.participants(), victim).stars();
-                players.put(monster.owner(), creditCoins(before.rules(), players.get(monster.owner()), MonsterCoins.headBounty(before.rules(), stars)));
+                // The totem itself is the reward for a human's head (docs/plan/流浪商人与绿宝石.md 1.1): no bounty.
                 trophy.filter(head -> !Trophies.full(players) && !Trophies.owned(players, head.id()))
                         .ifPresent(head -> players.computeIfPresent(monster.owner(),
                                 (id, owner) -> owner.withTrophies(owner.trophies().plusHeld(head))));
@@ -842,7 +840,7 @@ public final class RoundEngine {
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
         requireOpenRescue(before);
-        // A totem in hand leaves only the way back to the race: the witch then sells revival supplies, and only them.
+        // A totem in hand leaves only the way back to the race: the wandering trader's revival supplies, and only them.
         if (player.revivalEntitled() != offer.revival()) {
             if (player.revivalEntitled()) throw new Refusal.Exception(Refusal.REVIVAL_FIRST, REVIVAL_FIRST);
             throw new IllegalStateException("复生补给只卖给持有复生图腾的怪物。");
@@ -852,12 +850,12 @@ public final class RoundEngine {
     }
 
     /**
-     * The witch's totem trade (issue #110): a camp monster that has spent {@link TotemTrade#SPENT_THRESHOLD} net at
-     * her ({@link Participant#totemSpending}, across its lives) pays {@link TotemTrade#PRICE} coin for one revival totem
-     * from her stock, which starts that spending over, and then revives as any holder does.
-     * Refused with {@link Refusal#REVIVAL_FIRST} while it already holds one, {@link Refusal#TOTEM_SPENT_SHORT} before the
-     * threshold (even with nothing in stock), {@link Refusal#TOTEM_OUT_OF_STOCK} and {@link Refusal#NOT_ENOUGH_COINS}.
-     * The totem moves from the stock to the buyer, so {@link TotemLedger#total} is unchanged.
+     * The wandering trader's totem trade (docs/plan/流浪商人与绿宝石.md 2.2): a camp monster holding
+     * {@link Emeralds#totemThreshold} emeralds pays {@link TotemTrade#PRICE} emerald for one revival totem from his stock,
+     * and then revives as any holder does. Refused with {@link Refusal#REVIVAL_FIRST} while it already holds one,
+     * {@link Refusal#TOTEM_EMERALDS_SHORT} below the threshold (even with nothing in stock) and
+     * {@link Refusal#TOTEM_OUT_OF_STOCK}. The totem moves from the stock to the buyer, so {@link TotemLedger#total} is
+     * unchanged.
      */
     public RoundTransition proposeTotemTrade(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence) {
@@ -868,18 +866,16 @@ public final class RoundEngine {
         var availability = TotemTrade.availability(before, playerId);
         var obstacles = availability.obstacles();
         if (obstacles.contains(TotemTrade.Obstacle.HOLDS_TOTEM)) throw new Refusal.Exception(Refusal.REVIVAL_FIRST, REVIVAL_FIRST);
-        if (obstacles.contains(TotemTrade.Obstacle.SPENT_SHORT)) {
-            throw new Refusal.Exception(Refusal.TOTEM_SPENT_SHORT, "还需在女巫处消费 " + availability.spentShort() + " 币。");
+        if (obstacles.contains(TotemTrade.Obstacle.EMERALDS_SHORT)) {
+            throw new Refusal.Exception(Refusal.TOTEM_EMERALDS_SHORT, "绿宝石还差 " + availability.emeraldsShort() + " 颗。");
         }
-        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) throw new Refusal.Exception(Refusal.TOTEM_OUT_OF_STOCK, "女巫手上没有复生图腾。");
-        if (!obstacles.isEmpty() && !obstacles.equals(java.util.Set.of(TotemTrade.Obstacle.NOT_ENOUGH_COINS))) {
-            throw new IllegalStateException("图腾交易现在不可用：" + obstacles);
-        }
+        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) throw new Refusal.Exception(Refusal.TOTEM_OUT_OF_STOCK, "流浪商人手上没有复生图腾。");
+        if (!obstacles.isEmpty()) throw new IllegalStateException("图腾交易现在不可用：" + obstacles);
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(playerId, player.tradeTotem());
         return proposal(eventId, "TOTEM_TRADE", before, before.phase(), before.remainingPhaseNanos(), players,
                 before.result(), false, before.timingUncertain(),
-                before.commons().withWitchTotemStock(before.witchTotemStock() - 1));
+                before.commons().withTraderTotemStock(before.traderTotemStock() - 1));
     }
 
     /** The witch's guide was shown to this player; it is shown once per round, across lives. */
@@ -1012,9 +1008,12 @@ public final class RoundEngine {
                 ? endSortie(rules, player, deployCooldownNanos(rules)) : player;
     }
 
-    /** {@code stars}: what the human died with, read before its death is applied (docs/plan/阵亡启动资金.md). */
+    /**
+     * {@code stars}: what the human died with, read before its death is applied (docs/plan/阵亡启动资金.md); the coin fund
+     * and the emeralds go by the same stars (docs/plan/流浪商人与绿宝石.md 1.1).
+     */
     private static MonsterWallet becameMonster(RulesConfig rules, MonsterWallet wallet, int stars) {
-        return wallet.becameMonster(MonsterCoins.starter(rules, stars));
+        return wallet.becameMonster(MonsterCoins.starter(rules, stars), Emeralds.starter(rules, stars));
     }
 
     /** Choosing another role gives up a paused sortie: its parked body could not become the new one. */
@@ -1242,9 +1241,7 @@ public final class RoundEngine {
     }
 
     /**
-     * An administrator gives ({@code delta > 0}) or takes back monster coins; a balance never goes below zero. During a
-     * rescue held open only by the witch's stock, taking the coins that would buy it settles the round as taking the last
-     * revival does ({@link #proposeAdminRevival}).
+     * An administrator gives ({@code delta > 0}) or takes back monster coins; a balance never goes below zero.
      */
     public RoundTransition proposeAdminCoins(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedCoins, int delta) {
@@ -1260,12 +1257,39 @@ public final class RoundEngine {
             throw new IllegalArgumentException("收回数量不能超过现有的 " + player.wallet().coins() + " 枚。");
         }
         var wallet = delta > 0 ? player.wallet().credit(delta) : player.wallet().spendCoins(-delta);
-        Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
-        players.put(playerId, player.withWallet(wallet));
-        if (before.phase() == RoundPhase.RESCUE && !hasHuman(players)) {
-            return lastHumanGone(eventId, "ADMIN_COINS", before, players, "RESCUE_EXPIRED", true);
+        return adminWallet(eventId, "ADMIN_COINS", before, player, wallet);
+    }
+
+    /**
+     * An administrator gives ({@code delta > 0}) or takes back camp emeralds; a balance never goes below zero. During a
+     * rescue held open only by the wandering trader's stock, taking the emeralds that would buy it settles the round as
+     * taking the last revival does ({@link #proposeAdminRevival}).
+     */
+    public RoundTransition proposeAdminEmeralds(UUID eventId, UUID roundId, UUID playerId,
+            int expectedLifeSequence, int expectedEmeralds, int delta) {
+        RoundSnapshot before = capture();
+        requireAdminLive(before, roundId);
+        if (delta == 0) throw new IllegalArgumentException("数量必须为正整数。");
+        Participant player = requirePlayer(before, playerId);
+        if (!player.role().isMonster()) throw new IllegalStateException("只有怪物持有绿宝石。");
+        if (player.lifeSequence() != expectedLifeSequence || player.wallet().emeralds() != expectedEmeralds) {
+            throw new IllegalStateException("玩家生命或绿宝石已改变，请重新申请。");
         }
-        return proposal(eventId, "ADMIN_COINS", before, before.phase(), before.remainingPhaseNanos(),
+        if (delta < 0 && -delta > player.wallet().emeralds()) {
+            throw new IllegalArgumentException("收回数量不能超过现有的 " + player.wallet().emeralds() + " 颗。");
+        }
+        var wallet = delta > 0 ? player.wallet().creditEmeralds(delta) : player.wallet().spendEmeralds(-delta);
+        return adminWallet(eventId, "ADMIN_EMERALDS", before, player, wallet);
+    }
+
+    private RoundTransition adminWallet(UUID eventId, String type, RoundSnapshot before, Participant player,
+            MonsterWallet wallet) {
+        Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
+        players.put(player.id(), player.withWallet(wallet));
+        if (before.phase() == RoundPhase.RESCUE && !hasHuman(players)) {
+            return lastHumanGone(eventId, type, before, players, "RESCUE_EXPIRED", true);
+        }
+        return proposal(eventId, type, before, before.phase(), before.remainingPhaseNanos(),
                 players, before.result(), false, true);
     }
 
@@ -1438,7 +1462,7 @@ public final class RoundEngine {
     }
 
     /**
-     * Event type of a tick on which at least one loose totem returned to the witch; the returned tokens are those
+     * Event type of a tick on which at least one loose totem returned to the wandering trader; the returned tokens are those
      * registered before and not after, and the stock grew by as many.
      */
     public static final String TOTEM_RETURN = "TOTEM_RETURN";
@@ -1481,7 +1505,7 @@ public final class RoundEngine {
             phase = remaining == 0 ? RoundPhase.ROTATING
                     : before.result().kind() == RoundResult.Kind.COMPLETED ? RoundPhase.CELEBRATING : RoundPhase.SETTLING;
         }
-        var commons = withLooseTotems(before, looseTotems).withWitchTotemStock(Math.addExact(before.witchTotemStock(), returned))
+        var commons = withLooseTotems(before, looseTotems).withTraderTotemStock(Math.addExact(before.traderTotemStock(), returned))
                 .withEndPortals(EndPortalReveal.tick(before, inEnd));
         return proposal(eventId, returned > 0 ? TOTEM_RETURN : "TICK", before, phase, remaining, players, before.result(), false,
                 before.timingUncertain(), commons);
@@ -1616,7 +1640,7 @@ public final class RoundEngine {
 
     /**
      * {@code before}'s commons with {@code looseTotems} as the registry, applied to every transition that changes it:
-     * every entry stays (only the tick returns expired ones to the witch), and beyond {@link LooseTotem#MAX_REGISTERED}
+     * every entry stays (only the tick returns expired ones to the wandering trader), and beyond {@link LooseTotem#MAX_REGISTERED}
      * the earliest drops (then the lowest tokens) give way. It never fails. A settled round keeps none (see
      * {@link #settled}).
      */
@@ -1633,7 +1657,7 @@ public final class RoundEngine {
         return before.commons().withLooseTotems(retained);
     }
 
-    /** A settled round keeps nothing of its {@link RoundCommons}: no loose totem, no witch's stock, no End portal outlives the race. */
+    /** A settled round keeps nothing of its {@link RoundCommons}: no loose totem, no trader's stock, no End portal outlives the race. */
     private static boolean settled(RoundPhase phase, RoundResult result) {
         return phase == RoundPhase.SETTLING || phase == RoundPhase.CELEBRATING || phase == RoundPhase.ROTATING || result != null;
     }
@@ -1697,7 +1721,7 @@ public final class RoundEngine {
 
     /**
      * No human is left in the race. A monster holding a revival opens (or keeps) the rescue, and so does a totem in the
-     * witch's stock that a monster could buy now ({@link TotemTrade#rescueInStock}), or one on the ground that a monster
+     * wandering trader's stock that a monster could buy now ({@link TotemTrade#rescueInStock}), or one on the ground that a monster
      * already out there could walk to ({@link LooseTotem#rescueInReach}); with nobody able to return the round fails for
      * {@code reason}. No caller changes the stock, so {@code before}'s is the one that stands.
      */
@@ -1709,7 +1733,7 @@ public final class RoundEngine {
     private RoundTransition lastHumanGone(UUID eventId, String type, RoundSnapshot before,
             Map<UUID, Participant> players, String reason, boolean uncertain, Map<UUID, LooseTotem> looseTotems) {
         if (players.values().stream().noneMatch(p -> p.role().isMonster() && p.revivalEntitled())
-                && !TotemTrade.rescueInStock(before.rules(), before.witchTotemStock(), players.values())
+                && !TotemTrade.rescueInStock(before.rules(), before.traderTotemStock(), players.values())
                 && !LooseTotem.rescueInReach(looseTotems, players.values())) {
             return failureProposal(eventId, type, before, players, reason, uncertain);
         }

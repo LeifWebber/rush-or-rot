@@ -81,9 +81,8 @@ class MonsterCoinTimingSessionTest {
             assertEquals(ParticipantRole.MONSTER_LOBBY, hunter.role());
             assertEquals(3, hunter.monsterDeploymentSequence(), "The recalled sortie is not ended twice");
             assertEquals(1, hunter.revivalCharges());
-            // Only the one-star head it took in the first batch: the already-ended sortie earns nothing from its later death.
-            assertEquals(MonsterCoins.headBounty(session.snapshot().orElseThrow().rules(), 1), hunter.wallet().coins(),
-                    "The already-ended sortie earns nothing from its later death");
+            // A kill pays no head bounty, and the already-ended sortie earns nothing from its later death.
+            assertEquals(0, hunter.wallet().coins(), "The already-ended sortie earns nothing from its later death");
             var victim = session.snapshot().orElseThrow().participants().get(human);
             assertEquals(ParticipantRole.MONSTER_LOBBY, victim.role());
             assertEquals(6, victim.wallet().coins(), "The slain human becomes a monster with the gift");

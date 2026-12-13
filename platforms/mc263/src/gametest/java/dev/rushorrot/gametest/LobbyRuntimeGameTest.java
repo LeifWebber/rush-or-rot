@@ -451,13 +451,14 @@ public final class LobbyRuntimeGameTest {
                                 "A revival totem cannot be thrown: the charge stays with its owner");
                     });
             if (iteration == 0) CampTransferFixtures.append(sequence, f, hunter, prey);
-            // The witch's calls heard once she was answered; buying supplies silences her for every later rite.
-            final var witchHeard = new java.util.concurrent.atomic.AtomicLong();
+            // The trader's calls heard once he was answered; buying supplies silences him for every later rite.
+            final var traderHeard = new java.util.concurrent.atomic.AtomicLong();
             if (iteration == 0) {
-                // A totem holder spends what is left on revival supplies (docs/plan/复生补给与女巫说明.md 2).
+                // A totem holder spends its emeralds on revival supplies from the wandering trader
+                // (docs/plan/流浪商人与绿宝石.md); an administrator makes sure there are enough.
                 var steps = new java.util.ArrayList<java.util.function.Consumer<java.util.function.Consumer<dev.rushorrot.round.RoundSession.Reply>>>();
-                steps.add(reply -> f.session.requestMonsterCoinPickup(f.round().roundId(), hunter.profile.id(), hunter.participant().lifeSequence(),
-                        hunter.participant().monsterDeploymentSequence(), 200, reply));
+                steps.add(reply -> f.session.admin().adminEmeralds(f.round().roundId(), hunter.profile.id(), hunter.participant().lifeSequence(),
+                        hunter.participant().wallet().emeralds(), 200, "gametest", "复生补给测试", reply));
                 for (var offer : java.util.List.of(dev.rushorrot.core.round.ShopOffer.BONUS_CHEST, dev.rushorrot.core.round.ShopOffer.LONGER_BLESSING,
                         dev.rushorrot.core.round.ShopOffer.OAK_LOGS, dev.rushorrot.core.round.ShopOffer.COAL,
                         dev.rushorrot.core.round.ShopOffer.SHIELD))
@@ -471,18 +472,18 @@ public final class LobbyRuntimeGameTest {
                             .thenWaitUntil(() -> f.await(done.get() != null && !f.session.mutationPending(), "Supply step answered"))
                             .thenExecute(() -> f.test.assertTrue(done.get().success(), "Supply step succeeds: " + done.get().message()));
                     if (step != steps.getFirst()) continue;
-                    // docs/plan/复生补给与女巫说明.md 2.6: coins to spare and nothing bought yet, so the witch calls the
-                    // monster back from the altar; the rite runs on, and stepping off is the answer.
+                    // Emeralds to spare and nothing bought yet, so the wandering trader calls the monster back from the
+                    // altar; the rite runs on, and stepping off is the answer.
                     final var calls = new java.util.concurrent.atomic.AtomicLong();
-                    sequence.thenExecute(() -> { calls.set(witchCalls(hunter)); SpatialInputFixtures.standOnAltar(hunter.player); })
-                            .thenWaitUntil(() -> f.await(dev.rushorrot.lobby.RevivalAltar.channeling(hunter.player), "The rite starts with coins to spare"))
+                    sequence.thenExecute(() -> { calls.set(traderCalls(hunter)); SpatialInputFixtures.standOnAltar(hunter.player); })
+                            .thenWaitUntil(() -> f.await(dev.rushorrot.lobby.RevivalAltar.channeling(hunter.player), "The rite starts with emeralds to spare"))
                             .thenExecute(() -> {
                                 var hint = dev.rushorrot.lobby.LobbyInteractions.get(f.server).orElseThrow().hints(hunter.player)
                                         .current(System.nanoTime() / 1_000_000).orElse("");
-                                f.test.assertTrue(hint.contains("女巫") && hint.contains(String.valueOf(hunter.participant().wallet().coins())),
-                                        "The witch names the coins a revival would clear: " + hint);
-                                f.test.assertTrue(witchCalls(hunter) == calls.get() + 1, "Only this monster hears her call once");
-                                witchHeard.set(calls.get() + 1);
+                                f.test.assertTrue(hint.contains("流浪商人") && hint.contains(String.valueOf(hunter.participant().wallet().emeralds())),
+                                        "The trader names the emeralds a revival would clear: " + hint);
+                                f.test.assertTrue(traderCalls(hunter) == calls.get() + 1, "Only this monster hears his call once");
+                                traderHeard.set(calls.get() + 1);
                                 var off = LobbyPlanFixtures.offAltar(f.server);
                                 hunter.player.teleportTo(LobbyWorld.open(f.server).holdingLevel(), off.x, off.y, off.z, java.util.Set.of(), 0, 0, true);
                                 hunter.acknowledge();
@@ -499,18 +500,23 @@ public final class LobbyRuntimeGameTest {
                     f.session.requestShopPurchase(f.round().roundId(), hunter.profile.id(), hunter.participant().lifeSequence(),
                             hunter.participant().monsterDeploymentSequence(), dev.rushorrot.core.round.ShopOffer.SWIFTNESS, 10, refused::set);
                     f.test.assertTrue(refused.get() != null && !refused.get().success(), "A totem holder is sold nothing for a sortie");
-                    // The witch's own screen: a totem holder sees the revival shelf and nothing else.
+                    // The witch sends a totem holder on: her screen stays shut.
                     f.test.assertTrue(hunter == f.monster, "The first cycle's hunter is the fixture monster");
                     f.clickWitch();
-                    f.test.assertTrue(dev.rushorrot.lobby.MonsterShop.isShop(hunter.player), "The guide was already read: the shop opens at once");
+                    f.test.assertFalse(dev.rushorrot.lobby.MonsterShop.isShop(hunter.player), "The witch trades nothing with a totem holder");
+                    // The trader's screen: the totem struck out first, then every revival supply.
+                    f.clickTrader(hunter);
+                    f.test.assertTrue(dev.rushorrot.lobby.TraderShop.isShop(hunter.player), "The trader's shop opens for a totem holder");
                     var offers = ((net.minecraft.world.inventory.MerchantMenu) hunter.player.containerMenu).getOffers();
                     var sold = offers.stream().map(offer -> offer.getResult().getItem()).toList();
                     int revivalOffers = (int) java.util.Arrays.stream(dev.rushorrot.core.round.ShopOffer.values())
                             .filter(dev.rushorrot.core.round.ShopOffer::revival).count();
-                    f.test.assertValueEqual(sold.size(), revivalOffers, "Every revival supply on the shelf, the bell among them: " + sold);
+                    f.test.assertValueEqual(sold.size(), revivalOffers + 1, "The totem and every revival supply on the shelf: " + sold);
+                    f.test.assertTrue(offers.getFirst().getResult().is(Items.TOTEM_OF_UNDYING) && offers.getFirst().isOutOfStock(),
+                            "A totem holder sees the totem trade struck out");
                     f.test.assertTrue(sold.contains(Items.BELL) && sold.contains(Items.COAL),
-                            "The witch sells the bell and coal as revival supplies");
-                    f.test.assertFalse(sold.contains(Items.ZOMBIE_SPAWN_EGG), "No sortie goods for a totem holder");
+                            "The trader sells the bell and coal as revival supplies");
+                    f.test.assertFalse(sold.contains(Items.ZOMBIE_SPAWN_EGG), "No sortie goods at the trader");
                     f.test.assertTrue(sold.contains(Items.CHEST) && sold.contains(Items.SHIELD), "The shelf holds the bonus chest and the shield");
                     hunter.player.closeContainer();
                 });
@@ -549,7 +555,7 @@ public final class LobbyRuntimeGameTest {
                 final var campLife = new java.util.concurrent.atomic.AtomicInteger();
                 sequence.thenWaitUntil(() -> f.await(dev.rushorrot.lobby.RevivalAltar.channeling(hunter.player), "The rite starts on the altar"))
                         .thenExecute(() -> {
-                            f.test.assertTrue(witchCalls(hunter) == witchHeard.get(), "Supplies bought: the witch lets the monster go");
+                            f.test.assertTrue(traderCalls(hunter) == traderHeard.get(), "Supplies bought: the trader lets the monster go");
                             campLife.set(hunter.participant().lifeSequence()); f.holdCommits();
                         })
                         .thenWaitUntil(() -> f.await(dev.rushorrot.lobby.RevivalAltar.submitting(hunter.player), "The rite submits its revival"))
@@ -647,7 +653,7 @@ public final class LobbyRuntimeGameTest {
                     } catch (Exception error) { throw new IllegalStateException(error); }
                 });
         // Issue #110, after the records above: the witch's level, her totem trade, a rescue her stock holds and a race.
-        WitchTotemFixtures.append(sequence, f);
+        TraderTotemFixtures.append(sequence, f);
         sequence.thenExecute(() -> {
                     f.monster.player = f.monster.current(); f.target.player = f.target.current();
                     f.monster.disconnect(); f.target.disconnect();
@@ -695,10 +701,10 @@ public final class LobbyRuntimeGameTest {
                 });
     }
 
-    /** The witch's call from where she stands, as heard by this monster's client. */
-    private static long witchCalls(Fixture.Peer peer) {
+    /** The wandering trader's call from where he stands, as heard by this monster's client. */
+    private static long traderCalls(Fixture.Peer peer) {
         return peer.client.packets().stream().filter(packet -> packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound
-                && sound.getSound().value() == net.minecraft.sounds.SoundEvents.WITCH_AMBIENT).count();
+                && sound.getSound().value() == net.minecraft.sounds.SoundEvents.WANDERING_TRADER_AMBIENT).count();
     }
 
     static final class Fixture {
@@ -987,6 +993,13 @@ public final class LobbyRuntimeGameTest {
             var ids = dev.rushorrot.lobby.LobbyInteractions.get(server).orElseThrow().roleModels().view(peer.player);
             HuntInputFixtures.click(peer.player, ids.get(dev.rushorrot.core.lobby.plan.LobbyFunction.MERCHANT).getFirst(), net.minecraft.world.InteractionHand.MAIN_HAND);
         }
+        /** Right-clicks the wandering trader's model from beside it. */
+        void clickTrader(Peer peer) {
+            HuntInputFixtures.move(peer.player, LobbyPlanFixtures.model(server, dev.rushorrot.core.lobby.plan.LobbyFunction.TRADER).add(0, 0, 2));
+            dev.rushorrot.lobby.LobbyInteractions.tick(server);
+            var ids = dev.rushorrot.lobby.LobbyInteractions.get(server).orElseThrow().roleModels().view(peer.player);
+            HuntInputFixtures.click(peer.player, ids.get(dev.rushorrot.core.lobby.plan.LobbyFunction.TRADER).getFirst(), net.minecraft.world.InteractionHand.MAIN_HAND);
+        }
         /** The first right click of the round tells the witch's guide in a native dialog instead of trading. */
         void meetWitch() {
             test.assertFalse(monster.participant().witch().guideSeen(), "Nobody has read the guide before the round's first visit");
@@ -1000,18 +1013,21 @@ public final class LobbyRuntimeGameTest {
             session.admin().adminCoins(round().roundId(), p.id(), p.lifeSequence(), 6, 2, "gametest", "补足成年僵尸蛋的差价", reply ->
                     test.assertTrue(reply.success(), "The admin grant is accepted: " + reply.message()));
         }
+        /** The emeralds held before the adult egg, to see the witch's gift for it. */
+        int emeraldsBeforeEgg;
         void buyAdultEggFromWitch() {
             dev.rushorrot.lobby.CampKit.tick(server);
-            test.assertValueEqual(coins(), 8, "The camp projects the coin balance as native emeralds");
+            emeraldsBeforeEgg = monster.participant().wallet().emeralds();
+            test.assertValueEqual(coins(), 8, "The camp projects the coin balance as native amethyst shards");
             clickWitch();
             test.assertTrue(dev.rushorrot.lobby.MonsterShop.isShop(monster.player), "Right-clicking the witch model again opens the native trading screen");
             var menu = monster.player.containerMenu;
             var offers = ((net.minecraft.world.inventory.MerchantMenu) menu).getOffers();
             var names = offers.stream().map(offer -> offer.getResult().getHoverName().getString()).toList();
-            test.assertTrue(offers.getFirst().getResult().is(Items.TOTEM_OF_UNDYING)
-                            && names.subList(1, 4).equals(java.util.List.of("拘魂袋升阶", "拘魂袋扩容", "成年僵尸刷怪蛋")),
-                    "The zombie's shelf leads with the totem, then its soulcatcher upgrades: " + names);
-            test.assertValueEqual(offers.get(2).getResult().getCount(),
+            test.assertTrue(offers.stream().noneMatch(offer -> offer.getResult().is(Items.TOTEM_OF_UNDYING))
+                            && names.subList(0, 3).equals(java.util.List.of("拘魂袋升阶", "拘魂袋扩容", "成年僵尸刷怪蛋")),
+                    "The zombie's shelf leads with its soulcatcher upgrades and sells no totem: " + names);
+            test.assertValueEqual(offers.get(1).getResult().getCount(),
                     dev.rushorrot.core.round.MonsterCoins.soulcatcherCapacity(round().rules(), 1),
                     "The enlargement's bundle counts the capacity it buys");
             // The isolated camp body may still select an offer; vanilla moves the projected coins into the payment slot.
@@ -1027,6 +1043,8 @@ public final class LobbyRuntimeGameTest {
         void assertWitchPurchase() {
             var wallet = monster.participant().wallet();
             test.assertValueEqual(wallet.coins(), 0, "The egg cost exactly its first ladder price");
+            test.assertValueEqual(wallet.emeralds(), emeraldsBeforeEgg + 8 * dev.rushorrot.core.round.Emeralds.GIFT_PER_COIN,
+                    "The witch gives back an emerald for every coin spent");
             test.assertTrue(monster.player.containerMenu.getSlot(0).getItem().isEmpty(), "Paid coins leave the payment slot");
             // The trading screen covers the action bar: a T1 answer waits under it and shows once it closes.
             var hints = dev.rushorrot.lobby.LobbyInteractions.get(server).orElseThrow().hints(monster.player);

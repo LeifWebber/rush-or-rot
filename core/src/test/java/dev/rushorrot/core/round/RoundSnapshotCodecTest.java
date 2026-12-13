@@ -140,19 +140,19 @@ class RoundSnapshotCodecTest {
         }
     }
 
-    @Test void netSpendingTheWitchsStockAndPlacedTotemsRoundTrip() {
+    @Test void emeraldsTheTradersStockAndPlacedTotemsRoundTrip() {
         var rules = RulesConfig.defaults();
-        var wallet = MonsterWallet.EMPTY.credit(80).chooseRole().unlockCreeper(35)
+        var wallet = MonsterWallet.EMPTY.credit(80).creditEmeralds(100).chooseRole().unlockCreeper(35)
                 .buy(rules, MonsterRole.CREEPER, ShopOffer.POISON, 8);
-        assertEquals(43, wallet.netSpent());
+        assertEquals(143, wallet.emeralds());
         var totems = new java.util.LinkedHashMap<UUID, LooseTotem>();
         totems.put(new UUID(1, 0), byKiller(2, 800_000));
         totems.put(new UUID(2, 0), byKiller(1, 100).attendedAt(500_000));
         var current = withStock(withTotems(totems, wallet), 3);
         var decoded = RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(current));
         assertEquals(current, decoded);
-        assertEquals(3, decoded.witchTotemStock());
-        assertEquals(43, decoded.participants().get(VICTIM).wallet().netSpent());
+        assertEquals(3, decoded.traderTotemStock());
+        assertEquals(143, decoded.participants().get(VICTIM).wallet().emeralds());
     }
 
     private static RoundSnapshot withStock(RoundSnapshot base, int stock) {
@@ -184,31 +184,24 @@ class RoundSnapshotCodecTest {
     static final int OPTIONAL_PARTS = 8;
     static final int AFTER_THREAT = 7, AFTER_HUNT_LOCKS = 6, AFTER_WITCH = 5, AFTER_SORTIE = 4;
 
-    @Test void bankedSpendingRoundTripsAndAnEmptyWitchRecordIsRejected() {
-        var guide = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false)
-                .withWitch(WitchRecord.NONE.withGuideSeen().withSpent(180));
-        var bare = new Participant(VICTIM, "Victim", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false)
-                .withWitch(WitchRecord.NONE.withSpent(40));
+    @Test void aSeenGuideRoundTripsAndAnEmptyWitchRecordIsRejected() {
+        var guide = new Participant(VICTIM, "Victim", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false)
+                .withWitch(WitchRecord.NONE.withGuideSeen());
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
-                900_000, 0, Map.of(KILLER, guide, VICTIM, bare), false, false, null);
+                900_000, 0, Map.of(VICTIM, guide), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         var decoded = RoundSnapshotCodec.decode(bytes);
         assertEquals(snapshot, decoded);
-        assertEquals(180, decoded.participants().get(KILLER).witch().spent());
-        assertEquals(40, decoded.participants().get(VICTIM).witch().spent(), "Spending alone is remembered");
+        assertTrue(decoded.participants().get(VICTIM).witch().guideSeen(), "The seen guide alone is remembered");
 
-        // A witch record whose spending alone is left: nothing but its spending, last in the record.
-        var alone = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
-                900_000, 0, Map.of(VICTIM, bare), false, false, null);
-        byte[] one = RoundSnapshotCodec.encode(alone);
-        int spentAt = one.length - roundTail(alone) - AFTER_WITCH - 4;
-        assertEquals(40, ByteBuffer.wrap(one).getInt(spentAt));
-        for (int spent : new int[] {0, -1}) {
-            byte[] corrupt = one.clone();
-            ByteBuffer.wrap(corrupt).putInt(spentAt, spent);
-            assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt),
-                    spent == 0 ? "A witch record flagged present that holds nothing is corrupt" : "Negative spending");
-        }
+        // The record is the seen flag, the supply life, the landed flag and an empty supply count, last in the
+        // participant: clearing the flag leaves a record flagged present that holds nothing.
+        int seenAt = bytes.length - roundTail(snapshot) - AFTER_WITCH - (1 + 4 + 1 + 4);
+        assertEquals(1, bytes[seenAt]);
+        byte[] corrupt = bytes.clone();
+        corrupt[seenAt] = 0;
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt),
+                "A witch record flagged present that holds nothing is corrupt");
     }
 
     /** A gear piece's state byte, read from {@code in} and rewritten to {@code out}. */
@@ -418,8 +411,8 @@ class RoundSnapshotCodecTest {
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
         assertEquals(record, RoundSnapshotCodec.decode(bytes).participants().get(KILLER).witch());
-        // The record ends with the supply count, the supplies and the spending.
-        int countAt = bytes.length - roundTail(snapshot) - AFTER_WITCH - 4
+        // The record ends with the supply count and the supplies.
+        int countAt = bytes.length - roundTail(snapshot) - AFTER_WITCH
                 - ((4 + "bonusChest".length() + 4) + (4 + "bread".length() + 4)) - 4;
         assertEquals(2, ByteBuffer.wrap(bytes).getInt(countAt));
         for (int count : new int[] {-1, ShopOffer.values().length + 1}) {
@@ -549,7 +542,7 @@ class RoundSnapshotCodecTest {
                 50_000, 1_000, 3, 2, MonsterRole.ZOMBIE, 7_000, 4, wallet, 20_000, false,
                 new HumanThreat(3, 1, 3, java.util.Set.of("minecraft:story/mine_diamond"), 4),
                 Map.of(quarry, 45_000L, KILLER, 5_000L),
-                WitchRecord.NONE.withGuideSeen().supplied(3, Map.of(ShopOffer.BREAD, 2)).withLanded().withSpent(30),
+                WitchRecord.NONE.withGuideSeen().supplied(3, Map.of(ShopOffer.BREAD, 2)).withLanded(),
                 Sortie.onto(quarry), true,
                 new Trophies(List.of(new Trophy(new UUID(5, 1), quarry, "Quarry", 3, "nether", 400, "墓志铭", "skin")), 2,
                         List.of(new Trophy(new UUID(5, 2), KILLER, "Camper", 1, "end", 300, "e", "skin"))),

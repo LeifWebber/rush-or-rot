@@ -1059,10 +1059,10 @@ public final class RoundSession implements AutoCloseable {
                 lifeSequence, deploymentSequence, offer, price), reply, "已购买" + offer.title() + "。");
     }
 
-    /** The witch's revival totem trade (issue #110); never a {@link dev.rushorrot.core.round.ShopOffer}. */
+    /** The wandering trader's revival totem trade (issue #110); never a {@link dev.rushorrot.core.round.ShopOffer}. */
     public void requestTotemTrade(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, Consumer<Reply> reply) {
         requestAction(() -> engine.proposeTotemTrade(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence),
-                reply, "已从女巫处换得复生图腾。");
+                reply, "已从流浪商人处换得复生图腾。");
     }
 
     public void requestWitchGuideSeen(UUID roundId, UUID playerId, Consumer<Reply> reply) {

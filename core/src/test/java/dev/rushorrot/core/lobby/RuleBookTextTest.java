@@ -35,11 +35,17 @@ class RuleBookTextTest {
         assertTrue(totem.contains("阵亡时自己的图腾不会掉落"));
         var revival = page(hardcore, "复生");
         assertTrue(revival.contains("拿在手上阵亡时原地复生，消耗 1 个"));
-        assertTrue(revival.contains("营地祭坛站 4 秒复生，可先用怪物币在女巫处买复生补给"));
+        assertTrue(revival.contains("营地祭坛站 4 秒复生，可先用绿宝石在流浪商人处买复生补给"));
         assertTrue(page(hardcore, "受害者头颅").contains("复生时自动带走"), "A hunter learns what the head is for");
         assertTrue(revival.contains("持续 90 秒"), "The blessing is 90 seconds before any longer one is bought");
         var coins = page(hardcore, "怪物币");
         assertTrue(coins.contains("药水出击时自己喝，药水盲盒喝下才揭晓；亡灵喝伤害药水会回血"), "The witch's potions are drunk");
+        assertTrue(coins.contains("花掉的怪物币，女巫会等额回赠绿宝石"), coins);
+        assertFalse(coins.contains("赏金") || coins.contains("女巫改卖"), "No head bounty, and the witch sells no revival supplies");
+        var emeralds = page(hardcore, "绿宝石");
+        assertEquals(hardcore.indexOf(coins) + 1, hardcore.indexOf(emeralds), "Right after the coin page");
+        assertTrue(emeralds.contains("流浪商人") && emeralds.contains("不能丢弃或转赠，复生时清空"), emeralds);
+        assertTrue(page(hardcore, "悬赏").contains("阵亡时拿到的启动资金和绿宝石也越多"));
         assertEquals(hardcore.indexOf(totem) + 1, hardcore.indexOf(revival));
         assertFalse(hardcore.stream().anyMatch(page -> page.contains("击杀一名人类获得")), "The old kill reward is gone");
     }
@@ -49,9 +55,9 @@ class RuleBookTextTest {
         var page = page(hardcore, "图腾去向与幸运");
         assertTrue(page.contains("定位栏上的金色蝴蝶结是地上的图腾，其他蝴蝶结是带着图腾的人类。"), page);
         assertTrue(page.contains("人类带着图腾时获得幸运，击杀掉落如同抢夺。"), page);
-        assertTrue(page.contains("地上的图腾 15 分钟没人捡就回到营地，附近有人时多等一会儿。累计消费满 250 币的怪物可以找女巫换。"), page);
+        assertTrue(page.contains("地上的图腾 15 分钟没人捡就回到营地，附近有人时多等一会儿。身上绿宝石满 256 颗的怪物可找流浪商人换。"), page);
         assertEquals(hardcore.indexOf(page(hardcore, "复生")) + 1, hardcore.indexOf(page), "Right after the revival page");
-        assertTrue(page(hardcore, "救场").contains("有图腾的怪物可以复生（女巫有货时也能找她换），出击中的怪物可以去捡地上的图腾，也可以从集结区加入。"));
+        assertTrue(page(hardcore, "救场").contains("有图腾的怪物可以复生（流浪商人有货时也能找他换），出击中的怪物可以去捡地上的图腾，也可以从集结区加入。"));
 
         var rules = RulesConfig.defaults().with("totem.expireMillis", 30_000.0);
         assertTrue(page(pages(rules), "图腾去向与幸运").contains("地上的图腾 30 秒没人捡就回到营地"));

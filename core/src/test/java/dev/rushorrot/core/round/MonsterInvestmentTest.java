@@ -62,7 +62,8 @@ class MonsterInvestmentTest {
     }
 
     @Test void revivalSuppliesNeverCount() {
-        var deployed = zombie(100).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.IRON_BUCKET, 15).deploy(RULES, MonsterRole.ZOMBIE);
+        var deployed = zombie(100).creditEmeralds(15).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.IRON_BUCKET, 15)
+                .deploy(RULES, MonsterRole.ZOMBIE);
         assertEquals(1, deployed.ordered(ShopOffer.IRON_BUCKET));
         assertEquals(0, deployed.sortieInvestment());
     }
@@ -102,7 +103,7 @@ class MonsterInvestmentTest {
         assertEquals(8_000, deployed.park("zombie-body").sortieInvestment());
         var ended = deployed.endSortie();
         assertEquals(8_000, ended.sortieInvestment(), "a slain body is settled after its sortie ends");
-        assertEquals(8_000, ended.credit(5).spendCoins(2).becameMonster(6).creditDamage(UUID.randomUUID(), 1_000, 1000, 20_000)
+        assertEquals(8_000, ended.credit(5).spendCoins(2).becameMonster(6, 16).creditDamage(UUID.randomUUID(), 1_000, 1000, 20_000)
                 .chooseRole().sortieInvestment());
         assertEquals(0, ended.deploy(RULES, MonsterRole.ZOMBIE).sortieInvestment());
     }
