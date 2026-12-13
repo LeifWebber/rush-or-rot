@@ -380,13 +380,13 @@ public final class SkeletonArmsGameTest {
 
     /**
      * Resumed onto a one-star human after a stay in the camp, the sortie lands with the stock full at the one-star cap,
-     * and a reserve arrow adds no rest though a one-star shot otherwise rests.
+     * and a reserve arrow adds no rest. A one-star shot otherwise rests: the full draw that follows this in
+     * {@link #boughtBowUpgradesShapeTheShotAndTheHeavyBowOverdraws} asserts it off the bow's cooldown.
+     * {@link SkeletonArmsFixtures#profile} cannot tell: it leaves the native rest at 0.
      */
     private static void oneStarReserve(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
-        sequence.thenExecute(() -> {
-            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), HuntPressure.reserveArrows(1), "The resumed sortie lands with the one-star stock full");
-            test.assertTrue(SkeletonArmsFixtures.profile(f).restTicks() > 0, "A one-star shot rests");
-        });
+        sequence.thenExecute(() -> test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), HuntPressure.reserveArrows(1),
+                "The resumed sortie lands with the one-star stock full"));
         click(test, sequence, f, true, shot -> test.assertFalse(shot.resting(), "A reserve arrow adds no rest"));
         sequence.thenWaitUntil(() -> f.await(!f.session.mutationPending(), "The spending is committed"));
     }
