@@ -325,7 +325,7 @@ public final class LobbyRuntimeGameTest {
                 // Baselines for the defeat payout are read only once all of that has settled.
                 .thenWaitUntil(() -> f.await(f.monsterArrowsSettled(), "The arrow has landed"))
                 .thenExecute(() -> f.clock.addAndGet(TimeUnit.SECONDS.toNanos(1)))
-                .thenWaitUntil(() -> f.await(!f.session.damageCreditPending() && !f.session.mutationPending(),
+                .thenWaitUntil(() -> f.await(!f.session.damageCredit().pending() && !f.session.mutationPending(),
                         "The arrow's damage credit is committed"))
                 .thenIdle(1)
                 .thenExecute(() -> f.killMonsterPeer(true))

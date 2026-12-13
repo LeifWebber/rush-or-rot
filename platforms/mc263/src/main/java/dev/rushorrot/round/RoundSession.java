@@ -57,10 +57,11 @@ import java.util.function.Supplier;
  * Main-thread arbiter plus one SQLite worker. Platform gates must verify worlds
  * and player profiles before participation is enabled.
  *
- * <p>Besides the event commit line it still holds damage coin crediting, death evidence and totem settlement, admin
- * operations and full-checkpoint save and recovery; the record queries live in {@link RoundRecords}, reached through
- * {@link #records()} and gated here (lifecycle state, query budget). All state is read and written on the main thread
- * only; the IO thread touches only the store.
+ * <p>Besides the event commit line it still holds death evidence and totem settlement, admin operations and
+ * full-checkpoint save and recovery. The record queries live in {@link RoundRecords}, reached through
+ * {@link #records()} and gated here (lifecycle state, query budget); monster damage crediting lives in
+ * {@link DamageCredit}, reached through {@link #damageCredit()}, admitted here and committed through the event
+ * queue. All state is read and written on the main thread only; the IO thread touches only the store.
  */
 public final class RoundSession implements AutoCloseable {
     public enum State { OPENING, OPEN, FAILED, RECHECKING, CLOSED }
@@ -121,29 +122,6 @@ public final class RoundSession implements AutoCloseable {
     // commit listener (committedEndPortalEntry).
     private final java.util.Map<UUID, EndPortalEntered> endPortalProposals = new java.util.HashMap<>();
     private EndPortalEntered committedEndPortalEntry;
-    // Per-hit monster damage is summed here and committed about once per second, never per hit.
-    // The bounty weight is fixed when the hit lands, so a killing blow keeps the stars its victim died with.
-    // Hits are kept in order: the per-human cap counts the earliest damage first, so only consecutive hits on the
-    // same victim at the same weight are summed; a hit at another weight opens a new run.
-    private record DamageKey(UUID round, UUID owner, int life, int sortie, UUID victim, int bountyPermille, long run) {
-        RoundEngine.DamageCoins coins(DamageTally tally) {
-            return new RoundEngine.DamageCoins(owner, life, sortie, victim, bountyPermille, tally.milli(), tally.gatherHits());
-        }
-    }
-    private record DamageRun(UUID round, UUID owner, int life, int sortie, UUID victim) {}
-    /** A run's summed milli-health and the hits among them the skeleton's gathering may count. */
-    private record DamageTally(long milli, int gatherHits) {
-        DamageTally plus(DamageTally other) {
-            return new DamageTally(Math.addExact(milli, other.milli), Math.addExact(gatherHits, other.gatherHits));
-        }
-    }
-    private final Map<DamageKey, DamageTally> damageCoins = new LinkedHashMap<>();
-    private final Map<DamageRun, DamageKey> openRuns = new java.util.HashMap<>();
-    private long nextRun;
-    // Flushed credit still waiting in the event queue; applying its event moves it into the pending transition.
-    private final List<RoundEngine.QueuedDamageCoins> queuedDamage = new java.util.ArrayList<>();
-    private long lastDamageFlushNanos;
-    private static final long DAMAGE_FLUSH_NANOS = 1_000_000_000L;
     private long lastCheckpointNanos;
     private RoundTransition pendingTransition;
     private CompletableFuture<CommitResult> pendingWrite;
@@ -183,6 +161,8 @@ public final class RoundSession implements AutoCloseable {
     /** Gated through {@link #query(IoAction)}; reads the round in play's sequence on the main thread. */
     private final RoundRecords records = new RoundRecords(this::readStore,
             () -> engine == null ? Long.MAX_VALUE : engine.committed().sequence());
+    /** Commits through {@link #enqueueAt}; a hit is admitted only while the session would accept it for that round. */
+    private final DamageCredit damageCredit;
 
     /**
      * serverDifficulty is read when each new round is created; null keeps the base rules' own difficulty (e.g. peaceful servers).
@@ -211,6 +191,8 @@ public final class RoundSession implements AutoCloseable {
         this.firstRoundDifficulty = serverDifficulty.get();
         this.database = database.toAbsolutePath().normalize();
         this.clock = Objects.requireNonNull(clock);
+        // Reads the clock field on each use: gametests swap it reflectively.
+        this.damageCredit = new DamageCredit(this::creditableView, () -> this.clock.nanoTime(), this::enqueueAt);
         this.callbacks = Objects.requireNonNull(callbacks);
         this.diagnostics = Objects.requireNonNull(diagnostics);
         this.restoredFullCheckpoint = restoredFullCheckpoint;
@@ -286,13 +268,13 @@ public final class RoundSession implements AutoCloseable {
         return engine == null ? Optional.empty() : Optional.of(engine.committed());
     }
     public boolean mutationPending() { return pendingWrite != null || pendingRotationWrite != null || pendingAdminWrite != null || pendingRecoveryWrite != null; }
-    /** Monster damage credit is buffered or queued and has not reached the committed round yet. */
-    public boolean damageCreditPending() { return !damageCoins.isEmpty() || !queuedDamage.isEmpty(); }
     public Optional<RoundSnapshot> view() { return engine == null ? Optional.empty() : Optional.of(engine.view()); }
     public long endEntrants() { return endEntrants; }
     public void onRecordsChanged(Runnable listener) { recordsChanged = Objects.requireNonNull(listener); }
     /** The record queries; call on the main thread, like everything else here. */
     public RoundRecords records() { return records; }
+    /** Monster damage crediting; call on the main thread, like everything else here. */
+    public DamageCredit damageCredit() { return damageCredit; }
 
     /** Immediately closes new competitive actions, even while the terminal transaction is queued. */
     public boolean competitionLocked() {
@@ -465,55 +447,11 @@ public final class RoundSession implements AutoCloseable {
         if (death != null) deaths.put(event.victimId(), death.withCause(event));
     }
 
-    /** Milli-health a deployed monster's attack brought on a human of this round, before armour (§6.1). */
-    public void recordMonsterDamage(UUID roundId, UUID owner, int life, int sortie, UUID victim, long damageMilli) {
-        recordMonsterDamage(roundId, owner, life, sortie, victim, damageMilli, false);
-    }
-
-    /**
-     * As {@link #recordMonsterDamage(UUID, UUID, int, int, UUID, long)}; {@code gatherHit} when the hit was an arrow
-     * from the monster's own bow, one hit the skeleton's gathering may count (docs/plan/骷髅专武.md §5.2). Whether the
-     * monster has gathering is the wallet's to decide.
-     */
-    public void recordMonsterDamage(UUID roundId, UUID owner, int life, int sortie, UUID victim, long damageMilli, boolean gatherHit) {
-        if (damageMilli <= 0 || engine == null || stopping || state != State.OPEN || competitionLocked()
-                || !engine.committed().roundId().equals(roundId)) return;
-        var view = engine.view();
-        int weight = Bounty.permille(view.rules(),
-                Bounty.standing(view.rules(), view.participants(), victim).stars());
-        var run = new DamageRun(roundId, owner, life, sortie, victim);
-        var open = openRuns.get(run);
-        var key = open != null && open.bountyPermille() == weight ? open
-                : new DamageKey(roundId, owner, life, sortie, victim, weight, nextRun++);
-        openRuns.put(run, key);
-        damageCoins.merge(key, new DamageTally(damageMilli, gatherHit ? 1 : 0), DamageTally::plus);
-    }
-
-    private void flushDamageCoins(boolean force) {
-        long now = clock.nanoTime();
-        if (damageCoins.isEmpty() || !force && now - lastDamageFlushNanos < DAMAGE_FLUSH_NANOS) return;
-        flushDamageCoinsAt(now);
-    }
-
-    /**
-     * Queued events run on their own timestamp, and the engine's projection is monotonic. A flush
-     * that precedes another event must therefore use that event's time, never a later one.
-     */
-    private void flushDamageCoinsAt(long time) {
-        if (damageCoins.isEmpty()) return;
-        lastDamageFlushNanos = Math.max(lastDamageFlushNanos, time);
-        var byRound = new LinkedHashMap<UUID, List<RoundEngine.DamageCoins>>();
-        damageCoins.forEach((key, tally) -> byRound.computeIfAbsent(key.round(), ignored -> new java.util.ArrayList<>())
-                .add(key.coins(tally)));
-        damageCoins.clear(); openRuns.clear();
-        byRound.forEach((round, entries) -> {
-            var queued = new RoundEngine.QueuedDamageCoins(time, round, entries);
-            queuedDamage.add(queued);
-            if (!enqueueAt(time, e -> {
-                queuedDamage.remove(queued);
-                return e.proposeMonsterDamageCoins(UUID.randomUUID(), round, entries);
-            })) queuedDamage.remove(queued);
-        });
+    /** {@link DamageCredit}'s admission: the live view while a hit of {@code roundId} may be credited. */
+    private Optional<RoundSnapshot> creditableView(UUID roundId) {
+        if (engine == null || stopping || state != State.OPEN || competitionLocked()
+                || !engine.committed().roundId().equals(roundId)) return Optional.empty();
+        return Optional.of(engine.view());
     }
 
     /**
@@ -527,15 +465,8 @@ public final class RoundSession implements AutoCloseable {
         var body = engine.committed().participants().get(playerId);
         if (body == null || body.role() != ParticipantRole.MONSTER_DEPLOYED) return java.util.OptionalInt.empty();
         var roundId = engine.committed().roundId();
-        var queued = new java.util.ArrayList<RoundEngine.QueuedDamageCoins>();
-        for (var batch : queuedDamage) {
-            var own = batch.entries().stream().filter(entry -> entry.owner().equals(playerId)).toList();
-            if (!own.isEmpty()) queued.add(new RoundEngine.QueuedDamageCoins(batch.time(), batch.roundId(), own));
-        }
-        var buffered = new java.util.ArrayList<RoundEngine.DamageCoins>();
-        damageCoins.forEach((key, tally) -> {
-            if (key.round().equals(roundId) && key.owner().equals(playerId)) buffered.add(key.coins(tally));
-        });
+        var queued = damageCredit.queuedFor(playerId);
+        var buffered = damageCredit.bufferedFor(roundId, playerId);
         // A death batch flushes the buffer on the current clock; a recall or death already pending
         // still settles the same sortie's credit.
         var projected = engine.projectDamageCoins(queued, roundId, buffered, clock.nanoTime());
@@ -560,7 +491,7 @@ public final class RoundSession implements AutoCloseable {
         long time = completes ? terminal.observedNanoTime() : clock.nanoTime();
         // Damage dealt before these deaths is credited first, on the batch's own timestamp: the
         // first dragon's batch replays the earlier observed time and must not follow a later event.
-        flushDamageCoinsAt(time);
+        damageCredit.flushAt(time);
         enqueueAt(time, e -> e.proposeDeathBatch(UUID.randomUUID(), roundId, victims,
                 terminal == null ? null : DragonDeathArbiter.adjudicate(e.committed(), terminal, dragon)));
     }
@@ -981,7 +912,7 @@ public final class RoundSession implements AutoCloseable {
     private void installRecovery(Loaded loaded) {
         engine = RoundEngine.restoreForRecovery(loaded.snapshot(), this::engineTime);
         endEntrants = loaded.endEntrants();
-        events.clear(); queuedOnce.clear(); queuedConnections.clear(); queuedDamage.clear(); damageCoins.clear(); openRuns.clear();
+        events.clear(); queuedOnce.clear(); queuedConnections.clear(); damageCredit.clear();
         deathBatches.clear(); capturedDeaths.clear(); endPortalProposals.clear();
         clearTotemSaves();
         terminalCandidate = null; firstDragonId = null; terminalFinisher = null; terminalQueued = false;
@@ -1681,7 +1612,7 @@ public final class RoundSession implements AutoCloseable {
 
     public void tick() {
         if (shutdownBoundary != null || terminalCandidate != null && !terminalQueued) return;
-        flushDamageCoins(false);
+        damageCredit.flushIfDue();
         if (stopping || state != State.OPEN || unsupportedPhase || mutationPending()) return;
         if (!events.isEmpty()) { drainEvent(); return; }
         if (recoveringCountdown) {
@@ -1799,7 +1730,7 @@ public final class RoundSession implements AutoCloseable {
         if (stopping) return;
         long shutdownTime = shutdownBoundary == null ? clock.nanoTime() : shutdownBoundary;
         if (terminalCandidate != null && !terminalQueued) finishDamageBatch(terminalCandidate.roundId(), terminalCandidate.batchId());
-        else flushDamageCoinsAt(shutdownTime);
+        else damageCredit.flushAt(shutdownTime);
         stopping = true;
         Throwable failure = null;
         try {
@@ -1894,7 +1825,7 @@ public final class RoundSession implements AutoCloseable {
         }
         if (terminalCandidate != null && !terminalQueued) finishDamageBatch(terminalCandidate.roundId(), terminalCandidate.batchId());
         // Buffered damage still belongs to the sorties it was dealt in; credit it inside the stop boundary.
-        else flushDamageCoinsAt(shutdownBoundary);
+        else damageCredit.flushAt(shutdownBoundary);
     }
 
     private void fail(String prefix, Throwable error) {

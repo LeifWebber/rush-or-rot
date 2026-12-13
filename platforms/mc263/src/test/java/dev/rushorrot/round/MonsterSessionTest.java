@@ -130,8 +130,8 @@ class MonsterSessionTest {
             pump(() -> broke.get() != null);
             assertFalse(broke.get().success(), "No coins yet");
             deploy(session, 3, 4, human);
-            session.recordMonsterDamage(round, player, 3, 5, human, 4_000);
-            session.recordMonsterDamage(round, player, 3, 5, human, 3_500);
+            session.damageCredit().recordMonsterDamage(round, player, 3, 5, human, 4_000);
+            session.damageCredit().recordMonsterDamage(round, player, 3, 5, human, 3_500);
             session.tick();
             assertEquals(0, session.snapshot().orElseThrow().participants().get(player).wallet().coins(), "Hits are batched");
             clock.addAndGet(1_000_000_000L);

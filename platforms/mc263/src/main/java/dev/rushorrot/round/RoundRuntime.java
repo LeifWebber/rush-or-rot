@@ -256,7 +256,7 @@ public final class RoundRuntime {
                     var target = round == null ? null : round.participants().get(victim.getUUID());
                     if (target == null || target.role() != ParticipantRole.HUMAN_ACTIVE || worlds == null || !worlds.ready()) return;
                     dev.rushorrot.hunt.HuntBossBars.damaged(victim, origin, round);
-                    session.recordMonsterDamage(origin.roundId(), origin.actor().playerId(), (int) origin.actor().lifeSequence(),
+                    session.damageCredit().recordMonsterDamage(origin.roundId(), origin.actor().playerId(), (int) origin.actor().lifeSequence(),
                             (int) origin.actor().deploymentSequence(), victim.getUUID(), Math.round((double) incomingDamage * 1000), ownBowArrow);
                 }
             }, (event, blow) -> {

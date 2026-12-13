@@ -29,7 +29,7 @@ class MonsterCoinTimingSessionTest {
     @Test void pendingDamageBeforeTheDragonIsCreditedOnTheTerminalTimeAndTheWinnerStands() throws Exception {
         try (var session = open(seed())) {
             clock.set(seconds(5));
-            session.recordMonsterDamage(round, monster, 1, 3, human, 4_000);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 4_000);
             var lethal = dragonKill(seconds(7));
             session.captureDragonDeath(lethal, dragon, null);
             // The batch closes later than the lethal hit; a flush on this later time used to run first.
@@ -103,9 +103,9 @@ class MonsterCoinTimingSessionTest {
             pump(() -> !session.mutationPending());
             int before = coins(session);
             // Two of the sortie's own arrows and one other hit on the same human, all inside one flush.
-            session.recordMonsterDamage(round, monster, 1, 3, human, 2_000, true);
-            session.recordMonsterDamage(round, monster, 1, 3, human, 1_500, true);
-            session.recordMonsterDamage(round, monster, 1, 3, human, 1_500, false);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 2_000, true);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 1_500, true);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 1_500, false);
             clock.addAndGet(seconds(1));
             session.tick();
             pump(() -> !session.mutationPending());
@@ -125,7 +125,7 @@ class MonsterCoinTimingSessionTest {
             clock.set(seconds(5));
             session.tick();
             pump(() -> !session.mutationPending());
-            session.recordMonsterDamage(round, monster, 1, 3, human, 2_500);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 2_500);
             session.onOnline(monster, "Monster", false);
             pump(() -> !session.mutationPending());
             assertEquals(ParticipantRole.MONSTER_LOBBY, session.snapshot().orElseThrow().participants().get(monster).role(),
@@ -143,14 +143,14 @@ class MonsterCoinTimingSessionTest {
             pump(() -> !session.mutationPending());
             clock.addAndGet(seconds(46));
             deploy(session, 3);
-            session.recordMonsterDamage(round, monster, 1, 3, human, 9_000);
-            session.recordMonsterDamage(round, monster, 1, 4, human, 1_000);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 9_000);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 4, human, 1_000);
             clock.addAndGet(seconds(1));
             session.tick();
             pump(() -> !session.mutationPending());
             assertEquals(3, coins(session), "Only the new sortie's damage counts; the old sortie's late entry is refused");
             // A normal stop credits what is still buffered inside the stop boundary.
-            session.recordMonsterDamage(round, monster, 1, 4, human, 1_500);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 4, human, 1_500);
         }
         try (var session = open(path)) {
             assertEquals(4, coins(session), "Buffered damage survives a normal stop exactly once");
@@ -170,7 +170,7 @@ class MonsterCoinTimingSessionTest {
             session.endFullCheckpoint();
             int before = coins(session);
 
-            session.recordMonsterDamage(round, monster, 1, 3, human, 4_000);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 4_000);
             session.adapterFailure("测试故障", new IllegalStateException("test"));
             pump(() -> !session.mutationPending());
             assertEquals(RoundSession.State.FAILED, session.state());
@@ -229,15 +229,15 @@ class MonsterCoinTimingSessionTest {
         try (var session = open(seed())) {
             assertEquals(OptionalInt.of(10_000), session.monsterWorth(monster), "A fresh sortie is worth the base");
             clock.set(seconds(5));
-            session.recordMonsterDamage(round, monster, 1, 3, human, 4_000);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 4_000);
             assertEquals(OptionalInt.of(14_000), session.monsterWorth(monster), "A buffered hit counts before any flush");
             clock.set(seconds(6));
             session.tick();
             assertTrue(session.mutationPending(), "The first flush is being written");
-            session.recordMonsterDamage(round, monster, 1, 3, human, 2_000);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 2_000);
             clock.set(seconds(7));
             session.tick();
-            session.recordMonsterDamage(round, monster, 1, 3, human, 1_000);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 1_000);
             assertEquals(OptionalInt.of(17_000), session.monsterWorth(monster),
                     "The pending write, the queued flush behind it and the buffer each count once");
             clock.set(seconds(8));
@@ -259,7 +259,7 @@ class MonsterCoinTimingSessionTest {
                 "minecraft:story/mine_diamond", "minecraft:nether/find_fortress"));
         try (var session = open(seed(strong))) {
             clock.set(seconds(5));
-            session.recordMonsterDamage(round, monster, 1, 3, human, 4_000);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 4_000);
             assertEquals(OptionalInt.of(20_000), session.monsterWorth(monster), "Four points at five stars weigh ten");
             // The human dies before the buffered hit is written; the blow keeps the stars it landed with.
             session.captureDeath(round, human, 1, 0, null, Optional.empty(), false);
@@ -280,16 +280,16 @@ class MonsterCoinTimingSessionTest {
         try (var session = open(seed(strong))) {
             clock.set(seconds(5));
             // A first flush at this time, so the hits below share one buffer.
-            session.recordMonsterDamage(round, monster, 1, 3, other, 1);
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, other, 1);
             session.tick();
             settle(session);
-            session.recordMonsterDamage(round, monster, 1, 3, human, 6_000);           // four stars
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 6_000);           // four stars
             session.threatMilestone(round, human, 1, "minecraft:story/enter_the_end");
             settle(session);
-            session.recordMonsterDamage(round, monster, 1, 3, human, 10_000);          // still four: 41 points
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 10_000);          // still four: 41 points
             session.threatMilestone(round, human, 1, "minecraft:story/follow_ender_eye");
             settle(session);
-            session.recordMonsterDamage(round, monster, 1, 3, human, 6_000);           // five stars: 49 points
+            session.damageCredit().recordMonsterDamage(round, monster, 1, 3, human, 6_000);           // five stars: 49 points
             clock.set(seconds(7));
             settle(session);
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
