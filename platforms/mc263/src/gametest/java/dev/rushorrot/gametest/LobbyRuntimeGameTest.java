@@ -999,8 +999,17 @@ public final class LobbyRuntimeGameTest {
             clickWitch();
             test.assertTrue(dev.rushorrot.lobby.MonsterShop.isShop(monster.player), "Right-clicking the witch model again opens the native trading screen");
             var menu = monster.player.containerMenu;
+            var offers = ((net.minecraft.world.inventory.MerchantMenu) menu).getOffers();
+            var names = offers.stream().map(offer -> offer.getResult().getHoverName().getString()).toList();
+            test.assertTrue(offers.getFirst().getResult().is(Items.TOTEM_OF_UNDYING)
+                            && names.subList(1, 4).equals(java.util.List.of("拘魂袋升阶", "拘魂袋扩容", "成年僵尸刷怪蛋")),
+                    "The zombie's shelf leads with the totem, then its soulcatcher upgrades: " + names);
+            test.assertValueEqual(offers.get(2).getResult().getCount(),
+                    dev.rushorrot.core.round.MonsterCoins.soulcatcherCapacity(round().rules(), 1),
+                    "The enlargement's bundle counts the capacity it buys");
             // The isolated camp body may still select an offer; vanilla moves the projected coins into the payment slot.
-            monster.player.connection.handleSelectTrade(new net.minecraft.network.protocol.game.ServerboundSelectTradePacket(0));
+            monster.player.connection.handleSelectTrade(new net.minecraft.network.protocol.game.ServerboundSelectTradePacket(
+                    names.indexOf("成年僵尸刷怪蛋")));
             test.assertTrue(dev.rushorrot.lobby.CampKit.isCoin(menu.getSlot(0).getItem()) && menu.getSlot(0).getItem().getCount() == 8,
                     "Selecting the adult egg offer pays with the projected coins");
             test.assertFalse(menu.getSlot(2).getItem().isEmpty(), "The native result slot shows the paid offer");

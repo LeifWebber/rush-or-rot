@@ -130,9 +130,8 @@ public final class MonsterSoulcatcher {
         return Math.min(TIERS - 1, MonsterRoundRuntime.sortieKit(player).bought(ShopOffer.SOULCATCHER_TIER));
     }
     private static int capacity(ServerPlayer player) {
-        int base = MonsterRoundRuntime.rules(player).orElseGet(dev.rushorrot.core.config.RulesConfig::defaults)
-                .intValue(MonsterCoins.SOULCATCHER_CAPACITY);
-        return Math.max(1, Math.min(99, base + MonsterRoundRuntime.sortieKit(player).bought(ShopOffer.SOULCATCHER_CAPACITY)));
+        return MonsterCoins.soulcatcherCapacity(MonsterRoundRuntime.rules(player).orElseGet(dev.rushorrot.core.config.RulesConfig::defaults),
+                MonsterRoundRuntime.sortieKit(player).bought(ShopOffer.SOULCATCHER_CAPACITY));
     }
 
     /** How full the held bag is and both of its uses, on the action bar while held. */
