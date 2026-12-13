@@ -43,10 +43,11 @@ public final class MonsterRoundRuntime {
                 ? dev.rushorrot.core.round.MonsterWallet.EMPTY : p.wallet();
     }
     /**
-     * The current stars of the human this deployment hunts ({@link HuntPressure#quarryStars}), which the kit issued at
-     * the landing and the bow and skills ever after read (docs/plan/悬赏分档与追猎强度.md §5.1, docs/plan/骷髅专武.md §7);
-     * the same reading as the engine's reserve arrows. One star outside a formal sortie. A sortie gathered into the
-     * winner's celebration reads the settled round, so its quarry's stars at the settlement.
+     * The current stars of the human this deployment hunts ({@link HuntPressure#quarryStars}), or the ones it had when
+     * it stopped being an active human, which the kit issued at the landing and the bow and skills ever after read
+     * (docs/plan/悬赏分档与追猎强度.md §5.1, docs/plan/骷髅专武.md §7); the same reading as the engine's reserve arrows.
+     * One star outside a formal sortie. A sortie gathered into the winner's celebration reads the settled round, so its
+     * quarry's stars at the settlement, or at its fall before that.
      */
     public static int quarryStars(ServerPlayer player) {
         var b = BINDINGS.get(player.level().getServer());

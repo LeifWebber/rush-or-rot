@@ -321,7 +321,7 @@ class RoundSnapshotCodecTest {
         // Give the human, the last participant, a landed sortie onto quarry 0:3 instead: a human is never on a hunt.
         int flagAt = bytes.length - roundTail(snapshot) - AFTER_SORTIE - 1;
         assertEquals(0, bytes[flagAt]);
-        byte[] sortie = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0};
+        byte[] sortie = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0};
         byte[] human = new byte[bytes.length + sortie.length];
         System.arraycopy(bytes, 0, human, 0, flagAt + 1);
         human[flagAt] = 1;
@@ -329,6 +329,25 @@ class RoundSnapshotCodecTest {
         System.arraycopy(bytes, flagAt + 1, human, flagAt + 1 + sortie.length, bytes.length - flagAt - 1);
         var error = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(human));
         assertEquals("Sortie the participant cannot hold", error.getCause().getMessage());
+    }
+
+    @Test void theStarsAQuarryFellWithRoundTripAndRejectCorruption() {
+        var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_DEPLOYED, true, false,
+                10, 0, 2, 0, MonsterRole.SKELETON, 0, 1)
+                .withSortie(new Sortie(java.util.Optional.of(KILLER), false, java.util.Optional.empty(), java.util.Optional.of(4)));
+        var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
+                900_000, 0, Map.of(VICTIM, hunter), false, false, null);
+        byte[] bytes = RoundSnapshotCodec.encode(snapshot);
+        assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
+        assertEquals(java.util.Optional.of(4), RoundSnapshotCodec.decode(bytes).participants().get(VICTIM).sortie().quarryFell());
+        // The fall's stars end the sortie: six stars are no row of the table, and none is no star at all.
+        int starsAt = bytes.length - roundTail(snapshot) - AFTER_SORTIE - 4;
+        assertEquals(4, java.nio.ByteBuffer.wrap(bytes, starsAt, 4).getInt());
+        for (byte stars : new byte[] {0, 6}) {
+            byte[] corrupt = bytes.clone();
+            corrupt[starsAt + 3] = stars;
+            assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt));
+        }
     }
 
     @Test void aSkeletonsReserveArrowsRoundTripAndRejectCorruption() {
@@ -341,8 +360,8 @@ class RoundSnapshotCodecTest {
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
         assertEquals(java.util.Optional.of(reserve), RoundSnapshotCodec.decode(bytes).participants().get(VICTIM).arrowReserve());
-        // The reserve's stars end the sortie: six stars are no row of the table.
-        int starsAt = bytes.length - roundTail(snapshot) - AFTER_SORTIE - 4;
+        // The reserve's stars come just before the absent quarry's fall: six stars are no row of the table.
+        int starsAt = bytes.length - roundTail(snapshot) - AFTER_SORTIE - 1 - 4;
         assertEquals(4, java.nio.ByteBuffer.wrap(bytes, starsAt, 4).getInt());
         byte[] corrupt = bytes.clone();
         corrupt[starsAt + 3] = 6;

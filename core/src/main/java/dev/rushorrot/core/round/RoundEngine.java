@@ -1567,6 +1567,9 @@ public final class RoundEngine {
                                      RoundCommons commons, boolean adminPaused) {
         // capture() and proposal() share one event timestamp, even if the clock advances between calls.
         long captured = capturedTime;
+        // Every transition passes here, so every way a human stops being one (a death, a withdrawal, a
+        // disqualification, a settlement) keeps its stars for the sorties out on it.
+        players = keepFallenQuarryStars(before, players);
         // Every transition of a live round passes here, so no path can leave it running without a
         // connected human and without a deadline. A clean stop only marks the boundary.
         if (!clean && result == null && (phase == RoundPhase.RUNNING || phase == RoundPhase.RESCUE)) {
@@ -1583,6 +1586,26 @@ public final class RoundEngine {
                 settled(phase, result) ? RoundCommons.EMPTY : commons, paused, before.joinOrder());
         pending = new RoundTransition(id, type, before, after, captured);
         return pending;
+    }
+
+    /**
+     * {@code players} with every sortie out on a human that stops being an active human in this transition, that
+     * life ending included, holding the stars that human had in {@code before} ({@link Sortie#quarryFell}): the sortie
+     * reads them until it ends ({@link HuntPressure#quarryStars}).
+     */
+    private static Map<UUID, Participant> keepFallenQuarryStars(RoundSnapshot before, Map<UUID, Participant> players) {
+        var fallen = new java.util.HashMap<UUID, Integer>();
+        for (Participant human : before.participants().values()) {
+            if (human.role() != ParticipantRole.HUMAN_ACTIVE) continue;
+            Participant after = players.get(human.id());
+            if (after == null || after.role() != ParticipantRole.HUMAN_ACTIVE || after.lifeSequence() != human.lifeSequence())
+                fallen.put(human.id(), Bounty.stars(before.rules(), human));
+        }
+        if (fallen.isEmpty()) return players;
+        Map<UUID, Participant> kept = new LinkedHashMap<>(players);
+        kept.replaceAll((id, p) -> p.role() != ParticipantRole.MONSTER_DEPLOYED ? p
+                : p.quarry().map(fallen::get).map(stars -> p.withSortie(p.sortie().quarryFellAt(stars))).orElse(p));
+        return kept;
     }
 
     /**

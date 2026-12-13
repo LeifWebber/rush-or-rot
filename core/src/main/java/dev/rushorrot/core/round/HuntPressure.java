@@ -12,8 +12,9 @@ import java.util.UUID;
  * the balance happens here alone.
  *
  * <p>Every table is indexed by stars, 1 to {@link Bounty#MAX_STARS}. A sortie reads its quarry's stars as they are now
- * ({@link #quarryStars}): its bow and skills follow the quarry up and down, while the kit it landed with stays as issued
- * until the next sortie from the camp issues a new one (§5.1).
+ * ({@link #quarryStars}): its bow and skills follow the quarry up and down, and hold at the quarry's last stars once it is
+ * no longer an active human, while the kit it landed with stays as issued until the next sortie from the camp issues a
+ * new one (§5.1).
  */
 public final class HuntPressure {
     /** Minimum bounty stars a paid creeper may hunt. */
@@ -88,15 +89,20 @@ public final class HuntPressure {
     public static double armsShare(int stars) { return ARMS_SHARE[tier(stars) - 1]; }
 
     /**
-     * The stars {@code monster}'s sortie is pressed by: its quarry's current stars, read like every other reader of
-     * stars ({@link Bounty#stars(dev.rushorrot.core.config.RulesConfig, Participant)}, so an administrator's lock counts).
-     * They move with the quarry while the sortie is out. One star for a monster not out on a quarry, and for a quarry no
-     * longer an active human. A round already settled is frozen, so a sortie gathered into the winner's celebration reads
-     * its quarry's stars at the settlement.
+     * The stars {@code monster}'s sortie is pressed by, the one place every reader of a sortie's stars asks. While its
+     * quarry is the active human it was sent onto, the quarry's current stars, read like every other reader of stars
+     * ({@link Bounty#stars(dev.rushorrot.core.config.RulesConfig, Participant)}, so an administrator's lock counts):
+     * they move with the quarry up and down. Once the quarry stopped being an active human (it fell, withdrew, was
+     * disqualified), the stars it had at that moment ({@link Sortie#quarryFell}), until the sortie ends, even when the
+     * quarry comes back to a new life meanwhile. One star for a monster not out on a quarry. A round already settled is
+     * frozen, so a sortie gathered into the winner's celebration reads its quarry's stars at the settlement, or at its
+     * fall before that.
      */
     public static int quarryStars(RoundSnapshot round, UUID monster) {
         var hunter = round.participants().get(Objects.requireNonNull(monster));
         if (hunter == null || hunter.role() != ParticipantRole.MONSTER_DEPLOYED) return 1;
+        var fell = hunter.sortie().quarryFell();
+        if (fell.isPresent()) return fell.get();
         return hunter.quarry().map(round.participants()::get)
                 .map(quarry -> tier(Bounty.stars(round.rules(), quarry))).orElse(1);
     }

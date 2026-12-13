@@ -76,17 +76,62 @@ class HuntPressureTest {
         assertEquals(3, HuntPressure.quarryStars(engine.committed(), monster));
     }
 
-    @Test void aQuarryNoLongerHumanReadsOneStar() {
+    @Test void aSortieKeepsItsQuarrysStarsFromItsFallUntilItEnds() {
         var engine = engine();
         hunt(engine, strong, 2);
-        var round = engine.committed();
-        var players = new LinkedHashMap<>(round.participants());
-        var quarry = players.get(strong);
-        players.put(strong, new Participant(strong, quarry.name(), ParticipantRole.MONSTER_LOBBY, true, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, quarry.threat()));
-        var fallen = new RoundSnapshot(round.roundId(), round.sequence(), round.seed(), round.version(), round.rules(),
-                round.phase(), round.pauseReason(), round.challengeNanos(), round.remainingPhaseNanos(), players, true, false, null);
-        assertEquals(1, HuntPressure.quarryStars(fallen, monster));
+        lock(engine, strong, 5);
+        accept(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, strong, 1, 0, 1));
+        assertTrue(engine.committed().participants().get(monster).sortie().quarryFell().isEmpty(), "Alive: nothing is kept");
+        fall(engine, strong);
+        assertEquals(java.util.Optional.of(5), engine.committed().participants().get(monster).sortie().quarryFell());
+        assertEquals(5, HuntPressure.quarryStars(engine.committed(), monster), "The quarry's stars at its fall, not one star");
+        accept(engine, engine.proposeRevival(UUID.randomUUID(), round, strong, 1, 0));
+        assertEquals(ParticipantRole.HUMAN_ACTIVE, engine.committed().participants().get(strong).role());
+        assertEquals(5, HuntPressure.quarryStars(engine.committed(), monster), "A new life does not move this sortie");
+        accept(engine, engine.proposeAdminBountyLock(UUID.randomUUID(), round, strong, 2, 2));
+        assertEquals(5, HuntPressure.quarryStars(engine.committed(), monster), "Nor do the new life's stars");
+        // The next sortie reads its quarry's stars as they are, the new life's included.
+        accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, "body"));
+        accept(engine, engine.proposeOnline(UUID.randomUUID(), strong, "strong", true));
+        hunt(engine, strong, 2, 3);
+        assertEquals(Sortie.onto(strong), engine.committed().participants().get(monster).sortie());
+        assertEquals(2, HuntPressure.quarryStars(engine.committed(), monster));
+        lock(engine, strong, 2, 4);
+        assertEquals(4, HuntPressure.quarryStars(engine.committed(), monster), "Alive again, it follows the quarry");
+    }
+
+    @Test void aQuarryLeavingTheRaceAnyOtherWayKeepsItsStarsToo() {
+        for (var exit : List.of(ParticipantRole.WITHDRAWN, ParticipantRole.DISQUALIFIED)) {
+            var engine = engine();
+            hunt(engine, strong, 2);
+            accept(engine, engine.proposeParticipationExit(UUID.randomUUID(), round, strong,
+                    ParticipantRole.HUMAN_ACTIVE, 1, 0, exit));
+            assertEquals(3, HuntPressure.quarryStars(engine.committed(), monster), exit + " keeps the stars it had");
+        }
+    }
+
+    @Test void aSortieOnAnotherHumanKeepsFollowingItsOwnQuarry() {
+        var engine = engine();
+        hunt(engine, weak, 2);
+        fall(engine, strong);
+        assertTrue(engine.committed().participants().get(monster).sortie().quarryFell().isEmpty());
+        lock(engine, weak, 4);
+        assertEquals(4, HuntPressure.quarryStars(engine.committed(), monster));
+    }
+
+    @Test void theReserveStaysOnItsTableWhenTheQuarryFalls() {
+        var engine = engine(quiverWallet(RULES));
+        hunt(engine, strong, 2);
+        land(engine, 3, 1_000);
+        accept(engine, engine.proposeArrowSpent(UUID.randomUUID(), round, monster, 1, 3, 1_000));
+        fall(engine, strong);
+        assertEquals(new Sortie.Reserve(new ArrowReserve(4, 1_000), 3), reserve(engine).orElseThrow(), "The fall keeps the stock");
+        assertThrows(IllegalStateException.class, () -> engine.proposeArrowRestar(UUID.randomUUID(), round, monster, 1, 3, 2_000),
+                "Still on the three-star table: nothing to move");
+        // The three-star interval keeps running: the spent arrow is back three seconds after it was loosed.
+        assertEquals(5, reserve(engine).orElseThrow().at(4_000).arrows());
+        accept(engine, engine.proposeArrowSpent(UUID.randomUUID(), round, monster, 1, 3, 4_000));
+        assertEquals(new Sortie.Reserve(new ArrowReserve(4, 4_000), 3), reserve(engine).orElseThrow());
     }
 
     @Test void aSkeletonLandsWithAFullReserveByItsQuarrysStars() {
@@ -149,17 +194,28 @@ class HuntPressureTest {
         return engine.committed().participants().get(monster).arrowReserve();
     }
 
-    private void lock(RoundEngine engine, UUID human, int stars) {
-        accept(engine, engine.proposeAdminBountyLock(UUID.randomUUID(), round, human, 1, stars));
+    private void lock(RoundEngine engine, UUID human, int stars) { lock(engine, human, 1, stars); }
+
+    private void lock(RoundEngine engine, UUID human, int life, int stars) {
+        accept(engine, engine.proposeAdminBountyLock(UUID.randomUUID(), round, human, life, stars));
+    }
+
+    /** {@code human}'s first life ends with nobody credited; the other human keeps the round running. */
+    private void fall(RoundEngine engine, UUID human) {
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
+                List.of(new RoundDeath(human, 1, 0, java.util.Optional.empty())), null));
+        assertEquals(ParticipantRole.MONSTER_LOBBY, engine.committed().participants().get(human).role());
     }
 
     private static List<Integer> stars(java.util.function.IntUnaryOperator table) {
         return List.of(1, 2, 3, 4, 5).stream().map(table::applyAsInt).toList();
     }
 
-    private void hunt(RoundEngine engine, UUID target, int sortie) {
+    private void hunt(RoundEngine engine, UUID target, int sortie) { hunt(engine, target, 1, sortie); }
+
+    private void hunt(RoundEngine engine, UUID target, int targetLife, int sortie) {
         accept(engine, engine.proposePersonalHunt(UUID.randomUUID(),
-                new PersonalHuntRequest(round, monster, 1, sortie, MonsterRole.SKELETON, target, 1), sortie));
+                new PersonalHuntRequest(round, monster, 1, sortie, MonsterRole.SKELETON, target, targetLife), sortie));
     }
 
     private static Participant human(UUID id, HumanThreat threat) {

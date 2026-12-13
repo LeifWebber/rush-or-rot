@@ -34,7 +34,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 36;
+    static final int SCHEMA = 37;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -268,8 +268,8 @@ public final class RoundSnapshotCodec {
     }
 
     /**
-     * Whom it is out on, whether that outing is still landing, and its reserve arrows; only a sortie with a quarry is
-     * written.
+     * Whom it is out on, whether that outing is still landing, its reserve arrows, and the stars its quarry fell with;
+     * only a sortie with a quarry is written.
      */
     private static void writeSortie(DataOutputStream out, Sortie sortie) throws IOException {
         writeUuid(out, sortie.quarry().orElseThrow());
@@ -278,6 +278,7 @@ public final class RoundSnapshotCodec {
             var reserve = sortie.reserve().orElseThrow();
             out.writeInt(reserve.stock().arrows()); out.writeLong(reserve.stock().atEpochMillis()); out.writeInt(reserve.stars());
         }
+        if (present(out, sortie.quarryFell().isPresent())) out.writeInt(sortie.quarryFell().orElseThrow());
     }
 
     private static Sortie readSortie(DataInputStream in) throws IOException {
@@ -287,7 +288,8 @@ public final class RoundSnapshotCodec {
             var reserve = in.readBoolean()
                     ? Optional.of(new Sortie.Reserve(new ArrowReserve(in.readInt(), in.readLong()), in.readInt()))
                     : Optional.<Sortie.Reserve>empty();
-            return new Sortie(Optional.of(quarry), landing, reserve);
+            var quarryFell = in.readBoolean() ? Optional.of(in.readInt()) : Optional.<Integer>empty();
+            return new Sortie(Optional.of(quarry), landing, reserve, quarryFell);
         } catch (IllegalArgumentException invalid) { throw new IOException("Invalid sortie", invalid); }
     }
 
