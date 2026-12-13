@@ -54,16 +54,16 @@ public final class MonsterGacha {
 
     // An injected random source and enchanter allow exact boundary tests without sampling luck.
     static Draw draw(RandomSource random, MonsterRole role, ShopOffer key, MonsterSpawnEquipment.Enchanter enchanter) {
-        if (role == MonsterRole.CREEPER || !key.key()) throw new IllegalArgumentException("苦力怕不能使用宝库装备");
+        if (!role.handed() || !key.key()) throw new IllegalArgumentException("苦力怕不能使用宝库装备");
         var tier = key == ShopOffer.OMINOUS_KEY ? OMINOUS : NORMAL;
         var slot = SLOTS.get(random.nextInt(SLOTS.size()));
         ItemStack stack;
         Set<MonsterRole> roles;
         if (slot == GearSlot.MAINHAND) {
             roles = EnumSet.of(role);
-            stack = new ItemStack(role == MonsterRole.SKELETON ? Items.BOW : zombieWeapon(random, tier));
+            stack = new ItemStack(MonsterForm.base(role).archer() ? Items.BOW : zombieWeapon(random, tier));
         } else {
-            roles = EnumSet.of(MonsterRole.ZOMBIE, MonsterRole.SKELETON);
+            roles = EnumSet.copyOf(MonsterRole.where(MonsterRole::handed));
             int material = tier.materialBase + random.nextInt(tier.materialSpread);
             for (int attempt = 0; attempt < 3; attempt++) if (random.nextFloat() < tier.upgradeChance) material++;
             stack = new ItemStack(Mob.getEquipmentForSlot(equipmentSlot(slot), Math.min(MAX_MATERIAL, material)));

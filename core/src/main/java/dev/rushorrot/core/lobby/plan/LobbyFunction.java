@@ -2,6 +2,7 @@ package dev.rushorrot.core.lobby.plan;
 
 import static dev.rushorrot.core.lobby.plan.Binding.*;
 
+import dev.rushorrot.core.round.MonsterRole;
 import java.util.*;
 
 /**
@@ -28,9 +29,10 @@ public enum LobbyFunction {
     DISPLAY_SLOT("display_slot", "追猎目标展位", Set.of(POINT), 1, 60, true, Fallback.NONE, null),
     RULES("rules", "规则", Set.of(CLICK), 1, Integer.MAX_VALUE, true, Fallback.LECTERN, null),
     HISTORY("history", "战绩", Set.of(CLICK), 1, Integer.MAX_VALUE, true, Fallback.LECTERN, null),
-    ROLE_ZOMBIE("role_zombie", "僵尸展位", Set.of(MODEL, CLICK), 1, Integer.MAX_VALUE, true, Fallback.MODEL, null),
-    ROLE_SKELETON("role_skeleton", "骷髅展位", Set.of(MODEL, CLICK), 1, Integer.MAX_VALUE, true, Fallback.MODEL, null),
-    ROLE_CREEPER("role_creeper", "苦力怕展位", Set.of(MODEL, CLICK), 1, Integer.MAX_VALUE, true, Fallback.MODEL, null),
+    /** A role booth: clicking it picks its {@link #monsterRole()}. */
+    ROLE_ZOMBIE("role_zombie", "僵尸展位", MonsterRole.ZOMBIE),
+    ROLE_SKELETON("role_skeleton", "骷髅展位", MonsterRole.SKELETON),
+    ROLE_CREEPER("role_creeper", "苦力怕展位", MonsterRole.CREEPER),
     MERCHANT("merchant", "女巫商人", Set.of(MODEL, CLICK), 1, Integer.MAX_VALUE, true, Fallback.MODEL, null),
     VAULT("vault", "试炼宝库", Set.of(BLOCK), 1, Integer.MAX_VALUE, true, Fallback.VAULT,
             new BlockRequirement("minecraft:vault", Map.of("ominous", "false"))),
@@ -86,11 +88,23 @@ public enum LobbyFunction {
     private final boolean required;
     private final Fallback fallback;
     private final BlockRequirement block;
+    private final MonsterRole monsterRole;
 
     LobbyFunction(String id, String displayName, Set<Binding> bindings, int min, int max, boolean required,
                   Fallback fallback, BlockRequirement block) {
+        this(id, displayName, bindings, min, max, required, fallback, block, null);
+    }
+
+    /** A role booth: a required model a monster clicks, its stand-in a model too. */
+    LobbyFunction(String id, String displayName, MonsterRole monsterRole) {
+        this(id, displayName, Set.of(MODEL, CLICK), 1, Integer.MAX_VALUE, true, Fallback.MODEL, null, monsterRole);
+    }
+
+    private LobbyFunction(String id, String displayName, Set<Binding> bindings, int min, int max, boolean required,
+                          Fallback fallback, BlockRequirement block, MonsterRole monsterRole) {
         this.id = id; this.displayName = displayName; this.bindings = Collections.unmodifiableSet(EnumSet.copyOf(bindings));
         this.min = min; this.max = max; this.required = required; this.fallback = fallback; this.block = block;
+        this.monsterRole = monsterRole;
     }
 
     public String id() { return id; }
@@ -102,5 +116,7 @@ public enum LobbyFunction {
     public boolean required() { return required; }
     public Fallback fallback() { return fallback; }
     public Optional<BlockRequirement> block() { return Optional.ofNullable(block); }
+    /** The role a role booth picks; empty for every other function. */
+    public Optional<MonsterRole> monsterRole() { return Optional.ofNullable(monsterRole); }
     public static Optional<LobbyFunction> byId(String id) { return Optional.ofNullable(BY_ID.get(id)); }
 }

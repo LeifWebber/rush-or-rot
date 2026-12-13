@@ -2,6 +2,7 @@ package dev.rushorrot.core.round;
 
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * What a {@linkplain PotionBox blind box} can brew, by pool. Each form only draws what works on it: the undead heal
@@ -17,14 +18,14 @@ public enum PotionBrew {
     /** Swims as fast as a dolphin: the chase after a human escaping across water. */
     DOLPHINS_GRACE(Grade.COMMON, "海豚的恩惠药水", "海豚的恩惠药水", false, Roles.ALL),
     /** The undead never drown; a creeper does. */
-    WATER_BREATHING(Grade.COMMON, "水肺药水", "水肺药水", false, Roles.CREEPER),
+    WATER_BREATHING(Grade.COMMON, "水肺药水", "水肺药水", false, Roles.LIVING),
 
     STRENGTH(Grade.RARE, "力量药水", "力量药水", true, Roles.HANDED),
     RESISTANCE(Grade.RARE, "抗性提升药水", "抗性提升药水", true, Roles.ALL),
     ABSORPTION(Grade.RARE, "伤害吸收药水", "伤害吸收药水", true, Roles.ALL),
     /** Healing for whoever drinks it: harming for the undead, healing for a creeper. */
     MENDING(Grade.RARE, "伤害药水", "治疗药水", true, Roles.ALL),
-    REGENERATION(Grade.RARE, "再生药水", "再生药水", true, Roles.CREEPER),
+    REGENERATION(Grade.RARE, "再生药水", "再生药水", true, Roles.LIVING),
     TURTLE_MASTER(Grade.RARE, "神龟药水", "神龟药水", true, Roles.ALL),
 
     INVISIBILITY(Grade.EPIC, "隐身药水", "隐身药水", false, Roles.ALL),
@@ -43,12 +44,13 @@ public enum PotionBrew {
 
     public enum Grade { COMMON, RARE, EPIC, NEGATIVE }
 
+    /** Who may draw a brew, by trait: every role, those with hands to strike and eyes to blind, or the living. */
     private enum Roles {
-        ALL(Set.of(MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER)),
-        HANDED(Set.of(MonsterRole.ZOMBIE, MonsterRole.SKELETON)),
-        CREEPER(Set.of(MonsterRole.CREEPER));
+        ALL(MonsterRole.ANY),
+        HANDED(MonsterRole::handed),
+        LIVING(role -> !role.undead());
         private final Set<MonsterRole> roles;
-        Roles(Set<MonsterRole> roles) { this.roles = roles; }
+        Roles(Predicate<MonsterRole> scope) { this.roles = MonsterRole.where(scope); }
     }
 
     /** Native invisibility for two minutes is already strong; the turtle master keeps its native 20 seconds. */
@@ -62,12 +64,12 @@ public enum PotionBrew {
 
     private final Grade grade;
     private final String undeadName;
-    private final String creeperName;
+    private final String livingName;
     private final boolean leveled;
     private final Roles roles;
 
-    PotionBrew(Grade grade, String undeadName, String creeperName, boolean leveled, Roles roles) {
-        this.grade = grade; this.undeadName = undeadName; this.creeperName = creeperName; this.leveled = leveled; this.roles = roles;
+    PotionBrew(Grade grade, String undeadName, String livingName, boolean leveled, Roles roles) {
+        this.grade = grade; this.undeadName = undeadName; this.livingName = livingName; this.leveled = leveled; this.roles = roles;
     }
 
     public Grade grade() { return grade; }
@@ -80,7 +82,7 @@ public enum PotionBrew {
     public int weight() { return this == INVISIBILITY ? 2 : 1; }
     public boolean drawableBy(MonsterRole role) { return roles.roles.contains(role); }
     /** The native potion's name for this form, e.g. 伤害药水 for an undead drinking {@link #MENDING}. */
-    public String potionName(MonsterRole role) { return role == MonsterRole.CREEPER ? creeperName : undeadName; }
+    public String potionName(MonsterRole role) { return role.undead() ? undeadName : livingName; }
     int fixedSeconds() { return this == TURTLE_MASTER ? TURTLE_MASTER_SECONDS : 0; }
     int maxSeconds() { return this == INVISIBILITY ? INVISIBILITY_MAX_SECONDS : PotionBox.MAX_SECONDS; }
 

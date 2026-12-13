@@ -212,7 +212,7 @@ public final class TenRoundGameTest {
                 .thenExecute(() -> {
                     test.assertTrue(LobbyWorld.isLobby(f.first.player.level()) && LobbyWorld.isLobby(f.offline.player.level()),
                             "Everyone returns to camp after a /kill");
-                    history[0] = f.session.history(killed[0]);
+                    history[0] = f.session.records().history(killed[0]);
                 })
                 .thenWaitUntil(() -> f.await(history[0].isDone(), "History of the /kill round"))
                 .thenExecute(() -> {
@@ -554,7 +554,7 @@ public final class TenRoundGameTest {
                         test.assertValueEqual(round().result().winner(), first.profile.id(), "Actual attack UUID is the winner");
                         test.assertValueEqual(round().challengeMillis(), number * 1000L, "Only this round's active interval is scored");
                         frozenTime = round().challengeNanos();
-                        checked = session.participants(round().roundId(), 20, 0).thenAccept(roster -> {
+                        checked = session.records().participants(round().roundId(), 20, 0).thenAccept(roster -> {
                             boolean offlineTookPart = number == 1 || number == 2 || number == 5;
                             var expected = offlineTookPart ? Set.of(first.profile.id(), offline.profile.id()) : Set.of(first.profile.id());
                             test.assertValueEqual(roster.stream().map(value -> value.playerId()).collect(java.util.stream.Collectors.toSet()), expected,
@@ -615,7 +615,7 @@ public final class TenRoundGameTest {
             test.assertValueEqual(round().sequence(), 11L, "Ten complete rotations reached the eleventh round");
             test.assertValueEqual(releasedKeys.size(), 30, "All thirty native dimension registrations were released");
             test.assertTrue(manifests.stream().allMatch(Files::exists), "Every historical manifest is retained");
-            checked = session.history(20, 0).thenCombine(session.leaderboard(10, 0), (history, board) -> {
+            checked = session.records().history(20, 0).thenCombine(session.records().leaderboard(10, 0), (history, board) -> {
                 test.assertValueEqual(history.size(), 10, "Exactly ten unique native results persisted");
                 for (int index = 0; index < 10; index++) {
                     var result = history.get(9 - index);

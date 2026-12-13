@@ -34,9 +34,9 @@ public abstract class MonsterLivingMixin {
             blocksAttacks.disable(serverLevel, user, dev.rushorrot.core.round.BowProfile.SHIELD_DISABLE_SECONDS, blockingWith);
     }
     @Inject(method="checkTotemDeathProtection", at=@At("HEAD"), cancellable=true)
+    // A body without hands (a creeper) holds no totem; the name stays as docs/plan/复生图腾掉落.md cites it.
     private void noCreeperEquipmentProtection(DamageSource source, CallbackInfoReturnable<Boolean> callback) {
-        if ((Object)this instanceof ServerPlayer player
-                && MonsterRoles.currentForm(player) == dev.rushorrot.monster.MonsterForm.CREEPER) callback.setReturnValue(false);
+        if ((Object)this instanceof ServerPlayer player && MonsterRoles.handless(player)) callback.setReturnValue(false);
     }
     @Inject(method="addEffect(Lnet/minecraft/world/effect/MobEffectInstance;Lnet/minecraft/world/entity/Entity;)Z", at=@At("HEAD"), cancellable=true)
     private void ownEffects(MobEffectInstance effect, net.minecraft.world.entity.Entity source, CallbackInfoReturnable<Boolean> callback) {

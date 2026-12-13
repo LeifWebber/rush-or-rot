@@ -5,6 +5,7 @@ import com.mojang.math.Transformation;
 import dev.rushorrot.core.lobby.LobbyContext;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.Point;
+import dev.rushorrot.monster.MonsterForm;
 import dev.rushorrot.monster.mixin.CreeperPoweredAccessor;
 import dev.rushorrot.player.ClientLevelLoad;
 import dev.rushorrot.world.LobbyWorld;
@@ -28,14 +29,14 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntitySpawnRequest;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Witch;
-import net.minecraft.world.entity.monster.skeleton.Skeleton;
-import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -162,8 +163,13 @@ public final class LobbyRoleModels {
         Stream<Link> links() { return shackles.stream().flatMap(shackled -> shackled.links.stream()); }
     }
 
-    private static final List<LobbyFunction> NATIVE_MODELS = List.of(LobbyFunction.ROLE_ZOMBIE, LobbyFunction.ROLE_SKELETON,
-            LobbyFunction.MERCHANT);
+    /**
+     * The plain models: every role booth, in declaration order, but the creeper's, which stands shackled apart; then the
+     * witch merchant.
+     */
+    private static final List<LobbyFunction> NATIVE_MODELS = Stream.concat(Arrays.stream(LobbyFunction.values())
+            .filter(function -> function.monsterRole().isPresent() && function != LobbyFunction.ROLE_CREEPER),
+            Stream.of(LobbyFunction.MERCHANT)).toList();
     static final String CREEPER_TEAM_PREFIX = "ror_creeper_booth_";
     private static final int BUNDLE_LIMIT = 4000;
     /**
@@ -486,18 +492,17 @@ public final class LobbyRoleModels {
 
     private static Model nativeModel(ServerPlayer observer, LobbyFunction function, Point point) {
         // Templates bypass spawn admission: the peaceful lobby never spawns a live mob.
-        Mob entity = switch (function) {
-            case ROLE_ZOMBIE -> new Zombie(EntityTypes.ZOMBIE, observer.level());
-            case ROLE_SKELETON -> new Skeleton(EntityTypes.SKELETON, observer.level());
-            case ROLE_CREEPER -> new Creeper(EntityTypes.CREEPER, observer.level());
-            case MERCHANT -> new Witch(EntityTypes.WITCH, observer.level());
-            default -> throw new IllegalStateException("Not a model function");
-        };
+        // A role booth shows its role's base form, an archer with its bow.
+        var form = function.monsterRole().map(MonsterForm::base).orElse(null);
+        Mob entity = form != null ? form.type.create(observer.level(), new EntitySpawnRequest(EntitySpawnReason.COMMAND, true))
+                : function == LobbyFunction.MERCHANT ? new Witch(EntityTypes.WITCH, observer.level())
+                : null;
+        if (entity == null) throw new IllegalStateException("Not a model function");
         place(entity, point, 0);
         entity.setYHeadRot(point.yaw());
         entity.setNoAi(true); entity.setNoGravity(true); entity.setSilent(true);
         entity.setCustomNameVisible(true);
-        if (function == LobbyFunction.ROLE_SKELETON) entity.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+        if (form != null && form.archer()) entity.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
         return new Model(function, point, entity);
     }
 
@@ -600,11 +605,11 @@ public final class LobbyRoleModels {
 
     /** Outside a personal hunt the name tag says when the model works, instead of a sign beside it. */
     private static void name(Model model, boolean open, CreeperBooth booth) {
-        String who = switch (model.function) {
-            case ROLE_ZOMBIE -> "僵尸"; case ROLE_SKELETON -> "骷髅"; case ROLE_CREEPER -> "苦力怕";
-            case MERCHANT -> "女巫商人";
-            default -> throw new IllegalStateException("Not a model function");
-        };
+        String who = model.function.monsterRole().map(MonsterForm::label)
+                .orElseGet(() -> {
+                    if (model.function != LobbyFunction.MERCHANT) throw new IllegalStateException("Not a model function");
+                    return "女巫商人";
+                });
         String what = "右键选择角色";
         if (!open) what = "极限挑战时开放";
         else if (model.function == LobbyFunction.MERCHANT) what = "右键交易";

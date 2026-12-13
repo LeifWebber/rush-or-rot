@@ -72,8 +72,9 @@ public final class MonsterVaults {
             dev.rushorrot.notice.Notices.hint(player, "宝库只对营地里待命的怪物开放"); fail(player, pos); return;
         }
         if (LobbyRuntime.revivalFirst(player, r, p)) { fail(player, pos); return; }
-        if (p.monsterRole() == MonsterRole.CREEPER || !p.wallet().roleChosen()) {
-            dev.rushorrot.notice.Notices.hint(player, "僵尸和骷髅才能开启宝库"); fail(player, pos); return;
+        if (!p.monsterRole().handed() || !p.wallet().roleChosen()) {
+            dev.rushorrot.notice.Notices.hint(player, dev.rushorrot.monster.MonsterForm.labels(MonsterRole::handed, "和") + "才能开启宝库");
+            fail(player, pos); return;
         }
         if (!CampKit.holdsKey(player, key)) {
             dev.rushorrot.notice.Notices.hint(player, "需要手持 " + dev.rushorrot.notice.Notices.key(key.title()) + " · 可向女巫购买"); fail(player, pos); return;
@@ -119,7 +120,7 @@ public final class MonsterVaults {
             if (openings.containsKey(player.getUUID())) continue;
             var p = r == null ? null : r.participants().get(player.getUUID());
             boolean eligible = p != null && LobbyWorld.isLobby(player.level())
-                    && access.eligible(player) && p.wallet().roleChosen() && p.monsterRole() != MonsterRole.CREEPER;
+                    && access.eligible(player) && p.wallet().roleChosen() && p.monsterRole().handed();
             var states = shown.computeIfAbsent(player.getUUID(), ignored -> new HashMap<>());
             for (var key : List.of(ShopOffer.TRIAL_KEY, ShopOffer.OMINOUS_KEY)) for (var trigger : plan.triggers(FUNCTIONS.get(key))) {
                 if (trigger.block() == null) continue;

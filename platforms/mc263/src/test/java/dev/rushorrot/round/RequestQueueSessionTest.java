@@ -152,8 +152,8 @@ class RequestQueueSessionTest {
         Path path = seed();
         var first = new Answer(); var queued = new Answer();
         try (var session = open(path)) {
-            session.recordMonsterDamage(round, monster, 3, 4, human, 2_000);
-            assertTrue(session.damageCreditPending());
+            session.damageCredit().recordMonsterDamage(round, monster, 3, 4, human, 2_000);
+            assertTrue(session.damageCredit().pending());
             session.requestMonsterCoinPickup(round, monster, 3, 4, 10, first);
             session.requestMonsterCoinPickup(round, monster, 3, 4, 5, queued);
             session.close();

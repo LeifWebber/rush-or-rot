@@ -240,8 +240,8 @@ public final class AdminCommands {
         if (session == null || session.snapshot().isEmpty()) return done(after, 0);
         String actor = actor(source).identity();
         switch (action) {
-            case START -> session.adminStart(actor, reason, r -> reply(source, r, after));
-            case ABORT -> session.adminAbort(actor, reason, r -> reply(source, r, after));
+            case START -> session.admin().adminStart(actor, reason, r -> reply(source, r, after));
+            case ABORT -> session.admin().adminAbort(actor, reason, r -> reply(source, r, after));
             case RECHECK_STORAGE -> session.recheckStorage(actor, reason, r -> reply(source, r, after));
             case CLOSE_RECOVERY -> { return done(after, dev.rushorrot.storage.RecoveryRuntime.closeRecovery(source, session, reason)); }
             case RETRY -> {
@@ -250,7 +250,7 @@ public final class AdminCommands {
                 var round = session.snapshot().orElseThrow();
                 var audit = new AdminAudit(UUID.randomUUID(), round.roundId(), actor, "RETRY_WORLD", reason,
                         failure, "retry-requested;round=" + round.roundId() + ";seed-preserved", System.currentTimeMillis());
-                session.auditWorldRetry(audit, () -> retryWorld.accept(source.getServer(), failure), r -> reply(source, r, after));
+                session.admin().auditWorldRetry(audit, () -> retryWorld.accept(source.getServer(), failure), r -> reply(source, r, after));
             }
             default -> throw new IllegalArgumentException("Unsupported current-round action");
         }
@@ -275,7 +275,7 @@ public final class AdminCommands {
         var round = liveSession(source, after);
         if (round == null || !checked(source, reason, after)) return 0;
         boolean rescue = round.phase() == RoundPhase.RESCUE;
-        session(source).adminPhaseTimer(round.roundId(), seconds * 1_000_000_000L, actor(source).identity(), reason, r -> {
+        session(source).admin().adminPhaseTimer(round.roundId(), seconds * 1_000_000_000L, actor(source).identity(), reason, r -> {
             reply(source, r, null);
             if (r.success() && rescue) announce(source.getServer(), null,
                     "管理员把救场剩余时间调整为 " + Notices.key(seconds) + " 秒");
@@ -287,7 +287,7 @@ public final class AdminCommands {
     public int pause(CommandSourceStack source, boolean paused, String reason, Runnable after) {
         var round = liveSession(source, after);
         if (round == null || !checked(source, reason, after)) return 0;
-        session(source).adminPause(round.roundId(), paused, actor(source).identity(), reason, r -> {
+        session(source).admin().adminPause(round.roundId(), paused, actor(source).identity(), reason, r -> {
             reply(source, r, null);
             if (r.success()) {
                 var server = source.getServer();
@@ -355,8 +355,8 @@ public final class AdminCommands {
             if (change == 0 && group) { say(source, p.name() + "：身上已经没有" + noun + "，已跳过。"); done.accept(null); return; }
             if (change == 0) { done.accept(new RoundSession.Reply(false, "身上已经没有" + noun + "。")); return; }
             taken.put(p.id(), -change);
-            if (totem) session.adminRevival(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
-            else session.adminCoins(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
+            if (totem) session.admin().adminRevival(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
+            else session.admin().adminCoins(round.roundId(), p.id(), now.lifeSequence(), balance, change, actor, reason, done);
         }, p -> {
             int n = taken.getOrDefault(p.id(), 0);
             if (n > 0) {
@@ -378,7 +378,7 @@ public final class AdminCommands {
         if (targets == null) return 0;
         var session = session(source);
         String actor = actor(source).identity();
-        batch(source, input, targets, (p, done) -> session.adminDeployCooldown(round.roundId(), p.id(),
+        batch(source, input, targets, (p, done) -> session.admin().adminDeployCooldown(round.roundId(), p.id(),
                 p.lifeSequence(), seconds * 1_000_000_000L, actor, reason, done), p ->
             tell(source.getServer(), p, seconds == 0 ? "管理员清除了你的出击冷却" : "管理员把你的出击冷却设为 " + Notices.key(seconds) + " 秒"),
             who -> "管理员" + (seconds == 0 ? "清除了 " + who + " 的出击冷却"
@@ -403,7 +403,7 @@ public final class AdminCommands {
         if (targets == null) return 0;
         var session = session(source);
         String actor = actor(source).identity();
-        batch(source, input, targets, (p, done) -> session.adminHuntUnlock(round.roundId(), p.id(), only, actor, reason, done),
+        batch(source, input, targets, (p, done) -> session.admin().adminHuntUnlock(round.roundId(), p.id(), only, actor, reason, done),
             p -> tell(source.getServer(), p, "管理员清除了你的击败锁定"), who -> "管理员清除了 " + who + " 的击败锁定", after);
         return 1;
     }
@@ -424,7 +424,7 @@ public final class AdminCommands {
         if (targets == null) return 0;
         var session = session(source);
         String actor = actor(source).identity();
-        batch(source, input, targets, (p, done) -> session.adminEndShelter(round.roundId(), p.id(), p.lifeSequence(), actor, reason, done), p -> {
+        batch(source, input, targets, (p, done) -> session.admin().adminEndShelter(round.roundId(), p.id(), p.lifeSequence(), actor, reason, done), p -> {
             var player = server.getPlayerList().getPlayer(p.id());
             if (player != null) dev.rushorrot.lobby.RevivalAltar.liftBlessing(player);
             tell(server, p, "管理员结束了你的庇护，现在可以被追猎");
@@ -446,7 +446,7 @@ public final class AdminCommands {
         if (targets == null) return 0;
         var session = session(source);
         String actor = actor(source).identity();
-        batch(source, input, targets, (p, done) -> session.adminBountyLock(round.roundId(), p.id(), p.lifeSequence(), stars,
+        batch(source, input, targets, (p, done) -> session.admin().adminBountyLock(round.roundId(), p.id(), p.lifeSequence(), stars,
                 actor, reason, done), p -> {
             if (!unlock) { tell(source.getServer(), p, "管理员把你的悬赏锁定为 " + Notices.key(Bounty.starText(stars))); return; }
             var now = session.snapshot().orElse(round);
@@ -493,7 +493,7 @@ public final class AdminCommands {
             // A correction is announced with the winner's name, read before it is committed.
             CompletableFuture<String> named = verify ? CompletableFuture.completedFuture("")
                     : winner == null ? CompletableFuture.completedFuture("无") : winnerName(session, before, winner);
-            named.whenComplete((name, ignored) -> session.reviseHistory(revision, audit, r -> {
+            named.whenComplete((name, ignored) -> session.admin().reviseHistory(revision, audit, r -> {
                 if (r.success() && !verify) announceRevision(source.getServer(), session, before, "成绩已修正",
                         "冠军 " + name + " · 用时 " + RaceTime.format(millis), reason);
                 reply(source, r, after);
@@ -529,7 +529,7 @@ public final class AdminCommands {
             var audit = new AdminAudit(operation, before.roundId(), actor(source).identity(),
                     voiding ? "VOID_RECORD" : "UNVOID_RECORD", reason, historyValue(before),
                     "edition=" + (before.edition() + 1) + ",voided=" + voiding, System.currentTimeMillis());
-            session.reviseHistory(revision, audit, r -> {
+            session.admin().reviseHistory(revision, audit, r -> {
                 if (r.success()) announceRevision(source.getServer(), session, before, voiding ? "成绩已作废" : "成绩已恢复",
                         voiding ? "不再计入最快榜和冠军" : "重新计入最快榜和冠军", reason);
                 reply(source, r, after);
@@ -553,10 +553,10 @@ public final class AdminCommands {
         var operation = UUID.randomUUID();
         var audit = new AdminAudit(operation, round.roundId(), actor(source).identity(), "NEW_SEASON", reason,
                 "", "firstSequence=" + first, System.currentTimeMillis());
-        session.startSeason(first, audit, r -> {
+        session.admin().startSeason(first, audit, r -> {
             if (r.success()) {
                 var server = source.getServer();
-                session.seasons().whenComplete((seasons, error) -> {
+                session.records().seasons().whenComplete((seasons, error) -> {
                     if (error != null) return;
                     var season = seasons.getLast();
                     boolean now = first == round.sequence();
@@ -575,7 +575,7 @@ public final class AdminCommands {
     /** One line to everyone online: what an administrator did to a round's result, and why when they said. */
     private static void announceRevision(MinecraftServer server, RoundSession session, RoundHistory round, String what,
             String detail, String reason) {
-        session.seasons().whenComplete((seasons, error) -> {
+        session.records().seasons().whenComplete((seasons, error) -> {
             String label = error == null ? Season.roundLabel(seasons, round.sequence()) : "第 " + round.sequence() + " 轮";
             Notices.broadcast(server, "**" + label + what + "** · " + detail
                     + (reason.equals(DEFAULT_REASON) ? "" : " · 原因：" + Notices.plain(reason)));
@@ -585,7 +585,7 @@ public final class AdminCommands {
     /** A correction's winner as players know them: the name they played the round under; never fails. */
     private static CompletableFuture<String> winnerName(RoundSession session, RoundHistory round, UUID winner) {
         String fallback = winner.toString().substring(0, 8);
-        return session.roster(round.roundId(), 1000, 0)
+        return session.records().roster(round.roundId(), 1000, 0)
                 .thenApply(roster -> roster.flatMap(r -> r.participants().stream().filter(p -> p.playerId().equals(winner)).findFirst())
                         .map(p -> Notices.name(p.playerName())).orElse(fallback))
                 .exceptionally(error -> fallback);
@@ -599,7 +599,7 @@ public final class AdminCommands {
                 : resolve(session, input).thenApply(found -> found.map(RoundHistory::roundId));
         target.thenCompose(id -> {
             if (id.isEmpty() && !input.equals("all")) return CompletableFuture.failedFuture(new IllegalArgumentException("Unknown round"));
-            return session.audits(id.orElse(null), 20, (page - 1) * 20);
+            return session.records().audits(id.orElse(null), 20, (page - 1) * 20);
         }).whenComplete((rows, error) -> {
             if (error != null) { failure(source, "审计查询失败，请核对轮次。可用 all 或 current。", null); return; }
             say(source, "管理审计 · 第 " + page + " 页（最多20项）");
@@ -745,7 +745,7 @@ public final class AdminCommands {
     }
     private static String historyValue(RoundHistory r) { return "edition=" + r.edition() + ",result=" + r.result() + ",challengeNanos=" + r.challengeNanos() + ",uncertain=" + r.timingUncertain() + ",trusted=" + r.trustedWinner(); }
     private static CompletableFuture<Optional<RoundHistory>> resolve(RoundSession session, String input) {
-        try { return input.matches("[1-9][0-9]{0,18}") ? session.historyBySequence(Long.parseLong(input)) : session.history(UUID.fromString(input)); }
+        try { return input.matches("[1-9][0-9]{0,18}") ? session.records().historyBySequence(Long.parseLong(input)) : session.records().history(UUID.fromString(input)); }
         catch (IllegalArgumentException error) { return CompletableFuture.failedFuture(error); }
     }
     private static String safe(String text) { return SafeBookText.literal(text, 2048); }

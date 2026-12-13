@@ -55,7 +55,7 @@ public final class MonsterPotions {
         return switch (offer) {
             case SWIFTNESS -> custom(MobEffects.SPEED, 0, seconds(rules, MonsterCoins.SWIFTNESS_SECONDS));
             case FIRE_RESISTANCE -> custom(MobEffects.FIRE_RESISTANCE, 0, seconds(rules, MonsterCoins.FIRE_RESISTANCE_SECONDS));
-            case INSTANT_HEALTH -> PotionContents.createItemStack(Items.POTION, role == MonsterRole.CREEPER ? Potions.HEALING : Potions.HARMING);
+            case INSTANT_HEALTH -> PotionContents.createItemStack(Items.POTION, role.undead() ? Potions.HARMING : Potions.HEALING);
             case ABSORPTION -> custom(MobEffects.ABSORPTION, 2, seconds(rules, MonsterCoins.ABSORPTION_SECONDS));
             case RESISTANCE -> custom(MobEffects.RESISTANCE, 0, seconds(rules, MonsterCoins.RESISTANCE_SECONDS));
             case TURTLE_MASTER -> PotionContents.createItemStack(Items.POTION, Potions.TURTLE_MASTER);
@@ -66,7 +66,7 @@ public final class MonsterPotions {
 
     /** The native potion's name, by form for the harming-or-healing offer. */
     public static String title(ShopOffer offer, MonsterRole role) {
-        if (offer == ShopOffer.INSTANT_HEALTH) return role == MonsterRole.CREEPER ? "治疗药水" : "伤害药水";
+        if (offer == ShopOffer.INSTANT_HEALTH) return role.undead() ? "伤害药水" : "治疗药水";
         return offer.title();
     }
 

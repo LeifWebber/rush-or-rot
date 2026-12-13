@@ -272,6 +272,30 @@ public enum MonsterForm {
     /** The selectable form of this form's role: a husk's is the zombie. */
     public MonsterForm baseForm() { return base(role); }
 
+    // What the platform tells roles apart by, read off each role's forms (issue #188): a new role declares its base form
+    // above, and its name, entity and landings follow from it.
+
+    /** What players call {@code role}: its base form's name, e.g. 僵尸. */
+    public static String label(MonsterRole role) { return base(role).label; }
+    /** The names of the roles {@code which} admits, in declaration order, joined by {@code conjunction} (或, 和). */
+    public static String labels(Predicate<MonsterRole> which, String conjunction) {
+        return String.join(conjunction, MonsterRole.where(which).stream().map(MonsterForm::label).toList());
+    }
+    /** Fights with a bow: a skeleton-line form. Such a role reaches its quarry by sight, not only by walking. */
+    public boolean archer() { return bowName != null; }
+    /** The water form {@code role} rises as from under water (a zombie's drowned), or null when it never lands there. */
+    public static MonsterForm seaborne(MonsterRole role) {
+        var form = MonsterHabitat.sortie(base(role), UNDER_WATER);
+        return form == base(role) ? null : form;
+    }
+    /** Whether {@code role} has a horseman to ride after a quarry on horseback over dry land. */
+    public static boolean cavalry(MonsterRole role) {
+        return MonsterHabitat.sortie(base(role), new MonsterHabitat.Site(false, false, true, true,
+                MonsterHabitat.Travel.RIDING, java.util.Set.of())).mount() != null;
+    }
+    private static final MonsterHabitat.Site UNDER_WATER = new MonsterHabitat.Site(true, false, false, false,
+            MonsterHabitat.Travel.AFOOT, java.util.Set.of());
+
     /** The form whose {@link #id()} is {@code id}, or null. */
     public static MonsterForm byId(String id) {
         for (var form : values()) if (form.id().equals(id)) return form;

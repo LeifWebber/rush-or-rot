@@ -189,7 +189,7 @@ class ArrowReserveSessionTest {
     private void lock(RoundSession session, int stars) throws Exception {
         var answer = new AtomicReference<RoundSession.Reply>();
         var target = session.snapshot().orElseThrow().participants().get(quarry);
-        session.adminBountyLock(round, quarry, target.lifeSequence(), stars, "test", "备箭", answer::set);
+        session.admin().adminBountyLock(round, quarry, target.lifeSequence(), stars, "test", "备箭", answer::set);
         pump(() -> answer.get() != null && !session.mutationPending());
         assertTrue(answer.get().success(), answer.get().message());
     }
