@@ -10,7 +10,7 @@ class BowArmsTest {
     private static final int HARD = 3, FULL = 5;
 
     private static BowProfile at(int assault, int steady, int heavy, int tier) {
-        return new BowArms(assault, steady, heavy, Set.of()).profile(20, 40, HARD, tier);
+        return new BowArms(assault, steady, heavy).profile(20, 40, HARD, tier);
     }
 
     @Test void everyCellOfTheTablesAtTheirFullGain() {
@@ -43,7 +43,7 @@ class BowArmsTest {
             assertEquals(2, bow.quiverSpread(), 1e-9, "the quiver leaves the assault spread out");
             assertEquals(1.6, bow.velocity(), 1e-9);
         }
-        assertEquals(14, new BowArms(2, 1, 1, Set.of()).profile(20, 20, HARD, FULL).restTicks(), "70% of a skeleton's 20 on hard");
+        assertEquals(14, new BowArms(2, 1, 1).profile(20, 20, HARD, FULL).restTicks(), "70% of a skeleton's 20 on hard");
     }
 
     @Test void steadyIsFasterSteadierAndHarder() {
@@ -56,7 +56,7 @@ class BowArmsTest {
             assertEquals(20 - (level - 1), bow.fullDrawTicks());
             assertEquals(40 - (level - 1), bow.restTicks());
         }
-        assertEquals(14 * 0.25, new BowArms(1, 4, 1, Set.of()).profile(20, 40, 0, FULL).spread(), 1e-9, "on peaceful too");
+        assertEquals(14 * 0.25, new BowArms(1, 4, 1).profile(20, 40, 0, FULL).spread(), 1e-9, "on peaceful too");
     }
 
     @Test void heavyOnlyLengthensTheOverdraw() {
@@ -78,9 +78,9 @@ class BowArmsTest {
         assertEquals(12 - 2, mixed.fullDrawTicks());
         assertEquals(18 - 2, mixed.restTicks());
         assertEquals(2 * 0.5 + 2, mixed.spread(), 1e-9);
-        assertEquals(3, new BowArms(5, 1, 1, Set.of()).profile(3, 40, HARD, FULL).fullDrawTicks(),
+        assertEquals(3, new BowArms(5, 1, 1).profile(3, 40, HARD, FULL).fullDrawTicks(),
                 "a rules draw shorter than the floor is its own floor");
-        assertEquals(0, new BowArms(5, 5, 1, Set.of()).profile(0, 40, HARD, FULL).fullDrawTicks());
+        assertEquals(0, new BowArms(5, 5, 1).profile(0, 40, HARD, FULL).fullDrawTicks());
     }
 
     @Test void aLowerTierBringsItsShareOfEveryGain() {
@@ -96,7 +96,7 @@ class BowArmsTest {
         assertEquals(4 * 0.7, at(5, 1, 1, 3).addedSpread(), 1e-9, "the assault spread is scaled too");
         assertEquals(Math.round(40 * (1 - 0.7)), at(5, 1, 1, 3).restTicks());
 
-        var heavy = new BowArms(1, 1, 5, Set.of(BowSkill.BREATH)).profile(20, 40, HARD, 1);
+        var heavy = new BowArms(1, 1, 5).profile(20, 40, HARD, 1);
         assertEquals(3.6, heavy.overdrawSeconds(), 1e-9, "heavy 5 on one star: 1 + 9 × 40% = 4.6 seconds in all");
         assertFalse(heavy.shot(heavy.maxCharge()).breaksShield(), "short of the 5-second shield break");
         assertEquals(1, heavy.shot(heavy.maxCharge()).punch());
@@ -114,20 +114,18 @@ class BowArmsTest {
             for (int draw : new int[] {0, 3, 20, 37}) for (int rest : new int[] {0, 20, 40, 50, 70})
                 assertEquals(BowProfile.base(draw, rest, difficulty), BowArms.NONE.profile(draw, rest, difficulty, tier));
         assertFalse(BowArms.NONE.upgraded());
-        assertTrue(new BowArms(1, 2, 1, Set.of()).upgraded());
+        assertTrue(new BowArms(1, 2, 1).upgraded());
     }
 
-    @Test void skillsNeedTheirTopLevelAndNeverBothSneakingOnes() {
-        assertThrows(IllegalArgumentException.class, () -> new BowArms(4, 1, 1, Set.of(BowSkill.QUIVER)));
-        assertThrows(IllegalArgumentException.class, () -> new BowArms(1, 4, 1, Set.of(BowSkill.GATHER)));
-        assertThrows(IllegalArgumentException.class, () -> new BowArms(5, 1, 5, Set.of(BowSkill.QUIVER, BowSkill.BREATH)));
-        assertThrows(IllegalArgumentException.class, () -> new BowArms(0, 1, 1, Set.of()));
-        assertThrows(IllegalArgumentException.class, () -> new BowArms(1, 6, 1, Set.of()));
-        var all = new BowArms(5, 5, 5, Set.of(BowSkill.QUIVER, BowSkill.GATHER));
-        assertEquals(Set.of(BowSkill.QUIVER, BowSkill.GATHER), all.profile(20, 20, HARD, FULL).skills());
-        assertEquals(1, all.profile(20, 20, HARD, FULL).chargeRate(true), "no held breath beside the quiver");
-        assertEquals(BowArm.ASSAULT, BowSkill.QUIVER.arm());
-        assertEquals(BowSkill.BREATH, BowArm.HEAVY.skill());
-        assertFalse(BowSkill.GATHER.sneak());
+    @Test void eachSkillComesWithItsDirectionAtTheTop() {
+        assertThrows(IllegalArgumentException.class, () -> new BowArms(0, 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> new BowArms(1, 6, 1));
+        assertEquals(Set.of(), new BowArms(4, 4, 4).skills());
+        assertEquals(Set.of(BowSkill.QUIVER), new BowArms(5, 4, 1).skills());
+        assertEquals(Set.of(BowSkill.GATHER), new BowArms(1, 5, 1).skills());
+        var all = new BowArms(5, 5, 5).profile(20, 20, HARD, FULL);
+        assertEquals(Set.of(BowSkill.values()), all.skills());
+        assertEquals(2, all.chargeRate(true), "the held breath beside the quiver");
+        for (var skill : BowSkill.values()) assertEquals(skill, skill.arm().skill());
     }
 }

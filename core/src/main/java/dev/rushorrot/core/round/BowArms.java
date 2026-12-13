@@ -1,21 +1,18 @@
 package dev.rushorrot.core.round;
 
 import java.util.EnumSet;
-import java.util.Objects;
 import java.util.Set;
 
 /**
- * A skeleton's bow upgrades (docs/plan/骷髅专武.md 第 4–7 节): the level of each {@link BowArm} and the skills it has
- * earned. Every table here is indexed by level, 1 to {@link BowArm#MAX_LEVEL}, and gives the full gain over level 1,
- * as a sortie against five stars brings it; a lower tier brings {@link HuntPressure#armsShare its share} of each gain.
- * The three directions add up, never multiply ({@link #profile}).
- *
- * @param skills the skills earned; a skill needs its direction at the top level, and the quiver and the held breath
- *               never come together (only the one earned first is kept, see {@link MonsterWallet#sneakSkill})
+ * A skeleton's bow upgrades (docs/plan/骷髅专武.md 第 4–7 节): the level of each {@link BowArm}, and with it the
+ * {@linkplain #skills skills} of those at the top level. Every table here is indexed by level, 1 to
+ * {@link BowArm#MAX_LEVEL}, and gives the full gain over level 1, as a sortie against five stars brings it; a lower
+ * tier brings {@link HuntPressure#armsShare its share} of each gain. The three directions add up, never multiply
+ * ({@link #profile}).
  */
-public record BowArms(int assault, int steady, int heavy, Set<BowSkill> skills) {
+public record BowArms(int assault, int steady, int heavy) {
     /** Every direction at level 1 and no skill: the bow as born. */
-    public static final BowArms NONE = new BowArms(1, 1, 1, Set.of());
+    public static final BowArms NONE = new BowArms(1, 1, 1);
 
     /** The shortest full draw any upgrade reaches, unless the rules' own draw is shorter still. */
     public static final int MIN_FULL_DRAW_TICKS = 4;
@@ -36,21 +33,21 @@ public record BowArms(int assault, int steady, int heavy, Set<BowSkill> skills) 
     public BowArms {
         for (int level : new int[] {assault, steady, heavy})
             if (level < 1 || level > BowArm.MAX_LEVEL) throw new IllegalArgumentException("Bow upgrade level out of range: " + level);
-        skills = Set.copyOf(Objects.requireNonNull(skills));
-        if (skills.contains(BowSkill.QUIVER) && skills.contains(BowSkill.BREATH))
-            throw new IllegalArgumentException("A bow keeps only one of the quiver and the held breath");
-        for (var skill : skills)
-            if (level(skill.arm(), assault, steady, heavy) != BowArm.MAX_LEVEL)
-                throw new IllegalArgumentException(skill + " needs " + skill.arm() + " at the top level");
     }
 
-    public int level(BowArm arm) { return level(arm, assault, steady, heavy); }
-
-    private static int level(BowArm arm, int assault, int steady, int heavy) {
+    public int level(BowArm arm) {
         return switch (arm) { case ASSAULT -> assault; case STEADY -> steady; case HEAVY -> heavy; };
     }
 
-    public boolean has(BowSkill skill) { return skills.contains(skill); }
+    /** Whether {@code skill} is earned: its direction is at the top level. */
+    public boolean has(BowSkill skill) { return level(skill.arm()) == BowArm.MAX_LEVEL; }
+
+    /** The skills earned, one for each direction at the top level. */
+    public Set<BowSkill> skills() {
+        var skills = EnumSet.noneOf(BowSkill.class);
+        for (var skill : BowSkill.values()) if (has(skill)) skills.add(skill);
+        return skills;
+    }
 
     /** Whether any direction is above level 1. */
     public boolean upgraded() { return assault > 1 || steady > 1 || heavy > 1; }
@@ -75,8 +72,8 @@ public record BowArms(int assault, int steady, int heavy, Set<BowSkill> skills) 
                 ASSAULT_SPREAD[assault - 1] * k,
                 1 + STEADY_DAMAGE[steady - 1] * k,
                 HEAVY_OVERDRAW[heavy - 1] * k,
-                skills.contains(BowSkill.BREATH) ? 1 + k : 1,
-                skills);
+                has(BowSkill.BREATH) ? 1 + k : 1,
+                skills());
     }
 
     // The full gain of each level, as a sortie against five stars brings it: what the witch's shelf describes.
@@ -101,13 +98,5 @@ public record BowArms(int assault, int steady, int heavy, Set<BowSkill> skills) 
     private static int index(int level) {
         if (level < 1 || level > BowArm.MAX_LEVEL) throw new IllegalArgumentException("Bow upgrade level out of range: " + level);
         return level - 1;
-    }
-
-    /** The upgrades of these levels with the skills they earn, {@code sneak} being the sneaking skill earned first, if any. */
-    static BowArms of(int assault, int steady, int heavy, java.util.Optional<BowSkill> sneak) {
-        var skills = EnumSet.noneOf(BowSkill.class);
-        if (steady == BowArm.MAX_LEVEL) skills.add(BowSkill.GATHER);
-        sneak.ifPresent(skills::add);
-        return new BowArms(assault, steady, heavy, skills);
     }
 }

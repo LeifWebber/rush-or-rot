@@ -23,7 +23,7 @@ import java.util.Set;
  * @param damageMultiplier what the steady upgrade multiplies the native arrow damage by; overdraw multiplies it further
  * @param overdrawSeconds how many seconds past a full draw the bow may go on charging; 0 without the heavy upgrade
  * @param sneakChargeRate charge per tick while sneaking: above 1 only with {@link BowSkill#BREATH}
- * @param skills the bow skills this sortie has; never both {@link BowSkill#QUIVER} and {@link BowSkill#BREATH}
+ * @param skills the bow skills this sortie has
  */
 public record BowProfile(int fullDrawTicks, int restTicks, double velocity, double difficultySpread, double addedSpread,
                          double damageMultiplier, double overdrawSeconds, double sneakChargeRate, Set<BowSkill> skills) {
@@ -68,8 +68,6 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
         if (!Double.isFinite(overdrawSeconds) || overdrawSeconds < 0 || overdrawSeconds > OVERDRAW_SECONDS[OVERDRAW_SECONDS.length - 1])
             throw new IllegalArgumentException("overdrawSeconds out of range: " + overdrawSeconds);
         skills = Set.copyOf(Objects.requireNonNull(skills));
-        if (skills.contains(BowSkill.QUIVER) && skills.contains(BowSkill.BREATH))
-            throw new IllegalArgumentException("A bow keeps only one of the quiver and the held breath");
         if (!Double.isFinite(sneakChargeRate) || sneakChargeRate < 1 || sneakChargeRate != 1 && !skills.contains(BowSkill.BREATH))
             throw new IllegalArgumentException("Only the held breath charges faster while sneaking: " + sneakChargeRate);
     }

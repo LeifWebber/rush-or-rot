@@ -34,7 +34,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 33;
+    static final int SCHEMA = 34;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -533,7 +533,6 @@ public final class RoundSnapshotCodec {
         out.writeLong(wallet.sortieInvestment());
         out.writeInt(wallet.netSpent());
         out.writeInt(wallet.parkedGear());
-        out.writeByte(sneakSkillCode(wallet.sneakSkill()));
         writeCredits(out, wallet.sortieGather());
     }
 
@@ -557,23 +556,6 @@ public final class RoundSnapshotCodec {
             }
         }
         return credits;
-    }
-
-    /** The sneaking bow skill's stable stored code, independent of the enum's declaration order. */
-    private static int sneakSkillCode(java.util.Optional<BowSkill> skill) {
-        return skill.map(s -> switch (s) {
-            case QUIVER -> 1; case BREATH -> 2;
-            case GATHER -> throw new IllegalArgumentException("Gathering is not a sneaking skill");
-        }).orElse(0);
-    }
-
-    private static java.util.Optional<BowSkill> sneakSkill(byte code) throws IOException {
-        return switch (code) {
-            case 0 -> java.util.Optional.empty();
-            case 1 -> java.util.Optional.of(BowSkill.QUIVER);
-            case 2 -> java.util.Optional.of(BowSkill.BREATH);
-            default -> throw new IOException("Invalid sneaking bow skill");
-        };
     }
 
     /** A gear piece's stable stored state code, independent of the enum's declaration order. */
@@ -632,10 +614,9 @@ public final class RoundSnapshotCodec {
         long investment = in.readLong();
         int netSpent = in.readInt();
         int parkedGear = in.readInt();
-        var sneak = sneakSkill(in.readByte());
         var gathered = readCredits(in);
         return new MonsterWallet(coins, chosen, counts.get(0), counts.get(1), counts.get(2),
-                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, netSpent, gathered, sneak);
+                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, netSpent, gathered);
     }
 
     /** A creeper ticket's stable stored code, independent of the enum's declaration order. */
