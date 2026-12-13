@@ -82,13 +82,22 @@ public final class HuntPressure {
 
     public static ArmorRoll armor(int stars) { return ARMOR[tier(stars) - 1]; }
 
-    private static final double[] ARMS_SHARE = {0.40, 0.55, 0.70, 0.85, 1.00};
+    private static final double[] ARMS_PACE_SHARE = {0.40, 0.55, 0.70, 0.85, 1.00};
+    private static final double[] ARMS_DAMAGE_SHARE = {0.50, 0.60, 0.70, 0.80, 1.00};
 
     /**
-     * How much of each bow upgrade's gain over level 1 a sortie onto a quarry of {@code stars} brings
-     * (docs/plan/骷髅专武.md 第 7 节): the skeleton's bow upgrades only come into their own against five stars.
+     * How much of each bow upgrade's gain in pace over level 1 a sortie onto a quarry of {@code stars} brings: the
+     * shorter draw and the shorter rest after a shot (docs/plan/骷髅专武.md 第 7 节). The skeleton's bow upgrades only
+     * come into their own against five stars, but fewer stars never change where an arrow lands: arrow speed, spread,
+     * the longest charge and the held breath are the same whatever the quarry's stars.
      */
-    public static double armsShare(int stars) { return ARMS_SHARE[tier(stars) - 1]; }
+    public static double armsPaceShare(int stars) { return ARMS_PACE_SHARE[tier(stars) - 1]; }
+
+    /**
+     * How much of each bow upgrade's gain in damage over level 1 a sortie onto a quarry of {@code stars} brings; see
+     * {@link #armsPaceShare}.
+     */
+    public static double armsDamageShare(int stars) { return ARMS_DAMAGE_SHARE[tier(stars) - 1]; }
 
     /**
      * The stars {@code monster}'s sortie is pressed by, the one place every reader of a sortie's stars asks. While its

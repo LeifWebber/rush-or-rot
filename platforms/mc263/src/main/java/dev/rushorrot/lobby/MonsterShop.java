@@ -123,7 +123,7 @@ public final class MonsterShop {
                 Component.literal("复生后清空").withStyle(dev.rushorrot.notice.Notices.KEY)));
         if (arms) {
             lore.add(footnote("三个专武共用一条价格阶梯"));
-            lore.add(footnote("追 ★5 时完全发挥，星级越低提升越少"));
+            lore.add(footnote("追的星级越低，伤害、拉弓和间隔的提升越少；弹道不变"));
         }
         if (offer.revival()) lore.add(footnote("复生后可用"));
         stack.set(DataComponents.LORE, new ItemLore(lore));
@@ -194,7 +194,11 @@ public final class MonsterShop {
             case STEADY -> "箭速 **" + number(BowProfile.BASE_VELOCITY + BowArms.steadyVelocity(level))
                     + "** · 难度散布 **−" + percent(BowArms.steadySpreadCut(level)) + "** · 拉满和射后间隔 **−"
                     + number(BowArms.steadyTicks(level)) + "** tick · 伤害 **×" + number(1 + BowArms.steadyDamage(level)) + "**";
-            case HEAVY -> "拉满后继续按住可**超蓄**，最长蓄力 **" + number(1 + BowArms.heavyOverdraw(level)) + "** 秒";
+            case HEAVY -> {
+                var bow = new BowArms(1, 1, level).profile(ruleDrawTicks(rules), 0, 3, dev.rushorrot.core.round.Bounty.MAX_STARS);
+                yield "拉满后继续按住可**超蓄**，最长蓄力 **" + number(bow.chargeMillis(bow.maxCharge()) / 1000.0)
+                        + "** 秒 · 蓄满伤害 **×" + number(bow.shot(bow.maxCharge()).damageMultiplier()) + "**";
+            }
         });
         var skill = arm.skill();
         lines.add("升满获得**" + skillName(skill) + "**：" + switch (skill) {

@@ -306,39 +306,6 @@ public final class MonsterSkillsGameTest {
         }).thenSucceed();
     }
 
-    /**
-     * A monster's bow arrow deals at most 19 before armour (docs/plan/骷髅专武.md §6), whatever its base damage; the
-     * same arrow without the bow's mark is not capped. An unarmoured victim with a thousand health loses exactly what
-     * reached armour.
-     */
-    @GameTest(maxTicks = 200)
-    public void aMonsterBowArrowDealsAtMostNineteenBeforeArmour(GameTestHelper test) {
-        var f = new Fixture(test, 2);
-        MonsterRoles.select(f.owner, "skeleton");
-        test.runAfterDelay(80, () -> {
-            try {
-                f.target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(1000);
-                for (boolean marked : List.of(true, false)) {
-                    f.prepareVictim(4, false);
-                    var arrow = EntityTypes.ARROW.create(f.level, EntitySpawnReason.COMMAND);
-                    arrow.snapTo(f.center); arrow.setBaseDamage(1000);
-                    if (marked) MonsterRoles.tagShot(arrow, f.owner, MonsterRoles.bowBody(f.owner));
-                    // No owner: the hit is judged by the arrow alone, so the unmarked one is no monster player's either.
-                    test.assertTrue(f.target.hurtServer(f.level, f.level.damageSources().arrow(arrow, arrow), 100),
-                            "The arrow hurts the human: marked=" + marked);
-                    float taken = 1000 - f.target.getHealth();
-                    if (marked) test.assertValueEqual(taken, (float) BowProfile.MAX_ARROW_DAMAGE, "A monster's bow arrow is capped at 19");
-                    else test.assertTrue(taken > BowProfile.MAX_ARROW_DAMAGE, "Any other arrow is not capped: " + taken);
-                    arrow.discard();
-                }
-            } finally {
-                f.target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(20);
-                f.close();
-            }
-            test.succeed();
-        });
-    }
-
     /** docs/plan/骷髅专武.md §8: an upgraded sortie bow glints, a plain one does not, and neither shows a bar. */
     @GameTest
     public void everySkeletonFormNamesItsBowAndOnlyAnUpgradedOneGlints(GameTestHelper test) {

@@ -24,7 +24,6 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
@@ -176,7 +175,8 @@ public final class MonsterBow {
         for (var cue : MonsterBowDisplay.OverdrawCue.values()) {
             boolean reached = switch (cue) {
                 case PUNCH_ONE -> shot.punch() >= 1;
-                case PUNCH_TWO -> shot.punch() >= 2 || shot.breaksShield();
+                case SHIELD_BREAK -> shot.breaksShield();
+                case PUNCH_TWO -> shot.punch() >= 2;
                 case FULL -> !profile.charging(charge);
             };
             int bit = 1 << cue.ordinal();
@@ -419,15 +419,6 @@ public final class MonsterBow {
     /** Whether {@code entity} is an arrow that disables the shield blocking it ({@link #SHIELD_BREAKER}). */
     public static boolean breaksShield(Entity entity) { return entity instanceof AbstractArrow && entity.entityTags().contains(SHIELD_BREAKER); }
 
-    /**
-     * The damage a hit on a player may deal, after the difficulty's scaling and before the shield, the invulnerability
-     * window and armour: a monster's bow arrow deals at most {@link BowProfile#MAX_ARROW_DAMAGE}, so no single arrow
-     * kills a human at full health (§6). The arrow's own potion is another damage path and is not capped here.
-     */
-    public static float capArrowDamage(DamageSource source, float damage) {
-        return damage > BowProfile.MAX_ARROW_DAMAGE && MonsterRoles.bowShot(source.getDirectEntity())
-                ? (float) BowProfile.MAX_ARROW_DAMAGE : damage;
-    }
     /**
      * {@code stack}, a copy of what {@code player} holds, as other players see it on the native body: the sortie's own
      * bow glints once any of its directions is upgraded, as a native skeleton's enchanted bow would (§8). The owner sees

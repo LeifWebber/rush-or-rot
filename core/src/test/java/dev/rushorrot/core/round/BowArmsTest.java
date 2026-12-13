@@ -16,7 +16,7 @@ class BowArmsTest {
     @Test void everyCellOfTheTablesAtTheirFullGain() {
         double[] drawCut = {0, 0.20, 0.40, 0.55, 0.70}, restCut = {0, 0.30, 0.55, 0.80, 1.00}, assaultSpread = {0, 1, 2, 3, 4};
         double[] velocity = {0, 0.4, 0.8, 1.2, 1.6}, spreadCut = {0, 0.25, 0.50, 0.75, 1.00}, ticks = {0, 1, 2, 3, 4};
-        double[] damage = {0, 0.08, 0.17, 0.25, 0.33}, overdraw = {0, 1, 3, 6, 9};
+        double[] damage = {0, 0.08, 0.17, 0.25, 0.33};
         for (int level = 1; level <= BowArm.MAX_LEVEL; level++) {
             int i = level - 1;
             assertEquals(drawCut[i], BowArms.assaultDrawCut(level));
@@ -26,10 +26,9 @@ class BowArmsTest {
             assertEquals(spreadCut[i], BowArms.steadySpreadCut(level));
             assertEquals(ticks[i], BowArms.steadyTicks(level));
             assertEquals(damage[i], BowArms.steadyDamage(level));
-            assertEquals(overdraw[i], BowArms.heavyOverdraw(level));
         }
         assertThrows(IllegalArgumentException.class, () -> BowArms.assaultDrawCut(0));
-        assertThrows(IllegalArgumentException.class, () -> BowArms.heavyOverdraw(6));
+        assertThrows(IllegalArgumentException.class, () -> BowArms.steadyDamage(6));
     }
 
     @Test void assaultShortensTheDrawAndTheRestAndWidensTheSpread() {
@@ -83,30 +82,55 @@ class BowArmsTest {
         assertEquals(0, new BowArms(5, 5, 1).profile(0, 40, HARD, FULL).fullDrawTicks());
     }
 
-    @Test void aLowerTierBringsItsShareOfEveryGain() {
-        assertEquals(0.40, HuntPressure.armsShare(1));
-        assertEquals(0.55, HuntPressure.armsShare(2));
-        assertEquals(0.70, HuntPressure.armsShare(3));
-        assertEquals(0.85, HuntPressure.armsShare(4));
-        assertEquals(1.00, HuntPressure.armsShare(5));
-        assertEquals(0.40, HuntPressure.armsShare(0), "stars clamp to the table");
-        assertEquals(1.00, HuntPressure.armsShare(9));
+    @Test void fewerStarsBringTheirShareOfThePaceAndTheDamage() {
+        double[] pace = {0.40, 0.55, 0.70, 0.85, 1.00}, damage = {0.50, 0.60, 0.70, 0.80, 1.00};
+        for (int stars = 1; stars <= 5; stars++) {
+            assertEquals(pace[stars - 1], HuntPressure.armsPaceShare(stars));
+            assertEquals(damage[stars - 1], HuntPressure.armsDamageShare(stars));
+        }
+        assertEquals(0.40, HuntPressure.armsPaceShare(0), "stars clamp to the table");
+        assertEquals(1.00, HuntPressure.armsPaceShare(9));
+        assertEquals(0.50, HuntPressure.armsDamageShare(0));
+        assertEquals(1.00, HuntPressure.armsDamageShare(9));
 
         assertEquals(10, at(5, 1, 1, 3).fullDrawTicks(), "assault 5 on three stars: 20 − 14 × 70% ≈ 10");
-        assertEquals(4 * 0.7, at(5, 1, 1, 3).addedSpread(), 1e-9, "the assault spread is scaled too");
         assertEquals(Math.round(40 * (1 - 0.7)), at(5, 1, 1, 3).restTicks());
+        assertEquals(20 - 2, at(1, 5, 1, 1).fullDrawTicks(), "steady 5 on one star: 4 × 40% rounds to 2 ticks");
+        assertEquals(1 + 0.33 * 0.5, at(1, 5, 1, 1).damageMultiplier(), 1e-9);
+        assertEquals(1 + 0.33 * 0.8, at(1, 5, 1, 4).damageMultiplier(), 1e-9);
+    }
 
-        var heavy = new BowArms(1, 1, 5).profile(20, 40, HARD, 1);
-        assertEquals(3.6, heavy.overdrawSeconds(), 1e-9, "heavy 5 on one star: 1 + 9 × 40% = 4.6 seconds in all");
-        assertFalse(heavy.shot(heavy.maxCharge()).breaksShield(), "short of the 5-second shield break");
-        assertEquals(1, heavy.shot(heavy.maxCharge()).punch());
-        assertEquals(1.4, heavy.chargeRate(true), 1e-9, "the held breath is scaled too");
+    @Test void fewerStarsNeverChangeWhereAnArrowLands() {
+        for (int tier = 1; tier <= 5; tier++) {
+            assertEquals(4, at(5, 1, 1, tier).addedSpread(), 1e-9, "the assault spread at " + tier);
+            var steady = at(1, 5, 1, tier);
+            assertEquals(3.2, steady.velocity(), 1e-9, "the steady speed at " + tier);
+            assertEquals(0, steady.spread(), 1e-9, "the steady spread at " + tier);
+            assertEquals(1, at(1, 3, 1, tier).spread(), 1e-9);
+            var heavy = at(1, 1, 5, tier);
+            assertEquals(9, heavy.overdrawSeconds(), 1e-9, "the longest charge at " + tier);
+            assertEquals(2, heavy.chargeRate(true), "the held breath at " + tier);
+            var shot = heavy.shot(heavy.maxCharge());
+            assertEquals(5.0, shot.velocity(), 1e-9);
+            assertEquals(0, shot.spread(), 1e-9);
+            assertEquals(2, shot.punch());
+            assertTrue(shot.breaksShield());
+            assertTrue(at(1, 1, 3, tier).shot(1000).breaksShield(), "heavy 3 breaks a shield at " + tier);
+            assertFalse(at(1, 1, 2, tier).shot(1000).breaksShield());
+        }
+    }
 
-        var steady = at(1, 5, 1, 1);
-        assertEquals(1.6 + 1.6 * 0.4, steady.velocity(), 1e-9);
-        assertEquals(1 + 0.33 * 0.4, steady.damageMultiplier(), 1e-9);
-        assertEquals(2 * (1 - 0.4), steady.spread(), 1e-9);
-        assertEquals(20 - 2, steady.fullDrawTicks(), "4 × 40% rounds to 2 ticks");
+    @Test void theOverdrawsDamageClimbsWithTheQuarrysStars() {
+        double[] top = {2.0, 2.2, 2.4, 2.6, 3.0};
+        for (int tier = 1; tier <= 5; tier++) {
+            var heavy = at(1, 1, 5, tier);
+            assertEquals(top[tier - 1], heavy.shot(heavy.maxCharge()).damageMultiplier(), 1e-9, "heavy 5 fully charged at " + tier);
+        }
+        assertEquals(1.15, at(1, 1, 2, 1).shot(1000).damageMultiplier(), 1e-9);
+        assertEquals(1.7, at(1, 1, 3, 5).shot(1000).damageMultiplier(), 1e-9);
+        assertEquals(1.6, at(1, 1, 4, 1).shot(1000).damageMultiplier(), 1e-9);
+        assertEquals(1.33 * 3.0, at(1, 5, 5, 5).shot(1000).damageMultiplier(), 1e-9, "steady and heavy multiply");
+        assertEquals((1 + 0.33 * 0.5) * 2.0, at(1, 5, 5, 1).shot(1000).damageMultiplier(), 1e-9);
     }
 
     @Test void noUpgradesIsTheBaseBowAtEveryTier() {
