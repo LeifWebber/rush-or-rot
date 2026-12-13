@@ -106,6 +106,17 @@ public final class Observation {
         return s != null && s.player == player && PlayerProfiles.observing(player);
     }
 
+    /** Whom an observer watches now, and where its body stood in the camp when it started. */
+    public record Watch(UUID target, ServerLevel homeLevel, Vec3 home, float homeYaw, float homePitch) {}
+
+    /** What {@code player} is watching now; empty unless it is {@linkplain #observing observing}. */
+    public static Optional<Watch> watching(ServerPlayer player) {
+        var b = BINDINGS.get(player.level().getServer());
+        var s = b == null ? null : b.sessions.get(player.getUUID());
+        if (s == null || s.player != player || !PlayerProfiles.observing(player)) return Optional.empty();
+        return Optional.of(new Watch(s.target, s.homeLevel, s.home, s.homeYaw, s.homePitch));
+    }
+
     /** Between targets the body has no camera; it must not drift into free flight. */
     public static boolean holdMovement(ServerPlayer player) {
         return observing(player) && player.getCamera() == player;
@@ -170,8 +181,11 @@ public final class Observation {
             return false;
         }
         var s = new Session(player);
+        // Read before the body is sealed: the stand-in wears what everyone saw a moment ago.
+        var departure = dev.rushorrot.lobby.CampStandIns.Departure.of(player);
         if (!PlayerProfiles.beginObservation(player)) { hint(player, "正在整理行囊，稍等片刻……"); return false; }
         b.sessions.put(player.getUUID(), s);
+        dev.rushorrot.lobby.CampStandIns.left(player, departure);
         dev.rushorrot.notice.StatusBars.show(player, dev.rushorrot.notice.StatusBars.Slot.OBSERVE, s.bar);
         attach(server, s, target);
         return true;
@@ -189,9 +203,14 @@ public final class Observation {
         s.player.setCamera(target);
     }
 
-    /** Sneak leaves, and the body stands where it started watching. */
-    private static void end(MinecraftServer server, Binding b, Session s, String message) {
+    /**
+     * Sneak leaves, and the body stands where it started watching. {@code normal} when the observer ended the watch
+     * itself or ran out of people to watch: the body then takes its stand-in's place and the stand-in just goes; a
+     * round that stops being watchable ends it otherwise.
+     */
+    private static void end(MinecraftServer server, Binding b, Session s, String message, boolean normal) {
         drop(b, s);
+        if (normal) dev.rushorrot.lobby.CampStandIns.tookPlace(s.player);
         try {
             b.profiles.endObservation(s.player, s.homeLevel, s.home, s.homeYaw, s.homePitch, Landing.MONSTER);
         } catch (RuntimeException failure) {
@@ -216,7 +235,7 @@ public final class Observation {
             var player = s.player;
             if (server.getPlayerList().getPlayer(player.getUUID()) != player || player.connection != s.connection
                     || !PlayerProfiles.observing(player)) { drop(b, s); continue; }
-            if (r == null || !open(b, r) || !observer(r, player)) { end(server, b, s, null); continue; }
+            if (r == null || !open(b, r) || !observer(r, player)) { end(server, b, s, null, false); continue; }
             var target = server.getPlayerList().getPlayer(s.target);
             if (valid(r, target)) {
                 s.lostAt = -1;
@@ -227,7 +246,7 @@ public final class Observation {
                 if (s.lostAt < 0) s.lostAt = tick;
                 if (tick - s.lostAt >= LOST_GRACE_TICKS) {
                     var next = step(b, r, s, 1);
-                    if (next == null) { end(server, b, s, "没有可观察的玩家了，回到了营地"); continue; }
+                    if (next == null) { end(server, b, s, "没有可观察的玩家了，回到了营地", true); continue; }
                     attach(server, s, next);
                     target = next;
                 }
@@ -302,7 +321,7 @@ public final class Observation {
         var before = s.input;
         s.input = input;
         player.setLastClientInput(input);
-        if (input.shift() && !before.shift()) { end(player.level().getServer(), b, s, null); return true; }
+        if (input.shift() && !before.shift()) { end(player.level().getServer(), b, s, null, true); return true; }
         if (input.left() && !before.left()) cycle(b, s, -1);
         if (input.right() && !before.right()) cycle(b, s, 1);
         if (input.jump() && !before.jump()) { s.jumpSince = player.level().getServer().getTickCount(); s.jumpFired = false; }

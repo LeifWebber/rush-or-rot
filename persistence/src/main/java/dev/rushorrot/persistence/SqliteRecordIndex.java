@@ -129,8 +129,9 @@ final class SqliteRecordIndex {
      * store decoded and matched to the write's round and version tags before its transaction began.
      */
     void index(SnapshotWrite write, RoundSnapshot snapshot, UUID firstDragonId) throws SQLException {
-        // The first terminal commit owns immutable participant facts and result data.
-        if (history(snapshot.roundId()).isPresent()) return;
+        // The first terminal commit owns immutable participant facts and result data. Only existence matters here: a stored
+        // history row is verified on every read, so the commit path does not decode it again.
+        if (hasHistory(snapshot.roundId())) return;
         Map<UUID, DragonShare> dragon = snapshot.result() != null && firstDragonId != null
                 ? dragonShares(snapshot.roundId(), firstDragonId) : Map.of();
         for (Participant participant : snapshot.participants().values()) {
@@ -187,12 +188,16 @@ final class SqliteRecordIndex {
                     var write = new EvidenceWrite(round, UUID.fromString(rows.getString("event_id")), "COMBAT", payload);
                     digest(WriteDigest.evidence(write), rows.getBytes("write_digest"), "Combat evidence owner");
                     CombatEvent event;
-                    // COMBAT evidence is decoded before it is stored, so a row that no longer decodes is a damaged database.
+                    // COMBAT evidence is decoded and matched to its round and event tags before it is stored, so a row that no
+                    // longer decodes or names another round or event is a damaged database.
                     try { event = CombatEventCodec.decode(payload); }
                     catch (IllegalArgumentException invalid) { throw new SQLException("Combat evidence cannot be decoded", invalid); }
-                    // Pending, stale or monster attribution credits nobody.
-                    if (!event.roundId().equals(round) || !event.victimId().equals(dragon)
-                            || event.attribution() != CombatEvent.Attribution.HUMAN || event.appliedDamage() <= 0) continue;
+                    if (!event.roundId().equals(round) || !event.eventId().equals(write.eventId())) {
+                        throw new SQLException("Combat evidence content does not match its round or event tags");
+                    }
+                    // Other victims, pending or monster attribution and zero damage credit nobody.
+                    if (!event.victimId().equals(dragon) || event.attribution() != CombatEvent.Attribution.HUMAN
+                            || event.appliedDamage() <= 0) continue;
                     long sequence = rows.getLong("sequence");
                     shares.merge(event.origin().orElseThrow().actor().playerId(), new DragonShare(event.appliedDamage(), sequence),
                             (a, b) -> new DragonShare(a.damage() + b.damage(), Math.max(a.lastSequence(), b.lastSequence())));
@@ -249,6 +254,11 @@ final class SqliteRecordIndex {
         return CommitResult.APPLIED;
     }
 
+    private boolean hasHistory(UUID roundId) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT 1 FROM history_rounds WHERE round_id=?")) {
+            statement.setString(1, roundId.toString()); try (var rows = statement.executeQuery()) { return rows.next(); }
+        }
+    }
     Optional<RoundHistory> history(UUID roundId) throws SQLException {
         try (var statement = connection.prepareStatement("SELECT * FROM history_rounds WHERE round_id=?")) {
             statement.setString(1, roundId.toString()); try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(history(rows)) : Optional.empty(); }

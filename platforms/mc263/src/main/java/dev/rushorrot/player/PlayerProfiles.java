@@ -929,13 +929,21 @@ public final class PlayerProfiles implements AutoCloseable {
 
     /** Only the durable monster identity may replace the death screen with a native lobby respawn. */
     public boolean enterMonsterLobby(ServerPlayer player, RoundSnapshot round) {
+        return enterMonsterLobby(player, round, null) != MonsterLanding.REFUSED;
+    }
+
+    /** How a body entered the monster lobby: not at all, on a courtyard landing (or wherever it was), or on the spot asked for. */
+    private enum MonsterLanding { REFUSED, ENTERED, ON_PREFERRED }
+
+    /** {@link #enterMonsterLobby(ServerPlayer, RoundSnapshot)}, landing on {@code preferred} when the body fits there. */
+    private MonsterLanding enterMonsterLobby(ServerPlayer player, RoundSnapshot round, dev.rushorrot.world.LobbyWorld.LandingSpot preferred) {
         requireMainThread();
         var entry = players.get(player.getUUID());
         var participant = round.participants().get(player.getUUID());
         if (closed || participant == null
                 || participant.role() != ParticipantRole.MONSTER_LOBBY || entry == null || entry.player != player
-                || !isReady(player.getUUID(), round)) return false;
-        if (entry.monsterLobbyInitialized) return true;
+                || !isReady(player.getUUID(), round)) return MonsterLanding.REFUSED;
+        if (entry.monsterLobbyInitialized) return MonsterLanding.ENTERED;
         try {
             // Same-round progress and ender storage survive; the authoritative dead role can never
             // restore an older living inventory even if its vanilla checkpoint predates the death.
@@ -949,11 +957,11 @@ public final class PlayerProfiles implements AutoCloseable {
                 MONSTER_RESPAWN.set(this);
                 try {
                     var replacement = NativeRespawn.respawn(player);
-                    onMonsterRespawn(player, replacement, round);
+                    return onMonsterRespawn(player, replacement, round, preferred) ? MonsterLanding.ON_PREFERRED : MonsterLanding.ENTERED;
                 } finally { MONSTER_RESPAWN.remove(); }
-            } else onMonsterRespawn(player, player, round);
-            return true;
-        } catch (RuntimeException error) { fail(entry, error); moveToLobby(player); return false; }
+            }
+            return onMonsterRespawn(player, player, round, preferred) ? MonsterLanding.ON_PREFERRED : MonsterLanding.ENTERED;
+        } catch (RuntimeException error) { fail(entry, error); moveToLobby(player); return MonsterLanding.REFUSED; }
     }
 
     /** Replace the competition body only after its excluded role is durable; no native death is created. */
@@ -1071,25 +1079,37 @@ public final class PlayerProfiles implements AutoCloseable {
         return true;
     }
 
-    /** Reapply a committed return before exposing any lobby actions. */
-    public void returnMonsterToLobby(ServerPlayer player, RoundSnapshot round) {
+    /**
+     * Reapply a committed return before exposing any lobby actions. The body lands on {@code standIn} (its camp
+     * stand-in's spot, docs/plan/营地替身.md 7) when given and the body still fits there, else on a courtyard landing.
+     * Returns whether it landed on {@code standIn}.
+     */
+    public boolean returnMonsterToLobby(ServerPlayer player, RoundSnapshot round, dev.rushorrot.world.LobbyWorld.LandingSpot standIn) {
         requireMainThread();
         leaveDraft(player);
         var entry = players.get(player.getUUID());
-        if (entry == null || entry.player != player) return;
+        if (entry == null || entry.player != player) return false;
         entry.monsterLobbyInitialized = false;
-        if (!enterMonsterLobby(player, round)) throw new IllegalStateException("已提交怪物无法安全返回大厅");
+        var landing = enterMonsterLobby(player, round, standIn);
+        if (landing == MonsterLanding.REFUSED) throw new IllegalStateException("已提交怪物无法安全返回大厅");
         // A paused sortie brings its wounds to camp; the camp's native peaceful regeneration heals them.
         var participant = round.participants().get(player.getUUID());
         if (participant != null && participant.role() == ParticipantRole.MONSTER_LOBBY)
             dev.rushorrot.monster.MonsterParking.health(participant.wallet().parked())
                     .ifPresent(health -> player.setHealth(Math.max(1, Math.min(health, player.getMaxHealth()))));
+        return landing == MonsterLanding.ON_PREFERRED;
     }
 
     public void onMonsterRespawn(ServerPlayer previous, ServerPlayer replacement, RoundSnapshot round) {
+        onMonsterRespawn(previous, replacement, round, null);
+    }
+
+    /** {@link #onMonsterRespawn(ServerPlayer, ServerPlayer, RoundSnapshot)}; returns whether the body landed on {@code preferred}. */
+    private boolean onMonsterRespawn(ServerPlayer previous, ServerPlayer replacement, RoundSnapshot round,
+            dev.rushorrot.world.LobbyWorld.LandingSpot preferred) {
         requireMainThread();
         var old = players.get(previous.getUUID());
-        if (old != null && old.player == replacement && old.monsterLobbyInitialized) return;
+        if (old != null && old.player == replacement && old.monsterLobbyInitialized) return false;
         var participant = round.participants().get(replacement.getUUID());
         if (participant == null
                 || participant.role() != ParticipantRole.MONSTER_LOBBY || old == null
@@ -1103,8 +1123,13 @@ public final class PlayerProfiles implements AutoCloseable {
         ((ProfileTagged) replacement).ror$isolated(true);
         ((ProfileTagged) replacement).ror$suspensionId(UUID.randomUUID().toString());
         var camp = dev.rushorrot.world.LobbyWorld.open(server);
-        if (camp.ready() && lobby.get() == camp.holdingLevel()) placeInLobby(replacement, dev.rushorrot.core.lobby.plan.Landing.MONSTER);
-        else moveToLobby(replacement);
+        boolean onPreferred = false;
+        if (camp.ready() && lobby.get() == camp.holdingLevel()) {
+            // Like the end of a watch: the spot was stood on, so only ask whether the body still fits there.
+            onPreferred = preferred != null && bodyFits(camp.holdingLevel(), replacement, preferred.position());
+            if (onPreferred) placeInLobby(replacement, preferred.position(), preferred.yaw());
+            else placeInLobby(replacement, dev.rushorrot.core.lobby.plan.Landing.MONSTER);
+        } else moveToLobby(replacement);
         var rebound = new Entry(replacement, Optional.of(old.target), false, capture(replacement, false));
         rebound.target = old.target;
         rebound.monsterLobbyInitialized = true;
@@ -1120,6 +1145,7 @@ public final class PlayerProfiles implements AutoCloseable {
                 }));
         replacement.resetSentInfo();
         replacement.inventoryMenu.sendAllDataToRemote();
+        return onPreferred;
     }
 
     private static void clearMonsterLobbyState(ServerPlayer player) {

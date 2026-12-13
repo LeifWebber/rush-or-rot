@@ -83,7 +83,7 @@ public final class MonsterLocker {
         var r = self.access.committed().orElse(null);
         var p = r == null ? null : r.participants().get(player.getUUID());
         if (!may(self.access, player, r, p)) { Notices.hint(player, ONLY_MONSTERS); return; }
-        if (LobbyRuntime.revivalFirst(player, r, p)) return;
+        if (LobbyRuntime.revivalFirst(player, p)) return;
         // The vault's reward is still on its way to the backpack; or the moves made in the locker just closed are still
         // being committed, which the next ticks finish: a screen opened now would show the locker as it was.
         if (MonsterVaults.opening(player) || self.queued.containsKey(player.getUUID())) return;

@@ -70,6 +70,35 @@ final class EvidenceStoreTest {
         }
     }
 
+    @Test void combatEvidenceOfAnotherRoundIsRefusedBeforeAnyRowIsWritten() throws Exception {
+        Path database = root.toRealPath().resolve("other-round.sqlite");
+        UUID labelled = UUID.randomUUID(), content = UUID.randomUUID(), event = UUID.randomUUID();
+        try (var store = new SqliteRoundStore(database, "test")) {
+            store.commit(initial(labelled)); store.commit(initial(content));
+            var before = TableCounts.of(database);
+            var refused = assertThrows(IllegalArgumentException.class, () -> store.recordEvidence(
+                    new EvidenceWrite(labelled, event, "COMBAT", TestPayloads.combat(content, event, 1))));
+            assertTrue(refused.getMessage().contains("战斗证据内容与写入标签不一致"), refused.getMessage());
+            assertEquals(before, TableCounts.of(database), "Refused evidence must leave no row anywhere");
+        }
+    }
+
+    @Test void combatEvidenceOfAnotherEventIsRefusedBeforeAnyRowIsWritten() throws Exception {
+        Path database = root.toRealPath().resolve("other-event.sqlite");
+        UUID round = UUID.randomUUID(), labelled = UUID.randomUUID(), content = UUID.randomUUID();
+        try (var store = new SqliteRoundStore(database, "test")) {
+            store.commit(initial(round));
+            var before = TableCounts.of(database);
+            var refused = assertThrows(IllegalArgumentException.class, () -> store.recordEvidence(
+                    new EvidenceWrite(round, labelled, "COMBAT", TestPayloads.combat(round, content, 1))));
+            assertTrue(refused.getMessage().contains("战斗证据内容与写入标签不一致"), refused.getMessage());
+            assertEquals(before, TableCounts.of(database), "Refused evidence must leave no row anywhere");
+            // Neither id was taken: the evidence filed under its own event id is new.
+            assertEquals(CommitResult.APPLIED, store.recordEvidence(
+                    new EvidenceWrite(round, content, "COMBAT", TestPayloads.combat(round, content, 1))));
+        }
+    }
+
     @Test void evidenceOfAnyOtherKindStaysOpaqueToTheStore() throws Exception {
         Path database = root.toRealPath().resolve("opaque.sqlite");
         UUID round = UUID.randomUUID();

@@ -41,17 +41,17 @@ final class TerminalSessionTest {
             session.tick(); // Pending checkpoint must finish before terminal CAS.
             clock.set(TimeUnit.SECONDS.toNanos(7));
             var lethal = lethal(original.roundId(), clock.get());
-            session.captureDragonDeath(lethal, dragon, null);
-            session.captureDeath(lethal.roundId(), player, 1, 0, lethal.batchId(), Optional.empty(), false);
-            session.finishDamageBatch(lethal.roundId(), lethal.batchId());
+            session.terminal().captureDragonDeath(lethal, dragon, null);
+            session.terminal().captureDeath(lethal.roundId(), player, 1, 0, lethal.batchId(), Optional.empty(), false);
+            session.terminal().finishDamageBatch(lethal.roundId(), lethal.batchId());
             assertTrue(session.competitionLocked(), "New attacks are blocked at the lethal callback");
-            assertEquals(lethal.batchId(), session.terminalBatchId().orElseThrow());
+            assertEquals(lethal.batchId(), session.terminal().terminalBatchId().orElseThrow());
             clock.set(TimeUnit.SECONDS.toNanos(107));
             pump(callbacks, () -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
             assertEquals(TimeUnit.SECONDS.toNanos(7), session.view().orElseThrow().challengeNanos());
             assertEquals(player, session.snapshot().orElseThrow().result().winner());
             assertEquals(ParticipantRole.MONSTER_LOBBY, session.snapshot().orElseThrow().participants().get(player).role());
-            session.captureDragonDeath(lethal(original.roundId(), clock.get()), dragon, null);
+            session.terminal().captureDragonDeath(lethal(original.roundId(), clock.get()), dragon, null);
             assertFalse(session.mutationPending(), "Repeated lethal callbacks cannot overwrite terminal result");
             session.tick();
             pump(callbacks, () -> !session.mutationPending());
@@ -90,8 +90,8 @@ final class TerminalSessionTest {
              var lock = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = lock.createStatement()) {
             sql.execute("BEGIN IMMEDIATE");
             var death = lethal(original.roundId(), clock.get());
-            session.captureDragonDeath(death, dragon, null);
-            session.finishDamageBatch(death.roundId(), death.batchId());
+            session.terminal().captureDragonDeath(death, dragon, null);
+            session.terminal().finishDamageBatch(death.roundId(), death.batchId());
             pump(callbacks, () -> session.state() == RoundSession.State.FAILED);
             assertNull(session.snapshot().orElseThrow().result());
             assertTrue(session.competitionLocked());
@@ -137,8 +137,8 @@ final class TerminalSessionTest {
             session.onOnline(player, "Human", true);
             pump(callbacks, () -> !session.mutationPending());
             clock.set(TimeUnit.SECONDS.toNanos(3));
-            session.captureDragonDeath(lethal(original.roundId(), clock.get()), dragon, null);
-            session.finishDamageBatch(original.roundId(), session.terminalBatchId().orElseThrow());
+            session.terminal().captureDragonDeath(lethal(original.roundId(), clock.get()), dragon, null);
+            session.terminal().finishDamageBatch(original.roundId(), session.terminal().terminalBatchId().orElseThrow());
             pump(callbacks, () -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
             var after = lethal(original.roundId(), clock.get());
             settled[0] = after.eventId();
@@ -162,7 +162,7 @@ final class TerminalSessionTest {
         session.onOnline(player, "Human", true);
         pump(callbacks, () -> !session.mutationPending());
         clock.set(TimeUnit.SECONDS.toNanos(3));
-        session.captureDragonDeath(lethal(original.roundId(), clock.get()), dragon, null);
+        session.terminal().captureDragonDeath(lethal(original.roundId(), clock.get()), dragon, null);
         clock.set(TimeUnit.SECONDS.toNanos(4));
         session.prepareStop();
         clock.set(TimeUnit.SECONDS.toNanos(100)); // Platform IO drain happens after the fixed shutdown boundary.
@@ -188,12 +188,12 @@ final class TerminalSessionTest {
             pump(callbacks, () -> !session.mutationPending());
             clock.set(100);
             var death = lethal(original.roundId(), clock.get());
-            session.captureDragonDeath(death, dragon, null);
+            session.terminal().captureDragonDeath(death, dragon, null);
             clock.set(101);
             session.onOnline(player, "Human", false);
             session.tick();
             assertFalse(session.mutationPending(), "Session changes wait until the native terminal batch closes");
-            session.finishDamageBatch(death.roundId(), death.batchId());
+            session.terminal().finishDamageBatch(death.roundId(), death.batchId());
             pump(callbacks, () -> !session.mutationPending());
             assertEquals(RoundSession.State.OPEN, session.state());
             assertEquals(100, session.snapshot().orElseThrow().challengeNanos());
@@ -213,8 +213,8 @@ final class TerminalSessionTest {
         pump(callbacks, () -> !session.mutationPending());
         clock.set(TimeUnit.SECONDS.toNanos(3));
         var death = lethal(original.roundId(), clock.get());
-        session.captureDragonDeath(death, dragon, null);
-        session.captureDeath(death.roundId(), player, 1, 0, death.batchId(), Optional.empty(), false);
+        session.terminal().captureDragonDeath(death, dragon, null);
+        session.terminal().captureDeath(death.roundId(), player, 1, 0, death.batchId(), Optional.empty(), false);
         session.prepareStop();
         clock.set(TimeUnit.SECONDS.toNanos(100));
         session.adapterFailure("world save failed", new IllegalStateException("fixture"));

@@ -31,6 +31,8 @@
       "dev.rushorrot.gametest.AssemblySeatGameTest",
       "dev.rushorrot.gametest.AltarSeatGameTest",
       "dev.rushorrot.gametest.CampErrandGameTest",
+      "dev.rushorrot.gametest.CampStandInHeadsGameTest",
+      "dev.rushorrot.gametest.CampStandInGameTest",
       "dev.rushorrot.gametest.LobbyFoundationGameTest",
       "dev.rushorrot.gametest.CombatGameTest",
       "dev.rushorrot.gametest.MeleeProvenanceGameTest",

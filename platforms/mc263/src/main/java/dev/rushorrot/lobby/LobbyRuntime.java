@@ -115,7 +115,7 @@ public final class LobbyRuntime {
         if (initialized) return;
         initialized = true;
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) -> {
-            if (entity instanceof ServerPlayer player && taken > 0) interruptChannel(player, "受到伤害");
+            if (entity instanceof ServerPlayer player && taken > 0) { interruptChannel(player, "受到伤害"); CampStandIns.hurt(player); }
         });
     }
 
@@ -189,13 +189,13 @@ public final class LobbyRuntime {
             }
         });
         // A save in flight already left the hand: the projection shows the balance it will commit to.
-        dev.rushorrot.revival.RevivalTotems.pendingSaves(server, session.totemSaves()::pendingTotemSaves);
+        dev.rushorrot.revival.RevivalTotems.pendingSaves(server, session.totemSaves()::pending);
         dev.rushorrot.revival.TotemSave.configure(server, (player, round, life, killCredit, drop) -> {
             // The body whose death AFTER_DEATH would capture, inside its lethal hit; the session decides the rest.
             if (!current(player, binding) || !PlayerProfiles.verifiedDyingRoundBody(player)
                     || ((dev.rushorrot.player.ProfileTagged) player).ror$lifeSequence() != life
-                    || !session.totemSaves().captureTotemSave(round, player.getUUID(), life, killCredit, drop)) return OptionalInt.empty();
-            return OptionalInt.of(session.totemSaves().totemChargesLeft(player.getUUID()));
+                    || !session.totemSaves().capture(round, player.getUUID(), life, killCredit, drop)) return OptionalInt.empty();
+            return OptionalInt.of(session.totemSaves().chargesLeft(player.getUUID()));
         });
         dev.rushorrot.locator.TotemWaypoints.configure(server, new dev.rushorrot.locator.TotemWaypoints.Access() {
             @Override public Optional<RoundSnapshot> committed() { return session.snapshot(); }
@@ -203,7 +203,7 @@ public final class LobbyRuntime {
         });
         dev.rushorrot.revival.TotemTab.configure(server, new dev.rushorrot.revival.TotemTab.Access() {
             @Override public Optional<RoundSnapshot> committed() { return session.snapshot(); }
-            @Override public int chargesLeft(UUID player) { return session.totemSaves().totemChargesLeft(player); }
+            @Override public int chargesLeft(UUID player) { return session.totemSaves().chargesLeft(player); }
         });
         dev.rushorrot.revival.TotemDrops.configure(server, new dev.rushorrot.revival.TotemDrops.Access() {
             @Override public Optional<RoundSnapshot> view() { return session.view(); }
@@ -217,7 +217,7 @@ public final class LobbyRuntime {
                     java.util.function.Consumer<RoundSession.Reply> reply) {
                 session.requestLooseTotemPickup(round, token, player, life, sortie, reply);
             }
-            @Override public boolean saveInFlight(UUID token) { return session.totemSaves().totemSaveDropInFlight(token); }
+            @Override public boolean saveInFlight(UUID token) { return session.totemSaves().dropInFlight(token); }
             @Override public void relocate(UUID round, UUID token, dev.rushorrot.core.round.TotemPlace place) {
                 session.looseTotemMoved(round, token, place);
             }
@@ -259,7 +259,7 @@ public final class LobbyRuntime {
         b.pending.values().forEach(d -> d.cancelled = true);
         CampArrivals.clear(server);
         b.channels.clear(); b.returning.clear(); b.retracks.clear(); b.searches.clear(); b.resumptions.clear(); b.displays.clear(); b.cooling.clear(); b.abandoning.clear();
-        LobbyInteractions.get(server).ifPresent(r -> r.projections().clear());
+        LobbyInteractions.get(server).ifPresent(r -> { r.projections().clear(); r.standIns().forget(); });
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
             if (MonsterRoles.isMonster(player)) MonsterRoles.clear(player);
         }
@@ -321,7 +321,7 @@ public final class LobbyRuntime {
         if (b.committing.contains(p.id()) || b.resumptions.containsKey(p.id())) {
             Notices.hint(player, "正在出击……"); return;
         }
-        if (revivalFirst(player, round, p)) return;
+        if (revivalFirst(player, p)) return;
         if (round.adminPaused()) { Notices.refuse(player, PAUSED); return; }
         var quarry = round.participants().get(targetId);
         var sortieRefusal = sortieRefusal(round, p, targetId);
@@ -548,7 +548,10 @@ public final class LobbyRuntime {
                 // Hollowed first so the hunter never lands inside stone for a frame. A departure that fails after this
                 // leaves a sealed, empty pocket behind; like every dug block, it is deliberately never refilled.
                 if (burrowed) dev.rushorrot.hunt.HuntBurrows.carve(d.level, landing, d.player);
+                // Read while the body still stands in camp (null when it leaves from an observer's camera).
+                var departure = CampStandIns.Departure.of(d.player);
                 if (b.profiles.deployMonster(d.player, committed, d.level, landing, d.search.yaw(SafeDeployment.footing(d.targetPlayer)))) {
+                    CampStandIns.sortie(d.player, departure);
                     // Until this commits, a disconnect cancels the sortie instead of spending it.
                     b.session.monsterLanded(d.identity.round(), id, d.identity.hunterLife(), d.sortie + 1);
                     boolean submerged = result.submerged();
@@ -969,7 +972,10 @@ public final class LobbyRuntime {
             if (player == null || !b.profiles.manages(player)) continue;
             b.channels.remove(p.id()); b.retracks.remove(p.id());
             MonsterRoles.clear(player);
-            b.profiles.returnMonsterToLobby(player, after);
+            // A deliberate return lands where its stand-in waits (docs/plan/营地替身.md 7); any other way back as before.
+            var standIn = "MONSTER_RETURN".equals(b.session.committedEventType()) ? CampStandIns.returnSpot(server, p.id()) : Optional.<dev.rushorrot.world.LobbyWorld.LandingSpot>empty();
+            // Landed on it: the body has taken the stand-in's place, which then goes without smoke.
+            if (b.profiles.returnMonsterToLobby(player, after, standIn.orElse(null))) CampStandIns.tookPlace(player);
             // A kill that earned a revival is summoned to the altar's steps, facing the beam.
             // A dead body was replaced by its native respawn, so look the player up again.
             var summoned = server.getPlayerList().getPlayer(p.id());
@@ -980,7 +986,7 @@ public final class LobbyRuntime {
         }
     }
     /** A camp monster holding a revival is pointed to the altar instead of hunting, choosing or shopping. */
-    public static boolean revivalFirst(ServerPlayer player, RoundSnapshot round, dev.rushorrot.core.round.Participant p) {
+    public static boolean revivalFirst(ServerPlayer player, dev.rushorrot.core.round.Participant p) {
         if (!p.revivalEntitled()) return false;
         Notices.refuse(player, Replies.REVIVAL_FIRST);
         sound(player, false);
@@ -1125,7 +1131,7 @@ public final class LobbyRuntime {
         if (b.committing.contains(p.id()) || b.resumptions.containsKey(p.id())) {
             Notices.refuse(player, "正在出击，稍等片刻"); return;
         }
-        if (role != null && revivalFirst(player, r, p)) return;
+        if (role != null && revivalFirst(player, p)) return;
         if (role == null) return;
         boolean unlocking = !p.wallet().sortieUnlocked(role);
         // A second payment at the creeper's booth calls lightning down on a creeper already let out (§7); any other

@@ -152,7 +152,7 @@ public record RulesConfig(
     /** The most vault keys of one kind a sortie window may buy, and their default limit: one stack in the backpack. */
     public static final int MAX_KEY_LIMIT = 64;
 
-    /** Monster coin economy; an offer's price doubles per purchase within one sortie unless it is flat-priced. */
+    /** Monster coin economy; an offer's price doubles with each one still held unused (MonsterWallet#bought) unless it is flat-priced. */
     private static final Map<String, Double> COIN_DEFAULTS = Map.ofEntries(
             // A dead human's starting fund, by the stars it died with (docs/plan/阵亡启动资金.md); five stars stay
             // just short of the creeper's unlock.
