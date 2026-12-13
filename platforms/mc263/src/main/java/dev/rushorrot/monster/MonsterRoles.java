@@ -137,9 +137,9 @@ public final class MonsterRoles {
             if (MonsterSoulcatcher.holds(owner, hand)) {
                 MonsterClicks.answer(owner, step); MonsterSoulcatcher.releaseInLiquid(owner, hand); return InteractionResult.CONSUME;
             }
-            // Armour goes on with a right click as it would for anyone; a creeper wears none.
+            // Armour goes on with a right click as it would for anyone; a body without hands (a creeper) wears none.
             if (NativeArmorSwap.predicted(owner.getItemInHand(hand))) {
-                if (currentForm(owner) != MonsterForm.CREEPER && MonsterRoundRuntime.canAct(owner) && NativeArmorSwap.swap(owner, hand))
+                if (!handless(owner) && MonsterRoundRuntime.canAct(owner) && NativeArmorSwap.swap(owner, hand))
                     repairLoadout(owner);
                 else NativeArmorSwap.refuse(owner, hand);
                 return InteractionResult.CONSUME;
@@ -246,7 +246,7 @@ public final class MonsterRoles {
         List<ItemStack> spares = List.of(), spawnSpares = List.of();
         // The quarry's stars at the landing decide what this sortie brings of its own (docs/plan/悬赏分档与追猎强度.md §5.1).
         int stars = MonsterRoundRuntime.quarryStars(player);
-        if (form != MonsterForm.CREEPER) {
+        if (form.role.handed()) {
             spawnSpares = issueSpawnEquipment(player, role, form, stars, taken);
             spares = MonsterVaultGear.wear(player, gear, false);
         }
@@ -329,14 +329,14 @@ public final class MonsterRoles {
         }
         // Before the spawn gear is rolled, which only fills what is left bare. What the vault armour replaces is stowed
         // last, with the purchases, so it never takes the hand a form weapon is due.
-        var spares = role.form == MonsterForm.CREEPER ? new ArrayList<ItemStack>() : new ArrayList<>(MonsterVaultGear.wear(player,
+        var spares = !role.form.role.handed() ? new ArrayList<ItemStack>() : new ArrayList<>(MonsterVaultGear.wear(player,
                 MonsterVaultGear.arrange(player.level().registryAccess(), kit.activeGear(), role.form.role), true));
         // Worn form gear the vault armour pushes off (a skeleton horseman's helmet) is no spare: it is the form's own,
         // never stowed, and so never dropped as a world item by a full backpack either. Another form's is foreign
         // gear, which goes below; this form's is put on again only where its slot is bare (formGear).
         spares.removeIf(stack -> MonsterForm.outfitting(player, stack) != null);
         List<ItemStack> spawnSpares = List.of();
-        if (role.form != MonsterForm.CREEPER) {
+        if (role.form.role.handed()) {
             // The main hand is the selected slot; the parked one is selected again just below.
             if (weaponSlot >= 0 && inventory.getItem(weaponSlot).isEmpty()) inventory.setSelectedSlot(weaponSlot);
             var worn = new java.util.HashSet<EquipmentSlot>();
@@ -691,7 +691,12 @@ public final class MonsterRoles {
     public static String binding(ServerPlayer player) { var role = ROLES.get(player.getUUID()); return role == null ? "" : role.binding; }
     /** Whether the body is natively fire immune, as its form's species is ({@link MonsterForm#fireImmune}); a hot path. */
     public static boolean fireImmune(ServerPlayer player) { var form = currentForm(player); return form != null && form.fireImmune; }
-    public static boolean isUndead(ServerPlayer player) { var form = currentForm(player); return form != null && form != MonsterForm.CREEPER; }
+    public static boolean isUndead(ServerPlayer player) { var form = currentForm(player); return form != null && form.role.undead(); }
+    /**
+     * Whether the body is a monster's without hands ({@link dev.rushorrot.core.round.MonsterRole#handed}): it holds,
+     * wears and digs nothing.
+     */
+    public static boolean handless(ServerPlayer player) { var form = currentForm(player); return form != null && !form.role.handed(); }
     public static Mob nativeModel(ServerPlayer player) { var role = ROLES.get(player.getUUID()); return role == null ? null : role.model; }
     public static boolean isNativeBody(Entity entity) { return entity != null && entity.entityTags().contains(NATIVE_BODY); }
     /** Only the exact current template may redirect an enchantment's damage to its player body. */
@@ -703,7 +708,7 @@ public final class MonsterRoles {
                 && player.level().getServer().getPlayerList().getPlayer(player.getUUID()) == player ? player : null;
     }
     public static ItemStack actualEquipment(ServerPlayer player, EquipmentSlot slot) {
-        return currentForm(player) == MonsterForm.CREEPER ? ItemStack.EMPTY : MonsterBow.observed(player, player.getItemBySlot(slot).copy());
+        return handless(player) ? ItemStack.EMPTY : MonsterBow.observed(player, player.getItemBySlot(slot).copy());
     }
     public static boolean pickUpEquipment(ServerPlayer player, ItemEntity item) {
         if (!player.isAlive() || !MonsterRoundRuntime.canAct(player) || item.isRemoved() || item.hasPickUpDelay() || MonsterItems.bound(item.getItem())) return false;
@@ -798,11 +803,11 @@ public final class MonsterRoles {
         ((MonsterEntityAccessor) role.model).ror$setWasInPowderSnow(((MonsterEntityAccessor) player).ror$wasInPowderSnow());
         role.model.removeAllEffects();
         for (var effect : player.getActiveEffects()) role.model.addEffect(new MobEffectInstance(effect));
-        role.gear.mirror(player, role.model, role.form == MonsterForm.CREEPER);
+        role.gear.mirror(player, role.model, !role.form.role.handed());
     }
     public static void afterNativeAttack(ServerPlayer player) {
         var role = ROLES.get(player.getUUID()); if (role == null || role.model == null) return;
-        role.gear.finish(player, role.model, role.form == MonsterForm.CREEPER);
+        role.gear.finish(player, role.model, !role.form.role.handed());
         repairLoadout(player);
         MonsterDisguise.refreshEquipment(player);
     }
@@ -1125,6 +1130,8 @@ public final class MonsterRoles {
         MonsterMining.clear(player);
         dev.rushorrot.lobby.LobbyRuntime.interruptChannel(player, "攻击");
         var role = ROLES.get(player.getUUID());
+        // The creeper's own attack is its detonator (MonsterCreeper), never a swing: not a question of hands, so a new
+        // role that does not swing either declares that of its own.
         if (role == null || !MonsterRoundRuntime.canAct(player) || !player.isAlive() || role.form == MonsterForm.CREEPER
                 || role.form.skeleton() && player.getMainHandItem().is(Items.BOW)
                 || player.getMainHandItem().is(ItemTags.SPEARS) || !(target instanceof LivingEntity living)
@@ -1257,7 +1264,7 @@ public final class MonsterRoles {
         return target instanceof Mob && !(target instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon);
     }
     private static boolean allowDamage(LivingEntity target, DamageSource source, float amount) {
-        if (target instanceof ServerPlayer player && currentForm(player) == MonsterForm.CREEPER) {
+        if (target instanceof ServerPlayer player && handless(player)) {
             MonsterInventory.repairArmor(player);
             ((MonsterLivingAccessor) player).ror$detectEquipmentUpdates();
         }
@@ -1292,7 +1299,7 @@ public final class MonsterRoles {
         role.model.getAttribute(Attributes.ARMOR).setBaseValue(role.value(species + ".armor"));
         if (role.form.zombie()) role.model.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(role.value("zombie.baseMeleeDamage"));
         MonsterCombatRuntime.stampSource(role.model, player);
-        role.gear.bind(player, role.model, role.form == MonsterForm.CREEPER);
+        role.gear.bind(player, role.model, !role.form.role.handed());
         role.nextAmbientTick = player.level().getServer().getTickCount() + 80;
         player.stopUsingItem(); player.stopRiding(); player.setSprinting(false); player.setGameMode(GameType.ADVENTURE);
         for (var attribute : CONTROLLED) {
@@ -1319,7 +1326,7 @@ public final class MonsterRoles {
         MonsterInventory.repairArmor(player);
         endlessArrow(player, role);
         reserveArrow(player, role);
-        boolean changed = role.gear.mirror(player, role.model, role.form == MonsterForm.CREEPER);
+        boolean changed = role.gear.mirror(player, role.model, !role.form.role.handed());
         ((MonsterLivingAccessor) player).ror$detectEquipmentUpdates();
         var speed = player.getAttribute(Attributes.ATTACK_SPEED);
         double offset = player.getMainHandItem().getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS,

@@ -2,7 +2,6 @@ package dev.rushorrot.hunt;
 
 import static dev.rushorrot.hunt.SafeDeployment.EPSILON;
 
-import dev.rushorrot.core.round.MonsterRole;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -130,7 +129,8 @@ final class WalkLanding implements LandingStrategy {
 
     /**
      * How far the quarry is from a landing it reaches: the length of a vanilla walk within {@link SafeDeployment#MAX_PATH},
-     * or for a skeleton the sight line within bow range, whichever is shorter; infinite when neither reaches it.
+     * or for an {@linkplain dev.rushorrot.monster.MonsterForm#archer archer} (a skeleton) the sight line within bow range,
+     * whichever is shorter; infinite when neither reaches it.
      */
     static double reach(Sweep sweep, Vec3 point, Path path) { return reach(sweep, point, path, SafeDeployment.MAX_PATH); }
 
@@ -139,7 +139,7 @@ final class WalkLanding implements LandingStrategy {
         var quarry = sweep.quarry;
         double length = path != null && path.canReach() ? SafeDeployment.length(path) : Double.POSITIVE_INFINITY;
         var eye = point.add(0, sweep.player.getEyeHeight(), 0);
-        boolean sight = sweep.kind == MonsterRole.SKELETON && eye.distanceTo(quarry.eye()) <= SafeDeployment.SKELETON_SIGHT
+        boolean sight = dev.rushorrot.monster.MonsterForm.base(sweep.kind).archer() && eye.distanceTo(quarry.eye()) <= SafeDeployment.SKELETON_SIGHT
                 && sweep.clear(eye, quarry.eye());
         if (length <= limit + EPSILON || sight) return Math.min(length, eye.distanceTo(quarry.eye()));
         return Double.POSITIVE_INFINITY;

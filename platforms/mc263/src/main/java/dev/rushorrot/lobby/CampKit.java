@@ -411,11 +411,7 @@ public final class CampKit {
     }
 
     private static String roles(Set<MonsterRole> roles) {
-        var names = new ArrayList<String>();
-        for (var role : MonsterRole.values()) if (roles.contains(role)) names.add(switch (role) {
-            case ZOMBIE -> "僵尸"; case SKELETON -> "骷髅"; case CREEPER -> "苦力怕";
-        });
-        return String.join("或", names);
+        return dev.rushorrot.monster.MonsterForm.labels(roles::contains, "或");
     }
 
     private static void converge(ServerPlayer player, List<Want> wants, List<Trophy> trophies) {

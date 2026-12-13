@@ -14,17 +14,18 @@ final class MonsterEquipment {
     private final Map<EquipmentSlot, ItemStack> borrowed = new EnumMap<>(EquipmentSlot.class);
     private int borrowedMainSlot;
 
-    void bind(ServerPlayer player, Mob model, boolean creeper) {
+    void bind(ServerPlayer player, Mob model, boolean handless) {
         previous.clear();
         for (var slot : EquipmentSlot.values()) previous.put(slot, ItemStack.EMPTY);
-        mirror(player, model, creeper);
+        mirror(player, model, handless);
     }
 
-    boolean mirror(ServerPlayer player, Mob model, boolean creeper) {
+    /** {@code handless}: a body without hands (a creeper) lends its model nothing. */
+    boolean mirror(ServerPlayer player, Mob model, boolean handless) {
         boolean changed = false;
         borrowedMainSlot = player.getInventory().getSelectedSlot();
         for (var slot : EquipmentSlot.values()) {
-            ItemStack item = creeper ? ItemStack.EMPTY : player.getItemBySlot(slot).copy();
+            ItemStack item = handless ? ItemStack.EMPTY : player.getItemBySlot(slot).copy();
             if (!ItemStack.matches(model.getItemBySlot(slot), item)) {
                 changed = true; model.setItemSlot(slot, item);
             }
@@ -36,8 +37,8 @@ final class MonsterEquipment {
     }
 
     /** Write only native mutations to the same borrowed stack, never over a later edit. */
-    void finish(ServerPlayer player, Mob model, boolean creeper) {
-        if (creeper) return;
+    void finish(ServerPlayer player, Mob model, boolean handless) {
+        if (handless) return;
         for (var slot : EquipmentSlot.values()) {
             var before = borrowed.getOrDefault(slot, ItemStack.EMPTY);
             var after = model.getItemBySlot(slot);

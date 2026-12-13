@@ -13,7 +13,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntitySpawnRequest;
-import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
@@ -159,10 +158,7 @@ final class Sweep {
 
         Path path(PathNavigationRegion region, BlockPos goal, Vec3 from) {
             if (agent == null) {
-                var type = switch (kind) {
-                    case ZOMBIE -> EntityTypes.ZOMBIE; case SKELETON -> EntityTypes.SKELETON; case CREEPER -> EntityTypes.CREEPER;
-                };
-                agent = type.create(level, new EntitySpawnRequest(EntitySpawnReason.COMMAND, true));
+                agent = dev.rushorrot.monster.MonsterForm.base(kind).type.create(level, new EntitySpawnRequest(EntitySpawnReason.COMMAND, true));
                 if (agent == null) return null;
                 var walker = new WalkNodeEvaluator();
                 // Players open wooden doors and swim; they can neither build nor break terrain.

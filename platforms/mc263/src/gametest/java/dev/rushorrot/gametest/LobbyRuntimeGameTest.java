@@ -679,7 +679,7 @@ public final class LobbyRuntimeGameTest {
                     int threat = Bounty.threat(round.rules(), quarry);
                     for (String advancement : List.of("minecraft:story/mine_diamond", "minecraft:story/enter_the_nether",
                             "minecraft:nether/find_fortress", "minecraft:nether/obtain_blaze_rod")) {
-                        if (Bounty.stars(round.rules(), threat) >= HuntPressure.CREEPER_MIN_STARS) break;
+                        if (Bounty.stars(round.rules(), threat) >= dev.rushorrot.core.round.MonsterRole.CREEPER.minQuarryStars()) break;
                         if (earned.contains(advancement)) continue;
                         current.threatMilestone(round.roundId(), quarryId, quarry.lifeSequence(), advancement);
                         threat += Bounty.MILESTONES.get(advancement);
