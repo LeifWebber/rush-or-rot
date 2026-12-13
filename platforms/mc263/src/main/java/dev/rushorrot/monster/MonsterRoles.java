@@ -1076,8 +1076,6 @@ public final class MonsterRoles {
         arrow.entityTags().add(SHOT_OWNER + player.getUUID()); arrow.entityTags().add(SHOT_BINDING + body.binding());
         arrow.entityTags().add(SHOT_FORM + body.form().id());
     }
-    /** Whether {@code entity} is an arrow a monster player's bow loosed ({@link #tagShot}). */
-    static boolean bowShot(Entity entity) { return entity instanceof AbstractArrow && taggedOwner(entity, SHOT_OWNER) != null; }
     /** The monster player whose bow loosed {@code entity}, or null when no monster's bow did ({@link #tagShot}). */
     static UUID shotOwner(Entity entity) { return entity instanceof AbstractArrow ? taggedOwner(entity, SHOT_OWNER) : null; }
     public static boolean ignite(ServerPlayer player) { return MonsterCreeper.use(player, InteractionHand.MAIN_HAND); }

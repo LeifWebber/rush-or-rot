@@ -39,10 +39,8 @@ import net.minecraft.world.entity.EquipmentSlot;
  * on a dedicated hardcore round.
  */
 public final class SkeletonArmsGameTest {
-    /** Full speed of a full draw: the steady upgrade's gain over a native arrow, scaled by the sortie's tier. */
-    private static double fullDrawSpeed(int tier) {
-        return BowProfile.BASE_VELOCITY + 1.6 * dev.rushorrot.core.round.HuntPressure.armsShare(tier);
-    }
+    /** Full speed of a full draw with steady at the top, at every tier: a lower tier never changes where an arrow lands. */
+    private static final double FULL_DRAW_SPEED = BowProfile.BASE_VELOCITY + 1.6;
     /**
      * The most a shot's {@code spread} moves its speed, as a share of it: the native shot adds a triangle of
      * 0.0172275 × spread to each axis of the unit aim before scaling it (Projectile.getMovementToShoot).
@@ -51,8 +49,8 @@ public final class SkeletonArmsGameTest {
         double each = 0.0172275 * spread;
         return Math.sqrt((1 + each) * (1 + each) + 2 * each * each) - 1 + 1e-6;
     }
-    /** The upgraded bow's spread moves its speed by a few percent; the tiers are 30% apart. */
-    private static final double SPEED_TOLERANCE = .08;
+    /** For a bow with assault at the top and no difficulty spread left: the assault upgrade's 4. */
+    private static final double SPEED_TOLERANCE = speedTolerance(4);
 
     /**
      * Steady and assault both at the top, bought through the shared ladder. Against five stars a full draw leaves at
@@ -63,7 +61,8 @@ public final class SkeletonArmsGameTest {
      * bow's overdraw, bought during a return to the camp
      * ({@link #heavyBowOverdraws}): a dedicated storage holds one formal round, so it goes on in the same round. With
      * every direction at the top, the held breath and the quiver work together ({@link #heldBreathBesideTheQuiver}). Last,
-     * resumed onto a one-star human the same bow brings 40% of each gain: about 2.24, and it rests after the shot.
+     * resumed onto a one-star human the same bow lands its arrows as before (§7): a good three seconds of overdraw leave as
+     * fast as against five stars and still break a shield, while the draw is slower and the bow rests after the shot.
      */
     @GameTest(maxTicks = 30000)
     public void boughtBowUpgradesShapeTheShotAndTheHeavyBowOverdraws(GameTestHelper test) {
@@ -78,7 +77,8 @@ public final class SkeletonArmsGameTest {
             int slot = player.getInventory().getSelectedSlot();
             var lore = SkeletonArmsFixtures.shownLore(test, f, slot);
             test.assertTrue(lore.contains("冲锋 5 级 · 沉稳 5 级 · 重弓 1 级"), "The owner's bow lists its levels: " + lore);
-            test.assertTrue(lore.contains("本次追 ★5，专武发挥 100%"), "The owner's bow states the full share against five stars: " + lore);
+            test.assertTrue(lore.contains("本次追 ★5：伤害提升 100% · 拉弓和间隔的提升 100%"),
+                    "The owner's bow states the full shares against five stars: " + lore);
             test.assertValueEqual(lore.subList(0, 3), List.of(QUIVER_LINE, GATHER_LINE, "备箭已就绪"),
                     "The owner's bow lists its skills first, then the quiver's readiness: " + lore);
             test.assertTrue(SkeletonArmsFixtures.glints(MonsterRoles.actualEquipment(player, EquipmentSlot.MAINHAND)),
@@ -87,7 +87,7 @@ public final class SkeletonArmsGameTest {
                     "The authoritative bow carries no glint");
         });
         SkeletonArmsFixtures.fullDrawShot(test, sequence, f, 25, shot -> {
-            test.assertTrue(Math.abs(shot.speed() - fullDrawSpeed(5)) <= fullDrawSpeed(5) * SPEED_TOLERANCE,
+            test.assertTrue(Math.abs(shot.speed() - FULL_DRAW_SPEED) <= FULL_DRAW_SPEED * SPEED_TOLERANCE,
                     "A five-star full draw leaves at about 3.2: " + shot.speed());
             test.assertFalse(shot.resting(), "Assault at the top leaves no rest after a shot");
         });
@@ -97,20 +97,27 @@ public final class SkeletonArmsGameTest {
         heavyBowOverdraws(test, sequence, f);
         heldBreathBesideTheQuiver(test, sequence, f);
         SkeletonArmsFixtures.returnAndResume(test, sequence, f, 1, 3);
-        // The heavy bow is at the top by now and a one-star draw is full after 12 ticks: held just past that, the arrow
-        // has next to no overdraw, so the speed is still the steady upgrade's share.
+        // A one-star draw is full after 12 ticks, not 4, and a good three seconds of overdraw past that are what they
+        // are against five stars: the steady upgrade's 3.2 plus the overdraw's 1.4 and a little, and a shield break.
         SkeletonArmsFixtures.fullDrawShot(test, sequence, f, ONE_STAR_HOLD, shot -> {
-            double expected = SkeletonArmsFixtures.profile(f).shot(ONE_STAR_HOLD).velocity();
-            test.assertTrue(Math.abs(expected - fullDrawSpeed(1)) < 0.05, "A one-star full draw is about 1.6 + 1.6 × 0.4: " + expected);
+            var bow = SkeletonArmsFixtures.profile(f);
+            test.assertValueEqual(bow.fullDrawTicks(), ONE_STAR_HOLD - ONE_STAR_OVERDRAW, "Against one star the draw keeps 40% of its gain");
+            test.assertValueEqual(bow.overdrawSeconds(), 9.0, "Heavy at the top overdraws nine seconds against one star too");
+            double expected = bow.shot(ONE_STAR_HOLD).velocity();
+            test.assertTrue(expected > FULL_DRAW_SPEED + 1.4 && expected < FULL_DRAW_SPEED + 1.5,
+                    "A good three seconds of overdraw add a little over 1.4 at any tier: " + expected);
             test.assertTrue(Math.abs(shot.speed() - expected) <= expected * SPEED_TOLERANCE,
-                    "A one-star full draw leaves at about " + expected + ": " + shot.speed());
+                    "A one-star overdrawn arrow leaves at about " + expected + ": " + shot.speed());
+            test.assertTrue(shot.arrow().entityTags().contains("ror.shot-shield-breaker"), "Against one star too it breaks shields");
             test.assertTrue(shot.resting(), "Against one star the assault upgrade leaves part of the rest");
         });
         sequence.thenSucceed();
     }
 
-    /** Ticks the one-star shot is held: one past the 12 its full draw takes with every direction at the top. */
-    private static final int ONE_STAR_HOLD = new BowArms(5, 5, 5).profile(20, 0, 2, 1).fullDrawTicks() + 1;
+    /** Overdraw of the one-star shot, in ticks: a few past the three seconds from which an arrow breaks a shield. */
+    private static final int ONE_STAR_OVERDRAW = 65;
+    /** Ticks the one-star shot is held: {@link #ONE_STAR_OVERDRAW} past the 12 its full draw takes with every direction at the top. */
+    private static final int ONE_STAR_HOLD = new BowArms(5, 5, 5).profile(20, 0, 2, 1).fullDrawTicks() + ONE_STAR_OVERDRAW;
     /** The full draw of every direction at the top against five stars, which the heavy bow's draws below count from. */
     private static final int FULL_DRAW = new BowArms(5, 5, 5).profile(20, 0, 2, 5).fullDrawTicks();
     /** M stands this far east of T, so an arrow aimed at T arrives within a tick or two and a few degrees of spread still hit. */
@@ -358,12 +365,12 @@ public final class SkeletonArmsGameTest {
      * after dusk so the arrows may hit.
      * <ol>
      *   <li>Held to the limit, facing away from T: while held, the owner's experience packets show the charge in
-     *   milliseconds, T receives the overdraw's particles and M none, and M hears a chime at Punch I, at Punch II and
-     *   at the limit; the arrow leaves at the 5.0 cap, trails crits and is fired from a Punch II copy while the held
+     *   milliseconds, T receives the overdraw's particles and M none, and M hears a chime at Punch I, at the shield
+     *   break, at Punch II and at the limit; the arrow leaves at the 5.0 cap, trails crits and is fired from a Punch II copy while the held
      *   bow stays unenchanted; after the release the owner is sent the real experience again.</li>
      *   <li>Half a second of overdraw: a crit trail, no Punch; a second and a half: Punch I.</li>
-     *   <li>Five seconds of overdraw into T's raised shield: blocked, T unhurt, the shield disabled; two seconds: blocked,
-     *   the shield still up.</li>
+     *   <li>Three and a half seconds of overdraw into T's raised shield: blocked, T unhurt, the shield disabled; two
+     *   seconds: blocked, the shield still up.</li>
      * </ol>
      * Every draw here stands upright, so the held breath never speeds it; {@link #heldBreathBesideTheQuiver} sneaks.
      */
@@ -413,7 +420,7 @@ public final class SkeletonArmsGameTest {
                     test.assertTrue(f.monster.player.experienceLevel < 1000, "The real experience is untouched: " + f.monster.player.experienceLevel);
                     test.assertTrue(overdrawParticles(f.target) > 0, "The other player sees the bow gather particles");
                     test.assertValueEqual(overdrawParticles(f.monster), 0L, "The owner is sent none of its own particles");
-                    test.assertValueEqual(chimes(f.monster), 2L, "Past four seconds the owner has heard Punch I and Punch II");
+                    test.assertValueEqual(chimes(f.monster), 3L, "Past four seconds the owner has heard Punch I, the shield break and Punch II");
                 })
                 .thenIdle(90);
         SkeletonArmsFixtures.release(test, sequence, f, true, shot -> {
@@ -423,7 +430,7 @@ public final class SkeletonArmsGameTest {
             test.assertValueEqual(punch(f, shot.arrow()), Math.max(2, nativePunch.get()), "Nine seconds of overdraw fire from a Punch II copy");
             test.assertValueEqual(f.monster.player.getMainHandItem().getEnchantments(), held.get(),
                     "The held bow itself keeps the enchantments it was born with, and gains none");
-            test.assertValueEqual(chimes(f.monster), 3L, "The limit chimes a third time");
+            test.assertValueEqual(chimes(f.monster), 4L, "The limit chimes a fourth time");
         });
         sequence.thenIdle(2).thenExecute(() -> {
             var player = f.monster.player;
@@ -441,8 +448,8 @@ public final class SkeletonArmsGameTest {
         SkeletonArmsFixtures.fullDrawShot(test, sequence, f, FULL_DRAW + 30, shot ->
                 test.assertValueEqual(punch(f, shot.arrow()), Math.max(1, nativePunch.get()), "A second and a half of overdraw fire from a Punch I copy"));
 
-        // 3. Into T's raised shield: five seconds of overdraw disable it, two do not.
-        shieldShot(test, sequence, f, FULL_DRAW + 100, true);
+        // 3. Into T's raised shield: three and a half seconds of overdraw disable it, two do not.
+        shieldShot(test, sequence, f, FULL_DRAW + 70, true);
         sequence.thenExecute(() -> {
             var shield = f.target.player.getOffhandItem();
             f.target.player.getCooldowns().removeCooldown(f.target.player.getCooldowns().getCooldownGroup(shield));
@@ -514,7 +521,7 @@ public final class SkeletonArmsGameTest {
             var human = f.target.player;
             test.assertTrue(human.getHealth() >= health[0], "The shield blocks the arrow: T keeps " + human.getHealth() + " of " + health[0]);
             test.assertValueEqual(human.getCooldowns().isOnCooldown(human.getOffhandItem()), breaks,
-                    breaks ? "Five seconds of overdraw disable the shield as an axe would" : "Two seconds of overdraw leave the shield up");
+                    breaks ? "Three seconds of overdraw and more disable the shield as an axe would" : "Two seconds of overdraw leave the shield up");
             if (!breaks) test.assertTrue(human.isBlocking(), "The shield is still raised");
             human.stopUsingItem();
         });

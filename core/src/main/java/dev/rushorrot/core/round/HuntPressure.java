@@ -75,13 +75,19 @@ public final class HuntPressure {
 
     public static ArmorRoll armor(int tier) { return ARMOR[tier(tier) - 1]; }
 
-    private static final double[] ARMS_SHARE = {0.40, 0.55, 0.70, 0.85, 1.00};
+    private static final double[] ARMS_PACE_SHARE = {0.40, 0.55, 0.70, 0.85, 1.00};
+    private static final double[] ARMS_DAMAGE_SHARE = {0.50, 0.60, 0.70, 0.80, 1.00};
 
     /**
-     * How much of each bow upgrade's gain over level 1 a sortie of {@code tier} brings (docs/plan/骷髅专武.md 第 7 节):
-     * the skeleton's bow upgrades only come into their own against five stars.
+     * How much of each bow upgrade's gain in pace over level 1 a sortie of {@code tier} brings: the shorter draw and
+     * the shorter rest after a shot (docs/plan/骷髅专武.md 第 7 节). The skeleton's bow upgrades only come into their own
+     * against five stars, but a lower tier never changes where an arrow lands: arrow speed, spread, the longest charge
+     * and the held breath are the same at every tier.
      */
-    public static double armsShare(int tier) { return ARMS_SHARE[tier(tier) - 1]; }
+    public static double armsPaceShare(int tier) { return ARMS_PACE_SHARE[tier(tier) - 1]; }
+
+    /** How much of each bow upgrade's gain in damage over level 1 a sortie of {@code tier} brings; see {@link #armsPaceShare}. */
+    public static double armsDamageShare(int tier) { return ARMS_DAMAGE_SHARE[tier(tier) - 1]; }
 
     /** A paused sortie never climbs: resuming onto a weaker human drops to its stars, onto a stronger one stays. */
     public static int resumedTier(int pausedTier, int quarryStars) { return Math.min(tier(pausedTier), tier(quarryStars)); }

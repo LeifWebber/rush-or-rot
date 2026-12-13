@@ -22,26 +22,28 @@ import java.util.Set;
  * @param addedSpread inaccuracy the assault upgrade adds; a quiver shot leaves it out ({@link #quiverShot})
  * @param damageMultiplier what the steady upgrade multiplies the native arrow damage by; overdraw multiplies it further
  * @param overdrawSeconds how many seconds past a full draw the bow may go on charging; 0 without the heavy upgrade
- * @param sneakChargeRate charge per tick while sneaking: above 1 only with {@link BowSkill#BREATH}
+ * @param overdrawDamageShare how much of the overdraw's gain in damage this sortie brings, above 0 and at most 1
+ *                            ({@link HuntPressure#armsDamageShare}); everything else the overdraw does is the same on
+ *                            every sortie. Always 1 on a bow that cannot overdraw
  * @param skills the bow skills this sortie has
  */
 public record BowProfile(int fullDrawTicks, int restTicks, double velocity, double difficultySpread, double addedSpread,
-                         double damageMultiplier, double overdrawSeconds, double sneakChargeRate, Set<BowSkill> skills) {
+                         double damageMultiplier, double overdrawSeconds, double overdrawDamageShare, Set<BowSkill> skills) {
     /** A native skeleton's arrow speed (AbstractSkeleton.performRangedAttack). */
     public static final double BASE_VELOCITY = 1.6;
     /** No arrow flies faster, overdraw included. */
     public static final double MAX_VELOCITY = 5.0;
-    /**
-     * No arrow does more damage than this, after the difficulty's scaling and before armour: a single arrow never kills
-     * a human at full health. Applied by the platform where the arrow's damage is known.
-     */
-    public static final double MAX_ARROW_DAMAGE = 19;
     /** Arrows of one quiver window, the one that opens it included. */
     public static final int QUIVER_ARROWS = 5;
     /** How long a quiver window lasts at most. */
     public static final int QUIVER_TICKS = 100;
-    /** Overdraw from which an arrow knocks back like Punch I, and from which like Punch II and disables a shield. */
-    public static final double PUNCH_ONE_SECONDS = 1, PUNCH_TWO_SECONDS = 4, SHIELD_BREAK_SECONDS = 4;
+    /**
+     * Overdraw from which an arrow knocks back like Punch I, from which it disables a shield, and from which it knocks
+     * back like Punch II. The heavy upgrade's third level reaches the shield break, its fourth Punch II.
+     */
+    public static final double PUNCH_ONE_SECONDS = 1, SHIELD_BREAK_SECONDS = 3, PUNCH_TWO_SECONDS = 4;
+    /** Charge per tick while sneaking with {@link BowSkill#BREATH}. */
+    public static final double BREATH_CHARGE_RATE = 2;
     /** How long a shield an overdrawn arrow breaks stays disabled, as an axe's blow disables it (Items.AXE's weapon). */
     public static final float SHIELD_DISABLE_SECONDS = 5;
     /** Charge counts in ticks; overdraw in seconds. */
@@ -53,7 +55,7 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
     private static final double[] OVERDRAW_SECONDS = {0, 1, 3, 6, 9};
     private static final double[] OVERDRAW_VELOCITY = {0, 0.6, 1.4, 2.4, 3.4};
     private static final double[] OVERDRAW_SPREAD_KEPT = {1, 0.75, 0.50, 0.25, 0};
-    private static final double[] OVERDRAW_DAMAGE = {1.0, 1.3, 1.7, 2.2, 2.8};
+    private static final double[] OVERDRAW_DAMAGE = {1.0, 1.3, 1.7, 2.2, 3.0};
 
     public BowProfile {
         if (fullDrawTicks < 0) throw new IllegalArgumentException("fullDrawTicks must not be negative: " + fullDrawTicks);
@@ -67,9 +69,11 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
             throw new IllegalArgumentException("damageMultiplier must be positive: " + damageMultiplier);
         if (!Double.isFinite(overdrawSeconds) || overdrawSeconds < 0 || overdrawSeconds > OVERDRAW_SECONDS[OVERDRAW_SECONDS.length - 1])
             throw new IllegalArgumentException("overdrawSeconds out of range: " + overdrawSeconds);
+        if (!Double.isFinite(overdrawDamageShare) || overdrawDamageShare <= 0 || overdrawDamageShare > 1)
+            throw new IllegalArgumentException("overdrawDamageShare must be above 0 and at most 1: " + overdrawDamageShare);
+        // A bow that cannot overdraw has no overdraw damage to share: the same bow at every tier.
+        if (overdrawSeconds == 0) overdrawDamageShare = 1;
         skills = Set.copyOf(Objects.requireNonNull(skills));
-        if (!Double.isFinite(sneakChargeRate) || sneakChargeRate < 1 || sneakChargeRate != 1 && !skills.contains(BowSkill.BREATH))
-            throw new IllegalArgumentException("Only the held breath charges faster while sneaking: " + sneakChargeRate);
     }
 
     /**
@@ -117,7 +121,7 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
     public boolean has(BowSkill skill) { return skills.contains(skill); }
 
     /** Charge per tick while the bow is drawn; only the held breath, while sneaking, draws faster. */
-    public double chargeRate(boolean sneaking) { return sneaking ? sneakChargeRate : 1; }
+    public double chargeRate(boolean sneaking) { return sneaking && has(BowSkill.BREATH) ? BREATH_CHARGE_RATE : 1; }
 
     /** The most charge the bow holds: a full draw, plus the overdraw it allows. */
     public double maxCharge() { return fullDrawTicks + overdrawSeconds * TICKS_PER_SECOND; }
@@ -140,7 +144,8 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
 
     /**
      * The charge shown as milliseconds on the experience bar's level: 1000 at a full draw and another 1000 per second of
-     * overdraw, so Punch and the shield break read as 2000 and 5000. Below a full draw it counts up to 1000.
+     * overdraw, so Punch I, the shield break and Punch II read as 2000, 4000 and 5000. Below a full draw it counts up to
+     * 1000.
      */
     public int chargeMillis(double charge) {
         if (!fullyDrawn(charge)) return fullDrawTicks == 0 ? 0 : (int) Math.round(1000 * Math.max(0, charge) / fullDrawTicks);
@@ -158,7 +163,7 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
      * @param power the release's power, from 0 to 1, as the native model's arrow is made with
      * @param velocity arrow speed, as passed to the native projectile shot
      * @param spread inaccuracy, as passed to the native projectile shot
-     * @param damageMultiplier what the native arrow damage is multiplied by, before {@link #MAX_ARROW_DAMAGE} caps it
+     * @param damageMultiplier what the native arrow damage is multiplied by
      * @param baseDamageScale what the native arrow's base damage is multiplied by, so that its hit does about what a
      *                        native skeleton's arrow of the same power would, times {@code damageMultiplier} (§4.3). A
      *                        native hit is {@code ceil(speed × baseDamage)} (AbstractArrow.onHitEntity), so a faster
@@ -177,7 +182,8 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
         double power = power(charge);
         // The speed of this draw at full power; a weaker draw scales speed and native damage alike, so power cancels out.
         double fullSpeed = Math.min(MAX_VELOCITY, velocity + interpolate(OVERDRAW_VELOCITY, c));
-        double damage = damageMultiplier * interpolate(OVERDRAW_DAMAGE, c);
+        // A lower tier keeps the overdraw's speed, spread and thresholds, and brings only a share of its damage.
+        double damage = damageMultiplier * (1 + (interpolate(OVERDRAW_DAMAGE, c) - 1) * overdrawDamageShare);
         int punch = c >= PUNCH_TWO_SECONDS - EPSILON ? 2 : c >= PUNCH_ONE_SECONDS - EPSILON ? 1 : 0;
         return new Shot(power, fullSpeed * power, difficultySpread * interpolate(OVERDRAW_SPREAD_KEPT, c) + addedSpread,
                 damage, damage * BASE_VELOCITY / fullSpeed, c > 0, punch, c >= SHIELD_BREAK_SECONDS - EPSILON);

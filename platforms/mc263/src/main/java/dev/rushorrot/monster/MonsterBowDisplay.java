@@ -101,20 +101,26 @@ public final class MonsterBowDisplay {
 
     /**
      * The description lines about the bow's upgrades (docs/plan/骷髅专武.md §8): where to buy them while it has none,
-     * if this round's witch sells them at all; otherwise each direction's level, the share of their gain this sortie's
-     * tier brings, and the numbers {@code profile} actually shoots with. The longest charge reads as the experience bar
-     * counts it, the full draw included ({@link BowProfile#chargeMillis}).
+     * if this round's witch sells them at all; otherwise each direction's level, the shares of their gains in damage and
+     * in pace this sortie's tier brings, and the numbers {@code profile} actually shoots with. The longest charge reads
+     * as the experience bar counts it, the full draw included ({@link BowProfile#chargeMillis}), beside the damage of an
+     * arrow charged that long.
      */
     static List<String> armsLines(BowArms arms, BowProfile profile, int tier, boolean armsForSale) {
         if (!arms.upgraded()) return armsForSale ? List.of(UPGRADE_HINT) : List.of();
         var lines = new ArrayList<String>();
         lines.add("冲锋 **" + arms.assault() + "** 级 · 沉稳 **" + arms.steady() + "** 级 · 重弓 **" + arms.heavy() + "** 级");
-        lines.add("本次追 **★" + HuntPressure.tier(tier) + "**，专武发挥 **" + Math.round(HuntPressure.armsShare(tier) * 100) + "%**");
+        lines.add("本次追 **★" + HuntPressure.tier(tier) + "**：伤害提升 **" + percent(HuntPressure.armsDamageShare(tier))
+                + "** · 拉弓和间隔的提升 **" + percent(HuntPressure.armsPaceShare(tier)) + "**");
         lines.add("拉满 **" + number(profile.fullDrawTicks() / 20.0) + "** 秒 · 射后间隔 **" + number(profile.restTicks() / 20.0)
-                + "** 秒 · 箭速 **" + number(profile.velocity()) + "** · 散布 **" + number(profile.spread()) + "**");
-        if (arms.heavy() > 1) lines.add("最长蓄力 **" + number(profile.chargeMillis(profile.maxCharge()) / 1000.0) + "** 秒");
+                + "** 秒 · 箭速 **" + number(profile.velocity()) + "** · 散布 **" + number(profile.spread())
+                + "** · 伤害 **×" + number(profile.damageMultiplier()) + "**");
+        if (arms.heavy() > 1) lines.add("最长蓄力 **" + number(profile.chargeMillis(profile.maxCharge()) / 1000.0)
+                + "** 秒 · 蓄满伤害 **×" + number(profile.shot(profile.maxCharge()).damageMultiplier()) + "**");
         return List.copyOf(lines);
     }
+
+    private static String percent(double share) { return Math.round(share * 100) + "%"; }
 
     static ItemStack dress(ItemStack bow, Look look) {
         var stack = bow.copy();
@@ -171,8 +177,10 @@ public final class MonsterBowDisplay {
     enum OverdrawCue {
         /** The arrow knocks back like Punch I. */
         PUNCH_ONE(0.84F),
-        /** Like Punch II, and it disables a shield. */
-        PUNCH_TWO(1.12F),
+        /** It disables the shield that blocks it. */
+        SHIELD_BREAK(1.0F),
+        /** It knocks back like Punch II. */
+        PUNCH_TWO(1.19F),
         /** The bow holds no more. */
         FULL(1.5F);
 

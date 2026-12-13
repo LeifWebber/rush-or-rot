@@ -23,8 +23,8 @@ class MonsterBowDisplayTest {
         var arms = new BowArms(1, 5, 1);
         assertEquals(List.of(
                 "冲锋 **1** 级 · 沉稳 **5** 级 · 重弓 **1** 级",
-                "本次追 **★5**，专武发挥 **100%**",
-                "拉满 **0.8** 秒 · 射后间隔 **0.8** 秒 · 箭速 **3.2** · 散布 **0**"),
+                "本次追 **★5**：伤害提升 **100%** · 拉弓和间隔的提升 **100%**",
+                "拉满 **0.8** 秒 · 射后间隔 **0.8** 秒 · 箭速 **3.2** · 散布 **0** · 伤害 **×1.33**"),
                 MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 3, 5), 5, true));
     }
 
@@ -33,13 +33,15 @@ class MonsterBowDisplayTest {
         var arms = new BowArms(5, 1, 3);
         assertEquals(List.of(
                 "冲锋 **5** 级 · 沉稳 **1** 级 · 重弓 **3** 级",
-                "本次追 **★3**，专武发挥 **70%**",
-                "拉满 **0.5** 秒 · 射后间隔 **0.3** 秒 · 箭速 **1.6** · 散布 **4.8**",
-                "最长蓄力 **3.1** 秒"),
+                "本次追 **★3**：伤害提升 **70%** · 拉弓和间隔的提升 **70%**",
+                "拉满 **0.5** 秒 · 射后间隔 **0.3** 秒 · 箭速 **1.6** · 散布 **6** · 伤害 **×1**",
+                "最长蓄力 **4** 秒 · 蓄满伤害 **×1.49**"),
                 MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 3, 3), 3, false), "The full draw counts as its first second");
         var top = new BowArms(1, 1, 5);
-        assertEquals("最长蓄力 **10** 秒", MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 5), 5, true).getLast());
-        assertEquals("最长蓄力 **4.6** 秒", MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 1), 1, true).getLast());
+        assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×3**", MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 5), 5, true).getLast());
+        var oneStar = MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 1), 1, true);
+        assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×2**", oneStar.getLast(), "A lower tier charges as long and hits less hard");
+        assertEquals("本次追 **★1**：伤害提升 **50%** · 拉弓和间隔的提升 **40%**", oneStar.get(1));
     }
 
     @Test
@@ -69,9 +71,8 @@ class MonsterBowDisplayTest {
     void theHeldBreathTellsHowMuchFasterItCharges() {
         var arms = new BowArms(1, 1, 5);
         assertEquals(List.of("屏息：潜行时蓄力速度 ×2"), MonsterBowDisplay.skillLines(arms.profile(20, 20, 3, 5), true));
-        var partial = arms.profile(20, 20, 3, 1);
-        assertEquals("屏息：潜行时蓄力速度 ×" + dev.rushorrot.notice.ItemText.number(partial.chargeRate(true)),
-                MonsterBowDisplay.skillLines(partial, true).getFirst(), "The rate is the one this sortie's tier brings");
+        assertEquals(List.of("屏息：潜行时蓄力速度 ×2"), MonsterBowDisplay.skillLines(arms.profile(20, 20, 3, 1), true),
+                "The rate is the same at every tier");
     }
 
     @Test
