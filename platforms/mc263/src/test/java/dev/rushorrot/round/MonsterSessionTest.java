@@ -83,8 +83,7 @@ class MonsterSessionTest {
 
     @Test void aDisconnectRacingTheLandingCancelsButOneQueuedBehindTheLandingEndsTheSortie() throws Exception {
         UUID human = UUID.randomUUID();
-        var quarry = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, HumanThreat.NONE);
+        var quarry = Participant.of(human, "Human", d -> { d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; });
         try (var session = open(seed(quarry))) {
             session.onOnline(human, "Human", true);
             pump(() -> !session.mutationPending());
@@ -120,7 +119,9 @@ class MonsterSessionTest {
     @Test void bufferedDamagePaysCoinsThatBuyGoodsForTheNextSortie() throws Exception {
         UUID human = UUID.randomUUID();
         // In the round from its start (no 初入荒野 shelter), so the monster can hunt it.
-        Path path = seed(new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false));
+        Path path = seed(Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        }));
         try (var session = open(path)) {
             session.onOnline(human, "Human", true);
             pump(() -> !session.mutationPending());
@@ -178,7 +179,7 @@ class MonsterSessionTest {
 
     /** A human the monster can hunt: active, outside any shelter, brought online by {@link #online}. */
     private Participant quarry() {
-        return new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false);
+        return Participant.of(quarry, "Quarry", d -> { d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; });
     }
 
     private void online(RoundSession session, UUID human) throws Exception {
@@ -196,8 +197,10 @@ class MonsterSessionTest {
     /** A camp monster holding a revival may only revive or transfer it, never hunt. */
     private Path seed(boolean entitled, Participant... others) throws Exception {
         var path = temporary.toRealPath().resolve("monster.sqlite");
-        var participant = new Participant(player, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                123, 0, 3, entitled, MonsterRole.ZOMBIE, 0, 4);
+        var participant = Participant.of(player, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 123; d.joinedAtChallengeNanos = 0; d.lifeSequence = 3;
+            d.revivalCharges = entitled ? 1 : 0; d.monsterDeploymentSequence = 4;
+        });
         var players = new java.util.LinkedHashMap<UUID, Participant>();
         players.put(player, participant);
         for (var other : others) players.put(other.id(), other);

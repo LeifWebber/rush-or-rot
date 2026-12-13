@@ -196,7 +196,7 @@ public final class RoundEngine {
             throw new IllegalStateException("UUID already participating; reconnect cannot restore a dead human");
         }
         Participant player = (existing == null
-                ? new Participant(playerId, name, ParticipantRole.LOBBY, true, false, 0, -1, 0, false)
+                ? Participant.joining(playerId, name)
                 : existing.withSession(name, true)).withSkinSeen(skin);
         players.put(playerId, player.start(before.challengeNanos()).awaitingAdmission());
         return proposal(eventId, "JOIN", before, RoundPhase.RUNNING, 0, players, before.result(), false);
@@ -214,7 +214,7 @@ public final class RoundEngine {
         var players = new LinkedHashMap<>(before.participants());
         var player = players.get(playerId);
         if (player != null && player.role() != ParticipantRole.LOBBY) throw new IllegalStateException("Dead or participating UUID cannot assemble");
-        if (player == null) player = new Participant(playerId, name, ParticipantRole.LOBBY, true, false, 0, -1, 0, false);
+        if (player == null) player = Participant.joining(playerId, name);
         players.put(playerId, (ready ? player.withSession(name, true) : player).withReady(ready).withSkinSeen(skin));
         var phase = before.phase(); long remaining = before.remainingPhaseNanos();
         if (readyOnline(players) == 0) { phase = RoundPhase.WAITING; remaining = 0; }
@@ -298,14 +298,9 @@ public final class RoundEngine {
                 damageBatch = cause.batchId();
             }
             if (player.role().isActiveHuman()) {
-                players.put(player.id(), new Participant(player.id(), player.name(), ParticipantRole.MONSTER_LOBBY,
-                        player.online(), false, player.humanNanos(), player.joinedAtChallengeNanos(),
-                        player.lifeSequence(), player.revivalCharges(), MonsterRole.DEFAULT,
-                        deployCooldownNanos(before.rules()),
-                        player.monsterDeploymentSequence(),
+                players.put(player.id(), player.fallToMonster(deployCooldownNanos(before.rules()),
                         becameMonster(before.rules(), player.wallet(), Bounty.standing(before.rules(),
-                                before.participants(), player.id()).stars())).withWitch(player.witch())
-                        .withRecordOf(player));
+                                before.participants(), player.id()).stars())));
             } else {
                 // A defeat no longer benches the monster: only the humans it locks get their respite (applied below).
                 players.put(player.id(), endSortie(before.rules(), player, 0));

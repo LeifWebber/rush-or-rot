@@ -41,34 +41,45 @@ class ParticipantCopyTest {
 
     /** A monster out on a sortie that is still landing: every field but {@code ready} differs from its default. */
     private static Participant deployed() {
-        return new Participant(ID, "Alpha", ParticipantRole.MONSTER_DEPLOYED, false, false,
-                9_000, 500, 3, 4, MonsterRole.SKELETON, 7_000, 5,
-                WALLET, 2_000, true, THREAT, LOCKS, WITCH,
-                Sortie.onto(QUARRY), true, TROPHIES, SKIN, KILLS, STRONGHOLD);
+        return Participant.of(ID, "Alpha", d -> {
+            d.role = ParticipantRole.MONSTER_DEPLOYED; d.humanNanos = 9_000; d.joinedAtChallengeNanos = 500;
+            d.lifeSequence = 3; d.revivalCharges = 4; d.monsterRole = MonsterRole.SKELETON;
+            d.monsterCooldownNanos = 7_000; d.monsterDeploymentSequence = 5; d.wallet = WALLET;
+            d.lifeHumanNanos = 2_000; d.entering = true; d.threat = THREAT; d.huntLocks = LOCKS; d.witch = WITCH;
+            d.sortie = Sortie.onto(QUARRY); d.shelterWaived = true; d.trophies = TROPHIES; d.skin = SKIN;
+            d.monsterKills = KILLS; d.stronghold = STRONGHOLD;
+        });
     }
 
     /** A ready lobby player, online, with leftovers from an earlier monster identity. */
     private static Participant lobby(int lifeSequence) {
-        return new Participant(ID, "Bravo", ParticipantRole.LOBBY, true, true,
-                8_000, 400, lifeSequence, 5, MonsterRole.CREEPER, 6_000, 4,
-                WALLET, 1_500, false, THREAT, LOCKS, WITCH,
-                Sortie.NONE, true, TROPHIES);
+        return Participant.of(ID, "Bravo", d -> {
+            d.online = true; d.ready = true; d.humanNanos = 8_000; d.joinedAtChallengeNanos = 400;
+            d.lifeSequence = lifeSequence; d.revivalCharges = 5; d.monsterRole = MonsterRole.CREEPER;
+            d.monsterCooldownNanos = 6_000; d.monsterDeploymentSequence = 4; d.wallet = WALLET;
+            d.lifeHumanNanos = 1_500; d.threat = THREAT; d.huntLocks = LOCKS; d.witch = WITCH; d.shelterWaived = true;
+            d.trophies = TROPHIES;
+        });
     }
 
     /** A human mid-life, online, whose shelter was never waived. */
     private static Participant human() {
-        return new Participant(ID, "Charlie", ParticipantRole.HUMAN_ACTIVE, true, false,
-                7_000, 600, 2, 3, MonsterRole.ZOMBIE, 5_000, 6,
-                WALLET, 1_000, false,
-                THREAT, LOCKS, WITCH, Sortie.NONE, false, TROPHIES);
+        return Participant.of(ID, "Charlie", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 7_000;
+            d.joinedAtChallengeNanos = 600; d.lifeSequence = 2; d.revivalCharges = 3; d.monsterCooldownNanos = 5_000;
+            d.monsterDeploymentSequence = 6; d.wallet = WALLET; d.lifeHumanNanos = 1_000; d.threat = THREAT;
+            d.huntLocks = LOCKS; d.witch = WITCH; d.trophies = TROPHIES;
+        });
     }
 
     /** A camp monster with revival supplies on order, online and fully admitted. */
     private static Participant camp() {
-        return new Participant(ID, "Delta", ParticipantRole.MONSTER_LOBBY, true, false,
-                6_000, 300, 2, 2, MonsterRole.ZOMBIE, 4_000, 3,
-                WALLET, 500, false, THREAT, LOCKS, WITCH,
-                Sortie.NONE, true, TROPHIES);
+        return Participant.of(ID, "Delta", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 6_000;
+            d.joinedAtChallengeNanos = 300; d.lifeSequence = 2; d.revivalCharges = 2; d.monsterCooldownNanos = 4_000;
+            d.monsterDeploymentSequence = 3; d.wallet = WALLET; d.lifeHumanNanos = 500; d.threat = THREAT;
+            d.huntLocks = LOCKS; d.witch = WITCH; d.shelterWaived = true; d.trophies = TROPHIES;
+        });
     }
 
     private static List<Participant> everyKind() { return List.of(deployed(), lobby(2), human(), camp()); }
@@ -189,12 +200,11 @@ class ParticipantCopyTest {
     }
 
     @Test void aDeployedMonsterCannotBeBuiltWithoutAQuarry() {
-        var failure = assertThrows(IllegalArgumentException.class, () -> new Participant(ID, "Alpha",
-                ParticipantRole.MONSTER_DEPLOYED, true, false, 0, 0, 1, 0, MonsterRole.ZOMBIE, 0, 1,
-                MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE));
+        var failure = assertThrows(IllegalArgumentException.class, () -> Participant.of(ID, "Alpha", d -> {
+            d.role = ParticipantRole.MONSTER_DEPLOYED; d.online = true; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1; d.monsterDeploymentSequence = 1;
+        }));
         assertTrue(failure.getMessage().contains("quarry"), failure.getMessage());
-        assertThrows(IllegalArgumentException.class, () -> new Participant(ID, "Alpha", ParticipantRole.MONSTER_DEPLOYED,
-                true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1), "The short constructors are out on no one");
     }
 
     @Test void reviveStartsANewLifeThatForgetsTheMonsterAndTheShelterWaiver() {

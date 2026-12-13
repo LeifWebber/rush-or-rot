@@ -16,10 +16,15 @@ class MonsterSnapshotPersistenceTest {
 
     @Test void sqliteReopenKeepsMonsterSelectionRemainingCooldownEligibilityAndOutingLabels() throws Exception {
         UUID round = UUID.randomUUID(), id = UUID.randomUUID(), quarry = UUID.randomUUID();
-        var selected = new Participant(id, "Saved", ParticipantRole.MONSTER_LOBBY, true, false,
-                123, 0, 2, false, MonsterRole.SKELETON, 19_000_000_000L, 7);
+        var selected = Participant.of(id, "Saved", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 123; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 2; d.monsterRole = MonsterRole.SKELETON; d.monsterCooldownNanos = 19_000_000_000L;
+            d.monsterDeploymentSequence = 7;
+        });
         // The human the monster hunts once its wait is over.
-        var human = new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false);
+        var human = Participant.of(quarry, "Quarry", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, Map.of(id, selected, quarry, human), true, false, null);
         var path = temporary.toRealPath().resolve("monster.sqlite");

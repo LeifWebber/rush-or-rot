@@ -93,11 +93,11 @@ class JoinOrderTest {
 
     private static Map<UUID, Participant> players(Map<UUID, ParticipantRole> roles) {
         var players = new LinkedHashMap<UUID, Participant>();
-        roles.forEach((id, role) -> players.put(id, TestHunts.inRole(role, r -> new Participant(id,
-                "P" + id.getLeastSignificantBits(), r, true, false,
-                0, role == ParticipantRole.LOBBY ? -1 : 0, role == ParticipantRole.LOBBY ? 0 : 1, 0,
-                MonsterRole.ZOMBIE, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0,
-                MonsterWallet.EMPTY, 0, false))));
+        roles.forEach((id, role) -> players.put(id, TestHunts.inRole(role, r -> Participant.of(id, "P" + id.getLeastSignificantBits(), d -> {
+            d.role = r; d.online = true; d.joinedAtChallengeNanos = role == ParticipantRole.LOBBY ? -1 : 0;
+            d.lifeSequence = role == ParticipantRole.LOBBY ? 0 : 1;
+            d.monsterDeploymentSequence = role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0;
+        }))));
         return players;
     }
 

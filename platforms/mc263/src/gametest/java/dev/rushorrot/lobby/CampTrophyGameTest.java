@@ -352,8 +352,10 @@ public final class CampTrophyGameTest {
         return heads;
     }
     private static Participant participant(TestClient c, ParticipantRole role, MonsterWallet wallet, List<Trophy> heads) {
-        return new Participant(c.id(), c.name(), role, true, false, 0, 0, 1, 0, MonsterRole.ZOMBIE, 0, 0,
-                wallet, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE, false, new Trophies(heads, 0, List.of()));
+        return Participant.of(c.id(), c.name(), d -> {
+            d.role = role; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; d.wallet = wallet;
+            d.trophies = new Trophies(heads, 0, List.of());
+        });
     }
     private static CompoundTag unreadable() {
         var data = CampKit.trophyData(UUID.randomUUID());

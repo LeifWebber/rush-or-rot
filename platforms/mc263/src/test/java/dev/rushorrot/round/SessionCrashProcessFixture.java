@@ -148,10 +148,15 @@ public final class SessionCrashProcessFixture {
     }
 
     private static void seed(Path database) throws Exception {
-        var hunter = new Participant(HUNTER, "Hunter", ParticipantRole.MONSTER_LOBBY, false, false,
-                100, 0, 1, false, MonsterRole.ZOMBIE, 0, 0);
-        var victim = new Participant(VICTIM, "Victim", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false);
-        var winner = new Participant(WINNER, "Winner", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false);
+        var hunter = Participant.of(HUNTER, "Hunter", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
+        var victim = Participant.of(VICTIM, "Victim", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
+        var winner = Participant.of(WINNER, "Winner", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
         var rules = RulesConfig.defaults();
         var initial = new RoundSnapshot(ROUND, 3, 12345, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 100, 0, Map.of(HUNTER, hunter, VICTIM, victim, WINNER, winner), true, false, null);

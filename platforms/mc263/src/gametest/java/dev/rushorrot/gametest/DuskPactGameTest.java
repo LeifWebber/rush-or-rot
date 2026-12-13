@@ -292,8 +292,10 @@ public final class DuskPactGameTest {
         }
         RoundSnapshot snapshot() {
             var participants = new LinkedHashMap<UUID, Participant>();
-            roles.forEach((id, role) -> participants.put(id, TestParticipants.inRole(role, r -> new Participant(id, "Pact", r, true, false, 0, 0, 1, false,
-                    MonsterRole.ZOMBIE, 0, role.isMonster() ? 1 : 0))));
+            roles.forEach((id, role) -> participants.put(id, TestParticipants.inRole(role, r -> Participant.of(id, "Pact", d -> {
+                d.role = r; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                d.monsterDeploymentSequence = role.isMonster() ? 1 : 0;
+            }))));
             return new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(), phase, PauseReason.NONE, 0, 0, participants, false, false, null);
         }
         net.minecraft.core.Holder<net.minecraft.world.clock.WorldClock> clockKey() { return level.registryAccess().lookupOrThrow(Registries.WORLD_CLOCK).getOrThrow(WorldClocks.OVERWORLD); }

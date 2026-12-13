@@ -79,8 +79,9 @@ class ParticipantIdentityStoreTest {
     @Test void firstIndexOfAnAdmittedMonsterIncludesItsDeathAndLaterCheckpointsDoNotCountAgain() throws Exception {
         Path database = directory.toRealPath().resolve("imported.sqlite");
         UUID round = UUID.randomUUID();
-        Participant monster = new Participant(PLAYER, "Alice", ParticipantRole.MONSTER_LOBBY, false, false,
-                123, 0, 1, false);
+        Participant monster = Participant.of(PLAYER, "Alice", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 123; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
         RoundSnapshot snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.NO_ONLINE_HUMANS, 123, 0, Map.of(PLAYER, monster), false, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {

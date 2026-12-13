@@ -178,8 +178,9 @@ public final class TotemBlessingGameTest {
         boolean body = true;
 
         void put(ServerPlayer player, ParticipantRole role, int charges) {
-            players.put(player.getUUID(), new Participant(player.getUUID(), player.getScoreboardName(), role, true, false, 0, 0, 1,
-                    charges, MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false));
+            players.put(player.getUUID(), Participant.of(player.getUUID(), player.getScoreboardName(), d -> {
+                d.role = role; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; d.revivalCharges = charges;
+            }));
         }
 
         Participant participant(ServerPlayer player) { return players.get(player.getUUID()); }

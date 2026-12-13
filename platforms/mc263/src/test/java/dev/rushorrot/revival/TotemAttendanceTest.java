@@ -19,8 +19,10 @@ class TotemAttendanceTest {
     private static final int RADIUS = TotemExpiry.DEFAULT_RADIUS;
 
     private static Participant participant(UUID id, ParticipantRole role, boolean online, int life) {
-        return TestParticipants.inRole(role, r -> new Participant(id, "P", r, online, false, 0, 0, life, 0, MonsterRole.ZOMBIE, 0,
-                role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, MonsterWallet.EMPTY, 0, false));
+        return TestParticipants.inRole(role, r -> Participant.of(id, "P", d -> {
+            d.role = r; d.online = online; d.joinedAtChallengeNanos = 0; d.lifeSequence = life;
+            d.monsterDeploymentSequence = role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0;
+        }));
     }
 
     private static RoundSnapshot round(RulesConfig rules, Participant... players) {

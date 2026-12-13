@@ -103,8 +103,10 @@ class FullCheckpointSessionTest {
 
     private static RoundSnapshot running(UUID player, boolean clean) {
         return new RoundSnapshot(UUID.randomUUID(), 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
-                PauseReason.NONE, 500, 0, Map.of(player, new Participant(player, "Recovered", ParticipantRole.HUMAN_ACTIVE,
-                        true, false, 300, 0, 1, false)), clean, false, null);
+                PauseReason.NONE, 500, 0, Map.of(player, Participant.of(player, "Recovered", d -> {
+                    d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 300; d.joinedAtChallengeNanos = 0;
+                    d.lifeSequence = 1;
+                })), clean, false, null);
     }
     private static void write(SqliteRoundStore store, RoundSnapshot round) throws Exception {
         assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round.roundId(), -1, 0,

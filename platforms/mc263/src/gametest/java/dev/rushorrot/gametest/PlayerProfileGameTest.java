@@ -994,7 +994,9 @@ public final class PlayerProfileGameTest {
 
     private static RoundSnapshot life(RoundSnapshot original, ParticipantRole role, int life, boolean online) {
         var source = original.participants().values().iterator().next();
-        var participant = new Participant(source.id(), source.name(), role, online, false, 0, 0, life, false);
+        var participant = Participant.of(source.id(), source.name(), d -> {
+            d.role = role; d.online = online; d.joinedAtChallengeNanos = 0; d.lifeSequence = life;
+        });
         return new RoundSnapshot(original.roundId(), original.sequence(), original.seed(), original.version(), original.rules(),
                 original.phase(), online ? PauseReason.NONE : PauseReason.NO_ONLINE_HUMANS, 0, 0,
                 Map.of(participant.id(), participant), false, false, null);
@@ -1075,8 +1077,9 @@ public final class PlayerProfileGameTest {
     }
 
     private static RoundSnapshot round(UUID roundId, long sequence, ServerPlayer player) {
-        var participant = new Participant(player.getUUID(), player.getScoreboardName(), ParticipantRole.HUMAN_ACTIVE,
-                true, false, 0, 0, 1, false);
+        var participant = Participant.of(player.getUUID(), player.getScoreboardName(), d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
         return new RoundSnapshot(roundId, sequence, 17, 1, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.NONE, 0, 0, Map.of(player.getUUID(), participant), false, false, null);
     }

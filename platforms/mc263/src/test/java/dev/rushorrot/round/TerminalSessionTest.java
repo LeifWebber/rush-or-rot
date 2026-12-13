@@ -232,7 +232,9 @@ final class TerminalSessionTest {
     private RoundSnapshot seed(Path database, RoundPhase phase, RoundResult result, long remaining) throws Exception {
         var snapshot = new RoundSnapshot(UUID.randomUUID(), 1, 42, 0, RULES, phase, PauseReason.SERVER_STOPPED,
                 result == null ? 0 : 123_000_000, remaining,
-                Map.of(player, new Participant(player, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)),
+                Map.of(player, Participant.of(player, "Human", d -> {
+                    d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                })),
                 true, false, result);
         try (var store = new SqliteRoundStore(database, "test")) {
             store.commit(new SnapshotWrite(snapshot.roundId(), -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL"));

@@ -154,9 +154,10 @@ public final class RevivalSpilloverGameTest {
 
     private static RoundSnapshot round(TestClient client, UUID id, ParticipantRole role, int life, WitchRecord witch, Trophies trophies) {
         var players = new LinkedHashMap<UUID, Participant>();
-        players.put(client.id(), new Participant(client.id(), client.name(), role, true, false, 0, 0, life, 0, MonsterRole.ZOMBIE,
-                0, 0, MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), witch,
-                Sortie.NONE, false, trophies));
+        players.put(client.id(), Participant.of(client.id(), client.name(), d -> {
+            d.role = role; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = life; d.witch = witch;
+            d.trophies = trophies;
+        }));
         return new RoundSnapshot(id, 1, 12345, 1, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE, 0, 0, players, false, false, null);
     }
 

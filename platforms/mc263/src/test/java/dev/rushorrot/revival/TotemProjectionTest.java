@@ -16,9 +16,10 @@ class TotemProjectionTest {
     private static final UUID ROUND = UUID.randomUUID(), PLAYER = UUID.randomUUID();
 
     private static Participant participant(ParticipantRole role, boolean online, int life, int charges, int sortie, boolean entering) {
-        return TestParticipants.inRole(role, r -> new Participant(PLAYER, "Holder", r, online, false, 0,
-                role == ParticipantRole.MONSTER_LOBBY ? -1 : 0, life, charges, MonsterRole.ZOMBIE, 0, sortie,
-                MonsterWallet.EMPTY, 0, entering));
+        return TestParticipants.inRole(role, r -> Participant.of(PLAYER, "Holder", d -> {
+            d.role = r; d.online = online; d.joinedAtChallengeNanos = role == ParticipantRole.MONSTER_LOBBY ? -1 : 0;
+            d.lifeSequence = life; d.revivalCharges = charges; d.monsterDeploymentSequence = sortie; d.entering = entering;
+        }));
     }
 
     private static Participant human(int charges) { return participant(ParticipantRole.HUMAN_ACTIVE, true, 2, charges, 1, false); }

@@ -17,10 +17,16 @@ class CombatDepartureTest {
 
     RoundSnapshot snapshot(RoundPhase phase, ParticipantRole role) {
         var players = new LinkedHashMap<UUID, Participant>();
-        players.put(human, TestHunts.inRole(role, r -> new Participant(human, "Alice", r, true, false, 0, 0, 1, false)));
-        players.put(attacker, new Participant(attacker, "Bob", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, false));
-        players.put(monster, TestHunts.deployed(new Participant(monster, "Carol", ParticipantRole.MONSTER_LOBBY, true, false,
-                0, 0, 1, false, MonsterRole.SKELETON, 0, 1)));
+        players.put(human, TestHunts.inRole(role, r -> Participant.of(human, "Alice", d -> {
+            d.role = r; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        })));
+        players.put(attacker, Participant.of(attacker, "Bob", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        }));
+        players.put(monster, TestHunts.deployed(Participant.of(monster, "Carol", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            d.monsterRole = MonsterRole.SKELETON; d.monsterDeploymentSequence = 1;
+        })));
         return new RoundSnapshot(round, 1, 99, 0, RulesConfig.defaults(), phase,
                 phase == RoundPhase.RUNNING || phase == RoundPhase.RESCUE ? PauseReason.NONE : PauseReason.NOT_RUNNING,
                 0, 0, players, true, false, null);

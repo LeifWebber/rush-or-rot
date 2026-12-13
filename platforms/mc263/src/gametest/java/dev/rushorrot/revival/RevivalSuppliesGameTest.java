@@ -26,9 +26,10 @@ public final class RevivalSuppliesGameTest {
             // What the previous life kept: a torch in the off hand and a full backpack.
             player.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.TORCH, 3));
             for (int slot = 0; slot < 36; slot++) player.getInventory().setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
-            var life = new Participant(player.getUUID(), "Revived", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 2, 0,
-                    MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, HumanThreat.NONE,
-                    Map.of(), WitchRecord.NONE.supplied(2, Map.of(ShopOffer.SHIELD, 1, ShopOffer.BREAD, 1, ShopOffer.COAL, 3, ShopOffer.ARROWS, 2, ShopOffer.FLINT_AND_STEEL, 1)));
+            var life = Participant.of(player.getUUID(), "Revived", d -> {
+                d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 2;
+                d.witch = WitchRecord.NONE.supplied(2, Map.of(ShopOffer.SHIELD, 1, ShopOffer.BREAD, 1, ShopOffer.COAL, 3, ShopOffer.ARROWS, 2, ShopOffer.FLINT_AND_STEEL, 1));
+            });
             var leftovers = new ArrayList<ItemStack>();
             RevivalSupplies.fill(player, life, leftovers);
             test.assertTrue(player.getOffhandItem().is(Items.TORCH) && player.getOffhandItem().getCount() == 3,

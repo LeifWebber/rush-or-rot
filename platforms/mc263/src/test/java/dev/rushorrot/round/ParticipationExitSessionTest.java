@@ -25,8 +25,13 @@ class ParticipationExitSessionTest {
         var path = directory.resolve("rounds.sqlite");
         var rules = RulesConfig.defaults();
         var round = new RoundSnapshot(UUID.randomUUID(), 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
-                0, 0, Map.of(a, new Participant(a, "Alice", ParticipantRole.HUMAN_ACTIVE, false, false, 12, 0, 1, false),
-                    b, new Participant(b, "Bob", ParticipantRole.HUMAN_ACTIVE, false, false, 34, 0, 1, false)), true, false, null);
+                0, 0, Map.of(a, Participant.of(a, "Alice", d -> {
+                    d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 12; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                }),
+                    b, Participant.of(b, "Bob", d -> {
+                        d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 34; d.joinedAtChallengeNanos = 0;
+                        d.lifeSequence = 1;
+                    })), true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {
             store.commit(new SnapshotWrite(round.roundId(), -1, 0, RoundSnapshotCodec.encode(round), UUID.randomUUID(), "INITIAL"));
         }
@@ -128,11 +133,17 @@ class ParticipationExitSessionTest {
         var round = UUID.randomUUID(); var path = directory.toRealPath().resolve("monsters.sqlite");
         UUID excluded = UUID.randomUUID(), control = UUID.randomUUID();
         var players = new java.util.LinkedHashMap<UUID, Participant>();
-        players.put(a, new Participant(a, "Alice", ParticipantRole.HUMAN_ACTIVE, false, false, 12, 0, 1, false));
-        players.put(excluded, new Participant(excluded, "Fallen", ParticipantRole.MONSTER_LOBBY, false, false, 50, 0, 1, 2,
-                MonsterRole.ZOMBIE, 0, 1));
-        players.put(control, new Participant(control, "Control", ParticipantRole.MONSTER_LOBBY, false, false, 50, 0, 1, 2,
-                MonsterRole.ZOMBIE, 0, 1));
+        players.put(a, Participant.of(a, "Alice", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 12; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        }));
+        players.put(excluded, Participant.of(excluded, "Fallen", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 50; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            d.revivalCharges = 2; d.monsterDeploymentSequence = 1;
+        }));
+        players.put(control, Participant.of(control, "Control", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 50; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            d.revivalCharges = 2; d.monsterDeploymentSequence = 1;
+        }));
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 0, 0, players, true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {

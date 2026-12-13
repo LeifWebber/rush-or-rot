@@ -10,9 +10,13 @@ import org.junit.jupiter.api.Test;
 
 class PersonalHuntRequestTest {
     final UUID round = UUID.randomUUID(), hunter = UUID.randomUUID(), target = UUID.randomUUID(), second = UUID.randomUUID();
-    Participant monster(UUID id) { return new Participant(id, "Hunter", ParticipantRole.MONSTER_LOBBY, true, false,
-            0, 0, 3, false, MonsterRole.ZOMBIE, 0, 7); }
-    Participant human() { return new Participant(target, "Target", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 4, false); }
+    Participant monster(UUID id) { return Participant.of(id, "Hunter", d -> {
+        d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 3;
+        d.monsterDeploymentSequence = 7;
+    }); }
+    Participant human() { return Participant.of(target, "Target", d -> {
+        d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 4;
+    }); }
     PersonalHuntRequest request(UUID owner) { return new PersonalHuntRequest(round, owner, 3, 7, MonsterRole.ZOMBIE, target, 4); }
     RoundSnapshot snapshot(Participant human) {
         var players = new LinkedHashMap<UUID, Participant>(); players.put(hunter, monster(hunter)); players.put(second, monster(second)); players.put(target, human);
@@ -41,7 +45,9 @@ class PersonalHuntRequestTest {
         assertEquals(8, e.committed().participants().get(second).monsterDeploymentSequence());
     }
     @Test void replacementLifeOfSameUuidCannotInheritOldRequest() {
-        var newer = new Participant(target, "Renamed", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 5, false);
+        var newer = Participant.of(target, "Renamed", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 5;
+        });
         assertFalse(request(hunter).targetMatches(snapshot(newer)));
         assertThrows(IllegalStateException.class, () -> engine(newer).proposePersonalHunt(UUID.randomUUID(), request(hunter), 7));
     }
@@ -51,16 +57,20 @@ class PersonalHuntRequestTest {
         }
     }
     @Test void aLateEntrantsFirstLifeCannotBeChosenUntilItsShelterEnds() {
-        var late = new Participant(target, "Target", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 1, 4, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0);
-        var first = new Participant(target, "Target", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 1, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0);
+        var late = Participant.of(target, "Target", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 1; d.lifeSequence = 4;
+        });
+        var first = Participant.of(target, "Target", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 1; d.lifeSequence = 1;
+        });
         var request = new PersonalHuntRequest(round, hunter, 3, 7, MonsterRole.ZOMBIE, target, 1);
         assertTrue(request(hunter).targetMatches(snapshot(late)), "A later life of a late entrant has no shelter");
         assertFalse(request.targetMatches(snapshot(first)));
         assertThrows(IllegalStateException.class, () -> engine(first).proposePersonalHunt(UUID.randomUUID(), request, 7));
-        var exposed = new Participant(target, "Target", ParticipantRole.HUMAN_ACTIVE, true, false, 300_000_000_000L, 1, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 300_000_000_000L);
+        var exposed = Participant.of(target, "Target", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 300_000_000_000L;
+            d.joinedAtChallengeNanos = 1; d.lifeSequence = 1; d.lifeHumanNanos = 300_000_000_000L;
+        });
         assertTrue(request.targetMatches(snapshot(exposed)));
     }
     @Test void roundHunterLifeSortieAndRoleAreFrozen() {

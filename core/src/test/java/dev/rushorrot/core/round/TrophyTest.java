@@ -43,12 +43,17 @@ class TrophyTest {
     }
 
     private static Participant human(UUID id) {
-        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
+        return Participant.of(id, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
     }
 
     private static Participant camp(UUID id, int charges) {
-        return new Participant(id, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                70, 20, 1, charges, MonsterRole.ZOMBIE, 0, 3);
+        return Participant.of(id, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+            d.lifeSequence = 1; d.revivalCharges = charges; d.monsterDeploymentSequence = 3;
+        });
     }
 
     private static Participant holding(Participant owner, Trophy... held) {

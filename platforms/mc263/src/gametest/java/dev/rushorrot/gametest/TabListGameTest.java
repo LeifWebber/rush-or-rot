@@ -103,8 +103,9 @@ public final class TabListGameTest {
             PauseReason pause, long remaining, RoundResult result) {
         var players = new LinkedHashMap<UUID, Participant>();
         for (var player : new ServerPlayer[]{first, second}) {
-            players.put(player.getUUID(), new Participant(player.getUUID(), player.getScoreboardName(),
-                    ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, false));
+            players.put(player.getUUID(), Participant.of(player.getUUID(), player.getScoreboardName(), d -> {
+                d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            }));
         }
         return new RoundSnapshot(id, 42, 12345, 1, RulesConfig.defaults(), phase, pause,
                 3_723_999_000_000L, remaining, players, false, false, result);

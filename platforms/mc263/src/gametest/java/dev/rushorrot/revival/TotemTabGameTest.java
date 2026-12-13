@@ -235,8 +235,9 @@ public final class TotemTabGameTest {
     private static void clear(List<Client> clients) { clients.forEach(c -> c.packets.clear()); }
 
     private static Participant participant(UUID id, String name, ParticipantRole role, int charges) {
-        return new Participant(id, name, role, true, false, 0, 0, 1, charges,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false);
+        return Participant.of(id, name, d -> {
+            d.role = role; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; d.revivalCharges = charges;
+        });
     }
 
     private static Client client(MinecraftServer server, List<Client> clients, String tag) {

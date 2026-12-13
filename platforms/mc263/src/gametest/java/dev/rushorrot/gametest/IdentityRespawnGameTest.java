@@ -167,8 +167,9 @@ public final class IdentityRespawnGameTest {
         }
 
         RoundSnapshot round(ParticipantRole role, int life) {
-            var participant = new Participant(player.getUUID(), player.getScoreboardName(), role, false, false,
-                    123_000_000_000L, 10_000_000_000L, life, false);
+            var participant = Participant.of(player.getUUID(), player.getScoreboardName(), d -> {
+                d.role = role; d.humanNanos = 123_000_000_000L; d.joinedAtChallengeNanos = 10_000_000_000L; d.lifeSequence = life;
+            });
             return new RoundSnapshot(roundId, 1, 12345, 1, RulesConfig.defaults(), RoundPhase.RUNNING,
                     PauseReason.NO_ONLINE_HUMANS, 123_000_000_000L, 0, Map.of(player.getUUID(), participant), false, false, null);
         }
