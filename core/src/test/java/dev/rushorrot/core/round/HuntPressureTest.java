@@ -48,6 +48,21 @@ class HuntPressureTest {
     @Test void aResumedSortieNeverClimbs() {
         assertEquals(1, HuntPressure.resumedTier(5, 1));
         assertEquals(3, HuntPressure.resumedTier(3, 5));
+        assertEquals(1, HuntPressure.resumedTier(2, 0), "A starless quarry is hunted at one star");
+    }
+
+    @Test void onlyAHumansStarsAreClampedNeverASortiesTier() {
+        // A starless human counts as one star; a sortie always has a quarry, so a tier outside 1–5 is a caller's bug.
+        assertEquals(1, HuntPressure.concurrentHunters(0));
+        assertEquals(HuntPressure.lockMillis(1), HuntPressure.lockMillis(0));
+        for (int tier : new int[] {0, 6}) {
+            assertThrows(IllegalArgumentException.class, () -> HuntPressure.starterAdultEggs(tier));
+            assertThrows(IllegalArgumentException.class, () -> HuntPressure.quiverCooldownMillis(tier));
+            assertThrows(IllegalArgumentException.class, () -> HuntPressure.armor(tier));
+            assertThrows(IllegalArgumentException.class, () -> HuntPressure.armsShare(tier));
+            assertThrows(IllegalArgumentException.class, () -> HuntPressure.resumedTier(tier, 3));
+            assertThrows(IllegalArgumentException.class, () -> MonsterSkill.SKELETON_QUIVER.cooldownMillis(tier));
+        }
     }
 
     @Test void aSortieTakesItsQuarrysStarsAndAPausedOneDropsToAWeakerQuarry() {

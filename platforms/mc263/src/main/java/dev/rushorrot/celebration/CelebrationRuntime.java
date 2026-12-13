@@ -435,8 +435,8 @@ public final class CelebrationRuntime {
         var service = SERVICES.get(player.level().getServer());
         var round = service == null ? null : service.session.snapshot().orElse(null);
         if (round == null) return;
-        var participant = round.participants().get(player.getUUID());
-        int tier = participant == null ? 0 : participant.sortie().tier();
+        // The same tier the bow shows its cooldown by (MonsterBow), so the two never disagree.
+        int tier = dev.rushorrot.monster.MonsterRoundRuntime.sortieTier(player);
         service.skillReadyAt.computeIfAbsent(player.getUUID(), ignored -> new EnumMap<>(MonsterSkill.class))
                 .put(skill, System.currentTimeMillis() + skill.cooldownMillis(tier));
     }

@@ -19,6 +19,8 @@ public final class MonsterRoundRuntime {
     private record Binding(RoundSession session, PlayerProfiles profiles,
                            Supplier<RoundWorldBundle> worlds, Set<UUID> casting) {}
     private static final Map<MinecraftServer, Binding> BINDINGS = new IdentityHashMap<>();
+    /** What a body outside a formal sortie is issued: it hunts no one, so the weakest human's tier. */
+    private static final int LOWEST_TIER = 1;
     private MonsterRoundRuntime() {}
 
     public static void configure(MinecraftServer server, RoundSession session, PlayerProfiles profiles,
@@ -41,19 +43,15 @@ public final class MonsterRoundRuntime {
     }
     /**
      * The tier this deployment's kit and skills are issued for (docs/plan/悬赏分档与追猎强度.md §5): the stars of the
-     * human it was sent onto, lowered when it resumed a pause onto a weaker one. A monster that is not out reads 1.
+     * human it was sent onto, lowered when it resumed a pause onto a weaker one, as the round stores it. Skill cooldowns
+     * read it exactly as the engine's reservation does. A body that is not out on a formal sortie (in the camp, or in
+     * standalone development tooling) hunts no one and is issued the lowest tier.
      */
-    public static int sortieTier(ServerPlayer player) { return dev.rushorrot.core.round.HuntPressure.tier(committedTier(player)); }
-
-    /**
-     * The committed tier as the round stores it: 0 when not out on a sortie.
-     * Skill cooldowns read this one, exactly as the engine's reservation does.
-     */
-    public static int committedTier(ServerPlayer player) {
+    public static int sortieTier(ServerPlayer player) {
         var b = BINDINGS.get(player.level().getServer());
         var r = b == null ? null : b.session.snapshot().orElse(null);
         var p = r == null ? null : r.participants().get(player.getUUID());
-        return p == null || p.role() != ParticipantRole.MONSTER_DEPLOYED ? 0 : p.sortie().tier();
+        return p == null || p.role() != ParticipantRole.MONSTER_DEPLOYED ? LOWEST_TIER : p.sortie().tier();
     }
     /** The parked body this deployment resumes, or empty when the sortie starts afresh. */
     public static String parkedBody(ServerPlayer player) {

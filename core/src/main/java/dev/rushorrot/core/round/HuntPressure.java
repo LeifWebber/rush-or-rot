@@ -53,8 +53,17 @@ public final class HuntPressure {
 
     private HuntPressure() {}
 
-    /** Bounty stars, or a sortie tier, clamped to the table. */
+    /** The tier a human of {@code stars} bounty stars (0–5) is pressed at: a starless human counts as one star. */
     public static int tier(int stars) { return Math.max(1, Math.min(Bounty.MAX_STARS, stars)); }
+
+    /**
+     * {@code tier} once checked to be a sortie's. A deployed monster always has a quarry and so a tier of 1–5
+     * ({@link Participant}); anything else here is a caller that lost track of whether the monster is out.
+     */
+    private static int sortieTier(int tier) {
+        if (tier < 1 || tier > Bounty.MAX_STARS) throw new IllegalArgumentException("Sortie tier out of range: " + tier);
+        return tier;
+    }
 
     /** How many monsters may hunt the human at once, those still searching for a landing included. */
     public static int concurrentHunters(int stars) { return tier(stars); }
@@ -65,15 +74,15 @@ public final class HuntPressure {
     public static long lockNanos(int stars) { return lockMillis(stars) * 1_000_000L; }
 
     /** Adult zombie eggs a zombie sortie brings of its own; bought eggs come on top. */
-    public static int starterAdultEggs(int tier) { return STARTER_ADULT_EGGS[tier(tier) - 1]; }
+    public static int starterAdultEggs(int tier) { return STARTER_ADULT_EGGS[sortieTier(tier) - 1]; }
 
     /**
      * A skeleton's rest after its quiver window ends (docs/plan/骷髅专武.md §5.1); {@link MonsterSkill#SKELETON_QUIVER}
      * reserves it together with the window.
      */
-    public static long quiverCooldownMillis(int tier) { return QUIVER_COOLDOWN_MILLIS[tier(tier) - 1]; }
+    public static long quiverCooldownMillis(int tier) { return QUIVER_COOLDOWN_MILLIS[sortieTier(tier) - 1]; }
 
-    public static ArmorRoll armor(int tier) { return ARMOR[tier(tier) - 1]; }
+    public static ArmorRoll armor(int tier) { return ARMOR[sortieTier(tier) - 1]; }
 
     private static final double[] ARMS_SHARE = {0.40, 0.55, 0.70, 0.85, 1.00};
 
@@ -81,8 +90,10 @@ public final class HuntPressure {
      * How much of each bow upgrade's gain over level 1 a sortie of {@code tier} brings (docs/plan/骷髅专武.md 第 7 节):
      * the skeleton's bow upgrades only come into their own against five stars.
      */
-    public static double armsShare(int tier) { return ARMS_SHARE[tier(tier) - 1]; }
+    public static double armsShare(int tier) { return ARMS_SHARE[sortieTier(tier) - 1]; }
 
     /** A paused sortie never climbs: resuming onto a weaker human drops to its stars, onto a stronger one stays. */
-    public static int resumedTier(int pausedTier, int quarryStars) { return Math.min(tier(pausedTier), tier(quarryStars)); }
+    public static int resumedTier(int pausedTier, int quarryStars) {
+        return Math.min(sortieTier(pausedTier), tier(quarryStars));
+    }
 }
