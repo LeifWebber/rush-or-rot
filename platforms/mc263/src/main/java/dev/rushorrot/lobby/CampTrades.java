@@ -299,6 +299,9 @@ public final class CampTrades {
             // A buyer who left the round or the camp is closed out by stillValid.
             if (buyer == null) return;
             if (!shelf.serves(buyer.participant())) { server.closeContainer(); return; }
+            // The backpack is not projected while the screen is open. With nothing laid out to pay with, it may catch up
+            // now, so a balance that changed under the screen (an administrator's grant) can pay for what it just opened.
+            if (slots.get(0).getItem().isEmpty() && slots.get(1).getItem().isEmpty()) CampKit.refresh(server);
             shelf.rebuild(buyer.round(), buyer.participant());
             send();
             // The active trade was the old shelf's: find it again in the new one, struck out or not.

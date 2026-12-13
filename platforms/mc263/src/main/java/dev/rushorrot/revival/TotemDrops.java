@@ -324,7 +324,7 @@ public final class TotemDrops {
     }
 
     /**
-     * The registered totems a commit returned to the witch's stock, in registry order: on a
+     * The registered totems a commit returned to the wandering trader's stock, in registry order: on a
      * {@link RoundEngine#TOTEM_RETURN} tick, those registered before and not after (nothing else changes the registry
      * on that tick); empty for any other commit. The hook for anything else that must forget a returned totem.
      */
