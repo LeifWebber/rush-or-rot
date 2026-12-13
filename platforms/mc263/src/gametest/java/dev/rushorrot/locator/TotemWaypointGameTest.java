@@ -369,7 +369,7 @@ public final class TotemWaypointGameTest {
         void put(TestClient client, ParticipantRole role, int life) {
             players.put(client.id(), TestParticipants.inRole(role, r -> new Participant(client.id(), client.name(), r, true, false, 0, 0, life, 0,
                     MonsterRole.ZOMBIE, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0,
-                    Map.of(), MonsterWallet.EMPTY, 0, false)));
+                    MonsterWallet.EMPTY, 0, false)));
             if (!order.contains(client.id())) order.add(client.id());
         }
 

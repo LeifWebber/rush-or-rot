@@ -25,12 +25,12 @@ public final class TestHunts {
     public static final UUID ABSENT_QUARRY = new UUID(0x0A85E47L, 0x0A85E47L);
 
     /**
-     * {@code monster} already out on {@code quarry} at tier 1, landed, every other field kept: a snapshot edit for
+     * {@code monster} already out on {@code quarry}, landed, every other field kept: a snapshot edit for
      * fixtures that build a round directly ({@link Participant#deployedOn}). It runs none of the deployment rules; a
      * test about leaving the camp goes through {@link #deploy}.
      */
     public static Participant deployed(Participant monster, UUID quarry) {
-        return monster.deployedOn(new Sortie(Optional.of(quarry), 1));
+        return monster.deployedOn(new Sortie(Optional.of(quarry), false, Optional.empty()));
     }
 
     /** {@link #deployed(Participant, UUID)} onto {@link #ABSENT_QUARRY}, for a fixture that only needs a monster out. */
@@ -52,7 +52,7 @@ public final class TestHunts {
     /** The platform's confirmation that a committed hunt's body reached its drop point. */
     public static RoundTransition landed(RoundEngine engine, UUID roundId, UUID monster) {
         var p = engine.committed().participants().get(monster);
-        return engine.proposeMonsterLanded(UUID.randomUUID(), roundId, monster, p.lifeSequence(), p.monsterDeploymentSequence());
+        return engine.proposeMonsterLanded(UUID.randomUUID(), roundId, monster, p.lifeSequence(), p.monsterDeploymentSequence(), 0);
     }
 
     /**

@@ -176,6 +176,6 @@ class MonsterRoundTest {
         assertEquals(chosen.monsterRole(), chosen.withReady(false).monsterRole());
         assertEquals(chosen.monsterRole(), chosen.withSession("Other", false).monsterRole());
         assertTrue(chosen.monsterLobby(30).revivalEntitled());
-        assertTrue(chosen.deployMonster(Sortie.onto(UUID.randomUUID(), 1)).revivalEntitled());
+        assertTrue(chosen.deployMonster(Sortie.onto(UUID.randomUUID())).revivalEntitled());
     }
 }

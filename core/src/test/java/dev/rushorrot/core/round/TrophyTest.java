@@ -48,7 +48,7 @@ class TrophyTest {
 
     private static Participant camp(UUID id, int charges) {
         return new Participant(id, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                70, 20, 1, charges, MonsterRole.ZOMBIE, 0, 3, Map.of());
+                70, 20, 1, charges, MonsterRole.ZOMBIE, 0, 3);
     }
 
     private static Participant holding(Participant owner, Trophy... held) {

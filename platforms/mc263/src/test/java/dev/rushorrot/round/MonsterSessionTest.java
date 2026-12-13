@@ -84,7 +84,7 @@ class MonsterSessionTest {
     @Test void aDisconnectRacingTheLandingCancelsButOneQueuedBehindTheLandingEndsTheSortie() throws Exception {
         UUID human = UUID.randomUUID();
         var quarry = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE);
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, HumanThreat.NONE);
         try (var session = open(seed(quarry))) {
             session.onOnline(human, "Human", true);
             pump(() -> !session.mutationPending());
@@ -157,14 +157,14 @@ class MonsterSessionTest {
             session.requestMonsterCoinDrop(round, player, 3, 4, 64, thrown::set);
             assertNull(thrown.get(), "Floor coins must wait for durable debit");
             assertEquals(70, session.snapshot().orElseThrow().participants().get(player).wallet().coins());
-            var overlap = new AtomicReference<RoundSession.Reply>();
-            session.requestMonsterCoinPickup(round, player, 3, 4, 1, overlap::set);
-            assertFalse(overlap.get().success(), "Coin transfers share the mutation barrier");
-            pump(() -> thrown.get() != null);
-            assertTrue(thrown.get().success(), thrown.get().message());
+            // A transfer asked while the debit is in flight waits for it and applies to the balance it leaves.
             var overdraw = new AtomicReference<RoundSession.Reply>();
             session.requestMonsterCoinDrop(round, player, 3, 4, 7, overdraw::set);
-            assertFalse(overdraw.get().success());
+            assertNull(overdraw.get(), "Coin transfers queue behind the write in flight");
+            pump(() -> thrown.get() != null && overdraw.get() != null);
+            assertTrue(thrown.get().success(), thrown.get().message());
+            assertFalse(overdraw.get().success(), "Seven coins exceed the six the first drop left");
+            assertFalse(session.mutationPending());
             assertEquals(6, session.snapshot().orElseThrow().participants().get(player).wallet().coins());
         }
         try (var session = open(path)) {

@@ -110,11 +110,11 @@ class HuntBarsTest {
 
     Participant human(int life, boolean online) {
         return new Participant(a, "Alex", ParticipantRole.HUMAN_ACTIVE, online, false, 0, 0, life, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of());
+                MonsterRole.ZOMBIE, 0, 0);
     }
     Participant as(Participant p, ParticipantRole role) {
         return new Participant(p.id(), p.name(), role, p.online(), false, 0, 0, p.lifeSequence(), 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of());
+                MonsterRole.ZOMBIE, 0, 0);
     }
 
     @Test void targetStateFollowsTheSelectedLife() {

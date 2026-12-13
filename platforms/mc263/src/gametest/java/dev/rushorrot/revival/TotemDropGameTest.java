@@ -405,7 +405,7 @@ public final class TotemDropGameTest {
             // Connected but not admitted yet: entering still hears it.
             var entering = f.client("E");
             s.players.put(entering.id(), new Participant(entering.id(), entering.name(), ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                    MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, true));
+                    MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, true));
             s.put(second.id(), second.name(), ParticipantRole.HUMAN_ACTIVE, 2, 0, 0, true);
             int humanBars = human.bars.size(), campBars = camp.bars.size();
             var single = prepare(second.player, s.snapshot(), s.melee(killer.id())).orElseThrow();
@@ -712,7 +712,7 @@ public final class TotemDropGameTest {
 
         void put(UUID id, String name, ParticipantRole role, int life, int charges, int sortie, boolean online) {
             players.put(id, TestParticipants.inRole(role, r -> new Participant(id, name, r, online, false, 0, 0, life, charges,
-                    MonsterRole.ZOMBIE, 0, sortie, Map.of(), MonsterWallet.EMPTY, 0, false)));
+                    MonsterRole.ZOMBIE, 0, sortie, MonsterWallet.EMPTY, 0, false)));
         }
 
         /** Registers {@code token} where its entity lies, as the session's commit would; the patrol moves it from there. */

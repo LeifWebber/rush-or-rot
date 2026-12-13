@@ -648,7 +648,7 @@ public final class MonsterRoleGameTest {
                     .filter(a->a.getOwner()==player).toList();
                 test.assertValueEqual(arrows.size(),1,"A sneaking release with a world bow is one ordinary arrow");
                 test.assertTrue(ItemStack.matches(arrows.getFirst().getWeaponItem(),expectedBow),"Native arrow carries real enchanted weapon");
-                test.assertTrue(MonsterRoles.status(player).contains("quiverLeft=0"),"No quiver opens");
+                test.assertTrue(MonsterRoles.status(player).contains("reserveArrowsFired=0"),"No reserve arrow is loosed");
                 player.getInventory().setSelectedSlot(0);
                 test.assertTrue(MonsterBow.sortieBow(player,player.getMainHandItem()),"The skeleton's own bow is still its sortie bow");
                 MonsterRoles.dropRoleEquipment(player,true);

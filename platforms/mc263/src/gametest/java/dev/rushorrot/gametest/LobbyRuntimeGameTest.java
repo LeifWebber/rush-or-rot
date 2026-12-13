@@ -153,9 +153,10 @@ public final class LobbyRuntimeGameTest {
                     f.assertDeployment(1);
                     CampGearFixtures.assertSortieWearsChoice(f, f.monster);
                     CampGearFixtures.assertSortieLeavesStored(f, f.monster);
-                    f.test.assertValueEqual(f.monster.player.getInventory().getItem(2).getCount(),
-                            dev.rushorrot.core.round.HuntPressure.starterAdultEggs(f.monster.participant().sortie().tier()) + 1,
-                            "The bought adult egg joins the eggs the tier brings");
+                    f.landedStarterEggs = dev.rushorrot.core.round.HuntPressure.starterAdultEggs(
+                            dev.rushorrot.monster.MonsterRoundRuntime.quarryStars(f.monster.player));
+                    f.test.assertValueEqual(f.monster.player.getInventory().getItem(2).getCount(), f.landedStarterEggs + 1,
+                            "The bought adult egg joins the eggs the quarry's stars bring");
                     f.assertFixedControlsStayOnDropPacket();
                     f.equipWorldSword();
                     // No baby egg comes with a sortie any more (docs/plan/悬赏分档与追猎强度.md §5.2); only a bought one would sit in
@@ -231,7 +232,7 @@ public final class LobbyRuntimeGameTest {
                             "Successful voluntary return preserves the same native player body instead of accepting an incidental defeat");
                     f.test.assertValueEqual(f.worldSwords(), 1, "The picked-up world sword returns exactly once on leaving the body");
                     f.test.assertValueEqual(f.summons(), 0, "Returning to the lobby dismisses the entire owned lineage");
-                    f.assertSkillCooldowns();
+                    f.assertNoArrowReserve();
                     f.test.assertValueEqual(f.monster.participant().monsterCooldownNanos(), 0L, "A deliberate return pauses the sortie without a deploy wait");
                     f.test.assertTrue(f.monster.participant().wallet().hasParkedBody(), "The paused sortie parks its body in the round record");
                     f.test.assertTrue(f.monster.player.getHealth() < f.monster.player.getMaxHealth(), "The camp body keeps the wounds it returned with");
@@ -266,10 +267,13 @@ public final class LobbyRuntimeGameTest {
                         }
                     }
                     f.test.assertValueEqual(tridents, 0, "No drowned, no trident");
-                    // The tier's own eggs plus the one bought, less the one hatched before the return.
-                    f.test.assertValueEqual(adultEggs,
-                            dev.rushorrot.core.round.HuntPressure.starterAdultEggs(f.monster.participant().sortie().tier()),
-                            "The remaining adult eggs come back");
+                    // The resumed sortie's own eggs are issued afresh by the quarry's stars now (docs/plan/悬赏分档与追猎强度.md
+                    // §5.1); of the parked ones only the bought egg stays, the one hatched before the return counted as an
+                    // own egg (bought eggs are spent last). The parked own eggs never stack with the new ones.
+                    int parked = f.landedStarterEggs; // Its own eggs and the bought one, less the one hatched.
+                    f.test.assertValueEqual(adultEggs, Math.min(parked, 1) + dev.rushorrot.core.round.HuntPressure.starterAdultEggs(
+                                    dev.rushorrot.monster.MonsterRoundRuntime.quarryStars(f.monster.player)),
+                            "The bought egg comes back beside the eggs the quarry's stars bring now");
                     f.test.assertTrue(inventory.getItem(7).is(Items.ECHO_SHARD) && dev.rushorrot.monster.MonsterItems.owned(f.monster.player, inventory.getItem(7)),
                             "Parked bound items are rebound to the resumed deployment");
                     boolean carried = java.util.stream.IntStream.range(0, inventory.getContainerSize()).anyMatch(i -> inventory.getItem(i).is(Items.DIAMOND_SWORD));
@@ -308,15 +312,14 @@ public final class LobbyRuntimeGameTest {
                 })
                 .thenIdle(25)
                 .thenExecute(() -> {
-                    // A sortie without bow upgrades has no skill: a sneaking full draw is one ordinary arrow and reserves nothing.
+                    // A sortie without bow upgrades has no reserve arrows: a sneaking full draw is one ordinary arrow.
                     f.monster.player.setShiftKeyDown(true);
                     MonsterBow.release(f.monster.player);
                     f.monster.player.setShiftKeyDown(false);
                     var status = MonsterRoles.status(f.monster.player);
-                    f.test.assertTrue(status.contains("arrowsFired=1") && status.contains("quiverLeft=0"),
-                            "A sneaking full draw without the quiver looses one arrow: " + status);
-                    f.test.assertFalse(MonsterRoundRuntime.casting(f.monster.player), "Nothing is cast");
-                    f.assertSkillCooldowns();
+                    f.test.assertTrue(status.contains("arrowsFired=1") && status.contains("reserveArrowsFired=0"),
+                            "A sneaking full draw without the reserve arrows looses one ordinary arrow: " + status);
+                    f.assertNoArrowReserve();
                 })
                 // The arena is already past dusk, so the arrow's hit on the human earns real damage credit: it is
                 // buffered on hit, flushed once the session clock has moved a second past the previous flush, committed
@@ -337,7 +340,7 @@ public final class LobbyRuntimeGameTest {
                             f.coinsBeforeDefeat + dev.rushorrot.core.round.MonsterCoins.killedByHuman(f.round().rules(), 1),
                             "A native fall death after recent player damage pays the monster exactly the one-star killed-by-human coins");
                     f.assertWorthReward();
-                    f.assertSkillCooldowns();
+                    f.assertNoArrowReserve();
                     CampGearFixtures.assertLockerKeptAfterDefeat(f, f.monster);
                 });
         preparePaidCreeper(sequence, () -> f.session, f.monster.profile.id(), f.target.profile.id(), f::await);
@@ -354,7 +357,7 @@ public final class LobbyRuntimeGameTest {
                 .thenWaitUntil(() -> f.await(f.deployed(4), "Third formal safe deployment"))
                 .thenExecute(() -> {
                     f.assertDeployment(4);
-                    test.assertValueEqual(f.monster.participant().sortie().tier(), 3, "The paid creeper lands on a three-star quarry");
+                    test.assertValueEqual(dev.rushorrot.monster.MonsterRoundRuntime.quarryStars(f.monster.player), 3, "The paid creeper lands on a three-star quarry");
                     f.monster.disconnect();
                 })
                 .thenWaitUntil(() -> f.await(!f.monster.participant().online()
@@ -365,7 +368,7 @@ public final class LobbyRuntimeGameTest {
                     f.assertLobby(false);
                     f.test.assertValueEqual(f.monster.participant().monsterDeploymentSequence(), 4, "Reconnect preserves outing sequence");
                     f.test.assertTrue(f.monster.participant().monsterCooldownNanos() > 0, "Outside reconnect retains its deploy wait");
-                    f.assertSkillCooldowns();
+                    f.assertNoArrowReserve();
                     f.assertStored();
                     // The cycles below start on a clean floor: a hunter's body natively picks up loot it lands on, the
                     // defeat's signed book say, and drops it beside its prey when the kill recalls it.
@@ -617,7 +620,7 @@ public final class LobbyRuntimeGameTest {
                         f.test.assertFalse(PlayerLocator.hideFrom(hunter.player, f.target.player),
                                 "A committed human revival restores locator visibility");
                         if (hunter == f.monster) {
-                            f.assertSkillCooldowns();
+                            f.assertNoArrowReserve();
                             f.test.assertValueEqual(hunter.player.getEnderChestInventory().getItem(0).getCount(), 6,
                                     "Every new human life preserves the original same-round ender storage");
                         }
@@ -715,6 +718,8 @@ public final class LobbyRuntimeGameTest {
         int worthBeforeDefeat;
         Vec3 defeatPosition;
         ServerPlayer voluntaryReturnBody;
+        /** The adult eggs the first sortie brought of its own, by its quarry's stars at that landing. */
+        int landedStarterEggs;
         AABB humanDrops;
         final ArrayList<ItemEntity> humanDropEntities = new ArrayList<>();
         int lootUnavailableSince = -1;
@@ -945,17 +950,17 @@ public final class LobbyRuntimeGameTest {
             else if (kind == MonsterRole.CREEPER) test.assertTrue(monster.player.getInventory().getItem(0).is(Items.FLINT_AND_STEEL),
                     "Only the selected role's fixed skill control is equipped");
             else {
-                // Eggs by the sortie's tier, no baby egg of its own (docs/plan/悬赏分档与追猎强度.md §5.2).
-                int tier = monster.participant().sortie().tier();
+                // Eggs by the quarry's stars, no baby egg of its own (docs/plan/悬赏分档与追猎强度.md §5.2).
+                int stars = dev.rushorrot.monster.MonsterRoundRuntime.quarryStars(monster.player);
                 var kit = monster.participant().wallet();
                 var adult = monster.player.getInventory().getItem(2);
                 // Ask the item itself: a spare vault piece may fill the slot when native spawn gear takes the first one.
                 test.assertTrue(kit.carried(dev.rushorrot.core.round.ShopOffer.BABY_EGG) > 0
                         || !dev.rushorrot.monster.MonsterItems.matches(monster.player, monster.player.getInventory().getItem(1), "baby_egg"),
                         "A zombie sortie brings no baby egg of its own");
-                int expected = dev.rushorrot.core.round.HuntPressure.starterAdultEggs(tier) + kit.carried(dev.rushorrot.core.round.ShopOffer.ADULT_EGG);
+                int expected = dev.rushorrot.core.round.HuntPressure.starterAdultEggs(stars) + kit.carried(dev.rushorrot.core.round.ShopOffer.ADULT_EGG);
                 test.assertTrue(expected == 0 ? adult.isEmpty() : adult.is(Items.ZOMBIE_SPAWN_EGG) && adult.getCount() == expected,
-                        "A tier-" + tier + " zombie brings its tier's and its bought adult eggs, " + expected + ": " + adult);
+                        "A zombie onto " + stars + " stars brings their own and its bought adult eggs, " + expected + ": " + adult);
             }
             test.assertValueEqual(diamonds(), 3, "Outings do not duplicate or pick up the old human inventory");
         }
@@ -999,8 +1004,17 @@ public final class LobbyRuntimeGameTest {
             clickWitch();
             test.assertTrue(dev.rushorrot.lobby.MonsterShop.isShop(monster.player), "Right-clicking the witch model again opens the native trading screen");
             var menu = monster.player.containerMenu;
+            var offers = ((net.minecraft.world.inventory.MerchantMenu) menu).getOffers();
+            var names = offers.stream().map(offer -> offer.getResult().getHoverName().getString()).toList();
+            test.assertTrue(offers.getFirst().getResult().is(Items.TOTEM_OF_UNDYING)
+                            && names.subList(1, 4).equals(java.util.List.of("拘魂袋升阶", "拘魂袋扩容", "成年僵尸刷怪蛋")),
+                    "The zombie's shelf leads with the totem, then its soulcatcher upgrades: " + names);
+            test.assertValueEqual(offers.get(2).getResult().getCount(),
+                    dev.rushorrot.core.round.MonsterCoins.soulcatcherCapacity(round().rules(), 1),
+                    "The enlargement's bundle counts the capacity it buys");
             // The isolated camp body may still select an offer; vanilla moves the projected coins into the payment slot.
-            monster.player.connection.handleSelectTrade(new net.minecraft.network.protocol.game.ServerboundSelectTradePacket(0));
+            monster.player.connection.handleSelectTrade(new net.minecraft.network.protocol.game.ServerboundSelectTradePacket(
+                    names.indexOf("成年僵尸刷怪蛋")));
             test.assertTrue(dev.rushorrot.lobby.CampKit.isCoin(menu.getSlot(0).getItem()) && menu.getSlot(0).getItem().getCount() == 8,
                     "Selecting the adult egg offer pays with the projected coins");
             test.assertFalse(menu.getSlot(2).getItem().isEmpty(), "The native result slot shows the paid offer");
@@ -1073,9 +1087,11 @@ public final class LobbyRuntimeGameTest {
             return level.getEntitiesOfClass(Zombie.class, new AABB(BlockPos.containing(anchor)).inflate(150)).stream()
                     .filter(child -> child.isAlive() && monster.profile.id().equals(MonsterRoles.summonOwner(child))).mapToInt(child -> 1).sum();
         }
-        void assertSkillCooldowns() {
-            var cooldowns = monster.participant().monsterSkillReadyAtMillis();
-            test.assertFalse(cooldowns.containsKey(MonsterSkill.SKELETON_QUIVER), "A skeleton without the quiver never reserves its cooldown");
+        /** A skeleton whose bow has no reserve arrows stocks none and carries no reserve arrow. */
+        void assertNoArrowReserve() {
+            test.assertTrue(monster.participant().arrowReserve().isEmpty(), "A skeleton without the skill stocks no reserve arrows");
+            test.assertFalse(dev.rushorrot.monster.MonsterReserveArrow.is(monster.player,
+                    monster.player.getInventory().getItem(dev.rushorrot.monster.MonsterReserveArrow.SLOT)), "Nor carries their item");
         }
         /** Runs under the production protection binding: the camp is sealed, yet the mod's own glass swap must land. */
         void assertAltarBeam() {
@@ -1168,7 +1184,7 @@ public final class LobbyRuntimeGameTest {
                 test.assertValueEqual(saved.monsterRole(), MonsterRole.CREEPER, "Real SQLite retains role choice across reconnect");
                 test.assertValueEqual(saved.monsterDeploymentSequence(), 4, "Real SQLite retains sortie label across reconnect");
                 test.assertValueEqual(saved.lifeSequence(), 1, "Real SQLite never revives the human through a monster respawn");
-                test.assertFalse(saved.monsterSkillReadyAtMillis().containsKey(MonsterSkill.SKELETON_QUIVER), "Real SQLite receives no quiver deadline");
+                test.assertTrue(saved.arrowReserve().isEmpty(), "Real SQLite keeps no reserve arrows for a body in the camp");
                 var record = store.participantRecord(round().roundId(), monster.profile.id()).orElseThrow();
                 test.assertValueEqual(record.revivalCount(), 0, "Neither defeat nor reconnect consumes/grants a human revival");
             } catch (Exception error) { throw new IllegalStateException(error); }

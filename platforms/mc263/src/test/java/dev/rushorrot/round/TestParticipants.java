@@ -18,12 +18,12 @@ public final class TestParticipants {
     public static final UUID ABSENT_QUARRY = new UUID(0x0A85E47L, 0x0A85E47L);
 
     /**
-     * {@code monster} already out on {@code quarry} at tier 1, landed, every other field kept
+     * {@code monster} already out on {@code quarry}, landed, every other field kept
      * ({@link Participant#deployedOn}). It runs none of the deployment rules; a test about leaving the camp sends the
      * monster out through the round instead.
      */
     public static Participant deployed(Participant monster, UUID quarry) {
-        return monster.deployedOn(new Sortie(Optional.of(quarry), 1));
+        return monster.deployedOn(new Sortie(Optional.of(quarry), false, Optional.empty()));
     }
 
     /** {@link #deployed(Participant, UUID)} onto {@link #ABSENT_QUARRY}, for a fixture that only needs a monster out. */

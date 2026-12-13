@@ -20,7 +20,7 @@ class TotemAttendanceTest {
 
     private static Participant participant(UUID id, ParticipantRole role, boolean online, int life) {
         return TestParticipants.inRole(role, r -> new Participant(id, "P", r, online, false, 0, 0, life, 0, MonsterRole.ZOMBIE, 0,
-                role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, Map.of(), MonsterWallet.EMPTY, 0, false));
+                role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, MonsterWallet.EMPTY, 0, false));
     }
 
     private static RoundSnapshot round(RulesConfig rules, Participant... players) {

@@ -138,7 +138,7 @@ class MonsterPauseTest {
         Map<UUID, Participant> players = new LinkedHashMap<>();
         players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false));
         players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, 0, 2, Map.of()).withWallet(wallet));
+                MonsterRole.ZOMBIE, 0, 2).withWallet(wallet));
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, rules, RoundPhase.RUNNING, dev.rushorrot.core.round.PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), clock);
         for (var p : players.values()) accept(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));

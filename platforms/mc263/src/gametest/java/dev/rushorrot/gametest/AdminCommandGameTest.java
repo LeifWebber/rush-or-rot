@@ -14,6 +14,7 @@ import dev.rushorrot.round.RoundSession;
 import dev.rushorrot.admin.AdminCommands;
 import dev.rushorrot.persistence.SnapshotWrite;
 import dev.rushorrot.persistence.SqliteRoundStore;
+import dev.rushorrot.record.HistoryCommands;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -140,6 +141,16 @@ public final class AdminCommandGameTest {
             var source = server.createCommandSourceStack().withSource(output);
             var reader = permission(source, 2); var admin = permission(source, 3); var owner = permission(source, 4);
             var original = query(test, callbacks, session.history(historyId)).orElseThrow();
+            // The round's details name the mod version that settled it: the fixture's store was opened as version "test".
+            var history = new CommandDispatcher<CommandSourceStack>();
+            history.register(HistoryCommands.attach(Commands.literal("ror"), ignored -> session, (ignored, round) -> {}));
+            int beforeDetail = output.messages.size();
+            execute(history, reader, "ror history " + original.sequence());
+            pumpUntil(test, callbacks, () -> output.messages.size() > beforeDetail
+                    && output.messages.stream().anyMatch(text -> text.startsWith("书版 ")));
+            test.assertTrue(output.messages.subList(beforeDetail, output.messages.size()).stream()
+                    .anyMatch(text -> text.startsWith("难度 ") && text.endsWith(" · 怪猎速通 test")),
+                    "/ror history <round> shows the settling mod version: " + output.messages);
             long oldEdition = original.edition(); UUID historicalPlayer = original.result().winner();
             test.assertFalse(original.trustedWinner(), "The fixture's winner has no first-dragon evidence");
             parses(test, dispatcher, admin, "ror admin correct " + historyId + " 5000 none 越权", false);
@@ -497,7 +508,7 @@ public final class AdminCommandGameTest {
         test.assertFalse(labels(dev.rushorrot.admin.AdminPages.bounty(live, players.get(human))).contains("解除锁定"), "Nothing to lift yet");
         var lockedPlayers = new java.util.LinkedHashMap<>(players);
         lockedPlayers.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, 0,
-                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 0, 0, Map.of(),
+                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 0, 0,
                 dev.rushorrot.core.round.MonsterWallet.EMPTY, 0, false, new dev.rushorrot.core.round.HumanThreat(1, 0, 0, java.util.Set.of(), 5)));
         var locked = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.NONE, 5, 0, lockedPlayers, false, true, null);
         var lockedPage = dev.rushorrot.admin.AdminPages.bounty(locked, lockedPlayers.get(human));
@@ -654,7 +665,7 @@ public final class AdminCommandGameTest {
 
     private static Participant monster(UUID id, String name, Map<UUID, Long> locks) {
         return new Participant(id, name, ParticipantRole.MONSTER_LOBBY, false, false, 0, 0, 1, 0,
-                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 45_000_000_000L, 0, Map.of(), dev.rushorrot.core.round.MonsterWallet.EMPTY.credit(10), 0, false,
+                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 45_000_000_000L, 0, dev.rushorrot.core.round.MonsterWallet.EMPTY.credit(10), 0, false,
                 dev.rushorrot.core.round.HumanThreat.NONE, locks);
     }
 

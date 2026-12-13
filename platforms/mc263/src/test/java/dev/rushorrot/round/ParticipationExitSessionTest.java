@@ -130,9 +130,9 @@ class ParticipationExitSessionTest {
         var players = new java.util.LinkedHashMap<UUID, Participant>();
         players.put(a, new Participant(a, "Alice", ParticipantRole.HUMAN_ACTIVE, false, false, 12, 0, 1, false));
         players.put(excluded, new Participant(excluded, "Fallen", ParticipantRole.MONSTER_LOBBY, false, false, 50, 0, 1, 2,
-                MonsterRole.ZOMBIE, 0, 1, Map.of()));
+                MonsterRole.ZOMBIE, 0, 1));
         players.put(control, new Participant(control, "Control", ParticipantRole.MONSTER_LOBBY, false, false, 50, 0, 1, 2,
-                MonsterRole.ZOMBIE, 0, 1, Map.of()));
+                MonsterRole.ZOMBIE, 0, 1));
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 0, 0, players, true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {

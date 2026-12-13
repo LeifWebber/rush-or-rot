@@ -360,7 +360,7 @@ public final class TrophyHeadGameTest {
     }
 
     private static Participant participant(UUID id, String name, ParticipantRole role, int life, Trophies trophies) {
-        return new Participant(id, name, role, true, false, 0, 0, life, 0, MonsterRole.ZOMBIE, 0, 0, Map.of(),
+        return new Participant(id, name, role, true, false, 0, 0, life, 0, MonsterRole.ZOMBIE, 0, 0,
                 MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE, false, trophies);
     }
 

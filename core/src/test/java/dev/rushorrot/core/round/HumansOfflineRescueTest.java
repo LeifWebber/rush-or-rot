@@ -27,7 +27,7 @@ class HumansOfflineRescueTest {
     }
     private Participant monster(boolean online, boolean entitled) {
         return new Participant(m, "Monster", ParticipantRole.MONSTER_LOBBY, online, false, 0, 0, 1, entitled,
-                MonsterRole.ZOMBIE, 0, 0, Map.of());
+                MonsterRole.ZOMBIE, 0, 0);
     }
     /** A cleanly restored round: everyone starts offline and the online ones then connect. */
     private RoundEngine engine(Participant... participants) {

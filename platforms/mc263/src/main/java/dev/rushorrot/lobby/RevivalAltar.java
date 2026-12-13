@@ -236,7 +236,7 @@ public final class RevivalAltar {
                 dev.rushorrot.notice.Notices.hintNext(player, dev.rushorrot.revival.RevivalSupplies.bonusChest(player)
                         ? "在女巫那买的奖励箱在你附近，别忘了领取哦~" : "奖励箱放不下，东西直接进了背包");
             }
-            // A refusal (another commit in flight) retries next tick; the chest is already down.
+            // Asked once until answered (it may wait behind other writes); a refusal retries next tick. The chest is already down.
             session.requestRevivalSupplyLanded(round.roundId(), life.id(), life.lifeSequence(), reply -> delivering.remove(key));
         }
     }

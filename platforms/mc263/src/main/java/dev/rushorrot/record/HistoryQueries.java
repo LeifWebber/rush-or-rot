@@ -29,9 +29,11 @@ public final class HistoryQueries {
                 + " · " + RoundTab.duration(row.challengeMillis()) + "（" + row.challengeMillis() + " ms）· "
                 + (row.leaderboardEligible() ? "计入最快榜" : "保留／待核验");
     }
-    public static List<String> details(RoundHistory row) {
+    /** One round's full record, with the mod version that settled it: rule values are built in, so the version is what tells them. */
+    public static List<String> details(RoundCard card) {
+        var row = card.round();
         return List.of(line(row), "种子 " + row.seed(),
-                "难度 " + row.rules().difficulty(),
+                "难度 " + row.rules().difficulty() + " · 怪猎速通 " + safe(card.rushOrRotVersion()),
                 "胜者UUID " + (row.result().winner() == null ? "无／待核验" : row.result().winner()),
                 "原因 " + safe(row.result().reason()) + " · 计时待核验 " + row.timingUncertain() + " · 胜者已确立 " + row.trustedWinner(),
                 "进度集合 " + (row.advancementSetFingerprints().isEmpty() ? "未采集" : String.join(",", row.advancementSetFingerprints().stream().sorted().toList())),
