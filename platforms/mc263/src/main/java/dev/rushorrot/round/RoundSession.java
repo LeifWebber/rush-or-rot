@@ -1720,7 +1720,7 @@ public final class RoundSession implements AutoCloseable {
             // Every accepted evidence write precedes this barrier on the single IO worker.
             // A failed evidence write must never be followed by a clean-stop marker.
             supplyIo(() -> null).get();
-            if (durableIoFailure != null) throw new IllegalStateException("战斗证据保存未完成", durableIoFailure);
+            if (durableIoFailure != null) throw new IllegalStateException("持久化写入未完成", durableIoFailure);
             if (state == State.OPEN && !recoveringCountdown && assemblyGuard != null && engine.committed().phase() == RoundPhase.COUNTDOWN) {
                 for (var player : java.util.List.copyOf(engine.committed().participants().values())) {
                     if (engine.committed().phase() != RoundPhase.COUNTDOWN) break;
@@ -1749,7 +1749,7 @@ public final class RoundSession implements AutoCloseable {
             eventTime = Long.MIN_VALUE;
             try {
                 supplyIo(() -> { if (store != null) store.close(); return null; }).get();
-                if (durableIoFailure != null) throw new IllegalStateException("战斗证据保存未完成", durableIoFailure);
+                if (durableIoFailure != null) throw new IllegalStateException("持久化写入未完成", durableIoFailure);
             }
             catch (Throwable error) { if (failure == null) failure = error; else failure.addSuppressed(error); }
             io.shutdown();
