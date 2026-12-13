@@ -23,7 +23,7 @@ import java.util.Set;
  * @param damageMultiplier what the steady upgrade multiplies the native arrow damage by; overdraw adds to it
  * @param overdrawSeconds how many seconds past a full draw the bow may go on charging; 0 without the heavy upgrade
  * @param overdrawDamageShare how much of the overdraw's gain in damage this sortie brings, above 0 and at most 1
- *                            ({@link HuntPressure#armsDamageShare}); everything else the overdraw does is the same on
+ *                            ({@link HuntPressure#armsShare}); everything else the overdraw does is the same on
  *                            every sortie. Always 1 on a bow that cannot overdraw
  * @param skills the bow skills this sortie has
  */

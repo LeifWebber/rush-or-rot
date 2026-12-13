@@ -83,19 +83,17 @@ class BowArmsTest {
     }
 
     @Test void fewerStarsBringTheirShareOfThePaceAndTheDamage() {
-        double[] pace = {0.40, 0.55, 0.70, 0.85, 1.00}, damage = {0.50, 0.60, 0.70, 0.80, 1.00};
-        for (int stars = 1; stars <= 5; stars++) {
-            assertEquals(pace[stars - 1], HuntPressure.armsPaceShare(stars));
-            assertEquals(damage[stars - 1], HuntPressure.armsDamageShare(stars));
-        }
-        assertEquals(0.40, HuntPressure.armsPaceShare(0), "stars clamp to the table");
-        assertEquals(1.00, HuntPressure.armsPaceShare(9));
-        assertEquals(0.50, HuntPressure.armsDamageShare(0));
-        assertEquals(1.00, HuntPressure.armsDamageShare(9));
+        double[] share = {0.50, 0.60, 0.70, 0.80, 1.00};
+        for (int stars = 1; stars <= 5; stars++) assertEquals(share[stars - 1], HuntPressure.armsShare(stars));
+        assertEquals(0.50, HuntPressure.armsShare(0), "stars clamp to the table");
+        assertEquals(1.00, HuntPressure.armsShare(9));
 
-        assertEquals(10, at(5, 1, 1, 3).fullDrawTicks(), "assault 5 on three stars: 20 − 14 × 70% ≈ 10");
+        assertEquals(13, at(5, 1, 1, 1).fullDrawTicks(), "assault 5 on one star: 20 − 14 × 50% = 13");
+        assertEquals(20, at(5, 1, 1, 1).restTicks(), "and half of the rest it cuts");
+        assertEquals(10, at(5, 1, 1, 3).fullDrawTicks(), "on three stars: 20 − 14 × 70% ≈ 10");
         assertEquals(Math.round(40 * (1 - 0.7)), at(5, 1, 1, 3).restTicks());
-        assertEquals(20 - 2, at(1, 5, 1, 1).fullDrawTicks(), "steady 5 on one star: 4 × 40% rounds to 2 ticks");
+        assertEquals(9, at(5, 1, 1, 4).fullDrawTicks(), "on four stars: 20 − 14 × 80% ≈ 9");
+        assertEquals(20 - 2, at(1, 5, 1, 1).fullDrawTicks(), "steady 5 on one star: 4 × 50% = 2 ticks");
         assertEquals(1 + 0.33 * 0.5, at(1, 5, 1, 1).damageMultiplier(), 1e-9);
         assertEquals(1 + 0.33 * 0.8, at(1, 5, 1, 4).damageMultiplier(), 1e-9);
     }
