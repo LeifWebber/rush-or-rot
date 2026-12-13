@@ -137,7 +137,7 @@ public final class CampTrophyGameTest {
             f.tick();
             test.assertValueEqual(f.coinsShown(f.donor), List.of(135, 20), "335 coins: 135 loose and 20 bags");
             var bag = f.coinStack(f.donor, CampKit::isCoinBag);
-            test.assertValueEqual(bag.get(DataComponents.ITEM_MODEL), Identifier.withDefaultNamespace("green_bundle"), "Drawn as the native green bundle");
+            test.assertValueEqual(bag.get(DataComponents.ITEM_MODEL), Identifier.withDefaultNamespace("purple_bundle"), "Drawn as the native purple bundle");
             test.assertTrue(bag.getMaxStackSize() == 64 && !CampKit.isCoin(bag) && bag.getHoverName().getString().equals("一袋怪物币"),
                     "A stackable bag, never taken for loose coins");
             test.assertTrue(lore(bag).contains("每袋 10 枚 · 共 335 枚") && lore(f.coinStack(f.donor, CampKit::isCoin)).contains("共 335 枚"),
