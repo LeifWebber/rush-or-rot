@@ -32,7 +32,7 @@ final class TestHunts {
     /** The platform's confirmation that a committed hunt's body reached its drop point. */
     static RoundTransition landed(RoundEngine engine, UUID roundId, UUID monster) {
         var p = engine.committed().participants().get(monster);
-        return engine.proposeMonsterLanded(UUID.randomUUID(), roundId, monster, p.lifeSequence(), p.monsterDeploymentSequence());
+        return engine.proposeMonsterLanded(UUID.randomUUID(), roundId, monster, p.lifeSequence(), p.monsterDeploymentSequence(), 0);
     }
 
     /** The hunt and its landing, each committed; afterwards the monster is out on {@code target} at sortie {@code sortie + 1}. */
