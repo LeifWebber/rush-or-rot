@@ -346,8 +346,9 @@ public final class EndPortalRevealGameTest {
         Script(ServerLevel overworld, ServerLevel end) { this.overworld = overworld; this.end = end; }
 
         void put(TestClient client, ParticipantRole role) {
-            players.put(client.id(), new Participant(client.id(), client.name(), role, true, false, 0, 0, 1, 0,
-                    MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false));
+            players.put(client.id(), Participant.of(client.id(), client.name(), d -> {
+                d.role = role; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            }));
         }
 
         boolean reported(UUID player) { return reports.containsKey(player); }

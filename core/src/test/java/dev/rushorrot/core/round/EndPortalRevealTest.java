@@ -342,7 +342,10 @@ class EndPortalRevealTest {
 
     @Test void corruptPortalsAreRefused() {
         var players = new LinkedHashMap<UUID, Participant>();
-        players.put(a, new Participant(a, "p1", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false));
+        players.put(a, Participant.of(a, "p1", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        }));
         var portals = new EndPortals(Map.of(P, EndPortals.Portal.counting(5, a)), OptionalLong.of(5));
         var snapshot = new RoundSnapshot(round, 1, 2, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE, 100, 0,
                 players, false, false, null, new RoundCommons(Map.of(), 0, portals), false, List.of());
@@ -413,8 +416,9 @@ class EndPortalRevealTest {
     private void seconds(long value) { now += value * SECOND; }
 
     private static Participant human(UUID id) {
-        return new Participant(id, "p" + id.getLeastSignificantBits(), ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false);
+        return Participant.of(id, "p" + id.getLeastSignificantBits(), d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
     }
 
     private RoundEngine engine(RulesConfig rules) {

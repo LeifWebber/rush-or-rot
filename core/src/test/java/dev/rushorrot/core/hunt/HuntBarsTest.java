@@ -109,12 +109,15 @@ class HuntBarsTest {
     }
 
     Participant human(int life, boolean online) {
-        return new Participant(a, "Alex", ParticipantRole.HUMAN_ACTIVE, online, false, 0, 0, life, 0,
-                MonsterRole.ZOMBIE, 0, 0);
+        return Participant.of(a, "Alex", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = online; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = life;
+        });
     }
     Participant as(Participant p, ParticipantRole role) {
-        return new Participant(p.id(), p.name(), role, p.online(), false, 0, 0, p.lifeSequence(), 0,
-                MonsterRole.ZOMBIE, 0, 0);
+        return Participant.of(p.id(), p.name(), d -> {
+            d.role = role; d.online = p.online(); d.joinedAtChallengeNanos = 0; d.lifeSequence = p.lifeSequence();
+        });
     }
 
     @Test void targetStateFollowsTheSelectedLife() {

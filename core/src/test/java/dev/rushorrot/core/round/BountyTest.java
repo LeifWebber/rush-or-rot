@@ -29,8 +29,10 @@ class BountyTest {
     }
 
     private static Participant human(UUID id, boolean online, HumanThreat threat) {
-        return new Participant(id, id.toString().substring(0, 8), ParticipantRole.HUMAN_ACTIVE, online, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, threat);
+        return Participant.of(id, id.toString().substring(0, 8), d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = online; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1; d.threat = threat;
+        });
     }
 
     private static Map<UUID, Participant> players(Participant... participants) {
@@ -52,8 +54,10 @@ class BountyTest {
 
     @Test void anotherLifesRecordReadsAsEmpty() {
         var old = milestones(1, "minecraft:story/enter_the_end");
-        var revived = new Participant(strong, "S", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 2, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, old);
+        var revived = Participant.of(strong, "S", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 2;
+            d.threat = old;
+        });
         assertEquals(0, Bounty.threat(RULES, revived));
         assertEquals(Set.of("minecraft:story/mine_stone"), old.reached(2, "minecraft:story/mine_stone").milestones());
     }
@@ -268,8 +272,10 @@ class BountyTest {
     }
 
     private Participant camp() {
-        return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, 0, 2);
+        return Participant.of(monster, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+            d.lifeSequence = 1; d.monsterDeploymentSequence = 2;
+        });
     }
 
     private RoundEngine engine(Participant... participants) {

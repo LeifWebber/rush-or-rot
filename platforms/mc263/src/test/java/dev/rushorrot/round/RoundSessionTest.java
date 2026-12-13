@@ -135,8 +135,10 @@ final class RoundSessionTest {
         UUID playerId = UUID.randomUUID();
         var original = new RoundSnapshot(UUID.randomUUID(), 9, 1234, 0, RulesConfig.defaults(),
                 RoundPhase.RUNNING, PauseReason.SERVER_STOPPED, 123_000_000, 0,
-                Map.of(playerId, new Participant(playerId, "Human", ParticipantRole.HUMAN_ACTIVE,
-                        true, false, 42_000_000, 0, 1, false)), true, false, null);
+                Map.of(playerId, Participant.of(playerId, "Human", d -> {
+                    d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 42_000_000;
+                    d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                })), true, false, null);
         byte[] payload = RoundSnapshotCodec.encode(original);
         try (var store = new SqliteRoundStore(database, "test")) {
             store.commit(new SnapshotWrite(original.roundId(), -1, 0, payload, UUID.randomUUID(), "TEST_RUNNING"));
@@ -295,8 +297,8 @@ final class RoundSessionTest {
     void lateOriginalNeedsItsOwnStandingProofAfterFirstOriginalAlreadyResumed() throws Exception {
         var db = directory.resolve("late-original.sqlite"); UUID a = UUID.randomUUID(), b = UUID.randomUUID(), round = UUID.randomUUID();
         var rules = RulesConfig.defaults();
-        var participants = Map.of(a, new Participant(a, "A", ParticipantRole.LOBBY, true, true, 0, -1, 0, false),
-                b, new Participant(b, "B", ParticipantRole.LOBBY, true, true, 0, -1, 0, false));
+        var participants = Map.of(a, Participant.of(a, "A", d -> { d.online = true; d.ready = true; }),
+                b, Participant.of(b, "B", d -> { d.online = true; d.ready = true; }));
         var saved = new RoundSnapshot(round, 1, 8, 0, rules, RoundPhase.COUNTDOWN, PauseReason.SERVER_STOPPED,
                 0, TimeUnit.SECONDS.toNanos(23), participants, true, false, null);
         try(var store = new SqliteRoundStore(db, "test")) { store.commit(new SnapshotWrite(round,-1,0,RoundSnapshotCodec.encode(saved),UUID.randomUUID(),"fixture")); }
@@ -473,8 +475,8 @@ final class RoundSessionTest {
         var rules = RulesConfig.defaults();
         var snapshot = new RoundSnapshot(UUID.randomUUID(), 1, 123, 0, rules, RoundPhase.COUNTDOWN,
                 PauseReason.SERVER_STOPPED, 0, TimeUnit.SECONDS.toNanos(17),
-                Map.of(ready, new Participant(ready, "Ready", ParticipantRole.LOBBY, true, true, 0, -1, 0, false),
-                        unready, new Participant(unready, "Unready", ParticipantRole.LOBBY, true, false, 0, -1, 0, false)),
+                Map.of(ready, Participant.of(ready, "Ready", d -> { d.online = true; d.ready = true; }),
+                        unready, Participant.joining(unready, "Unready")),
                 true, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {
             assertEquals(dev.rushorrot.persistence.CommitResult.APPLIED, store.commit(new SnapshotWrite(snapshot.roundId(), -1, 0,
@@ -490,7 +492,9 @@ final class RoundSessionTest {
         var rules = RulesConfig.defaults();
         var original = new RoundSnapshot(UUID.randomUUID(), 1, 123, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 0, 0,
-                Map.of(player, new Participant(player, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)),
+                Map.of(player, Participant.of(player, "Human", d -> {
+                    d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                })),
                 true, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {
             store.commit(new SnapshotWrite(original.roundId(), -1, 0, RoundSnapshotCodec.encode(original), UUID.randomUUID(), "INITIAL"));

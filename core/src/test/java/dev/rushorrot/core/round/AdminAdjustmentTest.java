@@ -202,8 +202,12 @@ class AdminAdjustmentTest {
 
     private LinkedHashMap<UUID, Participant> players(Participant camp) {
         var players = new LinkedHashMap<UUID, Participant>();
-        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, false));
-        players.put(late, new Participant(late, "Late", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 50, 1, false));
+        players.put(human, Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        }));
+        players.put(late, Participant.of(late, "Late", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 50; d.lifeSequence = 1;
+        }));
         players.put(monster, camp);
         return players;
     }
@@ -217,8 +221,10 @@ class AdminAdjustmentTest {
 
     private Participant camp(int coins) {
         var wallet = coins == 0 ? MonsterWallet.EMPTY : MonsterWallet.EMPTY.credit(coins);
-        return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, 0, 2, wallet);
+        return Participant.of(monster, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+            d.lifeSequence = 1; d.monsterDeploymentSequence = 2; d.wallet = wallet;
+        });
     }
 
     private static void accept(RoundEngine engine, RoundTransition transition) { assertTrue(engine.accept(transition)); }

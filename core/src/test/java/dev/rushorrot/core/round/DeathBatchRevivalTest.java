@@ -33,11 +33,17 @@ class DeathBatchRevivalTest {
     }
     private static void apply(RoundEngine engine, RoundTransition event) { assertTrue(engine.accept(event)); }
     private Participant human(UUID id, boolean online) {
-        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, online, false, 100, 0, 1, false);
+        return Participant.of(id, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = online; d.humanNanos = 100;
+            d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
     }
     private Participant monster(boolean online, boolean entitled) {
-        return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, online, false,
-                70, 20, 1, entitled, MonsterRole.ZOMBIE, 0, 3);
+        return Participant.of(monster, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = online; d.humanNanos = 70;
+            d.joinedAtChallengeNanos = 20; d.lifeSequence = 1; d.revivalCharges = entitled ? 1 : 0;
+            d.monsterDeploymentSequence = 3;
+        });
     }
     /** Sends the camp monster out as sortie 4, hunting {@link #human}, and lands it. */
     private void deploy(RoundEngine engine) {

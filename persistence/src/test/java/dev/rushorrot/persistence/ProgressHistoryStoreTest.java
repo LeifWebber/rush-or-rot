@@ -46,11 +46,17 @@ class ProgressHistoryStoreTest {
             UUID round = UUID.randomUUID(); create(store, round, 1, RulesConfig.defaults(), false);
             var before = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
             // The human dies into a camp monster, then the altar revives it as a new human life.
-            var deadPlayer = new Participant(player,"Renamed",ParticipantRole.MONSTER_LOBBY,true,false,300,0,1,false);
+            var deadPlayer = Participant.of(player, "Renamed", d -> {
+                d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 300; d.joinedAtChallengeNanos = 0;
+                d.lifeSequence = 1;
+            });
             var dead = snapshot(before,1,RoundPhase.RUNNING,Map.of(player,deadPlayer),null,false,300);
             var write = new SnapshotWrite(round,0,1,RoundSnapshotCodec.encode(dead),UUID.randomUUID(),"DEATH_BATCH");
             assertEquals(CommitResult.APPLIED,store.commit(write)); assertEquals(CommitResult.DUPLICATE,store.commit(write));
-            var respawned = new Participant(player,"RenamedAgain",ParticipantRole.HUMAN_ACTIVE,true,false,300,0,2,false);
+            var respawned = Participant.of(player, "RenamedAgain", d -> {
+                d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 300; d.joinedAtChallengeNanos = 0;
+                d.lifeSequence = 2;
+            });
             store.commit(new SnapshotWrite(round,1,2,RoundSnapshotCodec.encode(snapshot(dead,2,RoundPhase.RUNNING,Map.of(player,respawned),null,false,300)),UUID.randomUUID(),"REVIVAL"));
             var record = store.participantRecord(round,player).orElseThrow();
             assertEquals("Alice",record.playerName()); assertEquals(0,record.joinedAtChallengeNanos());
@@ -119,7 +125,9 @@ class ProgressHistoryStoreTest {
             store.recordProgress(progress(round,UUID.randomUUID(),Set.of("minecraft:story/mine_stone"),setA,true,100));
             finish(store,round,10_000_000,true);
             var before=RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
-            var changed=new Participant(player,"Changed",ParticipantRole.HUMAN_ACTIVE,false,false,999,0,2,false);
+            var changed=Participant.of(player, "Changed", d -> {
+                d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 999; d.joinedAtChallengeNanos = 0; d.lifeSequence = 2;
+            });
             store.commit(new SnapshotWrite(round,1,2,RoundSnapshotCodec.encode(snapshot(before,2,RoundPhase.CELEBRATING,Map.of(player,changed),before.result(),false,before.challengeNanos())),UUID.randomUUID(),"CHECKPOINT"));
             var record=store.participantRecord(round,player).orElseThrow();
             assertEquals("Alice",record.playerName());assertEquals(100,record.humanNanos());assertEquals(0,record.revivalCount());assertEquals(1,record.advancementCount());
@@ -234,8 +242,11 @@ class ProgressHistoryStoreTest {
         return new ProgressWrite(round,event,player,"Alice",ids,fingerprint,end,nanos);
     }
     private void create(SqliteRoundStore store,UUID round,long sequence,RulesConfig rules,boolean uncertain) throws Exception {
-        var participant=new Participant(player,"Alice",ParticipantRole.HUMAN_ACTIVE,true,false,100,0,1,false);
-        var lobby=new Participant(UUID.randomUUID(),"LobbyOnly",ParticipantRole.LOBBY,true,false,0,-1,0,false);
+        var participant=Participant.of(player, "Alice", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
+        var lobby=Participant.joining(UUID.randomUUID(), "LobbyOnly");
         var snapshot=new RoundSnapshot(round,sequence,123,0,rules,RoundPhase.RUNNING,PauseReason.NONE,100,0,Map.of(player,participant,lobby.id(),lobby),false,uncertain,null);
         store.commit(new SnapshotWrite(round,-1,0,RoundSnapshotCodec.encode(snapshot),UUID.randomUUID(),"ROUND_CREATED"));
         assertEquals(1,store.participantCount(round));

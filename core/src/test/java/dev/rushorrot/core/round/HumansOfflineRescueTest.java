@@ -23,11 +23,16 @@ class HumansOfflineRescueTest {
     private final AtomicLong clock = new AtomicLong();
 
     private Participant human(UUID id, boolean online) {
-        return new Participant(id, "Human" + id.toString().substring(0, 4), ParticipantRole.HUMAN_ACTIVE, online, false, 0, 0, 1, false);
+        return Participant.of(id, "Human" + id.toString().substring(0, 4), d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = online; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
     }
     private Participant monster(boolean online, boolean entitled) {
-        return new Participant(m, "Monster", ParticipantRole.MONSTER_LOBBY, online, false, 0, 0, 1, entitled,
-                MonsterRole.ZOMBIE, 0, 0);
+        return Participant.of(m, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = online; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1; d.revivalCharges = entitled ? 1 : 0;
+        });
     }
     /** A cleanly restored round: everyone starts offline and the online ones then connect. */
     private RoundEngine engine(Participant... participants) {
@@ -175,8 +180,10 @@ class HumansOfflineRescueTest {
     }
 
     @Test void onlyCompetitorsReturningStartTheWaitAfterARestart() {
-        var spectator = new Participant(b, "Spectator", ParticipantRole.WITHDRAWN, false, false, 0, 0, 1, false);
-        var lobbyOnly = new Participant(UUID.randomUUID(), "Lobby", ParticipantRole.LOBBY, false, false, 0, -1, 0, false);
+        var spectator = Participant.of(b, "Spectator", d -> {
+            d.role = ParticipantRole.WITHDRAWN; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
+        var lobbyOnly = Participant.of(UUID.randomUUID(), "Lobby", d -> {});
         var e = engine(human(a, false), monster(false, false), spectator, lobbyOnly);
         apply(e, online(e, b, true));
         apply(e, online(e, lobbyOnly.id(), true));

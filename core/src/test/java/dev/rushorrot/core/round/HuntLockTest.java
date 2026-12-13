@@ -219,20 +219,26 @@ class HuntLockTest {
     }
 
     private static Participant human(UUID id, HumanThreat threat) {
-        return new Participant(id, id.toString().substring(0, 8), ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, threat);
+        return Participant.of(id, id.toString().substring(0, 8), d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            d.threat = threat;
+        });
     }
 
     private Participant camp() {
-        return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, 0, 2, MonsterWallet.EMPTY);
+        return Participant.of(monster, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+            d.lifeSequence = 1; d.monsterDeploymentSequence = 2;
+        });
     }
 
     /** A monster out on its third sortie, hunting {@link #quarry}; a second monster waits in the camp. */
     private RoundEngine deployed(HumanThreat quarryThreat, HumanThreat killerThreat) {
         var players = new LinkedHashMap<UUID, Participant>();
-        var waiting = new Participant(second, "Second", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY);
+        var waiting = Participant.of(second, "Second", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+            d.lifeSequence = 1;
+        });
         for (var p : List.of(human(quarry, quarryThreat), human(killer, killerThreat), human(other, HumanThreat.NONE), camp(), waiting))
             players.put(p.id(), p);
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,

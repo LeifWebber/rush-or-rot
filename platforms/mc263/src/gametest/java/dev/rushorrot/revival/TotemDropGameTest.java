@@ -404,8 +404,9 @@ public final class TotemDropGameTest {
             s.put(late.id(), late.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0, true);
             // Connected but not admitted yet: entering still hears it.
             var entering = f.client("E");
-            s.players.put(entering.id(), new Participant(entering.id(), entering.name(), ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                    MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, true));
+            s.players.put(entering.id(), Participant.of(entering.id(), entering.name(), d -> {
+                d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; d.entering = true;
+            }));
             s.put(second.id(), second.name(), ParticipantRole.HUMAN_ACTIVE, 2, 0, 0, true);
             int humanBars = human.bars.size(), campBars = camp.bars.size();
             var single = prepare(second.player, s.snapshot(), s.melee(killer.id())).orElseThrow();
@@ -712,8 +713,10 @@ public final class TotemDropGameTest {
         Script(MinecraftServer server) { this.server = server; }
 
         void put(UUID id, String name, ParticipantRole role, int life, int charges, int sortie, boolean online) {
-            players.put(id, TestParticipants.inRole(role, r -> new Participant(id, name, r, online, false, 0, 0, life, charges,
-                    MonsterRole.ZOMBIE, 0, sortie, MonsterWallet.EMPTY, 0, false)));
+            players.put(id, TestParticipants.inRole(role, r -> Participant.of(id, name, d -> {
+                d.role = r; d.online = online; d.joinedAtChallengeNanos = 0; d.lifeSequence = life; d.revivalCharges = charges;
+                d.monsterDeploymentSequence = sortie;
+            })));
         }
 
         /** Registers {@code token} where its entity lies, as the session's commit would; the patrol moves it from there. */

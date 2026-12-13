@@ -105,8 +105,10 @@ class BowArmsWalletTest {
 
     @Test void revivalEmptiesTheUpgradesAndTheSkill() {
         var wallet = buy(skeleton(2000), times(ShopOffer.ARMS_ASSAULT, 4));
-        var skeleton = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 1,
-                SKELETON, 0, 2).withWallet(wallet);
+        var skeleton = Participant.of(monster, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+            d.lifeSequence = 1; d.revivalCharges = 1; d.monsterRole = SKELETON; d.monsterDeploymentSequence = 2;
+        }).withWallet(wallet);
         assertEquals(BowArms.NONE, skeleton.revive().wallet().bowArms());
         assertEquals(Set.of(), skeleton.revive().wallet().bowArms().skills());
     }
@@ -150,9 +152,14 @@ class BowArmsWalletTest {
 
     @Test void theEngineGathersReportedHitsUnderTheRulesCap() {
         assertEquals(20.0, RULES.combatValues().get(MonsterCoins.GATHER_CAP));
-        var human = new Participant(this.human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
-        var skeleton = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                SKELETON, 0, 2).withWallet(buy(skeleton(500), times(ShopOffer.ARMS_STEADY, 4)));
+        var human = Participant.of(this.human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
+        var skeleton = Participant.of(monster, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+            d.lifeSequence = 1; d.monsterRole = SKELETON; d.monsterDeploymentSequence = 2;
+        }).withWallet(buy(skeleton(500), times(ShopOffer.ARMS_STEADY, 4)));
         Map<UUID, Participant> players = new LinkedHashMap<>();
         players.put(this.human, human); players.put(monster, skeleton);
         MonotonicClock clock = () -> 0;

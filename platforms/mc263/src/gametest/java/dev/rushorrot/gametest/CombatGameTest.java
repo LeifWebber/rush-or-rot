@@ -50,8 +50,9 @@ public final class CombatGameTest {
         var rules = dev.rushorrot.core.config.RulesConfig.defaults();
         var snapshot = new dev.rushorrot.core.round.RoundSnapshot(UUID.randomUUID(), 1, 12345, 0, rules,
                 dev.rushorrot.core.round.RoundPhase.RUNNING, dev.rushorrot.core.round.PauseReason.SERVER_STOPPED,
-                0, 0, Map.of(player.getUUID(), new dev.rushorrot.core.round.Participant(player.getUUID(), player.getScoreboardName(),
-                    ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)), true, false, null);
+                0, 0, Map.of(player.getUUID(), dev.rushorrot.core.round.Participant.of(player.getUUID(), player.getScoreboardName(), d -> {
+                    d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                })), true, false, null);
         var seeded = java.util.concurrent.CompletableFuture.runAsync(() -> {
             try (var store = new dev.rushorrot.persistence.SqliteRoundStore(database, "gametest")) {
                 store.commit(new dev.rushorrot.persistence.SnapshotWrite(snapshot.roundId(), -1, 0,

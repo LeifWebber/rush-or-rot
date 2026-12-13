@@ -224,8 +224,10 @@ final class RecoverySessionTest {
 
     private Path database(String name) throws Exception { return temporary.toRealPath().resolve(name + ".sqlite"); }
     private RoundSnapshot seed(Path database, boolean entitled, boolean terminal) throws Exception {
-        var participant = new Participant(player, "Player", entitled ? ParticipantRole.MONSTER_LOBBY : ParticipantRole.HUMAN_ACTIVE,
-                false, false, 10_000, 0, entitled ? 1 : 2, entitled);
+        var participant = Participant.of(player, "Player", d -> {
+            d.role = entitled ? ParticipantRole.MONSTER_LOBBY : ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 10_000;
+            d.joinedAtChallengeNanos = 0; d.lifeSequence = entitled ? 1 : 2; d.revivalCharges = (entitled) ? 1 : 0;
+        });
         var running = new RoundSnapshot(UUID.randomUUID(), 1, 12345, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.NO_ONLINE_HUMANS, 10_000, 0, Map.of(player, participant), false, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {

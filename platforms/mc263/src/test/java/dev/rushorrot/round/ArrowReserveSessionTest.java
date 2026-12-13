@@ -220,10 +220,15 @@ class ArrowReserveSessionTest {
         var wallet = MonsterWallet.EMPTY.credit(176).chooseRole();
         for (int level = 1; level < BowArm.MAX_LEVEL; level++)
             wallet = wallet.buy(base, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, wallet.nextPrice(base, ShopOffer.ARMS_ASSAULT));
-        var participant = new Participant(player, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                123, 0, 3, 0, MonsterRole.SKELETON, 0, 4, wallet);
+        var armed = wallet;
+        var participant = Participant.of(player, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 123; d.joinedAtChallengeNanos = 0; d.lifeSequence = 3;
+            d.monsterRole = MonsterRole.SKELETON; d.monsterDeploymentSequence = 4; d.wallet = armed;
+        });
         // The one-star human every sortie hunts.
-        var human = new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false);
+        var human = Participant.of(quarry, "Quarry", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
         var snapshot = new RoundSnapshot(round, 1, 123, 0, base, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant, quarry, human), true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {

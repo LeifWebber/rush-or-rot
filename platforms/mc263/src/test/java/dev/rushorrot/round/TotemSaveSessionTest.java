@@ -219,13 +219,17 @@ class TotemSaveSessionTest {
     /** {@code withRival} adds a second active human, the one that forces a totem out. */
     Path seed(int charges, boolean withRival) throws Exception {
         Path path = temp.toRealPath().resolve("save-" + UUID.randomUUID() + ".sqlite");
-        var monster = new Participant(hunter, "Hunter", ParticipantRole.MONSTER_LOBBY, false, false, 100, 0, 1, false,
-                MonsterRole.ZOMBIE, 0, 0);
-        var player = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, charges,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false);
+        var monster = Participant.of(hunter, "Hunter", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
+        var player = Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            d.revivalCharges = charges;
+        });
         var players = new LinkedHashMap<UUID, Participant>(Map.of(hunter, monster, human, player));
-        if (withRival) players.put(rival, new Participant(rival, "Rival", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false));
+        if (withRival) players.put(rival, Participant.of(rival, "Rival", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        }));
         var rules = RulesConfig.defaults();
         var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null);

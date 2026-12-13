@@ -301,7 +301,10 @@ class AdminHistoryStoreTest {
     private Path foreignRevisedDatabase(String name) throws Exception {
         Path db = directory.toRealPath().resolve(name);
         try (var store = new SqliteRoundStore(db, "test")) {
-            var participant = new Participant(player, "Alice", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
+            var participant = Participant.of(player, "Alice", d -> {
+                d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
+                d.lifeSequence = 1;
+            });
             var value = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE, 100, 0,
                     Map.of(player, participant), false, false, null);
             store.commit(new SnapshotWrite(round, -1, 0, ForeignEncoding.of(RoundSnapshotCodec.encode(value)),
@@ -339,7 +342,10 @@ class AdminHistoryStoreTest {
         return new HistoryRevision(UUID.randomUUID(), round, edition, new RoundResult(RoundResult.Kind.COMPLETED, winner, "checked result"), nanos, uncertain, action);
     }
     private void create(SqliteRoundStore store) throws Exception {
-        var participant = new Participant(player, "Alice", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
+        var participant = Participant.of(player, "Alice", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
         var value = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE, 100, 0,
                 Map.of(player, participant), false, false, null);
         store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(value), UUID.randomUUID(), "ROUND_CREATED"));

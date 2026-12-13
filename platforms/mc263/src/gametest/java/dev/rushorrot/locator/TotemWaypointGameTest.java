@@ -367,9 +367,10 @@ public final class TotemWaypointGameTest {
         boolean live = true;
 
         void put(TestClient client, ParticipantRole role, int life) {
-            players.put(client.id(), TestParticipants.inRole(role, r -> new Participant(client.id(), client.name(), r, true, false, 0, 0, life, 0,
-                    MonsterRole.ZOMBIE, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0,
-                    MonsterWallet.EMPTY, 0, false)));
+            players.put(client.id(), TestParticipants.inRole(role, r -> Participant.of(client.id(), client.name(), d -> {
+                d.role = r; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = life;
+                d.monsterDeploymentSequence = role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0;
+            })));
             if (!order.contains(client.id())) order.add(client.id());
         }
 

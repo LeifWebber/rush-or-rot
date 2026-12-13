@@ -267,7 +267,10 @@ class MonsterCoinsTest {
                 .mapToObj(stars -> MonsterCoins.starter(RULES, stars)).toList());
         assertTrue(MonsterCoins.starter(RULES, 5) >= MonsterCoins.creeperUnlockPrice(RULES), "Five stars can unlock the creeper at once");
         // 15 kills score 30 threat: four stars, whatever the other human's stars.
-        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
+        var other = Participant.of(UUID.randomUUID(), "Other", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
         var engine = engine(humanParticipant().withThreat(new HumanThreat(1, 15, 0, Set.of())), other);
         assertEquals(4, Bounty.standing(RULES, engine.committed().participants(), human).stars());
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
@@ -284,7 +287,10 @@ class MonsterCoinsTest {
     }
 
     @Test void aKillPaysARevivalAndSendsTheHunterBack() {
-        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
+        var other = Participant.of(UUID.randomUUID(), "Other", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
         var engine = engine(humanParticipant(), other, deployedMonster());
         var bite = origin(monster, ParticipantRole.MONSTER_DEPLOYED, 3, AttackKind.MELEE);
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
@@ -336,8 +342,10 @@ class MonsterCoinsTest {
     @Test void survivalTimeCountsOnlyTheCurrentOnlineLife() {
         var clock = new long[] {0};
         Map<UUID, Participant> players = new LinkedHashMap<>();
-        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 5_000, 50, 2, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0));
+        players.put(human, Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 5_000; d.joinedAtChallengeNanos = 50;
+            d.lifeSequence = 2;
+        }));
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), () -> clock[0]);
         clock[0] = 7_000;
@@ -494,7 +502,10 @@ class MonsterCoinsTest {
      * monster that may only revive.
      */
     private RoundEngine totemHolder(int emeralds) {
-        var other = new Participant(UUID.randomUUID(), "Other", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
+        var other = Participant.of(UUID.randomUUID(), "Other", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
         var engine = engine(humanParticipant().withWallet(MonsterWallet.EMPTY.creditEmeralds(emeralds)), other);
         accept(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, human, 1, 0, 1));
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
@@ -646,13 +657,18 @@ class MonsterCoinsTest {
     }
 
     private Participant humanParticipant() {
-        return new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
+        return Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
     }
 
     /** Camp monster at sortie 2; the engine fixture deploys it as sortie 3, hunting {@link #human} if present. */
     private Participant deployedMonster() {
-        return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, 0, 2);
+        return Participant.of(monster, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+            d.lifeSequence = 1; d.monsterDeploymentSequence = 2;
+        });
     }
 
     private RoundEngine engine(Participant... participants) {

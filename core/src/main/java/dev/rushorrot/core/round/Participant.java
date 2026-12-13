@@ -7,6 +7,10 @@ import java.util.LinkedHashMap;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+/**
+ * One player's standing in the round. Build a new one with {@link #joining} or {@link #of}: the canonical constructor
+ * is only the validation every participant ends in, and its long positional list is not meant to be called directly.
+ */
 public record Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                           long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                           int revivalCharges,
@@ -51,154 +55,22 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         }
     }
 
-    /** A participant that has found no stronghold this round. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       int revivalCharges,
-                       MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence,
-                       MonsterWallet wallet,
-                       long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
-                       WitchRecord witch, Sortie sortie, boolean shelterWaived, Trophies trophies,
-                       PlayerSkin skin, MonsterKills monsterKills) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
-                wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
-                shelterWaived, trophies, skin, monsterKills, null);
-    }
-
-    /** A participant whose skin is unknown and who has killed no human as a monster. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       int revivalCharges,
-                       MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence,
-                       MonsterWallet wallet,
-                       long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
-                       WitchRecord witch, Sortie sortie, boolean shelterWaived, Trophies trophies) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
-                wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
-                shelterWaived, trophies, null, MonsterKills.NONE);
-    }
-
-    /** A participant that owns no heads. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       int revivalCharges,
-                       MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence,
-                       MonsterWallet wallet,
-                       long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
-                       WitchRecord witch, Sortie sortie, boolean shelterWaived) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
-                wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
-                shelterWaived, Trophies.NONE);
-    }
-
-    /** A participant whose 初入荒野 an administrator has not ended. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       int revivalCharges,
-                       MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence,
-                       MonsterWallet wallet,
-                       long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
-                       WitchRecord witch, Sortie sortie) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
-                wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie, false);
-    }
-
-    /** A participant out on no personal hunt. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       int revivalCharges,
-                       MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence,
-                       MonsterWallet wallet,
-                       long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
-                       WitchRecord witch) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
-                wallet, lifeHumanNanos, entering, threat, huntLocks, witch, Sortie.NONE);
-    }
-
     /** Bounded like the snapshot's participant table: one lock per human at most. */
     public static final int MAX_HUNT_LOCKS = 10_000;
 
-    /** A participant the camp witch remembers nothing of. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       int revivalCharges,
-                       MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence,
-                       MonsterWallet wallet,
-                       long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
-                wallet, lifeHumanNanos, entering, threat, huntLocks, WitchRecord.NONE);
+    /** A player first seen this round: connected and waiting in the lobby, with nothing yet to their name. */
+    public static Participant joining(UUID id, String name) {
+        return of(id, name, d -> d.online = true);
     }
 
-    /** A participant that holds no hunt lock. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       int revivalCharges,
-                       MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence,
-                       MonsterWallet wallet,
-                       long lifeHumanNanos, boolean entering, HumanThreat threat) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
-                wallet, lifeHumanNanos, entering, threat, Map.of(), WitchRecord.NONE);
-    }
-
-    /** A participant whose current life has shown no threat yet. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       int revivalCharges,
-                       MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence,
-                       MonsterWallet wallet,
-                       long lifeHumanNanos, boolean entering) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
-                wallet, lifeHumanNanos, entering, HumanThreat.NONE);
-    }
-
-    /** A participant that is not waiting for the profile adapter; stored snapshots never are. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       int revivalCharges,
-                       MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence,
-                       MonsterWallet wallet, long lifeHumanNanos) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
-                wallet, lifeHumanNanos, false);
-    }
-
-    /** A participant whose current human life has not yet accrued survival time. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       int revivalCharges,
-                       MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence,
-                       MonsterWallet wallet) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
-                wallet, 0);
-    }
-
-    /** A participant with an empty wallet: one that has not been a monster yet, or a fixture that needs no coins. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       int revivalCharges,
-                       MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldownNanos, monsterDeploymentSequence, MonsterWallet.EMPTY);
+    /**
+     * A participant built from {@link Draft}'s defaults, offline in the lobby and never admitted, with {@code fields}
+     * setting only what differs. Snapshot decoding, administrative edits and test fixtures start here.
+     */
+    public static Participant of(UUID id, String name, Consumer<Draft> fields) {
+        var draft = new Draft(id, name);
+        fields.accept(draft);
+        return draft.build();
     }
 
     public boolean revivalEntitled() { return revivalCharges > 0; }
@@ -235,9 +107,26 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     public Participant exitCompetition(ParticipantRole destination) {
         if (!destination.isExcluded()) throw new IllegalArgumentException("退出身份必须为主动退出或取消资格");
         // Deliberately not a copy(): only the history survives, so any field added later is cleared on exit.
-        return new Participant(id, name, destination, connected(), false, humanNanos, joinedAtChallengeNanos,
-                lifeSequence, 0, monsterRole, 0,
-                monsterDeploymentSequence).withRecordOf(this);
+        boolean connected = connected();
+        return of(id, name, d -> {
+            d.role = destination; d.online = connected; d.humanNanos = humanNanos;
+            d.joinedAtChallengeNanos = joinedAtChallengeNanos; d.lifeSequence = lifeSequence;
+            d.monsterRole = monsterRole; d.monsterDeploymentSequence = monsterDeploymentSequence;
+        }).withRecordOf(this);
+    }
+
+    /**
+     * This fallen human as a fresh camp monster: the round's history, the remaining revival charges and the witch's
+     * memory go with it; everything that belonged to the human life is left behind.
+     */
+    Participant fallToMonster(long cooldown, MonsterWallet startingWallet) {
+        // Deliberately not a copy(), like exitCompetition: any field added later starts over in the camp.
+        return of(id, name, d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = online; d.humanNanos = humanNanos;
+            d.joinedAtChallengeNanos = joinedAtChallengeNanos; d.lifeSequence = lifeSequence;
+            d.revivalCharges = revivalCharges; d.monsterCooldownNanos = cooldown;
+            d.monsterDeploymentSequence = monsterDeploymentSequence; d.wallet = startingWallet; d.witch = witch;
+        }).withRecordOf(this);
     }
 
     /**
@@ -260,23 +149,6 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     Participant creditMonsterKill(long challengeNanos) { return copy(c -> c.monsterKills = monsterKills.plus(challengeNanos)); }
 
     Participant withMonsterKills(MonsterKills value) { return copy(c -> c.monsterKills = value); }
-
-    /** Compatibility for the former single, non-stacking entitlement. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       boolean revivalEntitled, MonsterRole monsterRole,
-                       long monsterCooldownNanos, int monsterDeploymentSequence) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                revivalEntitled ? 1 : 0, monsterRole, monsterCooldownNanos, monsterDeploymentSequence);
-    }
-
-    /** New participants and identity callers retain the default selections until a lobby choice is committed. */
-    public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
-                       long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
-                       boolean revivalEntitled) {
-        this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                revivalEntitled, MonsterRole.DEFAULT, 0, 0);
-    }
 
     public Participant withSession(String newName, boolean connected) {
         return copy(c -> { c.name = newName; c.online = connected; c.entering = false; });
@@ -435,28 +307,37 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     /** This sortie's reserve arrows (备箭), while it is out with a bow that stocks them. */
     public Optional<Sortie.Reserve> arrowReserve() { return sortie.reserve(); }
 
-    /** Runs {@code change} against a mutable copy of every field, then builds the result through the canonical constructor. */
-    private Participant copy(Consumer<Copy> change) {
-        var copy = new Copy(this);
-        change.accept(copy);
-        return copy.build();
+    /** Runs {@code change} against a draft of every field, then builds the result through the canonical constructor. */
+    private Participant copy(Consumer<Draft> change) {
+        var draft = new Draft(this);
+        change.accept(draft);
+        return draft.build();
     }
 
     /**
-     * Every instance copy goes through here: a field added to the record only needs adding to this class's fields,
-     * its constructor and {@link #build()} to be carried by all of them.
+     * Every field of a participant, mutable, for {@link #of} and every instance copy. A field added to the record
+     * needs adding here (with its default), to the copying constructor and to {@link #build()}, and nowhere else.
+     * Whatever a draft holds, {@link #build()} validates it through the canonical constructor.
      */
-    private static final class Copy {
-        UUID id; String name; ParticipantRole role; boolean online; boolean ready;
-        long humanNanos; long joinedAtChallengeNanos; int lifeSequence; int revivalCharges;
-        MonsterRole monsterRole;
-        long monsterCooldownNanos; int monsterDeploymentSequence;
-        MonsterWallet wallet;
-        long lifeHumanNanos; boolean entering; HumanThreat threat; Map<UUID, Long> huntLocks;
-        WitchRecord witch; Sortie sortie; boolean shelterWaived; Trophies trophies;
-        PlayerSkin skin; MonsterKills monsterKills; StrongholdPlace stronghold;
+    public static final class Draft {
+        public UUID id; public String name;
+        public ParticipantRole role = ParticipantRole.LOBBY; public boolean online; public boolean ready;
+        public long humanNanos; public long joinedAtChallengeNanos = -1; public int lifeSequence;
+        public int revivalCharges;
+        public MonsterRole monsterRole = MonsterRole.DEFAULT;
+        public long monsterCooldownNanos; public int monsterDeploymentSequence;
+        public MonsterWallet wallet = MonsterWallet.EMPTY;
+        public long lifeHumanNanos; public boolean entering;
+        public HumanThreat threat = HumanThreat.NONE; public Map<UUID, Long> huntLocks = Map.of();
+        public WitchRecord witch = WitchRecord.NONE; public Sortie sortie = Sortie.NONE;
+        public boolean shelterWaived; public Trophies trophies = Trophies.NONE;
+        public PlayerSkin skin; public MonsterKills monsterKills = MonsterKills.NONE; public StrongholdPlace stronghold;
 
-        Copy(Participant from) {
+        private Draft(UUID id, String name) {
+            this.id = id; this.name = name;
+        }
+
+        private Draft(Participant from) {
             id = from.id; name = from.name; role = from.role; online = from.online; ready = from.ready;
             humanNanos = from.humanNanos; joinedAtChallengeNanos = from.joinedAtChallengeNanos;
             lifeSequence = from.lifeSequence; revivalCharges = from.revivalCharges;
@@ -468,7 +349,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
             trophies = from.trophies; skin = from.skin; monsterKills = from.monsterKills; stronghold = from.stronghold;
         }
 
-        Participant build() {
+        private Participant build() {
             return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
                     revivalCharges, monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                     wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,

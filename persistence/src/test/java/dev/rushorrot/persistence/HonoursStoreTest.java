@@ -782,8 +782,10 @@ class HonoursStoreTest {
     // ---- Fixtures ---------------------------------------------------------------------------------------------------
 
     private static Participant player(UUID id, String name, ParticipantRole role, int life, PlayerSkin skin, MonsterKills kills) {
-        return new Participant(id, name, role, true, false, 100, 0, life, 0, MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE,
-                false, Trophies.NONE, skin, kills);
+        return Participant.of(id, name, d -> {
+            d.role = role; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = life;
+            d.skin = skin; d.monsterKills = kills;
+        });
     }
 
     private static Participant human(UUID id, String name, PlayerSkin skin) {
@@ -804,9 +806,10 @@ class HonoursStoreTest {
     private void advance(SqliteRoundStore store, UUID round, long challenge, Participant changed, int life) throws Exception {
         var before = current(store, round);
         var players = new LinkedHashMap<>(before.participants());
-        players.put(changed.id(), new Participant(changed.id(), changed.name(), changed.role(), true, false, 100, 0, life, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, HumanThreat.NONE,
-                Map.of(), WitchRecord.NONE, Sortie.NONE, false, Trophies.NONE, changed.skin(), changed.monsterKills()));
+        players.put(changed.id(), Participant.of(changed.id(), changed.name(), d -> {
+            d.role = changed.role(); d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = life;
+            d.skin = changed.skin(); d.monsterKills = changed.monsterKills();
+        }));
         var after = new RoundSnapshot(round, before.sequence(), before.seed(), before.version() + 1, before.rules(), RoundPhase.RUNNING,
                 PauseReason.NONE, challenge, 0, players, false, before.timingUncertain(), null);
         assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, before.version(), after.version(),

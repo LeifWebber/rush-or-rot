@@ -287,8 +287,12 @@ class DeathBatchSessionTest {
     }
     Path seed(ParticipantRole hunterRole) throws Exception {
         Path path = temp.toRealPath().resolve("batch.sqlite");
-        var monster = new Participant(hunter, "Hunter", hunterRole, false, false, 100, 0, 1, false, MonsterRole.ZOMBIE, 0, 0);
-        var human = new Participant(victim, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false);
+        var monster = Participant.of(hunter, "Hunter", d -> {
+            d.role = hunterRole; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
+        var human = Participant.of(victim, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        });
         var rules = RulesConfig.defaults();
         var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, Map.of(hunter, monster, victim, human), true, false, null);

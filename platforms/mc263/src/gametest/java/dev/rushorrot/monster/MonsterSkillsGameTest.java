@@ -515,7 +515,10 @@ public final class MonsterSkillsGameTest {
                 player.setGameMode(GameType.SURVIVAL); client.acknowledge();
                 players.add(player); clients.put(player.getUUID(), client);
                 participants.put(player.getUUID(), TestParticipants.inRole(index == 0 ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
-                        r -> new Participant(player.getUUID(), profile.name(), r, true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1)));
+                        r -> Participant.of(player.getUUID(), profile.name(), d -> {
+                            d.role = r; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                            d.monsterDeploymentSequence = 1;
+                        })));
             }
             owner = players.get(0); target = players.get(1);
         }

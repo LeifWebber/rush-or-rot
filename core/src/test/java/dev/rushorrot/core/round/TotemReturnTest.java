@@ -31,12 +31,17 @@ class TotemReturnTest {
     private static void apply(RoundEngine engine, RoundTransition event) { assertTrue(engine.accept(event)); }
 
     private static Participant human(UUID id) {
-        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false);
+        return Participant.of(id, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 50;
+            d.lifeSequence = 1;
+        });
     }
 
     private Participant camp(UUID id) {
-        return new Participant(id, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3);
+        return Participant.of(id, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+            d.lifeSequence = 1; d.monsterDeploymentSequence = 3;
+        });
     }
 
     private LooseTotem dropped(LooseTotem.Source source) {

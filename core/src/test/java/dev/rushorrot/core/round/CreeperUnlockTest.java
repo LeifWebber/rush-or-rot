@@ -328,12 +328,16 @@ class CreeperUnlockTest {
     }
 
     private Participant camp(int coins) {
-        return new Participant(hunter, "Hunter", ParticipantRole.MONSTER_LOBBY, false, false, 0, 0, 1, false)
+        return Participant.of(hunter, "Hunter", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        })
                 .withWallet(MonsterWallet.EMPTY.credit(coins));
     }
 
     private static Participant human(UUID id, int kills) {
-        return new Participant(id, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)
+        return Participant.of(id, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        })
                 .withThreat(new HumanThreat(1, kills, 0, Set.of()));
     }
 

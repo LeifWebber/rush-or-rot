@@ -30,13 +30,18 @@ class TotemTradeTest {
     }
 
     private static Participant camp(UUID id, int charges, MonsterWallet wallet) {
-        return new Participant(id, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                70, 20, 1, charges, MonsterRole.ZOMBIE, 0, 3).withWallet(wallet);
+        return Participant.of(id, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+            d.lifeSequence = 1; d.revivalCharges = charges; d.monsterDeploymentSequence = 3;
+        }).withWallet(wallet);
     }
 
     private RoundEngine engine(int stock, Participant... monsters) {
         var players = new LinkedHashMap<UUID, Participant>();
-        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 50, 1, false));
+        players.put(human, Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 50;
+            d.lifeSequence = 1;
+        }));
         for (var p : monsters) players.put(p.id(), p);
         var stored = new RoundSnapshot(round, 1, 123, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED, 100, 0,
                 players, true, false, null, Map.of(), false, stock);
@@ -276,8 +281,10 @@ class TotemTradeTest {
 
     @Test void aBuyerOutOnASortieCountsToo() {
         var deployed = camp(buyer, 0, holding(5, 300));
-        deployed = TestHunts.deployed(new Participant(buyer, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3).withWallet(deployed.wallet()));
+        deployed = TestHunts.deployed(Participant.of(buyer, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+            d.lifeSequence = 1; d.monsterDeploymentSequence = 3;
+        }).withWallet(deployed.wallet()));
         assertTrue(TotemTrade.rescueInStock(RULES, 1, List.of(deployed)), "It can come back to the trader and buy");
     }
 
@@ -289,8 +296,10 @@ class TotemTradeTest {
             assertEquals(RoundPhase.SETTLING, setup.view().phase());
             assertEquals(RoundResult.Kind.FAILED, setup.view().result().kind());
         }
-        assertFalse(TotemTrade.rescueInStock(RULES, 1, List.of(new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE,
-                true, false, 100, 50, 1, false).withWallet(holding(5, THRESHOLD)))), "Only a monster buys");
+        assertFalse(TotemTrade.rescueInStock(RULES, 1, List.of(Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 50;
+            d.lifeSequence = 1;
+        }).withWallet(holding(5, THRESHOLD)))), "Only a monster buys");
     }
 
     @Test void takingTheEmeraldsThatQualifyTheBuyerFailsTheRescueAtOnce() {

@@ -230,7 +230,10 @@ public final class MonsterNativeWeaponsGameTest {
         var participants = new HashMap<UUID, Participant>();
         for (var player : List.of(owner, first, second)) participants.put(player.getUUID(), TestParticipants.inRole(
                 player == owner ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
-                r -> new Participant(player.getUUID(), player.getGameProfile().name(), r, true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1)));
+                r -> Participant.of(player.getUUID(), player.getGameProfile().name(), d -> {
+                    d.role = r; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                    d.monsterDeploymentSequence = 1;
+                })));
         var events = new ArrayList<CombatEvent>();
         var sealedBatch = new UUID[1];
         test.runAfterDelay(80, () -> {
@@ -354,8 +357,10 @@ public final class MonsterNativeWeaponsGameTest {
     private static MonsterCombatRuntime.Scope formalCombat(net.minecraft.server.level.ServerPlayer... players) {
         var level = players[0].level(); var round = UUID.randomUUID();
         var participants = new HashMap<UUID, Participant>();
-        for (var player : players) participants.put(player.getUUID(), TestParticipants.deployed(new Participant(player.getUUID(),
-                player.getGameProfile().name(), ParticipantRole.MONSTER_LOBBY, true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1)));
+        for (var player : players) participants.put(player.getUUID(), TestParticipants.deployed(Participant.of(player.getUUID(), player.getGameProfile().name(), d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            d.monsterDeploymentSequence = 1;
+        })));
         return RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
             public Optional<RoundSnapshot> snapshot() { return Optional.of(new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(),
                     RoundPhase.RUNNING, PauseReason.NONE, 0, 0, participants, false, false, null)); }

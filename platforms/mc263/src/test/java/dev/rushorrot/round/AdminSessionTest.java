@@ -253,8 +253,11 @@ final class AdminSessionTest {
         var role = phase == RoundPhase.RUNNING ? ParticipantRole.HUMAN_ACTIVE : ParticipantRole.LOBBY;
         var round = new RoundSnapshot(UUID.randomUUID(), 1, 12345, 0, RulesConfig.defaults(), phase,
                 phase == RoundPhase.RUNNING ? PauseReason.SERVER_STOPPED : PauseReason.NOT_RUNNING, 0, 0,
-                Map.of(player, new Participant(player, "Human", role, true, phase != RoundPhase.RUNNING, 0,
-                        phase == RoundPhase.RUNNING ? 0 : -1, phase == RoundPhase.RUNNING ? 1 : 0, false)), true, false, null);
+                Map.of(player, Participant.of(player, "Human", d -> {
+                    d.role = role; d.online = true; d.ready = phase != RoundPhase.RUNNING;
+                    d.joinedAtChallengeNanos = phase == RoundPhase.RUNNING ? 0 : -1;
+                    d.lifeSequence = phase == RoundPhase.RUNNING ? 1 : 0;
+                })), true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {
             store.commit(new SnapshotWrite(round.roundId(), -1, 0, RoundSnapshotCodec.encode(round), UUID.randomUUID(), "INITIAL"));
         }

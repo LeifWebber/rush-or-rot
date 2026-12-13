@@ -238,7 +238,7 @@ public final class AdminCommandGameTest {
         UUID player = UUID.randomUUID();
         var rules = RulesConfig.defaults();
         var initial = new RoundSnapshot(UUID.randomUUID(), 1, 123, 0, rules, RoundPhase.WAITING, PauseReason.NOT_RUNNING,
-                0, 0, Map.of(player, new Participant(player, "Human", ParticipantRole.LOBBY, true, true, 0, -1, 0, false)), true, false, null);
+                0, 0, Map.of(player, Participant.of(player, "Human", d -> { d.online = true; d.ready = true; })), true, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {
             store.commit(new SnapshotWrite(initial.roundId(), -1, 0, RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "ROUND_CREATED"));
         }
@@ -305,8 +305,12 @@ public final class AdminCommandGameTest {
         UUID roundId = UUID.randomUUID(), target = UUID.randomUUID(), human = UUID.randomUUID();
         var rules = RulesConfig.defaults();
         var initial = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
-                0, 0, Map.of(target, new Participant(target, "Monster", ParticipantRole.MONSTER_LOBBY, false, false, 0, 0, 1, false),
-                        human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)),
+                0, 0, Map.of(target, Participant.of(target, "Monster", d -> {
+                    d.role = ParticipantRole.MONSTER_LOBBY; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                }),
+                        human, Participant.of(human, "Human", d -> {
+                            d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                        })),
                 true, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {
             store.commit(new SnapshotWrite(roundId, -1, 0, RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "ROUND_CREATED"));
@@ -383,7 +387,9 @@ public final class AdminCommandGameTest {
         long lock = 45_000_000_000L;
         var initial = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 0, 0, Map.of(first, monster(first, "First", Map.of(human, lock)), second, monster(second, "Second", Map.of()),
-                        human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false)),
+                        human, Participant.of(human, "Human", d -> {
+                            d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                        })),
                 true, false, null);
         try (var store = new SqliteRoundStore(database, "test")) {
             store.commit(new SnapshotWrite(roundId, -1, 0, RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "ROUND_CREATED"));
@@ -486,8 +492,12 @@ public final class AdminCommandGameTest {
         UUID roundId = UUID.randomUUID(), human = UUID.randomUUID(), monster = UUID.randomUUID(), late = UUID.randomUUID();
         var rules = RulesConfig.defaults();
         var players = new java.util.LinkedHashMap<UUID, Participant>();
-        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, false));
-        players.put(late, new Participant(late, "Late", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 50, 1, false));
+        players.put(human, Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        }));
+        players.put(late, Participant.of(late, "Late", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 50; d.lifeSequence = 1;
+        }));
         players.put(monster, monster(monster, "Monster", Map.of(human, 45_000_000_000L)));
         var live = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.NONE, 5, 0, players, false, true, null);
         var rescue = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RESCUE, PauseReason.ADMIN, 5, 30_000_000_000L,
@@ -507,9 +517,10 @@ public final class AdminCommandGameTest {
                 "Only a racing human offers its bounty");
         test.assertFalse(labels(dev.rushorrot.admin.AdminPages.bounty(live, players.get(human))).contains("解除锁定"), "Nothing to lift yet");
         var lockedPlayers = new java.util.LinkedHashMap<>(players);
-        lockedPlayers.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, 0,
-                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 0, 0,
-                dev.rushorrot.core.round.MonsterWallet.EMPTY, 0, false, new dev.rushorrot.core.round.HumanThreat(1, 0, 0, java.util.Set.of(), 5)));
+        lockedPlayers.put(human, Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            d.threat = new dev.rushorrot.core.round.HumanThreat(1, 0, 0, java.util.Set.of(), 5);
+        }));
         var locked = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.NONE, 5, 0, lockedPlayers, false, true, null);
         var lockedPage = dev.rushorrot.admin.AdminPages.bounty(locked, lockedPlayers.get(human));
         test.assertTrue(labels(lockedPage).contains("解除锁定") && text(lockedPage).contains("★★★★★（已锁定）"),
@@ -518,7 +529,7 @@ public final class AdminCommandGameTest {
                 .contains("悬赏 ★★★★★ · 威胁 0 · 已锁定 · 头号悬赏"), "The player page shows the lock");
         dialogs.add(lockedPage);
         var waiting = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.WAITING, PauseReason.NOT_RUNNING, 0, 0,
-                Map.of(human, new Participant(human, "Human", ParticipantRole.LOBBY, true, false, 0, -1, 0, false)), false, false, null);
+                Map.of(human, Participant.joining(human, "Human")), false, false, null);
         dialogs.add(dev.rushorrot.admin.AdminPages.main(main(waiting, Optional.empty(), false)));
         dialogs.add(dev.rushorrot.admin.AdminPages.player(waiting, waiting, waiting.participants().get(human), true, false));
         // 二期: every fault the panel can show, each recovery step, and the new confirmation and record pages.
@@ -664,9 +675,12 @@ public final class AdminCommandGameTest {
     }
 
     private static Participant monster(UUID id, String name, Map<UUID, Long> locks) {
-        return new Participant(id, name, ParticipantRole.MONSTER_LOBBY, false, false, 0, 0, 1, 0,
-                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 45_000_000_000L, 0, dev.rushorrot.core.round.MonsterWallet.EMPTY.credit(10), 0, false,
-                dev.rushorrot.core.round.HumanThreat.NONE, locks);
+        return Participant.of(id, name, d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            d.monsterCooldownNanos = 45_000_000_000L;
+            d.wallet = dev.rushorrot.core.round.MonsterWallet.EMPTY.credit(10);
+            d.huntLocks = locks;
+        });
     }
 
     private static CommandSourceStack permission(CommandSourceStack source, int level) {
@@ -713,8 +727,10 @@ public final class AdminCommandGameTest {
     private static UUID seedHistoricalFixture(Path database) throws Exception {
         UUID history = UUID.randomUUID(), player = UUID.randomUUID();
         var rules = RulesConfig.defaults();
-        var participant = new Participant(player, "Historical Player", ParticipantRole.HUMAN_ACTIVE,
-                false, false, 9_000_000_000L, 0, 1, false);
+        var participant = Participant.of(player, "Historical Player", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 9_000_000_000L; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
         var running = new RoundSnapshot(history, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.NO_ONLINE_HUMANS,
                 9_000_000_000L, 0, Map.of(player, participant), false, false, null);
         var settled = new RoundSnapshot(history, 1, 123, 1, rules, RoundPhase.SETTLING, PauseReason.SETTLED,

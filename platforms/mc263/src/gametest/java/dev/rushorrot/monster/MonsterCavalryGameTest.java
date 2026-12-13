@@ -1089,7 +1089,10 @@ public final class MonsterCavalryGameTest {
         var participants = new HashMap<UUID, Participant>();
         for (var player : List.of(monster, human)) participants.put(player.getUUID(), TestParticipants.inRole(
                 player == monster ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
-                r -> new Participant(player.getUUID(), player.getGameProfile().name(), r, true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1)));
+                r -> Participant.of(player.getUUID(), player.getGameProfile().name(), d -> {
+                    d.role = r; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                    d.monsterDeploymentSequence = 1;
+                })));
         return RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
             public Optional<RoundSnapshot> snapshot() { return Optional.of(new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(),
                     RoundPhase.RUNNING, PauseReason.NONE, 0, 0, participants, false, false, null)); }

@@ -14,8 +14,10 @@ class LateShelterTest {
     final RulesConfig hardcore = RulesConfig.defaults();
 
     static Participant human(long joinedAt, int life, long lifeHuman) {
-        return new Participant(UUID.randomUUID(), "Late", ParticipantRole.HUMAN_ACTIVE, true, false, lifeHuman, joinedAt, life, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, lifeHuman);
+        return Participant.of(UUID.randomUUID(), "Late", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = lifeHuman;
+            d.joinedAtChallengeNanos = joinedAt; d.lifeSequence = life; d.lifeHumanNanos = lifeHuman;
+        });
     }
 
     @Test void defaultsToFiveMinutesOfTheFirstLifesOwnHumanTime() {
