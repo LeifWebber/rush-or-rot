@@ -43,15 +43,15 @@ class ParticipantCopyTest {
     private static Participant deployed() {
         return new Participant(ID, "Alpha", ParticipantRole.MONSTER_DEPLOYED, false, false,
                 9_000, 500, 3, 4, MonsterRole.SKELETON, 7_000, 5,
-                Map.of(MonsterSkill.SKELETON_QUIVER, 123_456L), WALLET, 2_000, true, THREAT, LOCKS, WITCH,
-                Sortie.onto(QUARRY, 3), true, TROPHIES, SKIN, KILLS, STRONGHOLD);
+                WALLET, 2_000, true, THREAT, LOCKS, WITCH,
+                Sortie.onto(QUARRY), true, TROPHIES, SKIN, KILLS, STRONGHOLD);
     }
 
     /** A ready lobby player, online, with leftovers from an earlier monster identity. */
     private static Participant lobby(int lifeSequence) {
         return new Participant(ID, "Bravo", ParticipantRole.LOBBY, true, true,
                 8_000, 400, lifeSequence, 5, MonsterRole.CREEPER, 6_000, 4,
-                Map.of(MonsterSkill.SKELETON_QUIVER, 654_321L), WALLET, 1_500, false, THREAT, LOCKS, WITCH,
+                WALLET, 1_500, false, THREAT, LOCKS, WITCH,
                 Sortie.NONE, true, TROPHIES);
     }
 
@@ -59,16 +59,16 @@ class ParticipantCopyTest {
     private static Participant human() {
         return new Participant(ID, "Charlie", ParticipantRole.HUMAN_ACTIVE, true, false,
                 7_000, 600, 2, 3, MonsterRole.ZOMBIE, 5_000, 6,
-                Map.of(MonsterSkill.SKELETON_QUIVER, 222L), WALLET, 1_000, false,
+                WALLET, 1_000, false,
                 THREAT, LOCKS, WITCH, Sortie.NONE, false, TROPHIES);
     }
 
-    /** A camp monster with a paused sortie and revival supplies on order, online and fully admitted. */
+    /** A camp monster with revival supplies on order, online and fully admitted. */
     private static Participant camp() {
         return new Participant(ID, "Delta", ParticipantRole.MONSTER_LOBBY, true, false,
                 6_000, 300, 2, 2, MonsterRole.ZOMBIE, 4_000, 3,
-                Map.of(MonsterSkill.SKELETON_QUIVER, 333L), WALLET, 500, false, THREAT, LOCKS, WITCH,
-                new Sortie(Optional.empty(), 3), true, TROPHIES);
+                WALLET, 500, false, THREAT, LOCKS, WITCH,
+                Sortie.NONE, true, TROPHIES);
     }
 
     private static List<Participant> everyKind() { return List.of(deployed(), lobby(2), human(), camp()); }
@@ -119,7 +119,7 @@ class ParticipantCopyTest {
                 "role", ParticipantRole.HUMAN_ACTIVE, "sortie", Sortie.NONE, "shelterWaived", false);
         var human = human();
         assertChanged(human, human.withRole(ParticipantRole.MONSTER_LOBBY),
-                "role", ParticipantRole.MONSTER_LOBBY, "sortie", new Sortie(Optional.empty(), 0));
+                "role", ParticipantRole.MONSTER_LOBBY);
     }
 
     @Test void accrueAddsToBothSurvivalClocks() {
@@ -149,10 +149,10 @@ class ParticipantCopyTest {
         }
     }
 
-    @Test void monsterLobbyKeepsAPausedSortieOnlyForAParkedBody() {
+    @Test void monsterLobbyForgetsTheSortieEvenForAParkedBody() {
         var base = deployed();
         assertChanged(base, base.monsterLobby(1_234), "role", ParticipantRole.MONSTER_LOBBY, "monsterCooldownNanos", 1_234L,
-                "entering", false, "sortie", new Sortie(Optional.empty(), 3));
+                "entering", false, "sortie", Sortie.NONE);
         var unparked = base.withWallet(OTHER_WALLET);
         assertChanged(unparked, unparked.monsterLobby(1_234), "role", ParticipantRole.MONSTER_LOBBY,
                 "monsterCooldownNanos", 1_234L, "entering", false, "sortie", Sortie.NONE);
@@ -242,7 +242,7 @@ class ParticipantCopyTest {
             assertChanged(base, base.withWallet(OTHER_WALLET), "wallet", OTHER_WALLET);
         }
         var deployed = deployed();
-        var other = Sortie.onto(OTHER, 2);
+        var other = Sortie.onto(OTHER);
         assertChanged(deployed, deployed.withSortie(other), "sortie", other);
     }
 
@@ -256,23 +256,12 @@ class ParticipantCopyTest {
         }
     }
 
-    @Test void skillCooldownsMergeAndClearOnZero() {
-        for (var base : everyKind()) {
-            var set = new LinkedHashMap<>(base.monsterSkillReadyAtMillis());
-            set.put(MonsterSkill.SKELETON_QUIVER, 77L);
-            assertChanged(base, base.withMonsterSkillReadyAt(MonsterSkill.SKELETON_QUIVER, 77), "monsterSkillReadyAtMillis", set);
-            var cleared = new LinkedHashMap<>(base.monsterSkillReadyAtMillis());
-            cleared.remove(MonsterSkill.SKELETON_QUIVER);
-            assertChanged(base, base.withMonsterSkillReadyAt(MonsterSkill.SKELETON_QUIVER, 0), "monsterSkillReadyAtMillis", cleared);
-        }
-    }
-
     @Test void exitCompetitionKeepsOnlyTheHistoryOfAParticipant() {
         for (var base : everyKind()) {
             for (var destination : List.of(ParticipantRole.WITHDRAWN, ParticipantRole.DISQUALIFIED)) {
                 assertChanged(base, base.exitCompetition(destination), "role", destination, "online", base.connected(),
                         "ready", false, "revivalCharges", 0, "monsterCooldownNanos", 0L,
-                        "monsterSkillReadyAtMillis", Map.of(), "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
+                        "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
                         "entering", false, "threat", HumanThreat.NONE, "huntLocks", Map.of(), "witch", WitchRecord.NONE,
                         "sortie", Sortie.NONE, "shelterWaived", false, "trophies", Trophies.NONE);
             }

@@ -342,7 +342,7 @@ public final class RevivalTotemGameTest {
 
         void set(UUID roundId, ServerPlayer player, ParticipantRole role, int life, int charges, int sortie, boolean online) {
             var participant = new Participant(player.getUUID(), player.getScoreboardName(), role, online, false, 0, 0, life, charges,
-                    MonsterRole.ZOMBIE, 0, sortie, Map.of(), MonsterWallet.EMPTY, 0, false);
+                    MonsterRole.ZOMBIE, 0, sortie, MonsterWallet.EMPTY, 0, false);
             round = new RoundSnapshot(roundId, 1, 1, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE, 0, 0,
                     Map.of(player.getUUID(), participant), false, false, null);
         }

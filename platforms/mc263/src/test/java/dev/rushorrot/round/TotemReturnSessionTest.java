@@ -75,7 +75,7 @@ class TotemReturnSessionTest {
         var monster = new Participant(hunter, "Hunter", ParticipantRole.MONSTER_LOBBY, false, false, 100, 0, 1, false,
                 MonsterRole.CREEPER, 0, 0);
         var player = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false);
         var players = new LinkedHashMap<UUID, Participant>(Map.of(hunter, monster, human, player));
         var totems = new LinkedHashMap<UUID, LooseTotem>();
         for (var token : List.of(kept, lost))

@@ -64,6 +64,8 @@ public final class CampTransfers {
     private final Map<UUID, List<Payload>> pendingDrops = new HashMap<>();
     private final Map<UUID, Loose> loose = new HashMap<>();
     private final List<Stranded> stranded = new ArrayList<>();
+    /** Stranded heads whose pickup is requested and not answered yet: asked for once at a time. */
+    private final java.util.Set<Stranded> returning = new java.util.HashSet<>();
     private UUID round;
 
     private CampTransfers(CampAccess access) { this.access = access; }
@@ -199,7 +201,7 @@ public final class CampTransfers {
     }
 
     /**
-     * Asks for each stranded head to enter its owner's record again, as a pickup. A busy session, an owner away from the
+     * Asks for each stranded head to enter its owner's record again, as a pickup. A request still unanswered, an owner away from the
      * camp or offline, or a full round only postpones it. Nothing can be done for an owner whose life, place in the
      * round or round itself is over, nor after a server stop: such a head is lost, like one lying on the ground.
      */
@@ -213,9 +215,9 @@ public final class CampTransfers {
                 stranded.remove(head);
                 continue;
             }
-            if (p.role() != ParticipantRole.MONSTER_LOBBY || !p.online() || access.busy(p.id()) || access.session().mutationPending()) continue;
+            if (p.role() != ParticipantRole.MONSTER_LOBBY || !p.online() || access.busy(p.id()) || !returning.add(head)) continue;
             access.session().requestTrophyPickup(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), head.trophy(),
-                    reply -> { if (reply.success()) stranded.remove(head); });
+                    reply -> { returning.remove(head); if (reply.success()) stranded.remove(head); });
         }
     }
 

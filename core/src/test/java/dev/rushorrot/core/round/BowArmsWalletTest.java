@@ -7,7 +7,6 @@ import dev.rushorrot.core.config.RulesConfig;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -59,7 +58,7 @@ class BowArmsWalletTest {
         assertEquals(4, wallet.ladderBought(ShopOffer.ARMS_HEAVY));
         assertEquals(List.of(ShopOffer.SOULCATCHER_TIER), ShopOffer.SOULCATCHER_TIER.ladder(), "other offers climb alone");
         assertEquals(2000 - 176, wallet.coins(), "four levels cost 16 + 32 + 64 + 64");
-        assertEquals(new BowArms(3, 2, 2, Set.of()), wallet.bowArms());
+        assertEquals(new BowArms(3, 2, 2), wallet.bowArms());
     }
 
     @Test void twelveLevelsCost688AndEachDirectionStopsAtItsTop() {
@@ -75,7 +74,7 @@ class BowArmsWalletTest {
         wallet = buy(wallet, times(ShopOffer.ARMS_HEAVY, 4));
         assertEquals(2000 - 688, wallet.coins());
         assertEquals(688, wallet.netSpent());
-        assertEquals(new BowArms(5, 5, 5, Set.of(BowSkill.QUIVER, BowSkill.GATHER)), wallet.bowArms());
+        assertEquals(new BowArms(5, 5, 5), wallet.bowArms());
     }
 
     @Test void upgradesStayThroughSortiesAndCountOnceTowardWorth() {
@@ -92,45 +91,24 @@ class BowArmsWalletTest {
         assertEquals((16 + 32 + 64 + 64) * 100, once.sortieInvestment());
     }
 
-    @Test void theQuiverWinsWhenAssaultTopsOutFirst() {
+    @Test void eachDirectionAtTheTopBringsItsSkillWhicheverCameFirst() {
         var wallet = buy(skeleton(2000), times(ShopOffer.ARMS_ASSAULT, 4));
-        assertEquals(Optional.of(BowSkill.QUIVER), wallet.sneakSkill());
+        assertEquals(Set.of(BowSkill.QUIVER), wallet.bowArms().skills());
         wallet = buy(wallet, times(ShopOffer.ARMS_HEAVY, 4));
-        assertEquals(Optional.of(BowSkill.QUIVER), wallet.sneakSkill(), "heavy reaching level 5 later grants no breath");
-        assertEquals(new BowArms(5, 1, 5, Set.of(BowSkill.QUIVER)), wallet.bowArms());
-    }
-
-    @Test void theHeldBreathWinsWhenHeavyTopsOutFirst() {
-        var wallet = buy(skeleton(2000), ShopOffer.ARMS_ASSAULT, ShopOffer.ARMS_ASSAULT, ShopOffer.ARMS_ASSAULT);
-        wallet = buy(wallet, times(ShopOffer.ARMS_HEAVY, 4));
-        assertEquals(Optional.of(BowSkill.BREATH), wallet.sneakSkill());
-        wallet = buy(wallet, ShopOffer.ARMS_ASSAULT);
-        assertEquals(new BowArms(5, 1, 5, Set.of(BowSkill.BREATH)), wallet.bowArms());
-    }
-
-    @Test void steadyAloneGathersAndKeepsNoSneakingSkill() {
-        var wallet = buy(skeleton(2000), times(ShopOffer.ARMS_STEADY, 3));
-        assertEquals(Set.of(), wallet.bowArms().skills());
+        assertEquals(new BowArms(5, 1, 5), wallet.bowArms());
+        assertEquals(Set.of(BowSkill.QUIVER, BowSkill.BREATH), wallet.bowArms().skills(), "heavy topping out later still brings the breath");
+        wallet = buy(wallet, times(ShopOffer.ARMS_STEADY, 3));
+        assertEquals(Set.of(BowSkill.QUIVER, BowSkill.BREATH), wallet.bowArms().skills(), "steady at 4 gathers nothing yet");
         wallet = buy(wallet, ShopOffer.ARMS_STEADY);
-        assertEquals(Optional.empty(), wallet.sneakSkill());
-        assertEquals(Set.of(BowSkill.GATHER), wallet.bowArms().skills());
-    }
-
-    @Test void aSneakingSkillNeedsItsDirectionAtTheTop() {
-        assertThrows(IllegalArgumentException.class, () -> new MonsterWallet(0, true, Map.of(ShopOffer.ARMS_ASSAULT, 3), Map.of(),
-                Map.of(), List.of(), List.of(), 0, Map.of(), "", 0, CreeperTicket.NONE, 0, 0, Map.of(), Optional.of(BowSkill.QUIVER)));
-        assertThrows(IllegalArgumentException.class, () -> new MonsterWallet(0, true, Map.of(ShopOffer.ARMS_STEADY, 4), Map.of(),
-                Map.of(), List.of(), List.of(), 0, Map.of(), "", 0, CreeperTicket.NONE, 0, 0, Map.of(), Optional.of(BowSkill.GATHER)));
-        assertDoesNotThrow(() -> new MonsterWallet(0, true, Map.of(ShopOffer.ARMS_HEAVY, 4), Map.of(),
-                Map.of(), List.of(), List.of(), 0, Map.of(), "", 0, CreeperTicket.NONE, 0, 0, Map.of(), Optional.of(BowSkill.BREATH)));
+        assertEquals(Set.of(BowSkill.values()), wallet.bowArms().skills());
     }
 
     @Test void revivalEmptiesTheUpgradesAndTheSkill() {
         var wallet = buy(skeleton(2000), times(ShopOffer.ARMS_ASSAULT, 4));
         var skeleton = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 1,
-                SKELETON, 0, 2, Map.of()).withWallet(wallet);
+                SKELETON, 0, 2).withWallet(wallet);
         assertEquals(BowArms.NONE, skeleton.revive().wallet().bowArms());
-        assertEquals(Optional.empty(), skeleton.revive().wallet().sneakSkill());
+        assertEquals(Set.of(), skeleton.revive().wallet().bowArms().skills());
     }
 
     private static MonsterWallet gatherer() {
@@ -174,7 +152,7 @@ class BowArmsWalletTest {
         assertEquals(20.0, RULES.combatValues().get(MonsterCoins.GATHER_CAP));
         var human = new Participant(this.human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
         var skeleton = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                SKELETON, 0, 2, Map.of()).withWallet(buy(skeleton(500), times(ShopOffer.ARMS_STEADY, 4)));
+                SKELETON, 0, 2).withWallet(buy(skeleton(500), times(ShopOffer.ARMS_STEADY, 4)));
         Map<UUID, Participant> players = new LinkedHashMap<>();
         players.put(this.human, human); players.put(monster, skeleton);
         MonotonicClock clock = () -> 0;

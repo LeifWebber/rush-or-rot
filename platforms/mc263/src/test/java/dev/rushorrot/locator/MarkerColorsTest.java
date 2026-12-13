@@ -105,6 +105,6 @@ class MarkerColorsTest {
     static Participant participant(UUID id, ParticipantRole role) {
         boolean lobby = role == ParticipantRole.LOBBY;
         return new Participant(id, "P", role, true, false, 0, lobby ? -1 : 0, lobby ? 0 : 1, 0, MonsterRole.ZOMBIE,
-                0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, MonsterWallet.EMPTY, 0, false);
     }
 }

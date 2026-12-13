@@ -782,7 +782,7 @@ class HonoursStoreTest {
     // ---- Fixtures ---------------------------------------------------------------------------------------------------
 
     private static Participant player(UUID id, String name, ParticipantRole role, int life, PlayerSkin skin, MonsterKills kills) {
-        return new Participant(id, name, role, true, false, 100, 0, life, 0, MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE,
+        return new Participant(id, name, role, true, false, 100, 0, life, 0, MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE,
                 false, Trophies.NONE, skin, kills);
     }
 
@@ -805,7 +805,7 @@ class HonoursStoreTest {
         var before = current(store, round);
         var players = new LinkedHashMap<>(before.participants());
         players.put(changed.id(), new Participant(changed.id(), changed.name(), changed.role(), true, false, 100, 0, life, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE,
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, HumanThreat.NONE,
                 Map.of(), WitchRecord.NONE, Sortie.NONE, false, Trophies.NONE, changed.skin(), changed.monsterKills()));
         var after = new RoundSnapshot(round, before.sequence(), before.seed(), before.version() + 1, before.rules(), RoundPhase.RUNNING,
                 PauseReason.NONE, challenge, 0, players, false, before.timingUncertain(), null);
