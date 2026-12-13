@@ -91,8 +91,10 @@ class RoundSnapshotCodecTest {
     }
 
     @Test void negativeRevivalCreditsAreRejected() {
-        var player = new Participant(ACTIVE, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                0, 0, 1, 123456789, MonsterRole.ZOMBIE, 0, 0);
+        var player = Participant.of(ACTIVE, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            d.revivalCharges = 123456789;
+        });
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.NONE, 0, 0, Map.of(ACTIVE, player), true, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
@@ -111,9 +113,14 @@ class RoundSnapshotCodecTest {
     }
 
     private static RoundSnapshot withTotems(Map<UUID, LooseTotem> totems, MonsterWallet wallet) {
-        var victim = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_LOBBY, true, false,
-                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 0).withWallet(wallet);
-        var killer = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
+        var victim = Participant.of(VICTIM, "Victim", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 2;
+        }).withWallet(wallet);
+        var killer = Participant.of(KILLER, "Killer", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
         return new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, victim, KILLER, killer), false, false, null, totems);
     }
@@ -185,9 +192,15 @@ class RoundSnapshotCodecTest {
     static final int AFTER_THREAT = 7, AFTER_HUNT_LOCKS = 6, AFTER_WITCH = 5, AFTER_SORTIE = 4;
 
     @Test void bankedSpendingRoundTripsAndAnEmptyWitchRecordIsRejected() {
-        var guide = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false)
+        var guide = Participant.of(KILLER, "Killer", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 2;
+        })
                 .withWitch(WitchRecord.NONE.withGuideSeen().withSpent(180));
-        var bare = new Participant(VICTIM, "Victim", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false)
+        var bare = Participant.of(VICTIM, "Victim", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 2;
+        })
                 .withWitch(WitchRecord.NONE.withSpent(40));
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(KILLER, guide, VICTIM, bare), false, false, null);
@@ -310,9 +323,14 @@ class RoundSnapshotCodecTest {
     }
 
     @Test void sortiesRoundTripAndOnlyAMonsterOutHuntingKnowsItsQuarry() {
-        var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_LOBBY, true, false,
-                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 1).deployedOn(Sortie.onto(KILLER));
-        var killer = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
+        var hunter = Participant.of(VICTIM, "Victim", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 2; d.monsterDeploymentSequence = 1;
+        }).deployedOn(Sortie.onto(KILLER));
+        var killer = Participant.of(KILLER, "Killer", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, hunter, KILLER, killer), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
@@ -333,8 +351,10 @@ class RoundSnapshotCodecTest {
 
     @Test void aDeployedMonsterWithoutAQuarryIsRejected() throws Exception {
         // No encoder writes one: write a camp monster with no sortie, then relabel it as out.
-        var camper = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_LOBBY, true, false,
-                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 1);
+        var camper = Participant.of(VICTIM, "Victim", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 2; d.monsterDeploymentSequence = 1;
+        });
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, camper), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
@@ -362,8 +382,10 @@ class RoundSnapshotCodecTest {
     }
 
     @Test void theStarsAQuarryFellWithRoundTripAndRejectCorruption() {
-        var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_LOBBY, true, false,
-                10, 0, 2, 0, MonsterRole.SKELETON, 0, 1)
+        var hunter = Participant.of(VICTIM, "Victim", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 2; d.monsterRole = MonsterRole.SKELETON; d.monsterDeploymentSequence = 1;
+        })
                 .deployedOn(new Sortie(java.util.Optional.of(KILLER), false, java.util.Optional.empty(), java.util.Optional.of(4)));
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, hunter), false, false, null);
@@ -382,8 +404,10 @@ class RoundSnapshotCodecTest {
 
     @Test void aSkeletonsReserveArrowsRoundTripAndRejectCorruption() {
         var reserve = new Sortie.Reserve(new ArrowReserve(2, 1_234_567L), 4);
-        var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_LOBBY, true, false,
-                10, 0, 2, 0, MonsterRole.SKELETON, 0, 1)
+        var hunter = Participant.of(VICTIM, "Victim", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 2; d.monsterRole = MonsterRole.SKELETON; d.monsterDeploymentSequence = 1;
+        })
                 .deployedOn(new Sortie(java.util.Optional.of(KILLER), false, java.util.Optional.of(reserve)));
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, hunter), false, false, null);
@@ -412,7 +436,10 @@ class RoundSnapshotCodecTest {
 
     @Test void witchRecordsRoundTripAndRejectCorruption() {
         var record = WitchRecord.NONE.withGuideSeen().supplied(2, Map.of(ShopOffer.BONUS_CHEST, 1, ShopOffer.BREAD, 2)).withLanded();
-        var killer = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false).withWitch(record);
+        var killer = Participant.of(KILLER, "Killer", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 2;
+        }).withWitch(record);
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(KILLER, killer), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
@@ -436,9 +463,15 @@ class RoundSnapshotCodecTest {
 
     @Test void strongholdsRoundTripAndRejectCorruption() {
         var found = new StrongholdPlace(1_204, 27, -660);
-        var finder = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 2, false)
+        var finder = Participant.of(KILLER, "Killer", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 2;
+        })
                 .withStronghold(found);
-        var other = new Participant(VICTIM, "Victim", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
+        var other = Participant.of(VICTIM, "Victim", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(KILLER, finder, VICTIM, other), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
@@ -520,7 +553,10 @@ class RoundSnapshotCodecTest {
     }
 
     @Test void threatsRoundTripAndAnEmptyOrCorruptOneIsRejected() {
-        var killer = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false)
+        var killer = Participant.of(KILLER, "Killer", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        })
                 .withThreat(new HumanThreat(1, 1, 0, java.util.Set.of()));
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(KILLER, killer), false, false, null);
@@ -545,15 +581,19 @@ class RoundSnapshotCodecTest {
         var rules = RulesConfig.defaults();
         UUID quarry = new UUID(0, 7), ready = new UUID(0, 8);
         var wallet = MonsterWallet.EMPTY.credit(80).chooseRole(rules, MonsterRole.ZOMBIE);
-        var hunter = new Participant(VICTIM, "猎手", ParticipantRole.MONSTER_DEPLOYED, true, false,
-                50_000, 1_000, 3, 2, MonsterRole.ZOMBIE, 7_000, 4, wallet, 20_000, false,
-                new HumanThreat(3, 1, 3, java.util.Set.of("minecraft:story/mine_diamond"), 4),
-                Map.of(quarry, 45_000L, KILLER, 5_000L),
-                WitchRecord.NONE.withGuideSeen().supplied(3, Map.of(ShopOffer.BREAD, 2)).withLanded().withSpent(30),
-                Sortie.onto(quarry), true,
-                new Trophies(List.of(new Trophy(new UUID(5, 1), quarry, "Quarry", 3, "nether", 400, "墓志铭", "skin")), 2,
-                        List.of(new Trophy(new UUID(5, 2), KILLER, "Camper", 1, "end", 300, "e", "skin"))),
-                new PlayerSkin("dmFsdWU=", "c2lnbmF0dXJl"), new MonsterKills(2, 800), new StrongholdPlace(1_204, 27, -660));
+        var hunter = Participant.of(VICTIM, "猎手", d -> {
+            d.role = ParticipantRole.MONSTER_DEPLOYED; d.online = true; d.humanNanos = 50_000;
+            d.joinedAtChallengeNanos = 1_000; d.lifeSequence = 3; d.revivalCharges = 2;
+            d.monsterCooldownNanos = 7_000; d.monsterDeploymentSequence = 4; d.wallet = wallet;
+            d.lifeHumanNanos = 20_000;
+            d.threat = new HumanThreat(3, 1, 3, java.util.Set.of("minecraft:story/mine_diamond"), 4);
+            d.huntLocks = Map.of(quarry, 45_000L, KILLER, 5_000L);
+            d.witch = WitchRecord.NONE.withGuideSeen().supplied(3, Map.of(ShopOffer.BREAD, 2)).withLanded().withSpent(30);
+            d.sortie = Sortie.onto(quarry); d.shelterWaived = true;
+            d.trophies = new Trophies(List.of(new Trophy(new UUID(5, 1), quarry, "Quarry", 3, "nether", 400, "墓志铭", "skin")), 2, List.of(new Trophy(new UUID(5, 2), KILLER, "Camper", 1, "end", 300, "e", "skin")));
+            d.skin = new PlayerSkin("dmFsdWU=", "c2lnbmF0dXJl"); d.monsterKills = new MonsterKills(2, 800);
+            d.stronghold = new StrongholdPlace(1_204, 27, -660);
+        });
         assertNotEquals(HumanThreat.NONE, hunter.threat());
         assertFalse(hunter.huntLocks().isEmpty());
         assertNotEquals(WitchRecord.NONE, hunter.witch());
@@ -564,12 +604,19 @@ class RoundSnapshotCodecTest {
         assertNotEquals(MonsterKills.NONE, hunter.monsterKills());
         assertNotNull(hunter.stronghold());
         // A camp monster with a parked body, which keeps no sortie in the camp, a human out on no part, a ready lobby player.
-        var camper = new Participant(KILLER, "Camper", ParticipantRole.MONSTER_LOBBY, false, false,
-                10, 0, 2, 0, MonsterRole.SKELETON, 0, 1).withWallet(MonsterWallet.EMPTY.park("parked-body"))
+        var camper = Participant.of(KILLER, "Camper", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 2; d.monsterRole = MonsterRole.SKELETON; d.monsterDeploymentSequence = 1;
+        }).withWallet(MonsterWallet.EMPTY.park("parked-body"))
                 .withSkinSeen(new PlayerSkin("b2ZmbGluZQ==", null));
         assertEquals(Sortie.NONE, camper.sortie());
-        var human = new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
-        var lobby = new Participant(ready, "Ready", ParticipantRole.LOBBY, true, true, 0, -1, 0, 0, MonsterRole.ZOMBIE, 0, 0);
+        var human = Participant.of(quarry, "Quarry", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
+        var lobby = Participant.of(ready, "Ready", d -> {
+            d.online = true; d.ready = true;
+        });
         var snapshot = new RoundSnapshot(ROUND, 4, 5, 6, rules, RoundPhase.RUNNING, PauseReason.NONE, 900_000, 0,
                 Map.of(VICTIM, hunter, KILLER, camper, quarry, human, ready, lobby), false, false, null,
                 Map.of(new UUID(3, 0), byKiller(1, 100)), true, 2);

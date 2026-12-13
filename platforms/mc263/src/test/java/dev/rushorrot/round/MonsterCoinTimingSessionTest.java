@@ -338,11 +338,17 @@ class MonsterCoinTimingSessionTest {
     private Path seed(HumanThreat humanThreat, MonsterRole monsterRole, MonsterWallet monsterWallet) throws Exception {
         var path = temporary.toRealPath().resolve("coins.sqlite");
         var players = new LinkedHashMap<UUID, Participant>();
-        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, humanThreat));
-        players.put(other, new Participant(other, "Other", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false));
-        players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                100, 0, 1, 0, monsterRole, 0, 2, monsterWallet));
+        players.put(human, Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            d.threat = humanThreat;
+        }));
+        players.put(other, Participant.of(other, "Other", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        }));
+        players.put(monster, Participant.of(monster, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 100; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+            d.monsterRole = monsterRole; d.monsterDeploymentSequence = 2; d.wallet = monsterWallet;
+        }));
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 0, 0, players, true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {

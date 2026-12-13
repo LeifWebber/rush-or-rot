@@ -239,7 +239,10 @@ class FullCheckpointTest {
 
     @Test void checkpointCannotRestoreANewerNonPlayableIdentityAfterItWasSaved() throws Exception {
         save();
-        var excluded = new Participant(player, "ResumeHuman", ParticipantRole.DISQUALIFIED, true, false, 700, 0, 1, false);
+        var excluded = Participant.of(player, "ResumeHuman", d -> {
+            d.role = ParticipantRole.DISQUALIFIED; d.online = true; d.humanNanos = 700; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
         var latest = new RoundSnapshot(round, 1, 123, 1, initial.rules(), RoundPhase.RUNNING, PauseReason.NO_ONLINE_HUMANS,
                 900, 0, Map.of(player, excluded), false, false, null);
         try (var store = new SqliteRoundStore(database, "test")) { commit(store, latest, 0); }
@@ -264,7 +267,10 @@ class FullCheckpointTest {
     private FullCheckpoint.Staged stage() throws Exception { return checkpoints.stage(checkpoints.begin(), initial, Long.MAX_VALUE, true); }
     private Path world() { return RoundWorldPaths.world(root, round, "overworld").resolve("region/r.0.0.mca"); }
     private RoundSnapshot snapshot(UUID id, long version, boolean clean, RoundResult result) {
-        var participant = new Participant(player, "ResumeHuman", ParticipantRole.HUMAN_ACTIVE, true, false, 700, 0, 1, false);
+        var participant = Participant.of(player, "ResumeHuman", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 700; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
         return new RoundSnapshot(id, id.equals(round) ? 1 : 2, 123, version, RulesConfig.defaults(),
                 result == null ? RoundPhase.RUNNING : RoundPhase.CELEBRATING, PauseReason.NONE, 900, 0,
                 Map.of(player, participant), clean, false, result);

@@ -185,9 +185,14 @@ public final class RoundSnapshotCodec {
         PlayerSkin skin = in.readBoolean() ? readSkin(in) : null;
         MonsterKills kills = in.readBoolean() ? notDefault(readMonsterKills(in), MonsterKills.NONE, "monster kill tally") : MonsterKills.NONE;
         StrongholdPlace stronghold = in.readBoolean() ? readStronghold(in) : null;
-        var p = new Participant(id, name, role, online, ready, humanNanos, joinedAt, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldown, deploymentSequence, wallet, lifeHumanNanos, false,
-                threat, huntLocks, witch, sortie, shelterWaived, Trophies.NONE, skin, kills, stronghold);
+        // Not stored, so left at their defaults: a decoded participant is never entering and holds no trophies.
+        var p = Participant.of(id, name, d -> {
+            d.role = role; d.online = online; d.ready = ready; d.humanNanos = humanNanos; d.joinedAtChallengeNanos = joinedAt;
+            d.lifeSequence = lifeSequence; d.revivalCharges = revivalCharges; d.monsterRole = monsterRole;
+            d.monsterCooldownNanos = monsterCooldown; d.monsterDeploymentSequence = deploymentSequence; d.wallet = wallet;
+            d.lifeHumanNanos = lifeHumanNanos; d.threat = threat; d.huntLocks = huntLocks; d.witch = witch;
+            d.sortie = sortie; d.shelterWaived = shelterWaived; d.skin = skin; d.monsterKills = kills; d.stronghold = stronghold;
+        });
         // The participant drops a sortie its role and body cannot hold.
         if (!p.sortie().equals(sortie)) throw new IOException("Sortie the participant cannot hold");
         return p;

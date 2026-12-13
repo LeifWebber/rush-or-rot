@@ -83,8 +83,12 @@ class MonsterRoundTest {
         Participant current = player(engine);
         assertEquals(MonsterRole.SKELETON, current.monsterRole());
         assertEquals(2, current.monsterDeploymentSequence());
-        var entitled = new Participant(player, "Entitled", current.role(), true, false, current.humanNanos(),
-                0, 1, true, current.monsterRole(), current.monsterCooldownNanos(), 2);
+        var entitled = Participant.of(player, "Entitled", d -> {
+            d.role = current.role(); d.online = true; d.humanNanos = current.humanNanos();
+            d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; d.revivalCharges = 1;
+            d.monsterRole = current.monsterRole(); d.monsterCooldownNanos = current.monsterCooldownNanos();
+            d.monsterDeploymentSequence = 2;
+        });
         assertTrue(entitled.withSession("Renamed", false).revivalEntitled());
         assertEquals(MonsterRole.SKELETON, TestHunts.deployed(entitled).monsterRole());
         assertEquals(2, entitled.start(0).monsterDeploymentSequence());
@@ -168,8 +172,11 @@ class MonsterRoundTest {
     }
 
     @Test void committedSelectionCodecAndCopiesRetainQualificationAndCounters() {
-        Participant chosen = new Participant(player, "Chosen", ParticipantRole.MONSTER_LOBBY, true, false,
-                99, 5, 7, true, MonsterRole.CREEPER, 9_999, 4);
+        Participant chosen = Participant.of(player, "Chosen", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 99; d.joinedAtChallengeNanos = 5;
+            d.lifeSequence = 7; d.revivalCharges = 1; d.monsterRole = MonsterRole.CREEPER;
+            d.monsterCooldownNanos = 9_999; d.monsterDeploymentSequence = 4;
+        });
         var snapshot = new RoundSnapshot(round, 1, 2, 3, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.NO_ONLINE_HUMANS, 99, 0, Map.of(player, chosen), false, false, null);
         assertEquals(snapshot, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(snapshot)));

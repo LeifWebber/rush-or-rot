@@ -312,11 +312,16 @@ public final class CampArrivalsGameTest {
             this.test = test;
             monster = client("M"); alice = client("A"); bob = client("B"); carol = client("C"); dave = client("D");
             var players = new LinkedHashMap<UUID, Participant>();
-            players.put(monster.id(), new Participant(monster.id(), monster.name(), ParticipantRole.MONSTER_LOBBY, true, false,
-                    70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3));
+            players.put(monster.id(), Participant.of(monster.id(), monster.name(), d -> {
+                d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
+                d.lifeSequence = 1; d.monsterDeploymentSequence = 3;
+            }));
             for (var c : List.of(alice, bob, carol, dave))
                 // Joined at the start: a human who came in mid-round would still be sheltered from hunts.
-                players.put(c.id(), new Participant(c.id(), c.name(), ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false));
+                players.put(c.id(), Participant.of(c.id(), c.name(), d -> {
+                    d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
+                    d.lifeSequence = 1;
+                }));
             engine = RoundEngine.restore(new RoundSnapshot(id, 1, 9, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                     PauseReason.SERVER_STOPPED, 100, 0, players, true, false, null), () -> 0);
             for (var c : List.of(alice, bob, carol, dave, monster)) require(engine.accept(engine.proposeOnline(UUID.randomUUID(), c.id(), c.name(), true)));

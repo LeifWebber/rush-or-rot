@@ -276,8 +276,10 @@ public final class DeathNarrationGameTest {
                 var victim = f.players.get(1);
                 // Books the debt alone, without a body dying: the owner's last human death was the victim's doing.
                 var monster = f.participants.get(f.owner.getUUID());
-                f.participants.put(monster.id(), new Participant(monster.id(), monster.name(), ParticipantRole.HUMAN_ACTIVE, true, false,
-                        0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1));
+                f.participants.put(monster.id(), Participant.of(monster.id(), monster.name(), d -> {
+                    d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                    d.monsterDeploymentSequence = 1;
+                }));
                 DeathNarration.dying(f.owner, f.level.damageSources().playerAttack(victim));
                 DeathNarration.died(f.owner);
                 f.participants.put(monster.id(), monster);
@@ -358,8 +360,10 @@ public final class DeathNarrationGameTest {
                 var origin = CombatRuntime.originOf(slime);
                 test.assertTrue(dev.rushorrot.monster.MonsterLegacy.standing(f.level.getServer(), origin).isPresent(), "Still the owner's");
                 var p = f.participants.get(f.owner.getUUID());
-                f.participants.put(p.id(), TestParticipants.inRole(p.role(), r -> new Participant(p.id(), p.name(), r, true, false, 0, 0, 1, false,
-                        p.monsterRole(), 0, p.monsterDeploymentSequence() + 1)));
+                f.participants.put(p.id(), TestParticipants.inRole(p.role(), r -> Participant.of(p.id(), p.name(), d -> {
+                    d.role = r; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                    d.monsterRole = p.monsterRole(); d.monsterDeploymentSequence = p.monsterDeploymentSequence() + 1;
+                })));
                 test.assertTrue(dev.rushorrot.monster.MonsterLegacy.standing(f.level.getServer(), origin).isEmpty(),
                         "A slime left by an earlier sortie lapses once its owner deploys again");
                 test.assertTrue(dev.rushorrot.monster.MonsterLegacy.standingOwner(slime) == null, "It is a plain slime again");
@@ -431,7 +435,10 @@ public final class DeathNarrationGameTest {
                 if (index > 0) { player.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100); player.setHealth(100); }
                 players.add(player);
                 participants.put(player.getUUID(), TestParticipants.inRole(index == 0 ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
-                        r -> new Participant(player.getUUID(), profile.name(), r, true, false, 0, 0, 1, false, role, 0, 1)));
+                        r -> Participant.of(player.getUUID(), profile.name(), d -> {
+                            d.role = r; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; d.monsterRole = role;
+                            d.monsterDeploymentSequence = 1;
+                        })));
             }
             owner = players.getFirst();
         }

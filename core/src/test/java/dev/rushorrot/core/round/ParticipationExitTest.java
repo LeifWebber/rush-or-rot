@@ -12,11 +12,15 @@ import org.junit.jupiter.api.Test;
 class ParticipationExitTest {
     private final UUID round = UUID.randomUUID(), a = UUID.randomUUID(), b = UUID.randomUUID(), m = UUID.randomUUID();
     private final AtomicLong clock = new AtomicLong();
-    private Participant human(UUID id) { return new Participant(id, "Human" + id.toString().substring(0, 4),
-            ParticipantRole.HUMAN_ACTIVE, true, false, 70, 0, 2, 3,
-            MonsterRole.CREEPER, 0, 4); }
-    private Participant monster() { return new Participant(m, "Monster", ParticipantRole.MONSTER_LOBBY,
-            true, false, 50, 0, 1, 2, MonsterRole.ZOMBIE, 0, 3); }
+    private Participant human(UUID id) { return Participant.of(id, "Human" + id.toString().substring(0, 4), d -> {
+        d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 0;
+        d.lifeSequence = 2; d.revivalCharges = 3; d.monsterRole = MonsterRole.CREEPER;
+        d.monsterDeploymentSequence = 4;
+    }); }
+    private Participant monster() { return Participant.of(m, "Monster", d -> {
+        d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 50; d.joinedAtChallengeNanos = 0;
+        d.lifeSequence = 1; d.revivalCharges = 2; d.monsterDeploymentSequence = 3;
+    }); }
     private RoundEngine engine(RoundPhase phase, long remaining, Participant... participants) {
         var players = new LinkedHashMap<UUID, Participant>();
         for (var p : participants) players.put(p.id(), p);
@@ -123,7 +127,9 @@ class ParticipationExitTest {
     }
 
     @Test void cancellingTheLastPreparedPlayerReturnsToWaitingAndBlocksAssembly() {
-        var lobby = new Participant(a, "Prepared", ParticipantRole.LOBBY, true, true, 0, -1, 0, false);
+        var lobby = Participant.of(a, "Prepared", d -> {
+            d.online = true; d.ready = true;
+        });
         var e = engine(RoundPhase.COUNTDOWN, 20_000_000_000L, lobby);
         apply(e, exit(e, a, ParticipantRole.DISQUALIFIED));
         assertEquals(RoundPhase.WAITING, e.view().phase());
@@ -133,7 +139,7 @@ class ParticipationExitTest {
 
     @Test void exitDoesNotResetAnExistingRescueDeadline() {
         var e = engine(RoundPhase.RESCUE, 30_000_000_000L, monster(),
-                new Participant(a, "Visitor", ParticipantRole.LOBBY, true, false, 0, -1, 0, false));
+                Participant.joining(a, "Visitor"));
         clock.addAndGet(5_000_000_000L);
         apply(e, exit(e, a, ParticipantRole.WITHDRAWN));
         assertEquals(25_000, e.view().remainingPhaseMillis());

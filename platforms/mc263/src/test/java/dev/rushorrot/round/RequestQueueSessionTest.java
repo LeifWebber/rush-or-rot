@@ -329,9 +329,13 @@ class RequestQueueSessionTest {
     private Path seed() throws Exception {
         var path = temporary.toRealPath().resolve("queue.sqlite");
         var players = new java.util.LinkedHashMap<UUID, Participant>();
-        players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                123, 0, 3, false, MonsterRole.ZOMBIE, 0, 4));
-        players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, false));
+        players.put(monster, Participant.of(monster, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 123; d.joinedAtChallengeNanos = 0; d.lifeSequence = 3;
+            d.monsterDeploymentSequence = 4;
+        }));
+        players.put(human, Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+        }));
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, players, true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {

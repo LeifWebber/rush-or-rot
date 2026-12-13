@@ -19,7 +19,9 @@ final class RoundTabTest {
         var online = human("Online", true);
         var offline = human("Offline", false);
         var id = UUID.randomUUID();
-        var monster = new Participant(id, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 0, -1, 0, false);
+        var monster = Participant.of(id, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true;
+        });
         var round = snapshot(RoundPhase.RUNNING, PauseReason.NONE, 0,
                 Map.of(online.id(), online, offline.id(), offline, id, monster), false, null);
         var text = RoundTab.from(round, 2, null);
@@ -67,10 +69,14 @@ final class RoundTabTest {
         }
     }
     @Test void rescueShowsRemainingTimeWithoutInventingOnlineHumansOrExposingEntitlementOwners() {
-        var entitled = new Participant(UUID.randomUUID(), "SecretOwner", ParticipantRole.MONSTER_LOBBY,
-                true, false, 12_000_000_000L, 0, 1, true);
-        var outside = TestHunts.deployed(new Participant(UUID.randomUUID(), "Outside", ParticipantRole.MONSTER_LOBBY,
-                false, false, 5_000_000_000L, 0, 1, false));
+        var entitled = Participant.of(UUID.randomUUID(), "SecretOwner", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 12_000_000_000L;
+            d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; d.revivalCharges = 1;
+        });
+        var outside = TestHunts.deployed(Participant.of(UUID.randomUUID(), "Outside", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 5_000_000_000L; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        }));
         var text = RoundTab.from(snapshot(RoundPhase.RESCUE, PauseReason.RESCUE, 59_000_000_001L,
                 Map.of(entitled.id(), entitled, outside.id(), outside), false, null), 1, null);
         assertTrue(text.header().contains("救场中"));
@@ -100,7 +106,10 @@ final class RoundTabTest {
         }
     }
     private static Participant human(String name, boolean online) {
-        return new Participant(UUID.randomUUID(), name, ParticipantRole.HUMAN_ACTIVE, online, false, 0, 0, 1, false);
+        return Participant.of(UUID.randomUUID(), name, d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = online; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
     }
     private static RoundSnapshot snapshot(RoundPhase phase, PauseReason pause, long remaining,
             Map<UUID, Participant> players, boolean uncertain, RoundResult result) {

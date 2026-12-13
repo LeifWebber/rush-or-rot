@@ -283,8 +283,9 @@ public final class MonsterCombatWhitelistGameTest {
             var player = TestClient.mockPlayer(test); players.add(player);
             player.setGameMode(GameType.SURVIVAL); player.getAbilities().invulnerable = false; player.setHealth(20);
             player.setPosRaw(center.x + x, center.y, center.z);
-            participants.put(player.getUUID(), TestParticipants.inRole(role, r -> new Participant(player.getUUID(), player.getScoreboardName(), r,
-                    true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1)));
+            participants.put(player.getUUID(), TestParticipants.inRole(role, r -> Participant.of(player.getUUID(), player.getScoreboardName(), d -> {
+                d.role = r; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; d.monsterDeploymentSequence = 1;
+            })));
             return player;
         }
         RoundSnapshot snapshot() {

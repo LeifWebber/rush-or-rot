@@ -162,8 +162,10 @@ public final class TotemTabReplayScenario {
 
         @Override public Optional<RoundSnapshot> committed() {
             var players = new LinkedHashMap<UUID, Participant>();
-            charges.forEach((id, count) -> players.put(id, new Participant(id, names.get(id), ParticipantRole.HUMAN_ACTIVE, true, false,
-                    0, 0, 1, count, MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false)));
+            charges.forEach((id, count) -> players.put(id, Participant.of(id, names.get(id), d -> {
+                d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
+                d.revivalCharges = count;
+            })));
             return Optional.of(new RoundSnapshot(roundId, 1, 1, 1, RulesConfig.defaults(), phase, PauseReason.NONE, 0, 0,
                     players, false, false, phase == RoundPhase.SETTLING ? new RoundResult(RoundResult.Kind.FAILED, null, "all-humans-lost") : null));
         }
