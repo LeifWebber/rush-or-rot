@@ -115,7 +115,7 @@ public final class LobbyRuntime {
         if (initialized) return;
         initialized = true;
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) -> {
-            if (entity instanceof ServerPlayer player && taken > 0) interruptChannel(player, "受到伤害");
+            if (entity instanceof ServerPlayer player && taken > 0) { interruptChannel(player, "受到伤害"); CampStandIns.hurt(player); }
         });
     }
 
@@ -259,7 +259,7 @@ public final class LobbyRuntime {
         b.pending.values().forEach(d -> d.cancelled = true);
         CampArrivals.clear(server);
         b.channels.clear(); b.returning.clear(); b.retracks.clear(); b.searches.clear(); b.resumptions.clear(); b.displays.clear(); b.cooling.clear(); b.abandoning.clear();
-        LobbyInteractions.get(server).ifPresent(r -> r.projections().clear());
+        LobbyInteractions.get(server).ifPresent(r -> { r.projections().clear(); r.standIns().forget(); });
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
             if (MonsterRoles.isMonster(player)) MonsterRoles.clear(player);
         }
@@ -548,7 +548,10 @@ public final class LobbyRuntime {
                 // Hollowed first so the hunter never lands inside stone for a frame. A departure that fails after this
                 // leaves a sealed, empty pocket behind; like every dug block, it is deliberately never refilled.
                 if (burrowed) dev.rushorrot.hunt.HuntBurrows.carve(d.level, landing, d.player);
+                // Read while the body still stands in camp (null when it leaves from an observer's camera).
+                var departure = CampStandIns.Departure.of(d.player);
                 if (b.profiles.deployMonster(d.player, committed, d.level, landing, d.search.yaw(SafeDeployment.footing(d.targetPlayer)))) {
+                    CampStandIns.sortie(d.player, departure);
                     // Until this commits, a disconnect cancels the sortie instead of spending it.
                     b.session.monsterLanded(d.identity.round(), id, d.identity.hunterLife(), d.sortie + 1);
                     boolean submerged = result.submerged();
@@ -969,7 +972,10 @@ public final class LobbyRuntime {
             if (player == null || !b.profiles.manages(player)) continue;
             b.channels.remove(p.id()); b.retracks.remove(p.id());
             MonsterRoles.clear(player);
-            b.profiles.returnMonsterToLobby(player, after);
+            // A deliberate return lands where its stand-in waits (docs/plan/营地替身.md 7); any other way back as before.
+            var standIn = "MONSTER_RETURN".equals(b.session.committedEventType()) ? CampStandIns.returnSpot(server, p.id()) : Optional.<dev.rushorrot.world.LobbyWorld.LandingSpot>empty();
+            // Landed on it: the body has taken the stand-in's place, which then goes without smoke.
+            if (b.profiles.returnMonsterToLobby(player, after, standIn.orElse(null))) CampStandIns.tookPlace(player);
             // A kill that earned a revival is summoned to the altar's steps, facing the beam.
             // A dead body was replaced by its native respawn, so look the player up again.
             var summoned = server.getPlayerList().getPlayer(p.id());

@@ -525,6 +525,8 @@ public final class RoundRuntime {
                     && RoundWorldBundle.owns(player.level())) {
                 var profiles = PROFILES.get(player.level().getServer());
                 if (profiles != null) profiles.holdDeath(player);
+                // Whatever the death batch makes of it, this sortie ended in a fall: its camp stand-in shatters.
+                dev.rushorrot.lobby.CampStandIns.fell(player);
                 session.terminal().captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(), participant.monsterDeploymentSequence(),
                         CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
                         dev.rushorrot.monster.MonsterRoles.recentlyHurtByOtherPlayer(player), Optional.empty(), Optional.empty(), assailants);
