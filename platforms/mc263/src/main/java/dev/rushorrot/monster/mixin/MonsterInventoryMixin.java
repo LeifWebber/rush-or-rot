@@ -56,6 +56,10 @@ public abstract class MonsterInventoryMixin {
             case DROP_ITEM, DROP_ALL_ITEMS -> {
                 if (MonsterItems.bound(player.getMainHandItem())) lockInventory(callback);
             }
+            // The reserve arrow never leaves the hotbar's last slot, not even for the offhand.
+            case SWAP_ITEM_WITH_OFFHAND -> {
+                if (dev.rushorrot.monster.MonsterReserveArrow.is(player, player.getMainHandItem())) lockInventory(callback);
+            }
             // Mining reaches MonsterMiningGameModeMixin, then vanilla acknowledges its prediction sequence.
             default -> {}
         }

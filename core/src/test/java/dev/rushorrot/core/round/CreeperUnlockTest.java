@@ -95,7 +95,7 @@ class CreeperUnlockTest {
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
         hunt(engine, threeStars);
         assertEquals(ParticipantRole.MONSTER_DEPLOYED, hunter(engine).role());
-        assertEquals(Sortie.onto(threeStars, 3).landed(), hunter(engine).sortie());
+        assertEquals(Sortie.onto(threeStars).landed(java.util.Optional.empty()), hunter(engine).sortie());
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
     }
 
@@ -362,7 +362,7 @@ class CreeperUnlockTest {
     private void hunt(RoundEngine engine, UUID target) {
         commitHunt(engine, target);
         var player = hunter(engine);
-        accept(engine, engine.proposeMonsterLanded(UUID.randomUUID(), round, hunter, player.lifeSequence(), player.monsterDeploymentSequence()));
+        accept(engine, engine.proposeMonsterLanded(UUID.randomUUID(), round, hunter, player.lifeSequence(), player.monsterDeploymentSequence(), 0));
     }
 
     private void commitHunt(RoundEngine engine, UUID target) {

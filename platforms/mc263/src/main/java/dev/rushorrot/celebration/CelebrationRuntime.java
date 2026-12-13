@@ -49,7 +49,8 @@ public final class CelebrationRuntime {
     private final Map<UUID, Integer> deathTicks = new HashMap<>();
     /** The round's result title, held until the gathered body has loaded the End so the move cannot clear it. */
     private final Map<UUID, String[]> titles = new HashMap<>();
-    private final Map<UUID, Map<MonsterSkill, Long>> skillReadyAt = new HashMap<>();
+    /** Reserve arrows spent in the celebration: kept in memory, never in the settled round. */
+    private final Map<UUID, dev.rushorrot.core.round.Sortie.Reserve> arrowReserves = new HashMap<>();
     /** The server tick each player's result title was shown; the record beat follows {@link #RECORD_BEAT_TICKS} later. */
     private final Map<UUID, Integer> titledAt = new HashMap<>();
     /** Players whose record beat has played (or who have none to see). */
@@ -119,7 +120,7 @@ public final class CelebrationRuntime {
     }
 
     private void reset(RoundSnapshot round) {
-        gathered.clear(); fallen.clear(); deathTicks.clear(); skillReadyAt.clear(); titles.clear();
+        gathered.clear(); fallen.clear(); deathTicks.clear(); arrowReserves.clear(); titles.clear();
         titledAt.clear(); beaten.clear(); recordBreak = null; recordReading = false; recordRetryAt = 0; recordAsk++; strikeAt = null;
         roundId = round == null ? null : round.roundId();
         winner = round == null ? null : round.result().winner();
@@ -424,29 +425,44 @@ public final class CelebrationRuntime {
         return returned;
     }
 
-    /** Celebration casts never touch the durable round: cooldowns start from the committed deadline and stay in memory. */
-    public static long skillRemaining(ServerPlayer player, MonsterSkill skill) {
+    /**
+     * A gathered skeleton's reserve arrows (docs/plan/骷髅专武.md §8), kept in memory from the first reading on: what the
+     * settled round left it ({@link RoundSession#arrowReserve}, the events still queued for it counted), moved at that
+     * moment onto its quarry's stars in the settled round, which is frozen ({@link #takeOver}); then whatever it spends
+     * in the celebration. Empty for a body that stocks none.
+     */
+    public static java.util.Optional<dev.rushorrot.core.round.Sortie.Reserve> arrowReserve(ServerPlayer player) {
         var service = SERVICES.get(player.level().getServer());
-        if (service == null) return 0;
-        return Math.max(0, service.skillDeadline(player, skill) - System.currentTimeMillis());
+        return service == null ? java.util.Optional.empty() : service.reserve(player, System.currentTimeMillis());
     }
 
-    public static void consumeSkill(ServerPlayer player, MonsterSkill skill) {
+    /** One reserve arrow spent at {@code now} in the celebration; false with none to hand. */
+    public static boolean spendArrow(ServerPlayer player, long now) {
         var service = SERVICES.get(player.level().getServer());
-        var round = service == null ? null : service.session.snapshot().orElse(null);
-        if (round == null) return;
-        var participant = round.participants().get(player.getUUID());
-        int tier = participant == null ? 0 : participant.sortie().tier();
-        service.skillReadyAt.computeIfAbsent(player.getUUID(), ignored -> new EnumMap<>(MonsterSkill.class))
-                .put(skill, System.currentTimeMillis() + skill.cooldownMillis(tier));
+        var reserve = service == null ? null : service.reserve(player, now).orElse(null);
+        if (reserve == null || reserve.at(now).arrows() == 0) return false;
+        service.arrowReserves.put(player.getUUID(), reserve.spend(now));
+        return true;
     }
 
-    private long skillDeadline(ServerPlayer player, MonsterSkill skill) {
-        var local = skillReadyAt.get(player.getUUID());
-        if (local != null && local.containsKey(skill)) return local.get(skill);
+    private java.util.Optional<dev.rushorrot.core.round.Sortie.Reserve> reserve(ServerPlayer player, long now) {
+        var local = arrowReserves.get(player.getUUID());
+        if (local != null) return java.util.Optional.of(local);
+        var taken = takeOver(session, player.getUUID(), now);
+        taken.ifPresent(reserve -> arrowReserves.put(player.getUUID(), reserve));
+        return taken;
+    }
+
+    /**
+     * The stock the celebration takes over from {@code session} at {@code now}: the settled round's, its queued events
+     * counted, moved onto the quarry's stars in that round. Taken once and kept, so the move has one moment and the
+     * stock fills on the frozen table from then on.
+     */
+    public static java.util.Optional<dev.rushorrot.core.round.Sortie.Reserve> takeOver(RoundSession session, UUID playerId, long now) {
         var round = session.snapshot().orElse(null);
-        var participant = round == null ? null : round.participants().get(player.getUUID());
-        return participant == null ? 0 : participant.monsterSkillReadyAtMillis().getOrDefault(skill, 0L);
+        if (round == null) return java.util.Optional.empty();
+        int stars = dev.rushorrot.core.round.HuntPressure.quarryStars(round, playerId);
+        return session.arrowReserve(playerId).map(reserve -> reserve.restar(stars, now));
     }
 
     public static void prepareStop(MinecraftServer server) {

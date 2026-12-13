@@ -2,7 +2,6 @@ package dev.rushorrot.disguise;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.datafixers.util.Pair;
-import dev.rushorrot.monster.MonsterBow;
 import dev.rushorrot.monster.MonsterRoles;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -288,7 +287,7 @@ public final class MonsterDisguise {
             sendRaw(observer,new ClientboundSetEquipmentPacket(player.getId(),state.equipment));
     }
 
-    /** Pushes pose changes that have no vanilla trigger of their own, such as the quiver's raised bow. */
+    /** Pushes pose changes that have no vanilla trigger of their own. */
     public static void refreshMetadata(ServerPlayer player) {
         Selection selection = SELECTED.get(player.getUUID());
         if (selection == null || selection.state == null) return;
@@ -437,7 +436,7 @@ public final class MonsterDisguise {
             model.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(owner.getMaxHealth());
             model.setHealth(owner.getHealth());
             model.setLeftHanded(owner.getMainArm() == net.minecraft.world.entity.HumanoidArm.LEFT);
-            model.setAggressive(owner.isUsingItem() || MonsterBow.raised(owner));
+            model.setAggressive(owner.isUsingItem());
             merge(model.getEntityData().packDirty());
             metadata = List.copyOf(latestValues.values());
         }

@@ -109,10 +109,10 @@ class CreeperStrikeSessionTest {
         var wallet = MonsterWallet.EMPTY.credit(50).unlockCreeper(MonsterCoins.creeperUnlockPrice(rules));
         // In the camp with a plain ticket; open() sends it out on sortie 1.
         var player = new Participant(creeper, "Creeper", ParticipantRole.MONSTER_LOBBY, false, false, 100, 0, 1, 0,
-                MonsterRole.CREEPER, 0, 0, Map.of(), wallet, 0, false);
+                MonsterRole.CREEPER, 0, 0, wallet, 0, false);
         // A paid creeper hunts only three stars and up: nine monster kills are three.
         var human = new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, new HumanThreat(1, 9, 0, Set.of()));
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, new HumanThreat(1, 9, 0, Set.of()));
         var players = new LinkedHashMap<UUID, Participant>(Map.of(creeper, player, quarry, human));
         var totems = new LinkedHashMap<UUID, LooseTotem>(Map.of(token,
                 new LooseTotem(victim, 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), 0, DROPPED)));

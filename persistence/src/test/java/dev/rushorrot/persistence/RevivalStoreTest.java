@@ -94,7 +94,6 @@ class RevivalStoreTest {
                     List.of(death(fixture.player(BOB), Optional.empty())), null));
             assertEquals(RoundPhase.RUNNING, fixture.engine.committed().phase());
 
-            Map<UUID, Long> skillDeadlines = new java.util.HashMap<>();
             Map<UUID, Long> firstEnd = new java.util.HashMap<>();
             UUID human = ALICE, monster = BOB;
             for (int cycle = 0; cycle < 20; cycle++) {
@@ -106,8 +105,9 @@ class RevivalStoreTest {
                             attacker.lifeSequence(), attacker.monsterDeploymentSequence(), MonsterRole.SKELETON));
                     attacker = fixture.player(monster);
                 }
-                if (!skillDeadlines.containsKey(monster)) {
-                    // The quiver is earned at the witch: assault bought to its top level, on coins granted for it.
+                {
+                    // The reserve arrows are earned at the witch, each monster life afresh: assault bought to its top
+                    // level, on coins granted for it.
                     fixture.commit(fixture.engine.proposeAdminCoins(UUID.randomUUID(), fixture.round(), monster,
                             attacker.lifeSequence(), attacker.wallet().coins(), 176));
                     for (int level = 1; level < BowArm.MAX_LEVEL; level++)
@@ -118,11 +118,11 @@ class RevivalStoreTest {
                 TestHunts.deploy(fixture.engine, fixture.round(), monster, attacker.lifeSequence(),
                         attacker.monsterDeploymentSequence(), human, fixture::commit);
                 attacker = fixture.player(monster);
-                if (!skillDeadlines.containsKey(monster)) {
-                    fixture.commit(fixture.engine.proposeMonsterSkill(UUID.randomUUID(), fixture.round(), monster,
-                            attacker.lifeSequence(), attacker.monsterDeploymentSequence(), MonsterSkill.SKELETON_QUIVER, 1_000));
-                    skillDeadlines.put(monster, fixture.player(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
-                }
+                // A reserve arrow spent is part of the sortie the kill ends; nothing of it outlives the monster.
+                fixture.commit(fixture.engine.proposeArrowSpent(UUID.randomUUID(), fixture.round(), monster,
+                        attacker.lifeSequence(), attacker.monsterDeploymentSequence(), 1_000));
+                assertEquals(fixture.player(monster).arrowReserve().orElseThrow().cap() - 1,
+                        fixture.player(monster).arrowReserve().orElseThrow().at(1_000).arrows());
                 fixture.clock.millis(1_000);
                 fixture.commit(fixture.engine.proposeCheckpoint(UUID.randomUUID(), false));
                 long challenge = fixture.engine.committed().challengeNanos();
@@ -164,7 +164,7 @@ class RevivalStoreTest {
                 assertEquals(oldLife + 1, revived.lifeSequence());
                 assertFalse(revived.online(), "Native admission must finish before human time runs");
                 assertFalse(revived.revivalEntitled());
-                assertEquals(skillDeadlines.get(monster), revived.monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
+                assertTrue(revived.arrowReserve().isEmpty(), "A revived human keeps no reserve arrows");
                 final UUID consumedBy = monster;
                 assertThrows(IllegalStateException.class, () -> fixture.engine.proposeRevival(UUID.randomUUID(),
                         fixture.round(), consumedBy, oldLife, oldDeployment));

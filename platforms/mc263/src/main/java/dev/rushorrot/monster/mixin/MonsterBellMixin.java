@@ -1,7 +1,9 @@
 package dev.rushorrot.monster.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import dev.rushorrot.monster.MonsterBellAlarm;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.EntityType;
@@ -18,5 +20,11 @@ public abstract class MonsterBellMixin {
             target="Lnet/minecraft/world/entity/LivingEntity;is(Lnet/minecraft/tags/TagKey;)Z"))
     private static boolean raider(LivingEntity entity, TagKey<EntityType<?>> tag, Operation<Boolean> original) {
         return original.call(entity, tag) || MonsterBellAlarm.counts(entity);
+    }
+
+    /** A monster player glows longer than vanilla's 60 ticks; a vanilla raider keeps them. */
+    @ModifyExpressionValue(method="glow", require=1, at=@At(value="CONSTANT", args="intValue=60"))
+    private static int glowTicks(int vanillaTicks, @Local(argsOnly=true) LivingEntity raider) {
+        return MonsterBellAlarm.glowTicks(raider, vanillaTicks);
     }
 }

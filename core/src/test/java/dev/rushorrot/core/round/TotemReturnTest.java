@@ -36,7 +36,7 @@ class TotemReturnTest {
 
     private Participant camp(UUID id) {
         return new Participant(id, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3, Map.of());
+                70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3);
     }
 
     private LooseTotem dropped(LooseTotem.Source source) {

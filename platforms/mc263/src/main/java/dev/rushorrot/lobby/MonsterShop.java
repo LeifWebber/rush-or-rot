@@ -68,7 +68,7 @@ public final class MonsterShop {
      * potion of harming and the creeper's potion of healing.
      */
     public static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role) {
-        return goods(offer, rules, role, 0, dev.rushorrot.core.round.MonsterWallet.EMPTY);
+        return goods(offer, rules, role, 0);
     }
 
     /** A witch potion as a sortie carries it: the shop's name, and the drinking line ahead of the witch's notes. */
@@ -91,12 +91,8 @@ public final class MonsterShop {
                 .withStyle(Style.EMPTY.withItalic(false).withColor(color));
     }
 
-    /**
-     * {@code owned} names the next soulcatcher step or bow upgrade level; other goods ignore it. The bow upgrades read
-     * from {@code wallet} which sneaking skill the buyer already has.
-     */
-    private static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role, int owned,
-                                   dev.rushorrot.core.round.MonsterWallet wallet) {
+    /** {@code owned} names the next soulcatcher step or bow upgrade level; other goods ignore it. */
+    private static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role, int owned) {
         int arrows = rules.intValue(MonsterCoins.ARROWS_PER_BUNDLE);
         var stack = offer.potion() ? dev.rushorrot.monster.MonsterPotions.bottle(offer, rules, role) : switch (offer) {
             case ADULT_EGG, BABY_EGG -> campEgg();
@@ -110,7 +106,7 @@ public final class MonsterShop {
             case TRIAL_KEY -> new ItemStack(Items.TRIAL_KEY);
             case OMINOUS_KEY -> new ItemStack(Items.OMINOUS_TRIAL_KEY);
             case SOULCATCHER_TIER -> new ItemStack(Items.DYED_BUNDLE.pick(SOULCATCHER_COLORS[Math.min(owned + 1, 3)]));
-            case SOULCATCHER_CAPACITY -> new ItemStack(Items.BUNDLE);
+            case SOULCATCHER_CAPACITY -> counted(new ItemStack(Items.BUNDLE), MonsterCoins.soulcatcherCapacity(rules, owned + 1));
             case ARMS_ASSAULT, ARMS_STEADY, ARMS_HEAVY -> armsIcon(owned + 2);
             case BONUS_CHEST -> new ItemStack(Items.CHEST);
             case LONGER_BLESSING -> new ItemStack(Items.ENCHANTED_GOLDEN_APPLE);
@@ -119,7 +115,7 @@ public final class MonsterShop {
         };
         stack.set(DataComponents.CUSTOM_NAME, name(offer, role));
         var lore = new ArrayList<Component>(dev.rushorrot.notice.ItemText.lines(
-                BowArm.of(offer).map(arm -> armsDescription(arm, owned + 2, rules, wallet)).orElseGet(() -> description(offer, owned))));
+                BowArm.of(offer).map(arm -> armsDescription(arm, owned + 2, rules)).orElseGet(() -> description(offer, owned))));
         for (var note : dev.rushorrot.monster.MonsterPotions.notes(offer))
             lore.add(Component.literal(note).withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GRAY)));
         boolean arms = BowArm.of(offer).isPresent();
@@ -127,7 +123,7 @@ public final class MonsterShop {
                 Component.literal("复生后清空").withStyle(dev.rushorrot.notice.Notices.KEY)));
         if (arms) {
             lore.add(footnote("三个专武共用一条价格阶梯"));
-            lore.add(footnote("追 ★5 时完全发挥，星级越低提升越少"));
+            lore.add(footnote("追的星级越低，伤害、拉弓和间隔的提升越少；弹道不变"));
         }
         if (offer.revival()) lore.add(footnote("复生后可用"));
         stack.set(DataComponents.LORE, new ItemLore(lore));
@@ -165,47 +161,51 @@ public final class MonsterShop {
         var bow = new ItemStack(Items.BOW);
         bow.remove(DataComponents.MAX_DAMAGE);
         bow.remove(DataComponents.DAMAGE);
-        bow.set(DataComponents.MAX_STACK_SIZE, BowArm.MAX_LEVEL);
-        bow.setCount(Math.min(level, BowArm.MAX_LEVEL));
-        return bow;
+        return counted(bow, Math.min(level, BowArm.MAX_LEVEL));
+    }
+
+    /**
+     * A shelf icon showing {@code count} in the native stack count, for goods that never stack (a bow, a bundle). Only
+     * ever shown on the shelf; {@code count} stays within a native stack (1 to 99).
+     */
+    private static ItemStack counted(ItemStack icon, int count) {
+        icon.set(DataComponents.MAX_STACK_SIZE, count);
+        icon.setCount(count);
+        return icon;
     }
 
     /**
      * What a bow upgrade to {@code level} brings, at its full gain against five stars, read from core's tables
-     * ({@link BowArms}), then the skill the direction's top level grants, or why it will grant none. Every level says
-     * so, not only the last: a buyer reads what the direction leads to, and that a bow keeps only the first of its two
-     * sneaking skills, before paying for the levels on the way (docs/plan/骷髅专武.md 第 5 节). The longest charge reads
-     * as the experience bar counts it, the full draw included ({@link BowProfile#chargeMillis}).
+     * ({@link BowArms}), then the skill the direction's top level grants. Every level says so, not only the last: a
+     * buyer reads what the direction leads to before paying for the levels on the way (docs/plan/骷髅专武.md 第 5 节).
+     * The longest charge reads as the experience bar counts it, the full draw included ({@link BowProfile#chargeMillis}).
      */
-    private static List<String> armsDescription(BowArm arm, int level, dev.rushorrot.core.config.RulesConfig rules,
-                                                dev.rushorrot.core.round.MonsterWallet wallet) {
+    private static List<String> armsDescription(BowArm arm, int level, dev.rushorrot.core.config.RulesConfig rules) {
         level = Math.min(level, BowArm.MAX_LEVEL);
         var lines = new ArrayList<String>();
         lines.add("升到 **" + level + "** 级");
         lines.add(switch (arm) {
             case ASSAULT -> {
-                int draw = new BowArms(level, 1, 1, Set.of()).profile(ruleDrawTicks(rules), 0, 3, dev.rushorrot.core.round.Bounty.MAX_STARS)
+                int draw = new BowArms(level, 1, 1).profile(ruleDrawTicks(rules), 0, 3, dev.rushorrot.core.round.Bounty.MAX_STARS)
                         .fullDrawTicks();
                 yield "拉满 **" + number(draw / 20.0) + "** 秒 · 射后间隔 **−" + percent(BowArms.assaultRestCut(level))
                         + "** · 散布 **+" + number(BowArms.assaultSpread(level)) + "**";
             }
             case STEADY -> "箭速 **" + number(BowProfile.BASE_VELOCITY + BowArms.steadyVelocity(level))
                     + "** · 难度散布 **−" + percent(BowArms.steadySpreadCut(level)) + "** · 拉满和射后间隔 **−"
-                    + number(BowArms.steadyTicks(level)) + "** tick · 伤害 **×" + number(1 + BowArms.steadyDamage(level)) + "**";
-            case HEAVY -> "拉满后继续按住可**超蓄**，最长蓄力 **" + number(1 + BowArms.heavyOverdraw(level)) + "** 秒";
+                    + number(BowArms.steadyTicks(level)) + "** tick · 伤害 **+" + percent(BowArms.steadyDamage(level)) + "**";
+            case HEAVY -> {
+                var bow = new BowArms(1, 1, level).profile(ruleDrawTicks(rules), 0, 3, dev.rushorrot.core.round.Bounty.MAX_STARS);
+                yield "拉满后继续按住可**超蓄**，最长蓄力 **" + number(bow.chargeMillis(bow.maxCharge()) / 1000.0)
+                        + "** 秒 · 蓄满伤害 **+" + percent(bow.shot(bow.maxCharge()).damageMultiplier() - 1) + "**";
+            }
         });
         var skill = arm.skill();
-        var earlier = wallet.sneakSkill().filter(had -> skill.sneak() && had != skill);
-        if (earlier.isPresent()) {
-            lines.add("已有" + skillName(earlier.get()) + "，升满不会获得" + skillName(skill));
-            return lines;
-        }
         lines.add("升满获得**" + skillName(skill) + "**：" + switch (skill) {
-            case QUIVER -> "潜行拉满松手后 " + BowProfile.QUIVER_TICKS / 20 + " 秒内，右键连射，共 " + BowProfile.QUIVER_ARROWS + " 支";
+            case QUIVER -> "随时间攒箭，潜行时单击右键射出满蓄的一箭";
             case GATHER -> "射中人类额外获得怪物币";
             case BREATH -> "潜行时蓄力加倍";
         });
-        if (skill.sneak() && wallet.sneakSkill().isEmpty()) lines.add("备箭和屏息只能有一个，先升满的方向才有");
         return lines;
     }
 
@@ -400,6 +400,14 @@ public final class MonsterShop {
             mapping.clear();
             totem = null;
             xp = revival ? 0 : buyer.totemSpending();
+            if (!revival) {
+                // Always on the shelf, first: struck out with the reason until the buyer may take it.
+                var shelf = TotemShelf.of(TotemTrade.availability(round, buyer.id()), round.witchTotemStock(),
+                        LobbyWorld.stay(player.level().getServer(), LobbyFunction.ALTAR_PAD));
+                totem = new MerchantOffer(coins(TotemTrade.PRICE), Optional.empty(), dev.rushorrot.revival.RevivalTotems.offered(shelf.lore()),
+                        shelf.soldOut() ? 1 : 0, 1, TotemTrade.PRICE, 0);
+                built.add(totem);
+            }
             var stocked = revival ? MonsterCoins.revivalShelf(rules) : java.util.Arrays.stream(ShopOffer.values())
                     .filter(offer -> !offer.revival() && offer.sellableTo(role)).toList();
             for (var offer : stocked) {
@@ -408,7 +416,7 @@ public final class MonsterShop {
                 // A sold-out offer shows the price it last sold at; a shared ladder prices by all of its members' purchases.
                 int ladder = buyer.wallet().ladderBought(offer);
                 int price = MonsterCoins.price(rules, offer, bought >= limit ? Math.max(0, ladder - 1) : ladder);
-                var goods = goods(offer, rules, role, Math.min(bought, limit - 1), buyer.wallet());
+                var goods = goods(offer, rules, role, Math.min(bought, limit - 1));
                 MerchantOffer trade;
                 // The sortie shelf previews on the experience bar what the trade adds to the spending.
                 int gain = revival ? 0 : price;
@@ -423,14 +431,6 @@ public final class MonsterShop {
                 }
                 built.add(trade);
                 mapping.put(trade, offer);
-            }
-            if (!revival) {
-                // Always on the shelf, last: struck out with the reason until the buyer may take it.
-                var shelf = TotemShelf.of(TotemTrade.availability(round, buyer.id()), round.witchTotemStock(),
-                        LobbyWorld.stay(player.level().getServer(), LobbyFunction.ALTAR_PAD));
-                totem = new MerchantOffer(coins(TotemTrade.PRICE), Optional.empty(), dev.rushorrot.revival.RevivalTotems.offered(shelf.lore()),
-                        shelf.soldOut() ? 1 : 0, 1, TotemTrade.PRICE, 0);
-                built.add(totem);
             }
             offers = built;
         }

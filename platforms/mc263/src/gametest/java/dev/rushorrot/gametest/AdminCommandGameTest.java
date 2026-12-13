@@ -508,7 +508,7 @@ public final class AdminCommandGameTest {
         test.assertFalse(labels(dev.rushorrot.admin.AdminPages.bounty(live, players.get(human))).contains("解除锁定"), "Nothing to lift yet");
         var lockedPlayers = new java.util.LinkedHashMap<>(players);
         lockedPlayers.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, 0,
-                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 0, 0, Map.of(),
+                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 0, 0,
                 dev.rushorrot.core.round.MonsterWallet.EMPTY, 0, false, new dev.rushorrot.core.round.HumanThreat(1, 0, 0, java.util.Set.of(), 5)));
         var locked = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.NONE, 5, 0, lockedPlayers, false, true, null);
         var lockedPage = dev.rushorrot.admin.AdminPages.bounty(locked, lockedPlayers.get(human));
@@ -665,7 +665,7 @@ public final class AdminCommandGameTest {
 
     private static Participant monster(UUID id, String name, Map<UUID, Long> locks) {
         return new Participant(id, name, ParticipantRole.MONSTER_LOBBY, false, false, 0, 0, 1, 0,
-                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 45_000_000_000L, 0, Map.of(), dev.rushorrot.core.round.MonsterWallet.EMPTY.credit(10), 0, false,
+                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 45_000_000_000L, 0, dev.rushorrot.core.round.MonsterWallet.EMPTY.credit(10), 0, false,
                 dev.rushorrot.core.round.HumanThreat.NONE, locks);
     }
 

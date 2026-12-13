@@ -339,10 +339,10 @@ class MonsterCoinTimingSessionTest {
         var path = temporary.toRealPath().resolve("coins.sqlite");
         var players = new LinkedHashMap<UUID, Participant>();
         players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, humanThreat));
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, humanThreat));
         players.put(other, new Participant(other, "Other", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, false));
         players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, false, false,
-                100, 0, 1, 0, monsterRole, 0, 2, Map.of(), monsterWallet));
+                100, 0, 1, 0, monsterRole, 0, 2, monsterWallet));
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 0, 0, players, true, false, null);
         try (var store = new SqliteRoundStore(path, "test")) {
@@ -366,7 +366,7 @@ class MonsterCoinTimingSessionTest {
         return session;
     }
 
-    /** Hunts the plain one-star human, so the sortie's tier never depends on the threat a test gives {@link #human}. */
+    /** Hunts the plain one-star human, so the quarry's stars never depend on the threat a test gives {@link #human}. */
     private void deploy(RoundSession session, int sortie) throws Exception {
         var reply = TestSessions.deploy(session, this::pump, round, monster, 1, sortie, other);
         assertTrue(reply.success(), reply.message());

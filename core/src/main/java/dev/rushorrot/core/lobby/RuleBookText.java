@@ -47,7 +47,7 @@ public final class RuleBookText {
                 + " 秒，五星 " + seconds(HuntPressure.lockMillis(5)) + " 秒，几人合打按最高星算。返回营地不算。\n\n"
                 + "人类有几颗星，最多就有几只怪物同时追他，满员时排队。\n\n人类用打火石或火焰弹右键苦力怕，可以强行点燃它。");
         pages.add("钟声\n\n敲钟时，若 " + BellAlarm.RESONATE_RADIUS + " 格内有怪物玩家，钟会嗡嗡共鸣，随后 "
-                + BellAlarm.REVEAL_RADIUS + " 格内的怪物玩家发光 " + BellAlarm.GLOW_SECONDS + " 秒，随从不发光。女巫、掠夺者等原版袭击者也会引起共鸣。\n\n"
+                + BellAlarm.REVEAL_RADIUS + " 格内的怪物玩家发光 " + BellAlarm.GLOW_SECONDS + " 秒，隐身的也会显出轮廓，随从不发光。女巫、掠夺者等原版袭击者也会引起共鸣。\n\n"
                 + "钟没有冷却，敲几次就能显形几次。");
         pages.add("角色\n\n僵尸追二星以上的人类时自带刷怪蛋，困难难度下能敲开木门（约 12 秒），泡在水里会化身溺尸。\n\n"
                 + "骷髅能在女巫处升级专武，陷进细雪会化身流浪者。\n\n苦力怕按住引爆器（打火石）引爆，也能用它点燃原版苦力怕。");
@@ -67,7 +67,7 @@ public final class RuleBookText {
                 + "怪物币可以在女巫处购买出击增强。药水出击时自己喝，药水盲盒喝下才揭晓；亡灵喝伤害药水会回血。"
                 + "试炼钥匙可以在宝库开出一次性装备。拿到复生图腾后，女巫改卖复生补给。");
         pages.add("悬赏\n\n速通推进得越远，悬赏星级越高；击杀怪物玩家加一点，击杀其他人类按对方星级加分；每条命重新计算。\n"
-                + "星级越高，能同时追他的怪物越多，怪物出击带得越好、备箭冷却越短，打他也越赚：★★★★★ 是 ★☆☆☆☆ 的 " + multiplier(rules)
+                + "星级越高，能同时追他的怪物越多，怪物出击带得越好、骷髅备箭攒得越多越快，打他也越赚：★★★★★ 是 ★☆☆☆☆ 的 " + multiplier(rules)
                 + " 倍；阵亡时，女巫给的启动资金也越多。头戴不祥旗帜的是头号悬赏。");
         pages.add("身价\n\n出击时的经验等级就是身价：从 " + rules.intValue(MonsterWorth.BASE_LEVEL)
                 + " 级起，出击带上的怪物币开销和伤害人类都会让它上涨，最高 " + rules.intValue(MonsterWorth.MAX_LEVEL) + " 级。\n\n"

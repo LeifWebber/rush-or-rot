@@ -510,6 +510,48 @@ public final class MonsterCavalryGameTest {
         }).thenSucceed();
     }
 
+    /**
+     * A resumed sortie keeps exactly the bought adult eggs it parked unused, however many it bought before
+     * (docs/plan/悬赏分档与追猎强度.md §5.1): one egg bought and hatched, then a sortie whose own eggs were all left
+     * unused, parks them as its own and they stay behind; a bought egg still held comes back. Outside a round the stars
+     * are one, which bring no eggs of their own, so the sortie's own eggs are handed over by hand.
+     */
+    @GameTest(maxTicks = 200)
+    public void aResumeKeepsOnlyTheBoughtAdultEggsStillUnused(GameTestHelper test) {
+        var p = MonsterRoleGameTest.actor(test);
+        TestTeardown.atEnd(test, () -> remove(p));
+        test.startSequence().thenExecute(() -> {
+            plains(test, p);
+            MonsterRoles.select(p, "zombie");
+            // The one bought egg was hatched: the body parks holding no egg.
+            eggs(p, 0, 0);
+            var spent = MonsterParking.decode(p, MonsterParking.capture(p), MonsterRole.ZOMBIE).orElseThrow();
+            test.assertValueEqual(spent.paidAdultEggs(), 0, "Nothing bought is left to park");
+            // Resumed onto a quarry whose stars bring three eggs of its own; none hatched before the next return.
+            p.getInventory().clearContent();
+            MonsterRoles.resume(p, spent, kit(1, 0), false);
+            test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 0, "The hatched bought egg is not handed back");
+            eggs(p, 3, 0);
+            var own = MonsterParking.decode(p, MonsterParking.capture(p), MonsterRole.ZOMBIE).orElseThrow();
+            test.assertValueEqual(own.paidAdultEggs(), 0, "The three parked are the sortie's own");
+            p.getInventory().clearContent();
+            MonsterRoles.resume(p, own, kit(1, 0), false);
+            test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 0,
+                    "Its own eggs stay behind; the egg bought long ago is not counted among them");
+
+            // An egg bought during the pause joins the resumed body, which then holds its own beside it and parks them all.
+            p.getInventory().clearContent();
+            MonsterRoles.resume(p, own, kit(2, 1), false);
+            test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 1, "The egg bought in the pause is handed over");
+            eggs(p, 4, 0);
+            var mixed = MonsterParking.decode(p, MonsterParking.capture(p), MonsterRole.ZOMBIE).orElseThrow();
+            test.assertValueEqual(mixed.paidAdultEggs(), 1, "Of the four parked, the bought one is still unused");
+            p.getInventory().clearContent();
+            MonsterRoles.resume(p, mixed, kit(2, 0), false);
+            test.assertValueEqual(count(p, MonsterCompanions.ADULT_EGG), 1, "Only the unused bought egg comes back");
+        }).thenSucceed();
+    }
+
     @GameTest(maxTicks = 200)
     public void aReturnParksHorsemanEggsAsAdultEggsOneForOne(GameTestHelper test) {
         var p = MonsterRoleGameTest.actor(test);
@@ -1061,11 +1103,11 @@ public final class MonsterCavalryGameTest {
         return false;
     }
 
-    /** Resumes {@code body} on bare {@code p}, as a sortie of tier 1 that bought {@code gear} in the camp. */
+    /** Resumes {@code body} on bare {@code p}, as a sortie onto one star (outside a round) that bought {@code gear} in the camp. */
     private static void resume(ServerPlayer p, MonsterParking.Body body, List<MonsterWallet.GearPiece> gear) {
         p.getInventory().clearContent();
         MonsterRoles.resume(p, new MonsterParking.Body(body.role(), body.charged(), body.health(), body.absorption(),
-                body.selected(), body.items(), body.effects(), 1), new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(),
+                body.selected(), body.items(), body.effects(), body.paidAdultEggs()), new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(),
                 List.of(), gear, 9, Map.of()), true);
     }
 

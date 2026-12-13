@@ -67,9 +67,9 @@ public final class HeldItemHintsGameTest {
         TestTeardown.atEnd(test, f::close);
         test.startSequence().thenExecute(() -> MonsterRoles.select(f.player, "skeleton"))
                 .thenIdle(2).thenExecute(() -> {
-                    // Outside a formal sortie the bow has no upgrades, so no quiver to explain (docs/plan/骷髅专武.md §5).
+                    // Outside a formal sortie the bow has no upgrades, so no reserve arrows to explain (docs/plan/骷髅专武.md §5).
                     test.assertTrue(MonsterBow.sortieBow(f.player, f.player.getMainHandItem()), "The skeleton holds its own bow");
-                    test.assertValueEqual(f.tick(), Optional.<String>empty(), "A bow without the quiver says nothing in hand");
+                    test.assertValueEqual(f.tick(), Optional.<String>empty(), "A bow without the reserve arrows says nothing in hand");
 
                     f.select(6);
                     var compass = f.player.getMainHandItem();
