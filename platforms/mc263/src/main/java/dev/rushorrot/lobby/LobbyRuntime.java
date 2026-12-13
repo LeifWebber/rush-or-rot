@@ -84,6 +84,8 @@ public final class LobbyRuntime {
         final Map<UUID, Deployment> resumptions = new HashMap<>();
         final Map<UUID, Deployment> pending = new HashMap<>();
         final Map<UUID, Refund> refunds = new HashMap<>();
+        /** Refunds whose cancellation is requested and not answered yet; compensate asks again only after the reply. */
+        final Map<UUID, Refund> refunding = new HashMap<>();
         /** Courtyard seats in display-slot order; see {@link #seat}. */
         final ArrayList<GameProfile> slots = new ArrayList<>();
         final Map<UUID, Integer> deadAt = new HashMap<>();
@@ -585,7 +587,7 @@ public final class LobbyRuntime {
     }
     private static void compensate(Binding b, Refund refund) {
         var d = refund.deployment; var id = d.identity.hunter();
-        if (b.session.mutationPending()) return;
+        if (b.refunding.get(id) == refund) return;
         var r = b.session.snapshot().orElse(null);
         var p = r == null ? null : r.participants().get(id);
         if (r == null || !d.identity.round().equals(r.roundId()) || p == null || p.lifeSequence() != d.identity.hunterLife()
@@ -593,13 +595,15 @@ public final class LobbyRuntime {
             b.refunds.remove(id, refund); b.pending.remove(id, d); b.committing.remove(id);
             searchFailed(b, d, "情况有变，追猎取消"); return;
         }
+        b.refunding.put(id, refund);
         b.session.requestMonsterDeployCancelled(d.identity.round(), id, d.identity.hunterLife(), d.sortie + 1, refunded -> {
+            b.refunding.remove(id, refund);
             if (!refunded.success()) {
                 if (b.session.state() == RoundSession.State.FAILED || b.session.competitionLocked()) {
                     Notices.refuse(d.player, "出击出错，请联系管理员");
                     Notices.operators(d.player.level().getServer(), d.player.getScoreboardName() + " 出击退回失败：" + refunded.message());
                 }
-                return; // Transient queued death/connection write: retain the exact refund and retry after it drains.
+                return; // Refused against the round as it stood (a death or disconnect queued ahead): keep the refund; the next tick checks it again.
             }
             b.refunds.remove(id, refund); b.pending.remove(id, d); b.committing.remove(id);
             d.sortie++;
@@ -941,7 +945,7 @@ public final class LobbyRuntime {
         if (!before.roundId().equals(after.roundId())) {
             for (var player : server.getPlayerList().getPlayers()) if (MonsterRoles.isMonster(player)) MonsterRoles.clear(player);
             b.pending.values().forEach(d -> d.cancelled = true);
-            b.searches.clear(); b.resumptions.clear(); b.pending.clear(); b.refunds.clear(); b.channels.clear(); b.returning.clear(); b.retracks.clear(); b.committing.clear(); b.retryAt.clear(); b.displays.clear(); return;
+            b.searches.clear(); b.resumptions.clear(); b.pending.clear(); b.refunds.clear(); b.refunding.clear(); b.channels.clear(); b.returning.clear(); b.retracks.clear(); b.committing.clear(); b.retryAt.clear(); b.displays.clear(); return;
         }
         if (dev.rushorrot.celebration.CelebrationRuntime.successful(after)) {
             b.searches.clear(); b.resumptions.clear(); b.channels.clear(); b.retracks.clear(); return;
