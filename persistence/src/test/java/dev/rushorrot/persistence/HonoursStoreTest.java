@@ -312,6 +312,31 @@ class HonoursStoreTest {
         }
     }
 
+    @Test void storedDragonEvidenceOfAnotherRoundStopsSettlementAsDamage() throws Exception {
+        try (var store = open()) {
+            UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", null), human(B, "Bob", null));
+            hit(store, round, byHuman(B), 50);
+            // A row whose content names another round but whose tags and digests are this round's: recordEvidence refuses
+            // to write one, so only damage puts it here.
+            UUID event = UUID.randomUUID(), other = UUID.randomUUID();
+            var source = Optional.of(origin(other, B, ParticipantRole.HUMAN_ACTIVE));
+            var stale = new CombatEvent(other, event, UUID.randomUUID(), 1, DRAGON, source, CombatEvent.classify(other, source),
+                    "minecraft:player", Optional.empty(), Optional.empty(), 30, false, 100);
+            var row = new EvidenceWrite(round, event, "COMBAT", CombatEventCodec.encode(stale));
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + db); var insert = connection.prepareStatement("""
+                    INSERT INTO evidence_events(event_id, round_id, kind, payload, write_digest, payload_digest) VALUES (?, ?, ?, ?, ?, ?)
+                    """)) {
+                insert.setString(1, event.toString()); insert.setString(2, round.toString()); insert.setString(3, "COMBAT");
+                insert.setBytes(4, row.payload()); insert.setBytes(5, WriteDigest.evidence(row));
+                insert.setBytes(6, WriteDigest.payload(row.payload()));
+                insert.executeUpdate();
+            }
+            var damaged = assertThrows(SQLException.class, () -> win(store, round, A, 10_000_000_000L));
+            assertTrue(damaged.getMessage().contains("does not match its round or event tags"), damaged.getMessage());
+            assertTrue(store.roundCard(round).isEmpty(), "The refused terminal commit settles nothing");
+        }
+    }
+
     @Test void aCareerSumsEverySettledRoundOfAnyPlayer() throws Exception {
         try (var store = open()) {
             assertTrue(store.career(A).isEmpty());

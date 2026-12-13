@@ -666,12 +666,13 @@ public final class SqliteRoundStore implements AutoCloseable {
     }
 
     /**
-     * {@code COMBAT} evidence must decode as a {@link CombatEvent} of this build, checked before any transaction so
-     * undecodable evidence leaves no row; every other kind is opaque bytes to the store.
+     * {@code COMBAT} evidence must decode as a {@link CombatEvent} of this build whose round and event ids are the write's
+     * own tags, checked before any transaction so refused evidence leaves no row; every other kind is opaque bytes to the
+     * store.
      */
     public synchronized CommitResult recordEvidence(EvidenceWrite write) throws SQLException {
         Objects.requireNonNull(write);
-        if ("COMBAT".equals(write.kind())) decodeCombat(write);
+        if ("COMBAT".equals(write.kind())) requireTaggedCombat(write);
         checkOpenPath();
         byte[] digest = WriteDigest.evidence(write);
         return transaction(() -> {
@@ -853,11 +854,20 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    /** The combat event {@code evidence} carries; undecodable evidence is refused before any transaction begins. */
-    private static CombatEvent decodeCombat(EvidenceWrite evidence) {
-        try { return CombatEventCodec.decode(evidence.payload()); }
+    /**
+     * Refuses, before any transaction begins, {@code COMBAT} evidence this build cannot decode or whose content names another
+     * round or event than its tags: the write digest covers tags and content separately, so a mismatch stored here would
+     * pass every later integrity check.
+     */
+    private static void requireTaggedCombat(EvidenceWrite evidence) {
+        CombatEvent event;
+        try { event = CombatEventCodec.decode(evidence.payload()); }
         catch (IllegalArgumentException undecodable) {
             throw new IllegalArgumentException("战斗证据无法被当前版本解码，拒绝写入：" + undecodable.getMessage(), undecodable);
+        }
+        if (!event.roundId().equals(evidence.roundId()) || !event.eventId().equals(evidence.eventId())) {
+            throw new IllegalArgumentException("战斗证据内容与写入标签不一致，拒绝写入：内容为轮次 " + event.roundId() + " 事件 "
+                    + event.eventId() + "，标签为轮次 " + evidence.roundId() + " 事件 " + evidence.eventId());
         }
     }
 
