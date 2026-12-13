@@ -80,7 +80,7 @@ public final class SkeletonArmsGameTest {
             int slot = player.getInventory().getSelectedSlot();
             var lore = SkeletonArmsFixtures.shownLore(test, f, slot);
             test.assertTrue(lore.contains("冲锋 5 级 · 沉稳 5 级 · 重弓 1 级"), "The owner's bow lists its levels: " + lore);
-            test.assertTrue(lore.contains("本次追 ★5：伤害提升 100% · 拉弓和间隔的提升 100%"),
+            test.assertTrue(lore.contains("本次追 ★5：伤害、拉弓和间隔的提升 100%"),
                     "The owner's bow states the full shares against five stars: " + lore);
             test.assertValueEqual(lore.subList(0, 2), List.of(RESERVE_LINE, GATHER_LINE), "The owner's bow lists its skills first: " + lore);
             test.assertTrue(SkeletonArmsFixtures.shownBow(test, f, slot).hasFoil(), "The owner sees the upgraded bow glint");
@@ -105,11 +105,11 @@ public final class SkeletonArmsGameTest {
         SkeletonArmsFixtures.returnAndResume(test, sequence, f, 1, 3);
         theResumedBodyKeepsTheNinthSlotForTheReserveArrow(test, sequence, f);
         oneStarReserve(test, sequence, f);
-        // A one-star draw is full after 12 ticks, not 4, and a good three seconds of overdraw past that are what they
+        // A one-star draw is full after 11 ticks, not 4, and a good three seconds of overdraw past that are what they
         // are against five stars: the steady upgrade's 3.2 plus the overdraw's 1.4 and a little, and a shield break.
         SkeletonArmsFixtures.fullDrawShot(test, sequence, f, ONE_STAR_HOLD, shot -> {
             var bow = SkeletonArmsFixtures.profile(f);
-            test.assertValueEqual(bow.fullDrawTicks(), ONE_STAR_HOLD - ONE_STAR_OVERDRAW, "Against one star the draw keeps 40% of its gain");
+            test.assertValueEqual(bow.fullDrawTicks(), ONE_STAR_HOLD - ONE_STAR_OVERDRAW, "Against one star the draw keeps half of its gain");
             test.assertValueEqual(bow.overdrawSeconds(), 9.0, "Heavy at the top overdraws nine seconds against one star too");
             double expected = bow.shot(ONE_STAR_HOLD).velocity();
             test.assertTrue(expected > FULL_DRAW_SPEED + 1.4 && expected < FULL_DRAW_SPEED + 1.5,
@@ -120,14 +120,14 @@ public final class SkeletonArmsGameTest {
             test.assertTrue(shot.resting(), "Against one star the assault upgrade leaves part of the rest");
         });
         sequence.thenExecute(() -> test.assertTrue(SkeletonArmsFixtures.shownLore(test, f, f.monster.player.getInventory().getSelectedSlot())
-                .contains("本次追 ★1：伤害提升 50% · 拉弓和间隔的提升 40%"), "The bow states the one-star shares"));
+                .contains("本次追 ★1：伤害、拉弓和间隔的提升 50%"), "The bow states the one-star share"));
         // The quarry climbs while the sortie is out: the bow follows at once, without a new sortie.
         SkeletonArmsFixtures.lockStars(sequence, f, 5);
         sequence.thenIdle(2).thenExecute(() -> {
             test.assertValueEqual(MonsterRoundRuntime.quarryStars(f.monster.player), 5, "The sortie reads its quarry's new stars");
             test.assertValueEqual(SkeletonArmsFixtures.profile(f).fullDrawTicks(), FULL_DRAW, "The bow draws as against five stars again");
             var lore = SkeletonArmsFixtures.shownLore(test, f, f.monster.player.getInventory().getSelectedSlot());
-            test.assertTrue(lore.contains("本次追 ★5：伤害提升 100% · 拉弓和间隔的提升 100%"),
+            test.assertTrue(lore.contains("本次追 ★5：伤害、拉弓和间隔的提升 100%"),
                     "The bow's description follows the quarry's stars: " + lore);
         }).thenWaitUntil(() -> f.await(f.monster.participant().arrowReserve().map(r -> r.stars() == 5).orElse(false)
                         && !f.session.mutationPending(), "The stock's move onto five stars is committed"))
@@ -138,7 +138,7 @@ public final class SkeletonArmsGameTest {
 
     /** Overdraw of the one-star shot, in ticks: a few past the three seconds from which an arrow breaks a shield. */
     private static final int ONE_STAR_OVERDRAW = 65;
-    /** Ticks the one-star shot is held: {@link #ONE_STAR_OVERDRAW} past the 12 its full draw takes with every direction at the top. */
+    /** Ticks the one-star shot is held: {@link #ONE_STAR_OVERDRAW} past the 11 its full draw takes with every direction at the top. */
     private static final int ONE_STAR_HOLD = new BowArms(5, 5, 5).profile(20, 0, 2, 1).fullDrawTicks() + ONE_STAR_OVERDRAW;
     /** The full draw of every direction at the top against five stars, which the heavy bow's draws below count from. */
     private static final int FULL_DRAW = new BowArms(5, 5, 5).profile(20, 0, 2, 5).fullDrawTicks();

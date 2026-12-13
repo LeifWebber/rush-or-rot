@@ -157,8 +157,9 @@ class BowProfileTest {
                     "speed, spread, knockback and the shield break are the same at " + point[0]);
         }
         var steady = new BowProfile(20, 20, 3.2, 0, 0, 1.2, 9, 0.5, Set.of());
-        assertEquals(1.2 * 2.0, steady.shot(1000).damageMultiplier(), 1e-9, "The steady upgrade's own multiplier is not shared again");
-        assertEquals(steady.shot(1000).damageMultiplier(), steady.quiverShot().damageMultiplier() * 2.0, 1e-9);
+        assertEquals(1.2 + 1.0, steady.shot(1000).damageMultiplier(), 1e-9,
+                "The overdraw's gain adds to the steady upgrade's multiplier, which is not shared again");
+        assertEquals(steady.shot(1000).damageMultiplier(), steady.quiverShot().damageMultiplier() + 1.0, 1e-9);
     }
 
     @Test
@@ -272,7 +273,7 @@ class BowProfileTest {
 
         var heavy = new BowArms(1, 5, 5).profile(20, 20, 3, 5);
         double overdrawn = heavy.fullDrawTicks() + 3 * 20;
-        assertEquals(1.33 * 1.7 * 1.6 / (3.2 + 1.4), heavy.shot(overdrawn).baseDamageScale(), 1e-9, "Three seconds of overdraw: ×1.7 more");
+        assertEquals((1.33 + 0.7) * 1.6 / (3.2 + 1.4), heavy.shot(overdrawn).baseDamageScale(), 1e-9, "Three seconds of overdraw add 0.7");
         assertEquals(heavy.shot(overdrawn).damageMultiplier() * BowProfile.BASE_VELOCITY / heavy.shot(overdrawn).velocity(),
                 heavy.shot(overdrawn).baseDamageScale(), 1e-9);
     }

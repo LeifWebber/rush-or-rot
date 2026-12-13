@@ -89,7 +89,7 @@ public final class MonsterBowDisplay {
 
     /**
      * The description lines about the bow's upgrades (docs/plan/骷髅专武.md §8): where to buy them while it has none,
-     * if this round's witch sells them at all; otherwise each direction's level, the shares of their gains in damage and
+     * if this round's witch sells them at all; otherwise each direction's level, the share of their gains in damage and
      * in pace the quarry's current stars let it bring, and the numbers {@code profile} actually shoots with. The longest
      * charge reads as the experience bar counts it, the full draw included ({@link BowProfile#chargeMillis}), beside the
      * damage of an arrow charged that long.
@@ -98,8 +98,7 @@ public final class MonsterBowDisplay {
         if (!arms.upgraded()) return armsForSale ? List.of(UPGRADE_HINT) : List.of();
         var lines = new ArrayList<String>();
         lines.add("冲锋 **" + arms.assault() + "** 级 · 沉稳 **" + arms.steady() + "** 级 · 重弓 **" + arms.heavy() + "** 级");
-        lines.add("本次追 **★" + HuntPressure.tier(stars) + "**：伤害提升 **" + percent(HuntPressure.armsDamageShare(stars))
-                + "** · 拉弓和间隔的提升 **" + percent(HuntPressure.armsPaceShare(stars)) + "**");
+        lines.add("本次追 **★" + HuntPressure.tier(stars) + "**：伤害、拉弓和间隔的提升 **" + percent(HuntPressure.armsShare(stars)) + "**");
         lines.add("拉满 **" + number(profile.fullDrawTicks() / 20.0) + "** 秒 · 射后间隔 **" + number(profile.restTicks() / 20.0)
                 + "** 秒 · 箭速 **" + number(profile.velocity()) + "** · 散布 **" + number(profile.spread())
                 + "** · 伤害 **×" + number(profile.damageMultiplier()) + "**");

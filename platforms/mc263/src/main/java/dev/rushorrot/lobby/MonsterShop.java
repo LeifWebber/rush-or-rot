@@ -193,11 +193,11 @@ public final class MonsterShop {
             }
             case STEADY -> "箭速 **" + number(BowProfile.BASE_VELOCITY + BowArms.steadyVelocity(level))
                     + "** · 难度散布 **−" + percent(BowArms.steadySpreadCut(level)) + "** · 拉满和射后间隔 **−"
-                    + number(BowArms.steadyTicks(level)) + "** tick · 伤害 **×" + number(1 + BowArms.steadyDamage(level)) + "**";
+                    + number(BowArms.steadyTicks(level)) + "** tick · 伤害 **+" + percent(BowArms.steadyDamage(level)) + "**";
             case HEAVY -> {
                 var bow = new BowArms(1, 1, level).profile(ruleDrawTicks(rules), 0, 3, dev.rushorrot.core.round.Bounty.MAX_STARS);
                 yield "拉满后继续按住可**超蓄**，最长蓄力 **" + number(bow.chargeMillis(bow.maxCharge()) / 1000.0)
-                        + "** 秒 · 蓄满伤害 **×" + number(bow.shot(bow.maxCharge()).damageMultiplier()) + "**";
+                        + "** 秒 · 蓄满伤害 **+" + percent(bow.shot(bow.maxCharge()).damageMultiplier() - 1) + "**";
             }
         });
         var skill = arm.skill();
