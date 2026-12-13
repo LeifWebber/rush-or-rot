@@ -31,14 +31,14 @@ final class AdminSessionTest {
         var tasks = new LinkedBlockingQueue<Runnable>(); var clock = new AtomicLong();
         try (var session = opened(path, clock, tasks, false)) {
             var reply = new AtomicReference<RoundSession.Reply>();
-            session.adminStart("operator", "人工开赛", reply::set);
+            session.admin().adminStart("operator", "人工开赛", reply::set);
             assertFalse(reply.get().success());
             session.adaptersReady(initial.roundId()); pump(tasks, () -> !session.mutationPending());
-            session.adminStart("operator", "人工开赛", reply::set);
+            session.admin().adminStart("operator", "人工开赛", reply::set);
             assertFalse(reply.get().success(), "An offline ready UUID cannot start");
             session.onOnline(player, "Human", true); pump(tasks, () -> !session.mutationPending());
             reply.set(null);
-            session.adminStart("operator", "人工开赛", reply::set);
+            session.admin().adminStart("operator", "人工开赛", reply::set);
             assertNull(reply.get(), "Success waits for the transaction callback");
             pump(tasks, () -> reply.get() != null);
             assertTrue(reply.get().success(), reply.get().message());
@@ -65,11 +65,11 @@ final class AdminSessionTest {
         try (var session = opened(path, clock, tasks, true)) {
             session.onOnline(player, "Human", true); pump(tasks, () -> !session.mutationPending());
             var reply = new AtomicReference<RoundSession.Reply>();
-            session.adminStart("operator", " ", reply::set); assertFalse(reply.get().success());
+            session.admin().adminStart("operator", " ", reply::set); assertFalse(reply.get().success());
             assertFalse(session.mutationPending());
-            session.adminStart("😀".repeat(200), "合法原因", reply::set); assertFalse(reply.get().success());
+            session.admin().adminStart("😀".repeat(200), "合法原因", reply::set); assertFalse(reply.get().success());
             assertFalse(session.mutationPending(), "UTF-16 audit bounds must be validated before the core proposal");
-            session.adminStart("operator", "合法原因", reply::set);
+            session.admin().adminStart("operator", "合法原因", reply::set);
             pump(tasks, () -> !session.mutationPending());
             assertTrue(reply.get().success(), reply.get().message());
         }
@@ -84,7 +84,7 @@ final class AdminSessionTest {
             var reply = new AtomicReference<RoundSession.Reply>();
             try (var lock = DriverManager.getConnection("jdbc:sqlite:" + path); var sql = lock.createStatement()) {
                 sql.execute("BEGIN IMMEDIATE");
-                session.adminAbort("operator", "测试中止", reply::set);
+                session.admin().adminAbort("operator", "测试中止", reply::set);
                 assertTrue(session.competitionLocked()); assertNull(reply.get());
                 clock.set(TimeUnit.SECONDS.toNanos(100));
                 session.onOnline(player, "Human", false);
@@ -119,7 +119,7 @@ final class AdminSessionTest {
                     "A stored round never changes difficulty mid-game");
             server.set(dev.rushorrot.core.config.Difficulty.NORMAL);
             var reply = new AtomicReference<RoundSession.Reply>();
-            session.adminAbort("operator", "换难度", reply::set);
+            session.admin().adminAbort("operator", "换难度", reply::set);
             pump(tasks, () -> reply.get() != null && !session.mutationPending());
             session.rotationReady(initial.roundId()); pump(tasks, () -> !session.mutationPending());
             var next = session.snapshot().orElseThrow();
@@ -145,7 +145,7 @@ final class AdminSessionTest {
         var tasks = new LinkedBlockingQueue<Runnable>(); var clock = new AtomicLong();
         var session = opened(path, clock, tasks, true);
         session.onOnline(player, "Human", true); pump(tasks, () -> !session.mutationPending());
-        clock.set(TimeUnit.SECONDS.toNanos(3)); session.adminAbort("operator", "停服前中止", r -> {});
+        clock.set(TimeUnit.SECONDS.toNanos(3)); session.admin().adminAbort("operator", "停服前中止", r -> {});
         session.prepareStop(); clock.set(TimeUnit.SECONDS.toNanos(100)); session.onOnline(player, "Human", false);
         session.close(); tasks.forEach(Runnable::run);
         try (var store = new SqliteRoundStore(path, "test")) {
@@ -187,12 +187,12 @@ final class AdminSessionTest {
             var round = session.snapshot().orElseThrow(); var invoked = new java.util.concurrent.atomic.AtomicBoolean();
             var reply = new AtomicReference<RoundSession.Reply>();
             var audit = new AdminAudit(UUID.randomUUID(), round.roundId(), "operator", "RETRY_WORLD", "重试原世界", "failed", "requested", 1);
-            session.auditWorldRetry(audit, () -> invoked.set(true), reply::set);
+            session.admin().auditWorldRetry(audit, () -> invoked.set(true), reply::set);
             assertFalse(invoked.get()); pump(tasks, () -> reply.get() != null);
             assertTrue(invoked.get()); assertTrue(reply.get().success());
             var rows = session.records().audits(round.roundId(), 20, 0); pump(tasks, rows::isDone); assertEquals(1, rows.join().size());
             session.adapterFailure("保留故障", new IllegalStateException("retain")); invoked.set(false);
-            session.auditWorldRetry(audit, () -> invoked.set(true), reply::set);
+            session.admin().auditWorldRetry(audit, () -> invoked.set(true), reply::set);
             assertFalse(reply.get().success()); assertFalse(invoked.get()); assertEquals(RoundSession.State.FAILED, session.state());
         }
     }
@@ -203,7 +203,7 @@ final class AdminSessionTest {
         var tasks = new LinkedBlockingQueue<Runnable>(); var clock = new AtomicLong();
         try (var session = opened(path, clock, tasks, true)) {
             var reply = new AtomicReference<RoundSession.Reply>();
-            session.adminRevival(initial.roundId(), player, 1, 0, 3, "operator", "测试补偿", reply::set);
+            session.admin().adminRevival(initial.roundId(), player, 1, 0, 3, "operator", "测试补偿", reply::set);
             assertNull(reply.get(), "Grant success must await SQLite commit and main-thread callback");
             assertEquals(0, session.snapshot().orElseThrow().participants().get(player).revivalCharges());
             pump(tasks, () -> reply.get() != null);
@@ -211,7 +211,7 @@ final class AdminSessionTest {
             assertEquals(3, session.snapshot().orElseThrow().participants().get(player).revivalCharges());
             assertTrue(session.snapshot().orElseThrow().timingUncertain());
             assertEquals(ParticipantRole.HUMAN_ACTIVE, session.snapshot().orElseThrow().participants().get(player).role());
-            session.adminRevival(initial.roundId(), player, 1, 0, 3, "operator", "旧余额重放", reply::set);
+            session.admin().adminRevival(initial.roundId(), player, 1, 0, 3, "operator", "旧余额重放", reply::set);
             assertFalse(reply.get().success());
             assertFalse(session.mutationPending());
             var rows = session.records().audits(initial.roundId(), 20, 0); pump(tasks, rows::isDone);
@@ -237,7 +237,7 @@ final class AdminSessionTest {
                 var raw = DriverManager.getConnection("jdbc:sqlite:" + path); var sql = raw.createStatement()) {
             sql.execute("CREATE TRIGGER fail_grant BEFORE INSERT ON admin_audits BEGIN SELECT RAISE(ABORT,'injected'); END");
             var reply = new AtomicReference<RoundSession.Reply>();
-            session.adminRevival(initial.roundId(), player, 1, 0, 3, "operator", "失败补偿测试", reply::set);
+            session.admin().adminRevival(initial.roundId(), player, 1, 0, 3, "operator", "失败补偿测试", reply::set);
             pump(tasks, () -> reply.get() != null);
             assertFalse(reply.get().success());
             assertEquals(RoundSession.State.FAILED, session.state());

@@ -152,7 +152,7 @@ final class SkeletonArmsFixtures {
         step(sequence, f, "Grant " + grant + " coins for the bow upgrades", reply -> {
             var m = f.monster.participant();
             for (var offer : purchases.keySet()) owned.put(offer, m.wallet().bought(offer));
-            f.session.adminCoins(f.round().roundId(), m.id(), m.lifeSequence(), m.wallet().coins(), grant, "gametest", "专武", reply);
+            f.session.admin().adminCoins(f.round().roundId(), m.id(), m.lifeSequence(), m.wallet().coins(), grant, "gametest", "专武", reply);
         });
         int n = alreadyBought;
         for (var entry : purchases.entrySet()) for (int i = 0; i < entry.getValue(); i++) {
@@ -202,7 +202,7 @@ final class SkeletonArmsFixtures {
     static void lockStars(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, int stars) {
         step(sequence, f, "Lock the human at " + stars + " stars", reply -> {
             var t = f.target.participant();
-            f.session.adminBountyLock(f.round().roundId(), t.id(), t.lifeSequence(), stars, "gametest", "专武", reply);
+            f.session.admin().adminBountyLock(f.round().roundId(), t.id(), t.lifeSequence(), stars, "gametest", "专武", reply);
         });
         sequence.thenExecute(() -> f.test.assertValueEqual(Bounty.standing(f.round().rules(), f.round().participants(), f.target.profile.id()).stars(),
                 stars, "The human's stars are locked"));

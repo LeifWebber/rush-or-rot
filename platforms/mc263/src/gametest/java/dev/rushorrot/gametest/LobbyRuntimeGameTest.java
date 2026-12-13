@@ -990,7 +990,7 @@ public final class LobbyRuntimeGameTest {
         void topUpForAdultEgg() {
             var p = monster.participant();
             test.assertTrue(p.wallet().coins() == 6 && p.wallet().roleChosen(), "The first transformation gives the starter coins and the role is chosen");
-            session.adminCoins(round().roundId(), p.id(), p.lifeSequence(), 6, 2, "gametest", "补足成年僵尸蛋的差价", reply ->
+            session.admin().adminCoins(round().roundId(), p.id(), p.lifeSequence(), 6, 2, "gametest", "补足成年僵尸蛋的差价", reply ->
                     test.assertTrue(reply.success(), "The admin grant is accepted: " + reply.message()));
         }
         void buyAdultEggFromWitch() {

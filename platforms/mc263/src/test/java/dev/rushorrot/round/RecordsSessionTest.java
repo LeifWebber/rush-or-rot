@@ -143,7 +143,7 @@ final class RecordsSessionTest {
             startRunning(session);
             var replies = new ArrayList<RoundSession.Reply>();
             var audit = new AdminAudit(UUID.randomUUID(), null, "owner", "NEW_SEASON", "新赛季", "第 1 赛季", "第 2 赛季", 9_000);
-            session.startSeason(3, audit, replies::add);
+            session.admin().startSeason(3, audit, replies::add);
             pump(() -> replies.size() == 1);
             assertTrue(replies.getFirst().success(), replies.getFirst().message());
             assertEquals("第 2 赛季已开始，从第 3 轮起计入新赛季。", replies.getFirst().message());
@@ -155,7 +155,7 @@ final class RecordsSessionTest {
             assertEquals(1, await(session.records().honourRoll()).championships().size());
             assertTrue(await(session.records().career(player)).isPresent());
 
-            session.startSeason(3, new AdminAudit(UUID.randomUUID(), null, "owner", "NEW_SEASON", "又一个", "2", "3", 9_001), replies::add);
+            session.admin().startSeason(3, new AdminAudit(UUID.randomUUID(), null, "owner", "NEW_SEASON", "又一个", "2", "3", 9_001), replies::add);
             pump(() -> replies.size() == 2);
             assertFalse(replies.get(1).success(), "Round 3 already opens the current season");
 
@@ -219,7 +219,7 @@ final class RecordsSessionTest {
     private static void revise(RoundSession session, RoundHistory history, long edition, HistoryRevision.Action action,
                                List<RoundSession.Reply> replies) {
         UUID operation = UUID.randomUUID();
-        session.reviseHistory(new HistoryRevision(operation, history.roundId(), edition, history.result(), history.challengeNanos(),
+        session.admin().reviseHistory(new HistoryRevision(operation, history.roundId(), edition, history.result(), history.challengeNanos(),
                         history.timingUncertain(), action),
                 new AdminAudit(operation, history.roundId(), "owner", action.name() + "_RECORD", "人工核对", "before", "after", 1_000),
                 replies::add);

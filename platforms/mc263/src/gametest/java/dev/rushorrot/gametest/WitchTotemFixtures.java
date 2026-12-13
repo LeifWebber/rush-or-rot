@@ -175,7 +175,7 @@ final class WitchTotemFixtures {
                         && CampTransferFixtures.actionsReady(f.session), who + " chooses the zombie for the witch's shelf"))
                 .thenExecute(() -> {
                     var p = peer.participant();
-                    f.session.adminCoins(f.round().roundId(), p.id(), p.lifeSequence(), p.wallet().coins(), GRANT, "gametest",
+                    f.session.admin().adminCoins(f.round().roundId(), p.id(), p.lifeSequence(), p.wallet().coins(), GRANT, "gametest",
                             "女巫图腾交易测试", answer -> f.test.assertTrue(answer.success(), "The admin grant is accepted: " + answer.message()));
                 })
                 .thenWaitUntil(() -> f.await(peer.participant().wallet().coins() >= GRANT && CampTransferFixtures.actionsReady(f.session),

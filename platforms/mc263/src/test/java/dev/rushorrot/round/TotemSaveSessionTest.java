@@ -47,7 +47,7 @@ class TotemSaveSessionTest {
     @Test void anAdministratorsTakeStillBeingWrittenAlreadyBindsTheSave() throws Exception {
         try (var session = open(seed(2))) {
             var reply = new java.util.concurrent.atomic.AtomicReference<RoundSession.Reply>();
-            session.adminRevival(round, human, 1, 2, -2, "operator", "清空", reply::set);
+            session.admin().adminRevival(round, human, 1, 2, -2, "operator", "清空", reply::set);
             assertNull(reply.get(), "The take is still being written");
             assertEquals(2, charges(session), "Nothing is committed yet");
             assertEquals(0, session.totemChargesLeft(human), "The inventory already shows none left");

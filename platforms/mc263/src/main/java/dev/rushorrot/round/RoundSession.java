@@ -57,11 +57,13 @@ import java.util.function.Supplier;
  * Main-thread arbiter plus one SQLite worker. Platform gates must verify worlds
  * and player profiles before participation is enabled.
  *
- * <p>Besides the event commit line it still holds death evidence and totem settlement, admin operations and
- * full-checkpoint save and recovery. The record queries live in {@link RoundRecords}, reached through
- * {@link #records()} and gated here (lifecycle state, query budget); monster damage crediting lives in
- * {@link DamageCredit}, reached through {@link #damageCredit()}, admitted here and committed through the event
- * queue. All state is read and written on the main thread only; the IO thread touches only the store.
+ * <p>Besides the event commit line it still holds death evidence and totem settlement, full-checkpoint save and
+ * recovery (storage recheck included), and the admin write line: when an audited admin transition or admin write may
+ * run, and how it is committed. The record queries live in {@link RoundRecords}, reached through {@link #records()}
+ * and gated here (lifecycle state, query budget); monster damage crediting lives in {@link DamageCredit}, reached
+ * through {@link #damageCredit()}, admitted here and committed through the event queue; the admin operations live in
+ * {@link RoundAdmin}, reached through {@link #admin()} and committed through {@link RoundAdmin.AdminLine}. All state
+ * is read and written on the main thread only; the IO thread touches only the store.
  */
 public final class RoundSession implements AutoCloseable {
     public enum State { OPENING, OPEN, FAILED, RECHECKING, CLOSED }
@@ -163,6 +165,17 @@ public final class RoundSession implements AutoCloseable {
             () -> engine == null ? Long.MAX_VALUE : engine.committed().sequence());
     /** Commits through {@link #enqueueAt}; a hit is admitted only while the session would accept it for that round. */
     private final DamageCredit damageCredit;
+    private final RoundAdmin admin = new RoundAdmin(new RoundAdmin.AdminLine() {
+        @Override public void transition(String actor, String reason, boolean abort, Function<RoundEngine, RoundTransition> proposal,
+                Consumer<Reply> reply, String success, String action, Function<RoundSnapshot, String> values) {
+            requestAdminTransition(actor, reason, abort, proposal, reply, success, action, values);
+        }
+        @Override public void io(RoundAdmin.StoreWrite write, Consumer<Reply> reply, Supplier<String> success, Runnable applied) {
+            adminIo(write, reply, success, applied);
+        }
+        @Override public Optional<RoundSnapshot> committed() { return snapshot(); }
+        @Override public void recordsChanged() { recordsChanged.run(); }
+    });
 
     /**
      * serverDifficulty is read when each new round is created; null keeps the base rules' own difficulty (e.g. peaceful servers).
@@ -275,6 +288,8 @@ public final class RoundSession implements AutoCloseable {
     public RoundRecords records() { return records; }
     /** Monster damage crediting; call on the main thread, like everything else here. */
     public DamageCredit damageCredit() { return damageCredit; }
+    /** Admin operations; call on the main thread, like everything else here. */
+    public RoundAdmin admin() { return admin; }
 
     /** Immediately closes new competitive actions, even while the terminal transaction is queued. */
     public boolean competitionLocked() {
@@ -677,54 +692,11 @@ public final class RoundSession implements AutoCloseable {
         });
     }
 
-    /** Commits any revision, a void or its undoing included; the store refuses one its constraints do not allow. */
-    public void reviseHistory(HistoryRevision revision, AdminAudit audit, Consumer<Reply> reply) {
-        var sequence = new java.util.concurrent.atomic.AtomicLong();
-        adminIo(() -> {
-            sequence.set(store.roundHistory(revision.roundId()).map(RoundHistory::sequence).orElse(0L));
-            return store.reviseHistory(revision, audit);
-        }, reply, () -> switch (revision.action()) {
-            case VOID -> "第 " + sequence.get() + " 轮成绩已作废：这一轮不再计入最快榜、冠军和荣誉，参赛记录照常保留。";
-            case UNVOID -> "第 " + sequence.get() + " 轮成绩已恢复，重新计入最快榜、冠军和荣誉。";
-            case CORRECT, VERIFY -> "成绩修订与审计已持久化；营地里的玩家会收到新版战报，替换旧版。";
-        }, () -> recordsChanged.run());
-    }
-
-    /**
-     * Starts the next season at round {@code firstSequence}, with its audit. The caller picks the first round: the current
-     * one while it has not begun, otherwise the next. Refused when that round is not after the current season's first,
-     * or when a round from it on has already settled.
-     */
-    public void startSeason(long firstSequence, AdminAudit audit, Consumer<Reply> reply) {
-        Objects.requireNonNull(audit);
-        var started = new java.util.concurrent.atomic.AtomicReference<dev.rushorrot.core.record.Season>();
-        adminIo(() -> {
-            var result = store.startSeason(firstSequence, audit);
-            started.set(store.seasonOf(firstSequence));
-            return result;
-        }, reply, () -> "第 " + started.get().number() + " 赛季已开始，从第 " + firstSequence + " 轮起计入新赛季。",
-                () -> recordsChanged.run());
-    }
-
-    /** Persist a retry intent before touching external world tasks; never clears a failed session. */
-    public void auditWorldRetry(AdminAudit audit, Runnable retry, Consumer<Reply> reply) {
-        if (engine == null || !engine.committed().roundId().equals(audit.roundId())
-                || engine.committed().phase() != RoundPhase.PREPARING) {
-            reply.accept(new Reply(false, "仅允许重试当前 PREPARING 轮次的世界准备。")); return;
-        }
-        adminIo(() -> store.recordAdminAudit(audit), reply,
-                "世界重试请求已审计；继续按原轮次、原种子准备，完成后才允许加入。", retry);
-    }
-
-    private void adminIo(IoAction<CommitResult> action, Consumer<Reply> reply, String success, Runnable applied) {
-        adminIo(action, reply, () -> success, applied);
-    }
-
-    /** {@code success} is read on the server thread once the write has applied. */
-    private void adminIo(IoAction<CommitResult> action, Consumer<Reply> reply, Supplier<String> success, Runnable applied) {
+    /** {@link RoundAdmin}'s admin write; {@code success} is read on the server thread once the write has applied. */
+    private void adminIo(RoundAdmin.StoreWrite action, Consumer<Reply> reply, Supplier<String> success, Runnable applied) {
         if (state != State.OPEN || stopping || shutdownBoundary != null) { reply.accept(new Reply(false, status())); return; }
         if (mutationPending() || !events.isEmpty()) { reply.accept(new Reply(false, "上一项状态仍在提交，请稍后重试。")); return; }
-        var write = supplyIo(action);
+        var write = supplyIo(() -> action.write(store));
         pendingAdminWrite = write;
         write.whenComplete((result, error) -> {
             boolean invalidRequest = rootCause(error) instanceof IllegalArgumentException;
@@ -754,22 +726,12 @@ public final class RoundSession implements AutoCloseable {
         });
     }
 
-    public void adminStart(String actor, String reason, Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, false, () -> engine.proposeAdminStart(UUID.randomUUID()), reply,
-                "管理员开赛已持久化；只带已就绪的玩家出发。");
-    }
-
-    public void adminAbort(String actor, String reason, Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, true, () -> engine.proposeAbort(UUID.randomUUID(), reason), reply,
-                "本轮已中止并保存原因与审计；立即回大厅，安全释放旧世界后轮换。");
-    }
-
     /** Trusted server API shared by commands and future automatic rules; actor identifies its source. */
     public void requestParticipationExit(UUID roundId, UUID playerId, ParticipantRole expectedRole,
             int expectedLife, int expectedDeployment, ParticipantRole destination,
             String actor, String reason, Consumer<Reply> reply) {
         requestAdminTransition(actor, reason, false,
-                () -> engine.proposeParticipationExit(UUID.randomUUID(), roundId, playerId, expectedRole,
+                e -> e.proposeParticipationExit(UUID.randomUUID(), roundId, playerId, expectedRole,
                         expectedLife, expectedDeployment, destination), reply,
                 destination == ParticipantRole.DISQUALIFIED ? "本轮参赛资格已取消；下轮恢复资格。"
                         : "已退出本轮；本轮不能重新参赛，下轮恢复资格。",
@@ -783,76 +745,6 @@ public final class RoundSession implements AutoCloseable {
         var after = pendingTransition.after().participants().get(playerId);
         var before = pendingTransition.before().participants().get(playerId);
         return before != null && after != null && before.role() != after.role() && after.role().isExcluded();
-    }
-
-    /** Gives ({@code delta > 0}) or takes back revival charges; see docs/plan/管理员命令与面板.md. */
-    public void adminRevival(UUID roundId, UUID playerId, int lifeSequence, int expectedCharges,
-            int delta, String actor, String reason, Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, false,
-                () -> engine.proposeAdminRevival(UUID.randomUUID(), roundId, playerId, lifeSequence, expectedCharges, delta),
-                reply, (delta > 0 ? "已发放 " + delta : "已收回 " + -delta) + " 个复生图腾，剩余 " + ((long) expectedCharges + delta)
-                        + " 个；本轮成绩标记待核验。", "REVIVAL_ADJUST", r -> adminValue(r) + participantValue(r, playerId));
-    }
-
-    public void adminCoins(UUID roundId, UUID playerId, int lifeSequence, int expectedCoins,
-            int delta, String actor, String reason, Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, false,
-                () -> engine.proposeAdminCoins(UUID.randomUUID(), roundId, playerId, lifeSequence, expectedCoins, delta),
-                reply, (delta > 0 ? "已发放 " + delta : "已收回 " + -delta) + " 枚怪物币，现有 " + ((long) expectedCoins + delta)
-                        + " 枚；本轮成绩标记待核验。", "COINS_ADJUST", r -> adminValue(r) + participantValue(r, playerId));
-    }
-
-    public void adminDeployCooldown(UUID roundId, UUID playerId, int lifeSequence, long cooldownNanos,
-            String actor, String reason, Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, false,
-                () -> engine.proposeAdminDeployCooldown(UUID.randomUUID(), roundId, playerId, lifeSequence, cooldownNanos),
-                reply, (cooldownNanos == 0 ? "出击冷却已清零" : "出击冷却已设为 " + cooldownNanos / 1_000_000_000L + " 秒")
-                        + "；本轮成绩标记待核验。", "DEPLOY_COOLDOWN", r -> adminValue(r) + participantValue(r, playerId));
-    }
-
-    /** {@code human} null lifts every lock the monster holds. */
-    public void adminHuntUnlock(UUID roundId, UUID playerId, UUID human, String actor, String reason, Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, false,
-                () -> engine.proposeAdminHuntUnlock(UUID.randomUUID(), roundId, playerId, human),
-                reply, "击败锁定已清除；本轮成绩标记待核验。", "HUNT_UNLOCK", r -> adminValue(r) + participantValue(r, playerId));
-    }
-
-    public void adminEndShelter(UUID roundId, UUID playerId, int lifeSequence, String actor, String reason, Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, false,
-                () -> engine.proposeAdminEndShelter(UUID.randomUUID(), roundId, playerId, lifeSequence),
-                reply, "初入荒野已结束；本轮成绩标记待核验。", "SHELTER_END", r -> adminValue(r) + participantValue(r, playerId));
-    }
-
-    /** Locks an active human's bounty at {@code stars} for this life, or lifts the lock with {@link HumanThreat#UNLOCKED}. */
-    public void adminBountyLock(UUID roundId, UUID playerId, int lifeSequence, int stars, String actor, String reason,
-            Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, false,
-                () -> engine.proposeAdminBountyLock(UUID.randomUUID(), roundId, playerId, lifeSequence, stars),
-                reply, (stars == HumanThreat.UNLOCKED ? "悬赏锁定已解除" : "悬赏已锁定为 " + Bounty.starText(stars))
-                        + "；本轮成绩标记待核验。", "BOUNTY_LOCK", r -> adminValue(r) + participantValue(r, playerId));
-    }
-
-    public void adminPhaseTimer(UUID roundId, long remainingNanos, String actor, String reason, Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, false,
-                () -> engine.proposeAdminPhaseTimer(UUID.randomUUID(), roundId, remainingNanos),
-                reply, "当前阶段剩余时间已设为 " + remainingNanos / 1_000_000_000L + " 秒。", "PHASE_TIMER",
-                r -> adminValue(r) + ",remainingNanos=" + r.remainingPhaseNanos());
-    }
-
-    public void adminPause(UUID roundId, boolean paused, String actor, String reason, Consumer<Reply> reply) {
-        requestAdminTransition(actor, reason, false,
-                () -> engine.proposeAdminPause(UUID.randomUUID(), roundId, paused),
-                reply, paused ? "比赛已暂停，计时已冻结；本轮成绩标记待核验。" : "比赛已继续。", paused ? "PAUSE" : "RESUME",
-                r -> adminValue(r) + ",adminPaused=" + r.adminPaused());
-    }
-
-    private static String participantValue(RoundSnapshot round, UUID playerId) {
-        var p = round.participants().get(playerId);
-        if (p == null) return ",player=" + playerId;
-        return ",player=" + playerId + ",role=" + p.role() + ",life=" + p.lifeSequence() + ",revivalCharges=" + p.revivalCharges()
-                + ",coins=" + p.wallet().coins() + ",deployCooldownNanos=" + p.monsterCooldownNanos()
-                + ",huntLocks=" + p.huntLocks().size() + ",shelterWaived=" + p.shelterWaived()
-                + ",bountyStars=" + Bounty.stars(round.rules(), p) + ",bountyLock=" + p.threat().forLife(p.lifeSequence()).lockedStars();
     }
 
     /** This only restores database availability. Native effects and competition remain quarantined. */
@@ -1008,14 +900,9 @@ public final class RoundSession implements AutoCloseable {
         if (actor.length() > 256) throw new IllegalArgumentException("操作者标识超过审计字段长度。");
     }
 
+    /** Shared by {@link RoundAdmin} and participation exits: an audited transition proposed on the live engine. */
     private void requestAdminTransition(String actor, String reason, boolean abort,
-            java.util.function.Supplier<RoundTransition> proposal, Consumer<Reply> reply, String success) {
-        requestAdminTransition(actor, reason, abort, proposal, reply, success, abort ? "ABORT" : "START",
-                RoundSession::adminValue);
-    }
-
-    private void requestAdminTransition(String actor, String reason, boolean abort,
-            java.util.function.Supplier<RoundTransition> proposal, Consumer<Reply> reply, String success,
+            Function<RoundEngine, RoundTransition> proposal, Consumer<Reply> reply, String success,
             String action, java.util.function.Function<RoundSnapshot, String> values) {
         if (fullCheckpointSaving || state != State.OPEN || stopping || shutdownBoundary != null || terminalCandidate != null) {
             reply.accept(new Reply(false, "轮次已冻结或状态不可写，不能执行管理转换。")); return;
@@ -1031,7 +918,7 @@ public final class RoundSession implements AutoCloseable {
             dev.rushorrot.core.admin.AdminText.text(actor, 256);
             dev.rushorrot.core.admin.AdminText.reason(reason);
             if (actor.length() > 256) throw new IllegalArgumentException("操作者标识超过审计字段长度。");
-            var transition = proposal.get();
+            var transition = proposal.apply(engine);
             var audit = new AdminAudit(transition.eventId(), transition.after().roundId(), actor,
                     action, reason, values.apply(transition.before()), values.apply(transition.after()),
                     System.currentTimeMillis());
@@ -1041,7 +928,8 @@ public final class RoundSession implements AutoCloseable {
         finally { eventTime = Long.MIN_VALUE; }
     }
 
-    private static String adminValue(RoundSnapshot round) {
+    /** The round-level audit values; package-private for {@link RoundAdmin}. */
+    static String adminValue(RoundSnapshot round) {
         return "round=" + round.roundId() + ",version=" + round.version() + ",phase=" + round.phase()
                 + ",challengeNanos=" + round.challengeNanos() + ",uncertain=" + round.timingUncertain()
                 + ",result=" + round.result();

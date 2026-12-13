@@ -130,7 +130,7 @@ public final class CampTrophyGameTest {
         }).thenWaitUntil(f::settled).thenExecute(() -> {
             test.assertTrue(refs.floor.isRemoved() && f.held(f.taker).equals(List.of(refs.head)), "Its owner may take it back");
             var donor = f.p(f.donor);
-            f.session.adminCoins(f.id, donor.id(), donor.lifeSequence(), donor.wallet().coins(), 335 - donor.wallet().coins(), "gametest",
+            f.session.admin().adminCoins(f.id, donor.id(), donor.lifeSequence(), donor.wallet().coins(), 335 - donor.wallet().coins(), "gametest",
                     "怪物币袋", reply -> test.assertTrue(reply.success(), "The grant is accepted: " + reply.message()));
         }).thenWaitUntil(f::settled).thenExecute(() -> {
             // Above the highest price, every full ten is bagged; the loose rest still pays any one trade.
