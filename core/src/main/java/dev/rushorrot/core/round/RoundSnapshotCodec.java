@@ -34,7 +34,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 34;
+    static final int SCHEMA = 35;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -288,19 +288,14 @@ public final class RoundSnapshotCodec {
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid witch record", invalid); }
     }
 
-    /** Its tier, then whom it is out on and whether that outing is still landing, or no one for a paused sortie. */
+    /** Whom it is out on and whether that outing is still landing; only a sortie with a quarry is written. */
     private static void writeSortie(DataOutputStream out, Sortie sortie) throws IOException {
-        out.writeInt(sortie.tier());
-        out.writeBoolean(sortie.quarry().isPresent());
-        if (sortie.quarry().isPresent()) { writeUuid(out, sortie.quarry().get()); out.writeBoolean(sortie.landing()); }
+        writeUuid(out, sortie.quarry().orElseThrow());
+        out.writeBoolean(sortie.landing());
     }
 
     private static Sortie readSortie(DataInputStream in) throws IOException {
-        int tier = in.readInt();
-        var quarry = in.readBoolean() ? Optional.of(readUuid(in)) : Optional.<UUID>empty();
-        boolean landing = quarry.isPresent() && in.readBoolean();
-        try { return new Sortie(quarry, tier, landing); }
-        catch (IllegalArgumentException invalid) { throw new IOException("Invalid sortie", invalid); }
+        return new Sortie(Optional.of(readUuid(in)), in.readBoolean());
     }
 
     /** The skin the participant entered with. */

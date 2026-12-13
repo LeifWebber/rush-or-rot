@@ -210,11 +210,11 @@ class MonsterSkillTest {
         assertThrows(IllegalArgumentException.class, () -> current(engine).monsterSkillRemainingMillis(MonsterSkill.SKELETON_QUIVER, -1));
     }
 
-    @Test void theQuiverReservesItsWindowAndTheTiersRestAtOnce() {
+    @Test void theQuiverReservesItsWindowAndTheStarsRestAtOnce() {
         assertEquals(5_000, MonsterSkill.QUIVER_WINDOW_MILLIS);
         assertEquals(List.of(45_000L, 35_000L, 25_000L, 15_000L, 15_000L), List.of(1, 2, 3, 4, 5).stream()
                 .map(MonsterSkill.SKELETON_QUIVER::cooldownMillis).toList());
-        assertEquals(45_000, MonsterSkill.SKELETON_QUIVER.cooldownMillis(0), "An outing with no tier reads one star");
+        assertEquals(45_000, MonsterSkill.SKELETON_QUIVER.cooldownMillis(0), "Stars clamp to the table");
         assertEquals("skeleton.burst", MonsterSkill.SKELETON_QUIVER.id(), "The persisted ID outlives the triple volley");
         assertEquals(MonsterSkill.SKELETON_QUIVER, MonsterSkill.fromId("skeleton.burst"));
     }

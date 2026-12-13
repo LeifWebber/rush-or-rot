@@ -545,11 +545,8 @@ public final class RoundEngine {
             throw new Refusal.Exception(Refusal.HUNT_LOCKED, "这只怪物在追猎这名人类时阵亡，锁定尚未结束。");
         if (huntersOn(before, request.target()) >= HuntPressure.concurrentHunters(stars))
             throw new Refusal.Exception(Refusal.HUNT_FULL, "追猎这名人类的怪物已满。");
-        // Resuming a paused sortie never climbs: its body already holds the kit of the tier it was issued for.
-        int tier = hunter.wallet().hasParkedBody() && hunter.sortie().tier() > 0
-                ? HuntPressure.resumedTier(hunter.sortie().tier(), stars) : stars;
         var deployed = deployMonster(before, request.round(), request.hunter(), request.hunterLife(), sortie)
-                .withSortie(Sortie.onto(request.target(), tier));
+                .withSortie(Sortie.onto(request.target()));
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(deployed.id(), deployed);
         return proposal(eventId, "MONSTER_DEPLOY", before, before.phase(), before.remainingPhaseNanos(), players, before.result(), false);
@@ -652,7 +649,7 @@ public final class RoundEngine {
         var preceding = skillReservations.get(key);
         long readyAt;
         try {
-            readyAt = Math.addExact(nowEpochMillis, skill.cooldownMillis(player.sortie().tier()));
+            readyAt = Math.addExact(nowEpochMillis, skill.cooldownMillis(HuntPressure.quarryStars(before, playerId)));
             if (preceding != null) readyAt = Math.max(readyAt, Math.addExact(preceding.consumedReadyAt(), 1));
         } catch (ArithmeticException overflow) {
             throw new IllegalArgumentException("Skill cooldown deadline overflow", overflow);
@@ -703,7 +700,7 @@ public final class RoundEngine {
         long cooldown = returnCooldownNanos(before.rules());
         var lobby = player.monsterLobby(cooldown);
         var returned = parkedBody.isEmpty() ? lobby.withWallet(player.wallet().endSortie())
-                : lobby.withWallet(player.wallet().park(parkedBody)).withSortie(player.sortie());
+                : lobby.withWallet(player.wallet().park(parkedBody));
         return monsterProposal(eventId, "MONSTER_RETURN", before, returned);
     }
 

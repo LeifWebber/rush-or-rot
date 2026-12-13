@@ -83,7 +83,7 @@ class SortieLandingTest {
         var camp = monster(engine);
         assertEquals(BODY, camp.wallet().parked(), "The parked body waits for the next deployment");
         assertEquals(0, camp.monsterCooldownNanos());
-        assertEquals(new Sortie(java.util.Optional.empty(), 1), camp.sortie(), "The pause keeps its tier");
+        assertEquals(Sortie.NONE, camp.sortie(), "A pause keeps no quarry");
     }
 
     private void hunt(RoundEngine engine, int sortie) {

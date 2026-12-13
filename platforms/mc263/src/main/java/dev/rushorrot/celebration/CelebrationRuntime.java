@@ -435,10 +435,10 @@ public final class CelebrationRuntime {
         var service = SERVICES.get(player.level().getServer());
         var round = service == null ? null : service.session.snapshot().orElse(null);
         if (round == null) return;
-        var participant = round.participants().get(player.getUUID());
-        int tier = participant == null ? 0 : participant.sortie().tier();
+        // The settled round is frozen: a sortie rests by its quarry's stars at the settlement.
+        int stars = dev.rushorrot.core.round.HuntPressure.quarryStars(round, player.getUUID());
         service.skillReadyAt.computeIfAbsent(player.getUUID(), ignored -> new EnumMap<>(MonsterSkill.class))
-                .put(skill, System.currentTimeMillis() + skill.cooldownMillis(tier));
+                .put(skill, System.currentTimeMillis() + skill.cooldownMillis(stars));
     }
 
     private long skillDeadline(ServerPlayer player, MonsterSkill skill) {

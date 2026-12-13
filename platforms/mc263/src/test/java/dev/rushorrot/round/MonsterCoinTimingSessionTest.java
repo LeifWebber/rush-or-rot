@@ -366,7 +366,7 @@ class MonsterCoinTimingSessionTest {
         return session;
     }
 
-    /** Hunts the plain one-star human, so the sortie's tier never depends on the threat a test gives {@link #human}. */
+    /** Hunts the plain one-star human, so the quarry's stars never depend on the threat a test gives {@link #human}. */
     private void deploy(RoundSession session, int sortie) throws Exception {
         var reply = TestSessions.deploy(session, this::pump, round, monster, 1, sortie, other);
         assertTrue(reply.success(), reply.message());

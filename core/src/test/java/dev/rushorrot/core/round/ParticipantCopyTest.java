@@ -44,7 +44,7 @@ class ParticipantCopyTest {
         return new Participant(ID, "Alpha", ParticipantRole.MONSTER_DEPLOYED, false, false,
                 9_000, 500, 3, 4, MonsterRole.SKELETON, 7_000, 5,
                 Map.of(MonsterSkill.SKELETON_QUIVER, 123_456L), WALLET, 2_000, true, THREAT, LOCKS, WITCH,
-                Sortie.onto(QUARRY, 3), true, TROPHIES, SKIN, KILLS, STRONGHOLD);
+                Sortie.onto(QUARRY), true, TROPHIES, SKIN, KILLS, STRONGHOLD);
     }
 
     /** A ready lobby player, online, with leftovers from an earlier monster identity. */
@@ -63,12 +63,12 @@ class ParticipantCopyTest {
                 THREAT, LOCKS, WITCH, Sortie.NONE, false, TROPHIES);
     }
 
-    /** A camp monster with a paused sortie and revival supplies on order, online and fully admitted. */
+    /** A camp monster with revival supplies on order, online and fully admitted. */
     private static Participant camp() {
         return new Participant(ID, "Delta", ParticipantRole.MONSTER_LOBBY, true, false,
                 6_000, 300, 2, 2, MonsterRole.ZOMBIE, 4_000, 3,
                 Map.of(MonsterSkill.SKELETON_QUIVER, 333L), WALLET, 500, false, THREAT, LOCKS, WITCH,
-                new Sortie(Optional.empty(), 3), true, TROPHIES);
+                Sortie.NONE, true, TROPHIES);
     }
 
     private static List<Participant> everyKind() { return List.of(deployed(), lobby(2), human(), camp()); }
@@ -119,7 +119,7 @@ class ParticipantCopyTest {
                 "role", ParticipantRole.HUMAN_ACTIVE, "sortie", Sortie.NONE, "shelterWaived", false);
         var human = human();
         assertChanged(human, human.withRole(ParticipantRole.MONSTER_LOBBY),
-                "role", ParticipantRole.MONSTER_LOBBY, "sortie", new Sortie(Optional.empty(), 0));
+                "role", ParticipantRole.MONSTER_LOBBY);
     }
 
     @Test void accrueAddsToBothSurvivalClocks() {
@@ -149,10 +149,10 @@ class ParticipantCopyTest {
         }
     }
 
-    @Test void monsterLobbyKeepsAPausedSortieOnlyForAParkedBody() {
+    @Test void monsterLobbyForgetsTheSortieEvenForAParkedBody() {
         var base = deployed();
         assertChanged(base, base.monsterLobby(1_234), "role", ParticipantRole.MONSTER_LOBBY, "monsterCooldownNanos", 1_234L,
-                "entering", false, "sortie", new Sortie(Optional.empty(), 3));
+                "entering", false, "sortie", Sortie.NONE);
         var unparked = base.withWallet(OTHER_WALLET);
         assertChanged(unparked, unparked.monsterLobby(1_234), "role", ParticipantRole.MONSTER_LOBBY,
                 "monsterCooldownNanos", 1_234L, "entering", false, "sortie", Sortie.NONE);
@@ -242,7 +242,7 @@ class ParticipantCopyTest {
             assertChanged(base, base.withWallet(OTHER_WALLET), "wallet", OTHER_WALLET);
         }
         var deployed = deployed();
-        var other = Sortie.onto(OTHER, 2);
+        var other = Sortie.onto(OTHER);
         assertChanged(deployed, deployed.withSortie(other), "sortie", other);
     }
 

@@ -6,8 +6,8 @@ import java.util.Set;
 /**
  * A skeleton's bow upgrades (docs/plan/骷髅专武.md 第 4–7 节): the level of each {@link BowArm}, and with it the
  * {@linkplain #skills skills} of those at the top level. Every table here is indexed by level, 1 to
- * {@link BowArm#MAX_LEVEL}, and gives the full gain over level 1, as a sortie against five stars brings it; a lower
- * tier brings {@link HuntPressure#armsShare its share} of each gain. The three directions add up, never multiply
+ * {@link BowArm#MAX_LEVEL}, and gives the full gain over level 1, as a sortie against five stars brings it; a quarry
+ * of fewer stars lets it bring {@link HuntPressure#armsShare its share} of each gain. The three directions add up, never multiply
  * ({@link #profile}).
  */
 public record BowArms(int assault, int steady, int heavy) {
@@ -58,11 +58,11 @@ public record BowArms(int assault, int steady, int heavy) {
      * @param ruleDrawTicks the rules' full draw ({@code skeleton.bowChargeTicks})
      * @param nativeRestTicks the form's native rest between shots on the current difficulty
      * @param difficultyId the native difficulty's id: peaceful 0, easy 1, normal 2, hard 3
-     * @param tier the sortie's tier ({@link HuntPressure}), which scales every gain
+     * @param quarryStars the quarry's current stars ({@link HuntPressure#quarryStars}), which scale every gain
      */
-    public BowProfile profile(int ruleDrawTicks, int nativeRestTicks, int difficultyId, int tier) {
+    public BowProfile profile(int ruleDrawTicks, int nativeRestTicks, int difficultyId, int quarryStars) {
         if (ruleDrawTicks < 0 || nativeRestTicks < 0) throw new IllegalArgumentException("Negative draw or rest");
-        double k = HuntPressure.armsShare(tier);
+        double k = HuntPressure.armsShare(quarryStars);
         long steadyTicks = Math.round(STEADY_TICKS[steady - 1] * k);
         long draw = Math.round(ruleDrawTicks * (1 - ASSAULT_DRAW_CUT[assault - 1] * k)) - steadyTicks;
         long rest = Math.round(nativeRestTicks * (1 - ASSAULT_REST_CUT[assault - 1] * k)) - steadyTicks;

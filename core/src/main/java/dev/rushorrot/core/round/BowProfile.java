@@ -74,7 +74,7 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
 
     /**
      * The bow as born, without upgrades: a native skeleton's arrow speed and its difficulty-scaled spread
-     * (AbstractSkeleton.rangedAttackUncertainty). {@link BowArms#NONE} builds the same profile at every tier.
+     * (AbstractSkeleton.rangedAttackUncertainty). {@link BowArms#NONE} builds the same profile at every star count.
      *
      * @param nativeRestTicks the native model's own rest between shots for the current difficulty
      * @param difficultyId the native difficulty's id: peaceful 0, easy 1, normal 2, hard 3

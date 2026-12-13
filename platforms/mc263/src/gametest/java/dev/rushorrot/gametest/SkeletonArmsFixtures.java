@@ -115,14 +115,14 @@ final class SkeletonArmsFixtures {
                 .thenExecute(() -> {
                     var p = f.monster.participant();
                     test.assertValueEqual(p.monsterRole(), MonsterRole.SKELETON, "A skeleton sortie");
-                    test.assertValueEqual(p.sortie().tier(), stars, "The sortie's tier is its quarry's locked stars");
+                    test.assertValueEqual(MonsterRoundRuntime.quarryStars(f.monster.player), stars, "The sortie reads its quarry's locked stars");
                     test.assertTrue(MonsterRoles.currentForm(f.monster.player).skeleton(), "The body is of the skeleton line");
                 });
     }
 
     /**
      * M returns to the camp of its own accord, T's stars are locked at {@code stars}, and the paused sortie resumes onto
-     * T as sortie {@code sortie}; a resumed sortie never climbs, so its tier is the lower of the two.
+     * T as sortie {@code sortie}, reading T's stars as they are now.
      */
     static void returnAndResume(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, int stars, int sortie) {
         sequence.thenExecute(() -> {
@@ -135,7 +135,7 @@ final class SkeletonArmsFixtures {
         sequence.thenExecute(() -> f.monster.hunt(f.target.profile.id()))
                 .thenWaitUntil(() -> f.await(f.deployed(sortie), "The paused sortie resumes"))
                 .thenIdle(5)
-                .thenExecute(() -> test.assertValueEqual(MonsterRoundRuntime.sortieTier(f.monster.player), stars, "The resumed sortie hunts at the lower tier"));
+                .thenExecute(() -> test.assertValueEqual(MonsterRoundRuntime.quarryStars(f.monster.player), stars, "The resumed sortie reads its quarry's stars now"));
     }
 
     /**
@@ -177,9 +177,8 @@ final class SkeletonArmsFixtures {
 
     /**
      * M returns to the camp of its own accord, buys {@code purchases} on top of {@code alreadyBought} bow upgrades while
-     * its sortie is paused, and resumes onto T locked at {@code stars} as sortie {@code sortie}. A resumed sortie never
-     * climbs, so {@code stars} must not be above the tier it paused at; the upgrades are the wallet's, so the resumed
-     * body shoots with them at once.
+     * its sortie is paused, and resumes onto T locked at {@code stars} as sortie {@code sortie}. The upgrades are the
+     * wallet's, so the resumed body shoots with them at once.
      */
     static void rearm(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f,
                       Map<ShopOffer, Integer> purchases, int alreadyBought, int stars, int sortie) {
@@ -194,8 +193,8 @@ final class SkeletonArmsFixtures {
         sequence.thenExecute(() -> f.monster.hunt(f.target.profile.id()))
                 .thenWaitUntil(() -> f.await(f.deployed(sortie), "The rearmed skeleton resumes its sortie"))
                 .thenIdle(5)
-                .thenExecute(() -> test.assertValueEqual(MonsterRoundRuntime.sortieTier(f.monster.player), stars,
-                        "The resumed sortie keeps its tier"));
+                .thenExecute(() -> test.assertValueEqual(MonsterRoundRuntime.quarryStars(f.monster.player), stars,
+                        "The resumed sortie reads its quarry's stars"));
     }
 
     /** Locks T's stars through the administrator's bounty lock, the one way to reach any star count at once. */
@@ -277,13 +276,13 @@ final class SkeletonArmsFixtures {
     }
 
     /**
-     * The bow M's sortie shoots with now, as {@code MonsterBow} builds it: the wallet's upgrades at the sortie's tier,
+     * The bow M's sortie shoots with now, as {@code MonsterBow} builds it: the wallet's upgrades at its quarry's current stars,
      * from the rules' draw time. The rest between shots is left at 0: these tests read the rest off the bow's cooldown.
      */
     static BowProfile profile(LobbyRuntimeGameTest.Fixture f) {
         int draw = f.round().rules().intValue("skeleton.bowChargeTicks");
         return f.monster.participant().wallet().bowArms().profile(draw, 0, f.level.getDifficulty().getId(),
-                MonsterRoundRuntime.sortieTier(f.monster.player));
+                MonsterRoundRuntime.quarryStars(f.monster.player));
     }
 
     /** Arrows {@code M}'s body has loosed so far, as its status reports them. */

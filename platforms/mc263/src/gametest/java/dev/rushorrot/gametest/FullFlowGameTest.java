@@ -243,7 +243,7 @@ public final class FullFlowGameTest {
                 .thenExecute(() -> HuntInputFixtures.hunt(f.target.client, f.monster.profile.id()))
                 .thenWaitUntil(()->f.await(f.target.participant().role()==ParticipantRole.MONSTER_DEPLOYED&&MonsterRoles.isMonster(f.target.player)&&!f.session.mutationPending(),"Creeper deployed via model"))
                 .thenExecute(()->{
-                    test.assertValueEqual(f.target.participant().sortie().tier(), 3, "The creeper hunts the revived three-star life");
+                    test.assertValueEqual(dev.rushorrot.monster.MonsterRoundRuntime.quarryStars(f.target.player), 3, "The creeper hunts the revived three-star life");
                     f.target.move(f.monster.player.position().add(1,0,0)); f.monster.player.setHealth(1); f.monster.player.setInvulnerableTime(0);
                     state.use(f.target.player,0);test.assertTrue(MonsterRoles.isIgniting(f.target.player),"Held igniter starts native creeper swelling");
                     state.use(f.target.player,7);test.assertFalse(LobbyRuntime.channeling(f.target.player),"Swelling creeper cannot channel return");

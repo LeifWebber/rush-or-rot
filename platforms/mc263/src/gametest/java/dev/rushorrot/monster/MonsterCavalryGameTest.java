@@ -1061,11 +1061,11 @@ public final class MonsterCavalryGameTest {
         return false;
     }
 
-    /** Resumes {@code body} on bare {@code p}, as a sortie of tier 1 that bought {@code gear} in the camp. */
+    /** Resumes {@code body} on bare {@code p}, as a sortie onto one star (outside a round) that bought {@code gear} in the camp. */
     private static void resume(ServerPlayer p, MonsterParking.Body body, List<MonsterWallet.GearPiece> gear) {
         p.getInventory().clearContent();
         MonsterRoles.resume(p, new MonsterParking.Body(body.role(), body.charged(), body.health(), body.absorption(),
-                body.selected(), body.items(), body.effects(), 1), new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(),
+                body.selected(), body.items(), body.effects()), new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(),
                 List.of(), gear, 9, Map.of()), true);
     }
 

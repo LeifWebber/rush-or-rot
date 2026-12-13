@@ -153,9 +153,10 @@ public final class LobbyRuntimeGameTest {
                     f.assertDeployment(1);
                     CampGearFixtures.assertSortieWearsChoice(f, f.monster);
                     CampGearFixtures.assertSortieLeavesStored(f, f.monster);
-                    f.test.assertValueEqual(f.monster.player.getInventory().getItem(2).getCount(),
-                            dev.rushorrot.core.round.HuntPressure.starterAdultEggs(f.monster.participant().sortie().tier()) + 1,
-                            "The bought adult egg joins the eggs the tier brings");
+                    f.landedStarterEggs = dev.rushorrot.core.round.HuntPressure.starterAdultEggs(
+                            dev.rushorrot.monster.MonsterRoundRuntime.quarryStars(f.monster.player));
+                    f.test.assertValueEqual(f.monster.player.getInventory().getItem(2).getCount(), f.landedStarterEggs + 1,
+                            "The bought adult egg joins the eggs the quarry's stars bring");
                     f.assertFixedControlsStayOnDropPacket();
                     f.equipWorldSword();
                     // No baby egg comes with a sortie any more (docs/plan/悬赏分档与追猎强度.md §5.2); only a bought one would sit in
@@ -266,10 +267,13 @@ public final class LobbyRuntimeGameTest {
                         }
                     }
                     f.test.assertValueEqual(tridents, 0, "No drowned, no trident");
-                    // The tier's own eggs plus the one bought, less the one hatched before the return.
-                    f.test.assertValueEqual(adultEggs,
-                            dev.rushorrot.core.round.HuntPressure.starterAdultEggs(f.monster.participant().sortie().tier()),
-                            "The remaining adult eggs come back");
+                    // The resumed sortie's own eggs are issued afresh by the quarry's stars now (docs/plan/悬赏分档与追猎强度.md
+                    // §5.1); of the parked ones only the bought egg stays, the one hatched before the return counted as an
+                    // own egg (bought eggs are spent last). The parked own eggs never stack with the new ones.
+                    int parked = f.landedStarterEggs; // Its own eggs and the bought one, less the one hatched.
+                    f.test.assertValueEqual(adultEggs, Math.min(parked, 1) + dev.rushorrot.core.round.HuntPressure.starterAdultEggs(
+                                    dev.rushorrot.monster.MonsterRoundRuntime.quarryStars(f.monster.player)),
+                            "The bought egg comes back beside the eggs the quarry's stars bring now");
                     f.test.assertTrue(inventory.getItem(7).is(Items.ECHO_SHARD) && dev.rushorrot.monster.MonsterItems.owned(f.monster.player, inventory.getItem(7)),
                             "Parked bound items are rebound to the resumed deployment");
                     boolean carried = java.util.stream.IntStream.range(0, inventory.getContainerSize()).anyMatch(i -> inventory.getItem(i).is(Items.DIAMOND_SWORD));
@@ -354,7 +358,7 @@ public final class LobbyRuntimeGameTest {
                 .thenWaitUntil(() -> f.await(f.deployed(4), "Third formal safe deployment"))
                 .thenExecute(() -> {
                     f.assertDeployment(4);
-                    test.assertValueEqual(f.monster.participant().sortie().tier(), 3, "The paid creeper lands on a three-star quarry");
+                    test.assertValueEqual(dev.rushorrot.monster.MonsterRoundRuntime.quarryStars(f.monster.player), 3, "The paid creeper lands on a three-star quarry");
                     f.monster.disconnect();
                 })
                 .thenWaitUntil(() -> f.await(!f.monster.participant().online()
@@ -715,6 +719,8 @@ public final class LobbyRuntimeGameTest {
         int worthBeforeDefeat;
         Vec3 defeatPosition;
         ServerPlayer voluntaryReturnBody;
+        /** The adult eggs the first sortie brought of its own, by its quarry's stars at that landing. */
+        int landedStarterEggs;
         AABB humanDrops;
         final ArrayList<ItemEntity> humanDropEntities = new ArrayList<>();
         int lootUnavailableSince = -1;
@@ -945,17 +951,17 @@ public final class LobbyRuntimeGameTest {
             else if (kind == MonsterRole.CREEPER) test.assertTrue(monster.player.getInventory().getItem(0).is(Items.FLINT_AND_STEEL),
                     "Only the selected role's fixed skill control is equipped");
             else {
-                // Eggs by the sortie's tier, no baby egg of its own (docs/plan/悬赏分档与追猎强度.md §5.2).
-                int tier = monster.participant().sortie().tier();
+                // Eggs by the quarry's stars, no baby egg of its own (docs/plan/悬赏分档与追猎强度.md §5.2).
+                int stars = dev.rushorrot.monster.MonsterRoundRuntime.quarryStars(monster.player);
                 var kit = monster.participant().wallet();
                 var adult = monster.player.getInventory().getItem(2);
                 // Ask the item itself: a spare vault piece may fill the slot when native spawn gear takes the first one.
                 test.assertTrue(kit.carried(dev.rushorrot.core.round.ShopOffer.BABY_EGG) > 0
                         || !dev.rushorrot.monster.MonsterItems.matches(monster.player, monster.player.getInventory().getItem(1), "baby_egg"),
                         "A zombie sortie brings no baby egg of its own");
-                int expected = dev.rushorrot.core.round.HuntPressure.starterAdultEggs(tier) + kit.carried(dev.rushorrot.core.round.ShopOffer.ADULT_EGG);
+                int expected = dev.rushorrot.core.round.HuntPressure.starterAdultEggs(stars) + kit.carried(dev.rushorrot.core.round.ShopOffer.ADULT_EGG);
                 test.assertTrue(expected == 0 ? adult.isEmpty() : adult.is(Items.ZOMBIE_SPAWN_EGG) && adult.getCount() == expected,
-                        "A tier-" + tier + " zombie brings its tier's and its bought adult eggs, " + expected + ": " + adult);
+                        "A zombie onto " + stars + " stars brings their own and its bought adult eggs, " + expected + ": " + adult);
             }
             test.assertValueEqual(diamonds(), 3, "Outings do not duplicate or pick up the old human inventory");
         }

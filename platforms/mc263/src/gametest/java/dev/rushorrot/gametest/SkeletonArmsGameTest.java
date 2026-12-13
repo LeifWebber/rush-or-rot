@@ -39,11 +39,11 @@ import net.minecraft.world.entity.EquipmentSlot;
  * on a dedicated hardcore round.
  */
 public final class SkeletonArmsGameTest {
-    /** Full speed of a full draw: the steady upgrade's gain over a native arrow, scaled by the sortie's tier. */
-    private static double fullDrawSpeed(int tier) {
-        return BowProfile.BASE_VELOCITY + 1.6 * dev.rushorrot.core.round.HuntPressure.armsShare(tier);
+    /** Full speed of a full draw: the steady upgrade's gain over a native arrow, scaled by the quarry's stars. */
+    private static double fullDrawSpeed(int stars) {
+        return BowProfile.BASE_VELOCITY + 1.6 * dev.rushorrot.core.round.HuntPressure.armsShare(stars);
     }
-    /** The shot's spread moves its speed by a few percent (Projectile.getMovementToShoot); the tiers are 30% apart. */
+    /** The shot's spread moves its speed by a few percent (Projectile.getMovementToShoot); one star and five are 30% apart. */
     private static final double SPEED_TOLERANCE = .08;
 
     /**
@@ -55,7 +55,9 @@ public final class SkeletonArmsGameTest {
      * bow's overdraw, bought during a return to the camp
      * ({@link #heavyBowOverdraws}): a dedicated storage holds one formal round, so it goes on in the same round. With
      * every direction at the top, the held breath and the quiver work together ({@link #heldBreathBesideTheQuiver}). Last,
-     * resumed onto a one-star human the same bow brings 40% of each gain: about 2.24, and it rests after the shot.
+     * resumed onto a one-star human the same bow brings 40% of each gain: about 2.24, and it rests after the shot; and
+     * once that human is raised to five stars while M is still out, the same sortie's bow brings the full share again
+     * (docs/plan/骷髅专武.md §7).
      */
     @GameTest(maxTicks = 30000)
     public void boughtBowUpgradesShapeTheShotAndTheHeavyBowOverdraws(GameTestHelper test) {
@@ -97,6 +99,16 @@ public final class SkeletonArmsGameTest {
             test.assertTrue(Math.abs(shot.speed() - expected) <= expected * SPEED_TOLERANCE,
                     "A one-star full draw leaves at about " + expected + ": " + shot.speed());
             test.assertTrue(shot.resting(), "Against one star the assault upgrade leaves part of the rest");
+        });
+        sequence.thenExecute(() -> test.assertTrue(SkeletonArmsFixtures.shownLore(test, f, f.monster.player.getInventory().getSelectedSlot())
+                .contains("本次追 ★1，专武发挥 40%"), "The bow states the one-star share"));
+        // The quarry climbs while the sortie is out: the bow follows at once, without a new sortie.
+        SkeletonArmsFixtures.lockStars(sequence, f, 5);
+        sequence.thenIdle(2).thenExecute(() -> {
+            test.assertValueEqual(MonsterRoundRuntime.quarryStars(f.monster.player), 5, "The sortie reads its quarry's new stars");
+            test.assertValueEqual(SkeletonArmsFixtures.profile(f).fullDrawTicks(), FULL_DRAW, "The bow draws as against five stars again");
+            var lore = SkeletonArmsFixtures.shownLore(test, f, f.monster.player.getInventory().getSelectedSlot());
+            test.assertTrue(lore.contains("本次追 ★5，专武发挥 100%"), "The bow's description follows the quarry's stars: " + lore);
         });
         sequence.thenSucceed();
     }

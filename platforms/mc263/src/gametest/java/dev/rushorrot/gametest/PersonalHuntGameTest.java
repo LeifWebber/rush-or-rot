@@ -217,7 +217,7 @@ public final class PersonalHuntGameTest {
                 .thenWaitUntil(() -> f.await(f.deployed(f.d, 0), "creeper hunts A"))
                 .thenExecute(() -> {
                     test.assertValueEqual(f.omenCounts(), f.omens, "A creeper lands without sounding the omen");
-                    test.assertValueEqual(f.d.participant().sortie().tier(), 3, "The blast case deploys onto three-star A");
+                    test.assertValueEqual(dev.rushorrot.monster.MonsterRoundRuntime.quarryStars(f.d.player), 3, "The blast case deploys onto three-star A");
                     f.dusk();
                     f.d.player.teleportTo(f.b.player.level(), f.b.player.getX()+4.5, f.b.player.getY(), f.b.player.getZ(), Set.of(),0,0,true);
                     f.b.player.setHealth(20); f.b.player.setInvulnerableTime(0);

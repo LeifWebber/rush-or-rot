@@ -95,7 +95,7 @@ class CreeperUnlockTest {
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
         hunt(engine, threeStars);
         assertEquals(ParticipantRole.MONSTER_DEPLOYED, hunter(engine).role());
-        assertEquals(Sortie.onto(threeStars, 3).landed(), hunter(engine).sortie());
+        assertEquals(Sortie.onto(threeStars).landed(), hunter(engine).sortie());
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
     }
 

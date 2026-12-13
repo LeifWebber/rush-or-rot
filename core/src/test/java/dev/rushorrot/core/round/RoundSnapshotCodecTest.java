@@ -312,17 +312,17 @@ class RoundSnapshotCodecTest {
 
     @Test void sortiesRoundTripAndOnlyAMonsterOutHuntingKnowsItsQuarry() {
         var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_DEPLOYED, true, false,
-                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 1, Map.of()).withSortie(Sortie.onto(KILLER, 3));
+                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 1, Map.of()).withSortie(Sortie.onto(KILLER));
         var killer = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, hunter, KILLER, killer), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        assertEquals(new Sortie(java.util.Optional.of(KILLER), 3, true), RoundSnapshotCodec.decode(bytes).participants().get(VICTIM).sortie());
-        // Give the human, the last participant, a paused sortie of tier 3 instead: a human is never on a hunt.
+        assertEquals(new Sortie(java.util.Optional.of(KILLER), true), RoundSnapshotCodec.decode(bytes).participants().get(VICTIM).sortie());
+        // Give the human, the last participant, a landed sortie onto quarry 0:3 instead: a human is never on a hunt.
         int flagAt = bytes.length - roundTail(snapshot) - AFTER_SORTIE - 1;
         assertEquals(0, bytes[flagAt]);
-        byte[] sortie = {0, 0, 0, 3, 0};
+        byte[] sortie = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0};
         byte[] human = new byte[bytes.length + sortie.length];
         System.arraycopy(bytes, 0, human, 0, flagAt + 1);
         human[flagAt] = 1;
@@ -472,24 +472,24 @@ class RoundSnapshotCodecTest {
                 new HumanThreat(3, 1, 3, java.util.Set.of("minecraft:story/mine_diamond"), 4),
                 Map.of(quarry, 45_000L, KILLER, 5_000L),
                 WitchRecord.NONE.withGuideSeen().supplied(3, Map.of(ShopOffer.BREAD, 2)).withLanded().withSpent(30),
-                Sortie.onto(quarry, 3), true,
+                Sortie.onto(quarry), true,
                 new Trophies(List.of(new Trophy(new UUID(5, 1), quarry, "Quarry", 3, "nether", 400, "墓志铭", "skin")), 2,
                         List.of(new Trophy(new UUID(5, 2), KILLER, "Camper", 1, "end", 300, "e", "skin"))),
                 new PlayerSkin("dmFsdWU=", "c2lnbmF0dXJl"), new MonsterKills(2, 800), new StrongholdPlace(1_204, 27, -660));
         assertNotEquals(HumanThreat.NONE, hunter.threat());
         assertFalse(hunter.huntLocks().isEmpty());
         assertNotEquals(WitchRecord.NONE, hunter.witch());
-        assertEquals(new Sortie(java.util.Optional.of(quarry), 3, true), hunter.sortie(), "Held as given");
+        assertEquals(new Sortie(java.util.Optional.of(quarry), true), hunter.sortie(), "Held as given");
         assertTrue(hunter.shelterWaived());
         assertNotEquals(Trophies.NONE, hunter.trophies());
         assertNotNull(hunter.skin().signature());
         assertNotEquals(MonsterKills.NONE, hunter.monsterKills());
         assertNotNull(hunter.stronghold());
-        // A camp monster whose parked body keeps a paused sortie's tier, a human out on no part, a ready lobby player.
+        // A camp monster with a parked body, which keeps no sortie in the camp, a human out on no part, a ready lobby player.
         var camper = new Participant(KILLER, "Camper", ParticipantRole.MONSTER_LOBBY, false, false,
                 10, 0, 2, 0, MonsterRole.SKELETON, 0, 1, Map.of()).withWallet(MonsterWallet.EMPTY.park("parked-body"))
-                .withSortie(new Sortie(java.util.Optional.empty(), 2)).withSkinSeen(new PlayerSkin("b2ZmbGluZQ==", null));
-        assertEquals(2, camper.sortie().tier());
+                .withSkinSeen(new PlayerSkin("b2ZmbGluZQ==", null));
+        assertEquals(Sortie.NONE, camper.sortie());
         var human = new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
         var lobby = new Participant(ready, "Ready", ParticipantRole.LOBBY, true, true, 0, -1, 0, 0, MonsterRole.ZOMBIE, 0, 0, Map.of());
         var snapshot = new RoundSnapshot(ROUND, 4, 5, 6, rules, RoundPhase.RUNNING, PauseReason.NONE, 900_000, 0,

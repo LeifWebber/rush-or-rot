@@ -81,6 +81,11 @@ public final class MonsterBow {
          */
         private int chargeTick = -1, chargedTo;
         private double sneakCharge;
+        /**
+         * How the bow drawn now shoots, fixed when the draw began (docs/plan/骷髅专武.md §7): the quarry changing stars
+         * mid-draw changes the next draw, never this arrow. Null while the bow is not drawn.
+         */
+        private BowProfile drawProfile;
         private int arrowsFired;
         /** The overdraw thresholds this draw has chimed for, one bit per {@link MonsterBowDisplay.OverdrawCue}. */
         private int overdrawCues;
@@ -113,8 +118,8 @@ public final class MonsterBow {
         if (body.bow().chargeTick < 0) endOverdraw(player, body.bow());
         if (body.form().skeleton()) {
             var arms = arms(player);
-            int tier = MonsterRoundRuntime.sortieTier(player);
-            MonsterBowDisplay.update(player, body.form(), arms, body.model() == null ? null : profile(player, body, arms, tier), tier,
+            int stars = MonsterRoundRuntime.quarryStars(player);
+            MonsterBowDisplay.update(player, body.form(), arms, body.model() == null ? null : profile(player, body, arms, stars), stars,
                     armsForSale(player), quiverCooldownRemaining(player), quiverCooldownMillis(player, body));
         } else MonsterBowDisplay.clear(player);
         var bow = body.bow();
@@ -131,7 +136,7 @@ public final class MonsterBow {
         int now = server.getTickCount();
         if (bow.chargeTick >= 0 && (!player.isUsingItem() || !player.getItemInHand(bow.bowHand).is(Items.BOW))) bow.chargeTick = -1;
         if (bow.chargeTick >= 0) {
-            var profile = profile(player, body, player.getItemInHand(bow.bowHand));
+            var profile = bow.drawProfile;
             // Each tick drawn adds the charge rate; only the held breath, while sneaking, adds more than the tick itself.
             if (now > bow.chargedTo) {
                 if (profile.charging(charge(bow, profile, now))) bow.sneakCharge += profile.chargeRate(player.isShiftKeyDown()) - 1;
@@ -244,6 +249,7 @@ public final class MonsterBow {
             refuse(player); return false;
         }
         bow.chargeTick = player.level().getServer().getTickCount(); bow.chargedTo = bow.chargeTick; bow.sneakCharge = 0;
+        bow.drawProfile = profile(player, body, player.getItemInHand(hand));
         bow.overdrawCues = 0; bow.bowHand = hand; bow.fullDrawCued = false;
         player.startUsingItem(hand); return true;
     }
@@ -266,11 +272,12 @@ public final class MonsterBow {
         var body = MonsterRoles.bowBody(player); if (body == null) return;
         var bow = body.bow();
         int started = bow.chargeTick; bow.chargeTick = -1;
+        var profile = bow.drawProfile;
         endOverdraw(player, bow);
         var weapon = player.getItemInHand(bow.bowHand);
         player.stopUsingItem();
-        if (!MonsterRoundRuntime.canAct(player) || !body.form().skeleton() || !weapon.is(Items.BOW) || started < 0 || bow.quiverOpen) return;
-        var profile = profile(player, body, weapon);
+        if (!MonsterRoundRuntime.canAct(player) || !body.form().skeleton() || !weapon.is(Items.BOW) || started < 0 || bow.quiverOpen
+                || profile == null) return;
         double held = profile.charge(player.level().getServer().getTickCount() - started, bow.sneakCharge);
         // Too weak a release looses nothing and rests nothing, as a player's bow (BowItem.releaseUsing).
         if (!profile.looses(held)) return;
@@ -302,10 +309,10 @@ public final class MonsterBow {
     public static boolean sortieBow(ServerPlayer player, ItemStack stack) {
         return stack.is(Items.BOW) && MonsterItems.owned(player, stack);
     }
-    /** The quiver's whole cooldown for this sortie's tier, its window included ({@link MonsterSkill#cooldownMillis}). */
+    /** The quiver's whole cooldown at the quarry's current stars, its window included ({@link MonsterSkill#cooldownMillis}). */
     private static long quiverCooldownMillis(ServerPlayer player, Body body) {
-        // The same tier the engine reserves the cooldown with, so the bow's display never disagrees with the round.
-        return MonsterSkill.SKELETON_QUIVER.cooldownMillis(MonsterRoundRuntime.committedTier(player));
+        // The same stars the engine reserves the cooldown with, so the bow's display never disagrees with the round.
+        return MonsterSkill.SKELETON_QUIVER.cooldownMillis(MonsterRoundRuntime.quarryStars(player));
     }
     /**
      * Asks the round to open the quiver of the bow in {@code hand} once the cooldown is reserved; a cooling quiver only
@@ -402,25 +409,25 @@ public final class MonsterBow {
     private static BowArms arms(ServerPlayer player) { return MonsterRoundRuntime.sortieKit(player).bowArms(); }
     /** Whether a witch sells this body bow upgrades: in a formal round, not to a development fixture outside one. */
     private static boolean armsForSale(ServerPlayer player) { return MonsterRoundRuntime.rules(player).isPresent(); }
-    /** This sortie's bow: its upgrades at the sortie's tier ({@link #profile(ServerPlayer, Body, BowArms, int)}). */
+    /** This sortie's bow: its upgrades at its quarry's current stars ({@link #profile(ServerPlayer, Body, BowArms, int)}). */
     private static BowProfile profile(ServerPlayer player, Body body) {
-        return profile(player, body, arms(player), MonsterRoundRuntime.sortieTier(player));
+        return profile(player, body, arms(player), MonsterRoundRuntime.quarryStars(player));
     }
     /** How {@code weapon} shoots: the sortie's own bow with its upgrades, any other bow as one never upgraded. */
     private static BowProfile profile(ServerPlayer player, Body body, ItemStack weapon) {
         return sortieBow(player, weapon) ? profile(player, body)
-                : profile(player, body, BowArms.NONE, MonsterRoundRuntime.sortieTier(player));
+                : profile(player, body, BowArms.NONE, MonsterRoundRuntime.quarryStars(player));
     }
     /**
-     * The bow {@code arms} make at {@code tier}, from the round's draw time and the native model's own rest between
+     * The bow {@code arms} make against a quarry of {@code stars}, from the round's draw time and the native model's own rest between
      * shots (AbstractSkeleton.reassessWeaponGoal: bogged and parched are slower).
      */
-    private static BowProfile profile(ServerPlayer player, Body body, BowArms arms, int tier) {
+    private static BowProfile profile(ServerPlayer player, Body body, BowArms arms, int stars) {
         var skeleton = (MonsterSkeletonAccessor) body.model();
         var difficulty = player.level().getDifficulty();
         return arms.profile((int) body.value("skeleton.bowChargeTicks"),
                 difficulty == Difficulty.HARD ? skeleton.ror$getHardAttackInterval() : skeleton.ror$getAttackInterval(),
-                difficulty.getId(), tier);
+                difficulty.getId(), stars);
     }
     /**
      * Looses {@code shot} from {@code weapon}: the native model makes the arrow, so its damage scales with power as a

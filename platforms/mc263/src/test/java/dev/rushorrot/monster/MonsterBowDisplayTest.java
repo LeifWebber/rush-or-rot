@@ -6,20 +6,20 @@ import dev.rushorrot.core.round.BowArms;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/** The bow's description of its skills and upgrades (docs/plan/骷髅专武.md §5, §8), from the upgrades, the profile and the tier alone. */
+/** The bow's description of its skills and upgrades (docs/plan/骷髅专武.md §5, §8), from the upgrades, the profile and the quarry's stars alone. */
 class MonsterBowDisplayTest {
     @Test
     void aBowWithoutUpgradesPointsToTheWitchWhereSheSellsThem() {
-        for (int tier = 1; tier <= 5; tier++) {
-            var profile = BowArms.NONE.profile(20, 20, 3, tier);
-            assertEquals(List.of(MonsterBowDisplay.UPGRADE_HINT), MonsterBowDisplay.armsLines(BowArms.NONE, profile, tier, true));
-            assertEquals(List.of(), MonsterBowDisplay.armsLines(BowArms.NONE, profile, tier, false), "Nothing to point to where no upgrade is sold");
+        for (int stars = 1; stars <= 5; stars++) {
+            var profile = BowArms.NONE.profile(20, 20, 3, stars);
+            assertEquals(List.of(MonsterBowDisplay.UPGRADE_HINT), MonsterBowDisplay.armsLines(BowArms.NONE, profile, stars, true));
+            assertEquals(List.of(), MonsterBowDisplay.armsLines(BowArms.NONE, profile, stars, false), "Nothing to point to where no upgrade is sold");
         }
         assertEquals("女巫那里能买专武，升级这把弓", MonsterBowDisplay.UPGRADE_HINT);
     }
 
     @Test
-    void anUpgradedBowListsItsLevelsTierAndActualNumbers() {
+    void anUpgradedBowListsItsLevelsStarsAndActualNumbers() {
         var arms = new BowArms(1, 5, 1);
         assertEquals(List.of(
                 "冲锋 **1** 级 · 沉稳 **5** 级 · 重弓 **1** 级",
@@ -71,7 +71,7 @@ class MonsterBowDisplayTest {
         assertEquals(List.of("屏息：潜行时蓄力速度 ×2"), MonsterBowDisplay.skillLines(arms.profile(20, 20, 3, 5), true));
         var partial = arms.profile(20, 20, 3, 1);
         assertEquals("屏息：潜行时蓄力速度 ×" + dev.rushorrot.notice.ItemText.number(partial.chargeRate(true)),
-                MonsterBowDisplay.skillLines(partial, true).getFirst(), "The rate is the one this sortie's tier brings");
+                MonsterBowDisplay.skillLines(partial, true).getFirst(), "The rate is the one the quarry's stars bring");
     }
 
     @Test

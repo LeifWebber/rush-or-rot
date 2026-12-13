@@ -15,19 +15,20 @@ import net.minecraft.world.item.ItemStack;
 /**
  * The body a deliberate return parks in the round record: lightning charge, health, every effect it drank or was hit
  * with, with its remaining time (a parting gift's infinite one included), and the sortie's own bound items in their
- * slots, a drowned's trident among them. Spent starting goods are never replenished. World items are never parked;
+ * slots, a drowned's trident among them. Its own spawn gear and eggs are not kept on resume: the next landing issues
+ * them afresh by the new quarry's stars. World items are never parked;
  * they settle where the monster left. The variant the environment turned it into (drowned, stray) stays behind: the
  * resumed sortie lands as whatever its landing site gives ({@link MonsterHabitat#sortie}), and takes back a form
  * weapon that is no longer its own. A horseman's eggs park as the adult eggs they were.
  */
 public final class MonsterParking {
     /**
-     * Slot {@code -1} is the cursor; it rejoins the inventory on resume. {@code tier} is the tier the sortie's own
-     * goods were issued for, 0 for a body parked before tiers; resuming onto a weaker human takes back what exceeds it.
+     * Slot {@code -1} is the cursor; it rejoins the inventory on resume, where the sortie's own goods (spawn gear and
+     * its own eggs) are issued afresh for the new quarry instead (docs/plan/悬赏分档与追猎强度.md §5.1).
      * {@code absorption} is what was left of the yellow hearts: a resumed absorption effect must not refill them.
      */
     public record Body(MonsterRole role, boolean charged, float health, float absorption, int selected,
-                       Map<Integer, ItemStack> items, java.util.List<MobEffectInstance> effects, int tier) {}
+                       Map<Integer, ItemStack> items, java.util.List<MobEffectInstance> effects) {}
 
     private MonsterParking() {}
 
@@ -69,7 +70,6 @@ public final class MonsterParking {
         body.addProperty("health", player.getHealth());
         body.addProperty("absorption", player.getAbsorptionAmount());
         body.addProperty("selected", inventory.getSelectedSlot());
-        body.addProperty("tier", MonsterRoundRuntime.sortieTier(player));
         body.add("items", items);
         body.add("effects", effects);
         var text = body.toString();
@@ -97,7 +97,7 @@ public final class MonsterParking {
                 if (!stack.isEmpty()) items.put(entry.get("slot").getAsInt(), stack);
             }
             return Optional.of(new Body(role, body.get("charged").getAsBoolean(), body.get("health").getAsFloat(),
-                    body.has("absorption") ? body.get("absorption").getAsFloat() : 0, body.get("selected").getAsInt(), items, java.util.List.copyOf(effects), body.has("tier") ? body.get("tier").getAsInt() : 0));
+                    body.has("absorption") ? body.get("absorption").getAsFloat() : 0, body.get("selected").getAsInt(), items, java.util.List.copyOf(effects)));
         } catch (RuntimeException damaged) {
             return Optional.empty();
         }

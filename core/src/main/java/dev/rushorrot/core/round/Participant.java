@@ -21,9 +21,8 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         Objects.requireNonNull(threat); Objects.requireNonNull(witch); Objects.requireNonNull(sortie);
         Objects.requireNonNull(trophies);
         Objects.requireNonNull(wallet); Objects.requireNonNull(role);
-        // Only a monster out hunting knows its quarry; only a paused sortie's body keeps the tier in the camp.
-        if (role == ParticipantRole.MONSTER_LOBBY) sortie = wallet.hasParkedBody() ? sortie.paused() : Sortie.NONE;
-        else if (role != ParticipantRole.MONSTER_DEPLOYED) sortie = Sortie.NONE;
+        // Only a monster out hunting knows its quarry; a paused body in the camp keeps none.
+        if (role != ParticipantRole.MONSTER_DEPLOYED) sortie = Sortie.NONE;
         huntLocks = Map.copyOf(Objects.requireNonNull(huntLocks));
         if (huntLocks.size() > MAX_HUNT_LOCKS || huntLocks.values().stream().anyMatch(remaining -> remaining <= 0)) {
             throw new IllegalArgumentException("Invalid hunt locks");

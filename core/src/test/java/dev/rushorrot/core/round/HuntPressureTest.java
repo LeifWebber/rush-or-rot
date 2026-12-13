@@ -7,12 +7,11 @@ import dev.rushorrot.core.hunt.PersonalHuntRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
-/** docs/plan/悬赏分档与追猎强度.md §3–§5: what a human's stars press it with, and a sortie's tier. */
+/** docs/plan/悬赏分档与追猎强度.md §3–§5: what a human's stars press it with, and the stars a sortie reads. */
 class HuntPressureTest {
     private static final RulesConfig RULES = RulesConfig.defaults();
     /** 19 points: three stars. */
@@ -45,46 +44,64 @@ class HuntPressureTest {
         assertEquals(0.9, (double) (weights.get(4) + weights.get(5)) / total, 1e-9, "Iron or diamond");
     }
 
-    @Test void aResumedSortieNeverClimbs() {
-        assertEquals(1, HuntPressure.resumedTier(5, 1));
-        assertEquals(3, HuntPressure.resumedTier(3, 5));
-    }
-
-    @Test void aSortieTakesItsQuarrysStarsAndAPausedOneDropsToAWeakerQuarry() {
+    @Test void aSortieRemembersOnlyItsQuarryAndAPauseForgetsIt() {
         var engine = engine();
         hunt(engine, strong, 2);
-        assertEquals(Sortie.onto(strong, 3), engine.committed().participants().get(monster).sortie());
+        assertEquals(Sortie.onto(strong), engine.committed().participants().get(monster).sortie());
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, "body"));
         var camp = engine.committed().participants().get(monster);
-        assertEquals(new Sortie(Optional.empty(), 3), camp.sortie(), "The paused body keeps its tier, not its quarry");
+        assertEquals("body", camp.wallet().parked());
+        assertEquals(Sortie.NONE, camp.sortie(), "A paused body keeps nothing of its hunt in the camp");
         hunt(engine, weak, 3);
-        assertEquals(Sortie.onto(weak, 1), engine.committed().participants().get(monster).sortie());
-        accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 4, "body"));
-        hunt(engine, strong, 4);
-        assertEquals(Sortie.onto(strong, 1), engine.committed().participants().get(monster).sortie(), "Never back up");
+        assertEquals(Sortie.onto(weak), engine.committed().participants().get(monster).sortie());
     }
 
-    @Test void anEndedSortieForgetsItsTier() {
+    @Test void aSortieReadsItsQuarrysCurrentStarsBothWays() {
+        var engine = engine();
+        assertEquals(1, HuntPressure.quarryStars(engine.committed(), monster), "Not out: one star");
+        hunt(engine, strong, 2);
+        assertEquals(3, HuntPressure.quarryStars(engine.committed(), monster));
+        lock(engine, strong, 5);
+        assertEquals(5, HuntPressure.quarryStars(engine.committed(), monster), "An administrator's lock counts");
+        lock(engine, strong, 1);
+        assertEquals(1, HuntPressure.quarryStars(engine.committed(), monster), "Down as well as up");
+        accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, "body"));
+        hunt(engine, weak, 3);
+        assertEquals(1, HuntPressure.quarryStars(engine.committed(), monster));
+        // A paused sortie resumed onto a stronger human reads its stars at once: nothing holds it down any more.
+        accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 4, "body"));
+        lock(engine, strong, HumanThreat.UNLOCKED);
+        hunt(engine, strong, 4);
+        assertEquals(3, HuntPressure.quarryStars(engine.committed(), monster));
+    }
+
+    @Test void aQuarryNoLongerHumanReadsOneStar() {
         var engine = engine();
         hunt(engine, strong, 2);
-        accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3));
-        assertEquals(Sortie.NONE, engine.committed().participants().get(monster).sortie());
-        hunt(engine, weak, 3);
-        accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 4));
-        hunt(engine, strong, 4);
-        assertEquals(Sortie.onto(strong, 3), engine.committed().participants().get(monster).sortie());
+        var round = engine.committed();
+        var players = new LinkedHashMap<>(round.participants());
+        var quarry = players.get(strong);
+        players.put(strong, new Participant(strong, quarry.name(), ParticipantRole.MONSTER_LOBBY, true, false, 0, 0, 1, 0,
+                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, quarry.threat()));
+        var fallen = new RoundSnapshot(round.roundId(), round.sequence(), round.seed(), round.version(), round.rules(),
+                round.phase(), round.pauseReason(), round.challengeNanos(), round.remainingPhaseNanos(), players, true, false, null);
+        assertEquals(1, HuntPressure.quarryStars(fallen, monster));
     }
 
-    @Test void aQuiverRestsByItsSortiesTierAfterItsWindow() {
+    @Test void aQuiverRestsByItsQuarrysStarsWhenItOpens() {
         var engine = engine();
         hunt(engine, strong, 2);
         accept(engine, engine.proposeMonsterSkill(UUID.randomUUID(), round, monster, 1, 3, MonsterSkill.SKELETON_QUIVER, 1_000));
-        // Reserved when the quiver opens: the five-second window, then the tier's rest.
+        // Reserved when the quiver opens: the five-second window, then the three-star rest.
         assertEquals(1_000 + 5_000 + 20_000L, engine.committed().participants().get(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
-        accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3));
-        hunt(engine, weak, 3);
-        accept(engine, engine.proposeMonsterSkill(UUID.randomUUID(), round, monster, 1, 4, MonsterSkill.SKELETON_QUIVER, 100_000));
+        // The same sortie, its quarry now locked at one star: the next quiver rests by one star.
+        lock(engine, strong, 1);
+        accept(engine, engine.proposeMonsterSkill(UUID.randomUUID(), round, monster, 1, 3, MonsterSkill.SKELETON_QUIVER, 100_000));
         assertEquals(100_000 + 5_000 + 40_000L, engine.committed().participants().get(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
+    }
+
+    private void lock(RoundEngine engine, UUID human, int stars) {
+        accept(engine, engine.proposeAdminBountyLock(UUID.randomUUID(), round, human, 1, stars));
     }
 
     private static List<Integer> stars(java.util.function.IntUnaryOperator table) {
