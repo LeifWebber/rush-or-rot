@@ -20,6 +20,7 @@ import dev.rushorrot.core.book.HistoryBookComposer;
 import dev.rushorrot.core.book.ReportFacts;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.UUID;
 
@@ -88,13 +89,17 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    /** Refuses a database this build cannot use: one from a newer build, or one from an older schema, which is never converted. */
-    private static void requireSupported(int version) throws SQLException {
-        if (version > SCHEMA_VERSION) throw new SQLException("Database schema is newer than this build: " + version);
-        if (version != 0 && version < SCHEMA_VERSION) {
-            throw new SQLException("数据库来自不再兼容的旧版本（schema " + version + "），请重置存档后重新启动");
-        }
+    /**
+     * Refuses a database this build cannot use: one from a newer build, or one from an older schema, which is never converted.
+     * Only {@code PRAGMA user_version} has been read; closing the connection may still checkpoint a leftover WAL into the main
+     * file, which keeps the content and changes the files.
+     */
+    private static void requireSupported(int version) throws IncompatibleStoreException {
+        if (!opens(version)) throw new IncompatibleStoreException(version, SCHEMA_VERSION);
     }
+
+    /** This build opens a blank database, which it creates its schema in, and one of its own schema; never any other. */
+    private static boolean opens(int version) { return version == 0 || version == SCHEMA_VERSION; }
 
     /** Every table, index and trigger of {@link #SCHEMA_VERSION}, created with the version inside the caller's transaction. */
     private void createSchema() throws SQLException {
@@ -102,6 +107,27 @@ public final class SqliteRoundStore implements AutoCloseable {
         records.createTables();
         admins.createTables();
         try (var statement = connection.createStatement()) { statement.execute("PRAGMA user_version=" + SCHEMA_VERSION); }
+    }
+
+    /**
+     * The schema of an existing database this build refuses to open, or empty when it opens one (current or blank). The
+     * version is read through SQLite on a read-only connection, so a version still in an unmerged WAL counts and the WAL
+     * is never checkpointed; SQLite may still create or rebuild its {@code -wal}/{@code -shm} sidecars. A database that
+     * cannot be read at all throws instead: damage is never mistaken for a version mismatch.
+     */
+    public static OptionalInt incompatibleSchema(Path database) throws IOException, SQLException {
+        if (!java.nio.file.Files.isRegularFile(database, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("比赛数据库缺失：" + database);
+        }
+        var config = new SQLiteConfig();
+        config.setReadOnly(true);
+        config.setBusyTimeout(DEFAULT_BUSY_TIMEOUT_MILLIS);
+        try (var connection = new org.sqlite.JDBC().connect("jdbc:sqlite:" + SafeDatabasePath.prepare(database), config.toProperties());
+             var statement = connection.createStatement(); var rows = statement.executeQuery("PRAGMA user_version")) {
+            if (!rows.next()) throw new SQLException("SQLite schema version is missing");
+            int version = rows.getInt(1);
+            return opens(version) ? OptionalInt.empty() : OptionalInt.of(version);
+        }
     }
 
     /** Inspect a stopped server of this schema without writing to it or checkpointing its WAL. */
@@ -633,13 +659,10 @@ public final class SqliteRoundStore implements AutoCloseable {
             if (source.trusted()) throw new SQLException("Trusted history has no original terminal evidence");
             return; // A failed or aborted round settles without dragon-death evidence.
         }
-        var original = RoundSnapshotCodec.decode(terminal.orElseThrow().snapshot().payload());
-        var indexed = source.snapshot();
+        // The original is the terminal's SETTLING snapshot byte for byte, so its decoded result is the terminal's too and
+        // the terminal's payload needs no decoding of its own here.
         if (!java.util.Arrays.equals(source.payload(), terminal.orElseThrow().snapshot().payload())
-                || !Objects.equals(indexed.result(), original.result()) || indexed.sequence() != original.sequence()
-                || indexed.seed() != original.seed() || !indexed.rules().equals(original.rules())
-                || indexed.challengeNanos() != original.challengeNanos() || indexed.timingUncertain() != original.timingUncertain()
-                || source.trusted() != (original.result().winner() != null)) {
+                || source.trusted() != (source.snapshot().result().winner() != null)) {
             throw new SQLException("History original does not match its terminal evidence");
         }
     }
@@ -666,12 +689,13 @@ public final class SqliteRoundStore implements AutoCloseable {
     }
 
     /**
-     * {@code COMBAT} evidence must decode as a {@link CombatEvent} of this build, checked before any transaction so
-     * undecodable evidence leaves no row; every other kind is opaque bytes to the store.
+     * {@code COMBAT} evidence must decode as a {@link CombatEvent} of this build whose round and event ids are the write's
+     * own tags, checked before any transaction so refused evidence leaves no row; every other kind is opaque bytes to the
+     * store.
      */
     public synchronized CommitResult recordEvidence(EvidenceWrite write) throws SQLException {
         Objects.requireNonNull(write);
-        if ("COMBAT".equals(write.kind())) decodeCombat(write);
+        if ("COMBAT".equals(write.kind())) requireTaggedCombat(write);
         checkOpenPath();
         byte[] digest = WriteDigest.evidence(write);
         return transaction(() -> {
@@ -853,11 +877,20 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
-    /** The combat event {@code evidence} carries; undecodable evidence is refused before any transaction begins. */
-    private static CombatEvent decodeCombat(EvidenceWrite evidence) {
-        try { return CombatEventCodec.decode(evidence.payload()); }
+    /**
+     * Refuses, before any transaction begins, {@code COMBAT} evidence this build cannot decode or whose content names another
+     * round or event than its tags: the write digest covers tags and content separately, so a mismatch stored here would
+     * pass every later integrity check.
+     */
+    private static void requireTaggedCombat(EvidenceWrite evidence) {
+        CombatEvent event;
+        try { event = CombatEventCodec.decode(evidence.payload()); }
         catch (IllegalArgumentException undecodable) {
             throw new IllegalArgumentException("战斗证据无法被当前版本解码，拒绝写入：" + undecodable.getMessage(), undecodable);
+        }
+        if (!event.roundId().equals(evidence.roundId()) || !event.eventId().equals(evidence.eventId())) {
+            throw new IllegalArgumentException("战斗证据内容与写入标签不一致，拒绝写入：内容为轮次 " + event.roundId() + " 事件 "
+                    + event.eventId() + "，标签为轮次 " + evidence.roundId() + " 事件 " + evidence.eventId());
         }
     }
 

@@ -312,6 +312,31 @@ class HonoursStoreTest {
         }
     }
 
+    @Test void storedDragonEvidenceOfAnotherRoundStopsSettlementAsDamage() throws Exception {
+        try (var store = open()) {
+            UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", null), human(B, "Bob", null));
+            hit(store, round, byHuman(B), 50);
+            // A row whose content names another round but whose tags and digests are this round's: recordEvidence refuses
+            // to write one, so only damage puts it here.
+            UUID event = UUID.randomUUID(), other = UUID.randomUUID();
+            var source = Optional.of(origin(other, B, ParticipantRole.HUMAN_ACTIVE));
+            var stale = new CombatEvent(other, event, UUID.randomUUID(), 1, DRAGON, source, CombatEvent.classify(other, source),
+                    "minecraft:player", Optional.empty(), Optional.empty(), 30, false, 100);
+            var row = new EvidenceWrite(round, event, "COMBAT", CombatEventCodec.encode(stale));
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + db); var insert = connection.prepareStatement("""
+                    INSERT INTO evidence_events(event_id, round_id, kind, payload, write_digest, payload_digest) VALUES (?, ?, ?, ?, ?, ?)
+                    """)) {
+                insert.setString(1, event.toString()); insert.setString(2, round.toString()); insert.setString(3, "COMBAT");
+                insert.setBytes(4, row.payload()); insert.setBytes(5, WriteDigest.evidence(row));
+                insert.setBytes(6, WriteDigest.payload(row.payload()));
+                insert.executeUpdate();
+            }
+            var damaged = assertThrows(SQLException.class, () -> win(store, round, A, 10_000_000_000L));
+            assertTrue(damaged.getMessage().contains("does not match its round or event tags"), damaged.getMessage());
+            assertTrue(store.roundCard(round).isEmpty(), "The refused terminal commit settles nothing");
+        }
+    }
+
     @Test void aCareerSumsEverySettledRoundOfAnyPlayer() throws Exception {
         try (var store = open()) {
             assertTrue(store.career(A).isEmpty());
@@ -378,6 +403,26 @@ class HonoursStoreTest {
             assertThrows(SQLException.class, () -> store.archiveRoundAt(1));
             // The failed read ended its transaction: the store still writes.
             start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+        }
+    }
+
+    /** Issue #183: the terminal's payload is no longer decoded on read, so its bytes alone tie the history to the dragon's death. */
+    @Test void aHistoryWhoseOriginalBytesDifferFromItsTerminalFailsVerification() throws Exception {
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db)) {
+            UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+            win(store, round, A, 1_000_000_000L);
+            var s = RoundSnapshotCodec.decode(store.terminal(round).orElseThrow().snapshot().payload());
+            // Same round, winner and trust, a different time, every digest recomputed: only the terminal's bytes disagree.
+            byte[] forged = RoundSnapshotCodec.encode(new RoundSnapshot(s.roundId(), s.sequence(), s.seed(), s.version(), s.rules(),
+                    s.phase(), s.pauseReason(), s.challengeNanos() + 1_000_000_000L, s.remainingPhaseNanos(), s.participants(),
+                    s.cleanShutdown(), s.timingUncertain(), s.result(), s.commons(), s.adminPaused(), s.joinOrder()));
+            try (var original = raw.prepareStatement("UPDATE history_originals SET payload=?,payload_digest=?");
+                 var history = raw.prepareStatement("UPDATE history_rounds SET payload=?,payload_digest=?,challenge_millis=challenge_millis+1000")) {
+                original.setBytes(1, forged); original.setBytes(2, RecordEncoding.historyDigest(forged, true)); original.executeUpdate();
+                history.setBytes(1, forged); history.setBytes(2, RecordEncoding.historyDigest(forged, true, 1, false)); history.executeUpdate();
+            }
+            var mismatch = assertThrows(SQLException.class, () -> store.roundHistory(round));
+            assertTrue(mismatch.getMessage().contains("does not match its terminal evidence"), mismatch.getMessage());
         }
     }
 

@@ -282,7 +282,10 @@ class SqliteRoundStoreTest {
             sql.execute("CREATE TABLE future_data(value TEXT)");
             sql.execute("INSERT INTO future_data VALUES ('preserved')");
         }
-        assertThrows(SQLException.class, () -> new SqliteRoundStore(database, "test"));
+        var failure = assertThrows(IncompatibleStoreException.class, () -> new SqliteRoundStore(database, "test"));
+        assertTrue(failure.newer());
+        assertEquals(SqliteRoundStore.SCHEMA_VERSION + 1, failure.storedVersion());
+        assertEquals(SqliteRoundStore.SCHEMA_VERSION, failure.supportedVersion());
         try (var raw = raw(); var sql = raw.createStatement()) {
             try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(SqliteRoundStore.SCHEMA_VERSION + 1, rows.getInt(1)); }
             try (var rows = sql.executeQuery("PRAGMA journal_mode")) { assertTrue(rows.next()); assertEquals("delete", rows.getString(1)); }
@@ -311,9 +314,11 @@ class SqliteRoundStoreTest {
                 sql.execute("INSERT INTO old_data VALUES ('preserved')");
                 sql.execute("PRAGMA user_version=" + version);
             }
-            var failure = assertThrows(SQLException.class, () -> new SqliteRoundStore(old, "test"));
-            assertTrue(failure.getMessage().contains("schema " + version + "）") && failure.getMessage().contains("重置存档"),
-                    failure.getMessage());
+            var failure = assertThrows(IncompatibleStoreException.class, () -> new SqliteRoundStore(old, "test"));
+            assertFalse(failure.newer());
+            assertEquals(version, failure.storedVersion());
+            assertEquals(SqliteRoundStore.SCHEMA_VERSION, failure.supportedVersion());
+            assertTrue(failure.getMessage().contains("schema " + version + "，"), failure.getMessage());
             try (var raw = DriverManager.getConnection("jdbc:sqlite:" + old); var sql = raw.createStatement()) {
                 try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(version, rows.getInt(1)); }
                 try (var rows = sql.executeQuery("PRAGMA journal_mode")) { assertTrue(rows.next()); assertEquals("delete", rows.getString(1)); }
@@ -323,6 +328,76 @@ class SqliteRoundStoreTest {
                 }
             }
         }
+    }
+
+    /**
+     * Issue #185: a real old store is in WAL mode and, after an unclean stop, has an unmerged {@code -wal}. Refusing it may
+     * checkpoint that WAL into the main file on close, so the promise is unchanged content, not untouched files.
+     */
+    @Test
+    void rejectsAnOlderWalStoreWithAnUnmergedWalKeepingItsContent() throws Exception {
+        int version = SqliteRoundStore.SCHEMA_VERSION - 1;
+        Path live = temporaryDirectory.toRealPath().resolve("live.sqlite"), old = temporaryDirectory.toRealPath().resolve("old.sqlite");
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + live); var sql = raw.createStatement()) {
+            sql.execute("PRAGMA journal_mode=WAL");
+            sql.execute("PRAGMA wal_autocheckpoint=0");
+            sql.execute("CREATE TABLE old_data(value TEXT)");
+            sql.execute("PRAGMA user_version=" + version);
+            for (int i = 0; i < 50; i++) sql.execute("INSERT INTO old_data VALUES ('row " + i + "')");
+            // Copied while the writer is still open: the files a server leaves behind when it stops uncleanly.
+            for (String suffix : new String[] {"", "-wal", "-shm"}) Files.copy(Path.of(live + suffix), Path.of(old + suffix));
+        }
+        assertTrue(Files.size(Path.of(old + "-wal")) > 0, "The copy must carry an unmerged WAL");
+
+        var failure = assertThrows(IncompatibleStoreException.class, () -> new SqliteRoundStore(old, "test"));
+        assertEquals(version, failure.storedVersion());
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + old); var sql = raw.createStatement()) {
+            try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(version, rows.getInt(1)); }
+            try (var rows = sql.executeQuery("PRAGMA journal_mode")) { assertTrue(rows.next()); assertEquals("wal", rows.getString(1)); }
+            try (var rows = sql.executeQuery("SELECT COUNT(*), MIN(value), MAX(value) FROM old_data")) {
+                assertTrue(rows.next()); assertEquals(50, rows.getInt(1), "Every row written to the WAL survives the refusal");
+                assertEquals("row 0", rows.getString(2)); assertEquals("row 9", rows.getString(3));
+            }
+            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM sqlite_master WHERE name='store_events'")) {
+                assertTrue(rows.next()); assertEquals(0, rows.getInt(1), "An old database gains no tables");
+            }
+        }
+    }
+
+    @Test
+    void theSchemaProbeNamesOnlySchemasThisBuildRefuses() throws Exception {
+        new SqliteRoundStore(database, "test").close();
+        assertTrue(SqliteRoundStore.incompatibleSchema(database).isEmpty(), "The current schema opens");
+        Path blank = temporaryDirectory.toRealPath().resolve("blank.sqlite");
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + blank); var sql = raw.createStatement()) { sql.execute("CREATE TABLE t(v)"); }
+        assertTrue(SqliteRoundStore.incompatibleSchema(blank).isEmpty(), "A blank database opens");
+        for (int version : new int[] {1, SqliteRoundStore.SCHEMA_VERSION - 1, SqliteRoundStore.SCHEMA_VERSION + 1}) {
+            try (var raw = raw(); var sql = raw.createStatement()) { sql.execute("PRAGMA user_version=" + version); }
+            assertEquals(java.util.OptionalInt.of(version), SqliteRoundStore.incompatibleSchema(database));
+        }
+        Path noise = temporaryDirectory.toRealPath().resolve("noise.sqlite");
+        Files.write(noise, "not a database at all, long enough to fill a header ............................................".getBytes(StandardCharsets.UTF_8));
+        assertThrows(SQLException.class, () -> SqliteRoundStore.incompatibleSchema(noise), "Damage is never a version");
+        assertThrows(IOException.class, () -> SqliteRoundStore.incompatibleSchema(temporaryDirectory.resolve("missing.sqlite")));
+    }
+
+    /** A store killed before its first checkpoint keeps its schema only in the WAL; the probe must read it there. */
+    @Test
+    void theSchemaProbeReadsAVersionStillInTheWal() throws Exception {
+        int version = SqliteRoundStore.SCHEMA_VERSION - 1;
+        Path live = temporaryDirectory.toRealPath().resolve("live.sqlite"), old = temporaryDirectory.toRealPath().resolve("old.sqlite");
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + live); var sql = raw.createStatement()) {
+            sql.execute("PRAGMA journal_mode=WAL");
+            sql.execute("PRAGMA wal_autocheckpoint=0");
+            sql.execute("CREATE TABLE old_data(value TEXT)");
+            sql.execute("PRAGMA user_version=" + version);
+            for (String suffix : new String[] {"", "-wal", "-shm"}) Files.copy(Path.of(live + suffix), Path.of(old + suffix));
+        }
+        byte[] header = Files.readAllBytes(old);
+        assertEquals(0, header.length < 64 ? 0 : java.nio.ByteBuffer.wrap(header, 60, 4).getInt(), "The main file's header still says 0");
+        long wal = Files.size(Path.of(old + "-wal"));
+        assertEquals(java.util.OptionalInt.of(version), SqliteRoundStore.incompatibleSchema(old));
+        assertEquals(wal, Files.size(Path.of(old + "-wal")), "The read-only probe never checkpoints the WAL");
     }
 
     @Test
