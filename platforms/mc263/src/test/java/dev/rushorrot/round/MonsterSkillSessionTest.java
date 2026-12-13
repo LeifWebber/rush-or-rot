@@ -49,12 +49,15 @@ class MonsterSkillSessionTest {
             assertNull(answer.get());
             assertEquals(0, effects.get());
             assertTrue(session.snapshot().orElseThrow().participants().get(player).monsterSkillReadyAtMillis().isEmpty());
+            // A repeat while the first is in flight waits for it, then meets the cooldown it reserved.
             var pending = new AtomicReference<RoundSession.Reply>();
             session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, pending::set);
-            assertFalse(pending.get().success());
-            pump(() -> answer.get() != null);
+            assertNull(pending.get(), "Queued behind the write in flight");
+            pump(() -> answer.get() != null && pending.get() != null);
             assertTrue(answer.get().success(), answer.get().message());
             assertEquals(1, effects.get());
+            assertEquals(Refusal.SKILL_COOLDOWN, pending.get().refusal(), pending.get().message());
+            assertFalse(session.mutationPending(), "The refused repeat writes nothing");
             reject(reply -> session.requestMonsterSkill(round, player, 3, 5, MonsterSkill.SKELETON_QUIVER, NOW, reply));
         }
         try (var session = open(path)) {

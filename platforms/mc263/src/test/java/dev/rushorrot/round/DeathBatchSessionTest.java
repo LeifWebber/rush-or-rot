@@ -174,13 +174,15 @@ class DeathBatchSessionTest {
             var duplicate = new AtomicReference<RoundSession.Reply>();
             session.requestRevival(round, hunter, 1, 1, first::set);
             session.requestRevival(round, hunter, 1, 1, duplicate::set);
-            assertFalse(duplicate.get().success());
+            assertNull(duplicate.get(), "A repeat waits behind the first revival instead of being turned away as busy");
             // Accepted before the deadline: the SQLite worker's latency cannot invalidate admission.
             clock.addAndGet(TimeUnit.SECONDS.toNanos(2));
             assertFalse(session.competitionLocked(), "A valid accepted revival reserves continuation across its IO delay");
             session.tick();
-            pump(() -> first.get() != null);
+            pump(() -> first.get() != null && duplicate.get() != null);
             assertTrue(first.get().success(), first.get().message());
+            assertFalse(duplicate.get().success(), "The repeat meets the life the first revival already started");
+            assertFalse(session.mutationPending(), "The refused repeat writes nothing");
             saved = session.snapshot().orElseThrow();
             assertEquals(RoundPhase.RUNNING, saved.phase());
             assertEquals(2, saved.participants().get(hunter).lifeSequence());
@@ -255,6 +257,31 @@ class DeathBatchSessionTest {
         return new CombatEvent(round, UUID.randomUUID(), batch, 1, victim, Optional.of(origin), CombatEvent.Attribution.MONSTER,
                 "minecraft:explosion", Optional.empty(), Optional.empty(), 20, true, clock.get());
     }
+    @Test void revivalQueuedBeforeTheRescueDeadlineIsJudgedAtItsArrivalNotItsTurn() throws Exception {
+        try (var session = open(seed())) {
+            UUID batch = UUID.randomUUID();
+            session.captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false);
+            session.captureDeath(round, hunter, 1, 1, batch, Optional.empty(), false);
+            session.captureLethalEvidence(lethal(batch));
+            session.finishDamageBatch(round, batch);
+            pump(() -> !session.mutationPending());
+            assertEquals(RoundPhase.RESCUE, session.snapshot().orElseThrow().phase());
+            clock.addAndGet(TimeUnit.SECONDS.toNanos(59));
+            session.tick(); // A checkpoint in flight when the player asks.
+            assertTrue(session.mutationPending());
+            var revival = new AtomicReference<RoundSession.Reply>();
+            session.requestRevival(round, hunter, 1, 1, revival::set);
+            assertNull(revival.get(), "Waits behind the checkpoint");
+            // The deadline passes while it waits; it was asked in time.
+            clock.addAndGet(TimeUnit.SECONDS.toNanos(2));
+            pump(() -> revival.get() != null && !session.mutationPending());
+            assertTrue(revival.get().success(), revival.get().message());
+            var saved = session.snapshot().orElseThrow();
+            assertEquals(RoundPhase.RUNNING, saved.phase());
+            assertEquals(2, saved.participants().get(hunter).lifeSequence());
+        }
+    }
+
     Path seed() throws Exception {
         return seed(ParticipantRole.MONSTER_LOBBY);
     }

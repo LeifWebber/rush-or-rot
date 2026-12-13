@@ -6,7 +6,11 @@ package dev.rushorrot.core.round;
  * administrators, never player copy. Player wording lives in the platform layer.
  */
 public enum Refusal {
-    /** The server is still committing an earlier change or saving a checkpoint; retrying shortly will work. */
+    /**
+     * Transient and rare: a full checkpoint is being saved, or too many player requests are already queued. (A write in
+     * flight is not a reason: player requests wait for it.) Retrying shortly will work; an administrator's request still
+     * gets it while an earlier change is committing.
+     */
     BUSY,
     /** World or profile adapters are not attached yet. */
     NOT_READY,
