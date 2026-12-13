@@ -8,6 +8,9 @@ package dev.rushorrot.core.round;
 public enum CreeperTicket {
     NONE, PLAIN, CHARGED;
 
+    /** The role this ticket, and the charge riding it, belong to. */
+    public static final MonsterRole ROLE = MonsterRole.CREEPER;
+
     /** Whether this monster may deploy as a paid creeper. */
     public boolean unlocked() { return this != NONE; }
 

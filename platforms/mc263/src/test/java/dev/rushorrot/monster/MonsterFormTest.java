@@ -45,6 +45,29 @@ class MonsterFormTest {
                     "One selectable form per role: " + role);
     }
 
+    /** What the platform reads off each role's forms (#188) is what it once listed role by role. */
+    @Test void rolesAreToldApartByTheirForms() {
+        var zombie = dev.rushorrot.core.round.MonsterRole.ZOMBIE;
+        var skeleton = dev.rushorrot.core.round.MonsterRole.SKELETON;
+        var creeper = dev.rushorrot.core.round.MonsterRole.CREEPER;
+        assertEquals("僵尸", MonsterForm.label(zombie));
+        assertEquals("骷髅", MonsterForm.label(skeleton));
+        assertEquals("苦力怕", MonsterForm.label(creeper));
+        assertEquals(EntityTypes.ZOMBIE, MonsterForm.base(zombie).type);
+        assertEquals(EntityTypes.SKELETON, MonsterForm.base(skeleton).type);
+        assertEquals(EntityTypes.CREEPER, MonsterForm.base(creeper).type);
+        assertEquals("僵尸或骷髅或苦力怕", MonsterForm.labels(role -> true, "或"));
+        assertEquals(MonsterForm.DROWNED, MonsterForm.seaborne(zombie));
+        assertNull(MonsterForm.seaborne(skeleton));
+        assertNull(MonsterForm.seaborne(creeper));
+        assertTrue(MonsterForm.cavalry(zombie));
+        assertTrue(MonsterForm.cavalry(skeleton));
+        assertFalse(MonsterForm.cavalry(creeper));
+        assertFalse(MonsterForm.base(zombie).archer());
+        assertTrue(MonsterForm.base(skeleton).archer());
+        assertFalse(MonsterForm.base(creeper).archer());
+    }
+
     @Test void theNewVariantsAreDeclared() {
         assertEquals(MonsterForm.ZOMBIE, MonsterForm.HUSK.baseForm());
         assertEquals(MonsterForm.ZOMBIE, MonsterForm.ZOMBIFIED_PIGLIN.baseForm());

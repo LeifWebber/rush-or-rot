@@ -1,6 +1,5 @@
 package dev.rushorrot.hunt;
 
-import dev.rushorrot.core.round.MonsterRole;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -33,8 +32,10 @@ final class SeaLanding implements LandingStrategy {
         best = null;
         var seen = new HashSet<BlockPos>();
         var list = new ArrayList<Candidate>();
-        if (sweep.kind == MonsterRole.ZOMBIE && !sweep.quarry.drifting()) ahead(sweep, list, seen);
-        else if (sweep.kind == MonsterRole.ZOMBIE) {
+        // Only a role with a water form rises from under water; any other waits for the quarry to come ashore.
+        boolean seaborne = dev.rushorrot.monster.MonsterForm.seaborne(sweep.kind) != null;
+        if (seaborne && !sweep.quarry.drifting()) ahead(sweep, list, seen);
+        else if (seaborne) {
             double phase = sweep.random.nextDouble() * Math.PI * 2;
             for (int i = 0; i < SafeDeployment.SEA_COLUMNS; i++)
                 water(sweep, list, seen, phase + i * Math.PI * (3 - Math.sqrt(5)),

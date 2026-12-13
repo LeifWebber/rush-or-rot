@@ -274,6 +274,34 @@ public record MonsterWallet(int coins, boolean roleChosen,
         return wallet.with(wallet.coins, false, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage);
     }
 
+    /**
+     * Whether a sortie as {@code role} may set out: always, unless the role is a {@linkplain MonsterRole#paidSortie paid}
+     * one whose ticket has not been bought.
+     */
+    public boolean sortieUnlocked(MonsterRole role) { return !role.paidSortie() || ticket(role).unlocked(); }
+
+    /** Buys {@code role}'s paid sortie ticket at {@code price}; only a {@linkplain MonsterRole#paidSortie paid} role has one. */
+    public MonsterWallet unlockSortie(MonsterRole role, int price) {
+        ticket(role);
+        return unlockCreeper(price);
+    }
+
+    /** A sortie as {@code role} truly ended: a paid role's ticket goes with it, its grade too. */
+    public MonsterWallet spendSortie(MonsterRole role) { return role.paidSortie() ? useCreeperTicket() : this; }
+
+    /**
+     * The paid sortie ticket {@code role} holds: the seam where the generic unlock rule meets the one ticket kept.
+     */
+    // TODO: [Refactor] The wallet keeps a single paid sortie ticket, and it is the creeper's ({@link CreeperTicket#ROLE},
+    //  with the creeper-only charge grade), because the creeper is the only role that needs unlocking. A second such role
+    //  needs tickets kept per role (and a price key of its own beside coin.creeperUnlock): change the wallet's ticket into
+    //  a per-role map and raise RoundSnapshotCodec.SCHEMA for the new encoding, instead of sharing this one.
+    private CreeperTicket ticket(MonsterRole role) {
+        if (!role.paidSortie()) throw new IllegalArgumentException(role + " needs no sortie ticket");
+        if (role != CreeperTicket.ROLE) throw new IllegalStateException("Only the creeper's sortie ticket is kept, not " + role + "'s");
+        return creeperTicket;
+    }
+
     public MonsterWallet unlockCreeper(int price) {
         if (creeperTicket.unlocked()) throw new IllegalStateException("已经持有苦力怕出击资格。");
         if (price < 0) throw new IllegalArgumentException("苦力怕解锁价格不能为负数。");
@@ -525,7 +553,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
      */
     private long onceInvestment(RulesConfig rules, MonsterRole role) {
         long milli = 0;
-        if (role == MonsterRole.CREEPER && creeperTicket.unlocked()) {
+        if (role.paidSortie() && sortieUnlocked(role)) {
             milli = Math.multiplyExact(MonsterCoins.creeperUnlockPrice(rules), 1000L);
             // A charge from lightning counts at the booth's price too, on purpose: worth reflects the threat a charged
             // creeper is, not what its owner happened to pay for the charge.

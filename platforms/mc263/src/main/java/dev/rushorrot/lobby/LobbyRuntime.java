@@ -322,8 +322,8 @@ public final class LobbyRuntime {
         if (revivalFirst(player, round, p)) return;
         if (round.adminPaused()) { Notices.refuse(player, PAUSED); return; }
         var quarry = round.participants().get(targetId);
-        var creeperRefusal = creeperRefusal(round, p, targetId);
-        if (creeperRefusal.isPresent()) { Notices.refuse(player, creeperRefusal.get()); return; }
+        var sortieRefusal = sortieRefusal(round, p, targetId);
+        if (sortieRefusal.isPresent()) { Notices.refuse(player, sortieRefusal.get()); return; }
         if (quarry != null && quarry.lifeSequence() == targetLife && LateShelter.sheltered(round.rules(), quarry)) {
             // Not a failed search: no retry penalty, and the target is neither away nor dead.
             Notices.refuse(player, Notices.key(quarry.name()) + " " + LateShelter.NAME + "，稍后才能追猎"); return;
@@ -376,25 +376,26 @@ public final class LobbyRuntime {
         if (p != null) b.session.creeperStruck(round.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence());
     }
     /**
-     * Why this camp creeper may not set out after {@code target} (docs/plan/苦力怕付费解锁.md): its ticket is spent, or the
-     * human is below three stars. Empty when the paid-creeper rules allow the hunt; core checks the same at commit.
+     * Why this camp monster's role may not set out after {@code target} (docs/plan/苦力怕付费解锁.md): a
+     * {@linkplain MonsterRole#paidSortie paid} role's ticket is spent, or the human has fewer stars than the role
+     * {@linkplain MonsterRole#minQuarryStars hunts}. Empty when the role's rules allow the hunt; core checks the same at commit.
      */
-    private static Optional<String> creeperRefusal(RoundSnapshot round, Participant p, UUID target) {
-        if (p.monsterRole() != MonsterRole.CREEPER) return Optional.empty();
-        if (!p.wallet().creeperTicket().unlocked())
-            return Optional.of("苦力怕的出击资格已用掉 · 回苦力怕展位付 " + MonsterCoins.creeperUnlockPrice(round.rules()) + " 怪物币解锁");
+    private static Optional<String> sortieRefusal(RoundSnapshot round, Participant p, UUID target) {
+        var role = p.monsterRole();
+        if (!p.wallet().sortieUnlocked(role))
+            return Optional.of(kindName(role) + "的出击资格已用掉 · 回" + kindName(role) + "展位付 "
+                    + MonsterCoins.creeperUnlockPrice(round.rules()) + " 怪物币解锁");
         var quarry = round.participants().get(target);
-        if (quarry != null && quarry.role() == ParticipantRole.HUMAN_ACTIVE
-                && Bounty.stars(round.rules(), quarry) < HuntPressure.CREEPER_MIN_STARS)
-            return Optional.of(Replies.CREEPER_LOW_STARS);
+        if (quarry != null && quarry.role() == ParticipantRole.HUMAN_ACTIVE && !role.hunts(Bounty.stars(round.rules(), quarry)))
+            return Optional.of(onlyHunts(role) + "的人类");
         return Optional.empty();
     }
-    /** {@link #creeperRefusal(RoundSnapshot, Participant, UUID)} for a camp monster watching {@code target}. */
-    public static Optional<String> creeperRefusal(ServerPlayer hunter, UUID target) {
+    /** {@link #sortieRefusal(RoundSnapshot, Participant, UUID)} for a camp monster watching {@code target}. */
+    public static Optional<String> sortieRefusal(ServerPlayer hunter, UUID target) {
         var b = BINDINGS.get(hunter.level().getServer());
         var round = b == null ? null : b.session.snapshot().orElse(null);
         var p = round == null ? null : round.participants().get(hunter.getUUID());
-        return p == null || p.role() != ParticipantRole.MONSTER_LOBBY ? Optional.empty() : creeperRefusal(round, p, target);
+        return p == null || p.role() != ParticipantRole.MONSTER_LOBBY ? Optional.empty() : sortieRefusal(round, p, target);
     }
     private static boolean personalOpen(Binding b, RoundSnapshot r) {
         return (r.phase() == RoundPhase.RUNNING || r.phase() == RoundPhase.RESCUE)
@@ -555,7 +556,7 @@ public final class LobbyRuntime {
                             pursuit(d.targetPlayer, result));
                     if (!MonsterRoles.isMonster(d.player) || MonsterRoles.nativeModel(d.player) == null)
                         throw new IllegalStateException("已提交出场未能应用原生怪物角色");
-                    boolean risen = submerged && d.identity.kind() == MonsterRole.ZOMBIE;
+                    boolean risen = submerged && dev.rushorrot.monster.MonsterForm.seaborne(d.identity.kind()) != null;
                     b.pending.remove(id, d); b.committing.remove(id);
                     dev.rushorrot.hunt.HuntBossBars.deployed(d.player, committed, d.identity);
                     HuntRetracks.arrived(d.player, d.targetPlayer, burrowed);
@@ -778,7 +779,7 @@ public final class LobbyRuntime {
     private static void retrackSearch(Binding b, Retrack r) {
         var level = (ServerLevel) r.targetPlayer.level();
         var kind = b.session.snapshot().map(s -> s.participants().get(r.player.getUUID()))
-                .map(dev.rushorrot.core.round.Participant::monsterRole).orElse(MonsterRole.ZOMBIE);
+                .map(dev.rushorrot.core.round.Participant::monsterRole).orElse(MonsterRole.DEFAULT);
         r.search = new SafeDeployment.Search(level, r.player, kind, SafeDeployment.Quarry.of(r.targetPlayer), humans(b, level),
                 b.searchRandom, b.searchClock, r.started, SafeDeployment.RETRACK_WAIT_NANOS, true);
     }
@@ -1106,20 +1107,17 @@ public final class LobbyRuntime {
             return;
         }
         var p = r.participants().get(player.getUUID());
-        MonsterRole role = switch (function) {
-            case ROLE_ZOMBIE -> MonsterRole.ZOMBIE; case ROLE_SKELETON -> MonsterRole.SKELETON; case ROLE_CREEPER -> MonsterRole.CREEPER;
-            default -> null;
-        };
+        MonsterRole role = function.monsterRole().orElse(null);
         if (p == null || p.role() != ParticipantRole.MONSTER_LOBBY) { Notices.refuse(player, "阵亡后才能在这里选择怪物角色"); return; }
         if (b.committing.contains(p.id()) || b.resumptions.containsKey(p.id())) {
             Notices.refuse(player, "正在出击，稍等片刻"); return;
         }
         if (role != null && revivalFirst(player, r, p)) return;
         if (role == null) return;
-        boolean unlocking = role == MonsterRole.CREEPER && !p.wallet().creeperTicket().unlocked();
-        // A second payment at the booth calls lightning down on a creeper already let out (§7); any other role's
-        // click on it only picks the creeper again.
-        boolean charging = role == MonsterRole.CREEPER && !unlocking && p.monsterRole() == MonsterRole.CREEPER
+        boolean unlocking = !p.wallet().sortieUnlocked(role);
+        // A second payment at the creeper's booth calls lightning down on a creeper already let out (§7); any other
+        // role's click on it only picks the creeper again.
+        boolean charging = role == CreeperTicket.ROLE && !unlocking && p.monsterRole() == role
                 && p.wallet().creeperTicket() == dev.rushorrot.core.round.CreeperTicket.PLAIN;
         int price = unlocking ? MonsterCoins.creeperUnlockPrice(r.rules()) : charging ? MonsterCoins.creeperChargePrice(r.rules()) : 0;
         if (charging) {
@@ -1155,8 +1153,11 @@ public final class LobbyRuntime {
                 return;
             }
             boolean hasQuarry = r.participants().values().stream().anyMatch(q -> q.online() && q.role() == ParticipantRole.HUMAN_ACTIVE
-                    && Bounty.stars(r.rules(), q) >= HuntPressure.CREEPER_MIN_STARS);
-            if (!hasQuarry) { Notices.refuse(player, Replies.CREEPER_NO_QUARRY); return; }
+                    && role.hunts(Bounty.stars(r.rules(), q)));
+            if (!hasQuarry) {
+                Notices.refuse(player, "场上还没有" + stars(role.minQuarryStars()) + "以上的人类，" + kindName(role) + "暂时无人可追");
+                return;
+            }
             // A block or tagged-entity booth shows no price of its own: a native dialog names it, and what a different
             // role would discard, and its button pays.
             if (entry == Entry.UNPRICED) {
@@ -1185,7 +1186,8 @@ public final class LobbyRuntime {
             var after = b.session.snapshot().filter(round -> round.roundId().equals(r.roundId()))
                     .map(round -> round.participants().get(p.id())).orElse(p);
             if (reply.success()) {
-                if (unlocking && after.wallet().creeperTicket().unlocked()) Notices.hint(player, "苦力怕已解锁 · 右键三星以上的人类出击");
+                if (unlocking && after.wallet().sortieUnlocked(role))
+                    Notices.hint(player, kindName(role) + "已解锁 · 右键" + stars(role.minQuarryStars()) + "以上的人类出击");
                 else sound(player, true);
             } else if (unlocking) Replies.refuse(player, reply, "现在不能选择角色", creeperPrice(price, after));
             else Replies.refuse(player, reply, "现在不能选择角色");
@@ -1288,8 +1290,8 @@ public final class LobbyRuntime {
             if (identity != null && identity.role() == ParticipantRole.MONSTER_LOBBY) {
                 boolean cooling = identity.monsterCooldownNanos() > 0;
                 if (Boolean.TRUE.equals(b.cooling.put(identity.id(), cooling)) && !cooling) {
-                    if (identity.monsterRole() == MonsterRole.CREEPER && !identity.wallet().creeperTicket().unlocked())
-                        Notices.hint(observer, "出击冷却结束 · 苦力怕要先回展位解锁");
+                    if (!identity.wallet().sortieUnlocked(identity.monsterRole()))
+                        Notices.hint(observer, "出击冷却结束 · " + kindName(identity.monsterRole()) + "要先回展位解锁");
                     else { Notices.hint(observer, "可以再次出击了"); sound(observer, true); }
                 }
             }
@@ -1322,11 +1324,11 @@ public final class LobbyRuntime {
                         String state;
                         if (attempt.queued > 0) state = "追猎 " + name + " 的怪物已满 · 排队第 " + Notices.key(attempt.queued) + " 位" + cancel;
                         else if (SafeDeployment.atSea(quarry)) {
-                            if (attempt.identity.kind() != MonsterRole.ZOMBIE) {
+                            if (dev.rushorrot.monster.MonsterForm.seaborne(attempt.identity.kind()) == null) {
                                 state = name + " 在海上，等靠岸后出击" + cancel;
                                 if (!attempt.seaTipShown) {
                                     attempt.seaTipShown = true;
-                                    Notices.hint(observer, "换成僵尸可以化身溺尸，从水下出击");
+                                    seaTip().ifPresent(tip -> Notices.hint(observer, tip));
                                 }
                             } else state = SafeDeployment.Quarry.drifting(quarry) ? name + " 在海上，正在寻找水下出击位置"
                                     : name + " 在海上，正在寻找航线前方的水下出击位置";
@@ -1335,33 +1337,37 @@ public final class LobbyRuntime {
                             state = SafeDeployment.grounded(quarry)
                                     ? "正在寻找 " + name + " 附近的最佳出击位置 · " + Notices.key(waited) + " 秒" + cancel
                                     : name + " 不在地面，等落地后出击" + cancel;
-                            // Only zombies and skeletons have a horse to ride after a rider (docs/plan/骑兵形态.md §5).
-                            if (attempt.identity.kind() == MonsterRole.CREEPER && SafeDeployment.riding(quarry) && !attempt.cavalryTipShown) {
+                            // Only roles with a horseman have a horse to ride after a rider (docs/plan/骑兵形态.md §5).
+                            var kind = attempt.identity.kind();
+                            if (!dev.rushorrot.monster.MonsterForm.cavalry(kind) && SafeDeployment.riding(quarry) && !attempt.cavalryTipShown) {
                                 attempt.cavalryTipShown = true;
-                                Notices.hint(observer, "换成僵尸或骷髅可以化身骑兵追击");
+                                switchTo(dev.rushorrot.monster.MonsterForm::cavalry)
+                                        .ifPresent(roles -> Notices.hint(observer, "换成" + roles + "可以化身骑兵追击"));
                             }
-                            // Up on a pillar or a sky box, only a skeleton's arrows reach it from the ground below.
-                            if (attempt.identity.kind() != MonsterRole.SKELETON && !attempt.highTipShown && attempt.search.elevated()) {
+                            // Up on a pillar or a sky box, only an archer's arrows reach it from the ground below.
+                            if (!dev.rushorrot.monster.MonsterForm.base(kind).archer() && !attempt.highTipShown && attempt.search.elevated()) {
                                 attempt.highTipShown = true;
-                                Notices.hint(observer, name + " 在高处 · 换成骷髅可以从下面射到");
+                                switchTo(role -> dev.rushorrot.monster.MonsterForm.base(role).archer())
+                                        .ifPresent(roles -> Notices.hint(observer, name + " 在高处 · 换成" + roles + "可以从下面射到"));
                             }
                         }
                         hints.offer("hunt", dev.rushorrot.core.lobby.LobbyHints.Priority.PROGRESS, state, now + 300);
                     } else if (attempt != null || b.committing.contains(p.id()) || b.resumptions.containsKey(p.id()))
                         hints.offer("hunt", dev.rushorrot.core.lobby.LobbyHints.Priority.PROGRESS, "正在出击……", now + 300);
                     else if (!p.revivalEntitled()) {
-                        boolean creeper = p.monsterRole() == MonsterRole.CREEPER;
+                        var role = p.monsterRole();
+                        boolean choosy = role.minQuarryStars() > 0;
                         var available = targets.stream().filter(target -> target.state() == LobbyProjections.State.AVAILABLE)
                                 .map(target -> target.originalProfile().id())
-                                .filter(id -> !creeper || !belowCreeperStars(standings, id)).toList();
+                                .filter(id -> huntable(role, standings, id)).toList();
                         // Every human it may see has just beaten it: the soonest one free is the wait.
                         var freest = lived == null || available.isEmpty() ? Optional.<UUID>empty()
                                 : available.stream().allMatch(id -> lived.huntLockNanos(id) > 0)
                                 ? available.stream().min(java.util.Comparator.comparingLong(lived::huntLockNanos)) : Optional.<UUID>empty();
                         if (inCamp(observer)) {
-                            String guidance = creeper && !p.wallet().creeperTicket().unlocked()
-                                    ? "苦力怕未解锁 · 右键笼中的苦力怕，花 " + MonsterCoins.creeperUnlockPrice(r.rules()) + " 怪物币解锁"
-                                    : available.isEmpty() ? (creeper ? "苦力怕只追三星以上 · 暂无可追的人类" : "暂无可追猎的人类")
+                            String guidance = !p.wallet().sortieUnlocked(role)
+                                    ? kindName(role) + "未解锁 · 右键笼中的" + kindName(role) + "，花 " + MonsterCoins.creeperUnlockPrice(r.rules()) + " 怪物币解锁"
+                                    : available.isEmpty() ? (choosy ? onlyHunts(role) + " · 暂无可追的人类" : "暂无可追猎的人类")
                                     : Notices.key(kindName(p.monsterRole())) + (p.monsterCooldownNanos() > 0
                                     ? " · 出击冷却 " + Notices.key(seconds(p.monsterCooldownNanos())) + " 秒"
                                     : freest.map(id -> " · 人类都在提防你 · " + Notices.key(seconds(lived.huntLockNanos(id))) + " 秒后可追猎 "
@@ -1373,8 +1379,8 @@ public final class LobbyRuntime {
                             long locked = lived == null ? 0 : lived.huntLockNanos(selected.target());
                             hints.offer("hunt-target", dev.rushorrot.core.lobby.LobbyHints.Priority.TARGET,
                                     Notices.key(r.participants().get(selected.target()).name())
-                                            + (creeper && !p.wallet().creeperTicket().unlocked() ? " · 先回苦力怕展位解锁"
-                                            : creeper && belowCreeperStars(standings, selected.target()) ? " · 苦力怕只追三星以上"
+                                            + (!p.wallet().sortieUnlocked(role) ? " · 先回" + kindName(role) + "展位解锁"
+                                            : !huntable(role, standings, selected.target()) ? " · " + onlyHunts(role)
                                             : projections.sheltered(observer, selected) ? " · " + LateShelter.NAME
                                             : p.monsterCooldownNanos() > 0 ? " · 冷却 " + Notices.key(seconds(p.monsterCooldownNanos())) + " 秒"
                                             : locked > 0 ? " · 提防你 " + Notices.key(seconds(locked)) + " 秒" : " · 右键追猎") + " · 左键观察", now + 300);
@@ -1480,14 +1486,15 @@ public final class LobbyRuntime {
     private static Map<UUID, LobbyProjections.Look> seenBy(Participant monster, Map<UUID, LobbyProjections.Look> looks,
                                                            Map<UUID, Integer> hunters, RulesConfig rules, Map<UUID, Bounty.Standing> standings) {
         if (monster == null || monster.role() != ParticipantRole.MONSTER_LOBBY) return looks;
-        boolean creeper = monster.monsterRole() == MonsterRole.CREEPER;
+        var role = monster.monsterRole();
         var seen = new HashMap<UUID, LobbyProjections.Look>();
         looks.forEach((id, look) -> {
-            if (creeper && belowCreeperStars(standings, id)) {
+            if (!huntable(role, standings, id)) {
                 // Two words, broken between them on a narrow plaque.
                 seen.put(id, new LobbyProjections.Look(look.plaque().withDetails(List.of(new BoothPlaque.Line(List.of(
-                        Component.literal("苦力怕").withStyle(net.minecraft.ChatFormatting.GRAY),
-                        Component.literal("只追三星以上").withStyle(net.minecraft.ChatFormatting.GRAY)), ""))), look.glowing(), look.gear()));
+                        Component.literal(kindName(role)).withStyle(net.minecraft.ChatFormatting.GRAY),
+                        Component.literal("只追" + stars(role.minQuarryStars()) + "以上").withStyle(net.minecraft.ChatFormatting.GRAY)), ""))),
+                        look.glowing(), look.gear()));
                 return;
             }
             int hunting = hunters.getOrDefault(id, 0);
@@ -1506,8 +1513,30 @@ public final class LobbyRuntime {
         return seen;
     }
 
-    private static boolean belowCreeperStars(Map<UUID, Bounty.Standing> standings, UUID target) {
-        return standings.getOrDefault(target, Bounty.Standing.NONE).stars() < HuntPressure.CREEPER_MIN_STARS;
+    /** Whether {@code role} hunts a human of {@code target}'s stars ({@link MonsterRole#minQuarryStars}). */
+    private static boolean huntable(MonsterRole role, Map<UUID, Bounty.Standing> standings, UUID target) {
+        return role.hunts(standings.getOrDefault(target, Bounty.Standing.NONE).stars());
+    }
+    /** e.g. 苦力怕只追三星以上: the fewest stars {@code role} hunts. */
+    private static String onlyHunts(MonsterRole role) {
+        return kindName(role) + "只追" + stars(role.minQuarryStars()) + "以上";
+    }
+    /** e.g. 三星. */
+    private static String stars(int stars) { return "零一二三四五六七八九".charAt(stars) + "星"; }
+    /**
+     * The roles {@code can} do what the current one cannot, as a hint names them (僵尸或骷髅); empty when none can.
+     */
+    private static Optional<String> switchTo(java.util.function.Predicate<MonsterRole> can) {
+        var roles = dev.rushorrot.monster.MonsterForm.labels(can, "或");
+        return roles.isEmpty() ? Optional.empty() : Optional.of(roles);
+    }
+    /** Tells a role that cannot rise from under water which one can, and as what (换成僵尸可以化身溺尸). */
+    private static Optional<String> seaTip() {
+        var sea = MonsterRole.where(role -> dev.rushorrot.monster.MonsterForm.seaborne(role) != null);
+        if (sea.isEmpty()) return Optional.empty();
+        return Optional.of("换成" + dev.rushorrot.monster.MonsterForm.labels(sea::contains, "或") + "可以化身"
+                + String.join("或", sea.stream().map(role -> dev.rushorrot.monster.MonsterForm.seaborne(role).label).toList())
+                + "，从水下出击");
     }
 
     /** Tells a camp monster once a human who beat it may be hunted again. */
@@ -1519,7 +1548,7 @@ public final class LobbyRuntime {
             var quarry = live.participants().get(human);
             if (now.contains(human) || quarry == null || quarry.role() != ParticipantRole.HUMAN_ACTIVE) continue;
             // A paid creeper still could not set out after this human; the courtyard says why when it tries.
-            if (creeperRefusal(live, monster, human).isPresent()) continue;
+            if (sortieRefusal(live, monster, human).isPresent()) continue;
             Notices.hint(observer, "可以再次追猎 " + Notices.key(quarry.name()) + " 了"); sound(observer, true);
         }
     }
@@ -1665,9 +1694,7 @@ public final class LobbyRuntime {
     private static void hint(ServerPlayer player, String source, dev.rushorrot.core.lobby.LobbyHints.Priority priority, String text) {
         LobbyInteractions.get(player.level().getServer()).ifPresent(router -> router.hints(player).offer(source, priority, text, System.nanoTime() / 1_000_000 + 300));
     }
-    private static String kindName(MonsterRole role) {
-        return switch (role) { case ZOMBIE -> "僵尸"; case SKELETON -> "骷髅"; case CREEPER -> "苦力怕"; };
-    }
+    private static String kindName(MonsterRole role) { return dev.rushorrot.monster.MonsterForm.label(role); }
     private static long seconds(long nanos) { return nanos / 1_000_000_000L + (nanos % 1_000_000_000L == 0 ? 0 : 1); }
     static void sound(ServerPlayer player, boolean success) {
         if (player.connection != null && player.connection.isAcceptingMessages()) player.connection.send(

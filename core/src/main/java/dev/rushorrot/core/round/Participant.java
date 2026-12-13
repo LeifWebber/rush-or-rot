@@ -301,7 +301,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        boolean revivalEntitled) {
         this(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
-                revivalEntitled, MonsterRole.ZOMBIE, 0, 0);
+                revivalEntitled, MonsterRole.DEFAULT, 0, 0);
     }
 
     public Participant withSession(String newName, boolean connected) {

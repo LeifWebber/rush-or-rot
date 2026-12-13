@@ -87,7 +87,7 @@ class CreeperUnlockTest {
     }
 
     @Test void lowerStarsAreRefusedBeforeTheHuntLockAndThreeStarsCanBeHunted() {
-        assertEquals(3, HuntPressure.CREEPER_MIN_STARS);
+        assertEquals(3, MonsterRole.CREEPER.minQuarryStars());
         var engine = engine(RULES, camp(50).withHuntLock(oneStar, 1_000_000_000L), true);
         select(engine, MonsterRole.CREEPER);
         assertEquals(Refusal.CREEPER_LOW_STARS, huntRefusal(engine, oneStar));

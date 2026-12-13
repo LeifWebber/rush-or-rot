@@ -2,7 +2,6 @@ package dev.rushorrot.hunt;
 
 import static dev.rushorrot.hunt.SafeDeployment.EPSILON;
 
-import dev.rushorrot.core.round.MonsterRole;
 import dev.rushorrot.monster.MonsterDiggable;
 import dev.rushorrot.protection.ProtectionRuntime;
 import java.util.ArrayDeque;
@@ -109,12 +108,12 @@ public final class BreachLanding implements LandingStrategy {
     /**
      * From every cell of the quarry's space within {@link SafeDeployment#BREACH_STEPS} steps, the stance beyond each
      * wall beside it and the one above its ceiling; the best {@link SafeDeployment#BREACH_CANDIDATES} that pass every
-     * rule but sight. A creeper, which cannot dig itself out, only lands in the open.
+     * rule but sight. A role without hands (a creeper), which cannot dig itself out, only lands in the open.
      */
     private List<Candidate> candidates(Sweep sweep) {
         var space = sweep.space();
         var found = new ArrayList<Candidate>();
-        boolean creeper = sweep.kind == MonsterRole.CREEPER;
+        boolean handless = !sweep.kind.handed();
         for (var cell : space.cells()) {
             int steps = space.steps(cell);
             // Breadth first: every later cell is at least as far.
@@ -124,7 +123,7 @@ public final class BreachLanding implements LandingStrategy {
                 for (var side : Direction.Plane.HORIZONTAL) spots.add(spot(cell.relative(side, 2), cell, false));
             if (!QuarrySpace.open(level, cell.above())) spots.add(spot(cell.above(2), cell, true));
             for (var spot : spots) {
-                if (creeper && spot.pocket() || !fits(level, player, spot, space, sweep.quarry.position(), sweep.humans())) continue;
+                if (handless && spot.pocket() || !fits(level, player, spot, space, sweep.quarry.position(), sweep.humans())) continue;
                 var candidate = new Candidate(spot.point(), false);
                 candidate.landing = spot.landing();
                 candidate.exit = spot.exit();

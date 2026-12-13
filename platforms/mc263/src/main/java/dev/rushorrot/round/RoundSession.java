@@ -1573,7 +1573,7 @@ public final class RoundSession implements AutoCloseable {
         return round.roundId().equals(roundId)
                 && (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE)
                 && player != null && player.role() == ParticipantRole.MONSTER_DEPLOYED && player.online()
-                && player.monsterRole() == MonsterRole.CREEPER
+                && player.monsterRole() == dev.rushorrot.core.round.CreeperTicket.ROLE
                 && player.lifeSequence() == life && player.monsterDeploymentSequence() == sortie
                 && player.wallet().creeperTicket() == dev.rushorrot.core.round.CreeperTicket.PLAIN;
     }
