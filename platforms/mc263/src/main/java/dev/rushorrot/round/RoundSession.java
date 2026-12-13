@@ -144,7 +144,12 @@ public final class RoundSession implements AutoCloseable {
     private RoundTransition pendingTransition;
     private CompletableFuture<CommitResult> pendingWrite;
     private int evidencePending;
-    private volatile Throwable evidenceFailure;
+    /**
+     * The first failed durable write of any kind: evidence, progress, an admin write or a durable book query. Written
+     * from the IO thread's completion callbacks, hence volatile; read by {@link #close()} around its IO barrier, so a
+     * stop never reports a clean save over a lost write. Cleared when a recovery installs a reloaded round.
+     */
+    private volatile Throwable durableIoFailure;
     private CombatEvent terminalCandidate;
     private UUID firstDragonId;
     private dev.rushorrot.core.record.FinisherLook terminalFinisher;
@@ -609,7 +614,7 @@ public final class RoundSession implements AutoCloseable {
         if (evidencePending >= 256) { fail("战斗证据队列超出预算", new IllegalStateException("暂停比赛，保留证据")); return; }
         evidencePending++;
         supplyIo(() -> store.recordEvidence(evidence)).whenComplete((result, error) -> {
-            if (error != null) evidenceFailure = error;
+            if (error != null) durableIoFailure = error;
             callbacks.execute(() -> {
                 if (stopping) return;
                 evidencePending--;
@@ -629,7 +634,7 @@ public final class RoundSession implements AutoCloseable {
             requireCommitted(store.recordProgress(progress));
             return store.endEntrantCount(progress.roundId());
         }).whenComplete((count, error) -> {
-            if (error != null) evidenceFailure = error;
+            if (error != null) durableIoFailure = error;
             callbacks.execute(() -> {
                 progressPending--;
                 if (stopping) return;
@@ -651,7 +656,7 @@ public final class RoundSession implements AutoCloseable {
         pendingAdminWrite = write;
         write.whenComplete((result, error) -> {
             boolean invalidRequest = rootCause(error) instanceof IllegalArgumentException;
-            if (error != null && !invalidRequest) evidenceFailure = error;
+            if (error != null && !invalidRequest) durableIoFailure = error;
             callbacks.execute(() -> {
                 if (stopping || pendingAdminWrite != write) return;
                 pendingAdminWrite = null;
@@ -762,7 +767,7 @@ public final class RoundSession implements AutoCloseable {
         deathBatches.clear(); capturedDeaths.clear(); endPortalProposals.clear();
         totemSaves.clear();
         terminalCandidate = null; firstDragonId = null; terminalFinisher = null; terminalQueued = false;
-        evidenceFailure = null; failureBoundary = null; adminBoundary = null;
+        durableIoFailure = null; failureBoundary = null; adminBoundary = null;
         recoveringCountdown = false; adaptersReady = false; unsupportedPhase = true;
         lastCheckpointNanos = clock.nanoTime();
         problem = "";
@@ -918,7 +923,7 @@ public final class RoundSession implements AutoCloseable {
         var delivered = new CompletableFuture<T>();
         supplyIo(action).whenComplete((value, error) -> {
             // The shutdown barrier sees failed durable IO without requiring a main-thread callback.
-            if (durable && error != null) evidenceFailure = error;
+            if (durable && error != null) durableIoFailure = error;
             callbacks.execute(() -> {
             queriesPending--;
             if (stopping) delivered.completeExceptionally(new IllegalStateException("服务器正在停止。"));
@@ -1806,7 +1811,7 @@ public final class RoundSession implements AutoCloseable {
             // Every accepted evidence write precedes this barrier on the single IO worker.
             // A failed evidence write must never be followed by a clean-stop marker.
             supplyIo(() -> null).get();
-            if (evidenceFailure != null) throw new IllegalStateException("战斗证据保存未完成", evidenceFailure);
+            if (durableIoFailure != null) throw new IllegalStateException("战斗证据保存未完成", durableIoFailure);
             if (state == State.OPEN && !recoveringCountdown && assemblyGuard != null && engine.committed().phase() == RoundPhase.COUNTDOWN) {
                 for (var player : java.util.List.copyOf(engine.committed().participants().values())) {
                     if (engine.committed().phase() != RoundPhase.COUNTDOWN) break;
@@ -1835,7 +1840,7 @@ public final class RoundSession implements AutoCloseable {
             eventTime = Long.MIN_VALUE;
             try {
                 supplyIo(() -> { if (store != null) store.close(); return null; }).get();
-                if (evidenceFailure != null) throw new IllegalStateException("战斗证据保存未完成", evidenceFailure);
+                if (durableIoFailure != null) throw new IllegalStateException("战斗证据保存未完成", durableIoFailure);
             }
             catch (Throwable error) { if (failure == null) failure = error; else failure.addSuppressed(error); }
             io.shutdown();
