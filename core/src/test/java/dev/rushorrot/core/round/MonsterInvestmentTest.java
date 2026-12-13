@@ -12,7 +12,7 @@ class MonsterInvestmentTest {
     private static final RulesConfig RULES = RulesConfig.defaults();
 
     private static MonsterWallet chosen(MonsterRole role, int coins) {
-        return MonsterWallet.EMPTY.credit(coins).chooseRole(RULES, role);
+        return MonsterWallet.EMPTY.credit(coins).chooseRole();
     }
 
     private static MonsterWallet zombie(int coins) { return chosen(MonsterRole.ZOMBIE, coins); }
@@ -31,7 +31,7 @@ class MonsterInvestmentTest {
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE), "helmet")
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.MAINHAND, Set.of(MonsterRole.SKELETON), "bow")
-                // An unopened key is refunded at deployment and never counted.
+                // An unopened key waits in the camp and never counts.
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OMINOUS_KEY, 8);
         assertEquals(3, wallet.gear().getFirst().paid());
         var deployed = wallet.deploy(RULES, MonsterRole.ZOMBIE);
@@ -58,7 +58,7 @@ class MonsterInvestmentTest {
         // Every fresh sortie counts it again; a resumed one does not.
         assertEquals(30_000, deployed.park("zombie-body").deploy(RULES, MonsterRole.ZOMBIE).sortieInvestment());
         assertEquals(30_000, deployed.endSortie().deploy(RULES, MonsterRole.ZOMBIE).sortieInvestment());
-        assertEquals(0, wallet.chooseRole(RULES, MonsterRole.SKELETON).deploy(RULES, MonsterRole.SKELETON).sortieInvestment());
+        assertEquals(0, wallet.chooseRole().deploy(RULES, MonsterRole.SKELETON).sortieInvestment());
     }
 
     @Test void revivalSuppliesNeverCount() {
@@ -103,7 +103,7 @@ class MonsterInvestmentTest {
         var ended = deployed.endSortie();
         assertEquals(8_000, ended.sortieInvestment(), "a slain body is settled after its sortie ends");
         assertEquals(8_000, ended.credit(5).spendCoins(2).becameMonster(6).creditDamage(UUID.randomUUID(), 1_000, 1000, 20_000)
-                .chooseRole(RULES, MonsterRole.ZOMBIE).sortieInvestment());
+                .chooseRole().sortieInvestment());
         assertEquals(0, ended.deploy(RULES, MonsterRole.ZOMBIE).sortieInvestment());
     }
 

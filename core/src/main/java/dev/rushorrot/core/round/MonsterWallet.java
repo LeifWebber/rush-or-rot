@@ -15,9 +15,11 @@ import java.util.UUID;
  * A monster's coins and purchases for this round. Purchased goods are durable orders, never
  * items: the camp only projects them, and a sortie receives exactly what deployment froze.
  *
- * @param bought       purchases since the last sortie ended; drives the doubling price ladder. Permanent
- *                     upgrades stay here for the whole monster life and are never queued in {@code order}
- * @param order        paid goods waiting for the next sortie, including unopened vault keys
+ * @param bought       purchases since the last sortie ended, plus the goods still waiting in {@code order} when it
+ *                     ended; drives the doubling price ladder and the purchase limits. Permanent upgrades stay here for
+ *                     the whole monster life and are never queued in {@code order}
+ * @param order        paid goods waiting in the camp, including unopened vault keys and goods only another role
+ *                     carries: nothing bought is ever refunded, a sortie takes what its role can use
  * @param active       consumables frozen by the current deployment
  * @param gear         vault results waiting in the camp, each {@linkplain GearState worn, carried or stored}: a sortie
  *                     takes the worn and carried pieces its role can use and leaves the rest (see {@link #deploy})
@@ -35,8 +37,8 @@ import java.util.UUID;
  * @param sortieInvestment milli-coins actually paid for what the current or most recently ended deployment carries
  *                     (issue #106), so a round-long upgrade's tenth is exact; like {@code sortieDamage} it is reset
  *                     only by the next fresh deployment, so a slain body's worth can still read it
- * @param netSpent     coins this monster life has spent at the witch and the creeper booth, less what the witch
- *                     refunded (issue #110); never below zero. Coins given away or taken by an administrator never
+ * @param netSpent     coins this monster life has spent at the witch and the creeper booth (issue #110); never
+ *                     below zero. Coins given away or taken by an administrator never
  *                     count, nor does any income. Progress toward the witch's totem trade ({@link TotemTrade}): a
  *                     revival banks it in the player's {@link WitchRecord#spent} before emptying the wallet, so it
  *                     outlives the monster ({@link Participant#totemSpending}); buying a totem starts it over
@@ -220,10 +222,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
                 serial, damage, parked, parkedGear, creeperTicket, sortieInvestment, netSpent, sortieGather);
     }
 
-    /**
-     * This wallet with {@code delta} coins more (or, negative, fewer) net spent, never below zero. A refund only ever
-     * undoes this life's purchases, so it never reaches into spending a revival banked.
-     */
+    /** This wallet with {@code delta} more coins spent, saturating at {@link Integer#MAX_VALUE}. */
     private MonsterWallet spent(long delta) {
         return withNetSpent((int) Math.max(0, Math.min(Integer.MAX_VALUE, (long) netSpent + delta)));
     }
@@ -392,31 +391,11 @@ public record MonsterWallet(int coins, boolean roleChosen,
     }
 
     /**
-     * A committed role choice; goods the new role cannot use are refunded at the price paid. Revival supplies count as
-     * such goods, but a totem holder cannot choose a role and a totem is only taken away when the round ends, so in
-     * play they are never refunded here: they go with the revival, or expire with the round.
+     * A committed role choice. Nothing is refunded: goods the new role cannot use stay in {@code order}, where only a
+     * sortie as a role that carries them takes them ({@link #deploy}), so choosing that role again brings them back.
      */
-    public MonsterWallet chooseRole(RulesConfig rules, MonsterRole role) {
-        var wallet = refund(rules, offer -> !offer.sellableTo(role));
-        return wallet.with(wallet.coins, true, wallet.bought, wallet.order, active, gear, activeGear,
-                nextGearSerial, sortieDamage);
-    }
-
-    private MonsterWallet refund(RulesConfig rules, java.util.function.Predicate<ShopOffer> filter) {
-        long total = coins;
-        var newBought = new EnumMap<ShopOffer, Integer>(ShopOffer.class); newBought.putAll(bought);
-        var newOrder = new EnumMap<ShopOffer, Integer>(ShopOffer.class); newOrder.putAll(order);
-        for (var entry : order.entrySet()) {
-            if (!filter.test(entry.getKey())) continue;
-            int had = bought(entry.getKey());
-            int count = Math.min(entry.getValue(), had);
-            total += MonsterCoins.refund(rules, entry.getKey(), ladderBought(entry.getKey()), count);
-            newBought.put(entry.getKey(), had - count);
-            newOrder.remove(entry.getKey());
-        }
-        // A refund takes back the spending it undoes, so buying and returning goods never climbs toward the totem trade.
-        return with((int) Math.min(Integer.MAX_VALUE, total), roleChosen, newBought, newOrder, active,
-                gear, activeGear, nextGearSerial, sortieDamage).spent(-(total - coins));
+    public MonsterWallet chooseRole() {
+        return with(coins, true, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage);
     }
 
     /** A fresh piece always waits in the backpack: the monster decides what to put on. */
@@ -498,8 +477,8 @@ public record MonsterWallet(int coins, boolean roleChosen,
     }
 
     /**
-     * Unopened keys are refunded; the role's goods and the gear it can use, worn or carried, are frozen for this
-     * sortie, each piece keeping its state. Stored gear and gear the role cannot use stay in the camp.
+     * The role's goods and the gear it can use, worn or carried, are frozen for this sortie, each piece keeping its
+     * state. Unopened keys, goods only another role carries, stored gear and gear the role cannot use stay in the camp.
      * Resuming a paused sortie freezes only what was bought since it paused, since the parked body
      * already holds the rest, and keeps the sortie's damage credit and investment.
      *
@@ -509,15 +488,15 @@ public record MonsterWallet(int coins, boolean roleChosen,
      * counts.
      */
     public MonsterWallet deploy(RulesConfig rules, MonsterRole role) {
-        var wallet = refund(rules, ShopOffer::key);
         java.util.function.Predicate<GearPiece> taken = piece -> !piece.stored() && piece.wearableBy(role);
-        var carriedGear = wallet.gear.stream().filter(taken).toList();
-        var keptGear = wallet.gear.stream().filter(taken.negate()).toList();
+        var carriedGear = gear.stream().filter(taken).toList();
+        var keptGear = gear.stream().filter(taken.negate()).toList();
         var carried = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
         var kept = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
-        wallet.order.forEach((offer, count) -> (offer.sellableTo(role) ? carried : kept).put(offer, count));
+        // Keys are sold to the roles that open vaults, but never ride a sortie: they wait in the camp for the next vault.
+        order.forEach((offer, count) -> (offer.sellableTo(role) && !offer.key() ? carried : kept).put(offer, count));
         boolean fresh = !hasParkedBody();
-        var deployed = wallet.with(wallet.coins, roleChosen, wallet.bought, kept, carried, keptGear, carriedGear,
+        var deployed = with(coins, roleChosen, bought, kept, carried, keptGear, carriedGear,
                 nextGearSerial, fresh ? Map.of() : sortieDamage).withGather(fresh ? Map.of() : sortieGather);
         long investment = Math.addExact(fresh ? 0 : sortieInvestment, deployed.frozenInvestment(rules));
         if (fresh) investment = Math.addExact(investment, deployed.onceInvestment(rules, role));
@@ -525,15 +504,18 @@ public record MonsterWallet(int coins, boolean roleChosen,
     }
 
     /**
-     * Milli-coins paid for the goods and gear this deployment froze. What rides a sortie is always the last of its
-     * kind bought (deployed goods leave {@code order}, refunds unwind the latest first, and {@link #endSortie()} keeps
-     * ladder steps only for goods still waiting), so the top {@code carried} steps of the ladder are what was paid.
+     * Milli-coins paid for the goods and gear this deployment froze, taken as the top {@code carried} steps of each
+     * ladder ({@link MonsterCoins#paid}). Within one sortie window what rides is always the last of its kind bought:
+     * a deployment takes every waiting one its role carries, so earlier steps left with an earlier deployment. Goods
+     * still waiting when a sortie ends keep only as many steps as there are of them ({@link #endSortie()}), the bottom
+     * ones; that is exact unless some were bought at higher steps during a pause the sortie then ended without resuming,
+     * when they count at the lower steps they now hold.
      */
     private long frozenInvestment(RulesConfig rules) {
         long milli = 0;
         for (var entry : active.entrySet()) {
             int had = bought(entry.getKey());
-            int paid = MonsterCoins.refund(rules, entry.getKey(), ladderBought(entry.getKey()), Math.min(entry.getValue(), had));
+            int paid = MonsterCoins.paid(rules, entry.getKey(), ladderBought(entry.getKey()), Math.min(entry.getValue(), had));
             milli = Math.addExact(milli, Math.multiplyExact(paid, 1000L));
         }
         for (var piece : activeGear) milli = Math.addExact(milli, Math.multiplyExact(piece.paid(), 1000L));
@@ -559,7 +541,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
             // A shared ladder is counted once, by its first member: N purchases on it cost its first N steps.
             if (!offer.permanent() || !offer.sellableTo(role) || offer != offer.ladder().getFirst()) continue;
             int steps = ladderBought(offer);
-            int paid = MonsterCoins.refund(rules, offer, steps, steps);
+            int paid = MonsterCoins.paid(rules, offer, steps, steps);
             milli = Math.addExact(milli, Math.multiplyExact((long) paid, permille));
         }
         return milli;
@@ -598,13 +580,15 @@ public record MonsterWallet(int coins, boolean roleChosen,
 
     /**
      * Death, disconnect, recall or an abandoned pause: the carried goods are spent, any parked body
-     * is discarded with the gear it set out with and the price ladder restarts. The
+     * is discarded with the gear it set out with and the price ladder restarts from what still waits: an offer's
+     * count becomes how many of it are left in {@code order} (unopened keys, goods only another role carries), so
+     * goods used up no longer count toward its price or limit. Round-long upgrades stay owned. The
      * sortie's damage credit stays until the next deployment, so late buffered damage keeps its cap.
      */
     public MonsterWallet endSortie() {
-        // Goods still waiting in the camp keep their paid ladder steps for an exact refund; round-long upgrades stay owned.
         var waiting = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
-        bought.forEach((offer, count) -> { if (order.containsKey(offer) || offer.permanent()) waiting.put(offer, count); });
+        bought.forEach((offer, count) -> { if (offer.permanent()) waiting.put(offer, count); });
+        order.forEach((offer, count) -> { if (!offer.permanent()) waiting.put(offer, count); });
         return new MonsterWallet(coins, roleChosen, waiting, order, Map.of(), gear, List.of(), nextGearSerial, sortieDamage,
                 "", 0, creeperTicket, sortieInvestment, netSpent, sortieGather);
     }

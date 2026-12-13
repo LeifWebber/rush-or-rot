@@ -25,7 +25,7 @@ class MonsterLockerTest {
     private final MonotonicClock clock = () -> 0;
 
     private static MonsterWallet zombie(int coins) {
-        return MonsterWallet.EMPTY.credit(coins).chooseRole(RULES, MonsterRole.ZOMBIE);
+        return MonsterWallet.EMPTY.credit(coins).chooseRole();
     }
 
     /** A zombie that opened one trial vault per entry, in order. */
@@ -164,7 +164,7 @@ class MonsterLockerTest {
                 () -> engine.proposeGearMove(UUID.randomUUID(), round, monster, 1, 2, 9, GearMove.STORE));
 
         // A creeper cannot wear armour, but may still sort it.
-        var creeper = engine(wallet.chooseRole(RULES, MonsterRole.CREEPER), MonsterRole.CREEPER);
+        var creeper = engine(wallet.chooseRole(), MonsterRole.CREEPER);
         assertThrows(IllegalStateException.class,
                 () -> creeper.proposeGearMove(UUID.randomUUID(), round, monster, 1, 2, 1, GearMove.WEAR));
         accept(creeper, creeper.proposeGearMove(UUID.randomUUID(), round, monster, 1, 2, 0, GearMove.STORE));

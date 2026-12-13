@@ -55,31 +55,28 @@ class TotemTradeTest {
 
     // ---- Net spending ----
 
-    @Test void purchasesAddTheirPriceAndRefundsTakeItBack() {
-        var wallet = MonsterWallet.EMPTY.credit(200).chooseRole(RULES, MonsterRole.ZOMBIE);
+    @Test void purchasesAddTheirPriceAndNothingTakesItBack() {
+        var wallet = MonsterWallet.EMPTY.credit(200).chooseRole();
         int egg = wallet.nextPrice(RULES, ShopOffer.ADULT_EGG);
         wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, egg);
         int second = wallet.nextPrice(RULES, ShopOffer.ADULT_EGG);
         wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, second);
         assertEquals(egg + second, wallet.netSpent());
-        // Buying and returning again and again never climbs toward the trade.
-        for (int i = 0; i < 5; i++) {
-            wallet = wallet.chooseRole(RULES, MonsterRole.SKELETON);
-            assertEquals(0, wallet.netSpent(), "A role change refunds the eggs");
-            assertEquals(200, wallet.coins());
-            wallet = wallet.chooseRole(RULES, MonsterRole.ZOMBIE)
-                    .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, wallet.nextPrice(RULES, ShopOffer.ADULT_EGG));
-            assertEquals(egg, wallet.netSpent());
-        }
-        // An unopened key is refunded at deployment.
+        // A role change refunds nothing, so the eggs stay bought and their spending counted.
+        wallet = wallet.chooseRole();
+        assertEquals(egg + second, wallet.netSpent());
+        assertEquals(200 - egg - second, wallet.coins());
+        // Nor does deploying with an unopened key.
         int key = wallet.nextPrice(RULES, ShopOffer.TRIAL_KEY);
-        wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, key);
-        assertEquals(egg + key, wallet.netSpent());
-        assertEquals(egg, wallet.deploy(RULES, MonsterRole.ZOMBIE).netSpent());
+        wallet = wallet.chooseRole().buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, key);
+        assertEquals(egg + second + key, wallet.netSpent());
+        var deployed = wallet.deploy(RULES, MonsterRole.ZOMBIE);
+        assertEquals(egg + second + key, deployed.netSpent());
+        assertEquals(egg + second + key, deployed.endSortie().netSpent());
     }
 
     @Test void theCreeperBoothCountsWhileGiftsIncomeAndAdministratorsDoNot() {
-        var wallet = MonsterWallet.EMPTY.credit(100).chooseRole(RULES, MonsterRole.CREEPER).unlockCreeper(35);
+        var wallet = MonsterWallet.EMPTY.credit(100).chooseRole().unlockCreeper(35);
         assertEquals(35, wallet.netSpent());
         wallet = wallet.chargeCreeper(40);
         assertEquals(75, wallet.netSpent());
@@ -102,13 +99,14 @@ class TotemTradeTest {
         assertEquals(200, again.totemSpending());
     }
 
-    @Test void aRefundInALaterLifeOnlyTakesBackThatLifesSpending() {
-        var wallet = MonsterWallet.EMPTY.credit(200).chooseRole(RULES, MonsterRole.ZOMBIE);
-        wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, wallet.nextPrice(RULES, ShopOffer.ADULT_EGG));
+    @Test void aRoleChangeInALaterLifeKeepsAllTheSpending() {
+        var wallet = MonsterWallet.EMPTY.credit(200).chooseRole();
+        int egg = wallet.nextPrice(RULES, ShopOffer.ADULT_EGG);
+        wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, egg);
         var monster = camp(buyer, 0, wallet).withWitch(WitchRecord.NONE.withSpent(200));
-        assertTrue(monster.totemSpending() > 200);
-        var refunded = monster.withWallet(monster.wallet().chooseRole(RULES, MonsterRole.SKELETON));
-        assertEquals(200, refunded.totemSpending(), "Returning this life's eggs leaves the earlier lives' spending alone");
+        assertEquals(200 + egg, monster.totemSpending());
+        var changed = monster.withWallet(monster.wallet().chooseRole());
+        assertEquals(200 + egg, changed.totemSpending(), "The eggs stay bought, so their spending stays counted");
     }
 
     @Test void aTotemWonAnyOtherWayRevivesWithTheProgressKept() {

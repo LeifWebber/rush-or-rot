@@ -327,7 +327,7 @@ class MonsterCoinTimingSessionTest {
     /** A skeleton's wallet with the steady upgrade at its top level, which earns the gathering skill, and nothing left to spend. */
     private static MonsterWallet gatherer() {
         var rules = RulesConfig.defaults();
-        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole(rules, MonsterRole.SKELETON);
+        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole();
         for (int level = 1; level < BowArm.MAX_LEVEL; level++)
             wallet = wallet.buy(rules, MonsterRole.SKELETON, ShopOffer.ARMS_STEADY, wallet.nextPrice(rules, ShopOffer.ARMS_STEADY));
         assertTrue(wallet.bowArms().has(BowSkill.GATHER));

@@ -21,7 +21,7 @@ class BowArmsWalletTest {
     private final UUID monster = UUID.randomUUID();
 
     private static MonsterWallet skeleton(int coins) {
-        return MonsterWallet.EMPTY.credit(coins).chooseRole(RULES, SKELETON);
+        return MonsterWallet.EMPTY.credit(coins).chooseRole();
     }
 
     /** Buys {@code offers} in order, each at the price the wallet asks. */
@@ -42,7 +42,7 @@ class BowArmsWalletTest {
             assertTrue(arm.offer().permanent());
             assertEquals(4, MonsterCoins.limit(RULES, arm.offer()));
         }
-        var zombie = MonsterWallet.EMPTY.credit(100).chooseRole(RULES, MonsterRole.ZOMBIE);
+        var zombie = MonsterWallet.EMPTY.credit(100).chooseRole();
         assertThrows(IllegalStateException.class, () -> zombie.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ARMS_STEADY, 16));
     }
 

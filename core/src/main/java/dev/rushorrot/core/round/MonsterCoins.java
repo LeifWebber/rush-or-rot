@@ -95,11 +95,11 @@ public final class MonsterCoins {
     }
 
     /**
-     * What the latest {@code count} of {@code bought} purchases on {@code offer}'s ladder cost: refunds unwind the most
-     * expensive (latest) purchases first.
+     * What was actually paid for the latest {@code count} of {@code bought} purchases on {@code offer}'s ladder: the
+     * sum of its top {@code count} steps.
      */
-    public static int refund(RulesConfig rules, ShopOffer offer, int bought, int count) {
-        if (count < 0 || count > bought) throw new IllegalArgumentException("Invalid refund count");
+    public static int paid(RulesConfig rules, ShopOffer offer, int bought, int count) {
+        if (count < 0 || count > bought) throw new IllegalArgumentException("Invalid paid count");
         int total = 0;
         for (int i = bought - count; i < bought; i++) total = Math.addExact(total, price(rules, offer, i));
         return total;

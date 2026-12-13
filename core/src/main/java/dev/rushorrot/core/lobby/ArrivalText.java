@@ -76,7 +76,6 @@ public final class ArrivalText {
             case "MONSTER_DAMAGE_COINS" -> null;
             case "DEATH_BATCH" -> human ? "启动资金" : hunted ? "猎杀奖励" : "阵亡奖励";
             case "TOTEM_SAVE" -> "逼出图腾奖励";
-            case "MONSTER_DEPLOY", "MONSTER_SELECTION" -> "出击退回";
             case "ADMIN_COINS" -> "管理员发放";
             default -> "奖励";
         });

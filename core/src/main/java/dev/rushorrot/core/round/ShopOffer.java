@@ -79,7 +79,7 @@ public enum ShopOffer {
     public String title() { return title; }
     /** Keys are opened at a camp vault; every other offer is carried into the next sortie. */
     public boolean key() { return kind == Kind.KEY; }
-    /** Never queued for a sortie: owned until revival or the next round, and never refunded. */
+    /** Never queued for a sortie: owned until revival or the next round. */
     public boolean permanent() { return kind == Kind.PERMANENT; }
     /** Bought with a revival totem in hand and delivered to the revived human, never to a sortie. */
     public boolean revival() { return kind == Kind.REVIVAL; }

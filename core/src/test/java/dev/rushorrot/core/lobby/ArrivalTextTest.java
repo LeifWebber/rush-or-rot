@@ -86,8 +86,6 @@ class ArrivalTextTest {
         assertEquals("女巫：你生前悬赏 ★★★★☆，这 **22** 枚怪物币拿去，就当启动资金吧～", ArrivalText.startupFund(4, 22));
         assertEquals(Optional.of("逼出图腾奖励"), ArrivalText.coinReason("TOTEM_SAVE", false, true));
         assertEquals(Optional.empty(), ArrivalText.coinReason("MONSTER_DAMAGE_COINS", false, false));
-        assertEquals(Optional.of("出击退回"), ArrivalText.coinReason("MONSTER_DEPLOY", false, false));
-        assertEquals(Optional.of("出击退回"), ArrivalText.coinReason("MONSTER_SELECTION", false, false));
         assertEquals(Optional.of("管理员发放"), ArrivalText.coinReason("ADMIN_COINS", false, false));
         assertEquals(Optional.of("奖励"), ArrivalText.coinReason("TOTEM_PICKUP", false, true));
     }

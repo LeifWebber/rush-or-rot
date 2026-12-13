@@ -498,7 +498,7 @@ public final class RoundEngine {
         Objects.requireNonNull(role);
         player = unlockSortie(before, player, role);
         return monsterProposal(eventId, "MONSTER_SELECTION", before,
-                chooseRole(before.rules(), abandonPause(player, role).selectMonsterRole(role)));
+                chooseRole(abandonPause(player, role).selectMonsterRole(role)));
     }
 
     /**
@@ -1064,8 +1064,8 @@ public final class RoundEngine {
             throw new Refusal.Exception(Refusal.CREEPER_LOCKED, "请先在展位解锁苦力怕出击资格。");
     }
 
-    private static Participant chooseRole(RulesConfig rules, Participant player) {
-        return player.withWallet(player.wallet().chooseRole(rules, player.monsterRole()));
+    private static Participant chooseRole(Participant player) {
+        return player.withWallet(player.wallet().chooseRole());
     }
 
     private static Participant creditCoins(RulesConfig rules, Participant player, int coins) {

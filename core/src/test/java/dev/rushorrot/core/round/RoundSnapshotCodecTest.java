@@ -142,7 +142,7 @@ class RoundSnapshotCodecTest {
 
     @Test void netSpendingTheWitchsStockAndPlacedTotemsRoundTrip() {
         var rules = RulesConfig.defaults();
-        var wallet = MonsterWallet.EMPTY.credit(80).chooseRole(rules, MonsterRole.CREEPER).unlockCreeper(35)
+        var wallet = MonsterWallet.EMPTY.credit(80).chooseRole().unlockCreeper(35)
                 .buy(rules, MonsterRole.CREEPER, ShopOffer.POISON, 8);
         assertEquals(43, wallet.netSpent());
         var totems = new java.util.LinkedHashMap<UUID, LooseTotem>();
@@ -544,7 +544,7 @@ class RoundSnapshotCodecTest {
     @Test void aParticipantWithEveryPartSetRoundTrips() {
         var rules = RulesConfig.defaults();
         UUID quarry = new UUID(0, 7), ready = new UUID(0, 8);
-        var wallet = MonsterWallet.EMPTY.credit(80).chooseRole(rules, MonsterRole.ZOMBIE);
+        var wallet = MonsterWallet.EMPTY.credit(80).chooseRole();
         var hunter = new Participant(VICTIM, "猎手", ParticipantRole.MONSTER_DEPLOYED, true, false,
                 50_000, 1_000, 3, 2, MonsterRole.ZOMBIE, 7_000, 4, wallet, 20_000, false,
                 new HumanThreat(3, 1, 3, java.util.Set.of("minecraft:story/mine_diamond"), 4),

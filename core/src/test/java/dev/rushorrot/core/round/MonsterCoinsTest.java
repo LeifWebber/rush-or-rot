@@ -39,7 +39,7 @@ class MonsterCoinsTest {
     }
 
     private static MonsterWallet chosen(int coins) {
-        return MonsterWallet.EMPTY.credit(coins).chooseRole(RULES, MonsterRole.ZOMBIE);
+        return MonsterWallet.EMPTY.credit(coins).chooseRole();
     }
 
     @Test void campCoinTransfersPreserveOrdersAndAllowGiftsBeforeRevival() {
@@ -100,9 +100,9 @@ class MonsterCoinsTest {
         assertEquals(500 - 3 * RulesConfig.MAX_KEY_LIMIT, wallet.coins());
         for (int i = 0; i < 3; i++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OMINOUS_KEY, 8);
         assertEquals(8, wallet.nextPrice(RULES, ShopOffer.OMINOUS_KEY));
-        assertEquals(3 * RulesConfig.MAX_KEY_LIMIT + 3 * 8, MonsterCoins.refund(RULES, ShopOffer.TRIAL_KEY,
+        assertEquals(3 * RulesConfig.MAX_KEY_LIMIT + 3 * 8, MonsterCoins.paid(RULES, ShopOffer.TRIAL_KEY,
                 RulesConfig.MAX_KEY_LIMIT, RulesConfig.MAX_KEY_LIMIT)
-                + MonsterCoins.refund(RULES, ShopOffer.OMINOUS_KEY, 3, 3));
+                + MonsterCoins.paid(RULES, ShopOffer.OMINOUS_KEY, 3, 3));
     }
 
     @Test void onlyFlatPricedKeysMayBeBoughtBeyondTheDoublingLadderCap() {
@@ -126,20 +126,35 @@ class MonsterCoinsTest {
         assertThrows(IllegalStateException.class, () -> chosen(50).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 16));
     }
 
-    @Test void changingRoleRefundsWhatTheNewRoleCannotUseAtThePricePaid() {
+    @Test void changingRoleRefundsNothingAndKeepsWhatOnlyTheFormerRoleCarries() {
         var wallet = chosen(100)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 8)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 16)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SWIFTNESS, 10)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
-        var skeleton = wallet.chooseRole(RULES, MonsterRole.SKELETON);
-        assertEquals(100 - 10 - 3, skeleton.coins());
-        assertEquals(0, skeleton.ordered(ShopOffer.ADULT_EGG));
-        assertEquals(1, skeleton.ordered(ShopOffer.SWIFTNESS));
-        assertEquals(1, skeleton.ordered(ShopOffer.TRIAL_KEY));
-        var creeper = skeleton.chooseRole(RULES, MonsterRole.CREEPER);
-        assertEquals(90, creeper.coins());
+        var skeleton = wallet.chooseRole();
+        assertEquals(100 - 8 - 16 - 10 - 3, skeleton.coins(), "nothing is refunded");
+        assertEquals(wallet.netSpent(), skeleton.netSpent());
+        assertEquals(wallet.order(), skeleton.order(), "the zombie's eggs wait in the camp");
+        assertEquals(wallet.bought(), skeleton.bought());
+        var creeper = skeleton.chooseRole();
+        assertEquals(skeleton.coins(), creeper.coins());
+        assertEquals(wallet.order(), creeper.order());
         assertEquals(3, creeper.nextPrice(RULES, ShopOffer.TRIAL_KEY));
+        assertEquals(32, creeper.nextPrice(RULES, ShopOffer.ADULT_EGG), "the eggs still count toward their price");
+
+        var asSkeleton = skeleton.deploy(RULES, MonsterRole.SKELETON);
+        assertEquals(1, asSkeleton.carried(ShopOffer.SWIFTNESS));
+        assertEquals(0, asSkeleton.carried(ShopOffer.ADULT_EGG), "a skeleton never takes the zombie's eggs");
+        assertEquals(2, asSkeleton.ordered(ShopOffer.ADULT_EGG));
+        assertEquals(1, asSkeleton.ordered(ShopOffer.TRIAL_KEY));
+        var back = asSkeleton.endSortie().chooseRole();
+        assertEquals(2, back.bought(ShopOffer.ADULT_EGG), "another role's sortie leaves the waiting eggs' count alone");
+        assertEquals(0, back.bought(ShopOffer.SWIFTNESS), "the potion the skeleton carried is used up");
+        var asZombie = back.deploy(RULES, MonsterRole.ZOMBIE);
+        assertEquals(2, asZombie.carried(ShopOffer.ADULT_EGG), "choosing the zombie again brings its eggs along");
+        assertEquals(1, asZombie.ordered(ShopOffer.TRIAL_KEY));
+        assertEquals(skeleton.coins(), asZombie.coins());
     }
 
     @Test void openedArmourIsUnwornUntilPutOnAndTakingItOffLeavesTheSlotBare() {
@@ -170,7 +185,7 @@ class MonsterCoinsTest {
         return gear.stream().map(MonsterWallet.GearPiece::worn).toList();
     }
 
-    @Test void deploymentFreezesTheKitRefundsUnopenedKeysAndCancellationRestoresIt() {
+    @Test void deploymentFreezesTheKitKeepsUnopenedKeysAndCancellationRestoresIt() {
         var wallet = chosen(200)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.BABY_EGG, 20)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
@@ -181,18 +196,40 @@ class MonsterCoinsTest {
         wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OMINOUS_KEY, 8)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OMINOUS_KEY, 8);
         var deployed = wallet.deploy(RULES, MonsterRole.ZOMBIE);
-        assertEquals(174, deployed.coins(), "unopened ominous keys are refunded at the price paid");
+        assertEquals(158, deployed.coins(), "unopened keys are not refunded");
+        assertEquals(wallet.netSpent(), deployed.netSpent());
+        assertEquals(2, deployed.ordered(ShopOffer.OMINOUS_KEY), "unopened keys wait in the camp");
+        assertEquals(0, deployed.carried(ShopOffer.OMINOUS_KEY));
         assertEquals(1, deployed.carried(ShopOffer.BABY_EGG));
         assertEquals(List.of("helmet"), deployed.activeGear().stream().map(MonsterWallet.GearPiece::item).toList());
         assertEquals(List.of("bow"), deployed.gear().stream().map(MonsterWallet.GearPiece::item).toList());
         var cancelled = deployed.cancelDeploy(RULES);
         assertEquals(1, cancelled.ordered(ShopOffer.BABY_EGG));
+        assertEquals(2, cancelled.ordered(ShopOffer.OMINOUS_KEY));
         assertEquals(List.of("helmet", "bow"), cancelled.gear().stream().map(MonsterWallet.GearPiece::item).toList());
         var ended = deployed.endSortie();
         assertTrue(ended.active().isEmpty());
         assertTrue(ended.activeGear().isEmpty());
-        assertTrue(ended.bought().isEmpty());
+        assertEquals(Map.of(ShopOffer.OMINOUS_KEY, 2), ended.bought(), "only the waiting keys still count");
+        assertEquals(Map.of(ShopOffer.OMINOUS_KEY, 2), ended.order());
         assertEquals(List.of("bow"), ended.gear().stream().map(MonsterWallet.GearPiece::item).toList());
+        var opened = ended.openVault(RULES, ShopOffer.OMINOUS_KEY, MonsterWallet.GearSlot.FEET, Set.of(MonsterRole.ZOMBIE), "boots");
+        assertEquals(1, opened.ordered(ShopOffer.OMINOUS_KEY), "a key left over opens a vault on the next visit");
+    }
+
+    @Test void endingASortieCountsOnlyTheKeysStillUnopenedTowardTheLimit() {
+        var wallet = chosen(500);
+        for (int i = 0; i < 10; i++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        for (int i = 0; i < 9; i++)
+            wallet = wallet.openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.MAINHAND, Set.of(MonsterRole.ZOMBIE), "sword" + i)
+                    .storeGear(i);
+        assertEquals(10, wallet.bought(ShopOffer.TRIAL_KEY), "keys opened within the window still count until it ends");
+        var ended = wallet.deploy(RULES, MonsterRole.ZOMBIE).endSortie();
+        assertEquals(1, ended.bought(ShopOffer.TRIAL_KEY));
+        assertEquals(1, ended.ordered(ShopOffer.TRIAL_KEY));
+        for (int i = 1; i < RulesConfig.MAX_KEY_LIMIT; i++) ended = ended.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        assertTrue(ended.soldOut(RULES, ShopOffer.TRIAL_KEY), "the limit counts unopened keys");
+        assertEquals(RulesConfig.MAX_KEY_LIMIT, ended.ordered(ShopOffer.TRIAL_KEY));
     }
 
     @Test void damageAccumulatesFractionsCapsPerHumanAndAppliesTheBountyAfterTheCap() {
@@ -388,9 +425,9 @@ class MonsterCoinsTest {
         var error = assertThrows(IllegalStateException.class,
                 () -> topped.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SOULCATCHER_TIER, 64));
         assertTrue(error.getMessage().contains("升到顶"));
-        // Deploying, ending sorties and choosing a role that cannot use it neither spend nor refund an upgrade.
-        wallet = wallet.deploy(RULES, MonsterRole.ZOMBIE).endSortie().chooseRole(RULES, MonsterRole.SKELETON)
-                .chooseRole(RULES, MonsterRole.ZOMBIE).deploy(RULES, MonsterRole.ZOMBIE).endSortie();
+        // Deploying, ending sorties and choosing a role that cannot use it never take an upgrade away.
+        wallet = wallet.deploy(RULES, MonsterRole.ZOMBIE).endSortie().chooseRole()
+                .chooseRole().deploy(RULES, MonsterRole.ZOMBIE).endSortie();
         assertEquals(3, wallet.owned(ShopOffer.SOULCATCHER_TIER));
         assertEquals(1, wallet.owned(ShopOffer.SOULCATCHER_CAPACITY));
         assertEquals(400 - 32 - 64 - 64 - 20, wallet.coins());
@@ -417,7 +454,7 @@ class MonsterCoinsTest {
         assertEquals(3, wallet.ordered(ShopOffer.MONSTER_BOX));
         assertTrue(wallet.soldOut(RULES, ShopOffer.MONSTER_BOX));
         assertEquals(3, wallet.deploy(RULES, MonsterRole.ZOMBIE).carried(ShopOffer.MONSTER_BOX));
-        assertThrows(IllegalStateException.class, () -> chosen(100).chooseRole(RULES, MonsterRole.SKELETON)
+        assertThrows(IllegalStateException.class, () -> chosen(100).chooseRole()
                 .buy(RULES, MonsterRole.SKELETON, ShopOffer.MONSTER_BOX, 25));
     }
 
@@ -582,7 +619,7 @@ class MonsterCoinsTest {
         assertFalse(wallet.revivalSupplied());
         var bought = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OAK_LOGS, 10);
         assertTrue(bought.revivalSupplied(), "Any supply bought counts");
-        assertFalse(MonsterWallet.EMPTY.credit(30).chooseRole(RULES, MonsterRole.ZOMBIE).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SWIFTNESS,
+        assertFalse(MonsterWallet.EMPTY.credit(30).chooseRole().buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SWIFTNESS,
                 MonsterCoins.price(RULES, ShopOffer.SWIFTNESS, 0)).revivalSupplied(), "Sortie goods are no revival supply");
 
         var rich = MonsterWallet.EMPTY.credit(10_000);
@@ -594,10 +631,11 @@ class MonsterCoinsTest {
     }
 
     @Test void deployingNeverCarriesRevivalSupplies() {
-        var wallet = MonsterWallet.EMPTY.credit(100).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.BREAD, 20).chooseRole(RULES, MonsterRole.ZOMBIE);
-        assertEquals(0, wallet.ordered(ShopOffer.BREAD), "A role choice never keeps goods no sortie can carry");
-        assertEquals(100, wallet.coins());
-        var kept = MonsterWallet.EMPTY.credit(100).chooseRole(RULES, MonsterRole.ZOMBIE).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.BREAD, 20)
+        var wallet = MonsterWallet.EMPTY.credit(100).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.BREAD, 20).chooseRole();
+        assertEquals(1, wallet.ordered(ShopOffer.BREAD), "A role choice refunds nothing, revival supplies included");
+        assertEquals(80, wallet.coins());
+        assertEquals(0, wallet.deploy(RULES, MonsterRole.ZOMBIE).carried(ShopOffer.BREAD));
+        var kept = MonsterWallet.EMPTY.credit(100).chooseRole().buy(RULES, MonsterRole.ZOMBIE, ShopOffer.BREAD, 20)
                 .deploy(RULES, MonsterRole.ZOMBIE);
         assertEquals(0, kept.carried(ShopOffer.BREAD));
         assertEquals(1, kept.ordered(ShopOffer.BREAD));
