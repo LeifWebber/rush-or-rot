@@ -12,6 +12,7 @@ import dev.rushorrot.gametest.TestClient;
 import dev.rushorrot.gametest.TestTeardown;
 import dev.rushorrot.monster.MonsterCreeper;
 import dev.rushorrot.monster.MonsterRoles;
+import dev.rushorrot.gametest.TestParticipants;
 import java.util.*;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.Event;
@@ -357,8 +358,8 @@ public final class DeathNarrationGameTest {
                 var origin = CombatRuntime.originOf(slime);
                 test.assertTrue(dev.rushorrot.monster.MonsterLegacy.standing(f.level.getServer(), origin).isPresent(), "Still the owner's");
                 var p = f.participants.get(f.owner.getUUID());
-                f.participants.put(p.id(), new Participant(p.id(), p.name(), p.role(), true, false, 0, 0, 1, false, p.monsterRole(),
-                        0, p.monsterDeploymentSequence() + 1));
+                f.participants.put(p.id(), TestParticipants.inRole(p.role(), r -> new Participant(p.id(), p.name(), r, true, false, 0, 0, 1, false,
+                        p.monsterRole(), 0, p.monsterDeploymentSequence() + 1)));
                 test.assertTrue(dev.rushorrot.monster.MonsterLegacy.standing(f.level.getServer(), origin).isEmpty(),
                         "A slime left by an earlier sortie lapses once its owner deploys again");
                 test.assertTrue(dev.rushorrot.monster.MonsterLegacy.standingOwner(slime) == null, "It is a plain slime again");
@@ -429,9 +430,8 @@ public final class DeathNarrationGameTest {
                 player.setGameMode(GameType.SURVIVAL); client.acknowledge();
                 if (index > 0) { player.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100); player.setHealth(100); }
                 players.add(player);
-                participants.put(player.getUUID(), new Participant(player.getUUID(), profile.name(),
-                        index == 0 ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
-                        true, false, 0, 0, 1, false, role, 0, 1));
+                participants.put(player.getUUID(), TestParticipants.inRole(index == 0 ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
+                        r -> new Participant(player.getUUID(), profile.name(), r, true, false, 0, 0, 1, false, role, 0, 1)));
             }
             owner = players.getFirst();
         }

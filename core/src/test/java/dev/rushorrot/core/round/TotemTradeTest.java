@@ -263,8 +263,8 @@ class TotemTradeTest {
 
     @Test void aBuyerOutOnASortieCountsToo() {
         var deployed = camp(buyer, 0, spent(5, 300));
-        deployed = new Participant(buyer, "Monster", ParticipantRole.MONSTER_DEPLOYED, true, false,
-                70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3).withWallet(deployed.wallet());
+        deployed = TestHunts.deployed(new Participant(buyer, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
+                70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3).withWallet(deployed.wallet()));
         assertTrue(TotemTrade.rescueInStock(RULES, 1, List.of(deployed)), "It can come back to the witch and buy");
     }
 

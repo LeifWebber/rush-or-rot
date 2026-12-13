@@ -167,7 +167,7 @@ public final class MonsterCombatWhitelistGameTest {
             test.assertTrue(child.getTarget() == null && MonsterCombatRuntime.reject(child, cow), "Summons still reject native mobs");
             test.assertFalse(MonsterCombatRuntime.reject(model, child), "Player monsters can damage their own companions");
             test.assertTrue(MonsterCombatRuntime.reject(model, f.owner), "Owner remains excluded");
-            f.participants.put(f.human.getUUID(), f.participants.get(f.human.getUUID()).withRole(ParticipantRole.MONSTER_DEPLOYED));
+            f.participants.put(f.human.getUUID(), TestParticipants.deployed(f.participants.get(f.human.getUUID())));
             test.assertFalse(MonsterCombatRuntime.reject(model, f.human), "Other deployed monster players are legal targets");
             f.round = UUID.randomUUID();
             test.assertTrue(MonsterCombatRuntime.reject(model, cow), "Opening mob combat cannot admit an old-round attack");
@@ -200,7 +200,7 @@ public final class MonsterCombatWhitelistGameTest {
                     "Second arrow captures a real human launch before its owner changes identity");
             humanArrow.setPosRaw(replacementOwner.getX(), replacementOwner.getY(), replacementOwner.getZ());
             humanArrow.setDeltaMovement(1, 0, 0); humanArrow.setBaseDamage(4);
-            f.participants.put(replacementOwner.getUUID(), f.participants.get(replacementOwner.getUUID()).withRole(ParticipantRole.MONSTER_DEPLOYED));
+            f.participants.put(replacementOwner.getUUID(), TestParticipants.deployed(f.participants.get(replacementOwner.getUUID())));
             try {
                 MonsterRoles.select(replacementOwner, "zombie");
                 test.assertTrue(MonsterRoles.isMonster(replacementOwner), "The old human arrow owner has an actual native monster body");
@@ -283,8 +283,8 @@ public final class MonsterCombatWhitelistGameTest {
             var player = TestClient.mockPlayer(test); players.add(player);
             player.setGameMode(GameType.SURVIVAL); player.getAbilities().invulnerable = false; player.setHealth(20);
             player.setPosRaw(center.x + x, center.y, center.z);
-            participants.put(player.getUUID(), new Participant(player.getUUID(), player.getScoreboardName(), role,
-                    true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1));
+            participants.put(player.getUUID(), TestParticipants.inRole(role, r -> new Participant(player.getUUID(), player.getScoreboardName(), r,
+                    true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1)));
             return player;
         }
         RoundSnapshot snapshot() {

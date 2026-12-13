@@ -10,7 +10,8 @@ import java.util.UUID;
  * human, and once it no longer is, the ones it had at that moment ({@code quarryFell}). Beyond that nothing about them is
  * kept here; the one exception is a skeleton's reserve arrows, a stock that builds up over the sortie.
  *
- * @param quarry  the human it was sent onto from the camp, while it is out; never kept in the camp
+ * @param quarry  the human it was sent onto from the camp, while it is out: every deployed monster has one
+ *                ({@link Participant}); never kept in the camp
  * @param landing committed from the camp, but the platform has not yet confirmed that the body reached its drop
  *                point. Ending a sortie that never landed cancels it: nothing it froze was used, so everything goes
  *                back to the camp with no wait. Only an outing with a quarry can be landing
