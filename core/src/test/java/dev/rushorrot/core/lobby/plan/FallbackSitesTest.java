@@ -118,6 +118,7 @@ class FallbackSitesTest {
         for (var taken : FallbackSites.occupied(plan))
             assertTrue(distance(taken, cell) >= 2, "clear of " + taken + ": " + cell);
         assertEquals(List.of(), far(plan, lockers));
+        assertEquals(FallbackSites.Beside.VAULTS, lockers.getFirst().beside(), "beside the vaults");
     }
 
     @Test void theLockerFacesTheVaultItServes() {
@@ -151,6 +152,7 @@ class FallbackSitesTest {
         var first = lockers.getFirst().cell();
         assertTrue(distance(first, TRIAL) <= FallbackSites.LOCKER_SEARCH, "the nearest room further off: " + first);
         assertTrue(distance(first, TRIAL) < 8, "not beside the central landing: " + first);
+        assertEquals(FallbackSites.Beside.VAULTS, lockers.getFirst().beside(), "still told as beside the vaults");
         assertFalse(far(plan, lockers).isEmpty(), "acceptance reports the locker as far");
     }
 
@@ -162,6 +164,7 @@ class FallbackSitesTest {
         var cell = lockers.getFirst().cell();
         assertEquals(FallbackSites.find(plan, CENTER, List.of(), ground).orElseThrow(), cell, "beside the central landing");
         assertEquals(FallbackSites.facing(cell, CENTER), lockers.getFirst().yaw(), 1e-4, "facing the landing");
+        assertEquals(FallbackSites.Beside.CENTRAL, lockers.getFirst().beside(), "told as beside the central landing");
         assertEquals(2, far(plan, lockers).size(), "both vaults are reported far");
     }
 
@@ -203,6 +206,7 @@ class FallbackSitesTest {
         assertTrue(d >= FallbackSites.TRADER_MIN && d <= FallbackSites.TRADER_MAX, "2 to 5 blocks from the landing: " + cell);
         assertEquals(new Cell(19, 65, -13), cell, "The nearest acceptable cell, ties by z");
         assertEquals(FallbackSites.facing(cell, ALTAR_LANDING), trader.yaw(), 1e-4, "facing the landing");
+        assertEquals(FallbackSites.Beside.ALTAR, trader.beside(), "beside the altar");
         for (var zone : List.of(LobbyFunction.ALTAR_PAD, LobbyFunction.COURTYARD, LobbyFunction.ASSEMBLY))
             assertFalse(plan.inZone(zone, cell.x() + .5, cell.y(), cell.z() + .5, false), "not in the " + zone.id() + ": " + cell);
         for (var taken : FallbackSites.occupied(plan)) assertTrue(distance(taken, cell) >= 2, "clear of " + taken + ": " + cell);
@@ -226,6 +230,7 @@ class FallbackSitesTest {
         var trader = FallbackSites.trader(plan, CENTER, List.of(), ground).orElseThrow();
         assertTrue(landings.stream().skip(1).anyMatch(l -> distance(trader.cell(), l) <= FallbackSites.TRADER_MAX),
                 "beside another altar landing rather than the central one: " + trader + " of " + landings);
+        assertEquals(FallbackSites.Beside.ALTAR, trader.beside());
     }
 
     @Test void noRoomBesideAnyAltarLandingFallsBackToTheCentralLanding() {
@@ -235,6 +240,7 @@ class FallbackSitesTest {
         var trader = FallbackSites.trader(plan, CENTER, List.of(), ground).orElseThrow();
         assertEquals(FallbackSites.find(plan, CENTER, List.of(), ground).orElseThrow(), trader.cell(), "beside the central landing");
         assertEquals(FallbackSites.facing(trader.cell(), CENTER), trader.yaw(), 1e-4, "facing the central landing");
+        assertEquals(FallbackSites.Beside.CENTRAL, trader.beside(), "told as beside the central landing");
         var far = LobbyPlanValidator.validate(withTrader(plan, trader), 64);
         assertEquals(List.of(ProblemKind.FAR_FROM_TRADER), far.stream().map(Problem::kind).toList(), "acceptance reports it far: " + far);
     }

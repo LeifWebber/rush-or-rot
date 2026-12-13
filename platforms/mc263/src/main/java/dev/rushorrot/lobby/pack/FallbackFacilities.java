@@ -25,13 +25,24 @@ import net.minecraft.world.level.block.state.properties.RotationSegment;
  * sign, roles and the merchant only a model point, vaults a vault block, all beside the first central landing; the
  * trader a model point beside the first altar landing (design 流浪商人与绿宝石 6, {@link FallbackSites#trader}); the
  * locker gets an ender chest beside the vaults, one wherever they stand apart (design 寄存柜 6, {@link FallbackSites#lockers}).
+ * The trader and the locker go beside the central landing instead when there is no room where they belong, and
+ * {@link #notice} tells it.
  */
 public final class FallbackFacilities {
-    /** What was added, for the effective plan and the operators' notice. */
-    public record Placed(List<Trigger> triggers, List<Model> models, List<LobbyFunction> functions) {
+    /** What was added, for the effective plan, and where each function's stand-in went, for the operators' notice. */
+    public record Placed(List<Trigger> triggers, List<Model> models, List<Site> sites) {
         public static final Placed NONE = new Placed(List.of(), List.of(), List.of());
-        public Placed { triggers = List.copyOf(triggers); models = List.copyOf(models); functions = List.copyOf(functions); }
+        public Placed { triggers = List.copyOf(triggers); models = List.copyOf(models); sites = List.copyOf(sites); }
+
+        /** The functions that got a stand-in, in the order they were missing. */
+        public List<LobbyFunction> functions() { return sites.stream().map(Site::function).toList(); }
     }
+
+    /**
+     * Where {@code function}'s stand-in went. A locker spread over several vaults is told once: they all go beside the
+     * vaults, or a single one beside the central landing ({@link FallbackSites#lockers}).
+     */
+    public record Site(LobbyFunction function, FallbackSites.Beside beside) {}
 
     private FallbackFacilities() {}
 
@@ -47,8 +58,10 @@ public final class FallbackFacilities {
         var taken = new ArrayList<Cell>();
         var triggers = new ArrayList<Trigger>();
         var models = new ArrayList<Model>();
+        var beside = new EnumMap<LobbyFunction, FallbackSites.Beside>(LobbyFunction.class);
         for (var f : missing) {
             if (f.fallback() == Fallback.ENDER_CHEST || f.fallback() == Fallback.ALTAR_MODEL) continue;
+            beside.put(f, FallbackSites.Beside.CENTRAL);
             var cell = FallbackSites.find(plan, center, taken, c -> free(level, c))
                     .orElseThrow(() -> new IllegalStateException("中央落点旁找不到放【" + f.displayName() + "】临时设施的空地"));
             taken.add(cell);
@@ -80,12 +93,14 @@ public final class FallbackFacilities {
                     .orElseThrow(() -> new IllegalStateException("祭坛落点和中央落点旁都找不到放【" + f.displayName() + "】临时设施的空地"));
             var cell = site.cell();
             taken.add(cell);
+            beside.put(f, site.beside());
             models.add(new Model(f, new Point(cell.x() + .5, cell.y(), cell.z() + .5, site.yaw())));
         }
         for (var f : missing) {
             if (f.fallback() != Fallback.ENDER_CHEST) continue;
             var sites = FallbackSites.lockers(plan.withAdditions(triggers, models), center, taken, c -> free(level, c));
             if (sites.isEmpty()) throw new IllegalStateException("宝库和中央落点旁都找不到放【" + f.displayName() + "】临时设施的空地");
+            beside.put(f, sites.getFirst().beside());
             for (var site : sites) {
                 var cell = site.cell();
                 taken.add(cell);
@@ -94,29 +109,45 @@ public final class FallbackFacilities {
                 triggers.add(new Trigger(f, cell, "minecraft:ender_chest", new Point(cell.x() + .5, cell.y() + 1, cell.z() + .5, site.yaw())));
             }
         }
-        return new Placed(triggers, models, missing);
+        return new Placed(triggers, models, missing.stream().map(f -> new Site(f, beside.get(f))).toList());
     }
 
     /**
-     * What the operators are told was added, and where: the locker beside the vaults, the trader beside the altar, the
-     * rest beside the central landing.
+     * What the operators are told was added, and where each stand-in actually went. One that found no room where its
+     * function belongs (the locker beside the vaults, the trader beside the altar) and went beside the central landing
+     * instead says so, so the operators know where to look and that the pack would rather have its own.
      */
     public static String notice(Placed placed) {
         var names = String.join("、", placed.functions().stream().map(LobbyFunction::displayName).toList());
-        var places = placed.functions().stream().map(FallbackFacilities::beside).distinct().toList();
-        if (places.size() == 1) return "大厅包缺少：" + names + "，已在" + places.getFirst() + "放置临时设施";
-        var where = new ArrayList<>(placed.functions().stream().filter(f -> !beside(f).equals(BESIDE_CENTRAL))
-                .map(f -> f.displayName() + "在" + beside(f)).distinct().toList());
-        if (places.contains(BESIDE_CENTRAL)) where.add("其余在" + BESIDE_CENTRAL);
-        return "大厅包缺少：" + names + "，已放置临时设施：" + String.join("，", where);
+        var places = placed.sites().stream().map(Site::beside).distinct().toList();
+        String where;
+        if (places.size() == 1) where = "已在" + place(places.getFirst()) + "放置临时设施";
+        else {
+            var each = new ArrayList<>(placed.sites().stream().filter(s -> s.beside() != FallbackSites.Beside.CENTRAL)
+                    .map(s -> s.function().displayName() + "在" + place(s.beside())).toList());
+            if (places.contains(FallbackSites.Beside.CENTRAL)) each.add("其余在" + place(FallbackSites.Beside.CENTRAL));
+            where = "已放置临时设施：" + String.join("，", each);
+        }
+        var astray = placed.sites().stream().filter(s -> s.beside() != preferred(s.function()))
+                .map(s -> place(preferred(s.function())) + "没有空地，可在工坊草稿里补上" + s.function().displayName()).toList();
+        return "大厅包缺少：" + names + "，" + where + (astray.isEmpty() ? "" : "（" + String.join("；", astray) + "）");
     }
-    private static final String BESIDE_CENTRAL = "中央落点旁";
-    /** Where {@code f}'s stand-in goes, as the notice says it. */
-    private static String beside(LobbyFunction f) {
+
+    /** Where {@code f}'s stand-in goes when there is room. */
+    private static FallbackSites.Beside preferred(LobbyFunction f) {
         return switch (f.fallback()) {
-            case ENDER_CHEST -> "宝库旁";
-            case ALTAR_MODEL -> "复生祭坛旁";
-            default -> BESIDE_CENTRAL;
+            case ENDER_CHEST -> FallbackSites.Beside.VAULTS;
+            case ALTAR_MODEL -> FallbackSites.Beside.ALTAR;
+            default -> FallbackSites.Beside.CENTRAL;
+        };
+    }
+
+    /** {@code beside} as the notice says it. */
+    private static String place(FallbackSites.Beside beside) {
+        return switch (beside) {
+            case VAULTS -> "宝库旁";
+            case ALTAR -> "复生祭坛旁";
+            case CENTRAL -> "中央落点旁";
         };
     }
 
