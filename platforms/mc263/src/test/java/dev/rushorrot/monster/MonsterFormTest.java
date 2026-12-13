@@ -66,6 +66,13 @@ class MonsterFormTest {
         assertFalse(MonsterForm.base(zombie).archer());
         assertTrue(MonsterForm.base(skeleton).archer());
         assertFalse(MonsterForm.base(creeper).archer());
+        // The star-floor wording, word for word what the courtyard and the engine's refusals said before.
+        assertEquals("苦力怕只追三星以上", dev.rushorrot.notice.Replies.onlyHunts(creeper));
+        assertEquals("苦力怕只追三星以上的人类", dev.rushorrot.notice.Replies.lowStars(creeper));
+        assertEquals("场上还没有三星以上的人类，苦力怕暂时无人可追", dev.rushorrot.notice.Replies.noQuarry(creeper));
+        assertEquals("一星", dev.rushorrot.notice.Replies.stars(1));
+        assertThrows(IllegalArgumentException.class, () -> dev.rushorrot.notice.Replies.stars(0));
+        assertThrows(IllegalArgumentException.class, () -> dev.rushorrot.notice.Replies.stars(10));
     }
 
     @Test void theNewVariantsAreDeclared() {

@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /**
  * A held revival totem saves an active human in place ({@link TotemSave}). Shares the head of
  * {@code checkTotemDeathProtection} with {@code MonsterLivingMixin.noCreeperEquipmentProtection}, which only answers for
- * a deployed creeper body: such a body is never an active human, so whichever runs first, the other has nothing to do.
+ * a deployed body without hands (a creeper): such a body is never an active human, so whichever runs first, the other has nothing to do.
  */
 @Mixin(LivingEntity.class)
 public abstract class TotemSaveMixin {

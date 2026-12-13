@@ -23,7 +23,7 @@ public final class MonsterInventory {
         var slot = index >= 0 && index < menu.slots.size() ? menu.slots.get(index) : null;
         var clicked = slot == null ? ItemStack.EMPTY : slot.getItem();
         if (index >= 0 && index <= 4) return false;
-        if (MonsterRoles.currentForm(player) == MonsterForm.CREEPER) {
+        if (MonsterRoles.handless(player)) {
             if (index >= 5 && index <= 8) return false;
             var equippable = clicked.get(DataComponents.EQUIPPABLE);
             if (input == ContainerInput.QUICK_MOVE && equippable != null
@@ -44,7 +44,7 @@ public final class MonsterInventory {
         return true;
     }
     public static void repairArmor(ServerPlayer player) {
-        if (MonsterRoles.currentForm(player) != MonsterForm.CREEPER) return;
+        if (!MonsterRoles.handless(player)) return;
         for (var slot : new EquipmentSlot[] {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
             var item = player.getItemBySlot(slot);
             if (item.isEmpty()) continue;

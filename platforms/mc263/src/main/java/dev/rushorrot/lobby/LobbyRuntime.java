@@ -387,7 +387,7 @@ public final class LobbyRuntime {
                     + MonsterCoins.creeperUnlockPrice(round.rules()) + " 怪物币解锁");
         var quarry = round.participants().get(target);
         if (quarry != null && quarry.role() == ParticipantRole.HUMAN_ACTIVE && !role.hunts(Bounty.stars(round.rules(), quarry)))
-            return Optional.of(onlyHunts(role) + "的人类");
+            return Optional.of(Replies.lowStars(role));
         return Optional.empty();
     }
     /** {@link #sortieRefusal(RoundSnapshot, Participant, UUID)} for a camp monster watching {@code target}. */
@@ -1052,8 +1052,12 @@ public final class LobbyRuntime {
             case ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX -> LobbyContext.HISTORY;
             case VAULT, OMINOUS_VAULT, LOCKER -> LobbyContext.DISPLAY;
             // The courtyard facilities explain their own refusal when used, so their click always gets through.
-            case PAGE_PREV, PAGE_NEXT, ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT -> LobbyContext.RULES;
-            default -> throw new IllegalArgumentException("Not a clickable lobby function: " + function.id());
+            case PAGE_PREV, PAGE_NEXT, MERCHANT -> LobbyContext.RULES;
+            // Every role booth, whichever role it picks.
+            default -> {
+                if (function.monsterRole().isEmpty()) throw new IllegalArgumentException("Not a clickable lobby function: " + function.id());
+                yield LobbyContext.RULES;
+            }
         };
     }
     /**
@@ -1078,10 +1082,14 @@ public final class LobbyRuntime {
             case ARCHIVE_INDEX -> LobbyInteractions.get(player.level().getServer()).ifPresent(router -> router.archive().openIndex(player));
             case VAULT, OMINOUS_VAULT -> MonsterVaults.use(player, function == LobbyFunction.OMINOUS_VAULT
                     ? ShopOffer.OMINOUS_KEY : ShopOffer.TRIAL_KEY, java.util.Objects.requireNonNull(clicked, "vault position"));
-            case PAGE_PREV, PAGE_NEXT, ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT -> courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);
+            case PAGE_PREV, PAGE_NEXT, MERCHANT -> courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);
             // Never the player's real ender chest: the router consumed the click before vanilla saw it.
             case LOCKER -> MonsterLocker.use(player, java.util.Objects.requireNonNull(clicked, "locker position"));
-            default -> throw new IllegalArgumentException("Not a clickable lobby function: " + function.id());
+            // Every role booth, whichever role it picks.
+            default -> {
+                if (function.monsterRole().isEmpty()) throw new IllegalArgumentException("Not a clickable lobby function: " + function.id());
+                courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);
+            }
         }
     }
     /** Role models, the merchant and paging share the courtyard's opening hours. */
@@ -1154,10 +1162,7 @@ public final class LobbyRuntime {
             }
             boolean hasQuarry = r.participants().values().stream().anyMatch(q -> q.online() && q.role() == ParticipantRole.HUMAN_ACTIVE
                     && role.hunts(Bounty.stars(r.rules(), q)));
-            if (!hasQuarry) {
-                Notices.refuse(player, "场上还没有" + stars(role.minQuarryStars()) + "以上的人类，" + kindName(role) + "暂时无人可追");
-                return;
-            }
+            if (!hasQuarry) { Notices.refuse(player, Replies.noQuarry(role)); return; }
             // A block or tagged-entity booth shows no price of its own: a native dialog names it, and what a different
             // role would discard, and its button pays.
             if (entry == Entry.UNPRICED) {
@@ -1187,7 +1192,8 @@ public final class LobbyRuntime {
                     .map(round -> round.participants().get(p.id())).orElse(p);
             if (reply.success()) {
                 if (unlocking && after.wallet().sortieUnlocked(role))
-                    Notices.hint(player, kindName(role) + "已解锁 · 右键" + stars(role.minQuarryStars()) + "以上的人类出击");
+                    Notices.hint(player, kindName(role) + "已解锁 · 右键" + (role.minQuarryStars() > 0
+                            ? Replies.stars(role.minQuarryStars()) + "以上的人类出击" : "目标模型追猎"));
                 else sound(player, true);
             } else if (unlocking) Replies.refuse(player, reply, "现在不能选择角色", creeperPrice(price, after));
             else Replies.refuse(player, reply, "现在不能选择角色");
@@ -1367,7 +1373,7 @@ public final class LobbyRuntime {
                         if (inCamp(observer)) {
                             String guidance = !p.wallet().sortieUnlocked(role)
                                     ? kindName(role) + "未解锁 · 右键笼中的" + kindName(role) + "，花 " + MonsterCoins.creeperUnlockPrice(r.rules()) + " 怪物币解锁"
-                                    : available.isEmpty() ? (choosy ? onlyHunts(role) + " · 暂无可追的人类" : "暂无可追猎的人类")
+                                    : available.isEmpty() ? (choosy ? Replies.onlyHunts(role) + " · 暂无可追的人类" : "暂无可追猎的人类")
                                     : Notices.key(kindName(p.monsterRole())) + (p.monsterCooldownNanos() > 0
                                     ? " · 出击冷却 " + Notices.key(seconds(p.monsterCooldownNanos())) + " 秒"
                                     : freest.map(id -> " · 人类都在提防你 · " + Notices.key(seconds(lived.huntLockNanos(id))) + " 秒后可追猎 "
@@ -1380,7 +1386,7 @@ public final class LobbyRuntime {
                             hints.offer("hunt-target", dev.rushorrot.core.lobby.LobbyHints.Priority.TARGET,
                                     Notices.key(r.participants().get(selected.target()).name())
                                             + (!p.wallet().sortieUnlocked(role) ? " · 先回" + kindName(role) + "展位解锁"
-                                            : !huntable(role, standings, selected.target()) ? " · " + onlyHunts(role)
+                                            : !huntable(role, standings, selected.target()) ? " · " + Replies.onlyHunts(role)
                                             : projections.sheltered(observer, selected) ? " · " + LateShelter.NAME
                                             : p.monsterCooldownNanos() > 0 ? " · 冷却 " + Notices.key(seconds(p.monsterCooldownNanos())) + " 秒"
                                             : locked > 0 ? " · 提防你 " + Notices.key(seconds(locked)) + " 秒" : " · 右键追猎") + " · 左键观察", now + 300);
@@ -1493,7 +1499,7 @@ public final class LobbyRuntime {
                 // Two words, broken between them on a narrow plaque.
                 seen.put(id, new LobbyProjections.Look(look.plaque().withDetails(List.of(new BoothPlaque.Line(List.of(
                         Component.literal(kindName(role)).withStyle(net.minecraft.ChatFormatting.GRAY),
-                        Component.literal("只追" + stars(role.minQuarryStars()) + "以上").withStyle(net.minecraft.ChatFormatting.GRAY)), ""))),
+                        Component.literal("只追" + Replies.stars(role.minQuarryStars()) + "以上").withStyle(net.minecraft.ChatFormatting.GRAY)), ""))),
                         look.glowing(), look.gear()));
                 return;
             }
@@ -1517,12 +1523,6 @@ public final class LobbyRuntime {
     private static boolean huntable(MonsterRole role, Map<UUID, Bounty.Standing> standings, UUID target) {
         return role.hunts(standings.getOrDefault(target, Bounty.Standing.NONE).stars());
     }
-    /** e.g. 苦力怕只追三星以上: the fewest stars {@code role} hunts. */
-    private static String onlyHunts(MonsterRole role) {
-        return kindName(role) + "只追" + stars(role.minQuarryStars()) + "以上";
-    }
-    /** e.g. 三星. */
-    private static String stars(int stars) { return "零一二三四五六七八九".charAt(stars) + "星"; }
     /**
      * The roles {@code can} do what the current one cannot, as a hint names them (僵尸或骷髅); empty when none can.
      */

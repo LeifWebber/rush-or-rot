@@ -287,7 +287,11 @@ public record MonsterWallet(int coins, boolean roleChosen,
     }
 
     /** A sortie as {@code role} truly ended: a paid role's ticket goes with it, its grade too. */
-    public MonsterWallet spendSortie(MonsterRole role) { return role.paidSortie() ? useCreeperTicket() : this; }
+    public MonsterWallet spendSortie(MonsterRole role) {
+        if (!role.paidSortie()) return this;
+        ticket(role);
+        return useCreeperTicket();
+    }
 
     /**
      * The paid sortie ticket {@code role} holds: the seam where the generic unlock rule meets the one ticket kept.
