@@ -366,6 +366,18 @@ class RoundSnapshotCodecTest {
         byte[] corrupt = bytes.clone();
         corrupt[starsAt + 3] = 6;
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt));
+        // The arrows come before the moment: more than the highest cap is no stock any table made.
+        int arrowsAt = starsAt - 8 - 4;
+        assertEquals(2, java.nio.ByteBuffer.wrap(bytes, arrowsAt, 4).getInt());
+        for (int arrows : new int[] {HuntPressure.MAX_RESERVE_ARROWS + 1, Integer.MAX_VALUE}) {
+            byte[] tooMany = bytes.clone();
+            java.nio.ByteBuffer.wrap(tooMany, arrowsAt, 4).putInt(arrows);
+            assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(tooMany), String.valueOf(arrows));
+        }
+        byte[] most = bytes.clone();
+        java.nio.ByteBuffer.wrap(most, arrowsAt, 4).putInt(HuntPressure.MAX_RESERVE_ARROWS);
+        assertEquals(HuntPressure.MAX_RESERVE_ARROWS, RoundSnapshotCodec.decode(most).participants().get(VICTIM)
+                .arrowReserve().orElseThrow().stock().arrows(), "Seven above a lower cap are kept");
     }
 
     @Test void witchRecordsRoundTripAndRejectCorruption() {

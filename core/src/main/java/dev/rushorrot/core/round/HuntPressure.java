@@ -23,6 +23,8 @@ public final class HuntPressure {
     private static final long[] LOCK_MILLIS = {120_000, 90_000, 60_000, 45_000, 30_000};
     private static final int[] STARTER_ADULT_EGGS = {0, 1, 2, 3, 3};
     private static final int[] RESERVE_ARROWS = {3, 4, 5, 6, 7};
+    /** The most reserve arrows any stock holds: the highest cap ({@link #reserveArrows}); a stock above it never existed. */
+    public static final int MAX_RESERVE_ARROWS = java.util.Arrays.stream(RESERVE_ARROWS).max().orElseThrow();
     private static final long[] RESERVE_INTERVAL_MILLIS = {4_000, 4_000, 3_000, 3_000, 2_000};
 
     /**

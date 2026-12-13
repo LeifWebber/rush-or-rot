@@ -26,9 +26,12 @@ public final class MonsterParking {
      * Slot {@code -1} is the cursor; it rejoins the inventory on resume, where the sortie's own goods (spawn gear and
      * its own eggs) are issued afresh for the new quarry instead (docs/plan/悬赏分档与追猎强度.md §5.1).
      * {@code absorption} is what was left of the yellow hearts: a resumed absorption effect must not refill them.
+     * {@code paidAdultEggs}: of the parked adult eggs, how many were bought ones still unused at the return
+     * ({@link MonsterRoles#paidAdultEggs}); the rest were the sortie's own, issued afresh on resume. -1 for a body
+     * parked before this was recorded.
      */
     public record Body(MonsterRole role, boolean charged, float health, float absorption, int selected,
-                       Map<Integer, ItemStack> items, java.util.List<MobEffectInstance> effects) {}
+                       Map<Integer, ItemStack> items, java.util.List<MobEffectInstance> effects, int paidAdultEggs) {}
 
     private MonsterParking() {}
 
@@ -39,6 +42,7 @@ public final class MonsterParking {
         var registries = player.level().registryAccess();
         var items = new JsonArray();
         var inventory = player.getInventory();
+        int adultEggs = 0;
         for (int slot = -1; slot < inventory.getContainerSize(); slot++) {
             var stack = slot < 0 ? player.containerMenu.getCarried() : inventory.getItem(slot);
             // The reserve arrow shows a stock that lives with the sortie on the round; the next landing issues it afresh.
@@ -47,6 +51,8 @@ public final class MonsterParking {
             // for one (docs/plan/骑兵形态.md §6).
             if (MonsterItems.matches(player, stack, MonsterCompanions.HORSEMAN_EGG))
                 stack = MonsterCompanions.egg(player, false, form).copyWithCount(stack.getCount());
+            // Horseman eggs come of the body's own eggs only, so only plain adult eggs may be bought ones.
+            else if (MonsterItems.matches(player, stack, MonsterCompanions.ADULT_EGG)) adultEggs += stack.getCount();
             var entry = new JsonObject();
             entry.addProperty("slot", slot);
             entry.addProperty("item", MonsterGacha.encode(registries, stack));
@@ -71,6 +77,7 @@ public final class MonsterParking {
         body.addProperty("health", player.getHealth());
         body.addProperty("absorption", player.getAbsorptionAmount());
         body.addProperty("selected", inventory.getSelectedSlot());
+        body.addProperty("paidAdultEggs", MonsterRoles.paidAdultEggs(player, adultEggs));
         body.add("items", items);
         body.add("effects", effects);
         var text = body.toString();
@@ -98,7 +105,8 @@ public final class MonsterParking {
                 if (!stack.isEmpty()) items.put(entry.get("slot").getAsInt(), stack);
             }
             return Optional.of(new Body(role, body.get("charged").getAsBoolean(), body.get("health").getAsFloat(),
-                    body.has("absorption") ? body.get("absorption").getAsFloat() : 0, body.get("selected").getAsInt(), items, java.util.List.copyOf(effects)));
+                    body.has("absorption") ? body.get("absorption").getAsFloat() : 0, body.get("selected").getAsInt(), items, java.util.List.copyOf(effects),
+                    body.has("paidAdultEggs") ? body.get("paidAdultEggs").getAsInt() : -1));
         } catch (RuntimeException damaged) {
             return Optional.empty();
         }

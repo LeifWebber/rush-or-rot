@@ -5,6 +5,8 @@ import dev.rushorrot.core.config.Difficulty;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.Bounty;
 import dev.rushorrot.core.round.HumanThreat;
+import dev.rushorrot.core.round.HuntPressure;
+import dev.rushorrot.core.round.Sortie;
 import dev.rushorrot.core.round.Refusal;
 import dev.rushorrot.core.round.RoundEngine;
 import dev.rushorrot.core.round.RoundPhase;
@@ -1164,6 +1166,8 @@ public final class RoundSession implements AutoCloseable {
         engine = RoundEngine.restoreForRecovery(loaded.snapshot(), this::engineTime);
         endEntrants = loaded.endEntrants();
         events.clear(); queuedOnce.clear(); queuedConnections.clear(); queuedDamage.clear(); damageCoins.clear(); openRuns.clear();
+        // Their events went with the queue: none of them will commit.
+        arrowsInFlight.clear();
         deathBatches.clear(); capturedDeaths.clear(); endPortalProposals.clear();
         clearTotemSaves();
         terminalCandidate = null; firstDragonId = null; terminalFinisher = null; terminalQueued = false;
@@ -1626,32 +1630,86 @@ public final class RoundSession implements AutoCloseable {
     }
 
     /**
+     * A reserve-arrow event queued for the engine and not yet committed: a spend, or the move onto the quarry's new
+     * stars, by sortie {@code deploymentSequence} of life {@code lifeSequence} at {@code atEpochMillis}.
+     */
+    private record ArrowInFlight(UUID roundId, int lifeSequence, int deploymentSequence, boolean spend, long atEpochMillis) {}
+    /**
+     * Per player, its reserve-arrow events in the order they were queued, each dropped once committed (or refused into
+     * a checkpoint); {@link #installRecovery} drops them with the queue they were in.
+     */
+    private final Map<UUID, ArrayDeque<ArrowInFlight>> arrowsInFlight = new java.util.HashMap<>();
+
+    /**
+     * {@code playerId}'s reserve arrows (备箭) as the engine will find them: the committed stock, then each event still
+     * queued for it applied as the engine applies it, at its own moment, against the quarry's stars in the committed
+     * round ({@link Sortie.Reserve#spend(int, long)}, {@link Sortie.Reserve#restar}). Empty for a body that stocks none.
+     * Read it with {@link Sortie.Reserve#at(int, long)} and those same stars.
+     */
+    public Optional<Sortie.Reserve> arrowReserve(UUID playerId) {
+        if (engine == null) return Optional.empty();
+        var round = engine.committed();
+        var player = round.participants().get(playerId);
+        if (player == null || player.role() != ParticipantRole.MONSTER_DEPLOYED || player.arrowReserve().isEmpty()) return Optional.empty();
+        int stars = HuntPressure.quarryStars(round, playerId);
+        var view = player.arrowReserve().get();
+        var queued = arrowsInFlight.get(playerId);
+        if (queued != null) for (var event : queued) {
+            if (!event.roundId().equals(round.roundId()) || event.lifeSequence() != player.lifeSequence()
+                    || event.deploymentSequence() != player.monsterDeploymentSequence()) continue;
+            view = event.spend() ? view.spend(stars, event.atEpochMillis()).orElse(view) : view.restar(stars, event.atEpochMillis());
+        }
+        return Optional.of(view);
+    }
+
+    /**
      * A skeleton out on sortie {@code deploymentSequence} loosed one reserve arrow (备箭) at {@code nowEpochMillis}. The
      * arrow is already in flight: a click must loose at once, so the spend is queued like a landing instead of requested
      * like an action (which a write still in flight would refuse), and the engine checks it against the stock when it
      * applies. One the engine refuses (a stock the platform misread, a body that left in between) commits a checkpoint
-     * instead. {@code settled} hears once whichever it was is committed, so the caller knows the committed stock counts
-     * it. Returns whether the spend was taken; false only when the queue refused it, and then {@code settled} never runs.
+     * instead. Until committed it counts in {@link #arrowReserve}. Returns whether the spend was taken; false when the
+     * queue refused it.
      */
-    public boolean arrowSpent(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, long nowEpochMillis,
-            Runnable settled) {
+    public boolean arrowSpent(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, long nowEpochMillis) {
         if (engine == null || stopping || state != State.OPEN || competitionLocked()
                 || !engine.committed().roundId().equals(roundId)) return false;
-        return enqueueAt(clock.nanoTime(), e -> arrowEvent(e, roundId, playerId, lifeSequence, deploymentSequence,
-                () -> e.proposeArrowSpent(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence, nowEpochMillis)),
-                ignored -> settled.run());
+        return queueArrowEvent(new ArrowInFlight(roundId, lifeSequence, deploymentSequence, true, nowEpochMillis), playerId,
+                e -> e.proposeArrowSpent(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence, nowEpochMillis));
     }
 
     /**
-     * The skeleton's quarry changed stars: its reserve arrows move onto the new table from now on. Queued once per
-     * player until it applies, so a caller may ask every tick until the committed round shows the move.
+     * The skeleton's quarry changed stars, seen at {@code nowEpochMillis}: its reserve arrows move onto the new table
+     * from that moment ({@link RoundEngine#proposeArrowRestar}). Queued only while {@link #arrowReserve}, the queued
+     * events counted, is on other stars than the quarry's, so a caller may ask every tick.
      */
-    public void arrowRestar(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence) {
+    public void arrowRestar(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, long nowEpochMillis) {
         if (engine == null || stopping || state != State.OPEN || competitionLocked()
                 || !engine.committed().roundId().equals(roundId)) return;
-        enqueueOnce("arrow-restar:" + playerId, e -> arrowEvent(e, roundId, playerId, lifeSequence, deploymentSequence,
-                () -> e.proposeArrowRestar(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence,
-                        System.currentTimeMillis())));
+        var round = engine.committed();
+        var player = round.participants().get(playerId);
+        var reserve = arrowReserve(playerId).orElse(null);
+        if (reserve == null || player.lifeSequence() != lifeSequence || player.monsterDeploymentSequence() != deploymentSequence
+                || reserve.stars() == HuntPressure.tier(HuntPressure.quarryStars(round, playerId))) return;
+        queueArrowEvent(new ArrowInFlight(roundId, lifeSequence, deploymentSequence, false, nowEpochMillis), playerId,
+                e -> e.proposeArrowRestar(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence, nowEpochMillis));
+    }
+
+    /** Queues a reserve-arrow event and counts it in flight until it is committed. */
+    private boolean queueArrowEvent(ArrowInFlight event, UUID playerId, Function<RoundEngine, RoundTransition> propose) {
+        // Counted before it is queued: the queue may apply it, and its write may complete, within this call.
+        var queued = arrowsInFlight.computeIfAbsent(playerId, ignored -> new ArrayDeque<>());
+        queued.addLast(event);
+        boolean taken = enqueueAt(clock.nanoTime(), e -> arrowEvent(e, event.roundId(), playerId, event.lifeSequence(),
+                event.deploymentSequence(), () -> propose.apply(e)), ignored -> dropArrowInFlight(playerId, event));
+        if (!taken) dropArrowInFlight(playerId, event);
+        return taken;
+    }
+
+    private void dropArrowInFlight(UUID playerId, ArrowInFlight event) {
+        var queued = arrowsInFlight.get(playerId);
+        if (queued == null) return;
+        queued.removeFirstOccurrence(event);
+        if (queued.isEmpty()) arrowsInFlight.remove(playerId);
     }
 
     /** A queued reserve-arrow event never fails the session: one that no longer applies commits a checkpoint. */

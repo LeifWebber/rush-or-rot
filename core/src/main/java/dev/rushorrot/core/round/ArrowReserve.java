@@ -7,7 +7,8 @@ package dev.rushorrot.core.round;
  *
  * <p>Below the cap, one arrow comes every interval, counted from {@code atEpochMillis}, until the cap; at or above it
  * nothing comes, and arrows above the cap (left from a higher cap) stay until spent. Pure arithmetic over wall-clock
- * epoch milliseconds; a clock that went back counts as no time passed.
+ * epoch milliseconds; a clock that went back counts as no time passed: a moment before {@code atEpochMillis} is read,
+ * settled, spent and rebased as {@code atEpochMillis} itself, so it never moves the arrow under way earlier.
  *
  * @param arrows        the stock at {@code atEpochMillis}
  * @param atEpochMillis the moment of {@code arrows}; below the cap, also where the arrow under way started coming
@@ -39,7 +40,7 @@ public record ArrowReserve(int arrows, long atEpochMillis) {
     public Reading at(long now, int cap, long intervalMillis) {
         var settled = settle(now, cap, intervalMillis);
         if (settled.arrows >= cap) return new Reading(settled.arrows, 0, 0);
-        long into = Math.max(0, now - settled.atEpochMillis);
+        long into = Math.max(now, atEpochMillis) - settled.atEpochMillis;
         return new Reading(settled.arrows, (double) into / intervalMillis, intervalMillis - into);
     }
 
@@ -50,11 +51,12 @@ public record ArrowReserve(int arrows, long atEpochMillis) {
     public ArrowReserve settle(long now, int cap, long intervalMillis) {
         requireTable(cap, intervalMillis);
         if (now < 0) throw new IllegalArgumentException("Invalid epoch millis");
-        if (arrows >= cap) return now == atEpochMillis ? this : new ArrowReserve(arrows, now);
-        long elapsed = Math.max(0, now - atEpochMillis);
+        long at = Math.max(now, atEpochMillis);
+        if (arrows >= cap) return at == atEpochMillis ? this : new ArrowReserve(arrows, at);
+        long elapsed = at - atEpochMillis;
         long came = elapsed / intervalMillis;
-        if (came >= cap - arrows) return new ArrowReserve(cap, now);
-        return new ArrowReserve(arrows + (int) came, now - elapsed % intervalMillis);
+        if (came >= cap - arrows) return new ArrowReserve(cap, at);
+        return new ArrowReserve(arrows + (int) came, at - elapsed % intervalMillis);
     }
 
     /**
@@ -66,7 +68,8 @@ public record ArrowReserve(int arrows, long atEpochMillis) {
     public ArrowReserve spend(long now, int cap, long intervalMillis) {
         var settled = settle(now, cap, intervalMillis);
         if (settled.arrows == 0) throw new IllegalStateException("No reserve arrow to spend");
-        return new ArrowReserve(settled.arrows - 1, settled.arrows >= cap ? now : settled.atEpochMillis);
+        // Settled at or above the cap, the moment is the spend's own (or later, on a clock that went back).
+        return new ArrowReserve(settled.arrows - 1, settled.atEpochMillis);
     }
 
     /**
@@ -79,10 +82,11 @@ public record ArrowReserve(int arrows, long atEpochMillis) {
     public ArrowReserve rebase(long now, int oldCap, long oldIntervalMillis, int newCap, long newIntervalMillis) {
         requireTable(newCap, newIntervalMillis);
         var settled = settle(now, oldCap, oldIntervalMillis);
-        if (settled.arrows >= newCap || settled.arrows >= oldCap) return new ArrowReserve(settled.arrows, now);
-        double share = (double) (now - settled.atEpochMillis) / oldIntervalMillis;
+        long at = Math.max(now, atEpochMillis);
+        if (settled.arrows >= newCap || settled.arrows >= oldCap) return new ArrowReserve(settled.arrows, at);
+        double share = (double) (at - settled.atEpochMillis) / oldIntervalMillis;
         long into = Math.min(newIntervalMillis - 1, Math.round(share * newIntervalMillis));
-        return new ArrowReserve(settled.arrows, Math.max(0, now - into));
+        return new ArrowReserve(settled.arrows, Math.max(0, at - into));
     }
 
     private static void requireTable(int cap, long intervalMillis) {

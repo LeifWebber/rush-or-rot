@@ -73,6 +73,19 @@ class ArrowReserveTest {
         assertEquals(new ArrowReserve.Reading(2, 0, 3_000), stock.at(9_000, CAP, EVERY));
     }
 
+    @Test void spendingOnAClockThatWentBackNeverBringsTheNextArrowEarlier() {
+        // One to hand and the next due at 13 s; the clock reads 9 s at the spend.
+        var stock = new ArrowReserve(1, 10_000);
+        var spent = stock.spend(9_000, CAP, EVERY);
+        assertEquals(new ArrowReserve(0, 10_000), spent, "The arrow under way keeps its start");
+        assertEquals(0, spent.at(12_999, CAP, EVERY).arrows());
+        assertEquals(1, spent.at(13_000, CAP, EVERY).arrows(), "Due when it was due");
+        // A full stock spent on a clock behind its moment starts the next arrow at that moment, not before it.
+        assertEquals(new ArrowReserve(CAP - 1, 10_000), ArrowReserve.full(CAP, 10_000).spend(9_000, CAP, EVERY));
+        // Nor does a move of table on such a clock.
+        assertEquals(new ArrowReserve(1, 10_000), stock.rebase(9_000, CAP, EVERY, CAP, EVERY));
+    }
+
     @Test void aNewTableKeepsTheShareOfTheArrowUnderWay() {
         // Two arrows and half of the third under a 4 s interval, moved onto a 2 s one: one second left.
         var stock = new ArrowReserve(2, 10_000);
@@ -112,6 +125,23 @@ class ArrowReserveTest {
         assertThrows(IllegalArgumentException.class, () -> new ArrowReserve(0, 0).at(0, 0, EVERY));
         assertThrows(IllegalArgumentException.class, () -> new ArrowReserve(0, 0).at(0, CAP, 0));
         assertThrows(IllegalArgumentException.class, () -> new Sortie.Reserve(new ArrowReserve(0, 0), 6));
+        // No table fills a stock past the highest cap: more than seven arrows never existed.
+        new Sortie.Reserve(new ArrowReserve(HuntPressure.MAX_RESERVE_ARROWS, 0), 1);
+        assertThrows(IllegalArgumentException.class, () -> new Sortie.Reserve(new ArrowReserve(HuntPressure.MAX_RESERVE_ARROWS + 1, 0), 5));
+    }
+
+    @Test void readingAndSpendingAgainstTheQuarrysStarsMoveTheStockAtThatMoment() {
+        // Five stars, empty at 100 s: the next arrow due at 102 s. The quarry is at one star now.
+        var reserve = new Sortie.Reserve(new ArrowReserve(0, 100_000), 5);
+        assertEquals(1, reserve.at(102_000).arrows(), "On its own table the arrow came at 102 s");
+        assertEquals(1, reserve.at(1, 102_000).arrows(), "Moved at 102 s, what came under five stars is kept");
+        assertEquals(java.util.Optional.of(new Sortie.Reserve(new ArrowReserve(0, 102_000), 1)), reserve.spend(1, 102_000));
+        // Moved at 101.9 s first, the arrow 95% of the way comes 95% into four seconds: at 102.1 s.
+        var moved = reserve.restar(1, 101_900);
+        assertEquals(new Sortie.Reserve(new ArrowReserve(0, 98_100), 1), moved);
+        assertEquals(0, moved.at(1, 102_000).arrows());
+        assertTrue(moved.spend(1, 102_000).isEmpty(), "None to hand at 102 s");
+        assertEquals(1, moved.at(1, 102_100).arrows());
     }
 
     @Test void aSortiesReserveReadsTheTableOfItsStars() {

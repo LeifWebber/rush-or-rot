@@ -644,14 +644,19 @@ public final class RoundEngine {
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_DEPLOYED);
         requireOpenRescue(before);
-        var reserve = currentReserve(before, player, nowEpochMillis);
-        if (reserve.at(nowEpochMillis).arrows() == 0) throw new Refusal.Exception(Refusal.NO_ARROWS, "备箭已经用完。");
-        return monsterProposal(eventId, ARROW_SPENT, before, player.withSortie(player.sortie().withReserve(reserve.spend(nowEpochMillis))));
+        var spent = stockedReserve(player).spend(HuntPressure.quarryStars(before, player.id()), nowEpochMillis)
+                .orElseThrow(() -> new Refusal.Exception(Refusal.NO_ARROWS, "备箭已经用完。"));
+        return monsterProposal(eventId, ARROW_SPENT, before, player.withSortie(player.sortie().withReserve(spent)));
     }
 
     /**
      * The skeleton's quarry changed stars: its reserve arrows move onto the new stars' table at {@code nowEpochMillis},
      * keeping what has already come ({@link Sortie.Reserve#restar}). Refused when the stock already is on that table.
+     *
+     * <p>A spend moves the stock by itself ({@link Sortie.Reserve#spend(int, long)}), but only at the spend's own moment:
+     * this records the moment the platform saw the stars change, so the new table runs from then on rather than from
+     * the next spend (a stock full under the old cap would otherwise never start filling toward a higher one). The
+     * platform passes that moment and counts the move in its reading while it is queued, as it does a queued spend.
      */
     public RoundTransition proposeArrowRestar(UUID eventId, UUID roundId, UUID playerId,
             int expectedLifeSequence, int expectedDeploymentSequence, long nowEpochMillis) {
@@ -659,17 +664,17 @@ public final class RoundEngine {
         RoundSnapshot before = capture();
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_DEPLOYED);
-        var reserve = currentReserve(before, player, nowEpochMillis);
-        if (reserve.equals(player.arrowReserve().orElseThrow())) throw new IllegalStateException("备箭已按目标当前星级计算。");
+        var recorded = stockedReserve(player);
+        var reserve = recorded.restar(HuntPressure.quarryStars(before, player.id()), nowEpochMillis);
+        if (reserve.equals(recorded)) throw new IllegalStateException("备箭已按目标当前星级计算。");
         return monsterProposal(eventId, ARROW_RESTAR, before, player.withSortie(player.sortie().withReserve(reserve)));
     }
 
-    /** {@code player}'s reserve arrows on its quarry's current stars at {@code now}; refused when it stocks none. */
-    private static Sortie.Reserve currentReserve(RoundSnapshot round, Participant player, long now) {
+    /** {@code player}'s reserve arrows as recorded; refused when it stocks none. */
+    private static Sortie.Reserve stockedReserve(Participant player) {
         if (player.monsterRole() != MonsterRole.SKELETON || !player.wallet().bowArms().has(BowSkill.QUIVER))
             throw new IllegalStateException("这把弓没有备箭，把" + ShopOffer.ARMS_ASSAULT.title() + "升满才有。");
-        var reserve = player.arrowReserve().orElseThrow(() -> new IllegalStateException("出击还没有落地，没有备箭。"));
-        return reserve.restar(HuntPressure.quarryStars(round, player.id()), now);
+        return player.arrowReserve().orElseThrow(() -> new IllegalStateException("出击还没有落地，没有备箭。"));
     }
 
     public RoundTransition proposeMonsterReturn(UUID eventId, UUID roundId, UUID playerId,

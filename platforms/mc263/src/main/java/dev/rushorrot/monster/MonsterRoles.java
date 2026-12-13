@@ -232,6 +232,9 @@ public final class MonsterRoles {
         boolean turned = role.form != form;
         bind(player, role, true);
         var kit = MonsterRoundRuntime.sortieKit(player);
+        // Ahead of everything else the sortie carries, parked or new, so nothing takes the reserve arrow's slot.
+        reserveArrow(player, role);
+        role.paidAdultEggs = kit.carried(dev.rushorrot.core.round.ShopOffer.ADULT_EGG);
         if (parked != null) {
             resume(player, parked, kit, landing != null);
             if (landing != null) mountUp(player, role);
@@ -283,9 +286,16 @@ public final class MonsterRoles {
         var role = ROLES.get(player.getUUID());
         var inventory = player.getInventory();
         int stars = MonsterRoundRuntime.quarryStars(player);
-        int ownEggs = ownAdultEggs(body.items().values().stream()
-                .filter(stack -> MonsterItems.purpose(stack).equals(MonsterCompanions.ADULT_EGG)).mapToInt(ItemStack::getCount).sum(),
-                kit, false);
+        // Ahead of the parked items: one parked in the reserve arrow's slot goes elsewhere like any that finds its slot taken.
+        reserveArrow(player, role);
+        int parkedAdult = body.items().values().stream()
+                .filter(stack -> MonsterItems.purpose(stack).equals(MonsterCompanions.ADULT_EGG)).mapToInt(ItemStack::getCount).sum();
+        // The bought eggs the parked body still held, as the return settled them; a body parked before that was recorded
+        // falls back on the purchases.
+        int paidParked = body.paidAdultEggs() >= 0 ? Math.min(parkedAdult, body.paidAdultEggs())
+                : parkedAdult - ownAdultEggs(parkedAdult, kit, false);
+        int ownEggs = parkedAdult - paidParked;
+        role.paidAdultEggs = paidParked + kit.carried(dev.rushorrot.core.round.ShopOffer.ADULT_EGG);
         var leftovers = new ArrayList<ItemStack>();
         // The hotbar slot the parked spawn weapon (a skeleton's bow) held: the new one takes it again.
         int weaponSlot = -1;
@@ -317,7 +327,6 @@ public final class MonsterRoles {
             if (slot >= 0 && slot < inventory.getContainerSize() && inventory.getItem(slot).isEmpty()) inventory.setItem(slot, stack);
             else leftovers.add(stack);
         }
-        for (var stack : leftovers) inventory.add(stack);
         // Before the spawn gear is rolled, which only fills what is left bare. What the vault armour replaces is stowed
         // last, with the purchases, so it never takes the hand a form weapon is due.
         var spares = role.form == MonsterForm.CREEPER ? new ArrayList<ItemStack>() : new ArrayList<>(MonsterVaultGear.wear(player,
@@ -334,6 +343,9 @@ public final class MonsterRoles {
             for (var slot : EquipmentSlot.VALUES) if (!player.getItemBySlot(slot).isEmpty()) worn.add(slot);
             spawnSpares = issueSpawnEquipment(player, role, role.form, stars, worn);
         }
+        // Parked items whose slot is taken (the cursor's, or one parked where the reserve arrow now is) find a free slot
+        // once the spawn weapon has its own back, or are not issued without room.
+        for (var stack : leftovers) inventory.add(stack);
         if (role.form.zombie()) { refreshSoulcatcher(player); MonsterBox.refresh(player); }
         if (body.selected() >= 0 && body.selected() < 9) inventory.setSelectedSlot(body.selected());
         // The landing decides the form afresh: a parked drowned resuming ashore keeps no trident, nor a parked
@@ -392,6 +404,15 @@ public final class MonsterRoles {
     }
 
     /**
+     * Of {@code held} adult eggs the body holds, the bought ones ({@link Role#paidAdultEggs}): what a return parks as
+     * bought, so the resumed sortie keeps exactly those and leaves its own behind (docs/plan/悬赏分档与追猎强度.md §5.1).
+     */
+    static int paidAdultEggs(ServerPlayer player, int held) {
+        var role = ROLES.get(player.getUUID());
+        return role == null ? 0 : Math.min(Math.max(0, held), role.paidAdultEggs);
+    }
+
+    /**
      * Of {@code held} adult eggs, those the sortie brought of its own rather than bought from the witch: what a resumed
      * sortie leaves behind before it is issued its own afresh (§5.1) and what a zombie horseman turns into horseman eggs
      * (docs/plan/骑兵形态.md §6). Bought and
@@ -413,7 +434,7 @@ public final class MonsterRoles {
     private static void mountUp(ServerPlayer player, Role role) {
         if (role.form.mount() == null) return;
         MonsterMounts.summon(player, role.form);
-        if (role.form.squad() != null) enlistHorsemen(player, role.form, MonsterRoundRuntime.sortieKit(player));
+        if (role.form.squad() != null) enlistHorsemen(player, role.form, role.paidAdultEggs);
     }
 
     /**
@@ -422,10 +443,14 @@ public final class MonsterRoles {
      * the new stack keeps its eggs.
      */
     static void enlistHorsemen(ServerPlayer player, MonsterForm rider, dev.rushorrot.core.round.MonsterWallet kit) {
+        enlistHorsemen(player, rider, kit.bought(dev.rushorrot.core.round.ShopOffer.ADULT_EGG));
+    }
+    /** {@link #enlistHorsemen(ServerPlayer, MonsterForm, dev.rushorrot.core.round.MonsterWallet)} with {@code paid} bought eggs issued to the body. */
+    private static void enlistHorsemen(ServerPlayer player, MonsterForm rider, int paid) {
         var places = stash(player);
         int held = 0;
         for (var place : places) if (MonsterItems.matches(player, place.get(), MonsterCompanions.ADULT_EGG)) held += place.get().getCount();
-        int own = ownAdultEggs(held, kit, true);
+        int own = Math.max(0, held - Math.max(0, paid));
         if (own == 0) return;
         // The first stack the exchange empties takes the horseman eggs, else the first free slot.
         Stash emptied = null;
@@ -942,11 +967,19 @@ public final class MonsterRoles {
      * hotbar's last slot, showing the stock as it is now (docs/plan/骷髅专武.md §5.1); any other body carries none. It
      * cannot be dropped or handed over like every bound item, and it never leaves that slot: a copy found anywhere else
      * (moved, on the cursor, in the offhand) is taken back, and whatever took the slot goes where the copy was, so a
-     * swap is simply undone, or else to a free slot. A full inventory leaves the slot as it is until one frees. A
-     * settled body carries none.
+     * swap is simply undone, or else to a free slot. A full inventory leaves the slot as it is until one frees, and the
+     * bow shoots no reserve arrow without it ({@code MonsterBow.looseReserve}). A settled body carries none.
+     *
+     * <p>The slot is the reserve arrow's from the moment the body deploys: the deployment puts it there before anything
+     * else ({@link #select}, {@link #resume}), so the sortie's other items never take the slot and what cannot fit
+     * elsewhere goes as any item that finds no room. Until the landing is committed and the round stocks the arrows, it
+     * shows the full stock the landing brings.
      */
     private static void reserveArrow(ServerPlayer player, Role role) {
-        var reserve = role.form.skeleton() && !role.settled ? MonsterRoundRuntime.arrowReserve(player).orElse(null) : null;
+        var reserve = role.form.skeleton() && !role.settled && MonsterRoundRuntime.stocksArrows(player)
+                ? MonsterRoundRuntime.arrowReserve(player).orElseGet(() -> dev.rushorrot.core.round.Sortie.Reserve.full(
+                        MonsterRoundRuntime.quarryStars(player), System.currentTimeMillis()))
+                : null;
         var inventory = player.getInventory();
         Stash stray = null;
         for (var place : reserveStash(player)) {
@@ -1342,6 +1375,12 @@ public final class MonsterRoles {
         final RulesConfig rules;
         final MonsterBow.State bow = new MonsterBow.State();
         long lastBodyTick = Long.MIN_VALUE;
+        /**
+         * Bought adult eggs this deployment's body was issued: this deployment's purchases, and those a resumed body
+         * still held when it parked. Bought and own eggs share one stack and are alike; the bought ones are taken to be
+         * spent last, in the monster's favour, so the body holds min(held, this) of them ({@link #paidAdultEggs}).
+         */
+        int paidAdultEggs;
         int nextMeleeTick, nextAmbientTick, exposure, conversion = -1, disconnectedSlot;
         boolean settled;
         Role(ServerPlayer player) {

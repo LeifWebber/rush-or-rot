@@ -81,6 +81,8 @@ public final class MonsterBow {
          * mid-draw changes the next draw, never this arrow. Null while the bow is not drawn.
          */
         private BowProfile drawProfile;
+        /** Whether the bow drawn now is the sortie's own ({@link #sortieBow}), whose upgrades {@code drawProfile} carries. */
+        private boolean drawnSortieBow;
         private int arrowsFired;
         /** The overdraw thresholds this draw has chimed for, one bit per {@link MonsterBowDisplay.OverdrawCue}. */
         private int overdrawCues;
@@ -225,7 +227,7 @@ public final class MonsterBow {
             refuse(player); return false;
         }
         bow.chargeTick = player.level().getServer().getTickCount(); bow.chargedTo = bow.chargeTick; bow.sneakCharge = 0;
-        bow.drawProfile = profile(player, body, weapon);
+        bow.drawProfile = profile(player, body, weapon); bow.drawnSortieBow = sortieBow(player, weapon);
         bow.overdrawCues = 0; bow.bowHand = hand;
         player.startUsingItem(hand); return true;
     }
@@ -241,24 +243,33 @@ public final class MonsterBow {
                 List.of(SynchedEntityData.DataValue.create(flags, player.getEntityData().get(flags)))));
     }
     /**
-     * Looses the drawn bow. Released while sneaking short of a full draw, a bow with the reserve arrows looses one of
-     * them instead, at full power and with no rest after it (docs/plan/骷髅专武.md §5.1); a click is always short of it,
-     * so a click looses a reserve arrow, and so does a release too weak to loose anything else. A full draw is the
-     * ordinary arrow, the held breath and the overdraw as they are, and spends none. With none to hand, a short release
-     * is the ordinary weak arrow. Sneaking counts as it is at the release alone.
+     * Looses the drawn bow. Released while sneaking as a click ({@link BowProfile#CLICK_TICKS} ticks or fewer, however
+     * far it got) or short of a full draw, a bow with the reserve arrows looses one of them instead, at full power and
+     * with no rest after it (docs/plan/骷髅专武.md §5.1); so does a release too weak to loose anything else. A longer
+     * full draw is the ordinary arrow, the held breath and the overdraw as they are, and spends none. With none to hand
+     * the release is the ordinary one: a weak arrow short of the full draw, a full one past it. Sneaking counts as it is
+     * at the release alone.
+     *
+     * <p>Only the draw still in hand looses: once the server stopped using the bow (swapping hands does, as
+     * {@code ServerGamePacketListenerImpl.handlePlayerAction} stops the use on {@code SWAP_ITEM_WITH_OFFHAND}, and so
+     * does changing the selected hotbar slot), or another bow took the drawn one's place in the hand, the draw is void
+     * and nothing is loosed: the profile fixed at the draw belongs to the bow it was drawn with.
      */
     public static void release(ServerPlayer player) {
         var body = MonsterRoles.bowBody(player); if (body == null) return;
         var bow = body.bow();
         int started = bow.chargeTick; bow.chargeTick = -1;
-        var profile = bow.drawProfile;
+        var profile = bow.drawProfile; bow.drawProfile = null;
         endOverdraw(player, bow);
         var weapon = player.getItemInHand(bow.bowHand);
+        boolean drawn = player.isUsingItem() && player.getUsedItemHand() == bow.bowHand
+                && sortieBow(player, weapon) == bow.drawnSortieBow;
         player.stopUsingItem();
         if (!MonsterRoundRuntime.canAct(player) || !body.form().skeleton() || !weapon.is(Items.BOW) || started < 0
-                || profile == null) return;
-        double held = profile.charge(player.level().getServer().getTickCount() - started, bow.sneakCharge);
-        if (player.isShiftKeyDown() && !profile.fullyDrawn(held) && looseReserve(player, body, profile, weapon)) return;
+                || profile == null || !drawn) return;
+        int heldTicks = player.level().getServer().getTickCount() - started;
+        double held = profile.charge(heldTicks, bow.sneakCharge);
+        if (player.isShiftKeyDown() && profile.asksReserve(heldTicks, held) && looseReserve(player, body, profile, weapon)) return;
         // Too weak a release looses nothing and rests nothing, as a player's bow (BowItem.releaseUsing).
         if (!profile.looses(held)) return;
         shoot(player, body, profile.shot(held), weapon);
@@ -266,13 +277,16 @@ public final class MonsterBow {
     }
     /**
      * Looses one reserve arrow from {@code weapon} as {@code profile} shoots one ({@link BowProfile#quiverShot}), if it is
-     * the sortie's own bow with the skill, none left it this tick and the round spends one ({@link MonsterRoundRuntime#spendArrow}).
-     * It adds no rest after the shot. Only the sortie's own bow carries the skill: a picked-up bow's profile has none.
+     * the sortie's own bow with the skill, the reserve arrow is in its slot, none left it this tick and the round spends
+     * one ({@link MonsterRoundRuntime#spendArrow}). It adds no rest after the shot. Only the sortie's own bow carries the
+     * skill: a picked-up bow's profile has none.
      */
     private static boolean looseReserve(ServerPlayer player, Body body, BowProfile profile, ItemStack weapon) {
         var bow = body.bow();
         int now = player.level().getServer().getTickCount();
+        // The stock is shown by the reserve arrow in the hotbar's last slot; without it there is nothing to shoot.
         if (!profile.has(BowSkill.QUIVER) || !sortieBow(player, weapon) || now == bow.reserveShotTick
+                || !MonsterReserveArrow.is(player, player.getInventory().getItem(MonsterReserveArrow.SLOT))
                 || !MonsterRoundRuntime.spendArrow(player)) return false;
         bow.reserveShotTick = now; bow.reserveArrowsFired++;
         shoot(player, body, profile.quiverShot(), weapon);

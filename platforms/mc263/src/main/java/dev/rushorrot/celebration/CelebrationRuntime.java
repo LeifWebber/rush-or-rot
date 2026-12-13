@@ -426,30 +426,43 @@ public final class CelebrationRuntime {
     }
 
     /**
-     * A gathered skeleton's reserve arrows (docs/plan/骷髅专武.md §8): what the settled round left it, then whatever it
-     * spends in the celebration, which stays in memory. The settled round is frozen, so the table is its quarry's
-     * stars at the settlement. Empty for a body that stocks none.
+     * A gathered skeleton's reserve arrows (docs/plan/骷髅专武.md §8), kept in memory from the first reading on: what the
+     * settled round left it ({@link RoundSession#arrowReserve}, the events still queued for it counted), moved at that
+     * moment onto its quarry's stars in the settled round, which is frozen ({@link #takeOver}); then whatever it spends
+     * in the celebration. Empty for a body that stocks none.
      */
     public static java.util.Optional<dev.rushorrot.core.round.Sortie.Reserve> arrowReserve(ServerPlayer player) {
         var service = SERVICES.get(player.level().getServer());
-        return service == null ? java.util.Optional.empty() : service.reserve(player);
+        return service == null ? java.util.Optional.empty() : service.reserve(player, System.currentTimeMillis());
     }
 
     /** One reserve arrow spent at {@code now} in the celebration; false with none to hand. */
     public static boolean spendArrow(ServerPlayer player, long now) {
         var service = SERVICES.get(player.level().getServer());
-        var reserve = service == null ? null : service.reserve(player).orElse(null);
+        var reserve = service == null ? null : service.reserve(player, now).orElse(null);
         if (reserve == null || reserve.at(now).arrows() == 0) return false;
         service.arrowReserves.put(player.getUUID(), reserve.spend(now));
         return true;
     }
 
-    private java.util.Optional<dev.rushorrot.core.round.Sortie.Reserve> reserve(ServerPlayer player) {
+    private java.util.Optional<dev.rushorrot.core.round.Sortie.Reserve> reserve(ServerPlayer player, long now) {
         var local = arrowReserves.get(player.getUUID());
         if (local != null) return java.util.Optional.of(local);
+        var taken = takeOver(session, player.getUUID(), now);
+        taken.ifPresent(reserve -> arrowReserves.put(player.getUUID(), reserve));
+        return taken;
+    }
+
+    /**
+     * The stock the celebration takes over from {@code session} at {@code now}: the settled round's, its queued events
+     * counted, moved onto the quarry's stars in that round. Taken once and kept, so the move has one moment and the
+     * stock fills on the frozen table from then on.
+     */
+    public static java.util.Optional<dev.rushorrot.core.round.Sortie.Reserve> takeOver(RoundSession session, UUID playerId, long now) {
         var round = session.snapshot().orElse(null);
-        var participant = round == null ? null : round.participants().get(player.getUUID());
-        return participant == null ? java.util.Optional.empty() : participant.arrowReserve();
+        if (round == null) return java.util.Optional.empty();
+        int stars = dev.rushorrot.core.round.HuntPressure.quarryStars(round, playerId);
+        return session.arrowReserve(playerId).map(reserve -> reserve.restar(stars, now));
     }
 
     public static void prepareStop(MinecraftServer server) {

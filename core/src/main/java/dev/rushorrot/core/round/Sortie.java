@@ -43,6 +43,8 @@ public record Sortie(Optional<UUID> quarry, boolean landing, Optional<Reserve> r
         public Reserve {
             Objects.requireNonNull(stock);
             if (stars < 1 || stars > Bounty.MAX_STARS) throw new IllegalArgumentException("Invalid reserve stars");
+            // Arrows above a lower cap stay, but never above the highest one: no table ever filled a stock past it.
+            if (stock.arrows() > HuntPressure.MAX_RESERVE_ARROWS) throw new IllegalArgumentException("Invalid reserve arrows");
         }
 
         /** A full stock against a quarry of {@code stars}, at {@code now}. */
@@ -61,8 +63,25 @@ public record Sortie(Optional<UUID> quarry, boolean landing, Optional<Reserve> r
                     HuntPressure.reserveIntervalMillis(tier)), tier);
         }
 
-        /** One arrow spent at {@code now}; {@link IllegalStateException} with none to hand. */
+        /** One arrow spent at {@code now}, on the table it is on; {@link IllegalStateException} with none to hand. */
         public Reserve spend(long now) { return new Reserve(stock.spend(now, cap(), intervalMillis()), stars); }
+
+        /**
+         * The stock read at {@code now} against a quarry of {@code quarryStars}: settled on the table it is on up to
+         * {@code now}, then moved onto that quarry's table ({@link #restar}). The one reading the engine spends against
+         * and the platform shows, each with the stars of the round it holds.
+         */
+        public ArrowReserve.Reading at(int quarryStars, long now) { return restar(quarryStars, now).at(now); }
+
+        /**
+         * One arrow spent at {@code now} against a quarry of {@code quarryStars}: settled and moved onto that quarry's
+         * table ({@link #restar}), then spent; empty with none to hand, the stock then left as it was. The engine's spend
+         * ({@code RoundEngine.proposeArrowSpent}) and the platform's reading of the spends it has queued both come here.
+         */
+        public java.util.Optional<Reserve> spend(int quarryStars, long now) {
+            var moved = restar(quarryStars, now);
+            return moved.at(now).arrows() == 0 ? java.util.Optional.empty() : java.util.Optional.of(moved.spend(now));
+        }
 
         public int cap() { return HuntPressure.reserveArrows(stars); }
         public long intervalMillis() { return HuntPressure.reserveIntervalMillis(stars); }

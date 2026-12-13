@@ -134,7 +134,7 @@ public final class MonsterVaultGearGameTest {
         var body = MonsterParking.decode(p, MonsterParking.capture(p), MonsterRole.ZOMBIE).orElseThrow();
         bare(p);
         MonsterRoles.resume(p, new MonsterParking.Body(body.role(), body.charged(), body.health(), body.absorption(),
-                body.selected(), body.items(), body.effects()), new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(),
+                body.selected(), body.items(), body.effects(), body.paidAdultEggs()), new MonsterWallet(0, true, Map.of(), Map.of(), Map.of(),
                 List.of(), gear, 9, Map.of()), false);
     }
     private static void worn(GameTestHelper test, ServerPlayer p, EquipmentSlot slot, Item item) {

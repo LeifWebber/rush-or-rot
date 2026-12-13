@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -39,12 +38,12 @@ class ArrowReserveSessionTest {
             assertEquals(3, landed.cap());
             assertEquals(3, landed.at(System.currentTimeMillis()).arrows());
             now = System.currentTimeMillis();
-            var settled = new AtomicInteger();
             // Two spends back to back: the second waits behind the first's write instead of being refused.
-            assertTrue(session.arrowSpent(round, player, 3, 5, now, settled::incrementAndGet));
-            assertTrue(session.arrowSpent(round, player, 3, 5, now + 1, settled::incrementAndGet));
-            assertEquals(0, settled.get(), "Heard only once committed");
-            pump(() -> settled.get() == 2 && !session.mutationPending());
+            assertTrue(session.arrowSpent(round, player, 3, 5, now));
+            assertTrue(session.arrowSpent(round, player, 3, 5, now + 1));
+            assertEquals(1, queued(session).arrowReserve(player).orElseThrow().at(now + 1).arrows(),
+                    "Counted while queued, before either is committed");
+            settle(session);
             assertEquals(1, reserve(session).at(now + 1).arrows());
             try (var store = new SqliteRoundStore(path, "test")) {
                 var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants().get(player);
@@ -57,14 +56,13 @@ class ArrowReserveSessionTest {
         try (var session = open(seed())) {
             deploy(session, 4);
             long now = System.currentTimeMillis();
-            var settled = new AtomicInteger();
-            for (int arrow = 0; arrow < 4; arrow++) assertTrue(session.arrowSpent(round, player, 3, 5, now, settled::incrementAndGet));
-            pump(() -> settled.get() == 4 && !session.mutationPending());
+            for (int arrow = 0; arrow < 4; arrow++) assertTrue(session.arrowSpent(round, player, 3, 5, now));
+            settle(session);
             assertEquals(RoundSession.State.OPEN, session.state());
             assertEquals(0, reserve(session).at(now).arrows(), "Three spent; the fourth found none and changed nothing");
             // A stale sortie's spend changes nothing either.
-            assertTrue(session.arrowSpent(round, player, 3, 4, now + 5_000, settled::incrementAndGet));
-            pump(() -> settled.get() == 5 && !session.mutationPending());
+            assertTrue(session.arrowSpent(round, player, 3, 4, now + 5_000));
+            settle(session);
             assertEquals(new ArrowReserve(0, now), reserve(session).stock());
         }
     }
@@ -72,21 +70,103 @@ class ArrowReserveSessionTest {
     @Test void aChangeOfStarsIsRecordedOnce() throws Exception {
         try (var session = open(seed())) {
             deploy(session, 4);
-            var settled = new AtomicInteger();
-            assertTrue(session.arrowSpent(round, player, 3, 5, System.currentTimeMillis(), settled::incrementAndGet));
-            pump(() -> settled.get() == 1 && !session.mutationPending());
-            var answer = new AtomicReference<RoundSession.Reply>();
-            var target = session.snapshot().orElseThrow().participants().get(quarry);
-            session.adminBountyLock(round, quarry, target.lifeSequence(), 5, "test", "备箭", answer::set);
-            pump(() -> answer.get() != null && !session.mutationPending());
-            assertTrue(answer.get().success(), answer.get().message());
+            assertTrue(session.arrowSpent(round, player, 3, 5, System.currentTimeMillis()));
+            settle(session);
+            lock(session, 5);
             assertEquals(1, reserve(session).stars(), "The committed stock is still on the old stars");
-            session.arrowRestar(round, player, 3, 5);
-            session.arrowRestar(round, player, 3, 5);
-            pump(() -> !session.mutationPending() && reserve(session).stars() == 5);
+            long now = System.currentTimeMillis();
+            session.arrowRestar(round, player, 3, 5, now);
+            session.arrowRestar(round, player, 3, 5, now + 1);
+            assertEquals(1, inFlight(queued(session)).get(player).size(), "Asked twice, queued once");
+            settle(session);
+            assertEquals(5, reserve(session).stars());
             assertEquals(7, reserve(session).cap());
             assertEquals(2, reserve(session).stock().arrows(), "What was to hand moves along");
             assertEquals(RoundSession.State.OPEN, session.state());
+        }
+    }
+
+    /**
+     * The quarry drops from five stars to one with the stock empty and the next arrow 100 ms away. The move onto the
+     * one-star table is queued at 1.9 s but not committed when the skeleton reads its stock at 2 s: the reading counts
+     * the queued move at its own moment, so it finds no arrow, exactly as the engine will once it applies the move and
+     * then the spend. Settling the committed stock at the read instead (the old reading) would find one, which the
+     * engine then refuses after it was loosed.
+     */
+    @Test void theReadingCountsAQueuedMoveOfStarsAsTheEngineWillApplyIt() throws Exception {
+        try (var session = open(seed())) {
+            lock(session, 5);
+            deploy(session, 4);
+            long landed = reserve(session).stock().atEpochMillis();
+            assertEquals(5, reserve(session).stars());
+            for (int arrow = 0; arrow < 7; arrow++) assertTrue(session.arrowSpent(round, player, 3, 5, landed));
+            settle(session);
+            assertEquals(new Sortie.Reserve(new ArrowReserve(0, landed), 5), reserve(session), "Empty; the next arrow at 2 s");
+            lock(session, 1);
+            var committed = reserve(session);
+            session.arrowRestar(round, player, 3, 5, landed + 1_900);
+            assertTrue(session.mutationPending(), "The move is being written, not committed");
+            assertEquals(committed, reserve(session), "The committed stock is still on five stars");
+            assertEquals(1, committed.at(1, landed + 2_000).arrows(), "Settled at the read, the old reading finds one");
+            var read = session.arrowReserve(player).orElseThrow();
+            assertEquals(0, read.at(1, landed + 2_000).arrows(), "Counting the queued move, there is none to hand");
+            assertEquals(new Sortie.Reserve(new ArrowReserve(0, landed - 1_900), 1), read,
+                    "95% of a two-second arrow is 95% of a four-second one: due at 2.1 s");
+            settle(session);
+            assertEquals(read, reserve(session), "The engine lands where the reading was");
+            assertTrue(read.spend(1, landed + 2_000).isEmpty(), "and would refuse a spend at 2 s");
+        }
+    }
+
+    /**
+     * Online recovery drops the event queue: reserve-arrow events still in it never commit, so the reading forgets them
+     * too. The round rolls back to before the sortie, which then comes round again with the same life and sortie.
+     */
+    @Test void recoveryDropsTheQueuedReserveArrowEventsWithTheQueue() throws Exception {
+        Path path = seed();
+        Path savePoint = path.resolveSibling("save-point.sqlite");
+        try (var store = new SqliteRoundStore(path, "test")) { store.exportCheckpoint(savePoint); }
+        var saved = SqliteRoundStore.inspectLatest(savePoint).orElseThrow();
+        try (var session = open(path)) {
+            deploy(session, 4);
+            long now = System.currentTimeMillis();
+            assertTrue(session.arrowSpent(round, player, 3, 5, now));
+            assertTrue(session.arrowSpent(round, player, 3, 5, now));
+            assertTrue(session.mutationPending(), "The first spend is being written, the second waits behind it");
+            session.adapterFailure("测试故障", new IllegalStateException("test"));
+            pump(() -> !session.mutationPending());
+            assertEquals(RoundSession.State.FAILED, session.state());
+
+            session.suspendForOnlineRecovery();
+            for (var suffix : java.util.List.of("", "-wal", "-shm")) java.nio.file.Files.deleteIfExists(Path.of(path + suffix));
+            java.nio.file.Files.copy(savePoint, path);
+            session.reloadOnlineCheckpoint(saved, "console:test", 1234);
+            assertTrue(inFlight(session).isEmpty(), "The queued events' records go with the queue");
+            session.adaptersReady(round);
+            pump(() -> !session.mutationPending());
+            session.onOnline(player, "Monster", true);
+            pump(() -> !session.mutationPending());
+            session.onOnline(quarry, "Quarry", true);
+            pump(() -> !session.mutationPending());
+            deploy(session, 4);
+            assertEquals(reserve(session), session.arrowReserve(player).orElseThrow(), "The same sortie again reads its stock as committed");
+            assertEquals(3, reserve(session).at(System.currentTimeMillis()).arrows(), "Full");
+        }
+    }
+
+    /**
+     * The winner's celebration takes the stock over on the stars of the settled round: a move of stars the round never
+     * recorded is made at the takeover, so the celebration fills toward the new cap at the new interval.
+     */
+    @Test void theCelebrationTakesTheStockOverOnTheRoundsStars() throws Exception {
+        try (var session = open(seed())) {
+            deploy(session, 4);
+            lock(session, 5);
+            assertEquals(1, reserve(session).stars(), "Recorded on one star");
+            long now = System.currentTimeMillis();
+            var taken = dev.rushorrot.celebration.CelebrationRuntime.takeOver(session, player, now).orElseThrow();
+            assertEquals(5, taken.stars(), "Taken over on the round's five stars");
+            assertEquals(reserve(session).restar(5, now), taken);
         }
     }
 
@@ -94,9 +174,39 @@ class ArrowReserveSessionTest {
         try (var session = open(seed())) {
             deploy(session, 4);
             session.prepareStop();
-            assertFalse(session.arrowSpent(round, player, 3, 5, System.currentTimeMillis(), () -> fail("Never queued")));
-            assertFalse(session.arrowSpent(UUID.randomUUID(), player, 3, 5, System.currentTimeMillis(), () -> fail("Never queued")));
+            assertFalse(session.arrowSpent(round, player, 3, 5, System.currentTimeMillis()));
+            assertFalse(session.arrowSpent(UUID.randomUUID(), player, 3, 5, System.currentTimeMillis()));
+            assertTrue(inFlight(session).isEmpty(), "A spend the queue refused is not counted");
         }
+    }
+
+    /** Waits until every queued reserve-arrow event is committed. */
+    private void settle(RoundSession session) throws Exception {
+        pump(() -> !session.mutationPending() && inFlight(session).isEmpty());
+        assertEquals(reserve(session), session.arrowReserve(player).orElseThrow(), "Nothing left in flight");
+    }
+
+    private void lock(RoundSession session, int stars) throws Exception {
+        var answer = new AtomicReference<RoundSession.Reply>();
+        var target = session.snapshot().orElseThrow().participants().get(quarry);
+        session.adminBountyLock(round, quarry, target.lifeSequence(), stars, "test", "备箭", answer::set);
+        pump(() -> answer.get() != null && !session.mutationPending());
+        assertTrue(answer.get().success(), answer.get().message());
+    }
+
+    /** {@code session} itself, once it holds reserve-arrow events in flight. */
+    private RoundSession queued(RoundSession session) {
+        assertFalse(inFlight(session).isEmpty(), "Events are in flight");
+        return session;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<UUID, java.util.ArrayDeque<?>> inFlight(RoundSession session) {
+        try {
+            var field = RoundSession.class.getDeclaredField("arrowsInFlight");
+            field.setAccessible(true);
+            return (Map<UUID, java.util.ArrayDeque<?>>) field.get(session);
+        } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
     }
 
     private Sortie.Reserve reserve(RoundSession session) {

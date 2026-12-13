@@ -14,19 +14,13 @@ import net.minecraft.world.level.Level;
 
 /** Formal body admission and the sortie's durable skill state. All callbacks run on the server thread. */
 public final class MonsterRoundRuntime {
-    /**
-     * Reserve arrows a sortie loosed whose spend is queued but not yet committed, in the order they were loosed, each
-     * at its epoch millisecond; {@code sortie} is the sortie's {@link #identity}, so a later sortie never counts them.
-     */
-    private record ArrowsInFlight(String sortie, ArrayDeque<Long> spentAt) {}
-    private record Binding(RoundSession session, PlayerProfiles profiles,
-                           Supplier<RoundWorldBundle> worlds, Map<UUID, ArrowsInFlight> arrows) {}
+    private record Binding(RoundSession session, PlayerProfiles profiles, Supplier<RoundWorldBundle> worlds) {}
     private static final Map<MinecraftServer, Binding> BINDINGS = new IdentityHashMap<>();
     private MonsterRoundRuntime() {}
 
     public static void configure(MinecraftServer server, RoundSession session, PlayerProfiles profiles,
                                  Supplier<RoundWorldBundle> worlds) {
-        BINDINGS.put(server, new Binding(session, profiles, worlds, new HashMap<>()));
+        BINDINGS.put(server, new Binding(session, profiles, worlds));
     }
     public static void unconfigure(MinecraftServer server) { BINDINGS.remove(server); }
     public static Optional<RulesConfig> rules(ServerPlayer player) {
@@ -105,30 +99,39 @@ public final class MonsterRoundRuntime {
         return p == null || canAct(player) && p.monsterRole().name().equalsIgnoreCase(kind);
     }
     /**
-     * This sortie's reserve arrows (备箭, docs/plan/骷髅专武.md §5.1) as they stand now: the committed stock, on its
-     * quarry's current stars, less the arrows loosed whose spend has not been committed yet. A gathered skeleton's come
+     * Whether this deployed body stocks reserve arrows (备箭, docs/plan/骷髅专武.md §5.1): a skeleton whose sortie bow has
+     * the skill, landed or still landing. Its hotbar's last slot is the reserve arrow's from the moment it deploys.
+     */
+    public static boolean stocksArrows(ServerPlayer player) {
+        var b = BINDINGS.get(player.level().getServer());
+        var r = b == null ? null : b.session.snapshot().orElse(null);
+        var p = r == null ? null : r.participants().get(player.getUUID());
+        return p != null && p.role() == ParticipantRole.MONSTER_DEPLOYED && p.monsterRole() == MonsterRole.SKELETON
+                && p.wallet().bowArms().has(BowSkill.QUIVER);
+    }
+
+    /**
+     * This sortie's reserve arrows (备箭, docs/plan/骷髅专武.md §5.1) as they stand now, on its quarry's current stars:
+     * the committed stock with the spends and moves still queued for it ({@link RoundSession#arrowReserve}), moved onto
+     * those stars at now as the engine's spend would ({@link Sortie.Reserve#at(int, long)}). A gathered skeleton's come
      * from the celebration's memory. Empty for a body that stocks none, and outside a formal sortie.
      */
-    public static Optional<Sortie.Reserve> arrowReserve(ServerPlayer player) {
+    public static Optional<Sortie.Reserve> arrowReserve(ServerPlayer player) { return arrowReserve(player, System.currentTimeMillis()); }
+
+    /** {@link #arrowReserve(ServerPlayer)} as it stands at {@code now}. */
+    private static Optional<Sortie.Reserve> arrowReserve(ServerPlayer player, long now) {
         var b = BINDINGS.get(player.level().getServer());
         var r = b == null ? null : b.session.snapshot().orElse(null);
         var p = r == null ? null : r.participants().get(player.getUUID());
         if (p == null || p.role() != ParticipantRole.MONSTER_DEPLOYED) return Optional.empty();
         if (dev.rushorrot.celebration.CelebrationRuntime.arena(player)) return dev.rushorrot.celebration.CelebrationRuntime.arrowReserve(player);
-        var committed = p.arrowReserve().orElse(null);
-        if (committed == null) return Optional.empty();
-        long now = System.currentTimeMillis();
-        var view = committed.restar(HuntPressure.quarryStars(r, p.id()), now);
-        var flight = b.arrows.get(p.id());
-        // Spent in the order and at the times the engine will apply them, so the committed stock lands where this was.
-        if (flight != null && flight.sortie().equals(identity(player)))
-            for (long spentAt : flight.spentAt()) { if (view.at(spentAt).arrows() == 0) break; view = view.spend(spentAt); }
-        return Optional.of(view);
+        int stars = HuntPressure.quarryStars(r, p.id());
+        return b.session.arrowReserve(p.id()).map(reserve -> reserve.restar(stars, now));
     }
 
     /**
      * Spends one reserve arrow now, if the body may act and has one to hand ({@link #arrowReserve}); the caller looses
-     * it. Formally the spend is queued for the engine, which checks it against the stock again
+     * it. Formally the spend is queued for the engine, which checks it against the stock again with the same arithmetic
      * ({@link RoundSession#arrowSpent}); in the winner's celebration it stays in memory. Outside a formal sortie (a
      * development body) there is no stock, so nothing is spent.
      */
@@ -136,29 +139,19 @@ public final class MonsterRoundRuntime {
         if (!canAct(player)) return false;
         long now = System.currentTimeMillis();
         if (dev.rushorrot.celebration.CelebrationRuntime.arena(player)) return dev.rushorrot.celebration.CelebrationRuntime.spendArrow(player, now);
-        var reserve = arrowReserve(player).orElse(null);
+        // Read at the spend's own moment, as the engine will read it.
+        var reserve = arrowReserve(player, now).orElse(null);
         if (reserve == null || reserve.at(now).arrows() == 0) return false;
         var b = BINDINGS.get(player.level().getServer());
         var r = b.session.snapshot().orElseThrow();
         var p = r.participants().get(player.getUUID());
-        String sortie = identity(player);
-        var flight = b.arrows.get(p.id());
-        if (flight == null || !flight.sortie().equals(sortie)) b.arrows.put(p.id(), flight = new ArrowsInFlight(sortie, new ArrayDeque<>()));
-        var queued = flight;
-        queued.spentAt().addLast(now);
-        boolean taken = b.session.arrowSpent(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), now, () -> {
-            // Applied in order: the oldest one in flight is the one just committed (or refused).
-            queued.spentAt().pollFirst();
-            if (queued.spentAt().isEmpty() && b.arrows.get(p.id()) == queued) b.arrows.remove(p.id());
-        });
-        if (!taken) { queued.spentAt().pollLast(); return false; }
-        return true;
+        return b.session.arrowSpent(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), now);
     }
 
     /**
-     * Records the move of this sortie's reserve arrows onto its quarry's new stars once the committed stock is still on
-     * the old ones ({@link RoundSession#arrowRestar}); until then {@link #arrowReserve} already reads it moved. Nothing
-     * in the celebration, whose stars are frozen.
+     * Records the move of this sortie's reserve arrows onto its quarry's new stars, from now, while the stock (its
+     * queued events counted) is still on the old ones ({@link RoundSession#arrowRestar}); {@link #arrowReserve} reads
+     * it moved already. Nothing in the celebration, whose stars are frozen.
      */
     public static void restarArrows(ServerPlayer player) {
         var b = BINDINGS.get(player.level().getServer());
@@ -166,7 +159,6 @@ public final class MonsterRoundRuntime {
         var p = r == null ? null : r.participants().get(player.getUUID());
         if (p == null || p.role() != ParticipantRole.MONSTER_DEPLOYED || p.arrowReserve().isEmpty()
                 || dev.rushorrot.celebration.CelebrationRuntime.arena(player)) return;
-        if (p.arrowReserve().get().stars() == HuntPressure.tier(HuntPressure.quarryStars(r, p.id()))) return;
-        b.session.arrowRestar(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence());
+        b.session.arrowRestar(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), System.currentTimeMillis());
     }
 }

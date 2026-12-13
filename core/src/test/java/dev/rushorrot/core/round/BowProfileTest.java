@@ -34,6 +34,18 @@ class BowProfileTest {
     }
 
     @Test
+    void aSneakingClickAsksForAReserveArrowHoweverFarTheBowGot() {
+        // Every direction at the top against five stars, sneaking with the held breath: fully drawn within two ticks.
+        var bow = new BowArms(5, 5, 5).profile(20, 0, 2, 5);
+        double twoTicks = bow.charge(2, 2 * (bow.chargeRate(true) - 1));
+        assertTrue(bow.fullyDrawn(twoTicks), "Two sneaking ticks already draw it fully: " + twoTicks);
+        assertTrue(bow.asksReserve(2, twoTicks), "A click is a click, fully drawn or not");
+        assertTrue(bow.asksReserve(BowProfile.CLICK_TICKS, bow.maxCharge()), "Up to " + BowProfile.CLICK_TICKS + " ticks is a click");
+        assertFalse(bow.asksReserve(BowProfile.CLICK_TICKS + 1, bow.fullDrawTicks()), "Held longer and fully drawn, it is the ordinary arrow");
+        assertTrue(bow.asksReserve(BowProfile.CLICK_TICKS + 1, bow.fullDrawTicks() - 1), "Held longer but short of the full draw, it asks for one");
+    }
+
+    @Test
     void powerFollowsThePlayersBowCurve() {
         var bow = BowProfile.base(20, 20, 3);
         assertFalse(bow.looses(2), "Two ticks are too weak to loose an arrow");

@@ -38,6 +38,13 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
     public static final double MAX_ARROW_DAMAGE = 19;
     /** Overdraw from which an arrow knocks back like Punch I, and from which like Punch II and disables a shield. */
     public static final double PUNCH_ONE_SECONDS = 1, PUNCH_TWO_SECONDS = 4, SHIELD_BREAK_SECONDS = 4;
+    /**
+     * The most server ticks between pressing use and letting go that still count as a click (docs/plan/骷髅专武.md
+     * §5.1): a sneaking click looses a reserve arrow however far the bow got in that time. Every direction at the top
+     * against five stars draws fully in 4 ticks, and the held breath doubles a sneaking draw, so a 2-tick click would
+     * otherwise read as a full draw.
+     */
+    public static final int CLICK_TICKS = 3;
     /** How long a shield an overdrawn arrow breaks stays disabled, as an axe's blow disables it (Items.AXE's weapon). */
     public static final float SHIELD_DISABLE_SECONDS = 5;
     /** Charge counts in ticks; overdraw in seconds. */
@@ -106,6 +113,14 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
      * reserve arrow instead ({@link #quiverShot}).
      */
     public boolean fullyDrawn(double charge) { return charge >= fullDrawTicks - EPSILON; }
+
+    /**
+     * Whether a sneaking release, {@code heldTicks} after use was pressed and at {@code charge}, asks for a reserve arrow
+     * (docs/plan/骷髅专武.md §5.1): a click ({@link #CLICK_TICKS} or fewer ticks held) always does, judged by the ticks
+     * held and not the charge; a longer draw only short of the full draw. With none to hand the release is the
+     * ordinary one.
+     */
+    public boolean asksReserve(int heldTicks, double charge) { return heldTicks <= CLICK_TICKS || !fullyDrawn(charge); }
 
     /** The inaccuracy of an ordinary shot without overdraw. */
     public double spread() { return difficultySpread + addedSpread; }

@@ -91,7 +91,11 @@ public final class SkeletonArmsGameTest {
         gatheringPaysForHitsThatLand(test, sequence, f);
         heavyBowOverdraws(test, sequence, f);
         heldBreathBesideTheReserve(test, sequence, f);
+        aClickIsAReserveArrowHoweverFarItDrew(test, sequence, f);
+        aSwappedBowLoosesNothing(test, sequence, f);
+        aFullBodyParkedOverTheNinthSlot(test, sequence, f);
         SkeletonArmsFixtures.returnAndResume(test, sequence, f, 1, 3);
+        theResumedBodyKeepsTheNinthSlotForTheReserveArrow(test, sequence, f);
         oneStarReserve(test, sequence, f);
         // The heavy bow is at the top by now and a one-star draw is full after 12 ticks: held just past that, the arrow
         // has next to no overdraw, so the speed is still the steady upgrade's share.
@@ -572,6 +576,143 @@ public final class SkeletonArmsGameTest {
                     arrows.forEach(AbstractArrow::discard);
                 })
                 .thenIdle(2);
+    }
+
+    /**
+     * A sneaking click at the top (docs/plan/骷髅专武.md §5.1), every direction at the top against five stars: the held
+     * breath draws the bow fully within two sneaking ticks, yet a release {@link BowProfile#CLICK_TICKS} ticks or fewer
+     * after the press is a click and looses a reserve arrow, without the assault upgrade's added spread. Held sneaking
+     * past that to the full draw, the release is the ordinary arrow and spends none.
+     */
+    private static void aClickIsAReserveArrowHoweverFarItDrew(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
+        int[] before = new int[3];
+        sequence.thenExecute(() -> {
+            var bow = SkeletonArmsFixtures.profile(f);
+            test.assertTrue(bow.fullyDrawn(bow.charge(2, 2 * (bow.chargeRate(true) - 1))),
+                    "Two sneaking ticks draw the bow fully at the top: " + bow.fullDrawTicks() + " ticks, ×" + bow.chargeRate(true));
+            test.assertValueEqual(bow.quiverShot().spread(), bow.quiverSpread(), "A reserve arrow leaves without the added spread");
+        });
+        SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
+        sequence.thenExecute(() -> f.monster.player.setShiftKeyDown(true)).thenIdle(2).thenExecute(() -> {
+            var player = f.monster.player;
+            before[0] = SkeletonArmsFixtures.arrowsFired(f); before[1] = SkeletonArmsFixtures.reserveArrowsFired(f);
+            before[2] = SkeletonArmsFixtures.reserveLeft(f);
+            MonsterBow.release(player);
+            player.setShiftKeyDown(false);
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), before[1] + 1, "A two-tick sneaking click looses a reserve arrow");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), before[2] - 1, "and spends one");
+            var arrows = f.level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(4),
+                    arrow -> arrow.getOwner() == player && !arrow.isRemoved());
+            test.assertValueEqual(arrows.size(), 1, "One click, one arrow");
+            var quiver = SkeletonArmsFixtures.profile(f).quiverShot();
+            double speed = arrows.getFirst().getDeltaMovement().length();
+            test.assertTrue(Math.abs(speed - quiver.velocity()) <= quiver.velocity() * SPEED_TOLERANCE,
+                    "It leaves as a reserve arrow at " + quiver.velocity() + ": " + speed);
+            test.assertFalse(player.getCooldowns().isOnCooldown(player.getMainHandItem()), "A reserve arrow adds no rest");
+            arrows.forEach(AbstractArrow::discard);
+        });
+        SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
+        sequence.thenExecute(() -> f.monster.player.setShiftKeyDown(true)).thenIdle(BowProfile.CLICK_TICKS + 2).thenExecute(() -> {
+            var player = f.monster.player;
+            before[0] = SkeletonArmsFixtures.arrowsFired(f); before[1] = SkeletonArmsFixtures.reserveArrowsFired(f);
+            before[2] = SkeletonArmsFixtures.reserveLeft(f);
+            MonsterBow.release(player);
+            player.setShiftKeyDown(false);
+            test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before[0] + 1, "Held past a click to the full draw, it looses its arrow");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), before[1], "It is no reserve arrow");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), before[2], "It spends none");
+            f.level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(4), arrow -> arrow.getOwner() == player)
+                    .forEach(AbstractArrow::discard);
+            player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(player.getMainHandItem()));
+        }).thenWaitUntil(() -> f.await(!f.session.mutationPending(), "The spending is committed"));
+    }
+
+    /**
+     * The sortie bow drawn in the main hand and a picked-up bow in the offhand, swapped and let go in the same tick: the
+     * native swap stops the use ({@code ServerGamePacketListenerImpl.handlePlayerAction}), so the release looses
+     * nothing, least of all the sortie bow's draw from the plain one. A plain bow put into the drawing hand without the
+     * use stopping looses nothing either. Either way the draw is over.
+     */
+    private static void aSwappedBowLoosesNothing(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
+        int[] before = new int[2];
+        var own = new AtomicReference<ItemStack>();
+        sequence.thenExecute(() -> f.monster.player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.BOW)));
+        SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
+        sequence.thenIdle(FULL_DRAW + 10).thenExecute(() -> {
+            var player = f.monster.player;
+            before[0] = SkeletonArmsFixtures.arrowsFired(f); before[1] = SkeletonArmsFixtures.reserveArrowsFired(f);
+            // As the native SWAP_ITEM_WITH_OFFHAND does.
+            var offhand = player.getItemInHand(InteractionHand.OFF_HAND);
+            player.setItemInHand(InteractionHand.OFF_HAND, player.getItemInHand(InteractionHand.MAIN_HAND));
+            player.setItemInHand(InteractionHand.MAIN_HAND, offhand);
+            player.stopUsingItem();
+            MonsterBow.release(player);
+            test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before[0], "Released after the swap, nothing is loosed");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), before[1], "nor a reserve arrow");
+            test.assertFalse(MonsterRoles.performingSkill(player), "The draw is over");
+            // Swapped back, the sortie bow draws again; then a plain bow takes its place while the use goes on.
+            offhand = player.getItemInHand(InteractionHand.OFF_HAND);
+            player.setItemInHand(InteractionHand.OFF_HAND, player.getItemInHand(InteractionHand.MAIN_HAND));
+            player.setItemInHand(InteractionHand.MAIN_HAND, offhand);
+            own.set(offhand);
+        });
+        SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
+        sequence.thenIdle(FULL_DRAW + 10).thenExecute(() -> {
+            var player = f.monster.player;
+            player.setItemInHand(InteractionHand.MAIN_HAND, player.getItemInHand(InteractionHand.OFF_HAND));
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            test.assertTrue(player.isUsingItem(), "The use goes on with another bow in hand");
+            MonsterBow.release(player);
+            test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before[0], "The sortie bow's draw is not loosed from a plain bow");
+            test.assertFalse(MonsterRoles.performingSkill(player), "The draw is over");
+            player.setItemInHand(InteractionHand.MAIN_HAND, own.get());
+            player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(player.getMainHandItem()));
+        }).thenIdle(2);
+    }
+
+    /** What fills M's every free slot, and its hotbar's last, before the return ({@link #aFullBodyParkedOverTheNinthSlot}). */
+    private static final String FILLER = "gametest_filler";
+
+    /**
+     * M fills its whole inventory with its own items, its hotbar's last slot too, so the reserve arrow has nowhere to go,
+     * and parks like that: a body with no reserve arrow item shoots no reserve arrow, whatever its stock.
+     */
+    private static void aFullBodyParkedOverTheNinthSlot(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
+        sequence.thenExecute(() -> {
+            var player = f.monster.player;
+            var inventory = player.getInventory();
+            inventory.setItem(MonsterReserveArrow.SLOT, ItemStack.EMPTY);
+            for (int i = 0; i < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; i++)
+                if (inventory.getItem(i).isEmpty()) inventory.setItem(i, dev.rushorrot.monster.MonsterItems.bind(player, new ItemStack(Items.STICK), FILLER));
+        }).thenIdle(2).thenExecute(() -> {
+            var player = f.monster.player;
+            test.assertTrue(SkeletonArmsFixtures.ninthSlot(f).is(Items.STICK), "Nowhere to put it back: the stick stays in the last slot");
+            test.assertTrue(SkeletonArmsFixtures.reserveLeft(f) > 0, "The stock still has arrows");
+            int fired = SkeletonArmsFixtures.reserveArrowsFired(f);
+            player.getCooldowns().addCooldown(player.getMainHandItem(), 100);
+            player.setShiftKeyDown(true);
+            MonsterRoles.useControl(player, InteractionHand.MAIN_HAND);
+            player.setShiftKeyDown(false);
+            player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(player.getMainHandItem()));
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), fired, "Without the reserve arrow item no reserve arrow is loosed");
+        });
+    }
+
+    /**
+     * Resumed from a body parked full with something in its hotbar's last slot, the reserve arrow has that slot from the
+     * deployment on; what was parked there and finds no other room is not issued, as any resumed item without room.
+     */
+    private static void theResumedBodyKeepsTheNinthSlotForTheReserveArrow(GameTestHelper test, GameTestSequence sequence,
+                                                                         LobbyRuntimeGameTest.Fixture f) {
+        sequence.thenExecute(() -> {
+            var player = f.monster.player;
+            test.assertTrue(MonsterReserveArrow.is(player, SkeletonArmsFixtures.ninthSlot(f)),
+                    "The resumed body's last hotbar slot holds the reserve arrow: " + SkeletonArmsFixtures.ninthSlot(f));
+            // Clear the fillers so the rest of the test has room.
+            var inventory = player.getInventory();
+            for (int i = 0; i < inventory.getContainerSize(); i++)
+                if (dev.rushorrot.monster.MonsterItems.matches(player, inventory.getItem(i), FILLER)) inventory.setItem(i, ItemStack.EMPTY);
+        });
     }
 
     /** T raises its shield facing M, and M, held for {@code drawTicks}, shoots into it; T is never hurt. */
