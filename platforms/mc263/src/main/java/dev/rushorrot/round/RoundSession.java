@@ -300,10 +300,18 @@ public final class RoundSession implements AutoCloseable {
 
     /** Immediately closes new competitive actions, even while the terminal transaction is queued. */
     public boolean competitionLocked() {
-        return fullCheckpointSaving || fullCheckpointResumePending || shutdownBoundary != null || adminBoundary != null || state != State.OPEN || terminalCandidate != null || engine == null
-                || pendingTransition != null && pendingTransition.after().result() != null
-                || engine.rescueExpiredAt(clock.nanoTime())
+        return fullCheckpointSaving || fullCheckpointResumePending || state != State.OPEN || engine == null || competitionEnding()
                 || engine.committed().phase() != RoundPhase.RUNNING && engine.committed().phase() != RoundPhase.RESCUE;
+    }
+
+    /**
+     * The part of {@link #competitionLocked} that only ends: the server stopping, an administrator's abort, or a result
+     * being decided (the dragon's death, rescue time run out). Players are told the round is ending, not to retry.
+     */
+    public boolean competitionEnding() {
+        return shutdownBoundary != null || adminBoundary != null || terminalCandidate != null
+                || pendingTransition != null && pendingTransition.after().result() != null
+                || engine != null && engine.rescueExpiredAt(clock.nanoTime());
     }
 
     public Optional<UUID> terminalBatchId() {

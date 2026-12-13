@@ -1593,7 +1593,10 @@ public final class LobbyRuntime {
         if (r.phase() != RoundPhase.RUNNING && r.phase() != RoundPhase.RESCUE) return "祭坛只在挑战进行中开放";
         if (p == null || !p.role().isMonster()) return "阵亡后才能在祭坛复生 · 参赛去集结区";
         if (p.role() != ParticipantRole.MONSTER_LOBBY || !p.online()) return HumanEntry.STEP_PENDING;
-        if (b.session.competitionLocked() || !lobbyAvailable(player, b)) return "服务器正忙，稍后再试";
+        if (b.session.competitionEnding()) return "本轮即将结束，祭坛关闭";
+        // What is left is brief: a full save or a restored checkpoint resuming, or this body being handed over.
+        if (b.session.competitionLocked()) return "服务器正忙，稍后再试";
+        if (!lobbyAvailable(player, b)) return HumanEntry.STEP_PENDING;
         if (!p.revivalEntitled()) return "你没有复生图腾 · 击杀人类可获得";
         var worlds = b.worlds.get();
         if (worlds == null || !worlds.ready() || !RoundWorldBundle.safeStanding(worlds.level(Level.OVERWORLD), worlds.spawn())) {
