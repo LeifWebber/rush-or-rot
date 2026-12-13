@@ -549,6 +549,13 @@ class MonsterCoinsTest {
         return java.util.Arrays.stream(ShopOffer.values()).filter(offer -> offer.sellableTo(role)).toList();
     }
 
+    @Test void theSoulcatcherGrowsOneCreaturePerEnlargementWithinANativeStack() {
+        int base = RULES.intValue(MonsterCoins.SOULCATCHER_CAPACITY);
+        assertEquals(base, MonsterCoins.soulcatcherCapacity(RULES, 0));
+        assertEquals(base + 3, MonsterCoins.soulcatcherCapacity(RULES, 3));
+        assertEquals(99, MonsterCoins.soulcatcherCapacity(RULES, 500));
+    }
+
     @Test void revivalSupplyLimitsCannotSellWhatIsNeverDelivered() {
         for (var key : List.of("coin.limit.shield", "coin.limit.bonusChest", "coin.limit.ironBucket", "coin.limit.ironPickaxe")) {
             var values = new java.util.HashMap<>(RULES.combatValues());

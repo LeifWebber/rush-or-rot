@@ -106,7 +106,7 @@ public final class MonsterShop {
             case TRIAL_KEY -> new ItemStack(Items.TRIAL_KEY);
             case OMINOUS_KEY -> new ItemStack(Items.OMINOUS_TRIAL_KEY);
             case SOULCATCHER_TIER -> new ItemStack(Items.DYED_BUNDLE.pick(SOULCATCHER_COLORS[Math.min(owned + 1, 3)]));
-            case SOULCATCHER_CAPACITY -> new ItemStack(Items.BUNDLE);
+            case SOULCATCHER_CAPACITY -> counted(new ItemStack(Items.BUNDLE), MonsterCoins.soulcatcherCapacity(rules, owned + 1));
             case ARMS_ASSAULT, ARMS_STEADY, ARMS_HEAVY -> armsIcon(owned + 2);
             case BONUS_CHEST -> new ItemStack(Items.CHEST);
             case LONGER_BLESSING -> new ItemStack(Items.ENCHANTED_GOLDEN_APPLE);
@@ -161,9 +161,17 @@ public final class MonsterShop {
         var bow = new ItemStack(Items.BOW);
         bow.remove(DataComponents.MAX_DAMAGE);
         bow.remove(DataComponents.DAMAGE);
-        bow.set(DataComponents.MAX_STACK_SIZE, BowArm.MAX_LEVEL);
-        bow.setCount(Math.min(level, BowArm.MAX_LEVEL));
-        return bow;
+        return counted(bow, Math.min(level, BowArm.MAX_LEVEL));
+    }
+
+    /**
+     * A shelf icon showing {@code count} in the native stack count, for goods that never stack (a bow, a bundle). Only
+     * ever shown on the shelf; {@code count} stays within a native stack (1 to 99).
+     */
+    private static ItemStack counted(ItemStack icon, int count) {
+        icon.set(DataComponents.MAX_STACK_SIZE, count);
+        icon.setCount(count);
+        return icon;
     }
 
     /**

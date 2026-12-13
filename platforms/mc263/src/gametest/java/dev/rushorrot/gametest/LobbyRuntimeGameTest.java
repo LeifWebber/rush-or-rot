@@ -1004,6 +1004,9 @@ public final class LobbyRuntimeGameTest {
             test.assertTrue(offers.getFirst().getResult().is(Items.TOTEM_OF_UNDYING)
                             && names.subList(1, 4).equals(java.util.List.of("拘魂袋升阶", "拘魂袋扩容", "成年僵尸刷怪蛋")),
                     "The zombie's shelf leads with the totem, then its soulcatcher upgrades: " + names);
+            test.assertValueEqual(offers.get(2).getResult().getCount(),
+                    dev.rushorrot.core.round.MonsterCoins.soulcatcherCapacity(round().rules(), 1),
+                    "The enlargement's bundle counts the capacity it buys");
             // The isolated camp body may still select an offer; vanilla moves the projected coins into the payment slot.
             monster.player.connection.handleSelectTrade(new net.minecraft.network.protocol.game.ServerboundSelectTradePacket(
                     names.indexOf("成年僵尸刷怪蛋")));
