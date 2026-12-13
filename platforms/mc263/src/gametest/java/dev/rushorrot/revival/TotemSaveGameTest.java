@@ -65,8 +65,8 @@ import net.minecraft.world.phys.Vec3;
 /**
  * The in-place revival (docs/plan/复生图腾掉落.md 1.5, 2.5) on real fixture players and real lethal hits, outside the
  * competition runtime. The ledger is a real {@link RoundSession} on its own SQLite file, wired the way the production
- * runtime wires it: {@link TotemSave} books through {@link TotemSaves#captureTotemSave}, the projection subtracts
- * {@link TotemSaves#pendingTotemSaves}, {@link CombatRuntime} attributes hits and closes damage batches into the
+ * runtime wires it: {@link TotemSave} books through {@link TotemSaves#capture}, the projection subtracts
+ * {@link TotemSaves#pending}, {@link CombatRuntime} attributes hits and closes damage batches into the
  * session, and an {@code AFTER_DEATH} hook captures deaths as {@code RoundRuntime} does. Its commits run on the server
  * thread from a queue this test drains.
  *
@@ -176,7 +176,7 @@ public final class TotemSaveGameTest {
             g.hurtServer(level, sources.generic(), 1000);
             test.assertTrue(g.isAlive() && g.getHealth() == 1 && g.getMainHandItem().isEmpty(), "Vanilla's own totem saved G");
             test.assertValueEqual(g.getOffhandItem().getCount(), 1, "G's revival totem is not used");
-            test.assertValueEqual(h.session.totemSaves().pendingTotemSaves(g.getUUID()), 0, "Nothing is booked for G");
+            test.assertValueEqual(h.session.totemSaves().pending(g.getUUID()), 0, "Nothing is booked for G");
             test.assertValueEqual(effects(a), effects(g), "The revival totem's effects are vanilla's own");
             test.assertValueEqual(a.getAbsorptionAmount(), g.getAbsorptionAmount(), "The same absorption as vanilla");
 
@@ -191,7 +191,7 @@ public final class TotemSaveGameTest {
             ip.hurtServer(level, sources.generic(), 1000);
             test.assertTrue(ip.isAlive() && ip.getHealth() == 1 && ip.getOffhandItem().isEmpty(), "Vanilla's totem in the other hand saved I");
             test.assertTrue(RevivalTotems.is(ip.getMainHandItem()) && ip.getMainHandItem().getCount() == 1, "The revival totem is passed over intact");
-            test.assertValueEqual(h.session.totemSaves().pendingTotemSaves(ip.getUUID()), 0, "Nothing is booked for I");
+            test.assertValueEqual(h.session.totemSaves().pending(ip.getUUID()), 0, "Nothing is booked for I");
 
             // B: a human's melee, off hand: saved, no coin, and one totem drops at B's feet, pending until the save commits.
             var b = c.get("B").player();
@@ -236,7 +236,7 @@ public final class TotemSaveGameTest {
             for (var tag : List.of("C", "D", "E")) {
                 var p = c.get(tag).player();
                 test.assertTrue(p.isDeadOrDying() && h.deaths.contains(p.getUUID()), "Dies normally: " + tag);
-                test.assertValueEqual(h.session.totemSaves().pendingTotemSaves(p.getUUID()), 0, "Nothing is booked: " + tag);
+                test.assertValueEqual(h.session.totemSaves().pending(p.getUUID()), 0, "Nothing is booked: " + tag);
                 test.assertTrue(c.get(tag).events().stream().noneMatch(ev -> ev == 35), "No totem pops: " + tag);
             }
 
@@ -247,7 +247,7 @@ public final class TotemSaveGameTest {
             // Within the hit cooldown only a harder hit lands, by the difference: 1000 more is still lethal.
             j.hurtServer(level, sources.generic(), 2000);
             test.assertTrue(j.isDeadOrDying() && h.deaths.contains(j.getUUID()), "The second lethal hit kills J");
-            test.assertValueEqual(h.session.totemSaves().pendingTotemSaves(j.getUUID()), 1, "Still exactly one save in flight");
+            test.assertValueEqual(h.session.totemSaves().pending(j.getUUID()), 1, "Still exactly one save in flight");
 
             for (var tag : List.of("A", "B", "H", "G", "I"))
                 test.assertFalse(h.deaths.contains(c.get(tag).id()), "Saved in place is not a death: " + tag);
@@ -271,7 +271,7 @@ public final class TotemSaveGameTest {
                 test.assertValueEqual(registry.get(token), new LooseTotem(c.get(tag).id(), 1, LooseTotem.Source.HUMAN,
                         Optional.of(c.get("K").id()), registry.get(token).droppedAtChallengeNanos(), registry.get(token).place()),
                         "Registered for others to take: " + tag);
-                test.assertFalse(h.session.totemSaves().totemSaveDropInFlight(token), "No longer in flight: " + tag);
+                test.assertFalse(h.session.totemSaves().dropInFlight(token), "No longer in flight: " + tag);
                 test.assertTrue(floorTotems(f, c.get(tag).player()).stream().anyMatch(item -> RevivalTotems.dropToken(item.getItem())
                         .equals(Optional.of(token))), "It still lies in the world: " + tag);
             }
@@ -304,7 +304,7 @@ public final class TotemSaveGameTest {
             test.assertTrue(RevivalTotems.is(fp.getMainHandItem()), "F holds its revival totem");
             fp.hurtServer(f.level, f.level.damageSources().generic(), 1000);
             test.assertTrue(fp.isDeadOrDying() && h.deaths.contains(fp.getUUID()), "Locked: F dies normally");
-            test.assertValueEqual(h.session.totemSaves().pendingTotemSaves(fp.getUUID()), 0, "Nothing is booked while locked");
+            test.assertValueEqual(h.session.totemSaves().pending(fp.getUUID()), 0, "Nothing is booked while locked");
             h.session.endFullCheckpoint();
         }).thenIdle(1).thenSucceed();
     }
@@ -317,8 +317,8 @@ public final class TotemSaveGameTest {
         test.assertValueEqual(total(p), left, "The stack is one less at once: " + client.name());
         RevivalTotems.refresh(p);
         test.assertValueEqual(total(p), left, "The projection subtracts the save in flight: " + client.name());
-        test.assertValueEqual(h.session.totemSaves().totemChargesLeft(p.getUUID()), left, "Charges left: " + client.name());
-        test.assertTrue(h.session.totemSaves().pendingTotemSaves(p.getUUID()) >= 1, "Booked before the commit: " + client.name());
+        test.assertValueEqual(h.session.totemSaves().chargesLeft(p.getUUID()), left, "Charges left: " + client.name());
+        test.assertTrue(h.session.totemSaves().pending(p.getUUID()) >= 1, "Booked before the commit: " + client.name());
         test.assertTrue(client.events().contains((byte) 35), "Entity event 35 like vanilla's totem: " + client.name());
         test.assertTrue(p.getActiveEffects().stream().anyMatch(e -> e.is(MobEffects.REGENERATION)), "Totem effects: " + client.name());
         test.assertValueEqual(client.bars().getLast(), Notices.format(TotemSave.savedTip(left)).getString(), "The action bar: " + client.name());
@@ -341,7 +341,7 @@ public final class TotemSaveGameTest {
                         RevivalTotems.dropToken(item.getItem()).orElse(null))).toList();
         test.assertValueEqual(totems.size(), 1, "One totem drops at the saved human's feet: " + tag);
         var token = RevivalTotems.dropToken(totems.getFirst().getItem()).orElseThrow();
-        test.assertTrue(h.session.totemSaves().totemSaveDropInFlight(token), "Pending with its save: " + tag);
+        test.assertTrue(h.session.totemSaves().dropInFlight(token), "Pending with its save: " + tag);
         test.assertFalse(h.session.snapshot().orElseThrow().looseTotems().containsKey(token), "Not registered before the commit: " + tag);
         h.drops.put(tag, token);
     }
@@ -413,7 +413,7 @@ public final class TotemSaveGameTest {
 
         boolean settled() {
             return !session.mutationPending() && session.state() == RoundSession.State.OPEN
-                    && session.snapshot().orElseThrow().participants().keySet().stream().allMatch(id -> session.totemSaves().pendingTotemSaves(id) == 0);
+                    && session.snapshot().orElseThrow().participants().keySet().stream().allMatch(id -> session.totemSaves().pending(id) == 0);
         }
 
         void configure() {
@@ -435,10 +435,10 @@ public final class TotemSaveGameTest {
                 @Override public boolean competitionLocked() { return session.competitionLocked(); }
                 @Override public boolean bodyReady(ServerPlayer player, Participant participant) { return player.isAlive(); }
             });
-            RevivalTotems.pendingSaves(server, session.totemSaves()::pendingTotemSaves);
+            RevivalTotems.pendingSaves(server, session.totemSaves()::pending);
             // As LobbyRuntime binds it, without the profile service's body checks (fixture players have no profile).
-            TotemSave.configure(server, (player, roundId, life, killCredit, drop) -> session.totemSaves().captureTotemSave(roundId, player.getUUID(), life,
-                    killCredit, drop) ? OptionalInt.of(session.totemSaves().totemChargesLeft(player.getUUID())) : OptionalInt.empty());
+            TotemSave.configure(server, (player, roundId, life, killCredit, drop) -> session.totemSaves().capture(roundId, player.getUUID(), life,
+                    killCredit, drop) ? OptionalInt.of(session.totemSaves().chargesLeft(player.getUUID())) : OptionalInt.empty());
             TotemDrops.configure(server, new TotemDrops.Access() {
                 @Override public Optional<RoundSnapshot> view() { return session.view(); }
                 @Override public boolean open() { return session.state() == RoundSession.State.OPEN; }
@@ -449,7 +449,7 @@ public final class TotemSaveGameTest {
                         java.util.function.Consumer<RoundSession.Reply> reply) {
                     session.requestLooseTotemPickup(round, token, player, life, sortie, reply);
                 }
-                @Override public boolean saveInFlight(UUID token) { return session.totemSaves().totemSaveDropInFlight(token); }
+                @Override public boolean saveInFlight(UUID token) { return session.totemSaves().dropInFlight(token); }
                 @Override public void relocate(UUID round, UUID token, dev.rushorrot.core.round.TotemPlace place) {
                     session.looseTotemMoved(round, token, place);
                 }

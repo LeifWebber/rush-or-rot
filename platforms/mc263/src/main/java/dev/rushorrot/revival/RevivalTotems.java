@@ -65,7 +65,7 @@ public final class RevivalTotems {
     private final Access access;
     /**
      * In-place revivals already performed in the world whose charge is not yet committed, per player
-     * ({@code RoundSession.pendingTotemSaves}, bound through {@link #pendingSaves(MinecraftServer, ToIntFunction)}): the
+     * ({@code TotemSaves.pending}, bound through {@link #pendingSaves(MinecraftServer, ToIntFunction)}): the
      * stack {@link TotemSave} shrank stays shrunk instead of flickering back until the commit lands.
      */
     private ToIntFunction<UUID> pendingSaves = player -> 0;

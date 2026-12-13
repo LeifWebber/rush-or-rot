@@ -39,7 +39,7 @@ public final class TotemSave {
     public interface Access {
         /**
          * Books one in-place revival of {@code player}, whose held copy belongs to {@code life} of {@code round}
-         * ({@code RoundSession.captureTotemSave}); {@code killCredit} is this lethal hit's credit, resolved as a death's
+         * ({@code TotemSaves.capture}); {@code killCredit} is this lethal hit's credit, resolved as a death's
          * would be, and {@code drop} the totem the hit forces out and where ({@link TotemDrops#prepareSaveDrop}). The
          * charges left once it commits (the committed balance minus every save in flight), or empty when the player
          * cannot be saved and nothing was booked.

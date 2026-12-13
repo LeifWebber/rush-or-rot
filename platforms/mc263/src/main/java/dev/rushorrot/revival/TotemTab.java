@@ -51,7 +51,7 @@ public final class TotemTab {
     public interface Access {
         /** The committed round. */
         Optional<RoundSnapshot> committed();
-        /** {@code RoundSession.totemChargesLeft}: the committed charges not already spent by a save in flight. */
+        /** {@code TotemSaves.chargesLeft}: the committed charges not already spent by a save in flight. */
         int chargesLeft(UUID player);
     }
 
