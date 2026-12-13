@@ -388,6 +388,14 @@ public final class MonsterShop {
             mapping.clear();
             totem = null;
             xp = revival ? 0 : buyer.totemSpending();
+            if (!revival) {
+                // Always on the shelf, first: struck out with the reason until the buyer may take it.
+                var shelf = TotemShelf.of(TotemTrade.availability(round, buyer.id()), round.witchTotemStock(),
+                        LobbyWorld.stay(player.level().getServer(), LobbyFunction.ALTAR_PAD));
+                totem = new MerchantOffer(coins(TotemTrade.PRICE), Optional.empty(), dev.rushorrot.revival.RevivalTotems.offered(shelf.lore()),
+                        shelf.soldOut() ? 1 : 0, 1, TotemTrade.PRICE, 0);
+                built.add(totem);
+            }
             var stocked = revival ? MonsterCoins.revivalShelf(rules) : java.util.Arrays.stream(ShopOffer.values())
                     .filter(offer -> !offer.revival() && offer.sellableTo(role)).toList();
             for (var offer : stocked) {
@@ -411,14 +419,6 @@ public final class MonsterShop {
                 }
                 built.add(trade);
                 mapping.put(trade, offer);
-            }
-            if (!revival) {
-                // Always on the shelf, last: struck out with the reason until the buyer may take it.
-                var shelf = TotemShelf.of(TotemTrade.availability(round, buyer.id()), round.witchTotemStock(),
-                        LobbyWorld.stay(player.level().getServer(), LobbyFunction.ALTAR_PAD));
-                totem = new MerchantOffer(coins(TotemTrade.PRICE), Optional.empty(), dev.rushorrot.revival.RevivalTotems.offered(shelf.lore()),
-                        shelf.soldOut() ? 1 : 0, 1, TotemTrade.PRICE, 0);
-                built.add(totem);
             }
             offers = built;
         }

@@ -5,17 +5,26 @@ import java.util.Set;
 
 /**
  * Witch merchant offers. Prices and limits come from the round's immutable rules, which price every offer.
- * Declaration order is the witch's sortie shelf order, and the camp
- * backpack's: the native trading screen shows seven offers before it scrolls. The revival shelf runs by base price
+ * Declaration order is the witch's sortie shelf order below the revival totem, and the camp
+ * backpack's: the native trading screen shows seven offers before it scrolls. Each form's permanent upgrades lead, then
+ * its carried goods and keys. The revival shelf runs by base price
  * instead, declaration order breaking ties ({@link MonsterCoins#revivalShelf}). Stored rounds name offers by id, never by ordinal.
  */
 public enum ShopOffer {
+    // Each purchase raises the soulcatcher one rarity, in order; the limit is the number of steps.
+    SOULCATCHER_TIER("soulcatcherTier", "拘魂袋升阶", Kind.PERMANENT, MonsterRole.ZOMBIE),
+    SOULCATCHER_CAPACITY("soulcatcherCapacity", "拘魂袋扩容", Kind.PERMANENT, MonsterRole.ZOMBIE),
+    // The skeleton's bow upgrades (docs/plan/骷髅专武.md 第 4 节), one level per purchase; the three share one price
+    // ladder ({@link #ladder}).
+    ARMS_ASSAULT("armsAssault", "专武 · 冲锋", Kind.PERMANENT, MonsterRole.SKELETON),
+    ARMS_STEADY("armsSteady", "专武 · 沉稳", Kind.PERMANENT, MonsterRole.SKELETON),
+    ARMS_HEAVY("armsHeavy", "专武 · 重弓", Kind.PERMANENT, MonsterRole.SKELETON),
     ADULT_EGG("adultEgg", "成年僵尸刷怪蛋", Kind.CARRIED, MonsterRole.ZOMBIE),
     BABY_EGG("babyEgg", "幼年僵尸刷怪蛋", Kind.CARRIED, MonsterRole.ZOMBIE),
     // What it lets out depends on the soulcatcher's tier (docs/plan/怪物盲盒.md).
     MONSTER_BOX("monsterBox", "怪物盲盒", Kind.CARRIED, MonsterRole.ZOMBIE),
     // Witch potions (docs/plan/女巫药水与药水盲盒.md) ride the sortie as bound bottles the monster drinks itself; the blind
-    // boxes lead them so that every form sees them on the trading screen's first page.
+    // boxes lead them.
     COMMON_POTION_BOX("commonPotionBox", "普通药水盲盒", Kind.CARRIED, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
     RARE_POTION_BOX("rarePotionBox", "稀有药水盲盒", Kind.CARRIED, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
     EPIC_POTION_BOX("epicPotionBox", "史诗药水盲盒", Kind.CARRIED, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
@@ -32,14 +41,6 @@ public enum ShopOffer {
     POISON_ARROWS("poisonArrows", "剧毒药箭", Kind.CARRIED, MonsterRole.SKELETON),
     TRIAL_KEY("trialKey", "试炼钥匙", Kind.KEY, MonsterRole.ZOMBIE, MonsterRole.SKELETON),
     OMINOUS_KEY("ominousKey", "不祥试炼钥匙", Kind.KEY, MonsterRole.ZOMBIE, MonsterRole.SKELETON),
-    // Each purchase raises the soulcatcher one rarity, in order; the limit is the number of steps.
-    SOULCATCHER_TIER("soulcatcherTier", "拘魂袋升阶", Kind.PERMANENT, MonsterRole.ZOMBIE),
-    SOULCATCHER_CAPACITY("soulcatcherCapacity", "拘魂袋扩容", Kind.PERMANENT, MonsterRole.ZOMBIE),
-    // The skeleton's bow upgrades (docs/plan/骷髅专武.md 第 4 节), one level per purchase; the three share one price
-    // ladder ({@link #ladder}).
-    ARMS_ASSAULT("armsAssault", "专武 · 冲锋", Kind.PERMANENT, MonsterRole.SKELETON),
-    ARMS_STEADY("armsSteady", "专武 · 沉稳", Kind.PERMANENT, MonsterRole.SKELETON),
-    ARMS_HEAVY("armsHeavy", "专武 · 重弓", Kind.PERMANENT, MonsterRole.SKELETON),
     // Revival supplies (docs/plan/复生补给与女巫说明.md): only a monster holding a revival totem is offered them. Their
     // shelf runs by base price (MonsterCoins.revivalShelf); declared here in that order at the default prices.
     OAK_LOGS("oakLogs", "橡木原木 ×5", Kind.REVIVAL, MonsterRole.ZOMBIE, MonsterRole.SKELETON, MonsterRole.CREEPER),
