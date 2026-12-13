@@ -43,7 +43,15 @@ public final class SkeletonArmsGameTest {
     private static double fullDrawSpeed(int tier) {
         return BowProfile.BASE_VELOCITY + 1.6 * dev.rushorrot.core.round.HuntPressure.armsShare(tier);
     }
-    /** The shot's spread moves its speed by a few percent (Projectile.getMovementToShoot); the tiers are 30% apart. */
+    /**
+     * The most a shot's {@code spread} moves its speed, as a share of it: the native shot adds a triangle of
+     * 0.0172275 × spread to each axis of the unit aim before scaling it (Projectile.getMovementToShoot).
+     */
+    private static double speedTolerance(double spread) {
+        double each = 0.0172275 * spread;
+        return Math.sqrt((1 + each) * (1 + each) + 2 * each * each) - 1 + 1e-6;
+    }
+    /** The upgraded bow's spread moves its speed by a few percent; the tiers are 30% apart. */
     private static final double SPEED_TOLERANCE = .08;
 
     /**
@@ -135,7 +143,9 @@ public final class SkeletonArmsGameTest {
                 })
                 .thenIdle(25);
         SkeletonArmsFixtures.release(test, sequence, f, true, shot -> {
-            test.assertTrue(Math.abs(shot.speed() - BowProfile.BASE_VELOCITY) <= BowProfile.BASE_VELOCITY * SPEED_TOLERANCE,
+            // A bow never upgraded keeps the difficulty's whole spread, far wider than the sortie's own bow here.
+            double tolerance = speedTolerance(BowArms.NONE.profile(20, 0, f.level.getDifficulty().getId(), 1).spread());
+            test.assertTrue(Math.abs(shot.speed() - BowProfile.BASE_VELOCITY) <= BowProfile.BASE_VELOCITY * tolerance,
                     "A plain bow's full draw leaves at a native skeleton's 1.6: " + shot.speed());
             test.assertTrue(shot.resting(), "A plain bow rests after the shot, as a native skeleton's does");
         });
