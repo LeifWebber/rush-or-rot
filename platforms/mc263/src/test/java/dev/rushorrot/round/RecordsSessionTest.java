@@ -57,8 +57,8 @@ final class RecordsSessionTest {
                 var lethal = new CombatEvent(live.roundId(), UUID.randomUUID(), UUID.randomUUID(), 1, dragon,
                         Optional.of(origin), CombatEvent.Attribution.HUMAN, "minecraft:player_attack", Optional.of(player),
                         Optional.of(player), 1, true, clock.get());
-                session.captureDragonDeath(lethal, dragon, null);
-                session.finishDamageBatch(live.roundId(), lethal.batchId());
+                session.terminal().captureDragonDeath(lethal, dragon, null);
+                session.terminal().finishDamageBatch(live.roundId(), lethal.batchId());
                 pump(() -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
                 assertEquals(1, session.endEntrants());
                 var history = await(session.records().history(live.roundId())).orElseThrow();
@@ -190,8 +190,8 @@ final class RecordsSessionTest {
         var lethal = new CombatEvent(live.roundId(), UUID.randomUUID(), UUID.randomUUID(), 1, dragon,
                 Optional.of(origin), CombatEvent.Attribution.HUMAN, "minecraft:player_attack", Optional.of(player),
                 Optional.of(player), 1, true, clock.get());
-        session.captureDragonDeath(lethal, dragon, null);
-        session.finishDamageBatch(live.roundId(), lethal.batchId());
+        session.terminal().captureDragonDeath(lethal, dragon, null);
+        session.terminal().finishDamageBatch(live.roundId(), lethal.batchId());
         pump(() -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
         clock.addAndGet(TimeUnit.SECONDS.toNanos(601));
         session.tick();

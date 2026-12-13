@@ -98,9 +98,9 @@ class RequestQueueSessionTest {
             // The dragon dies after the request was queued, while the first write is still in flight.
             clock.addAndGet(TimeUnit.SECONDS.toNanos(1));
             var death = dragonDeath();
-            session.captureDragonDeath(death, dragon, null);
-            assertEquals(death.batchId(), session.terminalBatchId().orElseThrow());
-            session.finishDamageBatch(round, death.batchId());
+            session.terminal().captureDragonDeath(death, dragon, null);
+            assertEquals(death.batchId(), session.terminal().terminalBatchId().orElseThrow());
+            session.terminal().finishDamageBatch(round, death.batchId());
             clock.addAndGet(TimeUnit.SECONDS.toNanos(1));
             pump(() -> first.count() > 0 && queued.count() > 0 && !session.mutationPending()
                     && session.snapshot().orElseThrow().result() != null);

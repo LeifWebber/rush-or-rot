@@ -104,7 +104,7 @@ public final class TotemDrops {
         void refresh(ServerPlayer player);
         /** {@code RoundSession.requestLooseTotemPickup}. */
         void requestPickup(UUID round, UUID token, UUID player, int life, int sortie, Consumer<RoundSession.Reply> reply);
-        /** {@code RoundSession.totemSaveDropInFlight}: the save that dropped {@code token} may still register it. */
+        /** {@code TotemSaves.dropInFlight}: the save that dropped {@code token} may still register it. */
         boolean saveInFlight(UUID token);
         /**
          * {@code RoundSession.looseTotemMoved}: asks the round to register that {@code token} now lies at {@code place};
@@ -274,7 +274,7 @@ public final class TotemDrops {
     }
 
     /**
-     * After {@code captureDeath} or {@code captureTotemSave}: a captured death drops its totem at the body, in the same
+     * After {@code captureDeath} or {@code TotemSaves.capture}: a captured death drops its totem at the body, in the same
      * tick as vanilla's death loot, and a booked save at the saved human's feet as its totem pops; a death the session
      * did not take, or a save it refused, drops nothing. A drop judged a monster's kill is held until its commit
      * ({@link #settle}). A commit that already ran inside the capture has decided.

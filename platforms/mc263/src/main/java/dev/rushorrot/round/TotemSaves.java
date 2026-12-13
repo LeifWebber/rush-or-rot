@@ -60,12 +60,12 @@ public final class TotemSaves {
      *
      * <p>True only when the save was queued: the session takes events within budget, the competition is not locked,
      * the player is the committed active human of {@code lifeSequence} and still has a committed charge beyond the saves
-     * already in flight. The save then counts as in flight ({@link #pendingTotemSaves}) until its event's commit
+     * already in flight. The save then counts as in flight ({@link #pending}) until its event's commit
      * callback, whether it commits, voids or fails. {@code drop} names the revival totem the adapter prepared at the
      * save, and where, registered unless the commit pays it to a monster ({@code RoundEngine.proposeTotemSave}); it is
-     * {@linkplain #totemSaveDropInFlight in flight} for as long.
+     * {@linkplain #dropInFlight in flight} for as long.
      */
-    public boolean captureTotemSave(UUID roundId, UUID playerId, int lifeSequence, Optional<CombatOrigin> killCredit,
+    public boolean capture(UUID roundId, UUID playerId, int lifeSequence, Optional<CombatOrigin> killCredit,
             Optional<TotemDropSpot> drop) {
         Objects.requireNonNull(roundId); Objects.requireNonNull(playerId); Objects.requireNonNull(killCredit);
         Objects.requireNonNull(drop);
@@ -90,7 +90,7 @@ public final class TotemSaves {
     }
 
     /** In-place revivals of the player's committed life already performed in the world but not yet committed. */
-    public int pendingTotemSaves(UUID playerId) {
+    public int pending(UUID playerId) {
         var committed = line.committed();
         if (committed.isEmpty() || totemSaves.isEmpty()) return 0;
         var player = committed.get().participants().get(playerId);
@@ -98,9 +98,9 @@ public final class TotemSaves {
     }
 
     /** The player's committed revival charges not already spent by a save in flight: what the held stack shows. */
-    public int totemChargesLeft(UUID playerId) {
+    public int chargesLeft(UUID playerId) {
         var player = line.committed().map(committed -> committed.participants().get(playerId)).orElse(null);
-        return player == null ? 0 : Math.max(0, boundCharges(playerId, player) - pendingTotemSaves(playerId));
+        return player == null ? 0 : Math.max(0, boundCharges(playerId, player) - pending(playerId));
     }
 
     /**
@@ -120,7 +120,7 @@ public final class TotemSaves {
      * may still register it. Released before the committed listener runs, so a listener sees either the registration
      * or a drop that will never be registered.
      */
-    public boolean totemSaveDropInFlight(UUID token) {
+    public boolean dropInFlight(UUID token) {
         Objects.requireNonNull(token);
         return totemSaveEvents.values().stream().anyMatch(event -> event.drop().filter(token::equals).isPresent());
     }

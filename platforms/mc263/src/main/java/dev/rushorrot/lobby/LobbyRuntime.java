@@ -189,13 +189,13 @@ public final class LobbyRuntime {
             }
         });
         // A save in flight already left the hand: the projection shows the balance it will commit to.
-        dev.rushorrot.revival.RevivalTotems.pendingSaves(server, session.totemSaves()::pendingTotemSaves);
+        dev.rushorrot.revival.RevivalTotems.pendingSaves(server, session.totemSaves()::pending);
         dev.rushorrot.revival.TotemSave.configure(server, (player, round, life, killCredit, drop) -> {
             // The body whose death AFTER_DEATH would capture, inside its lethal hit; the session decides the rest.
             if (!current(player, binding) || !PlayerProfiles.verifiedDyingRoundBody(player)
                     || ((dev.rushorrot.player.ProfileTagged) player).ror$lifeSequence() != life
-                    || !session.totemSaves().captureTotemSave(round, player.getUUID(), life, killCredit, drop)) return OptionalInt.empty();
-            return OptionalInt.of(session.totemSaves().totemChargesLeft(player.getUUID()));
+                    || !session.totemSaves().capture(round, player.getUUID(), life, killCredit, drop)) return OptionalInt.empty();
+            return OptionalInt.of(session.totemSaves().chargesLeft(player.getUUID()));
         });
         dev.rushorrot.locator.TotemWaypoints.configure(server, new dev.rushorrot.locator.TotemWaypoints.Access() {
             @Override public Optional<RoundSnapshot> committed() { return session.snapshot(); }
@@ -203,7 +203,7 @@ public final class LobbyRuntime {
         });
         dev.rushorrot.revival.TotemTab.configure(server, new dev.rushorrot.revival.TotemTab.Access() {
             @Override public Optional<RoundSnapshot> committed() { return session.snapshot(); }
-            @Override public int chargesLeft(UUID player) { return session.totemSaves().totemChargesLeft(player); }
+            @Override public int chargesLeft(UUID player) { return session.totemSaves().chargesLeft(player); }
         });
         dev.rushorrot.revival.TotemDrops.configure(server, new dev.rushorrot.revival.TotemDrops.Access() {
             @Override public Optional<RoundSnapshot> view() { return session.view(); }
@@ -217,7 +217,7 @@ public final class LobbyRuntime {
                     java.util.function.Consumer<RoundSession.Reply> reply) {
                 session.requestLooseTotemPickup(round, token, player, life, sortie, reply);
             }
-            @Override public boolean saveInFlight(UUID token) { return session.totemSaves().totemSaveDropInFlight(token); }
+            @Override public boolean saveInFlight(UUID token) { return session.totemSaves().dropInFlight(token); }
             @Override public void relocate(UUID round, UUID token, dev.rushorrot.core.round.TotemPlace place) {
                 session.looseTotemMoved(round, token, place);
             }
