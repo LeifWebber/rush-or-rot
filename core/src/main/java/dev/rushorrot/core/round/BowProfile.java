@@ -19,7 +19,7 @@ import java.util.Set;
  *                 scales it by its power
  * @param difficultySpread the part of the shot's inaccuracy that comes from the difficulty, after the steady upgrade's
  *                         cut; overdraw narrows it further
- * @param addedSpread inaccuracy the assault upgrade adds; a quiver shot leaves it out ({@link #quiverShot})
+ * @param addedSpread inaccuracy the assault upgrade adds; a reserve arrow leaves it out ({@link #quiverShot})
  * @param damageMultiplier what the steady upgrade multiplies the native arrow damage by; overdraw multiplies it further
  * @param overdrawSeconds how many seconds past a full draw the bow may go on charging; 0 without the heavy upgrade
  * @param sneakChargeRate charge per tick while sneaking: above 1 only with {@link BowSkill#BREATH}
@@ -36,12 +36,15 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
      * a human at full health. Applied by the platform where the arrow's damage is known.
      */
     public static final double MAX_ARROW_DAMAGE = 19;
-    /** Arrows of one quiver window, the one that opens it included. */
-    public static final int QUIVER_ARROWS = 5;
-    /** How long a quiver window lasts at most. */
-    public static final int QUIVER_TICKS = 100;
     /** Overdraw from which an arrow knocks back like Punch I, and from which like Punch II and disables a shield. */
     public static final double PUNCH_ONE_SECONDS = 1, PUNCH_TWO_SECONDS = 4, SHIELD_BREAK_SECONDS = 4;
+    /**
+     * The most server ticks between pressing use and letting go that still count as a click (docs/plan/骷髅专武.md
+     * §5.1): a sneaking click looses a reserve arrow however far the bow got in that time. Every direction at the top
+     * against five stars draws fully in 4 ticks, and the held breath doubles a sneaking draw, so a 2-tick click would
+     * otherwise read as a full draw.
+     */
+    public static final int CLICK_TICKS = 3;
     /** How long a shield an overdrawn arrow breaks stays disabled, as an axe's blow disables it (Items.AXE's weapon). */
     public static final float SHIELD_DISABLE_SECONDS = 5;
     /** Charge counts in ticks; overdraw in seconds. */
@@ -74,7 +77,7 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
 
     /**
      * The bow as born, without upgrades: a native skeleton's arrow speed and its difficulty-scaled spread
-     * (AbstractSkeleton.rangedAttackUncertainty). {@link BowArms#NONE} builds the same profile at every tier.
+     * (AbstractSkeleton.rangedAttackUncertainty). {@link BowArms#NONE} builds the same profile at every star count.
      *
      * @param nativeRestTicks the native model's own rest between shots for the current difficulty
      * @param difficultyId the native difficulty's id: peaceful 0, easy 1, normal 2, hard 3
@@ -105,13 +108,24 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
     /** Whether a release at {@code charge} looses an arrow at all; a weaker one looses nothing and rests nothing. */
     public boolean looses(double charge) { return power(charge) >= MIN_POWER; }
 
-    /** Whether the bow is fully drawn at {@code charge}: the quiver and overdraw need it. */
+    /**
+     * Whether the bow is fully drawn at {@code charge}: overdraw needs it, and a sneaking release short of it looses a
+     * reserve arrow instead ({@link #quiverShot}).
+     */
     public boolean fullyDrawn(double charge) { return charge >= fullDrawTicks - EPSILON; }
+
+    /**
+     * Whether a sneaking release, {@code heldTicks} after use was pressed and at {@code charge}, asks for a reserve arrow
+     * (docs/plan/骷髅专武.md §5.1): a click ({@link #CLICK_TICKS} or fewer ticks held) always does, judged by the ticks
+     * held and not the charge; a longer draw only short of the full draw. With none to hand the release is the
+     * ordinary one.
+     */
+    public boolean asksReserve(int heldTicks, double charge) { return heldTicks <= CLICK_TICKS || !fullyDrawn(charge); }
 
     /** The inaccuracy of an ordinary shot without overdraw. */
     public double spread() { return difficultySpread + addedSpread; }
 
-    /** The inaccuracy of a quiver shot: the assault upgrade's added spread does not apply. */
+    /** The inaccuracy of a reserve arrow (备箭): the assault upgrade's added spread does not apply. */
     public double quiverSpread() { return difficultySpread; }
 
     public boolean has(BowSkill skill) { return skills.contains(skill); }
@@ -183,7 +197,10 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
                 damage, damage * BASE_VELOCITY / fullSpeed, c > 0, punch, c >= SHIELD_BREAK_SECONDS - EPSILON);
     }
 
-    /** A quiver arrow: a full draw without overdraw or the assault upgrade's added spread. */
+    /**
+     * A reserve arrow (备箭, docs/plan/骷髅专武.md §5.1): a full draw without overdraw or the assault upgrade's added
+     * spread, however short the draw that loosed it.
+     */
     public Shot quiverShot() {
         return new Shot(1, velocity, quiverSpread(), damageMultiplier, damageMultiplier * BASE_VELOCITY / velocity, false, 0, false);
     }

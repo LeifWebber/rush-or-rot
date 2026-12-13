@@ -93,7 +93,7 @@ class TotemMoveSessionTest {
     Path seed() throws Exception {
         Path path = temp.toRealPath().resolve("move-" + UUID.randomUUID() + ".sqlite");
         var player = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false);
         var players = new LinkedHashMap<UUID, Participant>(Map.of(human, player));
         var rules = RulesConfig.defaults();
         var totems = new LinkedHashMap<UUID, LooseTotem>(Map.of(token,

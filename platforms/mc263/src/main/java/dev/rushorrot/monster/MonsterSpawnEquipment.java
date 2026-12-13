@@ -16,8 +16,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 
 /**
- * Java 26.3 mob equipment, with hard/max-local probabilities and a 5–30 enchantment input. A sortie's tier
- * (docs/plan/悬赏分档与追猎强度.md §5.4) raises the chance to wear armour and its material from three stars on;
+ * Java 26.3 mob equipment, with hard/max-local probabilities and a 5–30 enchantment input. The quarry's stars at the
+ * landing (docs/plan/悬赏分档与追猎强度.md §5.4) raise the chance to wear armour and its material from three stars on;
  * one and two stars roll exactly as vanilla does at its peak.
  */
 public final class MonsterSpawnEquipment {
@@ -26,14 +26,14 @@ public final class MonsterSpawnEquipment {
 
     private MonsterSpawnEquipment() {}
 
-    public static Map<EquipmentSlot, ItemStack> generate(ServerPlayer player, Mob model, boolean skeleton, int tier) {
-        return generate(player.level(), model.getRandom(), skeleton, tier);
+    public static Map<EquipmentSlot, ItemStack> generate(ServerPlayer player, Mob model, boolean skeleton, int stars) {
+        return generate(player.level(), model.getRandom(), skeleton, stars);
     }
 
-    public static Map<EquipmentSlot, ItemStack> generate(ServerLevel level, RandomSource random, boolean skeleton, int tier) {
+    public static Map<EquipmentSlot, ItemStack> generate(ServerLevel level, RandomSource random, boolean skeleton, int stars) {
         var candidates = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT)
                 .getOrThrow(EnchantmentTags.ON_MOB_SPAWN_EQUIPMENT);
-        return generate(random, skeleton, HuntPressure.armor(tier), (stack, rng, cost) -> EnchantmentHelper.updateEnchantments(stack, mutable -> {
+        return generate(random, skeleton, HuntPressure.armor(stars), (stack, rng, cost) -> EnchantmentHelper.updateEnchantments(stack, mutable -> {
             for (var enchantment : EnchantmentHelper.selectEnchantment(rng, stack, cost, candidates.stream())) {
                 mutable.upgrade(enchantment.enchantment(), enchantment.level());
             }

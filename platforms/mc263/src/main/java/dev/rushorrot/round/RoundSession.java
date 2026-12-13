@@ -5,6 +5,8 @@ import dev.rushorrot.core.config.Difficulty;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.Bounty;
 import dev.rushorrot.core.round.HumanThreat;
+import dev.rushorrot.core.round.HuntPressure;
+import dev.rushorrot.core.round.Sortie;
 import dev.rushorrot.core.round.Refusal;
 import dev.rushorrot.core.round.RoundEngine;
 import dev.rushorrot.core.round.RoundPhase;
@@ -12,7 +14,6 @@ import dev.rushorrot.core.round.RoundSnapshot;
 import dev.rushorrot.core.round.RoundSnapshotCodec;
 import dev.rushorrot.core.round.RoundTransition;
 import dev.rushorrot.core.round.MonsterRole;
-import dev.rushorrot.core.round.MonsterSkill;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.DragonDeathArbiter;
@@ -1182,6 +1183,8 @@ public final class RoundSession implements AutoCloseable {
         engine = RoundEngine.restoreForRecovery(loaded.snapshot(), this::engineTime);
         endEntrants = loaded.endEntrants();
         events.clear(); queuedOnce.clear(); queuedConnections.clear(); queuedDamage.clear(); damageCoins.clear(); openRuns.clear();
+        // Their events went with the queue: none of them will commit.
+        arrowsInFlight.clear();
         deathBatches.clear(); capturedDeaths.clear(); endPortalProposals.clear();
         clearTotemSaves();
         terminalCandidate = null; firstDragonId = null; terminalFinisher = null; terminalQueued = false;
@@ -1610,23 +1613,6 @@ public final class RoundSession implements AutoCloseable {
         requestAction(() -> engine.proposePersonalHunt(UUID.randomUUID(), request, sortie), reply, "个人追猎出场身份已保存。");
     }
 
-    /** Reserves cooldown in SQLite before the success callback can create a native skill effect. */
-    public void requestMonsterSkill(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
-            MonsterSkill skill, long nowEpochMillis, Consumer<Reply> reply) {
-        if (competitionLocked()) { reply.accept(Reply.refused(Refusal.FROZEN, "本轮已冻结，不能使用怪物技能。")); return; }
-        requestAction(() -> engine.proposeMonsterSkill(UUID.randomUUID(), roundId, playerId,
-                lifeSequence, deploymentSequence, skill, nowEpochMillis), reply, "技能冷却已保存。");
-    }
-
-    /** Internal compensation for a reserved native effect that failed to begin. */
-    public void requestMonsterSkillCancelled(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
-            MonsterSkill skill, long consumedReadyAtMillis, long previousReadyAtMillis, Consumer<Reply> reply) {
-        if (competitionLocked()) { reply.accept(Reply.refused(Refusal.FROZEN, "本轮已冻结，不能退回技能冷却。")); return; }
-        requestAction(() -> engine.proposeMonsterSkillCancelled(UUID.randomUUID(), roundId, playerId,
-                lifeSequence, deploymentSequence, skill, consumedReadyAtMillis, previousReadyAtMillis),
-                reply, "技能未生效，已退回本次冷却。");
-    }
-
     public void requestMonsterReturn(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
             Consumer<Reply> reply) {
         requestMonsterReturn(roundId, playerId, lifeSequence, deploymentSequence, "", reply);
@@ -1666,8 +1652,106 @@ public final class RoundSession implements AutoCloseable {
                     || !player.sortie().landing()) {
                 return e.proposeCheckpoint(UUID.randomUUID(), false);
             }
-            return e.proposeMonsterLanded(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence);
+            return e.proposeMonsterLanded(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence,
+                    System.currentTimeMillis());
         });
+    }
+
+    /**
+     * A reserve-arrow event queued for the engine and not yet committed: a spend, or the move onto the quarry's new
+     * stars, by sortie {@code deploymentSequence} of life {@code lifeSequence} at {@code atEpochMillis}.
+     */
+    private record ArrowInFlight(UUID roundId, int lifeSequence, int deploymentSequence, boolean spend, long atEpochMillis) {}
+    /**
+     * Per player, its reserve-arrow events in the order they were queued, each dropped once committed (or refused into
+     * a checkpoint); {@link #installRecovery} drops them with the queue they were in.
+     */
+    private final Map<UUID, ArrayDeque<ArrowInFlight>> arrowsInFlight = new java.util.HashMap<>();
+
+    /**
+     * {@code playerId}'s reserve arrows (备箭) as the engine will find them: the committed stock, then each event still
+     * queued for it applied as the engine applies it, at its own moment, against the quarry's stars in the committed
+     * round ({@link Sortie.Reserve#spend(int, long)}, {@link Sortie.Reserve#restar}). Empty for a body that stocks none.
+     * Read it with {@link Sortie.Reserve#at(int, long)} and those same stars.
+     */
+    public Optional<Sortie.Reserve> arrowReserve(UUID playerId) {
+        if (engine == null) return Optional.empty();
+        var round = engine.committed();
+        var player = round.participants().get(playerId);
+        if (player == null || player.role() != ParticipantRole.MONSTER_DEPLOYED || player.arrowReserve().isEmpty()) return Optional.empty();
+        int stars = HuntPressure.quarryStars(round, playerId);
+        var view = player.arrowReserve().get();
+        var queued = arrowsInFlight.get(playerId);
+        if (queued != null) for (var event : queued) {
+            if (!event.roundId().equals(round.roundId()) || event.lifeSequence() != player.lifeSequence()
+                    || event.deploymentSequence() != player.monsterDeploymentSequence()) continue;
+            view = event.spend() ? view.spend(stars, event.atEpochMillis()).orElse(view) : view.restar(stars, event.atEpochMillis());
+        }
+        return Optional.of(view);
+    }
+
+    /**
+     * A skeleton out on sortie {@code deploymentSequence} loosed one reserve arrow (备箭) at {@code nowEpochMillis}. The
+     * arrow is already in flight: a click must loose at once, so the spend is queued like a landing instead of requested
+     * like an action (which a write still in flight would refuse), and the engine checks it against the stock when it
+     * applies. One the engine refuses (a stock the platform misread, a body that left in between) commits a checkpoint
+     * instead. Until committed it counts in {@link #arrowReserve}. Returns whether the spend was taken; false when the
+     * queue refused it.
+     */
+    public boolean arrowSpent(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, long nowEpochMillis) {
+        if (engine == null || stopping || state != State.OPEN || competitionLocked()
+                || !engine.committed().roundId().equals(roundId)) return false;
+        return queueArrowEvent(new ArrowInFlight(roundId, lifeSequence, deploymentSequence, true, nowEpochMillis), playerId,
+                e -> e.proposeArrowSpent(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence, nowEpochMillis));
+    }
+
+    /**
+     * The skeleton's quarry changed stars, seen at {@code nowEpochMillis}: its reserve arrows move onto the new table
+     * from that moment ({@link RoundEngine#proposeArrowRestar}). Queued only while {@link #arrowReserve}, the queued
+     * events counted, is on other stars than the quarry's, so a caller may ask every tick.
+     */
+    public void arrowRestar(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, long nowEpochMillis) {
+        if (engine == null || stopping || state != State.OPEN || competitionLocked()
+                || !engine.committed().roundId().equals(roundId)) return;
+        var round = engine.committed();
+        var player = round.participants().get(playerId);
+        var reserve = arrowReserve(playerId).orElse(null);
+        if (reserve == null || player.lifeSequence() != lifeSequence || player.monsterDeploymentSequence() != deploymentSequence
+                || reserve.stars() == HuntPressure.tier(HuntPressure.quarryStars(round, playerId))) return;
+        queueArrowEvent(new ArrowInFlight(roundId, lifeSequence, deploymentSequence, false, nowEpochMillis), playerId,
+                e -> e.proposeArrowRestar(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence, nowEpochMillis));
+    }
+
+    /** Queues a reserve-arrow event and counts it in flight until it is committed. */
+    private boolean queueArrowEvent(ArrowInFlight event, UUID playerId, Function<RoundEngine, RoundTransition> propose) {
+        // Counted before it is queued: the queue may apply it, and its write may complete, within this call.
+        var queued = arrowsInFlight.computeIfAbsent(playerId, ignored -> new ArrayDeque<>());
+        queued.addLast(event);
+        boolean taken = enqueueAt(clock.nanoTime(), e -> arrowEvent(e, event.roundId(), playerId, event.lifeSequence(),
+                event.deploymentSequence(), () -> propose.apply(e)), ignored -> dropArrowInFlight(playerId, event));
+        if (!taken) dropArrowInFlight(playerId, event);
+        return taken;
+    }
+
+    private void dropArrowInFlight(UUID playerId, ArrowInFlight event) {
+        var queued = arrowsInFlight.get(playerId);
+        if (queued == null) return;
+        queued.removeFirstOccurrence(event);
+        if (queued.isEmpty()) arrowsInFlight.remove(playerId);
+    }
+
+    /** A queued reserve-arrow event never fails the session: one that no longer applies commits a checkpoint. */
+    private static RoundTransition arrowEvent(RoundEngine e, UUID roundId, UUID playerId, int lifeSequence,
+            int deploymentSequence, java.util.function.Supplier<RoundTransition> event) {
+        var current = e.committed();
+        var player = current.participants().get(playerId);
+        if (current.roundId().equals(roundId) && player != null && player.role() == ParticipantRole.MONSTER_DEPLOYED
+                && player.lifeSequence() == lifeSequence && player.monsterDeploymentSequence() == deploymentSequence) {
+            // Refused (no arrow to hand, stars already moved, the sortie not landed): nothing to record.
+            try { return event.get(); }
+            catch (IllegalStateException | IllegalArgumentException stale) {}
+        }
+        return e.proposeCheckpoint(UUID.randomUUID(), false);
     }
 
     public void monsterDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence) {
@@ -1931,10 +2015,14 @@ public final class RoundSession implements AutoCloseable {
     private final java.util.Set<String> queuedOnce = new java.util.HashSet<>();
 
     private boolean enqueueAt(long time, Function<RoundEngine, RoundTransition> action) {
+        return enqueueAt(time, action, ignored -> {});
+    }
+
+    private boolean enqueueAt(long time, Function<RoundEngine, RoundTransition> action, Consumer<Reply> reply) {
         if (stopping || state != State.OPEN || !adaptersReady) return false;
         if (adminBoundary != null || shutdownBoundary != null && time > shutdownBoundary) return false;
         if (criticalQueued() >= EVENT_BUDGET) { fail("关键事件队列超出预算", new IllegalStateException("保留存档并停止比赛")); return false; }
-        events.add(new CriticalEvent(time, action));
+        events.add(new CriticalEvent(time, action, reply));
         drainEvent();
         return true;
     }
@@ -1953,7 +2041,7 @@ public final class RoundSession implements AutoCloseable {
                 if (next instanceof PlayerRequest request) { take(request); continue; }
                 var event = (CriticalEvent) next;
                 eventTime = event.time();
-                try { submit(event.action().apply(engine)); }
+                try { submit(event.action().apply(engine), event.reply(), ""); }
                 catch (RuntimeException error) { fail("关键事件应用失败", error); }
                 finally { eventTime = Long.MIN_VALUE; }
             }
@@ -2139,6 +2227,7 @@ public final class RoundSession implements AutoCloseable {
                 var result = supplyIo(() -> commitTransition(transition)).get();
                 complete(transition, result, null);
                 requireCommitted(result);
+                event.reply().accept(new Reply(true, ""));
             }
             // Every accepted evidence write precedes this barrier on the single IO worker.
             // A failed evidence write must never be followed by a clean-stop marker.
@@ -2225,8 +2314,14 @@ public final class RoundSession implements AutoCloseable {
     private record Loaded(RoundSnapshot snapshot, boolean fresh, long endEntrants) {}
     /** An entry of {@link #events}, run at {@code time}: when it arrived, or the earlier moment a critical event replays. */
     private sealed interface QueuedEvent permits CriticalEvent, PlayerRequest { long time(); }
-    /** Must produce a transition; failing to apply fails the session. */
-    private record CriticalEvent(long time, Function<RoundEngine, RoundTransition> action) implements QueuedEvent {}
+    /**
+     * Must produce a transition; failing to apply fails the session. {@code reply} hears once the event's transition
+     * (or the checkpoint it fell back to) is committed.
+     */
+    private record CriticalEvent(long time, Function<RoundEngine, RoundTransition> action, Consumer<Reply> reply)
+            implements QueuedEvent {
+        CriticalEvent(long time, Function<RoundEngine, RoundTransition> action) { this(time, action, ignored -> {}); }
+    }
     /** A player's request ({@link #requestAction}); refused at the head without a write when it no longer holds. */
     private record PlayerRequest(long time, UUID admits, Supplier<RoundTransition> action, Consumer<Reply> reply,
             String success) implements QueuedEvent {}

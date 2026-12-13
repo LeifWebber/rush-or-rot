@@ -2,19 +2,14 @@ package dev.rushorrot.monster;
 
 import dev.rushorrot.combat.MonsterCombatRuntime;
 import dev.rushorrot.core.config.RulesConfig;
-import dev.rushorrot.core.lobby.LobbyHints;
 import dev.rushorrot.core.round.BowArms;
 import dev.rushorrot.core.round.BowProfile;
 import dev.rushorrot.core.round.BowSkill;
-import dev.rushorrot.core.round.MonsterSkill;
-import dev.rushorrot.disguise.MonsterDisguise;
-import dev.rushorrot.lobby.LobbyInteractions;
 import dev.rushorrot.lobby.LobbyRuntime;
 import dev.rushorrot.monster.mixin.MonsterArrowAccessor;
 import dev.rushorrot.monster.mixin.MonsterLivingAccessor;
 import dev.rushorrot.monster.mixin.MonsterSkeletonAccessor;
 import dev.rushorrot.notice.ItemText;
-import dev.rushorrot.notice.Notices;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.component.DataComponents;
@@ -42,8 +37,8 @@ import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * A skeleton player's bow: drawing, releasing, the heavy bow's overdraw, the assault upgrade's quiver and the native
- * shot itself, with a player's bow feel (docs/plan/骷髅专武.md §2, §3, §4.4, §5): a weak release looses a weak arrow,
+ * A skeleton player's bow: drawing, releasing, the heavy bow's overdraw, the assault upgrade's reserve arrows (备箭) and
+ * the native shot itself, with a player's bow feel (docs/plan/骷髅专武.md §2, §3, §4.4, §5): a weak release looses a weak arrow,
  * the rest after a shot is the vanilla item cooldown, and the arrow leaves from the player's own eyes carrying its
  * motion. Only the sortie's own bow carries the upgrades and their skills; any other bow shoots as one never upgraded.
  * The body it shoots from is the {@link MonsterRoles} role ({@link Body}); this class keeps no per-player state of its
@@ -81,23 +76,22 @@ public final class MonsterBow {
          */
         private int chargeTick = -1, chargedTo;
         private double sneakCharge;
+        /**
+         * How the bow drawn now shoots, fixed when the draw began (docs/plan/骷髅专武.md §7): the quarry changing stars
+         * mid-draw changes the next draw, never this arrow. Null while the bow is not drawn.
+         */
+        private BowProfile drawProfile;
+        /** Whether the bow drawn now is the sortie's own ({@link #sortieBow}), whose upgrades {@code drawProfile} carries. */
+        private boolean drawnSortieBow;
         private int arrowsFired;
         /** The overdraw thresholds this draw has chimed for, one bit per {@link MonsterBowDisplay.OverdrawCue}. */
         private int overdrawCues;
         private InteractionHand bowHand = InteractionHand.MAIN_HAND;
-        /**
-         * fullDrawCued: this draw has chimed that releasing now opens the quiver; raisedPose: the native body was last
-         * shown with its bow raised; overdrawing: this draw borrows the experience bar ({@link MonsterBowGauge}).
-         */
-        private boolean fullDrawCued, raisedPose, overdrawing;
-        /**
-         * The quiver window (docs/plan/骷髅专武.md §5.1), while open: the hand its bow is in, the arrows still to loose,
-         * the server tick it closes at, the tick it last loosed an arrow (one per tick at most), and the rest after a
-         * shot the bow takes once it closes.
-         */
-        private boolean quiverOpen;
-        private InteractionHand quiverHand = InteractionHand.MAIN_HAND;
-        private int quiverLeft, quiverUntil, quiverShotTick, quiverRest;
+        /** This draw borrows the experience bar ({@link MonsterBowGauge}). */
+        private boolean overdrawing;
+        /** The server tick the last reserve arrow left at: one a tick at most (docs/plan/骷髅专武.md §5.1). */
+        private int reserveShotTick = Integer.MIN_VALUE;
+        private int reserveArrowsFired;
     }
 
     /** Ours alone: an overdrawn arrow trails crit particles for show, without the native crit's extra damage. */
@@ -107,73 +101,60 @@ public final class MonsterBow {
     /** How far from the owner's eyes, forward and down, the overdraw's particles gather: about where the bow is. */
     private static final double PARTICLE_FORWARD = 0.6, PARTICLE_DOWN = 0.3;
 
-    /** Dresses the sortie bow and raises the native body's bow while the quiver is open; runs whether or not the body may act. */
+    /**
+     * Dresses the sortie bow and records the move of its reserve arrows onto the quarry's new stars; runs whether or not
+     * the body may act.
+     */
     static void show(ServerPlayer player, Body body) {
         // A draw that ended without a release (cancelled, dropped, or the body may not act) gives the bar back here.
         if (body.bow().chargeTick < 0) endOverdraw(player, body.bow());
         if (body.form().skeleton()) {
             var arms = arms(player);
-            int tier = MonsterRoundRuntime.sortieTier(player);
-            MonsterBowDisplay.update(player, body.form(), arms, body.model() == null ? null : profile(player, body, arms, tier), tier,
-                    armsForSale(player), quiverCooldownRemaining(player), quiverCooldownMillis(player, body));
+            int stars = MonsterRoundRuntime.quarryStars(player);
+            MonsterBowDisplay.update(player, body.form(), arms, body.model() == null ? null : profile(player, body, arms, stars), stars,
+                    armsForSale(player));
+            MonsterRoundRuntime.restarArrows(player);
         } else MonsterBowDisplay.clear(player);
-        var bow = body.bow();
-        boolean raised = raised(player);
-        if (raised != bow.raisedPose) { bow.raisedPose = raised; MonsterDisguise.refreshMetadata(player); }
     }
-    /**
-     * A tick in which the body may act: drops a draw that ended, charges the draw, cues a full draw that would open the
-     * quiver, shows the overdraw, and closes the quiver once its time is up or its bow left the hand, or else shows
-     * what is left of it.
-     */
+    /** A tick in which the body may act: drops a draw that ended, charges the draw and shows the overdraw. */
     static void tick(ServerPlayer player, Body body, MinecraftServer server) {
         var bow = body.bow();
         int now = server.getTickCount();
         if (bow.chargeTick >= 0 && (!player.isUsingItem() || !player.getItemInHand(bow.bowHand).is(Items.BOW))) bow.chargeTick = -1;
         if (bow.chargeTick >= 0) {
-            var profile = profile(player, body, player.getItemInHand(bow.bowHand));
+            var profile = bow.drawProfile;
             // Each tick drawn adds the charge rate; only the held breath, while sneaking, adds more than the tick itself.
             if (now > bow.chargedTo) {
                 if (profile.charging(charge(bow, profile, now))) bow.sneakCharge += profile.chargeRate(player.isShiftKeyDown()) - 1;
                 bow.chargedTo = now;
             }
-            double charge = charge(bow, profile, now);
-            if (!bow.fullDrawCued && player.isShiftKeyDown() && profile.has(BowSkill.QUIVER)
-                    && quiverCooldownRemaining(player) <= 0 && profile.fullyDrawn(charge)) {
-                bow.fullDrawCued = true; MonsterBowDisplay.fullDrawCue(player);
-            }
-            overdraw(player, bow, profile, charge, now - bow.chargeTick);
-        }
-        if (bow.quiverOpen) {
-            // The quiver is loosed from the bow that opened it; switching it away closes the window.
-            if (now >= bow.quiverUntil || !sortieBow(player, player.getItemInHand(bow.quiverHand))) closeQuiver(player, bow);
-            else showQuiver(player, bow, now);
+            overdraw(player, bow, profile, charge(bow, profile, now), now - bow.chargeTick);
         }
     }
     /**
-     * Drops the draw in progress and closes the quiver: the body may not act, died or is leaving. Gives the experience
-     * bar back at once rather than on the next {@link #show}, which a dead or departed owner does not reach.
+     * Drops the draw in progress: the body may not act, died or is leaving. Gives the experience bar back at once rather
+     * than on the next {@link #show}, which a dead or departed owner does not reach.
      */
     static void cancel(ServerPlayer player, Body body) {
         body.bow().chargeTick = -1;
         endOverdraw(player, body.bow());
-        closeQuiver(player, body.bow());
     }
-    /** Whether the bow is being drawn or the quiver is open. */
-    static boolean busy(Body body) { return body.bow().quiverOpen || body.bow().chargeTick >= 0; }
+    /** Whether the bow is being drawn. */
+    static boolean busy(Body body) { return body.bow().chargeTick >= 0; }
     /** The bow's part of {@link MonsterRoles#status}. */
     static String status(Body body) {
-        return "quiverLeft=" + (body.bow().quiverOpen ? body.bow().quiverLeft : 0) + "; arrowsFired=" + body.bow().arrowsFired;
+        return "arrowsFired=" + body.bow().arrowsFired + "; reserveArrowsFired=" + body.bow().reserveArrowsFired;
     }
-    /** Forgets every bow dressing and borrowed experience bar when the server stops. */
-    static void reset() { MonsterBowDisplay.clearAll(); MonsterBowGauge.clearAll(); }
+    /** Forgets every bow dressing, borrowed experience bar and reserve arrow mask when the server stops. */
+    static void reset() { MonsterBowDisplay.clearAll(); MonsterBowGauge.clearAll(); MonsterReserveArrow.clearAll(); }
     /**
-     * The body is left: its bow's dressing and any borrowed experience bar go, and so does the rest after its last
-     * shot, which the vanilla cooldown keeps by item kind and would otherwise follow the player back to a human's bow.
+     * The body is left: its bow's dressing and any borrowed experience bar go, and so do the rest after its last
+     * shot, which the vanilla cooldown keeps by item kind and would otherwise follow the player back to a human's bow,
+     * and the reserve arrow's mask.
      */
     static void leave(ServerPlayer player) {
         // The role and its bow state are already gone; only the owner's presentation is left to take back.
-        MonsterBowDisplay.clear(player); MonsterBowGauge.clear(player);
+        MonsterBowDisplay.clear(player); MonsterBowGauge.clear(player); MonsterReserveArrow.leave(player);
         player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(new ItemStack(Items.BOW)));
     }
 
@@ -223,7 +204,7 @@ public final class MonsterBow {
             if (other != player) level.sendParticles(other, ParticleTypes.ENCHANTED_HIT, false, false, x, y, z, count, 0.15, 0.15, 0.15, 0);
     }
 
-    /** The draw no longer borrows the experience bar; the quiver's reading, which never overlaps a draw, is its own. */
+    /** The draw no longer borrows the experience bar. */
     private static void endOverdraw(ServerPlayer player, State bow) {
         if (!bow.overdrawing) return;
         bow.overdrawing = false;
@@ -231,20 +212,23 @@ public final class MonsterBow {
     }
 
     /**
-     * Starts drawing the bow in {@code hand}; refused while casting, drawing or resting after a shot. A refusal stops the
-     * draw the owner's client already began ({@link #refuse}). While the quiver is open, a use looses its next arrow
-     * instead ({@link #looseQuiver}): the window's item cooldown keeps the client from drawing, and the vanilla client
-     * still sends every use (MultiPlayerGameMode.useItem), which reaches here ahead of the server's own cooldown check
-     * (Fabric's UseItemCallback runs at the head of ServerPlayerGameMode.useItem).
+     * Starts drawing the bow in {@code hand}; refused while drawing or resting after a shot. A refusal stops the draw the
+     * owner's client already began ({@link #refuse}). Resting after a shot, a sneaking use looses a reserve arrow at
+     * once instead (docs/plan/骷髅专武.md §5.1): the vanilla client neither draws a cooling bow nor sends its release,
+     * but still sends every use (MultiPlayerGameMode.useItem), which reaches here ahead of the server's own cooldown
+     * check (Fabric's UseItemCallback runs at the head of ServerPlayerGameMode.useItem).
      */
     static boolean draw(ServerPlayer player, Body body, InteractionHand hand) {
         var bow = body.bow();
-        if (bow.quiverOpen) return looseQuiver(player, body, hand);
-        if (MonsterRoundRuntime.casting(player) || bow.chargeTick >= 0 || player.getCooldowns().isOnCooldown(player.getItemInHand(hand))) {
+        var weapon = player.getItemInHand(hand);
+        if (bow.chargeTick < 0 && player.getCooldowns().isOnCooldown(weapon) && player.isShiftKeyDown()
+                && looseReserve(player, body, profile(player, body, weapon), weapon)) return true;
+        if (bow.chargeTick >= 0 || player.getCooldowns().isOnCooldown(weapon)) {
             refuse(player); return false;
         }
         bow.chargeTick = player.level().getServer().getTickCount(); bow.chargedTo = bow.chargeTick; bow.sneakCharge = 0;
-        bow.overdrawCues = 0; bow.bowHand = hand; bow.fullDrawCued = false;
+        bow.drawProfile = profile(player, body, weapon); bow.drawnSortieBow = sortieBow(player, weapon);
+        bow.overdrawCues = 0; bow.bowHand = hand;
         player.startUsingItem(hand); return true;
     }
     /**
@@ -259,41 +243,54 @@ public final class MonsterBow {
                 List.of(SynchedEntityData.DataValue.create(flags, player.getEntityData().get(flags)))));
     }
     /**
-     * Looses the drawn bow. A full draw released while sneaking also opens the quiver of a bow that has it
-     * (docs/plan/骷髅专武.md §5.1): the released arrow is its first, shot as drawn, overdraw and all.
+     * Looses the drawn bow. Released while sneaking as a click ({@link BowProfile#CLICK_TICKS} ticks or fewer, however
+     * far it got) or short of a full draw, a bow with the reserve arrows looses one of them instead, at full power and
+     * with no rest after it (docs/plan/骷髅专武.md §5.1); so does a release too weak to loose anything else. A longer
+     * full draw is the ordinary arrow, the held breath and the overdraw as they are, and spends none. With none to hand
+     * the release is the ordinary one: a weak arrow short of the full draw, a full one past it. Sneaking counts as it is
+     * at the release alone.
+     *
+     * <p>Only the draw still in hand looses: once the server stopped using the bow (swapping hands does, as
+     * {@code ServerGamePacketListenerImpl.handlePlayerAction} stops the use on {@code SWAP_ITEM_WITH_OFFHAND}, and so
+     * does changing the selected hotbar slot), or another bow took the drawn one's place in the hand, the draw is void
+     * and nothing is loosed: the profile fixed at the draw belongs to the bow it was drawn with.
      */
     public static void release(ServerPlayer player) {
         var body = MonsterRoles.bowBody(player); if (body == null) return;
         var bow = body.bow();
         int started = bow.chargeTick; bow.chargeTick = -1;
+        var profile = bow.drawProfile; bow.drawProfile = null;
         endOverdraw(player, bow);
         var weapon = player.getItemInHand(bow.bowHand);
+        boolean drawn = player.isUsingItem() && player.getUsedItemHand() == bow.bowHand
+                && sortieBow(player, weapon) == bow.drawnSortieBow;
         player.stopUsingItem();
-        if (!MonsterRoundRuntime.canAct(player) || !body.form().skeleton() || !weapon.is(Items.BOW) || started < 0 || bow.quiverOpen) return;
-        var profile = profile(player, body, weapon);
-        double held = profile.charge(player.level().getServer().getTickCount() - started, bow.sneakCharge);
+        if (!MonsterRoundRuntime.canAct(player) || !body.form().skeleton() || !weapon.is(Items.BOW) || started < 0
+                || profile == null || !drawn) return;
+        int heldTicks = player.level().getServer().getTickCount() - started;
+        double held = profile.charge(heldTicks, bow.sneakCharge);
+        if (player.isShiftKeyDown() && profile.asksReserve(heldTicks, held) && looseReserve(player, body, profile, weapon)) return;
         // Too weak a release looses nothing and rests nothing, as a player's bow (BowItem.releaseUsing).
         if (!profile.looses(held)) return;
         shoot(player, body, profile.shot(held), weapon);
         if (profile.restTicks() > 0) player.getCooldowns().addCooldown(weapon, profile.restTicks());
-        // Sneak is read at release: crouching mid-draw still opens the quiver from a full draw.
-        if (!profile.fullyDrawn(held) || !player.isShiftKeyDown()) return;
-        if (profile.has(BowSkill.QUIVER)) openQuiver(player, body, bow.bowHand, profile.restTicks());
-        else if (!sortieBow(player, weapon) && arms(player).has(BowSkill.QUIVER))
-            quiverHint(player, "只有" + MonsterBowDisplay.bowName(body.form()) + "能备箭");
     }
-    /** Remaining quiver cooldown from the round's record or the celebration's; none outside both. */
-    static long quiverCooldownRemaining(ServerPlayer player) {
-        return MonsterRoundRuntime.skillRemaining(player, MonsterSkill.SKELETON_QUIVER).orElse(0);
-    }
-    /** The native body keeps its bow raised while the quiver opens and stays open. */
-    public static boolean raised(ServerPlayer player) {
-        var body = MonsterRoles.bowBody(player);
-        return body != null && body.form().skeleton() && (body.bow().quiverOpen || MonsterRoundRuntime.casting(player));
-    }
-    private static void quiverHint(ServerPlayer player, String text) {
-        LobbyInteractions.get(player.level().getServer()).ifPresent(router -> router.hints(player)
-                .offer("quiver", LobbyHints.Priority.PROGRESS, text, System.nanoTime() / 1_000_000 + 1500));
+    /**
+     * Looses one reserve arrow from {@code weapon} as {@code profile} shoots one ({@link BowProfile#quiverShot}), if it is
+     * the sortie's own bow with the skill, the reserve arrow is in its slot, none left it this tick and the round spends
+     * one ({@link MonsterRoundRuntime#spendArrow}). It adds no rest after the shot. Only the sortie's own bow carries the
+     * skill: a picked-up bow's profile has none.
+     */
+    private static boolean looseReserve(ServerPlayer player, Body body, BowProfile profile, ItemStack weapon) {
+        var bow = body.bow();
+        int now = player.level().getServer().getTickCount();
+        // The stock is shown by the reserve arrow in the hotbar's last slot; without it there is nothing to shoot.
+        if (!profile.has(BowSkill.QUIVER) || !sortieBow(player, weapon) || now == bow.reserveShotTick
+                || !MonsterReserveArrow.is(player, player.getInventory().getItem(MonsterReserveArrow.SLOT))
+                || !MonsterRoundRuntime.spendArrow(player)) return false;
+        bow.reserveShotTick = now; bow.reserveArrowsFired++;
+        shoot(player, body, profile.quiverShot(), weapon);
+        return true;
     }
     /**
      * Whether {@code stack} is the sortie's own bow (born or bought): the one bow with the upgrades and their skills. A
@@ -302,80 +299,18 @@ public final class MonsterBow {
     public static boolean sortieBow(ServerPlayer player, ItemStack stack) {
         return stack.is(Items.BOW) && MonsterItems.owned(player, stack);
     }
-    /** The quiver's whole cooldown for this sortie's tier, its window included ({@link MonsterSkill#cooldownMillis}). */
-    private static long quiverCooldownMillis(ServerPlayer player, Body body) {
-        // The same tier the engine reserves the cooldown with, so the bow's display never disagrees with the round.
-        return MonsterSkill.SKELETON_QUIVER.cooldownMillis(MonsterRoundRuntime.committedTier(player));
-    }
-    /**
-     * Asks the round to open the quiver of the bow in {@code hand} once the cooldown is reserved; a cooling quiver only
-     * says how long it has left. The window and the rest after it are reserved together, now
-     * ({@link MonsterSkill#cooldownMillis}). Only a sortie's wallet carries upgrades, so no bow has the quiver without
-     * one; a sortie gathered into the winner's celebration keeps its wallet, and with it the quiver
-     * ({@link MonsterRoundRuntime#cast} then keeps the cooldown in memory).
-     */
-    private static void openQuiver(ServerPlayer player, Body body, InteractionHand hand, int restTicks) {
-        long remaining = quiverCooldownRemaining(player);
-        if (remaining > 0) { quiverHint(player, "备箭冷却中 · " + Notices.key((remaining + 999) / 1000) + " 秒"); return; }
-        LobbyRuntime.interruptChannel(player, "施放技能");
-        MonsterRoundRuntime.cast(player, MonsterSkill.SKELETON_QUIVER, () -> {
-            if (MonsterRoles.bowBody(player) != body || body.bow().quiverOpen || !sortieBow(player, player.getItemInHand(hand))) return false;
-            startQuiver(player, body.bow(), player.getItemInHand(hand), hand, restTicks); return true;
-        });
-    }
-    /**
-     * Opens the quiver window: {@link BowProfile#QUIVER_ARROWS} − 1 arrows left for the next {@link BowProfile#QUIVER_TICKS}.
-     * The bow takes an item cooldown as long as the window, so the owner's client neither draws it nor slows down, yet
-     * still sends every use; the owner's experience bar shows the arrows and the time left.
-     */
-    private static void startQuiver(ServerPlayer player, State bow, ItemStack weapon, InteractionHand hand, int restTicks) {
-        int now = player.level().getServer().getTickCount();
-        bow.quiverOpen = true; bow.quiverHand = hand; bow.quiverLeft = BowProfile.QUIVER_ARROWS - 1;
-        bow.quiverUntil = now + BowProfile.QUIVER_TICKS; bow.quiverShotTick = now; bow.quiverRest = restTicks;
-        player.getCooldowns().addCooldown(weapon, BowProfile.QUIVER_TICKS);
-        showQuiver(player, bow, now);
-    }
-    /** The quiver's next arrow, if {@code hand} holds the bow that opened it and none was loosed this tick. */
-    private static boolean looseQuiver(ServerPlayer player, Body body, InteractionHand hand) {
-        var bow = body.bow();
-        int now = player.level().getServer().getTickCount();
-        var weapon = player.getItemInHand(hand);
-        if (hand != bow.quiverHand || !sortieBow(player, weapon) || now == bow.quiverShotTick || now >= bow.quiverUntil) return false;
-        bow.quiverShotTick = now;
-        // A quiver arrow adds no rest of its own; the bow rests once the window closes.
-        shoot(player, body, profile(player, body).quiverShot(), weapon);
-        if (--bow.quiverLeft <= 0) closeQuiver(player, bow);
-        else showQuiver(player, bow, now);
-        return true;
-    }
-    /** The owner's experience bar during the quiver: the arrows left as the level, the time left as the fill. */
-    private static void showQuiver(ServerPlayer player, State bow, int now) {
-        MonsterBowGauge.show(player, bow.quiverLeft, (float) (bow.quiverUntil - now) / BowProfile.QUIVER_TICKS);
-    }
-    /**
-     * Closes an open quiver, however it ended: the experience bar goes back to the real one, the window's cooldown comes
-     * off the bow, and the bow takes its ordinary rest after a shot.
-     */
-    private static void closeQuiver(ServerPlayer player, State bow) {
-        if (!bow.quiverOpen) return;
-        bow.quiverOpen = false; bow.quiverLeft = 0;
-        MonsterBowGauge.clear(player);
-        var cooldowns = player.getCooldowns();
-        var plain = new ItemStack(Items.BOW);
-        cooldowns.removeCooldown(cooldowns.getCooldownGroup(plain));
-        if (bow.quiverRest > 0) cooldowns.addCooldown(plain, bow.quiverRest);
-    }
     public static ItemStack selectedArrow(ServerPlayer player) {
         if (shootable(player, player.getOffhandItem())) return player.getOffhandItem();
         for (int i = 0; i < 36; i++) if (shootable(player, player.getInventory().getItem(i))) return player.getInventory().getItem(i);
         return new ItemStack(Items.ARROW);
     }
     /**
-     * Arrows the body would loose: a bought tipped arrow whose potion the form's own arrows already carry adds
-     * nothing, so a stray keeps its slowness arrows and a bogged its poison arrows in the backpack, unspent.
+     * Arrows the body would loose: never the reserve arrow, and a bought tipped arrow whose potion the form's own arrows
+     * already carry adds nothing, so a stray keeps its slowness arrows and a bogged its poison arrows in the backpack, unspent.
      */
     private static boolean shootable(ServerPlayer player, ItemStack stack) {
-        if (!stack.is(ItemTags.ARROWS)) return false;
+        // The reserve arrow only shows the stock; the bow never shoots it (docs/plan/骷髅专武.md §5.1).
+        if (!stack.is(ItemTags.ARROWS) || MonsterItems.matches(player, stack, MonsterReserveArrow.PURPOSE)) return false;
         var form = MonsterRoles.currentForm(player);
         var own = form == null ? null : form.arrowEffect();
         if (own == null || !MonsterItems.matches(player, stack, SHOP_ARROW)) return true;
@@ -402,25 +337,25 @@ public final class MonsterBow {
     private static BowArms arms(ServerPlayer player) { return MonsterRoundRuntime.sortieKit(player).bowArms(); }
     /** Whether a witch sells this body bow upgrades: in a formal round, not to a development fixture outside one. */
     private static boolean armsForSale(ServerPlayer player) { return MonsterRoundRuntime.rules(player).isPresent(); }
-    /** This sortie's bow: its upgrades at the sortie's tier ({@link #profile(ServerPlayer, Body, BowArms, int)}). */
+    /** This sortie's bow: its upgrades at its quarry's current stars ({@link #profile(ServerPlayer, Body, BowArms, int)}). */
     private static BowProfile profile(ServerPlayer player, Body body) {
-        return profile(player, body, arms(player), MonsterRoundRuntime.sortieTier(player));
+        return profile(player, body, arms(player), MonsterRoundRuntime.quarryStars(player));
     }
     /** How {@code weapon} shoots: the sortie's own bow with its upgrades, any other bow as one never upgraded. */
     private static BowProfile profile(ServerPlayer player, Body body, ItemStack weapon) {
         return sortieBow(player, weapon) ? profile(player, body)
-                : profile(player, body, BowArms.NONE, MonsterRoundRuntime.sortieTier(player));
+                : profile(player, body, BowArms.NONE, MonsterRoundRuntime.quarryStars(player));
     }
     /**
-     * The bow {@code arms} make at {@code tier}, from the round's draw time and the native model's own rest between
+     * The bow {@code arms} make against a quarry of {@code stars}, from the round's draw time and the native model's own rest between
      * shots (AbstractSkeleton.reassessWeaponGoal: bogged and parched are slower).
      */
-    private static BowProfile profile(ServerPlayer player, Body body, BowArms arms, int tier) {
+    private static BowProfile profile(ServerPlayer player, Body body, BowArms arms, int stars) {
         var skeleton = (MonsterSkeletonAccessor) body.model();
         var difficulty = player.level().getDifficulty();
         return arms.profile((int) body.value("skeleton.bowChargeTicks"),
                 difficulty == Difficulty.HARD ? skeleton.ror$getHardAttackInterval() : skeleton.ror$getAttackInterval(),
-                difficulty.getId(), tier);
+                difficulty.getId(), stars);
     }
     /**
      * Looses {@code shot} from {@code weapon}: the native model makes the arrow, so its damage scales with power as a
@@ -429,7 +364,7 @@ public final class MonsterBow {
      * ({@link BowProfile.Shot#baseDamageScale}). It leaves from the player's own eyes and carries the player's motion,
      * as an arrow from a player's bow does ({@code Projectile.shootFromRotation}). An overdrawn arrow also knocks back by
      * its {@link BowProfile.Shot#punch}, may disable a shield ({@link #breaksShield}) and trails crit particles that add
-     * no damage ({@link #overdrawn}). The rest after the shot is the caller's: a quiver arrow adds none.
+     * no damage ({@link #overdrawn}). The rest after the shot is the caller's: a reserve arrow adds none.
      */
     private static void shoot(ServerPlayer player, Body body, BowProfile.Shot shot, ItemStack weapon) {
         if (weapon.isEmpty()) return;
@@ -495,8 +430,8 @@ public final class MonsterBow {
     }
     /**
      * {@code stack}, a copy of what {@code player} holds, as other players see it on the native body: the sortie's own
-     * bow glints once any of its directions is upgraded, as a native skeleton's enchanted bow would (§8). The owner's
-     * own glint means the quiver is ready and comes from {@link MonsterBowDisplay} instead; a picked-up bow is as it is.
+     * bow glints once any of its directions is upgraded, as a native skeleton's enchanted bow would (§8). The owner sees
+     * the same glint through {@link MonsterBowDisplay}; a picked-up bow is as it is.
      */
     static ItemStack observed(ServerPlayer player, ItemStack stack) {
         if (sortieBow(player, stack) && arms(player).upgraded()) stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);

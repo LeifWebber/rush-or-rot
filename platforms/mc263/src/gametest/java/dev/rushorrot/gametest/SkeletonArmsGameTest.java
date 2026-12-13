@@ -5,10 +5,10 @@ import dev.rushorrot.core.round.BowArms;
 import dev.rushorrot.core.round.BowProfile;
 import dev.rushorrot.core.round.BowSkill;
 import dev.rushorrot.core.round.HuntPressure;
-import dev.rushorrot.core.round.MonsterSkill;
 import dev.rushorrot.core.round.MonsterWallet;
 import dev.rushorrot.core.round.ShopOffer;
 import dev.rushorrot.monster.MonsterBow;
+import dev.rushorrot.monster.MonsterReserveArrow;
 import dev.rushorrot.monster.MonsterRoles;
 import dev.rushorrot.monster.MonsterRoundRuntime;
 import java.util.LinkedHashMap;
@@ -39,23 +39,26 @@ import net.minecraft.world.entity.EquipmentSlot;
  * on a dedicated hardcore round.
  */
 public final class SkeletonArmsGameTest {
-    /** Full speed of a full draw: the steady upgrade's gain over a native arrow, scaled by the sortie's tier. */
-    private static double fullDrawSpeed(int tier) {
-        return BowProfile.BASE_VELOCITY + 1.6 * dev.rushorrot.core.round.HuntPressure.armsShare(tier);
+    /** Full speed of a full draw: the steady upgrade's gain over a native arrow, scaled by the quarry's stars. */
+    private static double fullDrawSpeed(int stars) {
+        return BowProfile.BASE_VELOCITY + 1.6 * dev.rushorrot.core.round.HuntPressure.armsShare(stars);
     }
-    /** The shot's spread moves its speed by a few percent (Projectile.getMovementToShoot); the tiers are 30% apart. */
+    /** The shot's spread moves its speed by a few percent (Projectile.getMovementToShoot); one star and five are 30% apart. */
     private static final double SPEED_TOLERANCE = .08;
 
     /**
      * Steady and assault both at the top, bought through the shared ladder. Against five stars a full draw leaves at
      * about 3.2 and the bow never rests; the owner's bow lists its skills, the levels and the full share, and other
      * players see the bow glint while the real stack stays plain. A plain bow in the same hand shoots as one never
-     * upgraded ({@link #aPlainBowIsNotUpgraded}); the quiver opens, looses and closes ({@link #quiverOpensLoosesAndCloses});
+     * upgraded ({@link #aPlainBowIsNotUpgraded}); the reserve arrows are loosed, kept and recharged ({@link #reserveArrows});
      * gathering pays for a hit on T and not for a shielded one ({@link #gatheringPaysForHitsThatLand}). Then the heavy
      * bow's overdraw, bought during a return to the camp
      * ({@link #heavyBowOverdraws}): a dedicated storage holds one formal round, so it goes on in the same round. With
-     * every direction at the top, the held breath and the quiver work together ({@link #heldBreathBesideTheQuiver}). Last,
-     * resumed onto a one-star human the same bow brings 40% of each gain: about 2.24, and it rests after the shot.
+     * every direction at the top, the held breath and the reserve arrows work together ({@link #heldBreathBesideTheReserve}).
+     * Last, resumed onto a one-star human the stock is full at the one-star cap and a reserve arrow adds no rest
+     * ({@link #oneStarReserve}); the same bow brings 40% of each gain: about 2.24, and it rests after the shot; and
+     * once that human is raised to five stars while M is still out, the same sortie's bow brings the full share again
+     * and its stock moves onto the five-star table (docs/plan/骷髅专武.md §5.1, §7).
      */
     @GameTest(maxTicks = 30000)
     public void boughtBowUpgradesShapeTheShotAndTheHeavyBowOverdraws(GameTestHelper test) {
@@ -71,8 +74,8 @@ public final class SkeletonArmsGameTest {
             var lore = SkeletonArmsFixtures.shownLore(test, f, slot);
             test.assertTrue(lore.contains("冲锋 5 级 · 沉稳 5 级 · 重弓 1 级"), "The owner's bow lists its levels: " + lore);
             test.assertTrue(lore.contains("本次追 ★5，专武发挥 100%"), "The owner's bow states the full share against five stars: " + lore);
-            test.assertValueEqual(lore.subList(0, 3), List.of(QUIVER_LINE, GATHER_LINE, "备箭已就绪"),
-                    "The owner's bow lists its skills first, then the quiver's readiness: " + lore);
+            test.assertValueEqual(lore.subList(0, 2), List.of(RESERVE_LINE, GATHER_LINE), "The owner's bow lists its skills first: " + lore);
+            test.assertTrue(SkeletonArmsFixtures.shownBow(test, f, slot).hasFoil(), "The owner sees the upgraded bow glint");
             test.assertTrue(SkeletonArmsFixtures.glints(MonsterRoles.actualEquipment(player, EquipmentSlot.MAINHAND)),
                     "Other players see the upgraded bow glint");
             test.assertFalse(player.getMainHandItem().has(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE),
@@ -84,11 +87,16 @@ public final class SkeletonArmsGameTest {
             test.assertFalse(shot.resting(), "Assault at the top leaves no rest after a shot");
         });
         aPlainBowIsNotUpgraded(test, sequence, f);
-        quiverOpensLoosesAndCloses(test, sequence, f);
+        reserveArrows(test, sequence, f);
         gatheringPaysForHitsThatLand(test, sequence, f);
         heavyBowOverdraws(test, sequence, f);
-        heldBreathBesideTheQuiver(test, sequence, f);
+        heldBreathBesideTheReserve(test, sequence, f);
+        aClickIsAReserveArrowHoweverFarItDrew(test, sequence, f);
+        aSwappedBowLoosesNothing(test, sequence, f);
+        aFullBodyParkedOverTheNinthSlot(test, sequence, f);
         SkeletonArmsFixtures.returnAndResume(test, sequence, f, 1, 3);
+        theResumedBodyKeepsTheNinthSlotForTheReserveArrow(test, sequence, f);
+        oneStarReserve(test, sequence, f);
         // The heavy bow is at the top by now and a one-star draw is full after 12 ticks: held just past that, the arrow
         // has next to no overdraw, so the speed is still the steady upgrade's share.
         SkeletonArmsFixtures.fullDrawShot(test, sequence, f, ONE_STAR_HOLD, shot -> {
@@ -98,6 +106,19 @@ public final class SkeletonArmsGameTest {
                     "A one-star full draw leaves at about " + expected + ": " + shot.speed());
             test.assertTrue(shot.resting(), "Against one star the assault upgrade leaves part of the rest");
         });
+        sequence.thenExecute(() -> test.assertTrue(SkeletonArmsFixtures.shownLore(test, f, f.monster.player.getInventory().getSelectedSlot())
+                .contains("本次追 ★1，专武发挥 40%"), "The bow states the one-star share"));
+        // The quarry climbs while the sortie is out: the bow follows at once, without a new sortie.
+        SkeletonArmsFixtures.lockStars(sequence, f, 5);
+        sequence.thenIdle(2).thenExecute(() -> {
+            test.assertValueEqual(MonsterRoundRuntime.quarryStars(f.monster.player), 5, "The sortie reads its quarry's new stars");
+            test.assertValueEqual(SkeletonArmsFixtures.profile(f).fullDrawTicks(), FULL_DRAW, "The bow draws as against five stars again");
+            var lore = SkeletonArmsFixtures.shownLore(test, f, f.monster.player.getInventory().getSelectedSlot());
+            test.assertTrue(lore.contains("本次追 ★5，专武发挥 100%"), "The bow's description follows the quarry's stars: " + lore);
+        }).thenWaitUntil(() -> f.await(f.monster.participant().arrowReserve().map(r -> r.stars() == 5).orElse(false)
+                        && !f.session.mutationPending(), "The stock's move onto five stars is committed"))
+                .thenExecute(() -> test.assertValueEqual(f.monster.participant().arrowReserve().orElseThrow().cap(), HuntPressure.reserveArrows(5),
+                        "The stock now fills toward the five-star cap"));
         sequence.thenSucceed();
     }
 
@@ -105,10 +126,12 @@ public final class SkeletonArmsGameTest {
     private static final int ONE_STAR_HOLD = new BowArms(5, 5, 5).profile(20, 0, 2, 1).fullDrawTicks() + 1;
     /** The full draw of every direction at the top against five stars, which the heavy bow's draws below count from. */
     private static final int FULL_DRAW = new BowArms(5, 5, 5).profile(20, 0, 2, 5).fullDrawTicks();
+    /** Half the full draw of assault and steady at the top against five stars: a weak arrow, but one. */
+    private static final int HALF_DRAW = new BowArms(5, 5, 1).profile(20, 0, 2, 5).fullDrawTicks() / 2;
     /** M stands this far east of T, so an arrow aimed at T arrives within a tick or two and a few degrees of spread still hit. */
     private static final double RANGE = 4;
-    /** The skill lines of a bow with the quiver and gathering (docs/plan/骷髅专武.md §8). */
-    private static final String QUIVER_LINE = "备箭：潜行时拉满弓松手，5 秒内右键连射，共 5 支", GATHER_LINE = "采集：射中人类额外获得怪物币",
+    /** The skill lines of a bow with the reserve arrows and gathering (docs/plan/骷髅专武.md §8). */
+    private static final String RESERVE_LINE = "备箭：潜行时单击右键射出，存量见快捷栏第 9 格", GATHER_LINE = "采集：射中人类额外获得怪物币",
             BREATH_LINE = "屏息：潜行时蓄力速度 ×2";
 
     /**
@@ -148,128 +171,206 @@ public final class SkeletonArmsGameTest {
     }
 
     /**
-     * The quiver (docs/plan/骷髅专武.md §5.1), assault at the top against five stars, M facing away from T.
+     * The reserve arrows (docs/plan/骷髅专武.md §5.1), assault and steady at the top against five stars, M facing away
+     * from T.
      * <ol>
-     *   <li>A sneaking full draw looses its arrow at once and, once the round has reserved the cooldown (the tier's rest
-     *   plus the window), opens the quiver: the bow takes the window's item cooldown, the owner's bar reads 4.</li>
-     *   <li>Each use in the window looses one more arrow without drawing, a second use in the same tick none; the fifth
-     *   arrow closes it: the cooldown comes off the bow (no rest at five stars), the bar shows the real experience, and
-     *   the next use draws the bow as usual.</li>
-     *   <li>While the quiver cools down, a sneaking full draw is one arrow and opens nothing.</li>
-     *   <li>Once ready again, a quiver left alone closes by itself after {@link BowProfile#QUIVER_TICKS}.</li>
+     *   <li>The sortie landed with the stock full: the hotbar's last slot holds seven glinting reserve arrows without an
+     *   overlay, and the bow never picks them to shoot.</li>
+     *   <li>A sneaking click looses one at once at the full draw's power and spends it; the bow takes no rest and the
+     *   reserve arrow shows six under the next one's overlay once the spending is committed.</li>
+     *   <li>A full draw released sneaking is the ordinary arrow; a standing click looses nothing: neither spends one.</li>
+     *   <li>Resting after a shot, a sneaking use looses one at once, a second in the same tick none.</li>
+     *   <li>Loosed down to none, the reserve arrow is one arrow without the glint, a sneaking use while resting looses
+     *   nothing, and a short sneaking draw is the ordinary weak arrow.</li>
+     *   <li>The stock recharges with time up to the five-star cap and no further.</li>
+     *   <li>Moved out of its slot, or onto the cursor, the reserve arrow is back at once, and what took its slot goes where it was.</li>
      * </ol>
      */
-    private static void quiverOpensLoosesAndCloses(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
-        int[] opened = new int[1];
+    private static void reserveArrows(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
+        int cap = HuntPressure.reserveArrows(5);
+        int[] count = new int[2];
         sequence.thenExecute(() -> {
             SkeletonArmsFixtures.stand(f, f.target, f.anchor, -90, 0);
             SkeletonArmsFixtures.stand(f, f.monster, f.anchor.add(RANGE, 0, 0), -90, 0);
+            var player = f.monster.player;
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), cap, "The sortie landed with the five-star stock full");
+            var shown = SkeletonArmsFixtures.ninthSlot(f);
+            test.assertTrue(MonsterReserveArrow.is(player, shown), "The hotbar's last slot holds the reserve arrow: " + shown);
+            test.assertTrue(shown.getCount() == cap && shown.hasFoil(), "Seven reserve arrows glint: " + shown);
+            test.assertFalse(player.getCooldowns().isOnCooldown(shown), "A full stock shows no overlay");
+            test.assertFalse(MonsterReserveArrow.is(player, MonsterBow.selectedArrow(player)), "The bow never shoots the reserve arrow");
         });
 
-        // 1. Opening.
-        sneakingFullDraw(test, sequence, f);
-        sequence.thenWaitUntil(() -> f.await(SkeletonArmsFixtures.quiverLeft(f) == 4, "The quiver opens once the round reserved it"))
+        // 2. A sneaking click.
+        click(test, sequence, f, true, shot -> {
+            var bow = SkeletonArmsFixtures.profile(f).quiverShot();
+            test.assertTrue(Math.abs(shot.speed() - bow.velocity()) <= bow.velocity() * SPEED_TOLERANCE,
+                    "A reserve arrow leaves at the full draw's speed " + bow.velocity() + ": " + shot.speed());
+            test.assertFalse(shot.resting(), "A reserve arrow adds no rest");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), cap - 1, "It is spent at once");
+        });
+        sequence.thenWaitUntil(() -> f.await(!f.session.mutationPending() && SkeletonArmsFixtures.ninthSlot(f).getCount() == cap - 1,
+                        "The spent arrow is committed and shown"))
                 .thenExecute(() -> {
-                    var player = f.monster.player;
-                    test.assertTrue(player.getCooldowns().isOnCooldown(player.getMainHandItem()),
-                            "The open quiver puts the window's cooldown on the bow");
-                    var levels = experienceLevels(f);
-                    test.assertTrue(!levels.isEmpty() && levels.getLast() == BowProfile.QUIVER_ARROWS - 1,
-                            "The owner's bar reads the arrows left: " + levels);
-                    test.assertTrue(MonsterBow.raised(player), "The native body holds its bow raised while the quiver is open");
-                    long readyAt = f.monster.participant().monsterSkillReadyAtMillis().getOrDefault(MonsterSkill.SKELETON_QUIVER, 0L);
-                    long left = readyAt - System.currentTimeMillis();
-                    long expected = HuntPressure.quiverCooldownMillis(5) + MonsterSkill.QUIVER_WINDOW_MILLIS;
-                    test.assertTrue(left > expected - 3_000 && left <= expected,
-                            "The round reserved the five-star rest and the window, " + expected + " ms: " + left + " ms left");
+                    var shown = SkeletonArmsFixtures.ninthSlot(f);
+                    test.assertTrue(shown.hasFoil(), "Six arrows still glint");
+                    test.assertTrue(f.monster.player.getCooldowns().isOnCooldown(shown), "The next arrow's progress shows as the overlay");
+                    test.assertValueEqual(f.monster.participant().arrowReserve().orElseThrow().at(System.currentTimeMillis()).arrows(),
+                            cap - 1, "The round committed the spent arrow");
                 });
 
-        // 2. Four more arrows, one use each; the fifth closes the window.
-        for (int arrow = 2; arrow <= BowProfile.QUIVER_ARROWS; arrow++) {
-            boolean last = arrow == BowProfile.QUIVER_ARROWS;
-            int left = BowProfile.QUIVER_ARROWS - arrow;
-            sequence.thenIdle(1).thenExecute(() -> {
-                var player = f.monster.player;
-                int before = SkeletonArmsFixtures.arrowsFired(f);
-                test.assertTrue(MonsterRoles.useControl(player, InteractionHand.MAIN_HAND), "A use in the open quiver looses an arrow");
-                test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before + 1, "One use, one arrow at once");
-                test.assertFalse(player.isUsingItem(), "The quiver never draws the bow");
-                test.assertValueEqual(SkeletonArmsFixtures.quiverLeft(f), left, "Arrows left in the quiver");
-                if (!last) {
-                    test.assertFalse(MonsterRoles.useControl(player, InteractionHand.MAIN_HAND), "A second use in the same tick looses nothing");
-                    test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before + 1, "At most one quiver arrow a tick");
-                    var levels = experienceLevels(f);
-                    test.assertValueEqual(levels.getLast(), left, "The owner's bar counts down the arrows left: " + levels);
-                    return;
-                }
-                test.assertFalse(player.getCooldowns().isOnCooldown(player.getMainHandItem()),
-                        "The fifth arrow closes the quiver and its cooldown comes off the bow; five stars leave no rest");
-                var shown = f.monster.client.packets(ClientboundSetExperiencePacket.class).getLast();
-                test.assertTrue(shown.getExperienceLevel() == player.experienceLevel && shown.getExperienceProgress() == player.experienceProgress,
-                        "The owner's bar shows the real experience again: " + shown.getExperienceLevel() + " / "
-                                + shown.getExperienceProgress() + " for " + player.experienceLevel + " / " + player.experienceProgress);
-                test.assertTrue(MonsterRoles.useControl(player, InteractionHand.MAIN_HAND) && player.isUsingItem(),
-                        "After the quiver a use draws the bow as usual");
-                // Let go at once: too weak to loose anything.
-                MonsterBow.release(player);
-                test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before + 1, "A release at once looses nothing");
-            });
-        }
+        // 3. A full draw released sneaking, and a standing click, spend none.
+        SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
+        sequence.thenExecute(() -> f.monster.player.setShiftKeyDown(true)).thenIdle(25).thenExecute(() -> {
+            var player = f.monster.player;
+            count[0] = SkeletonArmsFixtures.arrowsFired(f); count[1] = SkeletonArmsFixtures.reserveArrowsFired(f);
+            MonsterBow.release(player);
+            player.setShiftKeyDown(false);
+            test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), count[0] + 1, "A sneaking full draw looses its arrow");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), count[1], "A sneaking full draw is no reserve arrow");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), cap - 1, "A sneaking full draw spends none");
+        });
+        click(test, sequence, f, false, null);
+        sequence.thenExecute(() -> test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), cap - 1, "A standing click spends none"));
 
-        // 3. Cooling down: one arrow, nothing opens.
-        sneakingFullDraw(test, sequence, f);
-        sequence.thenExecute(() -> test.assertFalse(MonsterRoundRuntime.casting(f.monster.player), "A cooling quiver asks the round for nothing"))
-                .thenIdle(2)
-                .thenExecute(() -> test.assertValueEqual(SkeletonArmsFixtures.quiverLeft(f), 0, "A cooling quiver does not open"));
+        // 4. Resting after a shot: a sneaking use looses one at once, one a tick.
+        sequence.thenExecute(() -> {
+            var player = f.monster.player;
+            player.getCooldowns().addCooldown(player.getMainHandItem(), 100);
+            player.setShiftKeyDown(true);
+            count[0] = SkeletonArmsFixtures.reserveArrowsFired(f);
+            test.assertTrue(MonsterRoles.useControl(player, InteractionHand.MAIN_HAND), "Resting, a sneaking use looses a reserve arrow");
+            test.assertFalse(player.isUsingItem(), "It never draws the bow");
+            test.assertFalse(MonsterRoles.useControl(player, InteractionHand.MAIN_HAND), "A second use in the same tick looses nothing");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), count[0] + 1, "At most one reserve arrow a tick");
+        }).thenIdle(1).thenExecute(() -> {
+            test.assertTrue(MonsterRoles.useControl(f.monster.player, InteractionHand.MAIN_HAND), "The next tick looses the next one");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), count[0] + 2, "One more reserve arrow");
+        });
 
-        // 4. Ready again, the quiver left alone closes when its time is up.
+        // 5. Down to none.
         sequence.thenWaitUntil(() -> {
-            long left = MonsterRoundRuntime.skillRemaining(f.monster.player, MonsterSkill.SKELETON_QUIVER).orElse(0);
-            // The cooldown runs on wall time: slow the ticks down rather than spend the test's tick budget on it.
-            if (left > 0) java.util.concurrent.locks.LockSupport.parkNanos(Math.min(left, 50) * 1_000_000L);
-            test.assertValueEqual(left, 0L, "The quiver's cooldown has run out");
-        });
-        sneakingFullDraw(test, sequence, f);
-        sequence.thenWaitUntil(() -> f.await(SkeletonArmsFixtures.quiverLeft(f) == 4, "The quiver opens again"))
-                .thenExecute(() -> opened[0] = f.server.getTickCount())
-                .thenIdle(BowProfile.QUIVER_TICKS - 10)
+            var player = f.monster.player;
+            if (SkeletonArmsFixtures.reserveLeft(f) > 0) MonsterRoles.useControl(player, InteractionHand.MAIN_HAND);
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), 0, "Every reserve arrow is loosed");
+        }).thenExecute(() -> {
+            var player = f.monster.player;
+            int fired = SkeletonArmsFixtures.reserveArrowsFired(f);
+            test.assertFalse(MonsterRoles.useControl(player, InteractionHand.MAIN_HAND), "With none left, a sneaking use while resting looses nothing");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), fired, "No reserve arrow without stock");
+            player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(player.getMainHandItem()));
+            player.setShiftKeyDown(false);
+            f.level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(128), arrow -> arrow.getOwner() == player)
+                    .forEach(AbstractArrow::discard);
+            // A short draw at once, before the next arrow comes: two seconds away at five stars.
+            player.setYRot(-90); player.setXRot(0); player.setYHeadRot(-90);
+            test.assertTrue(MonsterRoles.useControl(player, InteractionHand.MAIN_HAND), "The skeleton draws its bow");
+            player.setShiftKeyDown(true);
+            count[1] = fired;
+        }).thenIdle(HALF_DRAW).thenExecute(() -> {
+            var player = f.monster.player;
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), 0, "Still none to hand at the release");
+            int before = SkeletonArmsFixtures.arrowsFired(f);
+            MonsterBow.release(player);
+            player.setShiftKeyDown(false);
+            test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before + 1, "With none to hand, a short sneaking draw looses its own arrow");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), count[1], "It is no reserve arrow");
+            var arrows = f.level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(4),
+                    arrow -> arrow.getOwner() == player && !arrow.isRemoved());
+            test.assertValueEqual(arrows.size(), 1, "One weak arrow");
+            double full = SkeletonArmsFixtures.profile(f).quiverShot().velocity();
+            test.assertTrue(arrows.getFirst().getDeltaMovement().length() < full * .8, "It is a weak arrow: " + arrows.getFirst().getDeltaMovement().length());
+            arrows.forEach(AbstractArrow::discard);
+        }).thenWaitUntil(() -> f.await(!f.session.mutationPending(), "The spending is committed"))
                 .thenExecute(() -> {
-                    var player = f.monster.player;
-                    test.assertValueEqual(SkeletonArmsFixtures.quiverLeft(f), 4, "Left alone, the quiver stays open until its time is up");
-                    test.assertTrue(player.getCooldowns().isOnCooldown(player.getMainHandItem()), "The window's cooldown is still on the bow");
-                    var shown = f.monster.client.packets(ClientboundSetExperiencePacket.class).getLast();
-                    test.assertTrue(shown.getExperienceLevel() == 4 && shown.getExperienceProgress() < 0.2F,
-                            "The bar's fill runs down with the time left: " + shown.getExperienceLevel() + " / " + shown.getExperienceProgress());
-                })
-                .thenWaitUntil(() -> f.await(SkeletonArmsFixtures.quiverLeft(f) == 0, "The quiver closes when its time is up"))
-                .thenExecute(() -> {
-                    var player = f.monster.player;
-                    int after = f.server.getTickCount() - opened[0];
-                    test.assertTrue(after >= BowProfile.QUIVER_TICKS - 1 && after <= BowProfile.QUIVER_TICKS + 1,
-                            "The quiver closes " + BowProfile.QUIVER_TICKS + " ticks after it opened: " + after);
-                    test.assertFalse(player.getCooldowns().isOnCooldown(player.getMainHandItem()), "The window's cooldown comes off the bow");
-                    var shown = f.monster.client.packets(ClientboundSetExperiencePacket.class).getLast();
-                    test.assertTrue(shown.getExperienceLevel() == player.experienceLevel && shown.getExperienceProgress() == player.experienceProgress,
-                            "The owner's bar shows the real experience again: " + shown.getExperienceLevel() + " / " + shown.getExperienceProgress());
-                    test.assertFalse(MonsterBow.raised(player), "The native body lowers its bow");
+                    var shown = SkeletonArmsFixtures.ninthSlot(f);
+                    if (SkeletonArmsFixtures.reserveLeft(f) == 0)
+                        test.assertTrue(shown.getCount() == 1 && !shown.hasFoil(), "An empty stock is one arrow without the glint: " + shown);
                 });
+
+        // 6. Recharging to the cap with time, and no further.
+        long[] full = new long[1];
+        sequence.thenWaitUntil(() -> {
+            if (SkeletonArmsFixtures.reserveLeft(f) < cap) SkeletonArmsFixtures.parkTick();
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), cap, "The stock recharges to the five-star cap");
+        }).thenIdle(2).thenExecute(() -> {
+            var shown = SkeletonArmsFixtures.ninthSlot(f);
+            test.assertTrue(shown.getCount() == cap && shown.hasFoil(), "Seven glinting arrows again: " + shown);
+            test.assertFalse(f.monster.player.getCooldowns().isOnCooldown(shown), "A full stock takes the overlay off");
+            full[0] = System.currentTimeMillis();
+        }).thenWaitUntil(() -> {
+            if (System.currentTimeMillis() - full[0] < HuntPressure.reserveIntervalMillis(5) + 500) SkeletonArmsFixtures.parkTick();
+            test.assertTrue(System.currentTimeMillis() - full[0] >= HuntPressure.reserveIntervalMillis(5) + 500, "Past another arrow's time");
+        }).thenExecute(() -> test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), cap, "A full stock stops recharging"));
+
+        // 7. Moved away, it comes back.
+        int away = 20;
+        sequence.thenExecute(() -> {
+            var inventory = f.monster.player.getInventory();
+            test.assertTrue(inventory.getItem(away).isEmpty(), "Slot " + away + " is free");
+            inventory.setItem(away, inventory.getItem(MonsterReserveArrow.SLOT));
+            inventory.setItem(MonsterReserveArrow.SLOT, new ItemStack(Items.STICK));
+        }).thenIdle(2).thenExecute(() -> {
+            var player = f.monster.player;
+            var inventory = player.getInventory();
+            test.assertTrue(MonsterReserveArrow.is(player, SkeletonArmsFixtures.ninthSlot(f)), "The reserve arrow is back in the last slot");
+            test.assertTrue(inventory.getItem(away).is(Items.STICK), "What took its slot went where it was: " + inventory.getItem(away));
+            inventory.setItem(away, ItemStack.EMPTY);
+            player.containerMenu.setCarried(inventory.getItem(MonsterReserveArrow.SLOT));
+            inventory.setItem(MonsterReserveArrow.SLOT, ItemStack.EMPTY);
+        }).thenIdle(2).thenExecute(() -> {
+            var player = f.monster.player;
+            test.assertTrue(MonsterReserveArrow.is(player, SkeletonArmsFixtures.ninthSlot(f)), "Taken onto the cursor, it is back in the last slot");
+            test.assertTrue(player.containerMenu.getCarried().isEmpty(), "No copy is left on the cursor");
+            long copies = 0;
+            for (int i = 0; i < player.getInventory().getContainerSize(); i++)
+                if (MonsterReserveArrow.is(player, player.getInventory().getItem(i))) copies++;
+            test.assertValueEqual(copies, 1L, "One reserve arrow in all");
+        });
     }
 
     /**
-     * M draws fully facing away from T and releases while sneaking; the released arrow leaves at once whatever the
-     * quiver does. The owner's packets are cleared first, so the experience bar read afterwards is this release's.
+     * A click of M's sortie bow facing away from T: drawn and let go a tick later, sneaking if {@code sneaking}. A
+     * sneaking click looses one arrow at once, which {@code check} receives; a standing one looses nothing.
      */
-    private static void sneakingFullDraw(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
+    private static void click(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, boolean sneaking,
+                              java.util.function.Consumer<SkeletonArmsFixtures.Shot> check) {
+        int[] before = new int[2];
         SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
-        sequence.thenIdle(25).thenExecute(() -> {
+        // A standing click is let go in the tick it began, surely too weak to loose anything.
+        if (sneaking) sequence.thenIdle(1);
+        sequence.thenExecute(() -> {
             var player = f.monster.player;
-            f.monster.client.clearPackets();
-            int before = SkeletonArmsFixtures.arrowsFired(f);
-            player.setShiftKeyDown(true);
+            before[0] = SkeletonArmsFixtures.arrowsFired(f); before[1] = SkeletonArmsFixtures.reserveArrowsFired(f);
+            player.setShiftKeyDown(sneaking);
             MonsterBow.release(player);
             player.setShiftKeyDown(false);
-            test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before + 1, "A sneaking full draw looses its own arrow at once");
+            var arrows = f.level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(4),
+                    arrow -> arrow.getOwner() == player && !arrow.isRemoved());
+            if (!sneaking) {
+                test.assertTrue(arrows.isEmpty() && SkeletonArmsFixtures.arrowsFired(f) == before[0], "A standing click looses nothing");
+                test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), before[1], "A standing click is no reserve arrow");
+                return;
+            }
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), before[1] + 1, "A sneaking click looses a reserve arrow");
+            test.assertValueEqual(arrows.size(), 1, "One click, one arrow");
+            check.accept(new SkeletonArmsFixtures.Shot(arrows.getFirst(), arrows.getFirst().getDeltaMovement().length(),
+                    player.getCooldowns().isOnCooldown(player.getMainHandItem())));
+            arrows.forEach(AbstractArrow::discard);
         });
+    }
+
+    /**
+     * Resumed onto a one-star human after a stay in the camp, the sortie lands with the stock full at the one-star cap,
+     * and a reserve arrow adds no rest though a one-star shot otherwise rests.
+     */
+    private static void oneStarReserve(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
+        sequence.thenExecute(() -> {
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), HuntPressure.reserveArrows(1), "The resumed sortie lands with the one-star stock full");
+            test.assertTrue(SkeletonArmsFixtures.profile(f).restTicks() > 0, "A one-star shot rests");
+        });
+        click(test, sequence, f, true, shot -> test.assertFalse(shot.resting(), "A reserve arrow adds no rest"));
+        sequence.thenWaitUntil(() -> f.await(!f.session.mutationPending(), "The spending is committed"));
     }
 
     /** The levels of the experience packets the owner's client received since its packets were last cleared. */
@@ -344,7 +445,7 @@ public final class SkeletonArmsGameTest {
 
     /**
      * The heavy bow (docs/plan/骷髅专武.md §4.4, §8). M returns to the camp, buys heavy to the top and resumes onto
-     * T at five stars: nine seconds of overdraw, and the held breath beside the quiver. M stands 4 blocks east of T,
+     * T at five stars: nine seconds of overdraw, and the held breath beside the reserve arrows. M stands 4 blocks east of T,
      * after dusk so the arrows may hit.
      * <ol>
      *   <li>Held to the limit, facing away from T: while held, the owner's experience packets show the charge in
@@ -355,7 +456,7 @@ public final class SkeletonArmsGameTest {
      *   <li>Five seconds of overdraw into T's raised shield: blocked, T unhurt, the shield disabled; two seconds: blocked,
      *   the shield still up.</li>
      * </ol>
-     * Every draw here stands upright, so the held breath never speeds it; {@link #heldBreathBesideTheQuiver} sneaks.
+     * Every draw here stands upright, so the held breath never speeds it; {@link #heldBreathBesideTheReserve} sneaks.
      */
     private static void heavyBowOverdraws(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
         var heavy = new LinkedHashMap<ShopOffer, Integer>();
@@ -372,9 +473,9 @@ public final class SkeletonArmsGameTest {
             nativePunch.set(punchOf(f, f.monster.player.getMainHandItem()));
             test.assertValueEqual(bow.fullDrawTicks(), FULL_DRAW, "Every direction at the top draws fully in " + FULL_DRAW + " ticks");
             test.assertValueEqual(bow.overdrawSeconds(), 9.0, "Heavy at the top against five stars overdraws nine seconds");
-            test.assertValueEqual(bow.skills(), Set.of(BowSkill.values()), "Heavy at the top brings the held breath beside the quiver");
+            test.assertValueEqual(bow.skills(), Set.of(BowSkill.values()), "Heavy at the top brings the held breath beside the reserve arrows");
             var lore = SkeletonArmsFixtures.shownLore(test, f, f.monster.player.getInventory().getSelectedSlot());
-            test.assertValueEqual(lore.subList(0, 3), List.of(QUIVER_LINE, BREATH_LINE, GATHER_LINE),
+            test.assertValueEqual(lore.subList(0, 3), List.of(RESERVE_LINE, BREATH_LINE, GATHER_LINE),
                     "The owner's bow lists all three skills: " + lore);
             f.allowCombat();
             SkeletonArmsFixtures.stand(f, f.target, f.anchor, -90, 0);
@@ -441,18 +542,17 @@ public final class SkeletonArmsGameTest {
     }
 
     /**
-     * The held breath beside the quiver (docs/plan/骷髅专武.md §5, §5.3), every direction at the top against five stars,
-     * M facing away from T. Once the quiver is ready again, M draws while sneaking: the owner's bar reads about twice
-     * the charge the ticks held alone would bring. Released still sneaking, the overdrawn arrow leaves as drawn, crits
-     * and all, and opens the quiver; its four arrows then close it again, leaving the bow as the later steps expect.
+     * The held breath beside the reserve arrows (docs/plan/骷髅专武.md §5, §5.1, §5.3), every direction at the top against
+     * five stars, M facing away from T. The rearmed sortie landed with the five-star stock full. M draws while sneaking:
+     * the owner's bar reads about twice the charge the ticks held alone would bring. Released still sneaking, the
+     * overdrawn arrow leaves as drawn, crits and all, and spends no reserve arrow.
      */
-    private static void heldBreathBesideTheQuiver(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
+    private static void heldBreathBesideTheReserve(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
         int held = 40;
-        sequence.thenWaitUntil(() -> {
-            long left = MonsterRoundRuntime.skillRemaining(f.monster.player, MonsterSkill.SKELETON_QUIVER).orElse(0);
-            // The cooldown runs on wall time: slow the ticks down rather than spend the test's tick budget on it.
-            if (left > 0) java.util.concurrent.locks.LockSupport.parkNanos(Math.min(left, 50) * 1_000_000L);
-            test.assertValueEqual(left, 0L, "The quiver's cooldown has run out");
+        int[] reserve = new int[1];
+        sequence.thenExecute(() -> {
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), HuntPressure.reserveArrows(5), "The rearmed sortie lands with the stock full");
+            test.assertValueEqual(SkeletonArmsFixtures.ninthSlot(f).getCount(), HuntPressure.reserveArrows(5), "The reserve arrow shows the full stock");
         });
         SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
         sequence.thenExecute(() -> { f.monster.player.setShiftKeyDown(true); f.monster.client.clearPackets(); })
@@ -464,21 +564,155 @@ public final class SkeletonArmsGameTest {
                     test.assertTrue(!levels.isEmpty() && levels.getLast() >= bow.chargeMillis(held * 1.8),
                             "Sneaking with the held breath, " + held + " ticks charge about twice as far: " + levels);
                     int before = SkeletonArmsFixtures.arrowsFired(f);
+                    reserve[0] = SkeletonArmsFixtures.reserveArrowsFired(f);
                     MonsterBow.release(player);
                     player.setShiftKeyDown(false);
                     test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before + 1, "The sneaking release looses its own arrow at once");
+                    test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), reserve[0], "A full draw is no reserve arrow");
+                    test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), HuntPressure.reserveArrows(5), "It spends none");
                     var arrows = f.level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(4),
                             arrow -> arrow.getOwner() == player && !arrow.isRemoved());
-                    test.assertTrue(arrows.size() == 1 && arrows.getFirst().isCritArrow(), "The quiver's first arrow keeps its overdraw");
+                    test.assertTrue(arrows.size() == 1 && arrows.getFirst().isCritArrow(), "The arrow keeps its overdraw");
                     arrows.forEach(AbstractArrow::discard);
                 })
-                .thenWaitUntil(() -> f.await(SkeletonArmsFixtures.quiverLeft(f) == BowProfile.QUIVER_ARROWS - 1,
-                        "A sneaking release of an overdrawn draw opens the quiver"));
-        for (int arrow = 2; arrow <= BowProfile.QUIVER_ARROWS; arrow++)
-            sequence.thenIdle(1).thenExecute(() ->
-                    test.assertTrue(MonsterRoles.useControl(f.monster.player, InteractionHand.MAIN_HAND), "A use in the open quiver looses an arrow"));
-        sequence.thenExecute(() -> test.assertValueEqual(SkeletonArmsFixtures.quiverLeft(f), 0, "Its last arrow closes the quiver"))
                 .thenIdle(2);
+    }
+
+    /**
+     * A sneaking click at the top (docs/plan/骷髅专武.md §5.1), every direction at the top against five stars: the held
+     * breath draws the bow fully within two sneaking ticks, yet a release {@link BowProfile#CLICK_TICKS} ticks or fewer
+     * after the press is a click and looses a reserve arrow, without the assault upgrade's added spread. Held sneaking
+     * past that to the full draw, the release is the ordinary arrow and spends none.
+     */
+    private static void aClickIsAReserveArrowHoweverFarItDrew(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
+        int[] before = new int[3];
+        sequence.thenExecute(() -> {
+            var bow = SkeletonArmsFixtures.profile(f);
+            test.assertTrue(bow.fullyDrawn(bow.charge(2, 2 * (bow.chargeRate(true) - 1))),
+                    "Two sneaking ticks draw the bow fully at the top: " + bow.fullDrawTicks() + " ticks, ×" + bow.chargeRate(true));
+            test.assertValueEqual(bow.quiverShot().spread(), bow.quiverSpread(), "A reserve arrow leaves without the added spread");
+        });
+        SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
+        sequence.thenExecute(() -> f.monster.player.setShiftKeyDown(true)).thenIdle(2).thenExecute(() -> {
+            var player = f.monster.player;
+            before[0] = SkeletonArmsFixtures.arrowsFired(f); before[1] = SkeletonArmsFixtures.reserveArrowsFired(f);
+            before[2] = SkeletonArmsFixtures.reserveLeft(f);
+            MonsterBow.release(player);
+            player.setShiftKeyDown(false);
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), before[1] + 1, "A two-tick sneaking click looses a reserve arrow");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), before[2] - 1, "and spends one");
+            var arrows = f.level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(4),
+                    arrow -> arrow.getOwner() == player && !arrow.isRemoved());
+            test.assertValueEqual(arrows.size(), 1, "One click, one arrow");
+            var quiver = SkeletonArmsFixtures.profile(f).quiverShot();
+            double speed = arrows.getFirst().getDeltaMovement().length();
+            test.assertTrue(Math.abs(speed - quiver.velocity()) <= quiver.velocity() * SPEED_TOLERANCE,
+                    "It leaves as a reserve arrow at " + quiver.velocity() + ": " + speed);
+            test.assertFalse(player.getCooldowns().isOnCooldown(player.getMainHandItem()), "A reserve arrow adds no rest");
+            arrows.forEach(AbstractArrow::discard);
+        });
+        SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
+        sequence.thenExecute(() -> f.monster.player.setShiftKeyDown(true)).thenIdle(BowProfile.CLICK_TICKS + 2).thenExecute(() -> {
+            var player = f.monster.player;
+            before[0] = SkeletonArmsFixtures.arrowsFired(f); before[1] = SkeletonArmsFixtures.reserveArrowsFired(f);
+            before[2] = SkeletonArmsFixtures.reserveLeft(f);
+            MonsterBow.release(player);
+            player.setShiftKeyDown(false);
+            test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before[0] + 1, "Held past a click to the full draw, it looses its arrow");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), before[1], "It is no reserve arrow");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveLeft(f), before[2], "It spends none");
+            f.level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(4), arrow -> arrow.getOwner() == player)
+                    .forEach(AbstractArrow::discard);
+            player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(player.getMainHandItem()));
+        }).thenWaitUntil(() -> f.await(!f.session.mutationPending(), "The spending is committed"));
+    }
+
+    /**
+     * The sortie bow drawn in the main hand and a picked-up bow in the offhand, swapped and let go in the same tick: the
+     * native swap stops the use ({@code ServerGamePacketListenerImpl.handlePlayerAction}), so the release looses
+     * nothing, least of all the sortie bow's draw from the plain one. A plain bow put into the drawing hand without the
+     * use stopping looses nothing either. Either way the draw is over.
+     */
+    private static void aSwappedBowLoosesNothing(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
+        int[] before = new int[2];
+        var own = new AtomicReference<ItemStack>();
+        sequence.thenExecute(() -> f.monster.player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.BOW)));
+        SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
+        sequence.thenIdle(FULL_DRAW + 10).thenExecute(() -> {
+            var player = f.monster.player;
+            before[0] = SkeletonArmsFixtures.arrowsFired(f); before[1] = SkeletonArmsFixtures.reserveArrowsFired(f);
+            // As the native SWAP_ITEM_WITH_OFFHAND does.
+            var offhand = player.getItemInHand(InteractionHand.OFF_HAND);
+            player.setItemInHand(InteractionHand.OFF_HAND, player.getItemInHand(InteractionHand.MAIN_HAND));
+            player.setItemInHand(InteractionHand.MAIN_HAND, offhand);
+            player.stopUsingItem();
+            MonsterBow.release(player);
+            test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before[0], "Released after the swap, nothing is loosed");
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), before[1], "nor a reserve arrow");
+            test.assertFalse(MonsterRoles.performingSkill(player), "The draw is over");
+            // Swapped back, the sortie bow draws again; then a plain bow takes its place while the use goes on.
+            offhand = player.getItemInHand(InteractionHand.OFF_HAND);
+            player.setItemInHand(InteractionHand.OFF_HAND, player.getItemInHand(InteractionHand.MAIN_HAND));
+            player.setItemInHand(InteractionHand.MAIN_HAND, offhand);
+            own.set(offhand);
+        });
+        SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
+        sequence.thenIdle(FULL_DRAW + 10).thenExecute(() -> {
+            var player = f.monster.player;
+            player.setItemInHand(InteractionHand.MAIN_HAND, player.getItemInHand(InteractionHand.OFF_HAND));
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            test.assertTrue(player.isUsingItem(), "The use goes on with another bow in hand");
+            MonsterBow.release(player);
+            test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before[0], "The sortie bow's draw is not loosed from a plain bow");
+            test.assertFalse(MonsterRoles.performingSkill(player), "The draw is over");
+            player.setItemInHand(InteractionHand.MAIN_HAND, own.get());
+            player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(player.getMainHandItem()));
+        }).thenIdle(2);
+    }
+
+    /** What fills M's every free slot, and its hotbar's last, before the return ({@link #aFullBodyParkedOverTheNinthSlot}). */
+    private static final String FILLER = "gametest_filler";
+
+    /**
+     * M fills its whole inventory with its own items, its hotbar's last slot too, so the reserve arrow has nowhere to go,
+     * and parks like that: a body with no reserve arrow item shoots no reserve arrow, whatever its stock.
+     */
+    private static void aFullBodyParkedOverTheNinthSlot(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
+        sequence.thenExecute(() -> {
+            var player = f.monster.player;
+            var inventory = player.getInventory();
+            inventory.setItem(MonsterReserveArrow.SLOT, ItemStack.EMPTY);
+            for (int i = 0; i < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE; i++)
+                if (inventory.getItem(i).isEmpty()) inventory.setItem(i, dev.rushorrot.monster.MonsterItems.bind(player, new ItemStack(Items.STICK), FILLER));
+        }).thenIdle(2).thenExecute(() -> {
+            var player = f.monster.player;
+            test.assertTrue(SkeletonArmsFixtures.ninthSlot(f).is(Items.STICK), "Nowhere to put it back: the stick stays in the last slot");
+            test.assertTrue(SkeletonArmsFixtures.reserveLeft(f) > 0, "The stock still has arrows");
+            int fired = SkeletonArmsFixtures.reserveArrowsFired(f);
+            player.getCooldowns().addCooldown(player.getMainHandItem(), 100);
+            player.setShiftKeyDown(true);
+            MonsterRoles.useControl(player, InteractionHand.MAIN_HAND);
+            player.setShiftKeyDown(false);
+            player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(player.getMainHandItem()));
+            test.assertValueEqual(SkeletonArmsFixtures.reserveArrowsFired(f), fired, "Without the reserve arrow item no reserve arrow is loosed");
+        });
+    }
+
+    /**
+     * Resumed from a body parked full with something in its hotbar's last slot, the reserve arrow has that slot from the
+     * deployment on; what was parked there and finds no other room is not issued, as any resumed item without room.
+     */
+    private static void theResumedBodyKeepsTheNinthSlotForTheReserveArrow(GameTestHelper test, GameTestSequence sequence,
+                                                                         LobbyRuntimeGameTest.Fixture f) {
+        sequence.thenExecute(() -> {
+            var player = f.monster.player;
+            test.assertTrue(MonsterReserveArrow.is(player, SkeletonArmsFixtures.ninthSlot(f)),
+                    "The resumed body's last hotbar slot holds the reserve arrow: " + SkeletonArmsFixtures.ninthSlot(f));
+            // Clear the fillers so the rest of the test has room.
+            var inventory = player.getInventory();
+            for (int i = 0; i < inventory.getContainerSize(); i++)
+                if (dev.rushorrot.monster.MonsterItems.matches(player, inventory.getItem(i), FILLER)) inventory.setItem(i, ItemStack.EMPTY);
+        });
     }
 
     /** T raises its shield facing M, and M, held for {@code drawTicks}, shoots into it; T is never hurt. */
