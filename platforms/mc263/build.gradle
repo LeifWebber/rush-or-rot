@@ -256,7 +256,10 @@ def gameTestSuites = [
     campErrands      : [competition: true, filter: 'camp_errand_game_test*', storage: 'camp-errands'],
     // Camp stand-ins (docs/plan/营地替身.md): a camp monster's role head in others' eyes on the production camp,
     // through a hardcore round in which a fallen player switches roles.
-    campStandIns     : [competition: true, filter: 'camp_stand_in*', storage: 'camp-stand-ins'],
+    campStandIns     : [competition: true, filter: 'camp_stand_in_heads*', storage: 'camp-stand-ins'],
+    // The stand-ins themselves (docs/plan/营地替身.md 2-7): tethers, watch, sortie, wounds, fall, return and clicks, through
+    // a hardcore round with test arenas. Its own JVM: it runs a round of its own, which the heads fixture would share.
+    campStandInBodies: [competition: true, filter: 'camp_stand_in_game_test*', storage: 'camp-stand-in-bodies'],
     // The champion's crown ceremony and career cards (issue #131) on the production camp, through a hardcore round.
     campCeremony     : [competition: true, filter: 'camp_ceremony_game_test*', storage: 'camp-ceremony'],
     // Installing and rolling back lobby packs replaces the production lobby dimension.

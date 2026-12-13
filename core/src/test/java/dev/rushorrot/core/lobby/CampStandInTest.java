@@ -15,6 +15,7 @@ import dev.rushorrot.core.lobby.CampStandIn.Tier;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +28,7 @@ class CampStandInTest {
         return new Status(Optional.ofNullable(waiting), Optional.ofNullable(watching), Optional.ofNullable(sortie));
     }
     private static Sortie sortie(OptionalDouble distance) {
-        return new Sortie(STEVE, "尸壳", 18, 13.5f, 20f, 151_999, distance);
+        return new Sortie(STEVE, "尸壳", OptionalInt.of(18), 13.5f, 20f, 151_999, distance);
     }
 
     @Test void tetherColoursAndPeriods() {
@@ -142,18 +143,25 @@ class CampStandInTest {
                 CampStandIn.describe("Alex", status(null, null, sortie(OptionalDouble.empty()))));
     }
 
+    @Test void aRoundWithoutWorthLeavesTheWorthOut() {
+        var s = status(null, null, new Sortie(STEVE, "尸壳", OptionalInt.empty(), 13.5f, 20f, 151_999, OptionalDouble.empty()));
+        assertEquals(List.of("追猎 Steve", "尸壳"), CampStandIn.plaque("Alex", s).orElseThrow().details());
+        assertEquals(Optional.of("Alex 化身尸壳追猎 Steve · 已出击 2:31"), CampStandIn.describe("Alex", s));
+        assertThrows(NullPointerException.class, () -> new Sortie(STEVE, "尸壳", null, 1, 1, 0, OptionalDouble.empty()));
+    }
+
     @Test void describeFormatsTheElapsedTime() {
-        var s = status(null, null, new Sortie(STEVE, "僵尸", 1, 20, 20, 0, OptionalDouble.empty()));
+        var s = status(null, null, new Sortie(STEVE, "僵尸", OptionalInt.of(1), 20, 20, 0, OptionalDouble.empty()));
         assertTrue(CampStandIn.describe("A", s).orElseThrow().endsWith("已出击 0:00"));
-        s = status(null, null, new Sortie(STEVE, "僵尸", 1, 20, 20, 59_999, OptionalDouble.empty()));
+        s = status(null, null, new Sortie(STEVE, "僵尸", OptionalInt.of(1), 20, 20, 59_999, OptionalDouble.empty()));
         assertTrue(CampStandIn.describe("A", s).orElseThrow().endsWith("已出击 0:59"));
-        s = status(null, null, new Sortie(STEVE, "僵尸", 1, 20, 20, 3_599_999, OptionalDouble.empty()));
+        s = status(null, null, new Sortie(STEVE, "僵尸", OptionalInt.of(1), 20, 20, 3_599_999, OptionalDouble.empty()));
         assertTrue(CampStandIn.describe("A", s).orElseThrow().endsWith("已出击 59:59"));
-        s = status(null, null, new Sortie(STEVE, "僵尸", 1, 20, 20, 3_600_000, OptionalDouble.empty()));
+        s = status(null, null, new Sortie(STEVE, "僵尸", OptionalInt.of(1), 20, 20, 3_600_000, OptionalDouble.empty()));
         assertTrue(CampStandIn.describe("A", s).orElseThrow().endsWith("已出击 1:00:00"));
-        s = status(null, null, new Sortie(STEVE, "僵尸", 1, 20, 20, 3_725_000, OptionalDouble.empty()));
+        s = status(null, null, new Sortie(STEVE, "僵尸", OptionalInt.of(1), 20, 20, 3_725_000, OptionalDouble.empty()));
         assertTrue(CampStandIn.describe("A", s).orElseThrow().endsWith("已出击 1:02:05"));
-        s = status(null, null, new Sortie(STEVE, "僵尸", 1, 20, 20, -5, OptionalDouble.empty()));
+        s = status(null, null, new Sortie(STEVE, "僵尸", OptionalInt.of(1), 20, 20, -5, OptionalDouble.empty()));
         assertTrue(CampStandIn.describe("A", s).orElseThrow().endsWith("已出击 0:00"));
     }
 
@@ -189,9 +197,9 @@ class CampStandInTest {
     @Test void recordsRejectNulls() {
         assertThrows(NullPointerException.class, () -> new Target(null, "x"));
         assertThrows(NullPointerException.class, () -> new Target(UUID.randomUUID(), null));
-        assertThrows(NullPointerException.class, () -> new Sortie(STEVE, null, 1, 1, 1, 0, OptionalDouble.empty()));
-        assertThrows(NullPointerException.class, () -> new Sortie(STEVE, "x", 1, 1, 1, 0, null));
-        assertThrows(NullPointerException.class, () -> new Sortie(null, "x", 1, 1, 1, 0, OptionalDouble.empty()));
+        assertThrows(NullPointerException.class, () -> new Sortie(STEVE, null, OptionalInt.of(1), 1, 1, 0, OptionalDouble.empty()));
+        assertThrows(NullPointerException.class, () -> new Sortie(STEVE, "x", OptionalInt.of(1), 1, 1, 0, null));
+        assertThrows(NullPointerException.class, () -> new Sortie(null, "x", OptionalInt.of(1), 1, 1, 0, OptionalDouble.empty()));
         assertThrows(NullPointerException.class, () -> new Status(null, Optional.empty(), Optional.empty()));
         assertThrows(NullPointerException.class, () -> new Status(Optional.empty(), null, Optional.empty()));
         assertThrows(NullPointerException.class, () -> new Status(Optional.empty(), Optional.empty(), null));

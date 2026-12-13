@@ -47,7 +47,7 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
      * one of each. {@code subject} names a kind's part of a replay snapshot for a log line.
      */
     public enum Kind {
-        PODIUM("营地颁奖台"), ARCHIVE("营地档案馆雕像"), CREDITS("营地作者展位");
+        PODIUM("营地颁奖台"), ARCHIVE("营地档案馆雕像"), CREDITS("营地作者展位"), STAND_INS("营地替身");
 
         private final String subject;
         Kind(String subject) { this.subject = subject; }
@@ -92,8 +92,8 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
         /** The client level the entities were spawned into; see {@link ClientLevelLoad#ror$levelEpoch()}. */
         final int epoch;
         final UUID round;
-        /** One per booth point, in the kind's order. */
-        final List<S> stands;
+        /** One per booth point, in the kind's order; a kind whose points come and go replaces them ({@link #restand}). */
+        List<S> stands;
 
         Viewer(ServerPlayer owner, UUID round, List<S> stands) {
             this.owner = owner; connection = owner.connection; epoch = ClientLevelLoad.epoch(owner); this.round = round;
@@ -101,6 +101,12 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
         }
 
         final IntStream ids() { return stands.stream().flatMapToInt(Stand::ids); }
+
+        /**
+         * The stands from now on, for a kind whose points come and go: the caller has already told the client to remove
+         * the entities of every stand it leaves out, and a stand it adds is built by the next {@link #rebuild}.
+         */
+        final void restand(List<S> next) { stands = List.copyOf(next); }
 
         /**
          * Taken down while the connection still takes packets, before its entities are removed: whatever it shows
@@ -134,6 +140,9 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
 
     /** A right click on {@code stand}'s statue that passed every check. */
     abstract void open(ServerPlayer observer, V viewer, S stand);
+
+    /** A left click on {@code stand}'s statue, which is swallowed either way; most kinds do nothing more. */
+    void strike(ServerPlayer observer, V viewer, S stand) {}
 
     /** What a client must be told after every stand's entities to show what {@code viewer} is shown beyond them. */
     void restateAfter(V viewer, Consumer<Packet<?>> out) {}
@@ -303,10 +312,15 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
         return result;
     }
 
-    /** A left click a stand of this connection's swallows ({@link Stand#struck}) does nothing, and nothing else sees it. */
+    /**
+     * A left click a stand of this connection's swallows ({@link Stand#struck}): nothing else sees it, and the kind
+     * may answer it ({@link #strike}).
+     */
     final LobbyInteractions.Result attack(ServerPlayer observer, int entityId) {
         var viewer = current(observer);
-        if (viewer == null || viewer.stands.stream().noneMatch(stand -> stand.struck(entityId))) return LobbyInteractions.Result.UNREGISTERED;
+        var stand = viewer == null ? null : viewer.stands.stream().filter(s -> s.struck(entityId)).findFirst().orElse(null);
+        if (stand == null) return LobbyInteractions.Result.UNREGISTERED;
+        strike(observer, viewer, stand);
         return LobbyInteractions.Result.ACCEPTED;
     }
 }

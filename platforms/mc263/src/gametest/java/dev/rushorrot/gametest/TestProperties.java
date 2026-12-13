@@ -10,6 +10,7 @@ public final class TestProperties {
     public static final String ALTAR_SEATS = "ror.test.altarSeats";
     public static final String CAMP_ERRANDS = "ror.test.campErrands";
     public static final String CAMP_STAND_INS = "ror.test.campStandIns";
+    public static final String CAMP_STAND_IN_BODIES = "ror.test.campStandInBodies";
     public static final String CAMP_SEATS = "ror.test.campSeats";
     public static final String CAMP_HONOUR_DISPLAY = "ror.test.campHonourDisplay";
     public static final String CAMP_REPLAY = "ror.test.campReplay";

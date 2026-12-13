@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.UUID;
 
 /**
@@ -65,15 +66,16 @@ public final class CampStandIn {
      * A body out on a sortie.
      *
      * @param form          the form's name as players see it (for example 尸壳, 带电苦力怕, 僵尸骑兵), given by the platform
-     * @param worthLevel    the worth level
+     * @param worthLevel    the worth level, empty in a round that keeps no worth (then the plaque and the click leave it out)
      * @param elapsedMillis time since landing
      * @param distance      straight-line distance to the target, empty when they are not in the same world
      */
-    public record Sortie(Target target, String form, int worthLevel, float health, float maxHealth,
+    public record Sortie(Target target, String form, OptionalInt worthLevel, float health, float maxHealth,
                          long elapsedMillis, OptionalDouble distance) {
         public Sortie {
             Objects.requireNonNull(target);
             Objects.requireNonNull(form);
+            Objects.requireNonNull(worthLevel);
             Objects.requireNonNull(distance);
         }
     }
@@ -166,7 +168,8 @@ public final class CampStandIn {
             Sortie sortie = s.sortie().get();
             Health health = health(sortie.health(), sortie.maxHealth());
             return Optional.of(new Plaque(name, "❤ " + health.current() + "/" + health.max(), Optional.of(health),
-                    List.of("追猎 " + sortie.target().name(), sortie.form(), "身价 " + sortie.worthLevel() + " 级")));
+                    worth(sortie).map(w -> List.of("追猎 " + sortie.target().name(), sortie.form(), w))
+                            .orElseGet(() -> List.of("追猎 " + sortie.target().name(), sortie.form()))));
         }
         if (s.watching().isPresent()) {
             List<String> details = differentWaiting(s).map(w -> List.of("伺机追猎 " + w.name())).orElse(List.of());
@@ -181,7 +184,7 @@ public final class CampStandIn {
         if (s.sortie().isPresent()) {
             Sortie sortie = s.sortie().get();
             return Optional.of(name + " 化身" + sortie.form() + "追猎 " + sortie.target().name()
-                    + " · 身价 " + sortie.worthLevel() + " 级 · 已出击 " + duration(sortie.elapsedMillis()));
+                    + worth(sortie).map(w -> " · " + w).orElse("") + " · 已出击 " + duration(sortie.elapsedMillis()));
         }
         if (s.watching().isPresent()) {
             String line = name + " 正在观察 " + s.watching().get().name();
@@ -198,6 +201,12 @@ public final class CampStandIn {
         double d = Double.isNaN(distance) || distance < 0 ? 0 : distance;
         double ticks = Math.ceil(d / (fast ? FAST_SPEED : NORMAL_SPEED));
         return (int) Math.max(MIN_TRAVEL_TICKS, Math.min(MAX_TRAVEL_TICKS, ticks));
+    }
+
+    /** The worth phrase, {@code 身价 18 级}; empty in a round that keeps no worth. */
+    private static Optional<String> worth(Sortie sortie) {
+        var level = sortie.worthLevel();
+        return level.isPresent() ? Optional.of("身价 " + level.getAsInt() + " 级") : Optional.empty();
     }
 
     /** The waiting target while watching someone else, which is the only time it is worth a second mention. */

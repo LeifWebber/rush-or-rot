@@ -295,6 +295,18 @@ public final class LobbyProjections {
             case AVAILABLE, AWAY, RESTORING, SHELTERED -> true;
         }).map(m -> m.entity.position()).toList();
     }
+    /**
+     * Where each target's model stands on {@code observer}'s current page, its feet, by the target's UUID; empty when
+     * this connection shows no page. A target not on the page is not there (pages turn for their own viewer only).
+     */
+    public Map<UUID, Vec3> figures(ServerPlayer observer) {
+        router.requireThread();
+        var page = current(observer);
+        if (page == null) return Map.of();
+        var out = new HashMap<UUID, Vec3>(page.models.size() * 2);
+        for (var model : page.models.values()) out.put(model.selection.target(), model.entity.position());
+        return out;
+    }
     /** Whether the selected model is a late entrant's sheltered first life. */
     public boolean sheltered(ServerPlayer observer, Selection selected) {
         var page = current(observer);

@@ -44,6 +44,7 @@ public final class LobbyInteractions {
     private final CampHonourRoll honours;
     private final LobbyArchive archive;
     private final CreditBooths credits;
+    private final CampStandIns standIns;
     /** Every packet-only booth, in {@link PacketBooth.Kind}'s order: each is ticked, clicked, left and cleared alike. */
     private final List<PacketBooth<?, ?>> booths;
     private final CampHonourDisplay honourDisplay = new CampHonourDisplay();
@@ -60,6 +61,7 @@ public final class LobbyInteractions {
         honours = new CampHonourRoll(this, access::honourRoll);
         archive = new LobbyArchive(this, access.archive());
         credits = new CreditBooths(this);
+        standIns = new CampStandIns(this);
         booths = Arrays.stream(PacketBooth.Kind.values()).<PacketBooth<?, ?>>map(this::booth).toList();
     }
     public static LobbyInteractions configure(MinecraftServer server, Access access) {
@@ -75,12 +77,14 @@ public final class LobbyInteractions {
     public CampHonourRoll honours() { return honours; }
     public LobbyArchive archive() { return archive; }
     public CreditBooths credits() { return credits; }
+    public CampStandIns standIns() { return standIns; }
     /** The camp's booth of {@code kind}. */
     public PacketBooth<?, ?> booth(PacketBooth.Kind kind) {
         return switch (kind) {
             case PODIUM -> podium;
             case ARCHIVE -> archive;
             case CREDITS -> credits;
+            case STAND_INS -> standIns;
         };
     }
     /**
