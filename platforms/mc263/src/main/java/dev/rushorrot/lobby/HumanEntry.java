@@ -339,8 +339,9 @@ public final class HumanEntry {
             case PREPARING, WAITING, COUNTDOWN -> "挑战世界还在准备中";
             case SETTLING, CELEBRATING -> "本轮即将结束，新一轮开始后开放";
             case ROTATING -> "正在准备新一轮，稍后开放";
-            // Running with a temporary lock (checkpoint save, pending terminal result) or an in-flight identity change.
-            default -> eligible(player, round) ? "服务器正忙，稍后再试" : STEP_PENDING;
+            // Running with the result being decided, a temporary lock (full save, checkpoint resuming) or an in-flight identity change.
+            default -> session.competitionEnding() ? "本轮即将结束，新一轮开始后开放"
+                    : eligible(player, round) ? "服务器正忙，稍后再试" : STEP_PENDING;
         };
     }
     /** Whether {@code player} may prepare in the circle now: before the start, with the worlds ready and nobody awaited back. */

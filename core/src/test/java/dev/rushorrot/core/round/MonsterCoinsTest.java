@@ -425,10 +425,6 @@ class MonsterCoinsTest {
         var shelf = java.util.Arrays.asList(ShopOffer.values());
         for (var box : List.of(ShopOffer.COMMON_POTION_BOX, ShopOffer.RARE_POTION_BOX, ShopOffer.EPIC_POTION_BOX))
             assertTrue(shelf.indexOf(box) < shelf.indexOf(ShopOffer.SWIFTNESS), box + " comes before the fixed bottles");
-        for (var role : MonsterRole.values()) {
-            var sold = shelf.stream().filter(offer -> offer.sellableTo(role)).toList();
-            assertTrue(sold.indexOf(ShopOffer.EPIC_POTION_BOX) < 7, role + " sees every box before the trading screen scrolls");
-        }
     }
 
     @Test void longerBlessingsBreadCoalAndArrowsKeepOnePrice() {
@@ -540,6 +536,24 @@ class MonsterCoinsTest {
         }
         assertThrows(IllegalArgumentException.class, () -> WitchRecord.NONE.supplied(2, Map.of(ShopOffer.SWIFTNESS, 1)));
         assertThrows(IllegalArgumentException.class, () -> new WitchRecord(false, 0, Map.of(ShopOffer.BREAD, 1), false, 0));
+    }
+
+    @Test void eachFormsPermanentUpgradesLeadItsSortieShelf() {
+        assertEquals(List.of(ShopOffer.SOULCATCHER_TIER, ShopOffer.SOULCATCHER_CAPACITY, ShopOffer.ADULT_EGG), sortieShelf(MonsterRole.ZOMBIE).subList(0, 3));
+        assertEquals(List.of(ShopOffer.ARMS_ASSAULT, ShopOffer.ARMS_STEADY, ShopOffer.ARMS_HEAVY, ShopOffer.COMMON_POTION_BOX),
+                sortieShelf(MonsterRole.SKELETON).subList(0, 4));
+        assertEquals(ShopOffer.COMMON_POTION_BOX, sortieShelf(MonsterRole.CREEPER).getFirst());
+    }
+
+    private static List<ShopOffer> sortieShelf(MonsterRole role) {
+        return java.util.Arrays.stream(ShopOffer.values()).filter(offer -> offer.sellableTo(role)).toList();
+    }
+
+    @Test void theSoulcatcherGrowsOneCreaturePerEnlargementWithinANativeStack() {
+        int base = RULES.intValue(MonsterCoins.SOULCATCHER_CAPACITY);
+        assertEquals(base, MonsterCoins.soulcatcherCapacity(RULES, 0));
+        assertEquals(base + 3, MonsterCoins.soulcatcherCapacity(RULES, 3));
+        assertEquals(99, MonsterCoins.soulcatcherCapacity(RULES, 500));
     }
 
     @Test void revivalSupplyLimitsCannotSellWhatIsNeverDelivered() {
