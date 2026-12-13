@@ -536,7 +536,7 @@ public final class FullCheckpoint {
             forceDirectory(path.getParent());
         } finally { Files.deleteIfExists(temporary); }
     }
-    private static void forceDirectory(Path directory) throws IOException {
+    static void forceDirectory(Path directory) throws IOException {
         // Windows does not expose directory handles through FileChannel; atomic moves remain required.
         if (System.getProperty("os.name", "").startsWith("Windows")) return;
         try (var channel = FileChannel.open(directory, StandardOpenOption.READ)) { channel.force(true); }
